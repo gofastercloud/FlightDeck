@@ -1,0 +1,18 @@
+{
+  "rex-osc7501": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.config/rex/agy-osc7501.sh working",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/.config/rex/agy-osc7501.sh stop",
+        "timeout": 5
+      }
+    ]
+  }
+}

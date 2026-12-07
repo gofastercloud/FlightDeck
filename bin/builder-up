@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SESSION="${BUILDER_SESSION:-builder}"
+REMOTE_PROJECT="${1:-}"
+RAW_WORKDIR="${2:-$PWD}"
+shift $(( $# >= 2 ? 2 : $# ))
+
+for bin in rex agy jq; do
+  if ! command -v "$bin" >/dev/null 2>&1; then
+    printf 'Error: required binary "%s" not found in PATH.\n' "$bin" >&2
+    exit 1
+  fi
+done
+
+if [ ! -d "$RAW_WORKDIR" ]; then
+  printf 'Error: working directory does not exist: %s\n' "$RAW_WORKDIR" >&2
+  exit 1
+fi
+WORKDIR="$(cd "$RAW_WORKDIR" && pwd)"
+
+if rex ls --json | jq -e --arg s "$SESSION" '(if type == "array" then . else (.sessions // []) end)[] | select(.label == $s)' >/dev/null 2>&1; then
+  printf 'Rex session "%s" already exists. Attach to it in Rex or kill it first with: rex kill %s\n' "$SESSION" "$SESSION"
+  exit 0
+fi
+
+# 1. Left Pane (45%): Local Orchestrator (Neon + Hydrogen)
+NEW_JSON="$(rex new "$SESSION" --window "builder" --cwd "$WORKDIR" --json \
+  -- agy --model "Orchestrator (Neon)")"
+SESSION_ID="$(printf '%s' "$NEW_JSON" | jq -er '.session_id')"
+
+# 2. Top-Right Pane (55% width): Cloud Remote Agent TUI
+REMOTE_CMD=(agy --remote-agent)
+if [ -n "$REMOTE_PROJECT" ]; then
+  REMOTE_CMD+=(--project "$REMOTE_PROJECT")
+fi
+
+SPLIT_JSON="$(rex split -s "$SESSION_ID" --split=right --ratio 55 \
+  --label agents --cwd "$WORKDIR" --focus=false --json \
+  -- "${REMOTE_CMD[@]}")"
+
+ANCHOR_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.anchor_block_id')"
+AGENTS_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.block_ids[0]')"
+rex block rename -s "$SESSION_ID" "$ANCHOR_ID" orchestrator
+
+# 3. Bottom-Right Pane (30% of right column): Clickable PR Board
+rex split -s "$SESSION_ID" -b "$AGENTS_ID" --split=below --ratio 30 \
+  --label prs --cwd "$WORKDIR" --focus=false \
+  -- "$HOME/.config/rex/pr-board.sh" "$@"
+
+printf 'Session "%s" (%s) ready: [orchestrator | agents / prs]\n' "$SESSION" "$SESSION_ID"
