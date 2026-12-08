@@ -5,20 +5,29 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
 type hookPayload struct {
-	TerminationReason string `json:"terminationReason"`
-	Error             string `json:"error"`
+	TerminationReason     string `json:"terminationReason"`
+	Error                 string `json:"error"`
+	ConversationID        string `json:"conversationId"`
+	ArtifactDirectoryPath string `json:"artifactDirectoryPath"`
+	ToolCall              struct {
+		Name string         `json:"name"`
+		Args map[string]any `json:"args"`
+	} `json:"toolCall"`
 }
 
-// RunHook handles Antigravity PreInvocation ("working") and Stop ("stop") hooks.
-// It emits Rex OSC 7501 status sequences to ttyPath (default "/dev/tty"),
-// mirrors Orchestrator state onto Blinkt! when running inside a FlightDeck
-// orchestrator pane, and always writes "{}\n" to out.
+// RunHook handles Antigravity PreInvocation ("working"), Stop ("stop"), and
+// PreToolUse ("guard") hooks.
+// For "working"/"stop", it emits Rex OSC 7501 status sequences to ttyPath,
+// mirrors Orchestrator state onto Blinkt!, and writes "{}\n" to out.
+// For "guard", it blocks Chief of Staff edits to repository files while
+// allowing artifact writes and allowing CTO/Builder /swarm workers.
 func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
 	if event == "" {
 		event = "working"
@@ -31,6 +40,10 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 	}
 
 	raw, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if event == "guard" {
+		runGuardHook(raw, out, env)
+		return
+	}
 	state := deriveHookState(event, raw)
 
 	// Emit OSC 7501 to /dev/tty if writable.
@@ -77,4 +90,53 @@ func deriveHookState(event string, raw []byte) string {
 	default:
 		return "error"
 	}
+}
+
+func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
+	if env("FLIGHTDECK_ROLE") != "orchestrator" {
+		_, _ = fmt.Fprintln(out, "{}")
+		return
+	}
+	var p hookPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		_, _ = fmt.Fprintln(out, "{}")
+		return
+	}
+
+	// Allow writes inside the conversation's artifact directory (plans, retro reports, swarm plan.json).
+	if targetPath, _ := p.ToolCall.Args["Path"].(string); targetPath != "" && p.ArtifactDirectoryPath != "" {
+		cleanTarget := filepath.Clean(targetPath)
+		cleanArt := filepath.Clean(p.ArtifactDirectoryPath)
+		if cleanTarget == cleanArt || strings.HasPrefix(cleanTarget, cleanArt+string(filepath.Separator)) {
+			_, _ = fmt.Fprintln(out, "{}")
+			return
+		}
+	}
+
+	// Allow CTO and Builder /swarm workers (and subagents) to edit repository code.
+	brainDir := ""
+	if p.ArtifactDirectoryPath != "" {
+		brainDir = filepath.Dir(filepath.Clean(p.ArtifactDirectoryPath))
+	}
+	if brainDir == "" {
+		brainDir = dash.DefaultBrainDir()
+	}
+	if p.ConversationID != "" && dash.IsWorkerConversation(brainDir, p.ConversationID) {
+		_, _ = fmt.Fprintln(out, "{}")
+		return
+	}
+
+	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
+	if ctoModel == "" {
+		ctoModel = "gemini-4-neon-high"
+	}
+	resp := map[string]string{
+		"decision": "deny",
+		"reason": fmt.Sprintf(
+			"FlightDeck Chief of Staff must not edit repository files directly. Delegate implementation to your persistent CTO worker via swarm (action: \"add\", name: \"cto\", model: %q) or post on the swarm board.",
+			ctoModel,
+		),
+	}
+	enc, _ := json.Marshal(resp)
+	_, _ = fmt.Fprintln(out, string(enc))
 }

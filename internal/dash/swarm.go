@@ -317,3 +317,34 @@ func subagentWorkerName(role string) string {
 	}
 	return role
 }
+
+// IsWorkerConversation reports whether convID is registered as a non-coordinator
+// swarm worker or subagent under brainDir.
+func IsWorkerConversation(brainDir, convID string) bool {
+	if brainDir == "" || convID == "" {
+		return false
+	}
+	entries, err := os.ReadDir(brainDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := e.Name()
+		if sw, ok := loadSwarmMeta(brainDir, dir, 0); ok {
+			if m, found := sw.MembersByConvID[convID]; found {
+				if m.Name != "coordinator" && !strings.EqualFold(m.Role, "coordinator") {
+					return true
+				}
+			}
+		}
+		for _, sub := range loadSubagents(brainDir, dir) {
+			if sub.ConversationID == convID {
+				return true
+			}
+		}
+	}
+	return false
+}
