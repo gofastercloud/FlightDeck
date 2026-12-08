@@ -18,6 +18,7 @@ done
 # Ensure repo scripts are executable
 chmod +x \
   "$REPO_DIR/scripts/agy-osc7501.sh" \
+  "$REPO_DIR/scripts/blinkt-watch.sh" \
   "$REPO_DIR/scripts/pr-board.sh" \
   "$REPO_DIR/bin/builder-up" \
   "$REPO_DIR/install.sh"
@@ -25,6 +26,7 @@ chmod +x \
 # 1. Symlink scripts and launcher from FlightDeck repo
 mkdir -p "$REX_CONF_DIR" "$LOCAL_BIN_DIR" "$GEMINI_CONF_DIR/skills"
 ln -sfn "$REPO_DIR/scripts/agy-osc7501.sh" "$REX_CONF_DIR/agy-osc7501.sh"
+ln -sfn "$REPO_DIR/scripts/blinkt-watch.sh" "$REX_CONF_DIR/blinkt-watch.sh"
 ln -sfn "$REPO_DIR/scripts/pr-board.sh" "$REX_CONF_DIR/pr-board.sh"
 ln -sfn "$REPO_DIR/bin/builder-up" "$LOCAL_BIN_DIR/builder-up"
 
@@ -53,6 +55,7 @@ fi
 
 printf 'FlightDeck MVP installed:\n'
 printf '  - %s -> %s\n' "$REX_CONF_DIR/agy-osc7501.sh" "$(readlink "$REX_CONF_DIR/agy-osc7501.sh")"
+printf '  - %s -> %s\n' "$REX_CONF_DIR/blinkt-watch.sh" "$(readlink "$REX_CONF_DIR/blinkt-watch.sh")"
 printf '  - %s -> %s\n' "$REX_CONF_DIR/pr-board.sh" "$(readlink "$REX_CONF_DIR/pr-board.sh")"
 printf '  - %s -> %s\n' "$LOCAL_BIN_DIR/builder-up" "$(readlink "$LOCAL_BIN_DIR/builder-up")"
 printf '  - %s (merged rex-osc7501)\n' "$HOOKS_FILE"

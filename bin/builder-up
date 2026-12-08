@@ -25,7 +25,16 @@ if rex ls --json | jq -e --arg s "$SESSION" '(if type == "array" then . else (.s
 fi
 
 # 1. Left Pane (45%): Local Orchestrator (Neon + Hydrogen)
+ORCH_ENV_ARGS=(
+  --env "FLIGHTDECK_SESSION=$SESSION"
+  --env "FLIGHTDECK_ROLE=orchestrator"
+)
+if [ -n "${BLINKT_ADDR:-}" ]; then
+  ORCH_ENV_ARGS+=(--env "BLINKT_ADDR=$BLINKT_ADDR")
+fi
+
 NEW_JSON="$(rex new "$SESSION" --window "builder" --cwd "$WORKDIR" --json \
+  "${ORCH_ENV_ARGS[@]}" \
   -- agy --model "Orchestrator (Neon)")"
 SESSION_ID="$(printf '%s' "$NEW_JSON" | jq -er '.session_id')"
 
@@ -47,5 +56,18 @@ rex block rename -s "$SESSION_ID" "$ANCHOR_ID" orchestrator
 rex split -s "$SESSION_ID" -b "$AGENTS_ID" --split=below --ratio 30 \
   --label prs --cwd "$WORKDIR" --focus=false \
   -- "$HOME/.config/rex/pr-board.sh" "$@"
+
+# 4. Optional Blinkt! status watcher (only when local blinkt-status API is running)
+BLINKT_WATCH="$HOME/.config/rex/blinkt-watch.sh"
+if [ -x "$BLINKT_WATCH" ] && command -v curl >/dev/null 2>&1; then
+  raw_addr="${BLINKT_ADDR:-127.0.0.1:8789}"
+  case "$raw_addr" in
+    http://*|https://*) blinkt_url="${raw_addr%/}" ;;
+    *)                  blinkt_url="http://${raw_addr%/}" ;;
+  esac
+  if curl -sf --connect-timeout 0.3 --max-time 0.8 "${blinkt_url}/v1/state" >/dev/null 2>&1; then
+    nohup "$BLINKT_WATCH" "$SESSION_ID" "$SESSION" >/dev/null 2>&1 </dev/null &
+  fi
+fi
 
 printf 'Session "%s" (%s) ready: [orchestrator | agents / prs]\n' "$SESSION" "$SESSION_ID"
