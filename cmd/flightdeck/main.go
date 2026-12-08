@@ -37,13 +37,19 @@ Subcommands:
   install  Register FlightDeck hooks in ~/.gemini/config/hooks.json and bridge Rex skill`)
 }
 
-func termWidth() int {
+func termSizeFromEnv() (width, height int) {
+	width = 80
 	if v := os.Getenv("COLUMNS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 40 {
-			return n
+		if n, err := strconv.Atoi(v); err == nil && n >= 20 {
+			width = n
 		}
 	}
-	return 84
+	if v := os.Getenv("LINES"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 20 {
+			height = n
+		}
+	}
+	return width, height
 }
 
 func main() {
@@ -182,6 +188,12 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	winchCh := make(chan os.Signal, 1)
+	notifyResize(winchCh)
+	defer signal.Stop(winchCh)
+
 	defer func() {
 		if blinkt != nil {
 			blinkt.Clear()
@@ -213,9 +225,11 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 			prevWorkers = snap.ActiveWorkers
 		}
 
+		w, h := termSize()
 		out := dash.Render(snap, dash.RenderOptions{
 			Session:      session,
-			Width:        termWidth(),
+			Width:        w,
+			Height:       h,
 			BlinktActive: blinkt != nil && blinkt.Reachable,
 		})
 		if !once {
@@ -235,6 +249,8 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 		select {
 		case <-sigCh:
 			return
+		case <-winchCh:
+			renderTick()
 		case <-ticker.C:
 			renderTick()
 		}

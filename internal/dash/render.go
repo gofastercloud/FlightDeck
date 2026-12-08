@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -25,18 +26,30 @@ var sparkBlocks = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 type RenderOptions struct {
 	Session      string
 	Width        int
+	Height       int
 	BlinktActive bool
 }
 
 // Render formats a Snapshot as a clean ANSI dashboard string.
 func Render(s Snapshot, opts RenderOptions) string {
 	w := opts.Width
-	if w < 60 {
+	if w <= 0 {
 		w = 80
+	} else if w < 30 {
+		w = 30
 	}
-	var b strings.Builder
 
-	// Header
+	switch {
+	case w >= 100:
+		return renderWide(s, opts, w)
+	case w >= 76:
+		return renderMedium(s, opts, w)
+	default:
+		return renderNarrow(s, opts, w)
+	}
+}
+
+func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	title := opts.Session
 	if title == "" {
 		title = "FlightDeck"
@@ -46,26 +59,23 @@ func Render(s Snapshot, opts RenderOptions) string {
 		blinktBadge = ansiGreen + "● blinkt" + ansiReset
 	}
 
+	var b strings.Builder
 	fmt.Fprintf(&b, "%s%sAGENTS%s  %s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
 	if s.SwarmTitle != "" {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
-	fmt.Fprintf(&b, "  •  %s  •  %s\n", blinktBadge, s.GeneratedAt.Format("15:04:05"))
-	if s.SwarmGoal != "" {
-		fmt.Fprintf(&b, "%sGoal: %s%s\n", ansiDim, truncate(s.SwarmGoal, minInt(w, 96)-6), ansiReset)
-	}
-	b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
+	fmt.Fprintf(&b, "  •  %s  •  %s", blinktBadge, s.GeneratedAt.Format("15:04:05"))
+	return clipVisible(b.String(), maxW)
+}
 
-	// KPI summary row
-	totalTok := s.TotalInput + s.TotalOutput
-	cachePct := 0
+func computeStats(s Snapshot) (totalTok int64, cachePct int, extStr string) {
+	totalTok = s.TotalInput + s.TotalOutput
 	if s.TotalInput > 0 {
 		cachePct = int((s.TotalCacheRead * 100) / s.TotalInput)
 		if cachePct > 100 {
 			cachePct = 100
 		}
 	}
-	extStr := ""
 	if s.ExternalSessions > 0 {
 		if s.ExternalActive > 0 {
 			extStr = fmt.Sprintf("  %s(+%d ext, %d act)%s", ansiDim, s.ExternalSessions, s.ExternalActive, ansiReset)
@@ -73,61 +83,286 @@ func Render(s Snapshot, opts RenderOptions) string {
 			extStr = fmt.Sprintf("  %s(+%d ext)%s", ansiDim, s.ExternalSessions, ansiReset)
 		}
 	}
-	fmt.Fprintf(&b,
-		"%sWorkers:%s %s%d active%s / %d total   %sTools:%s %d   %sTokens:%s %s (%d%% cache)%s\n",
-		ansiDim, ansiReset,
-		ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers,
-		ansiDim, ansiReset, s.TotalToolCalls,
-		ansiDim, ansiReset, formatTokens(totalTok), cachePct, extStr,
+	return totalTok, cachePct, extStr
+}
+
+func agentActionText(a AgentSummary) string {
+	action := a.LastAction
+	if a.State != StateWorking && a.Task != "" {
+		action = a.Task
+	}
+	if action == "" {
+		action = "—"
+	}
+	if a.UnreadBoard > 0 {
+		action = fmt.Sprintf("[*%d] %s", a.UnreadBoard, action)
+	}
+	return action
+}
+
+func renderWide(s Snapshot, opts RenderOptions, w int) string {
+	var b strings.Builder
+	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
+	headerLines := 2
+	if s.SwarmGoal != "" {
+		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(10, w-6)), ansiReset)
+		b.WriteString(clipVisible(goal, w) + "\n")
+		headerLines++
+	}
+	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
+
+	leftW := 46
+	switch {
+	case w >= 120:
+		leftW = 54
+	case w >= 108:
+		leftW = 50
+	}
+	rightW := w - leftW - 3
+
+	// Left column: Stats, Quota, Swarm Board
+	var left []string
+	totalTok, cachePct, extStr := computeStats(s)
+	workersLine := fmt.Sprintf("%sWorkers:%s %s%d active%s / %d total%s",
+		ansiDim, ansiReset, ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers, extStr)
+	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
+		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
+	spark := renderSparkline(s.ActivityBuckets)
+	actLine := fmt.Sprintf("%sActivity (10m):%s %s%s%s", ansiDim, ansiReset, ansiCyan, spark, ansiReset)
+	cacheLine := fmt.Sprintf("%sCache:%s          %s %d%%", ansiDim, ansiReset, renderBar(cachePct, 14), cachePct)
+
+	left = append(left,
+		clipVisible(workersLine, leftW),
+		clipVisible(toolsLine, leftW),
+		clipVisible(actLine, leftW),
+		clipVisible(cacheLine, leftW),
 	)
+
+	if s.Quota != nil {
+		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
+		left = append(left, renderQuotaLinesCompact(s.Quota, leftW)...)
+	}
+
+	if len(s.BoardPosts) > 0 {
+		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
+		left = append(left, clipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), leftW))
+		posts := s.BoardPosts
+		if len(posts) > 3 {
+			posts = posts[:3]
+		}
+		for _, p := range posts {
+			seqStr := fmt.Sprintf("%d", p.Seq)
+			hhmm := "--:--"
+			if !p.Time.IsZero() {
+				hhmm = p.Time.Format("15:04")
+			}
+			prefixLen := 2 + 1 + len(seqStr) + 1 + 5 + 1 + 10 + 1
+			summaryMax := maxInt(8, leftW-prefixLen)
+			line := fmt.Sprintf("  %s#%s%s %s%s%s %s%-10s%s %s",
+				ansiMagenta, seqStr, ansiReset,
+				ansiGrey, hhmm, ansiReset,
+				ansiCyan, truncate(p.Agent, 10), ansiReset,
+				truncate(p.Summary, summaryMax),
+			)
+			left = append(left, clipVisible(line, leftW))
+		}
+	}
+
+	// Right column: Agent List & Recent Events
+	var right []string
+	if len(s.Agents) == 0 {
+		right = append(right, clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, rightW))
+	} else {
+		switch {
+		case rightW >= 78:
+			actionW := rightW - 56
+			right = append(right, clipVisible(fmt.Sprintf("%s%-14s %-10s %-11s %5s %6s %-*s %4s%s",
+				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
+			for _, a := range s.Agents {
+				line := fmt.Sprintf("%-14s %s %-11s %5d %6s %-*s %4s",
+					truncate(a.Name, 14),
+					renderStateBadge(a.State),
+					truncate(friendlyModel(a.Model), 11),
+					a.ToolCalls,
+					formatTokens(a.InputTokens+a.OutputTokens),
+					actionW, truncate(agentActionText(a), actionW),
+					formatAge(s.GeneratedAt, a.LastActivity),
+				)
+				right = append(right, clipVisible(line, rightW))
+			}
+		case rightW >= 62:
+			actionW := rightW - 49
+			right = append(right, clipVisible(fmt.Sprintf("%s%-13s %-10s %-11s %6s %-*s %4s%s",
+				ansiDim, "AGENT", "STATE", "MODEL", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
+			for _, a := range s.Agents {
+				line := fmt.Sprintf("%-13s %s %-11s %6s %-*s %4s",
+					truncate(a.Name, 13),
+					renderStateBadge(a.State),
+					truncate(friendlyModel(a.Model), 11),
+					formatTokens(a.InputTokens+a.OutputTokens),
+					actionW, truncate(agentActionText(a), actionW),
+					formatAge(s.GeneratedAt, a.LastActivity),
+				)
+				right = append(right, clipVisible(line, rightW))
+			}
+		default:
+			actionW := maxInt(6, rightW-41)
+			right = append(right, clipVisible(fmt.Sprintf("%s%-12s %-10s %-10s %-*s %4s%s",
+				ansiDim, "AGENT", "STATE", "MODEL", actionW, "ACTION", "AGE", ansiReset), rightW))
+			for _, a := range s.Agents {
+				line := fmt.Sprintf("%-12s %s %-10s %-*s %4s",
+					truncate(a.Name, 12),
+					renderStateBadge(a.State),
+					truncate(friendlyModel(a.Model), 10),
+					actionW, truncate(agentActionText(a), actionW),
+					formatAge(s.GeneratedAt, a.LastActivity),
+				)
+				right = append(right, clipVisible(line, rightW))
+			}
+		}
+	}
+
+	if len(s.RecentEvents) > 0 {
+		maxEvents := 6
+		if opts.Height > 0 {
+			avail := opts.Height - headerLines - len(right) - 2
+			if avail < 2 {
+				avail = 2
+			}
+			if avail < maxEvents {
+				maxEvents = avail
+			}
+		}
+		events := s.RecentEvents
+		if len(events) > maxEvents {
+			events = events[:maxEvents]
+		}
+		right = append(right, ansiGrey+strings.Repeat("─", rightW)+ansiReset)
+		right = append(right, ansiDim+"RECENT EVENTS"+ansiReset)
+		for _, ev := range events {
+			summaryMax := maxInt(10, rightW-25)
+			line := fmt.Sprintf("  %s%s%s  %s%-12s%s  %s",
+				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
+				ansiCyan, truncate(ev.Agent, 12), ansiReset,
+				truncate(ev.Summary, summaryMax),
+			)
+			right = append(right, clipVisible(line, rightW))
+		}
+	}
+
+	rows := maxInt(len(left), len(right))
+	for i := 0; i < rows; i++ {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		if r == "" {
+			b.WriteString(padVisible(l, leftW) + ansiGrey + " │" + ansiReset + "\n")
+		} else {
+			b.WriteString(padVisible(l, leftW) + ansiGrey + " │ " + ansiReset + clipVisible(r, rightW) + "\n")
+		}
+	}
+	return b.String()
+}
+
+func formatMediumKPILine(active, total, tools int, totalTok int64, cachePct int, extStr string, maxW int) string {
+	for _, gap := range []string{"   ", "  ", " "} {
+		ext := extStr
+		if gap != "   " && ext != "" {
+			ext = " " + strings.TrimLeft(ext, " ")
+		}
+		line := fmt.Sprintf(
+			"%sWorkers:%s %s%d active%s / %d total%s%sTools:%s %d%s%sTokens:%s %s (%d%% cache)%s",
+			ansiDim, ansiReset,
+			ansiCyan+ansiBold, active, ansiReset, total,
+			gap, ansiDim, ansiReset, tools,
+			gap, ansiDim, ansiReset, formatTokens(totalTok), cachePct, ext,
+		)
+		if visibleWidth(line) <= maxW {
+			return line
+		}
+	}
+	return fmt.Sprintf(
+		"%sWorkers:%s %s%d active%s / %d total %sTools:%s %d %sTokens:%s %s (%d%% cache) %s",
+		ansiDim, ansiReset,
+		ansiCyan+ansiBold, active, ansiReset, total,
+		ansiDim, ansiReset, tools,
+		ansiDim, ansiReset, formatTokens(totalTok), cachePct, strings.TrimLeft(extStr, " "),
+	)
+}
+
+func renderMedium(s Snapshot, opts RenderOptions, w int) string {
+	var b strings.Builder
+	divW := minInt(w, 96)
+
+	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
+	if s.SwarmGoal != "" {
+		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, divW-6), ansiReset)
+		b.WriteString(clipVisible(goal, w) + "\n")
+	}
+	b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
+
+	// KPI summary row
+	totalTok, cachePct, extStr := computeStats(s)
+	kpiLine := formatMediumKPILine(s.ActiveWorkers, s.TotalWorkers, s.TotalToolCalls, totalTok, cachePct, extStr, w)
+	b.WriteString(clipVisible(kpiLine, w) + "\n")
 
 	// Activity sparkline + cache bar
 	spark := renderSparkline(s.ActivityBuckets)
 	cacheBar := renderBar(cachePct, 14)
-	fmt.Fprintf(&b, "%sActivity (10m):%s %s%s%s   %sCache:%s %s %d%%\n",
+	actLine := fmt.Sprintf("%sActivity (10m):%s %s%s%s   %sCache:%s %s %d%%",
 		ansiDim, ansiReset, ansiCyan, spark, ansiReset,
 		ansiDim, ansiReset, cacheBar, cachePct,
 	)
+	b.WriteString(clipVisible(actLine, w) + "\n")
 	if s.Quota != nil {
 		renderQuotaBlock(&b, s.Quota)
 	}
-	b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
+	b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 
 	// Agents table
 	if len(s.Agents) == 0 {
-		b.WriteString(ansiDim + "  Waiting for Chief of Staff / local /swarm activity...\n" + ansiReset)
-	} else {
+		b.WriteString(clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w) + "\n")
+	} else if w >= 84 {
 		fmt.Fprintf(&b, "%s%-15s %-10s %-14s %5s %7s %-22s %5s%s\n",
 			ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", "LAST ACTION", "AGE", ansiReset)
 		for _, a := range s.Agents {
-			name := truncate(a.Name, 15)
-			stateStr := renderStateBadge(a.State)
-			model := truncate(friendlyModel(a.Model), 14)
-			toks := formatTokens(a.InputTokens + a.OutputTokens)
-			action := a.LastAction
-			if a.State != StateWorking && a.Task != "" {
-				action = a.Task
-			}
-			if action == "" {
-				action = "—"
-			}
-			if a.UnreadBoard > 0 {
-				action = fmt.Sprintf("[*%d] %s", a.UnreadBoard, action)
-			}
-			action = truncate(action, 22)
-			age := formatAge(s.GeneratedAt, a.LastActivity)
-
-			// Note: stateStr includes ANSI codes, so pad plain label inside renderStateBadge.
-			fmt.Fprintf(&b, "%-15s %s %-14s %5d %7s %-22s %5s\n",
-				name, stateStr, model, a.ToolCalls, toks, action, age)
+			line := fmt.Sprintf("%-15s %s %-14s %5d %7s %-22s %5s",
+				truncate(a.Name, 15),
+				renderStateBadge(a.State),
+				truncate(friendlyModel(a.Model), 14),
+				a.ToolCalls,
+				formatTokens(a.InputTokens+a.OutputTokens),
+				truncate(agentActionText(a), 22),
+				formatAge(s.GeneratedAt, a.LastActivity),
+			)
+			b.WriteString(clipVisible(line, w) + "\n")
+		}
+	} else {
+		actionW := maxInt(16, w-57)
+		fmt.Fprintf(&b, "%s%-15s %-10s %-11s %5s %6s %-*s %4s%s\n",
+			ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset)
+		for _, a := range s.Agents {
+			line := fmt.Sprintf("%-15s %s %-11s %5d %6s %-*s %4s",
+				truncate(a.Name, 15),
+				renderStateBadge(a.State),
+				truncate(friendlyModel(a.Model), 11),
+				a.ToolCalls,
+				formatTokens(a.InputTokens+a.OutputTokens),
+				actionW, truncate(agentActionText(a), actionW),
+				formatAge(s.GeneratedAt, a.LastActivity),
+			)
+			b.WriteString(clipVisible(line, w) + "\n")
 		}
 	}
 
 	// Swarm board feed
 	if len(s.BoardPosts) > 0 {
-		b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
+		b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 		fmt.Fprintf(&b, "%sSWARM BOARD (#%d)%s\n", ansiDim, s.BoardHead, ansiReset)
-		lineMax := minInt(w, 96)
 		for _, p := range s.BoardPosts {
 			seqStr := fmt.Sprintf("%d", p.Seq)
 			hhmm := "--:--"
@@ -135,13 +370,14 @@ func Render(s Snapshot, opts RenderOptions) string {
 				hhmm = p.Time.Format("15:04")
 			}
 			prefixLen := 3 + len(seqStr) + 2 + 5 + 2 + 14 + 2
-			summaryMax := maxInt(10, lineMax-prefixLen)
-			fmt.Fprintf(&b, "  %s#%s%s  %s%s%s  %s%-14s%s  %s\n",
+			summaryMax := maxInt(10, divW-prefixLen)
+			line := fmt.Sprintf("  %s#%s%s  %s%s%s  %s%-14s%s  %s",
 				ansiMagenta, seqStr, ansiReset,
 				ansiGrey, hhmm, ansiReset,
 				ansiCyan, truncate(p.Agent, 14), ansiReset,
 				truncate(p.Summary, summaryMax),
 			)
+			b.WriteString(clipVisible(line, w) + "\n")
 		}
 	}
 
@@ -151,15 +387,54 @@ func Render(s Snapshot, opts RenderOptions) string {
 		if len(s.BoardPosts) > 0 && len(events) > 4 {
 			events = events[:4]
 		}
-		b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
+		b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 		b.WriteString(ansiDim + "RECENT EVENTS" + ansiReset + "\n")
 		for _, ev := range events {
-			fmt.Fprintf(&b, "  %s%s%s  %s%-14s%s  %s\n",
+			line := fmt.Sprintf("  %s%s%s  %s%-14s%s  %s",
 				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
 				ansiCyan, truncate(ev.Agent, 14), ansiReset,
 				truncate(ev.Summary, maxInt(20, w-28)),
 			)
+			b.WriteString(clipVisible(line, w) + "\n")
 		}
+	}
+
+	return b.String()
+}
+
+func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
+	var b strings.Builder
+
+	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
+	if s.SwarmGoal != "" {
+		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(10, w-6)), ansiReset)
+		b.WriteString(clipVisible(goal, w) + "\n")
+	}
+	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
+
+	totalTok, cachePct, extStr := computeStats(s)
+	workersLine := fmt.Sprintf("%sWorkers:%s %s%d active%s / %d total%s",
+		ansiDim, ansiReset, ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers, extStr)
+	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
+		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
+	spark := renderSparkline(s.ActivityBuckets)
+	actLine := fmt.Sprintf("%sActivity:%s %s%s%s", ansiDim, ansiReset, ansiCyan, spark, ansiReset)
+	cacheLine := fmt.Sprintf("%sCache:%s %s %d%%", ansiDim, ansiReset, renderBar(cachePct, 10), cachePct)
+
+	b.WriteString(clipVisible(workersLine, w) + "\n")
+	b.WriteString(clipVisible(toolsLine, w) + "\n")
+	b.WriteString(clipVisible(actLine, w) + "\n")
+	b.WriteString(clipVisible(cacheLine, w) + "\n")
+
+	if s.Quota != nil {
+		for _, line := range renderQuotaLinesCompact(s.Quota, w) {
+			b.WriteString(line + "\n")
+		}
+	}
+
+	if len(s.Agents) > 0 || len(s.RecentEvents) > 0 {
+		hint := ansiDim + "(narrow: widen >=76 for agents & events)" + ansiReset
+		b.WriteString(clipVisible(hint, w) + "\n")
 	}
 
 	return b.String()
@@ -301,6 +576,162 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// visibleWidth returns the number of visible terminal columns in s, skipping ANSI CSI sequences.
+func visibleWidth(s string) int {
+	n := 0
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			if j < len(s) {
+				i = j + 1
+				continue
+			}
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		n++
+		i += size
+	}
+	return n
+}
+
+// clipVisible truncates s to at most maxW visible columns while preserving ANSI CSI codes.
+// If truncated or if a CSI sequence was opened, it appends ansiReset so colors never bleed.
+func clipVisible(s string, maxW int) string {
+	if maxW <= 0 {
+		return ""
+	}
+	if visibleWidth(s) <= maxW {
+		if strings.Contains(s, "\x1b[") && !strings.HasSuffix(s, ansiReset) {
+			return s + ansiReset
+		}
+		return s
+	}
+	limit := maxW - 1
+	var b strings.Builder
+	vis := 0
+	sawCSI := false
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			if j < len(s) {
+				sawCSI = true
+				b.WriteString(s[i : j+1])
+				i = j + 1
+				continue
+			}
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		if vis >= limit {
+			break
+		}
+		b.WriteString(s[i : i+size])
+		vis++
+		i += size
+	}
+	b.WriteRune('…')
+	if sawCSI {
+		b.WriteString(ansiReset)
+	}
+	return b.String()
+}
+
+// padVisible clips s to width visible columns and pads trailing spaces to exact width.
+func padVisible(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	clipped := clipVisible(s, width)
+	vw := visibleWidth(clipped)
+	if vw < width {
+		return clipped + strings.Repeat(" ", width-vw)
+	}
+	return clipped
+}
+
+func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
+	if q == nil {
+		return nil
+	}
+	rowMax := minInt(maxW, 46)
+	if q.Err != "" && len(q.Groups) == 0 {
+		msg := truncate(q.Err, maxInt(10, rowMax-20))
+		return []string{clipVisible(fmt.Sprintf("%sQuota: unavailable (%s)%s", ansiDim, msg, ansiReset), rowMax)}
+	}
+
+	var lines []string
+	firstGroup := true
+	for _, g := range q.Groups {
+		if !shouldRenderQuotaGroup(g) {
+			continue
+		}
+		staleTag := ""
+		if firstGroup && q.Stale {
+			staleTag = ansiDim + " (stale)" + ansiReset
+		}
+		header := fmt.Sprintf("%sQuota (%s)%s%s", ansiDim, quotaGroupLabel(g.Name), ansiReset, staleTag)
+		lines = append(lines, clipVisible(header, rowMax))
+
+		for _, bk := range orderedQuotaBuckets(g.Buckets) {
+			winLabel := "Wk"
+			if bk.Window == Window5h {
+				winLabel = "5h"
+			}
+			usedInt := int(bk.UsedPct + 0.5)
+			bar := renderQuotaBar(usedInt, 8)
+			pctStr := fmt.Sprintf("%s%3.0f%%%s", quotaColor(bk.UsedPct), bk.UsedPct, ansiReset)
+
+			var rateStr string
+			if bk.BurnRatePerHour <= 0 {
+				rateStr = ansiDim + "  idle " + ansiReset
+			} else if bk.Window == WindowWeekly {
+				rate := bk.BurnRatePerHour * 24
+				if rate >= 100 {
+					rateStr = fmt.Sprintf(" %4.0f%%/d", rate)
+				} else {
+					rateStr = fmt.Sprintf(" %4.1f%%/d", rate)
+				}
+			} else {
+				if bk.BurnRatePerHour >= 100 {
+					rateStr = fmt.Sprintf(" %4.0f%%/h", bk.BurnRatePerHour)
+				} else {
+					rateStr = fmt.Sprintf(" %4.1f%%/h", bk.BurnRatePerHour)
+				}
+			}
+
+			var projStr string
+			if bk.WillExhaust {
+				pColor := ansiYellow
+				if (bk.Window == Window5h && bk.TimeToEmpty < 30*time.Minute) ||
+					(bk.Window == WindowWeekly && bk.TimeToEmpty < 12*time.Hour) {
+					pColor = ansiBold + ansiRed
+				}
+				projStr = fmt.Sprintf(" %s%s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
+			} else if bk.ResetTime.IsZero() {
+				projStr = ansiDim + " unused" + ansiReset
+			} else {
+				projStr = ansiDim + fmt.Sprintf(" proj %2.0f%%", bk.ProjectedEndPct) + ansiReset
+			}
+
+			rstStr := ""
+			if !bk.ResetTime.IsZero() && bk.TimeUntilReset > 0 {
+				rstStr = fmt.Sprintf(" %srst %s%s", ansiDim, formatDurationShort(bk.TimeUntilReset), ansiReset)
+			}
+
+			row := fmt.Sprintf("%s%s:%s %s %s%s%s%s",
+				ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr)
+			lines = append(lines, clipVisible(row, rowMax))
+		}
+		firstGroup = false
+	}
+	return lines
 }
 
 func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot) {
