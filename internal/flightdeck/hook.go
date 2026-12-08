@@ -12,11 +12,15 @@ import (
 )
 
 type hookPayload struct {
-	TerminationReason     string `json:"terminationReason"`
-	Error                 string `json:"error"`
-	ConversationID        string `json:"conversationId"`
-	ArtifactDirectoryPath string `json:"artifactDirectoryPath"`
-	ToolCall              struct {
+	TerminationReason        string `json:"terminationReason"`
+	Error                    string `json:"error"`
+	ConversationID           string `json:"conversationId"`
+	ConversationIDSnake      string `json:"conversation_id"`
+	ArtifactDirectoryPath    string `json:"artifactDirectoryPath"`
+	ArtifactDirectorySnake   string `json:"artifact_directory_path"`
+	TranscriptPath           string `json:"transcriptPath"`
+	TranscriptPathSnake      string `json:"transcript_path"`
+	ToolCall                 struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
@@ -103,27 +107,74 @@ func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
 		return
 	}
 
+	convID := strings.TrimSpace(p.ConversationID)
+	if convID == "" {
+		convID = strings.TrimSpace(p.ConversationIDSnake)
+	}
+	artDir := strings.TrimSpace(p.ArtifactDirectoryPath)
+	if artDir == "" {
+		artDir = strings.TrimSpace(p.ArtifactDirectorySnake)
+	}
+	trPath := strings.TrimSpace(p.TranscriptPath)
+	if trPath == "" {
+		trPath = strings.TrimSpace(p.TranscriptPathSnake)
+	}
+
 	// Allow writes inside the conversation's artifact directory (plans, retro reports, swarm plan.json).
-	if targetPath, _ := p.ToolCall.Args["Path"].(string); targetPath != "" && p.ArtifactDirectoryPath != "" {
+	if targetPath, _ := p.ToolCall.Args["Path"].(string); targetPath != "" && artDir != "" {
 		cleanTarget := filepath.Clean(targetPath)
-		cleanArt := filepath.Clean(p.ArtifactDirectoryPath)
+		cleanArt := filepath.Clean(artDir)
 		if cleanTarget == cleanArt || strings.HasPrefix(cleanTarget, cleanArt+string(filepath.Separator)) {
 			_, _ = fmt.Fprintln(out, "{}")
 			return
 		}
 	}
 
-	// Allow CTO and Builder /swarm workers (and subagents) to edit repository code.
-	brainDir := ""
-	if p.ArtifactDirectoryPath != "" {
-		brainDir = filepath.Dir(filepath.Clean(p.ArtifactDirectoryPath))
+	// Gather all candidate brain directories (handles both <brain>/<id> and <brain>/<id>/artifacts,
+	// plus both antigravity-cli and antigravity brain roots).
+	seenDirs := map[string]bool{}
+	var brainDirs []string
+	addDir := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" || d == "." || d == string(filepath.Separator) {
+			return
+		}
+		d = filepath.Clean(d)
+		if !seenDirs[d] {
+			seenDirs[d] = true
+			brainDirs = append(brainDirs, d)
+		}
 	}
-	if brainDir == "" {
-		brainDir = dash.DefaultBrainDir()
+	if artDir != "" {
+		addDir(filepath.Dir(artDir))
+		addDir(filepath.Dir(filepath.Dir(artDir)))
 	}
-	if p.ConversationID != "" && dash.IsWorkerConversation(brainDir, p.ConversationID) {
+	if trPath != "" {
+		// e.g. <brain>/<convID>/.system_generated/logs/transcript.jsonl
+		if idx := strings.Index(trPath, "/brain/"); idx >= 0 {
+			addDir(trPath[:idx+len("/brain")])
+			rest := trPath[idx+len("/brain/"):]
+			if slash := strings.IndexByte(rest, '/'); slash > 0 && convID == "" {
+				convID = rest[:slash]
+			}
+		}
+	}
+	addDir(dash.DefaultBrainDir())
+	if home, err := os.UserHomeDir(); err == nil {
+		addDir(filepath.Join(home, ".gemini", "antigravity-cli", "brain"))
+		addDir(filepath.Join(home, ".gemini", "antigravity", "brain"))
+	}
+
+	// Fail open if we cannot identify the conversation, or if it belongs to a CTO/Builder worker.
+	if convID == "" {
 		_, _ = fmt.Fprintln(out, "{}")
 		return
+	}
+	for _, bd := range brainDirs {
+		if dash.IsWorkerConversation(bd, convID) {
+			_, _ = fmt.Fprintln(out, "{}")
+			return
+		}
 	}
 
 	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
