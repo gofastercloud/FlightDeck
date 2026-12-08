@@ -2,13 +2,16 @@
 
 A lean, persistent 3-pane **"Builder View"** workspace for [Rex](https://www.superlogical.com/rex/docs) and the Google Antigravity CLI (`agy`).
 
-## 3-Pane Layout
+## Workspace Layout
+
+Sessions are named `FD-<repo>` by default (e.g. `FD-FlightDeck`), so multiple workspaces can sit cleanly alongside other Rex sessions.
 
 | Pane | Label | Geometry | Purpose |
 | :--- | :--- | :--- | :--- |
 | **Pane 1** | `orchestrator` | Left (45% width, full height) | Local `agy --model "Orchestrator (Neon)"` coordinator guided by `AGENTS.md`. |
-| **Pane 2** | `agents` | Top-Right (55% width, 70% height) | Live `agy --remote-agent` cloud TUI driven via Rex terminal I/O (`rex capture`, `rex send`, `rex send-key`, `rex split`). |
-| **Pane 3** | `prs` | Bottom-Right (55% width, 30% height) | Auto-refreshing GitHub Pull Request dashboard (`pr-board.sh`) with clickable OSC 8 hyperlinks via `gh pr list`. |
+| **Pane 2** | `prs` | Top-Right (55% width, 50% height) | Auto-refreshing GitHub Pull Request dashboard (`pr-board.sh`) with clickable OSC 8 hyperlinks via `gh pr list`. |
+| **Pane 3** | `tests` | Bottom-Right (55% width, 50% height) | Live project test dashboard (`test-board.sh`) showing `PASS`/`FAIL`, last run time, and duration; re-runs on repo changes or `r`. |
+| **On-Demand** | `agent-1`, `agent-2`, … | Top-Right above `prs` | Cloud `agy --remote-agent` workers running Hydrogen (`remote-agent.sh`, subtle dark-crimson background tint), spawned by the Orchestrator only when work is dispatched and closed when done. |
 
 ## Key Features
 
@@ -42,6 +45,8 @@ cd FlightDeck
 - `~/.config/rex/agy-osc7501.sh` → `scripts/agy-osc7501.sh`
 - `~/.config/rex/blinkt-watch.sh` → `scripts/blinkt-watch.sh`
 - `~/.config/rex/pr-board.sh` → `scripts/pr-board.sh`
+- `~/.config/rex/remote-agent.sh` → `scripts/remote-agent.sh`
+- `~/.config/rex/test-board.sh` → `scripts/test-board.sh`
 - `~/.local/bin/builder-up` → `bin/builder-up`
 - `~/.gemini/config/hooks.json` (merges `config/hooks.rex-osc7501.json`)
 - `~/.gemini/config/skills/rex` → `~/.agents/skills/rex`
@@ -74,20 +79,25 @@ builder-up "" ~/Code/utilities/FlightDeck
 
 ### Environment Variables & Flags
 
-- `BUILDER_SESSION`: Rex session name (default: `builder`)
+- `BUILDER_SESSION`: Override Rex session name (default: `FD-<repo>`)
+- `FLIGHTDECK_REMOTE_MODEL`: Model for on-demand Remote Agent workers (default: `gemini-4-hydrogen-medium`)
+- `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `test-board.sh`
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
 - `AGY_REPOS`: Space-separated `owner/repo` list for `pr-board.sh` when no CLI repo args are given (falls back to `gh repo view`)
 - `REFRESH_SECONDS`: PR board polling interval in seconds (default: `30`)
-- `pr-board.sh --once`: Render the PR board once and exit (useful for smoke tests)
+- `pr-board.sh --once` / `test-board.sh --once`: Render once and exit (useful for smoke tests)
 
 ## Repository Structure
 
 | Path | Description |
 | :--- | :--- |
-| [`bin/builder-up`](bin/builder-up) | Idempotent 3-pane Rex session launcher (`orchestrator`, `agents`, `prs`). |
+| [`bin/builder-up`](bin/builder-up) | Idempotent `FD-<repo>` Rex session launcher (`orchestrator`, `prs`, `tests`). |
 | [`scripts/agy-osc7501.sh`](scripts/agy-osc7501.sh) | `PreInvocation` / `Stop` hook translating `agy` lifecycle events to OSC 7501 and optional Blinkt! leases. |
 | [`scripts/blinkt-watch.sh`](scripts/blinkt-watch.sh) | Lightweight background watcher renewing the Blinkt! session lease and triggering agent create/destroy wipe effects. |
 | [`scripts/pr-board.sh`](scripts/pr-board.sh) | Auto-refreshing `gh pr list` dashboard emitting OSC 8 hyperlinks. |
+| [`scripts/test-board.sh`](scripts/test-board.sh) | Auto-updating project test status dashboard (`PASS`/`FAIL`, last run time, `r` to re-run). |
+| [`scripts/remote-agent.sh`](scripts/remote-agent.sh) | On-demand Hydrogen `agy --remote-agent` launcher with subtle crimson background tint (OSC 11). |
+| [`scripts/test.sh`](scripts/test.sh) | FlightDeck's own shell & mock-API test suite. |
 | [`config/hooks.rex-osc7501.json`](config/hooks.rex-osc7501.json) | Antigravity hook fragment merged into `~/.gemini/config/hooks.json`. |
 | [`install.sh`](install.sh) | Idempotent installer for symlinks, `hooks.json` merge, and Rex skill bridge. |
 | [`AGENTS.md`](AGENTS.md) | Orchestrator rules for inspecting and driving the `agents` pane via `rex`. |

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SESSION="${BUILDER_SESSION:-builder}"
 REMOTE_PROJECT="${1:-}"
 RAW_WORKDIR="${2:-$PWD}"
 shift $(( $# >= 2 ? 2 : $# ))
@@ -19,43 +18,64 @@ if [ ! -d "$RAW_WORKDIR" ]; then
 fi
 WORKDIR="$(cd "$RAW_WORKDIR" && pwd)"
 
+# Default session name: FD-<repo>, derived from first repo arg or WORKDIR basename.
+if [ -n "${BUILDER_SESSION:-}" ]; then
+  SESSION="$BUILDER_SESSION"
+else
+  if [ "$#" -gt 0 ]; then
+    REPO_NAME="${1##*/}"
+  else
+    REPO_NAME="$(basename "$WORKDIR")"
+  fi
+  REPO_NAME="$(printf '%s' "$REPO_NAME" | tr -cd 'A-Za-z0-9._-')"
+  [ -z "$REPO_NAME" ] && REPO_NAME="workspace"
+  SESSION="FD-${REPO_NAME}"
+fi
+
+REMOTE_MODEL="${FLIGHTDECK_REMOTE_MODEL:-gemini-4-hydrogen-medium}"
+
 if rex ls --json | jq -e --arg s "$SESSION" '(if type == "array" then . else (.sessions // []) end)[] | select(.label == $s)' >/dev/null 2>&1; then
   printf 'Rex session "%s" already exists. Attach to it in Rex or kill it first with: rex kill %s\n' "$SESSION" "$SESSION"
   exit 0
 fi
 
-# 1. Left Pane (45%): Local Orchestrator (Neon + Hydrogen)
+# 1. Left Pane (45%): Local Orchestrator (Neon)
 ORCH_ENV_ARGS=(
   --env "FLIGHTDECK_SESSION=$SESSION"
   --env "FLIGHTDECK_ROLE=orchestrator"
+  --env "FLIGHTDECK_REMOTE_MODEL=$REMOTE_MODEL"
 )
+if [ -n "$REMOTE_PROJECT" ]; then
+  ORCH_ENV_ARGS+=(--env "FLIGHTDECK_REMOTE_PROJECT=$REMOTE_PROJECT")
+fi
 if [ -n "${BLINKT_ADDR:-}" ]; then
   ORCH_ENV_ARGS+=(--env "BLINKT_ADDR=$BLINKT_ADDR")
 fi
 
-NEW_JSON="$(rex new "$SESSION" --window "builder" --cwd "$WORKDIR" --json \
+NEW_JSON="$(rex new "$SESSION" --window "$SESSION" --cwd "$WORKDIR" --json \
   "${ORCH_ENV_ARGS[@]}" \
   -- agy --model "Orchestrator (Neon)")"
 SESSION_ID="$(printf '%s' "$NEW_JSON" | jq -er '.session_id')"
 
-# 2. Top-Right Pane (55% width): Cloud Remote Agent TUI
-REMOTE_CMD=(agy --remote-agent)
-if [ -n "$REMOTE_PROJECT" ]; then
-  REMOTE_CMD+=(--project "$REMOTE_PROJECT")
-fi
-
+# 2. Top-Right Pane (55% width): Clickable PR Board
+#    (Remote Agent panes are spawned on demand above prs by the Orchestrator.)
 SPLIT_JSON="$(rex split -s "$SESSION_ID" --split=right --ratio 55 \
-  --label agents --cwd "$WORKDIR" --focus=false --json \
-  -- "${REMOTE_CMD[@]}")"
+  --label prs --cwd "$WORKDIR" --focus=false --json \
+  -- "$HOME/.config/rex/pr-board.sh" "$@")"
 
 ANCHOR_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.anchor_id // .anchor_block_id')"
-AGENTS_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.block_ids[0]')"
+PRS_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.block_ids[0]')"
 rex block rename -s "$SESSION_ID" "$ANCHOR_ID" orchestrator
 
-# 3. Bottom-Right Pane (30% of right column): Clickable PR Board
-rex split -s "$SESSION_ID" -b "$AGENTS_ID" --split=below --ratio 30 \
-  --label prs --cwd "$WORKDIR" --focus=false \
-  -- "$HOME/.config/rex/pr-board.sh" "$@"
+# 3. Bottom-Right Pane (50% of right column): Live Test Board
+TEST_ENV_ARGS=()
+if [ -n "${FLIGHTDECK_TEST_CMD:-}" ]; then
+  TEST_ENV_ARGS+=(--env "FLIGHTDECK_TEST_CMD=$FLIGHTDECK_TEST_CMD")
+fi
+rex split -s "$SESSION_ID" -b "$PRS_ID" --split=below --ratio 50 \
+  --label tests --cwd "$WORKDIR" --focus=false \
+  "${TEST_ENV_ARGS[@]}" \
+  -- "$HOME/.config/rex/test-board.sh" "$WORKDIR"
 
 # 4. Optional Blinkt! status watcher (only when local blinkt-status API is running)
 BLINKT_WATCH="$HOME/.config/rex/blinkt-watch.sh"
@@ -70,4 +90,4 @@ if [ -x "$BLINKT_WATCH" ] && command -v curl >/dev/null 2>&1; then
   fi
 fi
 
-printf 'Session "%s" (%s) ready: [orchestrator | agents / prs]\n' "$SESSION" "$SESSION_ID"
+printf 'Session "%s" (%s) ready: [orchestrator | prs / tests]\n' "$SESSION" "$SESSION_ID"
