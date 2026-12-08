@@ -11,6 +11,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -91,10 +92,11 @@ func main() {
 		interval := fs.Duration("interval", 2*time.Second, "refresh interval")
 		blinktOn := fs.Bool("blinkt", true, "drive local Blinkt! service if reachable")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		_ = fs.Parse(args)
 
-		runDash(*session, *brainDir, *lookback, *sinceNow, *interval, *blinktOn, *blinktAddr, *once)
+		runDash(*session, *brainDir, *lookback, *sinceNow, *interval, *blinktOn, *blinktAddr, *quotaInterval, *once)
 
 	case "prs":
 		fs := flag.NewFlagSet("prs", flag.ExitOnError)
@@ -150,7 +152,21 @@ func main() {
 	}
 }
 
-func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, interval time.Duration, blinktOn bool, blinktAddr string, once bool) {
+func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, interval time.Duration, blinktOn bool, blinktAddr string, quotaInterval time.Duration, once bool) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var quotaPoller *dash.QuotaPoller
+	if quotaInterval > 0 {
+		quotaPoller = dash.NewQuotaPoller()
+		quotaPoller.Interval = quotaInterval
+		if once {
+			quotaPoller.FetchOnce(ctx)
+		} else {
+			go quotaPoller.Start(ctx)
+		}
+	}
+
 	var since time.Time
 	if sinceNow {
 		since = time.Now().Add(-15 * time.Second)
@@ -183,6 +199,9 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 			Since:    since,
 			Now:      now,
 		})
+		if quotaPoller != nil {
+			snap.Quota = quotaPoller.Snapshot()
+		}
 
 		if blinkt != nil && blinkt.Reachable {
 			blinkt.RenewBase(snap.ActiveWorkers)
