@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
@@ -97,97 +96,8 @@ func deriveHookState(event string, raw []byte) string {
 }
 
 func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
-	if env("FLIGHTDECK_ROLE") != "orchestrator" {
-		_, _ = fmt.Fprintln(out, "{}")
-		return
-	}
-	var p hookPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		_, _ = fmt.Fprintln(out, "{}")
-		return
-	}
-
-	convID := strings.TrimSpace(p.ConversationID)
-	if convID == "" {
-		convID = strings.TrimSpace(p.ConversationIDSnake)
-	}
-	artDir := strings.TrimSpace(p.ArtifactDirectoryPath)
-	if artDir == "" {
-		artDir = strings.TrimSpace(p.ArtifactDirectorySnake)
-	}
-	trPath := strings.TrimSpace(p.TranscriptPath)
-	if trPath == "" {
-		trPath = strings.TrimSpace(p.TranscriptPathSnake)
-	}
-
-	// Allow writes inside the conversation's artifact directory (plans, retro reports, swarm plan.json).
-	if targetPath, _ := p.ToolCall.Args["Path"].(string); targetPath != "" && artDir != "" {
-		cleanTarget := filepath.Clean(targetPath)
-		cleanArt := filepath.Clean(artDir)
-		if cleanTarget == cleanArt || strings.HasPrefix(cleanTarget, cleanArt+string(filepath.Separator)) {
-			_, _ = fmt.Fprintln(out, "{}")
-			return
-		}
-	}
-
-	// Gather all candidate brain directories (handles both <brain>/<id> and <brain>/<id>/artifacts,
-	// plus both antigravity-cli and antigravity brain roots).
-	seenDirs := map[string]bool{}
-	var brainDirs []string
-	addDir := func(d string) {
-		d = strings.TrimSpace(d)
-		if d == "" || d == "." || d == string(filepath.Separator) {
-			return
-		}
-		d = filepath.Clean(d)
-		if !seenDirs[d] {
-			seenDirs[d] = true
-			brainDirs = append(brainDirs, d)
-		}
-	}
-	if artDir != "" {
-		addDir(filepath.Dir(artDir))
-		addDir(filepath.Dir(filepath.Dir(artDir)))
-	}
-	if trPath != "" {
-		// e.g. <brain>/<convID>/.system_generated/logs/transcript.jsonl
-		if idx := strings.Index(trPath, "/brain/"); idx >= 0 {
-			addDir(trPath[:idx+len("/brain")])
-			rest := trPath[idx+len("/brain/"):]
-			if slash := strings.IndexByte(rest, '/'); slash > 0 && convID == "" {
-				convID = rest[:slash]
-			}
-		}
-	}
-	addDir(dash.DefaultBrainDir())
-	if home, err := os.UserHomeDir(); err == nil {
-		addDir(filepath.Join(home, ".gemini", "antigravity-cli", "brain"))
-		addDir(filepath.Join(home, ".gemini", "antigravity", "brain"))
-	}
-
-	// Fail open if we cannot identify the conversation, or if it belongs to a CTO/Builder worker.
-	if convID == "" {
-		_, _ = fmt.Fprintln(out, "{}")
-		return
-	}
-	for _, bd := range brainDirs {
-		if dash.IsWorkerConversation(bd, convID) {
-			_, _ = fmt.Fprintln(out, "{}")
-			return
-		}
-	}
-
-	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
-	if ctoModel == "" {
-		ctoModel = "gemini-4-neon-high"
-	}
-	resp := map[string]string{
-		"decision": "deny",
-		"reason": fmt.Sprintf(
-			"FlightDeck Chief of Staff must not edit repository files directly. Delegate implementation to your persistent CTO worker via swarm (action: \"add\", name: \"cto\", model: %q) or post on the swarm board.",
-			ctoModel,
-		),
-	}
-	enc, _ := json.Marshal(resp)
-	_, _ = fmt.Fprintln(out, string(enc))
+	// Pass-through: PreToolUse runs with shared coordinator context for swarm workers,
+	// so blocking edit_file/write_file here blocks CTO and Builder workers.
+	// CoS delegation is enforced via ~/.gemini/config/rules/flightdeck-cos.md.
+	_, _ = fmt.Fprintln(out, "{}")
 }

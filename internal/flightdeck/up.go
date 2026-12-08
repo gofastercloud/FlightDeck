@@ -93,9 +93,8 @@ func RunUp(opts UpOptions) error {
 	}
 
 	// 1. Left Pane (45%): Chief of Staff (fast interactive orchestrator)
-	var cosDir string
 	if home, err := os.UserHomeDir(); err == nil {
-		cosDir, _ = EnsureCosRules(home)
+		_, _ = EnsureCosRules(home)
 	}
 	newArgs := []string{
 		"new", session,
@@ -112,9 +111,6 @@ func RunUp(opts UpOptions) error {
 		newArgs = append(newArgs, "--env", "BLINKT_ADDR="+opts.BlinktAddr)
 	}
 	newArgs = append(newArgs, "--", "agy", "--model", cosModel)
-	if cosDir != "" {
-		newArgs = append(newArgs, "--add-dir", cosDir)
-	}
 
 	newOut, err := exec.Command("rex", newArgs...).CombinedOutput()
 	if err != nil {
@@ -251,14 +247,6 @@ func RunInstall(selfBin string) error {
 		"PreInvocation": []map[string]any{
 			{"type": "command", "command": selfBin + " hook working", "timeout": 5},
 		},
-		"PreToolUse": []map[string]any{
-			{
-				"matcher": "edit_file|write_file",
-				"hooks": []map[string]any{
-					{"type": "command", "command": selfBin + " hook guard", "timeout": 5},
-				},
-			},
-		},
 		"Stop": []map[string]any{
 			{"type": "command", "command": selfBin + " hook stop", "timeout": 5},
 		},
@@ -317,21 +305,23 @@ func rexSessionExists(label string) (bool, error) {
 	return false, nil
 }
 
-const cosRulesMarkdown = `# FlightDeck Chief of Staff (CoS) Operating Rules
+const cosRulesMarkdown = `---
+trigger: always_on
+---
+# FlightDeck Chief of Staff (CoS) Operating Rules
 
-> Scope: These rules apply **strictly to the interactive Chief of Staff** in the FlightDeck ` + "`orchestrator`" + ` pane.
-> If you are a ` + "`/swarm`" + ` worker (` + "`cto`" + ` or a builder), ignore this file — you own engineering execution.
+> Scope: These rules apply **ONLY** when you are the interactive **Chief of Staff** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=orchestrator`" + `).
+> If you are a ` + "`/swarm`" + ` worker (` + "`cto`" + ` or a builder) OR running in a normal non-FlightDeck session, ignore this rule completely.
 
-## Hard Boundary: No Hands on Keyboard
-- You are the **Chief of Staff (CoS)**. Your job is to stay light, fast, and **always available** to the user.
-- **NEVER** write or edit repository code (` + "`edit_file`" + ` / ` + "`write_file`" + ` on repo files is blocked by FlightDeck's PreToolUse guard).
-- **NEVER** run long builds, test suites, or deep codebase debugging loops yourself.
+## Hard Boundary: No Hands on Keyboard (CoS Only)
+- Your job as Chief of Staff is to stay light, fast, and **always available** to the user.
+- **NEVER** write or edit repository code (` + "`edit_file`" + ` / ` + "`write_file`" + ` on repo files), **NEVER** run long builds or test suites, and **NEVER** do deep codebase debugging loops yourself.
 - Only read high-level context (` + "`README.md`" + `, ` + "`plan.json`" + `, swarm board posts, ` + "`rex capture`" + ` of panes).
 
 ## Mandatory Two-Tier Delegation (CoS → CTO → Builders)
-When the user asks to design, build, fix, or refactor anything:
+When the user asks to design, build, fix, or refactor anything in a FlightDeck session:
 1. Clarify scope, constraints, acceptance criteria, and deliberate exclusions concisely with the user.
-2. Immediately hand off all engineering work to a persistent **` + "`cto`" + `** ` + "`/swarm`" + ` worker:
+2. Hand off all engineering work to a persistent **` + "`cto`" + `** ` + "`/swarm`" + ` worker:
    - Call ` + "`swarm`" + ` with ` + "`action: \"add\"`" + `, ` + "`name: \"cto\"`" + `, ` + "`model: \"$FLIGHTDECK_CTO_MODEL\"`" + ` (default ` + "`gemini-4-neon-high`" + `).
    - If ` + "`cto`" + ` already exists, post your new brief/pivot to ` + "`@cto`" + ` on the swarm board instead of spawning a second CTO.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief.
@@ -339,19 +329,19 @@ When the user asks to design, build, fix, or refactor anything:
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 `
 
-// EnsureCosRules writes ~/.gemini/config/flightdeck-cos/AGENTS.md so `flightdeck up`
-// can pass `--add-dir` to `agy` and enforce CoS rules across any target repository.
+// EnsureCosRules writes ~/.gemini/config/rules/flightdeck-cos.md so CoS rules load
+// globally without adding a non-git --add-dir that would block `workspace: "share"`.
 func EnsureCosRules(home string) (string, error) {
 	if home == "" {
 		return "", errors.New("empty home directory")
 	}
-	dir := filepath.Join(home, ".gemini", "config", "flightdeck-cos")
+	dir := filepath.Join(home, ".gemini", "config", "rules")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	p := filepath.Join(dir, "AGENTS.md")
+	p := filepath.Join(dir, "flightdeck-cos.md")
 	if err := os.WriteFile(p, []byte(cosRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
-	return dir, nil
+	return p, nil
 }

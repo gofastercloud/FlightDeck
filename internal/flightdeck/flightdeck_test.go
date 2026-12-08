@@ -214,69 +214,24 @@ func TestRunPRBoardDynamicDetect(t *testing.T) {
 }
 
 func TestRunHookGuard(t *testing.T) {
-	brain := t.TempDir()
-	coordID := "coord-conv-1"
-	ctoID := "cto-conv-2"
-	coordArt := filepath.Join(brain, coordID)
-	ctoArt := filepath.Join(brain, ctoID)
-	_ = os.MkdirAll(filepath.Join(coordArt, ".system_generated", "swarm"), 0o755)
-	_ = os.MkdirAll(ctoArt, 0o755)
-	membersJSON := `{"title":"Test","members":{"coordinator":{"conversation_id":"coord-conv-1","role":"coordinator"},"cto":{"conversation_id":"cto-conv-2","role":"worker"}}}`
-	_ = os.WriteFile(filepath.Join(coordArt, ".system_generated", "swarm", "members.json"), []byte(membersJSON), 0o644)
-
-	orchEnv := func(k string) string {
-		switch k {
-		case "FLIGHTDECK_ROLE":
-			return "orchestrator"
-		case "FLIGHTDECK_CTO_MODEL":
-			return "gemini-4-neon-high"
-		}
-		return ""
-	}
-
-	// 1. Outside FlightDeck -> allow ({})
 	var out bytes.Buffer
-	RunHook("guard", strings.NewReader(`{"conversationId":"coord-conv-1","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`), &out, "", func(string) string { return "" })
+	RunHook("guard", strings.NewReader(`{"conversationId":"any","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`), &out, "", func(string) string { return "orchestrator" })
 	if strings.TrimSpace(out.String()) != "{}" {
-		t.Fatalf("expected allow outside FlightDeck, got %q", out.String())
-	}
-
-	// 2. CoS editing repo file -> DENY
-	out.Reset()
-	payload := `{"conversationId":"` + coordID + `","artifactDirectoryPath":"` + coordArt + `","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`
-	RunHook("guard", strings.NewReader(payload), &out, "", orchEnv)
-	if !strings.Contains(out.String(), `"decision":"deny"`) || !strings.Contains(out.String(), `gemini-4-neon-high`) {
-		t.Fatalf("expected deny for CoS repo edit, got %q", out.String())
-	}
-
-	// 3. CoS writing inside artifact directory -> allow
-	out.Reset()
-	artPayload := `{"conversationId":"` + coordID + `","artifactDirectoryPath":"` + coordArt + `","toolCall":{"name":"write_file","args":{"Path":"` + filepath.Join(coordArt, "retro.md") + `"}}}`
-	RunHook("guard", strings.NewReader(artPayload), &out, "", orchEnv)
-	if strings.TrimSpace(out.String()) != "{}" {
-		t.Fatalf("expected allow for CoS artifact write, got %q", out.String())
-	}
-
-	// 4. CTO swarm worker editing repo file -> allow
-	out.Reset()
-	ctoPayload := `{"conversationId":"` + ctoID + `","artifactDirectoryPath":"` + ctoArt + `","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`
-	RunHook("guard", strings.NewReader(ctoPayload), &out, "", orchEnv)
-	if strings.TrimSpace(out.String()) != "{}" {
-		t.Fatalf("expected allow for CTO worker repo edit, got %q", out.String())
+		t.Fatalf("expected pass-through allow, got %q", out.String())
 	}
 }
 
 func TestEnsureCosRules(t *testing.T) {
 	home := t.TempDir()
-	dir, err := EnsureCosRules(home)
+	path, err := EnsureCosRules(home)
 	if err != nil {
 		t.Fatalf("EnsureCosRules failed: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("missing AGENTS.md: %v", err)
+		t.Fatalf("missing flightdeck-cos.md: %v", err)
 	}
 	if !strings.Contains(string(data), "Hard Boundary: No Hands on Keyboard") || !strings.Contains(string(data), `"cto"`) {
-		t.Fatalf("unexpected AGENTS.md content:\n%s", string(data))
+		t.Fatalf("unexpected flightdeck-cos.md content:\n%s", string(data))
 	}
 }
