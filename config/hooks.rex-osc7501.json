@@ -3,14 +3,14 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "~/.config/rex/agy-osc7501.sh working",
+        "command": "~/.local/bin/flightdeck hook working",
         "timeout": 5
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "~/.config/rex/agy-osc7501.sh stop",
+        "command": "~/.local/bin/flightdeck hook stop",
         "timeout": 5
       }
     ]
