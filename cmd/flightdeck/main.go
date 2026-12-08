@@ -1,0 +1,223 @@
+// Command flightdeck is a single zero-dependency Go binary powering the
+// FlightDeck Rex + Google Antigravity Chief of Staff workspace:
+//
+//   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace
+//   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
+//   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
+//   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
+//   flightdeck hook <working|stop>            Antigravity OSC 7501 & Blinkt! lifecycle hook
+//   flightdeck ls                             List active FD-* Rex sessions
+//   flightdeck install                        Register hooks in ~/.gemini/config/hooks.json
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+)
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `Usage: flightdeck <subcommand> [flags]
+
+Subcommands:
+  up       Launch the 4-pane FD-<repo> Rex workspace (Chief of Staff + agents + prs + tests)
+  dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
+  prs      Run the clickable OSC 8 GitHub Pull Request dashboard
+  tests    Run the auto-updating project test dashboard
+  hook     Handle Antigravity PreInvocation ("working") and Stop ("stop") hooks
+  ls       List active FlightDeck Rex sessions
+  install  Register FlightDeck hooks in ~/.gemini/config/hooks.json and bridge Rex skill`)
+}
+
+func termWidth() int {
+	if v := os.Getenv("COLUMNS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 40 {
+			return n
+		}
+	}
+	return 84
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	sub := os.Args[1]
+	args := os.Args[2:]
+
+	switch sub {
+	case "up":
+		fs := flag.NewFlagSet("up", flag.ExitOnError)
+		session := fs.String("session", os.Getenv("BUILDER_SESSION"), "override Rex session name (default FD-<repo>)")
+		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default Hydrogen model for /swarm workers")
+		testCmd := fs.String("test-cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
+		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+		_ = fs.Parse(args)
+
+		rest := fs.Args()
+		workdir := "."
+		var repos []string
+		if len(rest) > 0 {
+			workdir = rest[0]
+			repos = rest[1:]
+		}
+		if err := flightdeck.RunUp(flightdeck.UpOptions{
+			Session:     *session,
+			Workdir:     workdir,
+			Repos:       repos,
+			WorkerModel: *workerModel,
+			TestCmd:     *testCmd,
+			BlinktAddr:  *blinktAddr,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "dash":
+		fs := flag.NewFlagSet("dash", flag.ExitOnError)
+		session := fs.String("session", os.Getenv("FLIGHTDECK_SESSION"), "FlightDeck session label")
+		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+		lookback := fs.Duration("lookback", 60*time.Minute, "include conversations active within this duration")
+		sinceNow := fs.Bool("since-now", false, "only track conversations active from startup onward")
+		interval := fs.Duration("interval", 2*time.Second, "refresh interval")
+		blinktOn := fs.Bool("blinkt", true, "drive local Blinkt! service if reachable")
+		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+		once := fs.Bool("once", false, "render once and exit")
+		_ = fs.Parse(args)
+
+		runDash(*session, *brainDir, *lookback, *sinceNow, *interval, *blinktOn, *blinktAddr, *once)
+
+	case "prs":
+		fs := flag.NewFlagSet("prs", flag.ExitOnError)
+		once := fs.Bool("once", false, "render once and exit")
+		interval := fs.Duration("interval", 30*time.Second, "refresh interval")
+		_ = fs.Parse(args)
+
+		repos := flightdeck.DetectRepos(fs.Args())
+		flightdeck.RunPRBoard(repos, *interval, *once, os.Stdout, nil)
+
+	case "tests":
+		fs := flag.NewFlagSet("tests", flag.ExitOnError)
+		once := fs.Bool("once", false, "run once and exit")
+		cmdOverride := fs.String("cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
+		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
+		_ = fs.Parse(args)
+
+		workdir := "."
+		if fs.NArg() > 0 {
+			workdir = fs.Arg(0)
+		}
+		os.Exit(flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *once, os.Stdout))
+
+	case "hook":
+		event := "working"
+		if len(args) > 0 {
+			event = args[0]
+		}
+		flightdeck.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
+
+	case "ls":
+		if err := flightdeck.RunList(); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck ls: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "install":
+		fs := flag.NewFlagSet("install", flag.ExitOnError)
+		binPath := fs.String("bin", "", "path to flightdeck binary (defaults to ~/.local/bin/flightdeck)")
+		_ = fs.Parse(args)
+		if err := flightdeck.RunInstall(*binPath); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "-h", "--help", "help":
+		usage()
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", sub)
+		usage()
+		os.Exit(2)
+	}
+}
+
+func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, interval time.Duration, blinktOn bool, blinktAddr string, once bool) {
+	var since time.Time
+	if sinceNow {
+		since = time.Now().Add(-15 * time.Second)
+	} else if lookback > 0 {
+		since = time.Now().Add(-lookback)
+	}
+
+	var blinkt *dash.BlinktClient
+	if blinktOn && !once {
+		blinkt = dash.NewBlinktClient(blinktAddr, session)
+		blinkt.Probe()
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer func() {
+		if blinkt != nil {
+			blinkt.Clear()
+		}
+	}()
+
+	prevWorkers := 0
+	renderTick := func() {
+		now := time.Now()
+		if !sinceNow && lookback > 0 {
+			since = now.Add(-lookback)
+		}
+		snap := dash.ScanBrain(dash.ScanOptions{
+			BrainDir: brainDir,
+			Since:    since,
+			Now:      now,
+		})
+
+		if blinkt != nil && blinkt.Reachable {
+			blinkt.RenewBase(snap.ActiveWorkers)
+			if snap.ActiveWorkers > prevWorkers {
+				blinkt.TriggerEffect("wipe-right", "green", "worker-started")
+			} else if snap.ActiveWorkers < prevWorkers {
+				blinkt.TriggerEffect("wipe-left", "red", "worker-finished")
+			}
+			prevWorkers = snap.ActiveWorkers
+		}
+
+		out := dash.Render(snap, dash.RenderOptions{
+			Session:      session,
+			Width:        termWidth(),
+			BlinktActive: blinkt != nil && blinkt.Reachable,
+		})
+		if !once {
+			fmt.Print("\033[H\033[2J")
+		}
+		fmt.Print(out)
+	}
+
+	renderTick()
+	if once {
+		return
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sigCh:
+			return
+		case <-ticker.C:
+			renderTick()
+		}
+	}
+}
