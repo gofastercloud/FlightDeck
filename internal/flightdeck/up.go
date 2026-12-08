@@ -12,13 +12,15 @@ import (
 
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
-	Session      string
-	Workdir      string
-	Repos        []string
-	WorkerModel  string
-	TestCmd      string
-	BlinktAddr   string
-	SelfBin      string
+	Session     string
+	Workdir     string
+	Repos       []string
+	CosModel    string
+	CtoModel    string
+	WorkerModel string
+	TestCmd     string
+	BlinktAddr  string
+	SelfBin     string
 }
 
 // DeriveSessionName computes FD-<repo> when session is empty.
@@ -77,12 +79,20 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
+	cosModel := opts.CosModel
+	if cosModel == "" {
+		cosModel = "Gemini 4 Neon (Medium)"
+	}
+	ctoModel := opts.CtoModel
+	if ctoModel == "" {
+		ctoModel = "gemini-4-neon-high"
+	}
 	workerModel := opts.WorkerModel
 	if workerModel == "" {
 		workerModel = "gemini-4-hydrogen-medium"
 	}
 
-	// 1. Left Pane (45%): Chief of Staff (Orchestrator Neon)
+	// 1. Left Pane (45%): Chief of Staff (fast interactive orchestrator)
 	newArgs := []string{
 		"new", session,
 		"--window", session,
@@ -90,12 +100,14 @@ func RunUp(opts UpOptions) error {
 		"--json",
 		"--env", "FLIGHTDECK_SESSION=" + session,
 		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_COS_MODEL=" + cosModel,
+		"--env", "FLIGHTDECK_CTO_MODEL=" + ctoModel,
 		"--env", "FLIGHTDECK_WORKER_MODEL=" + workerModel,
 	}
 	if opts.BlinktAddr != "" {
 		newArgs = append(newArgs, "--env", "BLINKT_ADDR="+opts.BlinktAddr)
 	}
-	newArgs = append(newArgs, "--", "agy", "--model", "Orchestrator (Neon)")
+	newArgs = append(newArgs, "--", "agy", "--model", cosModel)
 
 	newOut, err := exec.Command("rex", newArgs...).CombinedOutput()
 	if err != nil {

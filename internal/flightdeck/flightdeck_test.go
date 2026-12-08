@@ -137,8 +137,78 @@ func TestDetectTestCommand(t *testing.T) {
 	if got := DetectTestCommand(dir, "custom test"); got != "custom test" {
 		t.Fatalf("override failed: %q", got)
 	}
+
+	// Lowest priority: go.mod
 	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644)
-	if got := DetectTestCommand(dir, ""); got != "go test ./..." {
+	if got := DetectTestCommand(dir, ""); got != "go test -timeout 2m ./..." {
 		t.Fatalf("go.mod detection failed: %q", got)
+	}
+
+	// Makefile beats go.mod
+	_ = os.WriteFile(filepath.Join(dir, "Makefile"), []byte("test:\n\tgo test ./...\n"), 0o644)
+	if got := DetectTestCommand(dir, ""); got != "make test" {
+		t.Fatalf("Makefile detection failed: %q", got)
+	}
+
+	// scripts/flightdeck_test.sh beats Makefile
+	_ = os.MkdirAll(filepath.Join(dir, "scripts"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "scripts", "flightdeck_test.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	if got := DetectTestCommand(dir, ""); got != "./scripts/flightdeck_test.sh" {
+		t.Fatalf("flightdeck_test.sh detection failed: %q", got)
+	}
+
+	// .flightdeck.env beats scripts/flightdeck_test.sh
+	_ = os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("# comment\nexport FLIGHTDECK_TEST_CMD=\"./scripts/custom.sh\"\n"), 0o644)
+	if got := DetectTestCommand(dir, ""); got != "./scripts/custom.sh" {
+		t.Fatalf(".flightdeck.env detection failed: %q", got)
+	}
+}
+
+func TestRepoFingerprintGreenfield(t *testing.T) {
+	dir := t.TempDir()
+	fp0 := RepoFingerprint(dir)
+	if fp0 != "" {
+		t.Fatalf("expected empty fingerprint for empty dir, got %q", fp0)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n"), 0o644)
+	fp1 := RepoFingerprint(dir)
+	if fp1 == "" {
+		t.Fatalf("expected non-empty fingerprint after creating go.mod")
+	}
+	_ = os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TEST_CMD=true\n"), 0o644)
+	fp2 := RepoFingerprint(dir)
+	if fp2 == "" || fp2 == fp1 {
+		t.Fatalf("expected fingerprint to change after adding .flightdeck.env: fp1=%q fp2=%q", fp1, fp2)
+	}
+}
+
+func TestRunTestBoardTimeout(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	code := RunTestBoard(dir, "sleep 5", time.Second, 150*time.Millisecond, true, &out)
+	if code != 1 {
+		t.Fatalf("expected exit code 1 on timeout, got %d", code)
+	}
+	if !strings.Contains(out.String(), "timed out after") {
+		t.Fatalf("expected timeout notice in output:\n%s", out.String())
+	}
+}
+
+func TestRunPRBoardDynamicDetect(t *testing.T) {
+	var out bytes.Buffer
+	detected := false
+	detect := func() []string {
+		detected = true
+		return []string{"gofastercloud/qaudit"}
+	}
+	fetcher := func(repo string) ([]PRItem, error) {
+		return []PRItem{{Number: 1, Title: "Initial PR", HeadRefName: "main"}}, nil
+	}
+	RunPRBoard(nil, detect, time.Second, true, &out, fetcher)
+	if !detected {
+		t.Fatalf("expected detect callback to be invoked when repos is empty")
+	}
+	if !strings.Contains(out.String(), "gofastercloud/qaudit") || !strings.Contains(out.String(), "Initial PR") {
+		t.Fatalf("expected dynamically detected repo PR in output:\n%s", out.String())
 	}
 }

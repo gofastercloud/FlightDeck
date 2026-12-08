@@ -1,6 +1,7 @@
 package flightdeck
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,19 +16,53 @@ import (
 	"time"
 )
 
+// readFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
+func readFlightdeckEnvKey(workdir, key string) string {
+	data, err := os.ReadFile(filepath.Join(workdir, ".flightdeck.env"))
+	if err != nil {
+		return ""
+	}
+	prefix := key + "="
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		return strings.TrimSpace(val)
+	}
+	return ""
+}
+
 // DetectTestCommand picks the right test command for workdir.
+// Precedence: explicit override -> .flightdeck.env -> scripts/flightdeck_test.sh ->
+// scripts/test.sh -> Makefile (test:) -> go.mod -> pytest -> package.json.
 func DetectTestCommand(workdir, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override)
+	}
+	if envCmd := readFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
+		return envCmd
+	}
+	isExec := func(rel string) bool {
+		info, err := os.Stat(filepath.Join(workdir, rel))
+		return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 	}
 	exists := func(rel string) bool {
 		_, err := os.Stat(filepath.Join(workdir, rel))
 		return err == nil
 	}
-	if exists("go.mod") {
-		return "go test ./..."
+	if isExec("scripts/flightdeck_test.sh") {
+		return "./scripts/flightdeck_test.sh"
 	}
-	if info, err := os.Stat(filepath.Join(workdir, "scripts/test.sh")); err == nil && info.Mode()&0o111 != 0 {
+	if isExec("scripts/test.sh") {
 		return "./scripts/test.sh"
 	}
 	if data, err := os.ReadFile(filepath.Join(workdir, "Makefile")); err == nil {
@@ -36,6 +71,9 @@ func DetectTestCommand(workdir, override string) string {
 				return "make test"
 			}
 		}
+	}
+	if exists("go.mod") {
+		return "go test -timeout 2m ./..."
 	}
 	if exists("pyproject.toml") || exists("pytest.ini") || exists("conftest.py") {
 		if _, err := exec.LookPath("uv"); err == nil {
@@ -54,29 +92,55 @@ func DetectTestCommand(workdir, override string) string {
 	return ""
 }
 
-// RepoFingerprint hashes git HEAD + status + dirty file mtimes so tests only re-run on real edits.
+// RepoFingerprint hashes git HEAD (if present), git status + dirty file mtimes,
+// and key root project files so tests trigger even on greenfield repos with no commits.
 func RepoFingerprint(workdir string) string {
 	h := sha256.New()
-	headCmd := exec.Command("git", "-C", workdir, "rev-parse", "HEAD")
-	if head, err := headCmd.Output(); err == nil {
+	wrote := false
+
+	if head, err := exec.Command("git", "-C", workdir, "rev-parse", "HEAD").Output(); err == nil {
 		h.Write(head)
-		stCmd := exec.Command("git", "-C", workdir, "status", "--porcelain")
-		if st, err := stCmd.Output(); err == nil {
-			h.Write(st)
-			for _, line := range strings.Split(strings.TrimSpace(string(st)), "\n") {
-				fields := strings.Fields(line)
-				if len(fields) == 0 {
-					continue
-				}
-				rel := fields[len(fields)-1]
-				if info, err := os.Stat(filepath.Join(workdir, rel)); err == nil {
-					fmt.Fprintf(h, "%s:%d:%d\n", rel, info.ModTime().UnixNano(), info.Size())
+		wrote = true
+	}
+	if st, err := exec.Command("git", "-C", workdir, "status", "--porcelain").Output(); err == nil {
+		h.Write(st)
+		wrote = true
+		for _, line := range strings.Split(strings.TrimSpace(string(st)), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			rel := fields[len(fields)-1]
+			if info, err := os.Stat(filepath.Join(workdir, rel)); err == nil {
+				fmt.Fprintf(h, "%s:%d:%d\n", rel, info.ModTime().UnixNano(), info.Size())
+			}
+		}
+	}
+
+	// Always hash key project trigger files so greenfield additions wake up the runner.
+	for _, rel := range []string{".flightdeck.env", "scripts/flightdeck_test.sh", "scripts/test.sh", "Makefile", "go.mod", "pyproject.toml", "package.json"} {
+		if info, err := os.Stat(filepath.Join(workdir, rel)); err == nil {
+			fmt.Fprintf(h, "key:%s:%d:%d:%d\n", rel, info.ModTime().UnixNano(), info.Size(), info.Mode())
+			wrote = true
+		}
+	}
+
+	if !wrote {
+		// Non-git empty/greenfield directory fallback: hash top-level entries.
+		if entries, err := os.ReadDir(workdir); err == nil {
+			for _, e := range entries {
+				if info, err := e.Info(); err == nil {
+					fmt.Fprintf(h, "dir:%s:%d:%d\n", e.Name(), info.ModTime().UnixNano(), info.Size())
+					wrote = true
 				}
 			}
 		}
-		return hex.EncodeToString(h.Sum(nil))
 	}
-	return ""
+
+	if !wrote {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // TestResult holds the latest test run state.
@@ -132,9 +196,17 @@ func RenderTestBoard(res TestResult, now time.Time) string {
 }
 
 // RunTestBoard runs the auto-updating test pane loop (or once if once=true).
-func RunTestBoard(workdir, cmdOverride string, poll time.Duration, once bool, out io.Writer) int {
+func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once bool, out io.Writer) int {
 	if poll <= 0 {
 		poll = 3 * time.Second
+	}
+	if timeout <= 0 {
+		timeout = 3 * time.Minute
+	}
+
+	if !once {
+		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
+		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
 	}
 
 	var res TestResult
@@ -158,13 +230,18 @@ func RunTestBoard(workdir, cmdOverride string, poll time.Duration, once bool, ou
 		draw()
 
 		start := time.Now()
-		c := exec.Command("bash", "-lc", cmdStr)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		c := exec.CommandContext(ctx, "bash", "-lc", cmdStr)
 		c.Dir = workdir
 		raw, err := c.CombinedOutput()
 		res.Duration = time.Since(start)
 		res.LastRun = time.Now()
 		res.Output = string(raw)
-		if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			res.Status = "FAIL"
+			res.Output = strings.TrimRight(res.Output, "\n") + fmt.Sprintf("\n[flightdeck] test command timed out after %s\n", timeout)
+		} else if err != nil {
 			res.Status = "FAIL"
 		} else {
 			res.Status = "PASS"

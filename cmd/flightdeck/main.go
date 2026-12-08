@@ -59,7 +59,9 @@ func main() {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
 		session := fs.String("session", os.Getenv("BUILDER_SESSION"), "override Rex session name (default FD-<repo>)")
-		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default Hydrogen model for /swarm workers")
+		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
+		ctoModel := fs.String("cto-model", os.Getenv("FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
+		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
 		testCmd := fs.String("test-cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		_ = fs.Parse(args)
@@ -75,6 +77,8 @@ func main() {
 			Session:     *session,
 			Workdir:     workdir,
 			Repos:       repos,
+			CosModel:    *cosModel,
+			CtoModel:    *ctoModel,
 			WorkerModel: *workerModel,
 			TestCmd:     *testCmd,
 			BlinktAddr:  *blinktAddr,
@@ -104,21 +108,29 @@ func main() {
 		interval := fs.Duration("interval", 30*time.Second, "refresh interval")
 		_ = fs.Parse(args)
 
-		repos := flightdeck.DetectRepos(fs.Args())
-		flightdeck.RunPRBoard(repos, *interval, *once, os.Stdout, nil)
+		explicit := fs.Args()
+		detect := func() []string { return flightdeck.DetectRepos(explicit) }
+		flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
 
 	case "tests":
 		fs := flag.NewFlagSet("tests", flag.ExitOnError)
 		once := fs.Bool("once", false, "run once and exit")
 		cmdOverride := fs.String("cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
+		defaultTimeout := 3 * time.Minute
+		if v := os.Getenv("FLIGHTDECK_TEST_TIMEOUT"); v != "" {
+			if d, err := time.ParseDuration(v); err == nil && d > 0 {
+				defaultTimeout = d
+			}
+		}
+		timeout := fs.Duration("timeout", defaultTimeout, "max duration for a single test run")
 		_ = fs.Parse(args)
 
 		workdir := "."
 		if fs.NArg() > 0 {
 			workdir = fs.Arg(0)
 		}
-		os.Exit(flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *once, os.Stdout))
+		os.Exit(flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *timeout, *once, os.Stdout))
 
 	case "hook":
 		event := "working"
@@ -182,6 +194,10 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	if !once {
+		fmt.Print("\033[?1049h\033[?25l")
+		defer fmt.Print("\033[?25h\033[?1049l")
+	}
 	defer func() {
 		if blinkt != nil {
 			blinkt.Clear()

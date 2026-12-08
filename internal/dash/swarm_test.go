@@ -160,8 +160,8 @@ func TestSwarmEnrichmentAndScoping(t *testing.T) {
 	if snap.ExternalSessions != 1 || snap.ExternalActive != 1 {
 		t.Fatalf("expected 1 external session (1 active), got %d (%d active)", snap.ExternalSessions, snap.ExternalActive)
 	}
-	if snap.TotalWorkers != 3 || snap.ActiveWorkers != 2 {
-		t.Fatalf("expected 2 active / 3 total workers (excluding killed), got %d/%d", snap.ActiveWorkers, snap.TotalWorkers)
+	if snap.TotalWorkers != 3 || snap.ActiveWorkers != 1 || snap.WaitingWorkers != 1 {
+		t.Fatalf("expected 1 working, 1 waiting / 3 total workers, got %d working, %d waiting / %d total", snap.ActiveWorkers, snap.WaitingWorkers, snap.TotalWorkers)
 	}
 	for _, ev := range snap.RecentEvents {
 		if strings.Contains(ev.Summary, "external.txt") {

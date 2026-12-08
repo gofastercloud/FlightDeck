@@ -57,6 +57,7 @@ type Snapshot struct {
 	BoardPosts       []BoardPost
 	Agents           []AgentSummary
 	ActiveWorkers    int
+	WaitingWorkers   int
 	TotalWorkers     int
 	ExternalSessions int
 	ExternalActive   int
@@ -222,10 +223,10 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		allEvents = populateFallbackSnapshot(&snap, parsedByID, parsedOrder, subagentByConvID)
 	}
 
-	// Sort: Chief of Staff first, then working workers, then most recently active.
+	// Sort: Chief of Staff first, then CTO, then workers by state and recency.
 	sort.Slice(snap.Agents, func(i, j int) bool {
 		if snap.Agents[i].Role != snap.Agents[j].Role {
-			return snap.Agents[i].Role == "chief"
+			return roleRank(snap.Agents[i].Role) < roleRank(snap.Agents[j].Role)
 		}
 		if snap.Agents[i].State != snap.Agents[j].State {
 			return stateRank(snap.Agents[i].State) < stateRank(snap.Agents[j].State)
@@ -374,7 +375,11 @@ func populateSwarmSnapshot(
 				}
 			}
 		} else {
-			a.Role = "worker"
+			if isCTOName(name) {
+				a.Role = "cto"
+			} else {
+				a.Role = "worker"
+			}
 			a.Name = name
 			a.State = deriveSwarmWorkerState(m, a.State, hasTranscript)
 			if !isSwarmMemberKilled(m) && primary.BoardHead > m.LastReadSeq {
@@ -480,9 +485,13 @@ func populateFallbackSnapshot(
 			a.Role = "chief"
 			a.Name = "Chief of Staff"
 		} else {
-			a.Role = "worker"
 			workerNum++
 			a.Name = inferWorkerName(pc.firstUser, swarmNames, workerNum, a.ID)
+			if isCTOName(a.Name) {
+				a.Role = "cto"
+			} else {
+				a.Role = "worker"
+			}
 			if sub, ok := subagentByConvID[a.ID]; ok {
 				if strings.HasPrefix(a.Name, "worker") {
 					if n := subagentWorkerName(sub.Role); n != "" {
@@ -509,11 +518,30 @@ func recordAgent(snap *Snapshot, a AgentSummary) {
 	snap.TotalCacheRead += a.CacheReadTokens
 	snap.TotalOutput += a.OutputTokens
 	snap.TotalToolCalls += a.ToolCalls
-	if a.Role == "worker" {
+	if a.Role == "worker" || a.Role == "cto" {
 		snap.TotalWorkers++
-		if a.State == StateWorking || a.State == StateWaiting {
+		switch a.State {
+		case StateWorking:
 			snap.ActiveWorkers++
+		case StateWaiting:
+			snap.WaitingWorkers++
 		}
+	}
+}
+
+func isCTOName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	return lower == "cto" || strings.HasPrefix(lower, "cto-") || strings.HasPrefix(lower, "cto_")
+}
+
+func roleRank(role string) int {
+	switch role {
+	case "chief":
+		return 0
+	case "cto":
+		return 1
+	default:
+		return 2
 	}
 }
 

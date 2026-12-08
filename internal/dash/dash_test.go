@@ -75,9 +75,30 @@ func TestScanBrainAndRender(t *testing.T) {
 	}
 
 	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 90, BlinktActive: true})
-	for _, want := range []string{"FD-FlightDeck", "PR Board Refresh", "Chief of Staff", "worker-pr", "Hydrogen M", "edit_file: pr-board.sh", "● blinkt"} {
+	for _, want := range []string{"FD-FlightDeck", "PR Board Refresh", "Chief of Staff", "worker-pr", "Hydrogen M", "edit_file: pr-board.sh", "● blinkt", "1 working"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestCTOHierarchyRender(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt:    now,
+		ActiveWorkers:  1,
+		WaitingWorkers: 1,
+		TotalWorkers:   2,
+		Agents: []AgentSummary{
+			{Name: "Chief of Staff", Role: "chief", State: StateIdle, Model: "gemini-4-neon-medium", LastActivity: now},
+			{Name: "cto", Role: "cto", State: StateWaiting, Model: "gemini-4-neon-high", LastActivity: now},
+			{Name: "cli-builder", Role: "worker", State: StateWorking, Model: "gemini-4-hydrogen-medium", LastActivity: now},
+		},
+	}
+	out := Render(snap, RenderOptions{Session: "FD-Test", Width: 90})
+	for _, want := range []string{"1 working", "1 waiting", "2 total", "Chief of Staff", "cto", "  cli-builder"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered CTO hierarchy missing %q:\n%s", want, out)
 		}
 	}
 }

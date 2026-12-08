@@ -123,7 +123,9 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 }
 
 // RunPRBoard runs the live PR dashboard loop (or once if once=true).
-func RunPRBoard(repos []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
+// If repos is empty and detectRepos is non-nil, it re-probes on each refresh
+// so greenfield repos appear automatically once a GitHub remote is configured.
+func RunPRBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
 	if fetcher == nil {
 		fetcher = DefaultPRFetcher
 	}
@@ -131,7 +133,15 @@ func RunPRBoard(repos []string, interval time.Duration, once bool, out io.Writer
 		interval = 30 * time.Second
 	}
 
+	if !once {
+		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
+		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
+	}
+
 	renderOnce := func() {
+		if len(repos) == 0 && detectRepos != nil {
+			repos = detectRepos()
+		}
 		var results []RepoPRs
 		for _, repo := range repos {
 			prs, err := fetcher(repo)

@@ -73,10 +73,14 @@ func Render(s Snapshot, opts RenderOptions) string {
 			extStr = fmt.Sprintf("  %s(+%d ext)%s", ansiDim, s.ExternalSessions, ansiReset)
 		}
 	}
+	waitStr := ""
+	if s.WaitingWorkers > 0 {
+		waitStr = fmt.Sprintf(" · %s%d waiting%s", ansiYellow, s.WaitingWorkers, ansiReset)
+	}
 	fmt.Fprintf(&b,
-		"%sWorkers:%s %s%d active%s / %d total   %sTools:%s %d   %sTokens:%s %s (%d%% cache)%s\n",
+		"%sWorkers:%s %s%d working%s%s / %d total   %sTools:%s %d   %sTokens:%s %s (%d%% cache)%s\n",
 		ansiDim, ansiReset,
-		ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers,
+		ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, waitStr, s.TotalWorkers,
 		ansiDim, ansiReset, s.TotalToolCalls,
 		ansiDim, ansiReset, formatTokens(totalTok), cachePct, extStr,
 	)
@@ -97,10 +101,21 @@ func Render(s Snapshot, opts RenderOptions) string {
 	if len(s.Agents) == 0 {
 		b.WriteString(ansiDim + "  Waiting for Chief of Staff / local /swarm activity...\n" + ansiReset)
 	} else {
+		hasCTO := false
+		for _, a := range s.Agents {
+			if a.Role == "cto" {
+				hasCTO = true
+				break
+			}
+		}
 		fmt.Fprintf(&b, "%s%-15s %-10s %-14s %5s %7s %-22s %5s%s\n",
 			ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", "LAST ACTION", "AGE", ansiReset)
 		for _, a := range s.Agents {
-			name := truncate(a.Name, 15)
+			displayName := a.Name
+			if hasCTO && a.Role == "worker" {
+				displayName = "  " + a.Name
+			}
+			name := truncate(displayName, 15)
 			stateStr := renderStateBadge(a.State)
 			model := truncate(friendlyModel(a.Model), 14)
 			toks := formatTokens(a.InputTokens + a.OutputTokens)
