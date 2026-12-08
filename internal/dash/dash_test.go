@@ -128,3 +128,20 @@ func TestBlinktClient(t *testing.T) {
 		t.Errorf("unexpected base clear: %+v", calls[5])
 	}
 }
+
+func TestDefaultBrainDir(t *testing.T) {
+	home := t.TempDir()
+	legacy := filepath.Join(home, ".gemini", "antigravity", "brain")
+	cli := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+
+	if got := defaultBrainDir(home); got != legacy {
+		t.Fatalf("expected fallback %q, got %q", legacy, got)
+	}
+
+	if err := os.MkdirAll(cli, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := defaultBrainDir(home); got != cli {
+		t.Fatalf("expected cli dir %q when present, got %q", cli, got)
+	}
+}

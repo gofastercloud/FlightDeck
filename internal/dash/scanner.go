@@ -57,6 +57,7 @@ type Snapshot struct {
 	TotalToolCalls  int
 	ActivityBuckets []int // newest bucket last
 	RecentEvents    []EventEntry
+	Quota           *QuotaSnapshot
 }
 
 type transcriptEntry struct {
@@ -88,11 +89,20 @@ type ScanOptions struct {
 	MaxEvents   int           // max recent events to keep (default 6)
 }
 
-// DefaultBrainDir returns ~/.gemini/antigravity/brain.
+// DefaultBrainDir returns ~/.gemini/antigravity-cli/brain when present,
+// falling back to ~/.gemini/antigravity/brain.
 func DefaultBrainDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
+	}
+	return defaultBrainDir(home)
+}
+
+func defaultBrainDir(home string) string {
+	cliDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	if info, err := os.Stat(cliDir); err == nil && info.IsDir() {
+		return cliDir
 	}
 	return filepath.Join(home, ".gemini", "antigravity", "brain")
 }
