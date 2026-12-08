@@ -70,7 +70,7 @@ if ! blinkt_reachable; then
   exit 0
 fi
 
-trap 'cleanup; exit 0' EXIT INT TERM HUP
+trap 'cleanup; exit 0' EXIT INT TERM
 
 # Count remote agent blocks in the session (labels matching agents, agents-*, agent-*).
 # Prints the integer count on stdout; returns non-zero if the session no longer exists.

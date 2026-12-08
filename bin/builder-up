@@ -48,7 +48,7 @@ SPLIT_JSON="$(rex split -s "$SESSION_ID" --split=right --ratio 55 \
   --label agents --cwd "$WORKDIR" --focus=false --json \
   -- "${REMOTE_CMD[@]}")"
 
-ANCHOR_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.anchor_block_id')"
+ANCHOR_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.anchor_id // .anchor_block_id')"
 AGENTS_ID="$(printf '%s' "$SPLIT_JSON" | jq -er '.block_ids[0]')"
 rex block rename -s "$SESSION_ID" "$ANCHOR_ID" orchestrator
 
