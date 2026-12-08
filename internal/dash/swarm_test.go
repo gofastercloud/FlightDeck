@@ -1,0 +1,265 @@
+package dash
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writeSwarmFile(t *testing.T, brainDir, coordID, relPath, content string, mtime time.Time) {
+	t.Helper()
+	p := filepath.Join(brainDir, coordID, ".system_generated", relPath)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !mtime.IsZero() {
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSwarmEnrichmentAndScoping(t *testing.T) {
+	brain := t.TempDir()
+	now := time.Date(2026, 12, 8, 15, 5, 0, 0, time.UTC)
+
+	// Coordinator transcript: last step is PLANNER_RESPONSE with no tool calls -> StateWaiting.
+	// Even though members.json says phase:"RUNNING", coordinator must keep transcript-derived StateWaiting.
+	writeTranscript(t, brain, "coord-aaa", now.Add(-30*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:00:00Z","content":"Build quota dash"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T15:04:30Z","model":"gemini-pro-orchestrator-neon","input_tokens":5000,"cache_read_tokens":3000,"output_tokens":200,"tool_calls":[]}`,
+	})
+
+	// Worker 1: quota-dash (KILLED in members.json, even though transcript was recent)
+	writeTranscript(t, brain, "work-qdash", now.Add(-40*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:00:10Z","content":"Implement quota parser"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T15:04:20Z","model":"gemini-4-hydrogen-medium","input_tokens":4000,"cache_read_tokens":2000,"output_tokens":150,"tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/internal/dash/quota.go\""}}]}`,
+	})
+
+	// Worker 2: quota-wire (RUNNING in members.json, working on live tool)
+	writeTranscript(t, brain, "work-qwire", now.Add(-10*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:01:00Z","content":"Wire quota poller"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T15:04:50Z","model":"gemini-4-hydrogen-medium","input_tokens":3000,"cache_read_tokens":1000,"output_tokens":100,"tool_calls":[{"name":"run_command","args":{"toolSummary":"\"Unit test execution\""}}]}`,
+	})
+
+	// Worker 3: quota-ui (WAITING in members.json, no transcript written yet)
+	// Should still appear with model fallback, WAITING state, task, and unread board count.
+
+	// External unrelated conversation (active working) — must be excluded from Agents/Workers/RecentEvents.
+	writeTranscript(t, brain, "ext-999", now.Add(-5*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:04:55Z","content":"Unrelated task"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-12-08T15:04:55Z","model":"gemini-4-hydrogen-high","input_tokens":99000,"cache_read_tokens":0,"output_tokens":9000,"tool_calls":[{"name":"read_file","args":{"Path":"\"/secret/external.txt\""}}]}`,
+	})
+
+	membersJSON := `{
+  "title": "Quota Burn Rate",
+  "members": {
+    "coordinator": {
+      "conversation_id": "coord-aaa",
+      "role": "coordinator",
+      "desired_state": "RUNNING",
+      "applied_model": "gemini-pro-orchestrator-neon",
+      "workspace_mode": "inherit",
+      "phase": "RUNNING",
+      "wake_mode": "working",
+      "wait_since": 4,
+      "last_read_seq": 4,
+      "killed": false
+    },
+    "quota-dash": {
+      "conversation_id": "work-qdash",
+      "role": "worker",
+      "desired_state": "KILLED",
+      "applied_model": "gemini-4-hydrogen-medium",
+      "workspace_mode": "share",
+      "phase": "KILLED",
+      "wake_mode": "working",
+      "wait_since": 2,
+      "last_read_seq": 2,
+      "killed": true
+    },
+    "quota-wire": {
+      "conversation_id": "work-qwire",
+      "role": "worker",
+      "desired_state": "RUNNING",
+      "applied_model": "gemini-4-hydrogen-medium",
+      "workspace_mode": "share",
+      "phase": "RUNNING",
+      "wake_mode": "working",
+      "wait_since": 3,
+      "last_read_seq": 3,
+      "killed": false
+    },
+    "quota-ui": {
+      "conversation_id": "work-qui",
+      "role": "worker",
+      "desired_state": "RUNNING",
+      "model": "gemini-4-hydrogen-low",
+      "workspace_mode": "inherit",
+      "phase": "WAITING",
+      "wake_mode": "waiting",
+      "wait_since": 1,
+      "last_read_seq": 1,
+      "killed": false
+    }
+  }
+}`
+	writeSwarmFile(t, brain, "coord-aaa", "swarm/members.json", membersJSON, now)
+
+	planJSON := `{
+  "goal": {"title": "Quota Title", "line": "Track 5h/weekly quota burn rate and depletion ETA"},
+  "tasks": {
+    "quota-dash": "Implement quota parser",
+    "quota-wire": "Wire poller into main",
+    "quota-ui": "Render quota bar"
+  },
+  "threads": [{"id": "t1", "title": "Core", "goal": "Core quota", "tasks": ["quota-dash", "quota-wire"]}]
+}`
+	writeSwarmFile(t, brain, "coord-aaa", "swarm/plan.json", planJSON, now)
+
+	boardJSONL := strings.Join([]string{
+		`{"seq":1,"agent":"coordinator","text":"@all Start quota work","time":"2026-12-08 15:00:05","kind":"brief"}`,
+		`{"seq":2,"agent":"quota-dash","text":"@coordinator   [done]   parser ready\nsecond line ignored","time":"2026-12-08 15:02:10"}`,
+		`{"seq":3,"agent":"quota-wire","text":"@coordinator Wiring poller now","time":"2026-12-08T15:03:20Z"}`,
+		`{"seq":4,"agent":"quota-dash","text":"@coordinator [done] all quota tests passing with high coverage and clean output","time":"2026-12-08 15:04:22","kind":"report"}`,
+	}, "\n") + "\n"
+	writeSwarmFile(t, brain, "coord-aaa", "swarm/board.jsonl", boardJSONL, now)
+
+	snap := ScanBrain(ScanOptions{
+		BrainDir: brain,
+		Since:    now.Add(-10 * time.Minute),
+		Now:      now,
+	})
+
+	if snap.SwarmTitle != "Quota Burn Rate" {
+		t.Fatalf("expected SwarmTitle 'Quota Burn Rate', got %q", snap.SwarmTitle)
+	}
+	if snap.SwarmGoal != "Track 5h/weekly quota burn rate and depletion ETA" {
+		t.Fatalf("unexpected SwarmGoal: %q", snap.SwarmGoal)
+	}
+	if snap.BoardHead != 4 {
+		t.Fatalf("expected BoardHead 4, got %d", snap.BoardHead)
+	}
+	if len(snap.BoardPosts) != 3 {
+		t.Fatalf("expected 3 capped BoardPosts, got %d", len(snap.BoardPosts))
+	}
+	// Newest-first ordering by Seq desc
+	if snap.BoardPosts[0].Seq != 4 || snap.BoardPosts[1].Seq != 3 || snap.BoardPosts[2].Seq != 2 {
+		t.Fatalf("unexpected BoardPosts order: %+v", snap.BoardPosts)
+	}
+	if snap.BoardPosts[2].Summary != "@coordinator [done] parser ready" {
+		t.Fatalf("expected collapsed first-line summary, got %q", snap.BoardPosts[2].Summary)
+	}
+
+	// Cross-session scoping: external session excluded from Agents and totals, counted in ExternalSessions/ExternalActive.
+	if snap.ExternalSessions != 1 || snap.ExternalActive != 1 {
+		t.Fatalf("expected 1 external session (1 active), got %d (%d active)", snap.ExternalSessions, snap.ExternalActive)
+	}
+	if snap.TotalWorkers != 3 || snap.ActiveWorkers != 2 {
+		t.Fatalf("expected 2 active / 3 total workers (excluding killed), got %d/%d", snap.ActiveWorkers, snap.TotalWorkers)
+	}
+	for _, ev := range snap.RecentEvents {
+		if strings.Contains(ev.Summary, "external.txt") {
+			t.Fatalf("external event leaked into RecentEvents: %+v", ev)
+		}
+	}
+	// Tokens must exclude external session's 99000 input tokens.
+	if snap.TotalInput != 12000 {
+		t.Fatalf("expected TotalInput 12000 (excluding external), got %d", snap.TotalInput)
+	}
+
+	byName := map[string]AgentSummary{}
+	for _, a := range snap.Agents {
+		byName[a.Name] = a
+	}
+	if len(byName) != 4 {
+		t.Fatalf("expected 4 agents (Chief + 3 workers), got %d: %+v", len(byName), snap.Agents)
+	}
+
+	// Coordinator keeps transcript-derived StateWaiting despite phase:"RUNNING"
+	if chief := byName["Chief of Staff"]; chief.State != StateWaiting || chief.Role != "chief" {
+		t.Fatalf("expected Chief of Staff waiting, got %+v", chief)
+	}
+	// quota-wire is RUNNING -> StateWorking, unread = 4 - 3 = 1
+	if w := byName["quota-wire"]; w.State != StateWorking || w.UnreadBoard != 1 || w.WorkspaceMode != "share" {
+		t.Fatalf("unexpected quota-wire: %+v", w)
+	}
+	// quota-ui is WAITING without transcript -> StateWaiting, model fallback, unread = 4 - 1 = 3
+	if w := byName["quota-ui"]; w.State != StateWaiting || w.Model != "gemini-4-hydrogen-low" || w.UnreadBoard != 3 {
+		t.Fatalf("unexpected quota-ui: %+v", w)
+	}
+	// quota-dash is KILLED -> StateKilled, unread = 0
+	if w := byName["quota-dash"]; w.State != StateKilled || w.UnreadBoard != 0 || w.Task != "Implement quota parser" {
+		t.Fatalf("unexpected quota-dash: %+v", w)
+	}
+
+	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80, BlinktActive: true})
+	plain := stripANSI(out)
+
+	for _, want := range []string{
+		"Goal: Track 5h/weekly quota burn rate",
+		"(+1 ext, 1 act)",
+		"quota-wire",
+		"quota-ui",
+		"quota-dash",
+		"✕ KILLED  ",
+		"[*1] cmd: Unit test", // working worker shows live tool action + unread badge
+		"[*3] Render quota bar", // waiting worker shows task + unread badge
+		"Implement quota parser", // killed worker shows task
+		"SWARM BOARD (#4)",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("rendered output missing %q:\n%s", want, plain)
+		}
+	}
+
+	// Verify every Goal / SWARM BOARD / RECENT EVENTS line is <= 80 visible chars when Width == 80.
+	inBoardOrEvents := false
+	for _, line := range strings.Split(strings.TrimSuffix(plain, "\n"), "\n") {
+		if strings.HasPrefix(line, "SWARM BOARD") || strings.HasPrefix(line, "RECENT EVENTS") {
+			inBoardOrEvents = true
+		}
+		if strings.HasPrefix(line, "Goal:") || inBoardOrEvents {
+			if n := len([]rune(line)); n > 80 {
+				t.Errorf("line exceeds 80 visible chars (%d): %q", n, line)
+			}
+		}
+	}
+}
+
+func TestSubagentsFallbackAndMalformedFiles(t *testing.T) {
+	brain := t.TempDir()
+	now := time.Date(2026, 12, 8, 15, 10, 0, 0, time.UTC)
+
+	// Coordinator with malformed swarm files (must be ignored gracefully)
+	writeTranscript(t, brain, "coord-bad", now.Add(-20*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:09:00Z","content":"Run subagent"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T15:09:40Z","model":"gemini-pro-orchestrator-neon","tool_calls":[{"name":"invoke_subagent","args":{"Role":"\"verifier\""}}]}`,
+	})
+	writeSwarmFile(t, brain, "coord-bad", "swarm/members.json", `{not valid json`, now)
+	writeSwarmFile(t, brain, "coord-bad", "subagents/sub-1.json", `{"conversationId":"sub-111","subagentDescriptor":{"typeName":"worker","role":"Swarm Worker (quota-dash)"},"state":"SUBAGENT_STATE_KILLED"}`, now)
+	writeSwarmFile(t, brain, "coord-bad", "subagents/broken.json", `{broken`, now)
+
+	writeTranscript(t, brain, "sub-111", now.Add(-15*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T15:09:10Z","content":"Verify output"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T15:09:45Z","model":"gemini-4-hydrogen-medium","tool_calls":[]}`,
+	})
+
+	snap := ScanBrain(ScanOptions{
+		BrainDir: brain,
+		Since:    now.Add(-10 * time.Minute),
+		Now:      now,
+	})
+
+	if len(snap.Agents) != 2 {
+		t.Fatalf("expected 2 agents in fallback mode, got %d", len(snap.Agents))
+	}
+	if snap.Agents[1].Name != "quota-dash" || snap.Agents[1].State != StateKilled {
+		t.Fatalf("expected subagent enrichment (quota-dash, killed), got %+v", snap.Agents[1])
+	}
+}

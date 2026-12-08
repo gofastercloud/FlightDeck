@@ -17,6 +17,7 @@ const (
 	StateWorking AgentState = "working"
 	StateWaiting AgentState = "waiting"
 	StateIdle    AgentState = "idle"
+	StateKilled  AgentState = "killed"
 	StateError   AgentState = "error"
 )
 
@@ -26,6 +27,9 @@ type AgentSummary struct {
 	Name            string
 	Role            string // "chief" or "worker"
 	Model           string
+	WorkspaceMode   string
+	Task            string
+	UnreadBoard     int
 	State           AgentState
 	Turns           int
 	ToolCalls       int
@@ -46,18 +50,23 @@ type EventEntry struct {
 
 // Snapshot is the aggregated view across all active/recent conversations.
 type Snapshot struct {
-	GeneratedAt     time.Time
-	SwarmTitle      string
-	Agents          []AgentSummary
-	ActiveWorkers   int
-	TotalWorkers    int
-	TotalInput      int64
-	TotalCacheRead  int64
-	TotalOutput     int64
-	TotalToolCalls  int
-	ActivityBuckets []int // newest bucket last
-	RecentEvents    []EventEntry
-	Quota           *QuotaSnapshot
+	GeneratedAt      time.Time
+	SwarmTitle       string
+	SwarmGoal        string
+	BoardHead        int
+	BoardPosts       []BoardPost
+	Agents           []AgentSummary
+	ActiveWorkers    int
+	TotalWorkers     int
+	ExternalSessions int
+	ExternalActive   int
+	TotalInput       int64
+	TotalCacheRead   int64
+	TotalOutput      int64
+	TotalToolCalls   int
+	ActivityBuckets  []int // newest bucket last
+	RecentEvents     []EventEntry
+	Quota            *QuotaSnapshot
 }
 
 type transcriptEntry struct {
@@ -81,12 +90,13 @@ type transcriptTC struct {
 
 // ScanOptions controls how brain transcripts are discovered and windowed.
 type ScanOptions struct {
-	BrainDir    string
-	Since       time.Time     // ignore conversations with no activity since this time
-	Now         time.Time     // reference clock (defaults to time.Now())
-	Buckets     int           // activity sparkline bucket count (default 20)
-	BucketWidth time.Duration // duration per bucket (default 30s)
-	MaxEvents   int           // max recent events to keep (default 6)
+	BrainDir      string
+	Since         time.Time     // ignore conversations with no activity since this time
+	Now           time.Time     // reference clock (defaults to time.Now())
+	Buckets       int           // activity sparkline bucket count (default 20)
+	BucketWidth   time.Duration // duration per bucket (default 30s)
+	MaxEvents     int           // max recent events to keep (default 6)
+	MaxBoardPosts int           // max swarm board posts to keep (default 3)
 }
 
 // DefaultBrainDir returns ~/.gemini/antigravity-cli/brain when present,
@@ -107,6 +117,17 @@ func defaultBrainDir(home string) string {
 	return filepath.Join(home, ".gemini", "antigravity", "brain")
 }
 
+type parsedConv struct {
+	summary      AgentSummary
+	isSwarmCoord bool
+	firstUser    string
+	swarmTitle   string
+	added        map[string]string
+	killed       map[string]bool
+	events       []EventEntry
+	buckets      []int
+}
+
 // ScanBrain reads recent transcript.jsonl files under opts.BrainDir and produces a Snapshot.
 func ScanBrain(opts ScanOptions) Snapshot {
 	now := opts.Now
@@ -125,6 +146,10 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	if maxEvents <= 0 {
 		maxEvents = 6
 	}
+	maxBoardPosts := opts.MaxBoardPosts
+	if maxBoardPosts <= 0 {
+		maxBoardPosts = 3
+	}
 
 	snap := Snapshot{
 		GeneratedAt:     now,
@@ -140,23 +165,28 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		return snap
 	}
 
-	// Track swarm metadata discovered from coordinator tool calls.
-	swarmNames := map[string]string{} // brief/id hints -> roster name
-	killedNames := map[string]bool{}
-	var allEvents []EventEntry
-
-	type parsedConv struct {
-		summary     AgentSummary
-		isSwarmCoord bool
-		firstUser   string
-	}
-	var convs []parsedConv
+	var swarms []SwarmMeta
+	subagentsByOwner := map[string][]SubagentMeta{}
+	subagentByConvID := map[string]SubagentMeta{}
+	parsedByID := map[string]parsedConv{}
+	var parsedOrder []string
 
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		convID := e.Name()
+
+		if sm, ok := loadSwarmMeta(opts.BrainDir, convID, maxBoardPosts); ok {
+			swarms = append(swarms, sm)
+		}
+		if subs := loadSubagents(opts.BrainDir, convID); len(subs) > 0 {
+			subagentsByOwner[convID] = subs
+			for _, sub := range subs {
+				subagentByConvID[sub.ConversationID] = sub
+			}
+		}
+
 		trPath := filepath.Join(opts.BrainDir, convID, ".system_generated", "logs", "transcript.jsonl")
 		info, err := os.Stat(trPath)
 		if err != nil || info.IsDir() {
@@ -166,75 +196,30 @@ func ScanBrain(opts ScanOptions) Snapshot {
 			continue
 		}
 
-		pc, title, added, killed, evs, ok := parseTranscript(trPath, convID, now, opts.Since, snap.ActivityBuckets, bucketWidth)
+		convBuckets := make([]int, buckets)
+		pc, title, added, killed, evs, ok := parseTranscript(trPath, convID, now, opts.Since, convBuckets, bucketWidth)
 		if !ok {
 			continue
 		}
-		if title != "" {
-			snap.SwarmTitle = title
-		}
-		for k, v := range added {
-			swarmNames[k] = v
-		}
-		for k := range killed {
-			killedNames[k] = true
-		}
-		allEvents = append(allEvents, evs...)
-		convs = append(convs, parsedConv{
+		parsedByID[convID] = parsedConv{
 			summary:      pc.summary,
 			isSwarmCoord: pc.isSwarmCoord,
 			firstUser:    pc.firstUser,
-		})
+			swarmTitle:   title,
+			added:        added,
+			killed:       killed,
+			events:       evs,
+			buckets:      convBuckets,
+		}
+		parsedOrder = append(parsedOrder, convID)
 	}
 
-	// Assign roles & friendly names.
-	// If any conversation invoked swarm or invoke_subagent, mark it as Chief of Staff;
-	// otherwise mark the oldest/primary active conversation with Orchestrator/Neon as Chief.
-	chiefIdx := -1
-	for i, c := range convs {
-		if c.isSwarmCoord {
-			chiefIdx = i
-			break
-		}
-	}
-	if chiefIdx < 0 {
-		for i, c := range convs {
-			if strings.Contains(strings.ToLower(c.summary.Model), "orchestrator") ||
-				strings.Contains(strings.ToLower(c.summary.Model), "neon") {
-				chiefIdx = i
-				break
-			}
-		}
-	}
-	if chiefIdx < 0 && len(convs) > 0 {
-		chiefIdx = 0
-	}
+	var allEvents []EventEntry
 
-	workerNum := 0
-	for i := range convs {
-		a := convs[i].summary
-		if i == chiefIdx {
-			a.Role = "chief"
-			a.Name = "Chief of Staff"
-		} else {
-			a.Role = "worker"
-			workerNum++
-			a.Name = inferWorkerName(convs[i].firstUser, swarmNames, workerNum, a.ID)
-			if killedNames[a.Name] && a.State != StateWorking {
-				a.State = StateIdle
-			}
-		}
-		snap.Agents = append(snap.Agents, a)
-		snap.TotalInput += a.InputTokens
-		snap.TotalCacheRead += a.CacheReadTokens
-		snap.TotalOutput += a.OutputTokens
-		snap.TotalToolCalls += a.ToolCalls
-		if a.Role == "worker" {
-			snap.TotalWorkers++
-			if a.State == StateWorking || a.State == StateWaiting {
-				snap.ActiveWorkers++
-			}
-		}
+	if primary, ok := pickPrimarySwarm(swarms, parsedByID, opts.Since); ok {
+		allEvents = populateSwarmSnapshot(&snap, primary, parsedByID, parsedOrder, subagentsByOwner)
+	} else {
+		allEvents = populateFallbackSnapshot(&snap, parsedByID, parsedOrder, subagentByConvID)
 	}
 
 	// Sort: Chief of Staff first, then working workers, then most recently active.
@@ -269,6 +254,275 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	return snap
 }
 
+func pickPrimarySwarm(swarms []SwarmMeta, parsedByID map[string]parsedConv, since time.Time) (SwarmMeta, bool) {
+	var best SwarmMeta
+	var bestActivity time.Time
+	var bestActiveWorkers int
+	found := false
+
+	for _, sw := range swarms {
+		overlaps := false
+		var maxAct time.Time
+		for _, m := range sw.MembersByName {
+			if pc, ok := parsedByID[m.ConversationID]; ok {
+				overlaps = true
+				if pc.summary.LastActivity.After(maxAct) {
+					maxAct = pc.summary.LastActivity
+				}
+			}
+		}
+		recentMeta := since.IsZero() || !sw.MembersModTime.Before(since)
+		if !overlaps && !recentMeta {
+			continue
+		}
+		if maxAct.IsZero() {
+			maxAct = sw.MembersModTime
+		}
+
+		activeWorkers := 0
+		for name, m := range sw.MembersByName {
+			if name == "coordinator" || strings.EqualFold(m.Role, "coordinator") {
+				continue
+			}
+			if !isSwarmMemberKilled(m) {
+				activeWorkers++
+			}
+		}
+
+		better := !found ||
+			maxAct.After(bestActivity) ||
+			(maxAct.Equal(bestActivity) && activeWorkers > bestActiveWorkers) ||
+			(maxAct.Equal(bestActivity) && activeWorkers == bestActiveWorkers && sw.MembersModTime.After(best.MembersModTime)) ||
+			(maxAct.Equal(bestActivity) && activeWorkers == bestActiveWorkers && sw.MembersModTime.Equal(best.MembersModTime) && sw.CoordConvID < best.CoordConvID)
+
+		if better {
+			best = sw
+			bestActivity = maxAct
+			bestActiveWorkers = activeWorkers
+			found = true
+		}
+	}
+
+	return best, found
+}
+
+func populateSwarmSnapshot(
+	snap *Snapshot,
+	primary SwarmMeta,
+	parsedByID map[string]parsedConv,
+	parsedOrder []string,
+	subagentsByOwner map[string][]SubagentMeta,
+) []EventEntry {
+	snap.SwarmTitle = primary.Title
+	if snap.SwarmTitle == "" {
+		if pc, ok := parsedByID[primary.CoordConvID]; ok && pc.swarmTitle != "" {
+			snap.SwarmTitle = pc.swarmTitle
+		}
+	}
+	snap.SwarmGoal = primary.Goal
+	snap.BoardHead = primary.BoardHead
+	snap.BoardPosts = primary.BoardPosts
+
+	memberNames := make([]string, 0, len(primary.MembersByName))
+	for name := range primary.MembersByName {
+		memberNames = append(memberNames, name)
+	}
+	sort.Strings(memberNames)
+
+	var allEvents []EventEntry
+	seenConvIDs := make(map[string]bool, len(memberNames))
+
+	for _, name := range memberNames {
+		m := primary.MembersByName[name]
+		isCoord := name == "coordinator" || strings.EqualFold(m.Role, "coordinator")
+		pc, hasTranscript := parsedByID[m.ConversationID]
+		if !hasTranscript && isSwarmMemberKilled(m) {
+			continue
+		}
+
+		var a AgentSummary
+		if hasTranscript {
+			a = pc.summary
+			addBuckets(snap.ActivityBuckets, pc.buckets)
+			allEvents = append(allEvents, pc.events...)
+		} else {
+			a = AgentSummary{
+				ID: m.ConversationID,
+			}
+		}
+
+		a.WorkspaceMode = m.WorkspaceMode
+		a.Task = primary.Tasks[name]
+		if a.Model == "" {
+			if m.AppliedModel != "" {
+				a.Model = m.AppliedModel
+			} else {
+				a.Model = m.Model
+			}
+		}
+
+		if isCoord {
+			a.Role = "chief"
+			a.Name = "Chief of Staff"
+			if isSwarmMemberKilled(m) {
+				a.State = StateKilled
+			} else if !hasTranscript {
+				if strings.EqualFold(m.Phase, "STOPPED") {
+					a.State = StateIdle
+				} else {
+					a.State = StateWaiting
+				}
+			}
+		} else {
+			a.Role = "worker"
+			a.Name = name
+			a.State = deriveSwarmWorkerState(m, a.State, hasTranscript)
+			if !isSwarmMemberKilled(m) && primary.BoardHead > m.LastReadSeq {
+				a.UnreadBoard = primary.BoardHead - m.LastReadSeq
+			}
+		}
+
+		if m.ConversationID != "" {
+			seenConvIDs[m.ConversationID] = true
+		}
+		recordAgent(snap, a)
+	}
+
+	for _, sub := range subagentsByOwner[primary.CoordConvID] {
+		if sub.ConversationID == "" || seenConvIDs[sub.ConversationID] {
+			continue
+		}
+		pc, ok := parsedByID[sub.ConversationID]
+		if !ok {
+			continue
+		}
+		seenConvIDs[sub.ConversationID] = true
+		addBuckets(snap.ActivityBuckets, pc.buckets)
+		allEvents = append(allEvents, pc.events...)
+
+		a := pc.summary
+		a.Role = "worker"
+		if n := subagentWorkerName(sub.Role); n != "" {
+			a.Name = n
+		} else {
+			a.Name = inferWorkerName(pc.firstUser, nil, snap.TotalWorkers+1, a.ID)
+		}
+		if strings.EqualFold(sub.State, "SUBAGENT_STATE_KILLED") && a.State != StateWorking {
+			a.State = StateKilled
+		}
+		recordAgent(snap, a)
+	}
+
+	for _, convID := range parsedOrder {
+		if seenConvIDs[convID] {
+			continue
+		}
+		pc := parsedByID[convID]
+		snap.ExternalSessions++
+		if pc.summary.State == StateWorking || pc.summary.State == StateWaiting {
+			snap.ExternalActive++
+		}
+	}
+
+	return allEvents
+}
+
+func populateFallbackSnapshot(
+	snap *Snapshot,
+	parsedByID map[string]parsedConv,
+	parsedOrder []string,
+	subagentByConvID map[string]SubagentMeta,
+) []EventEntry {
+	swarmNames := map[string]string{}
+	killedNames := map[string]bool{}
+	var allEvents []EventEntry
+
+	for _, convID := range parsedOrder {
+		pc := parsedByID[convID]
+		if pc.swarmTitle != "" {
+			snap.SwarmTitle = pc.swarmTitle
+		}
+		for k, v := range pc.added {
+			swarmNames[k] = v
+		}
+		for k := range pc.killed {
+			killedNames[k] = true
+		}
+		addBuckets(snap.ActivityBuckets, pc.buckets)
+		allEvents = append(allEvents, pc.events...)
+	}
+
+	chiefIdx := -1
+	for i, convID := range parsedOrder {
+		if parsedByID[convID].isSwarmCoord {
+			chiefIdx = i
+			break
+		}
+	}
+	if chiefIdx < 0 {
+		for i, convID := range parsedOrder {
+			m := strings.ToLower(parsedByID[convID].summary.Model)
+			if strings.Contains(m, "orchestrator") || strings.Contains(m, "neon") {
+				chiefIdx = i
+				break
+			}
+		}
+	}
+	if chiefIdx < 0 && len(parsedOrder) > 0 {
+		chiefIdx = 0
+	}
+
+	workerNum := 0
+	for i, convID := range parsedOrder {
+		pc := parsedByID[convID]
+		a := pc.summary
+		if i == chiefIdx {
+			a.Role = "chief"
+			a.Name = "Chief of Staff"
+		} else {
+			a.Role = "worker"
+			workerNum++
+			a.Name = inferWorkerName(pc.firstUser, swarmNames, workerNum, a.ID)
+			if sub, ok := subagentByConvID[a.ID]; ok {
+				if strings.HasPrefix(a.Name, "worker") {
+					if n := subagentWorkerName(sub.Role); n != "" {
+						a.Name = n
+					}
+				}
+				if strings.EqualFold(sub.State, "SUBAGENT_STATE_KILLED") && a.State != StateWorking {
+					a.State = StateKilled
+				}
+			}
+			if killedNames[a.Name] && a.State != StateWorking {
+				a.State = StateIdle
+			}
+		}
+		recordAgent(snap, a)
+	}
+
+	return allEvents
+}
+
+func recordAgent(snap *Snapshot, a AgentSummary) {
+	snap.Agents = append(snap.Agents, a)
+	snap.TotalInput += a.InputTokens
+	snap.TotalCacheRead += a.CacheReadTokens
+	snap.TotalOutput += a.OutputTokens
+	snap.TotalToolCalls += a.ToolCalls
+	if a.Role == "worker" {
+		snap.TotalWorkers++
+		if a.State == StateWorking || a.State == StateWaiting {
+			snap.ActiveWorkers++
+		}
+	}
+}
+
+func addBuckets(dst, src []int) {
+	for i := 0; i < len(dst) && i < len(src); i++ {
+		dst[i] += src[i]
+	}
+}
+
 func stateRank(s AgentState) int {
 	switch s {
 	case StateWorking:
@@ -277,8 +531,12 @@ func stateRank(s AgentState) int {
 		return 1
 	case StateWaiting:
 		return 2
-	default:
+	case StateIdle:
 		return 3
+	case StateKilled:
+		return 4
+	default:
+		return 5
 	}
 }
 

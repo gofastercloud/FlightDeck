@@ -51,6 +51,9 @@ func Render(s Snapshot, opts RenderOptions) string {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
 	fmt.Fprintf(&b, "  •  %s  •  %s\n", blinktBadge, s.GeneratedAt.Format("15:04:05"))
+	if s.SwarmGoal != "" {
+		fmt.Fprintf(&b, "%sGoal: %s%s\n", ansiDim, truncate(s.SwarmGoal, minInt(w, 96)-6), ansiReset)
+	}
 	b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
 
 	// KPI summary row
@@ -62,12 +65,20 @@ func Render(s Snapshot, opts RenderOptions) string {
 			cachePct = 100
 		}
 	}
+	extStr := ""
+	if s.ExternalSessions > 0 {
+		if s.ExternalActive > 0 {
+			extStr = fmt.Sprintf("  %s(+%d ext, %d act)%s", ansiDim, s.ExternalSessions, s.ExternalActive, ansiReset)
+		} else {
+			extStr = fmt.Sprintf("  %s(+%d ext)%s", ansiDim, s.ExternalSessions, ansiReset)
+		}
+	}
 	fmt.Fprintf(&b,
-		"%sWorkers:%s %s%d active%s / %d total   %sTools:%s %d   %sTokens:%s %s (%d%% cache)\n",
+		"%sWorkers:%s %s%d active%s / %d total   %sTools:%s %d   %sTokens:%s %s (%d%% cache)%s\n",
 		ansiDim, ansiReset,
 		ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers,
 		ansiDim, ansiReset, s.TotalToolCalls,
-		ansiDim, ansiReset, formatTokens(totalTok), cachePct,
+		ansiDim, ansiReset, formatTokens(totalTok), cachePct, extStr,
 	)
 
 	// Activity sparkline + cache bar
@@ -94,8 +105,14 @@ func Render(s Snapshot, opts RenderOptions) string {
 			model := truncate(friendlyModel(a.Model), 14)
 			toks := formatTokens(a.InputTokens + a.OutputTokens)
 			action := a.LastAction
+			if a.State != StateWorking && a.Task != "" {
+				action = a.Task
+			}
 			if action == "" {
 				action = "—"
+			}
+			if a.UnreadBoard > 0 {
+				action = fmt.Sprintf("[*%d] %s", a.UnreadBoard, action)
 			}
 			action = truncate(action, 22)
 			age := formatAge(s.GeneratedAt, a.LastActivity)
@@ -106,11 +123,37 @@ func Render(s Snapshot, opts RenderOptions) string {
 		}
 	}
 
+	// Swarm board feed
+	if len(s.BoardPosts) > 0 {
+		b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
+		fmt.Fprintf(&b, "%sSWARM BOARD (#%d)%s\n", ansiDim, s.BoardHead, ansiReset)
+		lineMax := minInt(w, 96)
+		for _, p := range s.BoardPosts {
+			seqStr := fmt.Sprintf("%d", p.Seq)
+			hhmm := "--:--"
+			if !p.Time.IsZero() {
+				hhmm = p.Time.Format("15:04")
+			}
+			prefixLen := 3 + len(seqStr) + 2 + 5 + 2 + 14 + 2
+			summaryMax := maxInt(10, lineMax-prefixLen)
+			fmt.Fprintf(&b, "  %s#%s%s  %s%s%s  %s%-14s%s  %s\n",
+				ansiMagenta, seqStr, ansiReset,
+				ansiGrey, hhmm, ansiReset,
+				ansiCyan, truncate(p.Agent, 14), ansiReset,
+				truncate(p.Summary, summaryMax),
+			)
+		}
+	}
+
 	// Recent events feed
 	if len(s.RecentEvents) > 0 {
+		events := s.RecentEvents
+		if len(s.BoardPosts) > 0 && len(events) > 4 {
+			events = events[:4]
+		}
 		b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
 		b.WriteString(ansiDim + "RECENT EVENTS" + ansiReset + "\n")
-		for _, ev := range s.RecentEvents {
+		for _, ev := range events {
 			fmt.Fprintf(&b, "  %s%s%s  %s%-14s%s  %s\n",
 				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
 				ansiCyan, truncate(ev.Agent, 14), ansiReset,
@@ -128,6 +171,8 @@ func renderStateBadge(s AgentState) string {
 		return ansiBlue + ansiBold + "● WORKING " + ansiReset
 	case StateWaiting:
 		return ansiYellow + ansiBold + "◐ WAITING " + ansiReset
+	case StateKilled:
+		return ansiGrey + "✕ KILLED  " + ansiReset
 	case StateError:
 		return ansiRed + ansiBold + "✕ ERROR   " + ansiReset
 	default:
