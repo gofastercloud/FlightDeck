@@ -77,6 +77,9 @@ func Render(s Snapshot, opts RenderOptions) string {
 		ansiDim, ansiReset, ansiCyan, spark, ansiReset,
 		ansiDim, ansiReset, cacheBar, cachePct,
 	)
+	if s.Quota != nil {
+		renderQuotaBlock(&b, s.Quota)
+	}
 	b.WriteString(ansiGrey + strings.Repeat("─", minInt(w, 96)) + ansiReset + "\n")
 
 	// Agents table
@@ -253,4 +256,164 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot) {
+	if q == nil {
+		return
+	}
+	if q.Err != "" && len(q.Groups) == 0 {
+		msg := truncate(q.Err, 58)
+		fmt.Fprintf(b, "%sQuota: unavailable (%s)%s\n", ansiDim, msg, ansiReset)
+		return
+	}
+
+	staleTag := ""
+	if q.Stale {
+		staleTag = ansiDim + " (stale)" + ansiReset
+	}
+
+	firstGroup := true
+	for _, g := range q.Groups {
+		if !shouldRenderQuotaGroup(g) {
+			continue
+		}
+		label := quotaGroupLabel(g.Name)
+		prefix := fmt.Sprintf("Quota (%s)  ", label)
+		indent := strings.Repeat(" ", len(prefix))
+
+		buckets := orderedQuotaBuckets(g.Buckets)
+		for i, bk := range buckets {
+			lead := indent
+			if i == 0 {
+				lead = ansiDim + prefix + ansiReset
+			}
+
+			winLabel := "Wk"
+			if bk.Window == Window5h {
+				winLabel = "5h"
+			}
+
+			usedInt := int(bk.UsedPct + 0.5)
+			color := quotaColor(bk.UsedPct)
+			bar := renderQuotaBar(usedInt, 10)
+			pctStr := fmt.Sprintf("%s%4s%s", color, fmt.Sprintf("%.0f%%", bk.UsedPct), ansiReset)
+
+			var rateStr string
+			if bk.BurnRatePerHour <= 0 {
+				rateStr = ansiDim + "   idle  " + ansiReset
+			} else if bk.Window == WindowWeekly {
+				rateStr = fmt.Sprintf(" %6.1f%%/d", bk.BurnRatePerHour*24)
+			} else {
+				rateStr = fmt.Sprintf(" %6.1f%%/h", bk.BurnRatePerHour)
+			}
+
+			var projStr string
+			if bk.WillExhaust {
+				pColor := ansiYellow
+				if (bk.Window == Window5h && bk.TimeToEmpty < 30*time.Minute) ||
+					(bk.Window == WindowWeekly && bk.TimeToEmpty < 12*time.Hour) {
+					pColor = ansiBold + ansiRed
+				}
+				projStr = fmt.Sprintf("%s%-12s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
+			} else if bk.ResetTime.IsZero() {
+				projStr = ansiDim + fmt.Sprintf("%-8s", "unused") + ansiReset
+			} else {
+				projStr = ansiDim + fmt.Sprintf("proj %2.0f%%", bk.ProjectedEndPct) + ansiReset
+			}
+
+			rstStr := ""
+			if !bk.ResetTime.IsZero() && bk.TimeUntilReset > 0 {
+				rstStr = fmt.Sprintf("  %srst %s%s", ansiDim, formatDurationShort(bk.TimeUntilReset), ansiReset)
+			}
+
+			lineStale := ""
+			if firstGroup && i == 0 && staleTag != "" {
+				lineStale = staleTag
+			}
+
+			fmt.Fprintf(b, "%s%s%s:%s %s%s%s  %s%s%s\n",
+				lead, ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr, lineStale)
+		}
+		firstGroup = false
+	}
+}
+
+func shouldRenderQuotaGroup(g QuotaGroup) bool {
+	if strings.Contains(strings.ToLower(g.Name), "gemini") {
+		return true
+	}
+	for _, b := range g.Buckets {
+		if b.RemainingFraction < 0.999 {
+			return true
+		}
+	}
+	return false
+}
+
+func quotaGroupLabel(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "gemini"):
+		return "Gemini"
+	case strings.Contains(lower, "claude"):
+		return "Claude/GPT"
+	default:
+		return truncate(name, 10)
+	}
+}
+
+func orderedQuotaBuckets(buckets []QuotaBucket) []QuotaBucket {
+	out := make([]QuotaBucket, 0, len(buckets))
+	for _, b := range buckets {
+		if b.Window == Window5h {
+			out = append(out, b)
+		}
+	}
+	for _, b := range buckets {
+		if b.Window != Window5h {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func quotaColor(usedPct float64) string {
+	switch {
+	case usedPct >= 85:
+		return ansiRed
+	case usedPct >= 60:
+		return ansiYellow
+	default:
+		return ansiGreen
+	}
+}
+
+func renderQuotaBar(pct, width int) string {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := (pct * width) / 100
+	color := quotaColor(float64(pct))
+	return color + strings.Repeat("█", filled) + ansiGrey + strings.Repeat("░", width-filled) + ansiReset
+}
+
+func formatDurationShort(d time.Duration) string {
+	if d < time.Minute {
+		return "<1m"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		h := int(d.Hours())
+		m := int(d.Minutes()) % 60
+		return fmt.Sprintf("%dh%02dm", h, m)
+	}
+	days := int(d.Hours()) / 24
+	h := int(d.Hours()) % 24
+	return fmt.Sprintf("%dd%dh", days, h)
 }
