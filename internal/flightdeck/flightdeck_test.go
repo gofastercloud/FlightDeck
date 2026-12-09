@@ -132,6 +132,116 @@ func TestRenderPRBoard(t *testing.T) {
 	}
 }
 
+func TestRenderPRBoardRecentlyMerged(t *testing.T) {
+	now := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
+	out := RenderPRBoard([]RepoPRs{
+		{
+			Repo: "gofastercloud/FlightDeck",
+			PRs: []PRItem{
+				{
+					Number:      11,
+					Title:       "Active feature",
+					URL:         "https://github.com/gofastercloud/FlightDeck/pull/11",
+					HeadRefName: "feat/active",
+					State:       "OPEN",
+					UpdatedAt:   now.Add(-2 * time.Minute),
+				},
+				{
+					Number:      10,
+					Title:       "CTO merged feature",
+					URL:         "https://github.com/gofastercloud/FlightDeck/pull/10",
+					HeadRefName: "feat/cto-merged",
+					State:       "MERGED",
+					MergedAt:    now.Add(-2 * time.Minute),
+					Comments:    []PRTextEntry{{Body: "Approved by CTO"}},
+				},
+				{
+					Number:      9,
+					Title:       "Owner merged hotfix",
+					URL:         "https://github.com/gofastercloud/FlightDeck/pull/9",
+					HeadRefName: "fix/owner",
+					State:       "MERGED",
+					MergedAt:    now.Add(-4 * time.Minute),
+				},
+				{
+					Number:      8,
+					Title:       "Expired merged PR",
+					URL:         "https://github.com/gofastercloud/FlightDeck/pull/8",
+					HeadRefName: "feat/old",
+					State:       "MERGED",
+					MergedAt:    now.Add(-6 * time.Minute),
+				},
+			},
+		},
+		{
+			Repo: "gofastercloud/expired-only",
+			PRs: []PRItem{
+				{
+					Number:      3,
+					Title:       "Old merged PR",
+					URL:         "https://github.com/gofastercloud/expired-only/pull/3",
+					HeadRefName: "feat/expired",
+					State:       "MERGED",
+					MergedAt:    now.Add(-10 * time.Minute),
+				},
+			},
+		},
+	}, now)
+
+	for _, want := range []string{
+		"OPEN PULL REQUESTS (1)",
+		"#11", "Active feature",
+		"#10", "CTO merged feature", "MERGED", "Approved by CTO",
+		"#9", "Owner merged hotfix", "Approved by Owner",
+		"No open pull requests.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("PR board missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"#8", "Expired merged PR", "#3", "Old merged PR"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("PR board should hide expired merged PR %q:\n%s", unwanted, out)
+		}
+	}
+}
+
+func TestMergeApprovalLabel(t *testing.T) {
+	cases := []struct {
+		name string
+		pr   PRItem
+		want string
+	}{
+		{
+			name: "comment marker",
+			pr:   PRItem{Comments: []PRTextEntry{{Body: "LGTM — Approved by CTO"}}},
+			want: "Approved by CTO",
+		},
+		{
+			name: "review marker",
+			pr:   PRItem{Reviews: []PRTextEntry{{Body: "approved by cto", State: "APPROVED"}}},
+			want: "Approved by CTO",
+		},
+		{
+			name: "body marker case-insensitive",
+			pr:   PRItem{Body: "Merged by CTO after checks passed."},
+			want: "Approved by CTO",
+		},
+		{
+			name: "owner fallback",
+			pr:   PRItem{Body: "Merged manually", Comments: []PRTextEntry{{Body: "Looks good"}}},
+			want: "Approved by Owner",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MergeApprovalLabel(tc.pr); got != tc.want {
+				t.Fatalf("MergeApprovalLabel() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDetectTestCommand(t *testing.T) {
 	dir := t.TempDir()
 	if got := DetectTestCommand(dir, "custom test"); got != "custom test" {
@@ -272,6 +382,7 @@ func TestEnsureCosRules(t *testing.T) {
 		"explicit exclusions",
 		".github/workflows",
 		"go vet ./... && go test -race -count=1 ./...",
+		"Approved by CTO",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
