@@ -31,8 +31,9 @@ type AgentSummary struct {
 	Task            string
 	UnreadBoard     int
 	State           AgentState
-	Turns           int
-	ToolCalls       int
+	Turns             int
+	ToolCalls         int
+	RepoEdits         int
 	InputTokens       int64
 	LastInputTokens   int64
 	LastContextTokens int64
@@ -202,7 +203,7 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		}
 
 		convBuckets := make([]int, buckets)
-		pc, title, added, killed, evs, ok := parseTranscript(trPath, convID, now, opts.Since, convBuckets, bucketWidth)
+		pc, title, added, killed, evs, ok := parseTranscript(trPath, opts.BrainDir, convID, now, opts.Since, convBuckets, bucketWidth)
 		if !ok {
 			continue
 		}
@@ -593,8 +594,31 @@ type parsedResult struct {
 	firstUser    string
 }
 
+// IsRepoEditPath reports whether targetPath refers to a repository/workspace file
+// rather than an artefact or scratch file inside the conversation's brain directory.
+func IsRepoEditPath(targetPath, brainDir, convID string) bool {
+	if strings.TrimSpace(targetPath) == "" {
+		return false
+	}
+	clean := filepath.Clean(targetPath)
+	if brainDir != "" && convID != "" {
+		convBrainDir := filepath.Clean(filepath.Join(brainDir, convID))
+		if clean == convBrainDir || strings.HasPrefix(clean, convBrainDir+string(filepath.Separator)) {
+			return false
+		}
+	}
+	if convID != "" {
+		slashed := filepath.ToSlash(clean)
+		needle := "/brain/" + convID
+		if strings.HasSuffix(slashed, needle) || strings.Contains(slashed, needle+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func parseTranscript(
-	path, convID string,
+	path, brainDir, convID string,
 	now, since time.Time,
 	buckets []int,
 	bucketWidth time.Duration,
@@ -677,6 +701,15 @@ func parseTranscript(
 
 			for _, tc := range e.ToolCalls {
 				res.summary.ToolCalls++
+				if tc.Name == "edit_file" || tc.Name == "write_file" {
+					target := unquote(tc.Args["Path"])
+					if target == "" {
+						target = unquote(tc.Args["path"])
+					}
+					if IsRepoEditPath(target, brainDir, convID) {
+						res.summary.RepoEdits++
+					}
+				}
 				desc := summariseToolCall(tc)
 				if tc.Name != "swarm_wait" {
 					res.summary.LastAction = desc

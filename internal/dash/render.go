@@ -194,11 +194,28 @@ func renderAgentTokens(a AgentSummary, width int) string {
 	return tok
 }
 
+func isChiefRepoEdit(a AgentSummary) bool {
+	return a.Role == "chief" && a.RepoEdits > 0
+}
+
+func isInheritBuilder(a AgentSummary) bool {
+	return a.Role == "worker" && a.State != StateKilled && a.State != StateIdle && strings.EqualFold(a.WorkspaceMode, "inherit")
+}
+
 func renderAgentAction(a AgentSummary, width int) string {
 	text := agentActionText(a)
+	var badges []string
+	if isChiefRepoEdit(a) {
+		badges = append(badges, ansiRed+"[!edit]"+ansiReset)
+	}
+	if isInheritBuilder(a) {
+		badges = append(badges, ansiDim+ansiYellow+"[inherit]"+ansiReset)
+	}
 	if col := contextWarningColor(a); col != "" {
-		prefix := col + fmt.Sprintf("[ctx %s]", formatContextTokens(a.LastContextTokens)) + ansiReset + " "
-		return padVisible(prefix+text, width)
+		badges = append(badges, col+fmt.Sprintf("[ctx %s]", formatContextTokens(a.LastContextTokens))+ansiReset)
+	}
+	if len(badges) > 0 {
+		text = strings.Join(badges, " ") + " " + text
 	}
 	return padVisible(text, width)
 }

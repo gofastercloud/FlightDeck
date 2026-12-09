@@ -275,3 +275,106 @@ func TestContextWarningThresholds(t *testing.T) {
 		})
 	}
 }
+
+func TestIsRepoEditPathAndRepoEditsCount(t *testing.T) {
+	brainDir := t.TempDir()
+	convID := "chief-123"
+	convBrain := filepath.Join(brainDir, convID)
+
+	if IsRepoEditPath("", brainDir, convID) {
+		t.Fatal("empty path should return false")
+	}
+	if IsRepoEditPath("   ", brainDir, convID) {
+		t.Fatal("whitespace path should return false")
+	}
+	if IsRepoEditPath(filepath.Join(convBrain, "plan.md"), brainDir, convID) {
+		t.Fatal("artefact inside conv brain dir should return false")
+	}
+	if IsRepoEditPath(convBrain, brainDir, convID) {
+		t.Fatal("conv brain dir itself should return false")
+	}
+	if IsRepoEditPath("/Users/dave/.gemini/antigravity-cli/brain/"+convID+"/scratch/note.md", "/other/brain", convID) {
+		t.Fatal("/brain/<convID>/ path should return false even with different brainDir")
+	}
+	if IsRepoEditPath("/Users/dave/.gemini/antigravity-cli/brain/"+convID, "/other/brain", convID) {
+		t.Fatal("/brain/<convID> suffix should return false")
+	}
+	if !IsRepoEditPath("/Users/dave/repo/internal/dash/render.go", brainDir, convID) {
+		t.Fatal("repo file should return true")
+	}
+
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	trPath := filepath.Join(convBrain, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(trPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"Coordinate work","created_at":"2026-12-09T09:58:00Z"}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T09:58:10Z","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"/repo/main.go"}},{"name":"write_file","args":{"Path":"` + filepath.Join(convBrain, "implementation_plan.md") + `"}},{"name":"edit_file","args":{"Path":"/repo/main.go"}},{"name":"write_file","args":{"path":"/repo/new.go"}}]}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(trPath, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(trPath, now, now)
+
+	snap := ScanBrain(ScanOptions{BrainDir: brainDir, Now: now})
+	if len(snap.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(snap.Agents))
+	}
+	if snap.Agents[0].RepoEdits != 2 {
+		t.Fatalf("RepoEdits = %d, want 2 (1 edit_file + 1 write_file outside brain dir)", snap.Agents[0].RepoEdits)
+	}
+}
+
+func TestChiefRepoEditBadgeAnd80ColWidth(t *testing.T) {
+	chiefEdited := AgentSummary{
+		Name:              "Chief of Staff",
+		Role:              "chief",
+		State:             StateWorking,
+		RepoEdits:         2,
+		LastAction:        "edit_file: render.go",
+		LastContextTokens: 260_000,
+	}
+	gotChief := renderAgentAction(chiefEdited, 50)
+	if !strings.Contains(gotChief, ansiRed+"[!edit]"+ansiReset) {
+		t.Fatalf("expected red [!edit] badge for chief with RepoEdits > 0, got %q", gotChief)
+	}
+	if !strings.Contains(gotChief, "[ctx 260k]") {
+		t.Fatalf("expected [ctx 260k] badge alongside [!edit], got %q", gotChief)
+	}
+
+	chiefClean := AgentSummary{
+		Name:       "Chief of Staff",
+		Role:       "chief",
+		State:      StateWaiting,
+		RepoEdits:  0,
+		LastAction: "waiting",
+	}
+	if strings.Contains(stripANSI(renderAgentAction(chiefClean, 40)), "[!edit]") {
+		t.Fatal("did not expect [!edit] badge when chief RepoEdits == 0")
+	}
+
+	workerEdited := AgentSummary{
+		Name:          "builder-1",
+		Role:          "worker",
+		WorkspaceMode: "inherit",
+		State:         StateWorking,
+		RepoEdits:     5,
+		LastAction:    "edit_file: scanner.go",
+	}
+	gotWorker := renderAgentAction(workerEdited, 40)
+	if strings.Contains(stripANSI(gotWorker), "[!edit]") {
+		t.Fatal("did not expect [!edit] badge for worker with RepoEdits > 0")
+	}
+	if !strings.Contains(gotWorker, ansiDim+ansiYellow+"[inherit]"+ansiReset) {
+		t.Fatalf("expected [inherit] badge for active inherit worker, got %q", gotWorker)
+	}
+
+	snap := Snapshot{
+		GeneratedAt: time.Now(),
+		SwarmTitle:  "Signal Check",
+		Agents:      []AgentSummary{chiefEdited, workerEdited},
+	}
+	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
+	assertAllLinesWithinWidth(t, out, 80)
+}
