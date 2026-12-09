@@ -25,13 +25,18 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `hook`, `ls`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
 - **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, scopes cleanly to the active session and working directory (`--session`, `--workdir`), tracks `bg-cmd` (background command) state, supports `--once --json` structured output, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
 - **Structured Escalation Cards & Live Approval Banner:** When `cto` escalates a PR or decision to `@coordinator`, it uses a mandatory **4-line Escalation Card** (`1. Why this needs your approval`, `2. Blast radius`, `3. Verification status`, `4. Decision needed & CTO recommendation`) prefixed with `[escalate]` or `[approval]` (cleared by `[resolved]`, `[approved]`, or `[done]`). `flightdeck dash` renders a live amber/red `▲ APPROVAL NEEDED:` banner directly above `SWARM BOARD` across `wide`, `medium`, and `compact` layouts for both `agy` `/swarm` and `claude` Agent Teams.
 - **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, or `--all` across all workspaces) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
 - **Greenfield-Ready `tests` & `prs` Panes:**
   - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, renders an amber `TIMEOUT` badge when runs exceed `--timeout`, and defaults to `5m` on `arm64` (`3m` elsewhere).
-  - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
+  - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, supports `--project <X>` to aggregate PRs across all repositories in a project, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
+- **Project Tagging, Cross-Host Fleet & Pure PM Mode (`v0.2.0`):**
+  - **Project tagging (`--project <X>`):** Tag sessions via `--project <X>`, `FLIGHTDECK_PROJECT`, or `.flightdeck.env` across `up`, `dash` (`--json`), `ls`, and `fleet`.
+  - **Cross-host fleet (`flightdeck fleet`):** Discover and coordinate sessions across local and remote Rex hosts via `flightdeck fleet status [--project <X>] [--json] [--local-only]`, `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]`, and `flightdeck fleet send [--project <X>] [--host <H>] <session> <message...>`.
+  - **Pure PM Mode (`flightdeck up --pm --project <X>`):** Launches a 3-pane `FD-PM-<project>` workspace (`orchestrator` with `FLIGHTDECK_ROLE=pm` and zero coding agents, `fleet` running `flightdeck fleet dash --project <X>`, and `prs` running `flightdeck prs --project <X>`) on both `agy` and `claude` backends.
+  - **Single-PM guardrail:** Enforces at most one active PM session per `--project <X>` across local and remote Rex hosts, failing safe when remote hosts are unreachable unless `--force` is supplied (never overrides an existing live PM).
 - **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck leases the LED strip during active sessions and returns it cleanly on exit (cyan bar for actively working agents, pulsing blue while CoS is working, flashing red on stop/error, green/red wipes on worker start/finish).
 - **Supported Surfaces Only:** Uses only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/rules/flightdeck-cos.md`, `~/.gemini/config/skills/`, `AGENTS.md`).
 
@@ -65,6 +70,12 @@ cd FlightDeck
 ```
 
 `./install.sh` builds `~/.local/bin/flightdeck` (or uses an existing binary if `go` is absent), writes the global CoS rules to `~/.gemini/config/rules/flightdeck-cos.md`, registers the `rex-osc7501` hooks in `~/.gemini/config/hooks.json`, and bridges the Rex skill into `~/.gemini/config/skills/rex`.
+
+For local development, enable the repo-tracked pre-push hook (`.githooks/pre-push`) to run `go vet ./...` and `go test -race -count=1 ./...` before pushing (on Linux `aarch64`/`arm64`, it probes `-race` on `./internal/rexosc` first and falls back to `go test -count=1 ./...` with a warning if unsupported):
+
+```bash
+git config core.hooksPath .githooks
+```
 
 ## Claude Code (Agent Teams)
 
@@ -109,8 +120,17 @@ flightdeck up --merge-policy human-approval
 flightdeck up --yolo
 flightdeck up --backend claude --yolo
 
-# List active FlightDeck sessions
-flightdeck ls
+# Tag a workspace with a project and launch Pure PM Mode (3-pane FD-PM-<project>)
+flightdeck up --project myproj
+flightdeck up --pm --project myproj
+flightdeck up --pm --project myproj --backend claude
+
+# Inspect and message your cross-host fleet
+flightdeck ls --project myproj
+flightdeck fleet status --project myproj
+flightdeck fleet dash --project myproj
+flightdeck fleet send --project myproj FD-myrepo "Check PR #12"
+flightdeck prs --project myproj --once
 
 # Verify environment & inspect post-run telemetry
 flightdeck --version
@@ -130,7 +150,8 @@ flightdeck tests --once .
 - `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
 - `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
 - `FLIGHTDECK_YOLO`: Set to `1` to enable YOLO mode (`--yolo`, `--dangerously-skip-permissions`, immediate YOLO merge with zero escalations)
-- `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`; falls back to deprecated `BUILDER_SESSION`)
+- `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`, or `FD-PM-<project>` with `--pm`; falls back to deprecated `BUILDER_SESSION`)
+- `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)

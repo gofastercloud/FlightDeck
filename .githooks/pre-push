@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+echo "pre-push: running go vet ./..."
+go vet ./...
+
+os="$(uname -s)"
+arch="$(uname -m)"
+
+if [ "$os" = "Linux" ] && { [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; }; then
+  echo "pre-push: Linux $arch detected; probing -race support on ./internal/rexosc..."
+  if go test -race -count=1 ./internal/rexosc >/dev/null 2>&1; then
+    echo "pre-push: -race probe succeeded; running go test -race -count=1 ./..."
+    go test -race -count=1 ./...
+  else
+    echo "pre-push: WARNING: -race is unsupported on this Linux $arch host; falling back to go test -count=1 ./..." >&2
+    go test -count=1 ./...
+  fi
+else
+  echo "pre-push: running go test -race -count=1 ./..."
+  go test -race -count=1 ./...
+fi
