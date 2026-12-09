@@ -164,7 +164,7 @@ flightdeck retro --last 2</code></pre>
             <div class="role-summary">
               <h3>Always responsive at the terminal</h3>
               <p>
-                Runs interactively in the left <code>orchestrator</code> pane on a fast model (default <code>Gemini 4 Neon (Medium)</code>). Translates rough ideas and sudden pivots into crisp briefs, constraints, and acceptance criteria without stalling behind builds or compiler loops. Reuses <code>cto</code> within the same epic and rotates cleanly (<code>swarm kill cto</code> + fresh <code>swarm add cto</code>) between unrelated feature epics or when <code>flightdeck dash</code> flags high per-turn context.
+                Runs interactively in the left <code>orchestrator</code> pane on a fast model (default <code>Gemini 4 Neon (Medium)</code>). Translates rough ideas and sudden pivots into crisp briefs, constraints, and acceptance criteria without stalling behind builds or compiler loops. Reuses <code>cto</code> within the same epic and rotates cleanly (<code>swarm kill cto</code> + fresh <code>swarm add</code> using a new roster name such as <code>cto-2</code>, since killed names remain reserved in <code>/swarm</code>) between unrelated feature epics or when <code>flightdeck dash</code> flags high per-turn context.
               </p>
             </div>
             <dl class="role-facts">
@@ -205,11 +205,11 @@ flightdeck retro --last 2</code></pre>
               </div>
               <div>
                 <dt>Escalation trigger</dt>
-                <dd>Escalates breaking changes, security/infra risk, or scope drift to CoS and human</dd>
+                <dd>Escalates breaking changes, security/infra risk, or scope drift via a mandatory 4-line Escalation Card (1. Why this needs your approval, 2. Blast radius, 3. Verification status, 4. Decision needed &amp; CTO recommendation) with <code>[escalate]</code> / <code>[approval]</code> markers (cleared by <code>[resolved]</code> / <code>[approved]</code> / <code>[done]</code>)</dd>
               </div>
               <div>
                 <dt>Lifecycle cleanup</dt>
-                <dd>Reaps finished builders cleanly with <code>swarm kill</code> once merged; rotated cleanly per epic (<code>swarm kill cto</code> then fresh <code>swarm add cto</code>) to keep context sharp</dd>
+                <dd>Reaps finished builders cleanly with <code>swarm kill</code> once merged; rotated cleanly per epic (<code>swarm kill cto</code> then a fresh roster name such as <code>cto-2</code>) to keep context sharp</dd>
               </div>
             </dl>
           </div>
@@ -266,7 +266,7 @@ flightdeck retro --last 2</code></pre>
             <div class="pane-box pane-prs">
               <span class="pane-name">prs</span>
               <span class="pane-meta">55% width, 25% height</span>
-              <p>Clickable OSC 8 GitHub PR list with dynamic remote detection.</p>
+              <p>Clickable OSC 8 GitHub PR list with dynamic remote detection and 5-minute <code>MERGED</code> retention (<code>Approved by CTO</code> / <code>Approved by Owner</code>).</p>
             </div>
             <div class="pane-box pane-tests">
               <span class="pane-name">tests</span>
@@ -303,7 +303,7 @@ flightdeck retro --last 2</code></pre>
               <tr>
                 <th scope="row"><code>prs</code></th>
                 <td><code>flightdeck prs</code></td>
-                <td>Re-probes <code>gh repo view</code> automatically once a remote exists</td>
+                <td>Re-probes <code>gh repo view</code> once a remote exists; retains <code>MERGED</code> PRs for 5 minutes with <code>Approved by CTO</code> / <code>Approved by Owner</code> attribution</td>
                 <td>30s poll or press <code>r</code></td>
               </tr>
               <tr>
@@ -334,9 +334,9 @@ flightdeck retro --last 2</code></pre>
           </article>
 
           <article class="feature-column">
-            <h3>Accurate working and waiting counts</h3>
+            <h3>Context telemetry, role adherence, and approvals</h3>
             <p>
-              Distinguishes actively working agents from parked waiting workers, renders builders indented beneath <code>cto</code> with a subtle <code>&gt;=150k</code> per-turn input token high-context indicator on live agents so it is obvious when to rotate <code>cto</code>, preserves meaningful finished-worker <code>LAST ACTION</code> summaries from <code>board.jsonl</code> (never overwritten by <code>swarm_wait</code>), surfaces unread board posts (<code>[*N]</code>), and displays 5-hour and weekly quota burn rate with depletion ETA.
+              Distinguishes actively working agents from parked waiting workers, renders builders indented beneath <code>cto</code>, tracks true per-turn context-window telemetry (<code>input + cache_read</code> tokens, flagging amber <code>&gt;=150k</code> and red <code>&gt;=250k</code> with <code>[ctx ...]</code> badges) so it is obvious when to rotate <code>cto</code>, flags inline role-adherence issues (<code>[!edit]</code> when CoS edits a repo file; <code>[inherit]</code> when a live builder lacks worktree/share isolation), renders a live amber/red <code>▲ APPROVAL NEEDED:</code> banner right above <code>SWARM BOARD</code> across <code>wide</code>, <code>medium</code>, and <code>compact</code> layouts (for both <code>agy</code> <code>/swarm</code> and <code>claude</code> Agent Teams), preserves meaningful finished-worker <code>LAST ACTION</code> summaries from <code>board.jsonl</code> (never overwritten by <code>swarm_wait</code>), surfaces unread board posts (<code>[*N]</code>), and displays 5-hour and weekly quota burn rate with depletion ETA.
             </p>
           </article>
 
