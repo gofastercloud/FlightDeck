@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,9 @@ const (
 	ansiMagenta = "\033[35m"
 	ansiCyan    = "\033[36m"
 	ansiGrey    = "\033[90m"
+
+	maxKilledAgentRows           = 3
+	highContextInputTokens int64 = 150_000
 )
 
 var sparkBlocks = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
@@ -110,10 +114,98 @@ func formatWorkersCount(active, waiting, total int) string {
 	return fmt.Sprintf("%s%d working%s%s / %d total", ansiCyan+ansiBold, active, ansiReset, waitStr, total)
 }
 
+func selectVisibleAgents(agents []AgentSummary, maxKilled int) (visible []AgentSummary, hiddenKilled int) {
+	if maxKilled < 0 {
+		maxKilled = 0
+	}
+	type indexedAgent struct {
+		idx   int
+		agent AgentSummary
+	}
+	var live []AgentSummary
+	var killed []indexedAgent
+	for i, a := range agents {
+		if a.State == StateKilled {
+			killed = append(killed, indexedAgent{idx: i, agent: a})
+		} else {
+			live = append(live, a)
+		}
+	}
+
+	visible = make([]AgentSummary, 0, len(live)+minInt(len(killed), maxKilled))
+	visible = append(visible, live...)
+
+	if len(killed) <= maxKilled {
+		for _, k := range killed {
+			visible = append(visible, k.agent)
+		}
+		return visible, 0
+	}
+
+	hiddenKilled = len(killed) - maxKilled
+	if maxKilled == 0 {
+		return visible, hiddenKilled
+	}
+
+	// Pick the most recent killed workers by LastActivity descending, breaking ties by original order.
+	sort.Slice(killed, func(i, j int) bool {
+		ti, tj := killed[i].agent.LastActivity, killed[j].agent.LastActivity
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return killed[i].idx < killed[j].idx
+	})
+	kept := killed[:maxKilled]
+	// Preserve relative slice order among the retained killed workers.
+	sort.Slice(kept, func(i, j int) bool {
+		return kept[i].idx < kept[j].idx
+	})
+	for _, k := range kept {
+		visible = append(visible, k.agent)
+	}
+	return visible, hiddenKilled
+}
+
+func isHighContext(a AgentSummary) bool {
+	return a.State != StateKilled && a.LastInputTokens >= highContextInputTokens
+}
+
+func formatContextTokens(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%dk", n/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
+}
+
+func renderAgentTokens(a AgentSummary, width int) string {
+	tok := fmt.Sprintf("%*s", width, formatTokens(a.InputTokens+a.OutputTokens))
+	if isHighContext(a) {
+		return ansiYellow + tok + ansiReset
+	}
+	return tok
+}
+
+func renderAgentAction(a AgentSummary, width int) string {
+	text := agentActionText(a)
+	if isHighContext(a) {
+		prefix := ansiYellow + fmt.Sprintf("[ctx %s]", formatContextTokens(a.LastInputTokens)) + ansiReset + " "
+		return padVisible(prefix+text, width)
+	}
+	return padVisible(text, width)
+}
+
 func agentActionText(a AgentSummary) string {
 	action := a.LastAction
-	if a.State != StateWorking && a.Task != "" {
-		action = a.Task
+	if a.State != StateWorking {
+		if a.Task != "" {
+			action = a.Task
+		} else if a.Role != "chief" && a.LastBoardPost != "" {
+			action = a.LastBoardPost
+		}
 	}
 	if action == "" {
 		action = "—"
@@ -198,19 +290,20 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 		right = append(right, clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, rightW))
 	} else {
 		hasCTO := hasCTOAgent(s.Agents)
+		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
 		switch {
 		case rightW >= 78:
 			actionW := rightW - 56
 			right = append(right, clipVisible(fmt.Sprintf("%s%-14s %-10s %-11s %5s %6s %-*s %4s%s",
 				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
-			for _, a := range s.Agents {
-				line := fmt.Sprintf("%-14s %s %-11s %5d %6s %-*s %4s",
+			for _, a := range visibleAgents {
+				line := fmt.Sprintf("%-14s %s %-11s %5d %s %s %4s",
 					truncate(agentDisplayName(a, hasCTO), 14),
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 11),
 					a.ToolCalls,
-					formatTokens(a.InputTokens+a.OutputTokens),
-					actionW, truncate(agentActionText(a), actionW),
+					renderAgentTokens(a, 6),
+					renderAgentAction(a, actionW),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
@@ -219,13 +312,13 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 			actionW := rightW - 49
 			right = append(right, clipVisible(fmt.Sprintf("%s%-13s %-10s %-11s %6s %-*s %4s%s",
 				ansiDim, "AGENT", "STATE", "MODEL", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
-			for _, a := range s.Agents {
-				line := fmt.Sprintf("%-13s %s %-11s %6s %-*s %4s",
+			for _, a := range visibleAgents {
+				line := fmt.Sprintf("%-13s %s %-11s %s %s %4s",
 					truncate(agentDisplayName(a, hasCTO), 13),
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 11),
-					formatTokens(a.InputTokens+a.OutputTokens),
-					actionW, truncate(agentActionText(a), actionW),
+					renderAgentTokens(a, 6),
+					renderAgentAction(a, actionW),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
@@ -234,16 +327,19 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 			actionW := maxInt(6, rightW-41)
 			right = append(right, clipVisible(fmt.Sprintf("%s%-12s %-10s %-10s %-*s %4s%s",
 				ansiDim, "AGENT", "STATE", "MODEL", actionW, "ACTION", "AGE", ansiReset), rightW))
-			for _, a := range s.Agents {
-				line := fmt.Sprintf("%-12s %s %-10s %-*s %4s",
+			for _, a := range visibleAgents {
+				line := fmt.Sprintf("%-12s %s %-10s %s %4s",
 					truncate(agentDisplayName(a, hasCTO), 12),
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 10),
-					actionW, truncate(agentActionText(a), actionW),
+					renderAgentAction(a, actionW),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
 			}
+		}
+		if hiddenKilled > 0 {
+			right = append(right, clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), rightW))
 		}
 	}
 
@@ -356,38 +452,43 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 	// Agents table
 	if len(s.Agents) == 0 {
 		b.WriteString(clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w) + "\n")
-	} else if w >= 84 {
-		hasCTO := hasCTOAgent(s.Agents)
-		fmt.Fprintf(&b, "%s%-15s %-10s %-14s %5s %7s %-22s %5s%s\n",
-			ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", "LAST ACTION", "AGE", ansiReset)
-		for _, a := range s.Agents {
-			line := fmt.Sprintf("%-15s %s %-14s %5d %7s %-22s %5s",
-				truncate(agentDisplayName(a, hasCTO), 15),
-				renderStateBadge(a.State),
-				truncate(friendlyModel(a.Model), 14),
-				a.ToolCalls,
-				formatTokens(a.InputTokens+a.OutputTokens),
-				truncate(agentActionText(a), 22),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			b.WriteString(clipVisible(line, w) + "\n")
-		}
 	} else {
 		hasCTO := hasCTOAgent(s.Agents)
-		actionW := maxInt(16, w-57)
-		fmt.Fprintf(&b, "%s%-15s %-10s %-11s %5s %6s %-*s %4s%s\n",
-			ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset)
-		for _, a := range s.Agents {
-			line := fmt.Sprintf("%-15s %s %-11s %5d %6s %-*s %4s",
-				truncate(agentDisplayName(a, hasCTO), 15),
-				renderStateBadge(a.State),
-				truncate(friendlyModel(a.Model), 11),
-				a.ToolCalls,
-				formatTokens(a.InputTokens+a.OutputTokens),
-				actionW, truncate(agentActionText(a), actionW),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			b.WriteString(clipVisible(line, w) + "\n")
+		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
+		if w >= 84 {
+			fmt.Fprintf(&b, "%s%-15s %-10s %-14s %5s %7s %-22s %5s%s\n",
+				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", "LAST ACTION", "AGE", ansiReset)
+			for _, a := range visibleAgents {
+				line := fmt.Sprintf("%-15s %s %-14s %5d %s %s %5s",
+					truncate(agentDisplayName(a, hasCTO), 15),
+					renderStateBadge(a.State),
+					truncate(friendlyModel(a.Model), 14),
+					a.ToolCalls,
+					renderAgentTokens(a, 7),
+					renderAgentAction(a, 22),
+					formatAge(s.GeneratedAt, a.LastActivity),
+				)
+				b.WriteString(clipVisible(line, w) + "\n")
+			}
+		} else {
+			actionW := maxInt(16, w-57)
+			fmt.Fprintf(&b, "%s%-15s %-10s %-11s %5s %6s %-*s %4s%s\n",
+				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset)
+			for _, a := range visibleAgents {
+				line := fmt.Sprintf("%-15s %s %-11s %5d %s %s %4s",
+					truncate(agentDisplayName(a, hasCTO), 15),
+					renderStateBadge(a.State),
+					truncate(friendlyModel(a.Model), 11),
+					a.ToolCalls,
+					renderAgentTokens(a, 6),
+					renderAgentAction(a, actionW),
+					formatAge(s.GeneratedAt, a.LastActivity),
+				)
+				b.WriteString(clipVisible(line, w) + "\n")
+			}
+		}
+		if hiddenKilled > 0 {
+			b.WriteString(clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), w) + "\n")
 		}
 	}
 

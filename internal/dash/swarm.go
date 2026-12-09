@@ -73,6 +73,7 @@ type SwarmMeta struct {
 	MembersByConvID map[string]SwarmMember
 	BoardHead       int
 	BoardPosts      []BoardPost
+	LastPostByAgent map[string]string
 	MembersModTime  time.Time
 }
 
@@ -156,7 +157,7 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		}
 	}
 
-	meta.BoardHead, meta.BoardPosts = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
+	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
 	return meta, true
 }
 
@@ -172,13 +173,13 @@ func loadSwarmPlan(path string) (SwarmPlan, bool) {
 	return plan, true
 }
 
-func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost) {
+func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string) {
 	if maxPosts <= 0 {
 		maxPosts = 3
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, nil
+		return 0, nil, nil
 	}
 	defer f.Close()
 
@@ -211,10 +212,18 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost) {
 	sort.Slice(posts, func(i, j int) bool {
 		return posts[i].Seq > posts[j].Seq
 	})
+	lastPostByAgent := make(map[string]string)
+	for _, p := range posts {
+		if p.Agent != "" && p.Summary != "" {
+			if _, exists := lastPostByAgent[p.Agent]; !exists {
+				lastPostByAgent[p.Agent] = p.Summary
+			}
+		}
+	}
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
 	}
-	return head, posts
+	return head, posts, lastPostByAgent
 }
 
 func parseBoardTime(s string) time.Time {
