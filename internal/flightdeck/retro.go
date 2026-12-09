@@ -13,12 +13,20 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
+// RetroOptions configures swarm/team discovery and workspace scoping.
+type RetroOptions struct {
+	Workdir string
+	Last    int
+	All     bool
+}
+
 // RetroAgent captures post-run telemetry and role-adherence signals for one swarm member.
 type RetroAgent struct {
 	Name            string
 	Role            string
 	Model           string
 	WorkspaceMode   string
+	AddedBy         string
 	Turns           int
 	Tools           int
 	InputTokens     int64
@@ -54,6 +62,8 @@ type retroMemberEntry struct {
 	Model          string `json:"model"`
 	AppliedModel   string `json:"applied_model"`
 	WorkspaceMode  string `json:"workspace_mode"`
+	Workspace      string `json:"workspace"`
+	AddedBy        string `json:"added_by"`
 	Phase          string `json:"phase"`
 	Killed         bool   `json:"killed"`
 }
@@ -79,16 +89,29 @@ type retroTranscriptTC struct {
 }
 
 // CollectRetro discovers swarm runs under brainDir, orders them newest-first,
-// and returns telemetry for at most last swarms.
+// and returns telemetry for at most last swarms across all workspaces.
 func CollectRetro(brainDir string, last int) ([]RetroSwarm, error) {
+	return CollectRetroWithOptions(brainDir, RetroOptions{Last: last, All: true})
+}
+
+// CollectRetroWithOptions discovers swarm runs under brainDir, optionally scoped
+// to opts.Workdir (unless opts.All is true), orders them newest-first, and returns
+// telemetry for at most opts.Last swarms.
+func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, error) {
 	if brainDir == "" {
 		brainDir = dash.DefaultBrainDir()
 	}
+	last := opts.Last
 	if last <= 0 {
 		last = 1
 	}
 	if brainDir == "" {
 		return nil, nil
+	}
+
+	normWorkdir := ""
+	if !opts.All && strings.TrimSpace(opts.Workdir) != "" {
+		normWorkdir = normaliseScopePath(opts.Workdir)
 	}
 
 	entries, err := os.ReadDir(brainDir)
@@ -105,7 +128,7 @@ func CollectRetro(brainDir string, last int) ([]RetroSwarm, error) {
 			continue
 		}
 		coordID := entry.Name()
-		if swarm, ok := collectOneSwarm(brainDir, coordID); ok {
+		if swarm, ok := collectOneSwarm(brainDir, coordID, normWorkdir); ok {
 			swarms = append(swarms, swarm)
 		}
 	}
@@ -123,7 +146,7 @@ func CollectRetro(brainDir string, last int) ([]RetroSwarm, error) {
 	return swarms, nil
 }
 
-func collectOneSwarm(brainDir, coordID string) (RetroSwarm, bool) {
+func collectOneSwarm(brainDir, coordID, normWorkdir string) (RetroSwarm, bool) {
 	swarmDir := filepath.Join(brainDir, coordID, ".system_generated", "swarm")
 	membersPath := filepath.Join(swarmDir, "members.json")
 
@@ -146,6 +169,7 @@ func collectOneSwarm(brainDir, coordID string) (RetroSwarm, bool) {
 
 	agents := make([]RetroAgent, 0, len(mf.Members)+1)
 	hasCoord := false
+	touchesWorkdir := normWorkdir == ""
 
 	for name, m := range mf.Members {
 		convID := m.ConversationID
@@ -156,8 +180,14 @@ func collectOneSwarm(brainDir, coordID string) (RetroSwarm, bool) {
 		if role == "chief" {
 			hasCoord = true
 		}
+		if !touchesWorkdir && filepath.IsAbs(strings.TrimSpace(m.Workspace)) && pathTouchesWorkdir(m.Workspace, normWorkdir) {
+			touchesWorkdir = true
+		}
 
-		agent, mtime := buildRetroAgent(brainDir, convID, displayName, role, m, postCounts[name])
+		agent, mtime, touched := buildRetroAgent(brainDir, convID, displayName, role, m, postCounts[name], normWorkdir)
+		if touched {
+			touchesWorkdir = true
+		}
 		if mtime.After(updatedAt) {
 			updatedAt = mtime
 		}
@@ -167,15 +197,22 @@ func collectOneSwarm(brainDir, coordID string) (RetroSwarm, bool) {
 	if !hasCoord {
 		tPath := filepath.Join(brainDir, coordID, ".system_generated", "logs", "transcript.jsonl")
 		if _, err := os.Stat(tPath); err == nil {
-			agent, mtime := buildRetroAgent(brainDir, coordID, "Chief of Staff", "chief", retroMemberEntry{
+			agent, mtime, touched := buildRetroAgent(brainDir, coordID, "Chief of Staff", "chief", retroMemberEntry{
 				ConversationID: coordID,
 				Role:           "coordinator",
-			}, postCounts["coordinator"])
+			}, postCounts["coordinator"], normWorkdir)
+			if touched {
+				touchesWorkdir = true
+			}
 			if mtime.After(updatedAt) {
 				updatedAt = mtime
 			}
 			agents = append(agents, agent)
 		}
+	}
+
+	if !touchesWorkdir {
+		return RetroSwarm{}, false
 	}
 
 	sort.Slice(agents, func(i, j int) bool {
@@ -195,7 +232,7 @@ func collectOneSwarm(brainDir, coordID string) (RetroSwarm, bool) {
 	}, true
 }
 
-func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEntry, posts int) (RetroAgent, time.Time) {
+func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEntry, posts int, normWorkdir string) (RetroAgent, time.Time, bool) {
 	model := m.AppliedModel
 	if model == "" {
 		model = m.Model
@@ -206,21 +243,23 @@ func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEn
 		Role:          role,
 		Model:         model,
 		WorkspaceMode: m.WorkspaceMode,
+		AddedBy:       strings.TrimSpace(m.AddedBy),
 		BoardPosts:    posts,
 	}
 
 	var mtime time.Time
+	touched := false
 	if convID != "" {
 		tPath := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
 		if info, err := os.Stat(tPath); err == nil {
 			mtime = info.ModTime()
 		}
-		parseRetroTranscript(tPath, brainDir, convID, &agent)
+		touched = parseRetroTranscript(tPath, brainDir, convID, normWorkdir, &agent)
 	}
 
 	agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
 	agent.Flags = computeRetroFlags(agent)
-	return agent, mtime
+	return agent, mtime, touched
 }
 
 func parseRetroBoard(path string) (int, map[string]int) {
@@ -253,10 +292,10 @@ func parseRetroBoard(path string) (int, map[string]int) {
 	return head, counts
 }
 
-func parseRetroTranscript(path, brainDir, convID string, agent *RetroAgent) {
+func parseRetroTranscript(path, brainDir, convID, normWorkdir string, agent *RetroAgent) bool {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
 
@@ -265,6 +304,7 @@ func parseRetroTranscript(path, brainDir, convID string, agent *RetroAgent) {
 
 	var prevTurnCtx int64
 	justCompacted := false
+	touched := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -315,17 +355,21 @@ func parseRetroTranscript(path, brainDir, convID string, agent *RetroAgent) {
 
 		for _, tc := range e.ToolCalls {
 			agent.Tools++
+			target := unquoteJSONArg(tc.Args["Path"])
+			if target == "" {
+				target = unquoteJSONArg(tc.Args["path"])
+			}
+			if normWorkdir != "" && !touched && target != "" && pathTouchesWorkdir(target, normWorkdir) {
+				touched = true
+			}
 			if tc.Name == "edit_file" || tc.Name == "write_file" {
-				target := unquoteJSONArg(tc.Args["Path"])
-				if target == "" {
-					target = unquoteJSONArg(tc.Args["path"])
-				}
 				if dash.IsRepoEditPath(target, brainDir, convID) {
 					agent.RepoEdits++
 				}
 			}
 		}
 	}
+	return touched
 }
 
 func unquoteJSONArg(s string) string {
@@ -424,8 +468,78 @@ func RenderRetro(swarms []RetroSwarm) string {
 				flags,
 			)
 		}
+
+		renderPerCTOBreakdown(&b, s.Agents)
 	}
 	return b.String()
+}
+
+func renderPerCTOBreakdown(b *strings.Builder, agents []RetroAgent) {
+	var ctos []RetroAgent
+	for _, a := range agents {
+		if a.Role == "cto" {
+			ctos = append(ctos, a)
+		}
+	}
+	if len(ctos) <= 1 {
+		return
+	}
+
+	b.WriteString("\n### Per-CTO Breakdown\n\n")
+	b.WriteString("| CTO | Builders | Turns | Tools | Tokens | Peak Ctx |\n")
+	b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: |\n")
+
+	for _, c := range ctos {
+		builders := 0
+		turns := c.Turns
+		tools := c.Tools
+		tokens := c.InputTokens + c.CacheReadTokens + c.OutputTokens
+		peakCtx := c.PeakContext
+		for _, a := range agents {
+			if a.AddedBy == c.Name && a.Name != c.Name {
+				builders++
+				turns += a.Turns
+				tools += a.Tools
+				tokens += a.InputTokens + a.CacheReadTokens + a.OutputTokens
+				if a.PeakContext > peakCtx {
+					peakCtx = a.PeakContext
+				}
+			}
+		}
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %s | %s |\n",
+			c.Name,
+			builders,
+			turns,
+			tools,
+			formatRetroTokens(tokens),
+			formatRetroTokens(peakCtx),
+		)
+	}
+}
+
+func normaliseScopePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return filepath.Clean(p)
+}
+
+func pathTouchesWorkdir(candidate, normWorkdir string) bool {
+	if normWorkdir == "" {
+		return false
+	}
+	normCand := normaliseScopePath(candidate)
+	if normCand == "" {
+		return false
+	}
+	return normCand == normWorkdir || strings.HasPrefix(normCand, normWorkdir+string(filepath.Separator))
 }
 
 func formatRetroTokens(n int64) string {
@@ -519,16 +633,29 @@ type claudeRetroTranscriptMeta struct {
 }
 
 // CollectRetroClaude discovers Claude Code Agent Teams under claudeDir/teams,
-// orders them newest-first, and returns telemetry for at most last teams.
+// orders them newest-first, and returns telemetry for at most last teams across all workspaces.
 func CollectRetroClaude(claudeDir string, last int) ([]RetroSwarm, error) {
+	return CollectRetroClaudeWithOptions(claudeDir, RetroOptions{Last: last, All: true})
+}
+
+// CollectRetroClaudeWithOptions discovers Claude Code Agent Teams under claudeDir/teams,
+// optionally scoped to opts.Workdir (unless opts.All is true), orders them newest-first,
+// and returns telemetry for at most opts.Last teams.
+func CollectRetroClaudeWithOptions(claudeDir string, opts RetroOptions) ([]RetroSwarm, error) {
 	if claudeDir == "" {
 		claudeDir = dash.DefaultClaudeDir()
 	}
+	last := opts.Last
 	if last <= 0 {
 		last = 1
 	}
 	if claudeDir == "" {
 		return nil, nil
+	}
+
+	normWorkdir := ""
+	if !opts.All && strings.TrimSpace(opts.Workdir) != "" {
+		normWorkdir = normaliseScopePath(opts.Workdir)
 	}
 
 	teamsDir := filepath.Join(claudeDir, "teams")
@@ -548,7 +675,7 @@ func CollectRetroClaude(claudeDir string, last int) ([]RetroSwarm, error) {
 			continue
 		}
 		teamID := entry.Name()
-		if swarm, ok := collectOneClaudeTeam(claudeDir, teamsDir, teamID, transcripts); ok {
+		if swarm, ok := collectOneClaudeTeam(claudeDir, teamsDir, teamID, transcripts, normWorkdir); ok {
 			swarms = append(swarms, swarm)
 		}
 	}
@@ -566,7 +693,7 @@ func CollectRetroClaude(claudeDir string, last int) ([]RetroSwarm, error) {
 	return swarms, nil
 }
 
-func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []claudeRetroTranscriptMeta) (RetroSwarm, bool) {
+func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []claudeRetroTranscriptMeta, normWorkdir string) (RetroSwarm, bool) {
 	teamDir := filepath.Join(teamsDir, teamID)
 	configPath := filepath.Join(teamDir, "config.json")
 	info, err := os.Stat(configPath)
@@ -612,6 +739,7 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 	}
 
 	agents := make([]RetroAgent, 0, len(cfg.Members))
+	touchesWorkdir := normWorkdir == ""
 	for i, m := range cfg.Members {
 		isLead := isClaudeTeamLead(m, cfg.LeadAgentID)
 		role, displayName := normaliseClaudeRole(m, isLead)
@@ -619,6 +747,9 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 		memberCwd := m.Cwd
 		if memberCwd == "" && matched[i] != nil {
 			memberCwd = matched[i].cwd
+		}
+		if !touchesWorkdir && memberCwd != "" && pathTouchesWorkdir(memberCwd, normWorkdir) {
+			touchesWorkdir = true
 		}
 		wsMode := ""
 		if role == "worker" && memberCwd != "" && leadCwd != "" {
@@ -637,11 +768,17 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 			BoardPosts:    postCounts[m.Name],
 		}
 		if matched[i] != nil {
-			parseClaudeRetroTranscript(matched[i].path, claudeDir, &agent)
+			if parseClaudeRetroTranscript(matched[i].path, claudeDir, normWorkdir, &agent) {
+				touchesWorkdir = true
+			}
 		}
 		agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
 		agent.Flags = computeRetroFlags(agent)
 		agents = append(agents, agent)
+	}
+
+	if !touchesWorkdir {
+		return RetroSwarm{}, false
 	}
 
 	sort.Slice(agents, func(i, j int) bool {
@@ -900,10 +1037,10 @@ func matchClaudeMemberTranscript(
 	return nil
 }
 
-func parseClaudeRetroTranscript(path, claudeDir string, agent *RetroAgent) {
+func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *RetroAgent) bool {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
 
@@ -915,6 +1052,7 @@ func parseClaudeRetroTranscript(path, claudeDir string, agent *RetroAgent) {
 	var items []timelineItem
 	turnByMsgID := map[string]*claudeRetroTurn{}
 	seenToolIDs := map[string]bool{}
+	touched := false
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -927,6 +1065,9 @@ func parseClaudeRetroTranscript(path, claudeDir string, agent *RetroAgent) {
 		var e claudeRetroJournalEntry
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			continue
+		}
+		if normWorkdir != "" && !touched && e.Cwd != "" && pathTouchesWorkdir(e.Cwd, normWorkdir) {
+			touched = true
 		}
 
 		if e.IsAPIErrorMessage || hasClaudeRawError(e.Error) || strings.EqualFold(e.Type, "error") {
@@ -1022,6 +1163,7 @@ func parseClaudeRetroTranscript(path, claudeDir string, agent *RetroAgent) {
 			}
 		}
 	}
+	return touched
 }
 
 func mergeClaudeRetroUsage(prev, next claudeRetroUsage) claudeRetroUsage {

@@ -397,3 +397,146 @@ func TestCollectRetroClaudeEmpty(t *testing.T) {
 		t.Fatalf("unexpected empty render: %q", got)
 	}
 }
+
+func TestCollectRetroWithOptionsWorkspaceScoping(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	repoA := filepath.Join(t.TempDir(), "repo-a")
+	repoB := filepath.Join(t.TempDir(), "repo-b")
+
+	// Swarm A: matches repoA via members.json "workspace".
+	writeSwarmFixture(t, brainDir, "coord-a", `{
+  "title": "Epic A",
+  "members": {
+    "coordinator": {"conversation_id": "coord-a", "role": "coordinator", "workspace": "`+repoA+`"}
+  }
+}`, "", now.Add(-2*time.Minute))
+
+	// Swarm B: matches repoB via transcript tool-call Path.
+	writeSwarmFixture(t, brainDir, "coord-b", `{
+  "title": "Epic B",
+  "members": {
+    "coordinator": {"conversation_id": "coord-b", "role": "coordinator"}
+  }
+}`, "", now.Add(-1*time.Minute))
+	writeTranscriptFixture(t, brainDir, "coord-b", `{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"\"`+filepath.Join(repoB, "main.go")+`\""}}]}`, now.Add(-1*time.Minute))
+
+	// Scoped to repoA -> only Epic A.
+	gotA, err := CollectRetroWithOptions(brainDir, RetroOptions{Workdir: repoA, Last: 5})
+	if err != nil {
+		t.Fatalf("CollectRetroWithOptions(repoA) error: %v", err)
+	}
+	if len(gotA) != 1 || gotA[0].CoordConvID != "coord-a" {
+		t.Fatalf("expected only coord-a, got %+v", gotA)
+	}
+
+	// Scoped to repoB -> only Epic B.
+	gotB, err := CollectRetroWithOptions(brainDir, RetroOptions{Workdir: repoB, Last: 5})
+	if err != nil {
+		t.Fatalf("CollectRetroWithOptions(repoB) error: %v", err)
+	}
+	if len(gotB) != 1 || gotB[0].CoordConvID != "coord-b" {
+		t.Fatalf("expected only coord-b, got %+v", gotB)
+	}
+
+	// All: true disables workspace scoping -> both swarms.
+	gotAll, err := CollectRetroWithOptions(brainDir, RetroOptions{Workdir: repoA, Last: 5, All: true})
+	if err != nil {
+		t.Fatalf("CollectRetroWithOptions(All) error: %v", err)
+	}
+	if len(gotAll) != 2 {
+		t.Fatalf("expected 2 swarms with All:true, got %d", len(gotAll))
+	}
+}
+
+func TestCollectRetroClaudeWithOptionsWorkspaceScoping(t *testing.T) {
+	claudeDir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	repoA := filepath.Join(t.TempDir(), "repo-a")
+	repoB := filepath.Join(t.TempDir(), "repo-b")
+
+	writeClaudeTeamFixture(t, claudeDir, "team-a", `{
+  "name": "Team A",
+  "leadAgentId": "lead-a",
+  "leadSessionId": "sess-a",
+  "members": [
+    {"agentId": "lead-a", "name": "team-lead", "model": "opus", "cwd": "`+repoA+`", "sessionId": "sess-a"}
+  ]
+}`, nil, now.Add(-2*time.Minute))
+
+	writeClaudeTeamFixture(t, claudeDir, "team-b", `{
+  "name": "Team B",
+  "leadAgentId": "lead-b",
+  "leadSessionId": "sess-b",
+  "members": [
+    {"agentId": "lead-b", "name": "team-lead", "model": "opus", "cwd": "`+repoB+`", "sessionId": "sess-b"}
+  ]
+}`, nil, now.Add(-1*time.Minute))
+
+	gotA, err := CollectRetroClaudeWithOptions(claudeDir, RetroOptions{Workdir: repoA, Last: 5})
+	if err != nil {
+		t.Fatalf("CollectRetroClaudeWithOptions(repoA) error: %v", err)
+	}
+	if len(gotA) != 1 || gotA[0].Title != "Team A" {
+		t.Fatalf("expected only Team A, got %+v", gotA)
+	}
+
+	gotAll, err := CollectRetroClaudeWithOptions(claudeDir, RetroOptions{Workdir: repoA, Last: 5, All: true})
+	if err != nil {
+		t.Fatalf("CollectRetroClaudeWithOptions(All) error: %v", err)
+	}
+	if len(gotAll) != 2 {
+		t.Fatalf("expected 2 teams with All:true, got %d", len(gotAll))
+	}
+}
+
+func TestCollectRetroPerCTOBreakdown(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+
+	writeSwarmFixture(t, brainDir, "coord-multi", `{
+  "title": "Multi-Epic Swarm",
+  "members": {
+    "coordinator": {"conversation_id": "coord-multi", "role": "coordinator", "workspace_mode": "inherit"},
+    "cto": {"conversation_id": "cto-1-conv", "role": "worker", "applied_model": "gemini-4-neon-high", "added_by": "coordinator"},
+    "cto-2": {"conversation_id": "cto-2-conv", "role": "worker", "applied_model": "gemini-4-neon-high", "added_by": "coordinator"},
+    "builder-a": {"conversation_id": "b-a-conv", "role": "worker", "applied_model": "gemini-4-hydrogen-medium", "added_by": "cto"},
+    "builder-b": {"conversation_id": "b-b-conv", "role": "worker", "applied_model": "gemini-4-hydrogen-medium", "added_by": "cto"},
+    "builder-c": {"conversation_id": "b-c-conv", "role": "worker", "applied_model": "gemini-4-hydrogen-medium", "added_by": "cto-2"}
+  }
+}`, "", now)
+
+	writeTranscriptFixture(t, brainDir, "cto-1-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":500,"tool_calls":[{"name":"swarm","args":{}}]}`, now)
+	writeTranscriptFixture(t, brainDir, "b-a-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000,"output_tokens":1000,"tool_calls":[{"name":"edit_file","args":{}},{"name":"read_file","args":{}}]}`, now)
+	writeTranscriptFixture(t, brainDir, "b-b-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":3000,"cache_read_tokens":17000,"output_tokens":500}`, now)
+	writeTranscriptFixture(t, brainDir, "cto-2-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":500,"cache_read_tokens":4500,"output_tokens":200}`, now)
+	writeTranscriptFixture(t, brainDir, "b-c-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":4000,"cache_read_tokens":36000,"output_tokens":800,"tool_calls":[{"name":"read_file","args":{}}]}`, now)
+
+	swarms, err := CollectRetro(brainDir, 1)
+	if err != nil {
+		t.Fatalf("CollectRetro error: %v", err)
+	}
+	if len(swarms) != 1 {
+		t.Fatalf("expected 1 swarm, got %d", len(swarms))
+	}
+
+	// Verify AddedBy recorded on RetroAgent.
+	byName := map[string]RetroAgent{}
+	for _, a := range swarms[0].Agents {
+		byName[a.Name] = a
+	}
+	if byName["builder-a"].AddedBy != "cto" || byName["builder-c"].AddedBy != "cto-2" {
+		t.Fatalf("unexpected AddedBy: builder-a=%q builder-c=%q", byName["builder-a"].AddedBy, byName["builder-c"].AddedBy)
+	}
+
+	md := RenderRetro(swarms)
+	for _, want := range []string{
+		"### Per-CTO Breakdown",
+		"| cto | 2 | 3 | 3 | 52k | 20k |",
+		"| cto-2 | 1 | 2 | 1 | 46k | 40k |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("rendered Markdown missing %q:\n%s", want, md)
+		}
+	}
+}
