@@ -97,6 +97,21 @@ func BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath string, yolo bool) []s
 	return args
 }
 
+// BuildClaudePMLaunchArgs returns the Claude Code Pure PM launch command and
+// flags with file-edit tools disallowed and zero Agent Teams flags.
+func BuildClaudePMLaunchArgs(cosModel, pmRulesPath string, yolo bool) []string {
+	args := []string{
+		"claude",
+		"--model", cosModel,
+		"--disallowedTools", "Edit,Write,NotebookEdit",
+		"--append-system-prompt-file", pmRulesPath,
+	}
+	if yolo {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
+}
+
 const claudeCosRulesMarkdown = `# FlightDeck Chief of Staff (CoS) Operating Rules (Claude Code Agent Teams)
 
 > Scope: These rules apply **ONLY** when you are the interactive **Chief of Staff** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=orchestrator`" + `).
@@ -158,6 +173,39 @@ func EnsureClaudeCosRules(home string) (string, error) {
 	}
 	p := filepath.Join(dir, "flightdeck-cos.md")
 	if err := os.WriteFile(p, []byte(claudeCosRulesMarkdown), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+const claudePMRulesMarkdown = `# FlightDeck Pure Project Manager (PM) Operating Rules (Claude Code)
+
+> Scope: These rules apply **ONLY** when you are the interactive **Project Manager (PM)** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=pm`" + `).
+
+## Hard Boundary: Pure Coordination Only (Zero Coding Agents, Zero Repo Edits)
+- **NEVER** write or edit repository code, **NEVER** run builds or test suites, and **NEVER** do codebase debugging yourself.
+- **NEVER** spawn ` + "`cto`" + `, builders, or any coding agents / Agent Teams / subagent workers.
+- Only read high-level context (fleet snapshots, PR summaries, ` + "`README.md`" + `).
+
+## Horizontal Fleet Coordination
+Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:
+- ` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
+- ` + "`flightdeck fleet dash --project $FLIGHTDECK_PROJECT`" + ` — monitor the live project fleet dashboard.
+- ` + "`flightdeck fleet send <session> <message>`" + ` — send directives, priorities, or escalation responses to an individual session's Chief of Staff (` + "`orchestrator`" + `).
+`
+
+// EnsureClaudePMRules writes <home>/.claude/flightdeck-pm.md with the Claude
+// Code Pure PM operating rules.
+func EnsureClaudePMRules(home string) (string, error) {
+	if home == "" {
+		return "", errors.New("empty home directory")
+	}
+	dir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, "flightdeck-pm.md")
+	if err := os.WriteFile(p, []byte(claudePMRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
 	return p, nil

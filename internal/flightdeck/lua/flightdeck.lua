@@ -13,7 +13,7 @@ local current_leader = "alt+cmd+d"
 
 local function apply_resume_trust(dir)
   local cfg = {
-    command = { "flightdeck", { "dash", "prs", "tests" } },
+    command = { "flightdeck", { "dash", "fleet", "prs", "tests" } },
     flags = {
       ["--session"] = { "keep", values = 1 },
       ["--project"] = { "keep", values = 1 },

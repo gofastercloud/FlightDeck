@@ -72,8 +72,9 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		}
 	}
 
-	// Mirror FlightDeck Orchestrator state onto Blinkt! if inside an orchestrator pane.
-	if session := ResolveSessionEnv(env); env("FLIGHTDECK_ROLE") == "orchestrator" && session != "" {
+	// Mirror FlightDeck Orchestrator/PM state onto Blinkt! if inside an orchestrator pane.
+	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	if session := ResolveSessionEnv(env); (role == "orchestrator" || role == "pm") && session != "" {
 		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
 		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
 		switch state {
@@ -136,13 +137,39 @@ func isIdlePromptNotification(event string, raw []byte) bool {
 }
 
 func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
-	if env("FLIGHTDECK_ROLE") != "orchestrator" {
+	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	if role != "orchestrator" && role != "pm" {
 		_, _ = fmt.Fprintln(out, "{}")
 		return
 	}
 	session := ResolveSessionEnv(env)
 	if session == "" {
 		session = "FlightDeck"
+	}
+	if role == "pm" {
+		project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+		if project == "" {
+			project = "default"
+		}
+		msg := fmt.Sprintf(
+			"FLIGHTDECK_ROLE=pm is ACTIVE (session: %s, project: %s). "+
+				"You are the Pure Project Manager (PM) — obey ~/.gemini/config/rules/flightdeck-pm.md strictly: "+
+				"NEVER write or edit repository files, NEVER run builds or test suites, and NEVER spawn `cto`, builders, `qa-builder`, or any `/swarm` workers (`swarm add` is strictly forbidden). "+
+				"Coordinate horizontally across project sessions exclusively via `flightdeck fleet status`, `flightdeck fleet dash`, and `flightdeck fleet send <session> <message>`.",
+			session, project,
+		)
+		resp := map[string]any{
+			"injectSteps": []map[string]any{
+				{
+					"systemMessage": map[string]string{
+						"systemMessage": msg,
+					},
+				},
+			},
+		}
+		enc, _ := json.Marshal(resp)
+		_, _ = fmt.Fprintln(out, string(enc))
+		return
 	}
 	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
 	if ctoModel == "" {
