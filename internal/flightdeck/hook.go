@@ -54,8 +54,12 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 	state := deriveHookState(event, raw)
 
 	// Emit OSC 7501 to /dev/tty if writable.
+	app := "agy"
+	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+		app = "claude"
+	}
 	if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=agy\033\\", state)
+		_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=%s\033\\", state, app)
 		_ = f.Close()
 	}
 

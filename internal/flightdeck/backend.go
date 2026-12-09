@@ -1,0 +1,321 @@
+package flightdeck
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// Backend identifies the agent runtime driving FlightDeck.
+type Backend string
+
+const (
+	BackendAgy    Backend = "agy"
+	BackendClaude Backend = "claude"
+)
+
+// ResolveBackend resolves the configured backend from an explicit flag value,
+// falling back to FLIGHTDECK_BACKEND and defaulting to BackendAgy ("agy").
+func ResolveBackend(explicit string) (Backend, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("FLIGHTDECK_BACKEND"))
+	}
+	if raw == "" {
+		return BackendAgy, nil
+	}
+	switch strings.ToLower(raw) {
+	case string(BackendAgy):
+		return BackendAgy, nil
+	case string(BackendClaude):
+		return BackendClaude, nil
+	default:
+		return "", fmt.Errorf("invalid backend %q: must be %q or %q", raw, BackendAgy, BackendClaude)
+	}
+}
+
+// DefaultModelsForBackend returns the default (cos, cto, worker) model names
+// for the given backend.
+func DefaultModelsForBackend(b Backend) (cos, cto, worker string) {
+	if b == BackendClaude {
+		return "sonnet", "opus", "sonnet"
+	}
+	return "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium"
+}
+
+// CheckClaudeAgentTeams verifies that the claude CLI is installed and supports
+// Agent Teams (--teammate-mode). It fails fast with an explicit upgrade/enable
+// error and never falls back to standard subagents.
+func CheckClaudeAgentTeams(lookPath func(string) (string, error), runCmd func(name string, args ...string) ([]byte, error)) error {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if runCmd == nil {
+		runCmd = func(name string, args ...string) ([]byte, error) {
+			return exec.Command(name, args...).CombinedOutput()
+		}
+	}
+
+	if _, err := lookPath("claude"); err != nil {
+		return fmt.Errorf("claude CLI not found in PATH: Claude Code with Agent Teams (--teammate-mode and CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required; zero fallback to standard subagents: %w", err)
+	}
+
+	out, err := runCmd("claude", "--help")
+	if err != nil {
+		return fmt.Errorf("failed to probe claude --help: Claude Code Agent Teams (--teammate-mode + CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required with zero fallback to standard subagents; please install or upgrade Claude Code: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if !strings.Contains(string(out), "--teammate-mode") {
+		return errors.New("installed claude CLI does not support --teammate-mode: Claude Code Agent Teams (--teammate-mode + CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required with zero fallback to standard subagents; please upgrade Claude Code")
+	}
+	return nil
+}
+
+// BuildClaudeLaunchArgs returns the command and flags to launch the Claude Code
+// Chief of Staff orchestrator pane with Agent Teams enabled and file-edit tools
+// disallowed.
+func BuildClaudeLaunchArgs(cosModel, cosRulesPath string) []string {
+	return []string{
+		"claude",
+		"--model", cosModel,
+		"--teammate-mode", "in-process",
+		"--disallowedTools", "Edit,Write,NotebookEdit",
+		"--append-system-prompt-file", cosRulesPath,
+	}
+}
+
+const claudeCosRulesMarkdown = `# FlightDeck Chief of Staff (CoS) Operating Rules (Claude Code Agent Teams)
+
+> Scope: These rules apply **ONLY** when you are the interactive **Chief of Staff** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=orchestrator`" + `).
+> If you are a CTO or Builder teammate, ignore this rule and follow your assigned brief.
+
+## Hard Boundary: No Hands on Keyboard (CoS Only)
+- Your job as Chief of Staff is to stay light, fast, and **always available** to the user.
+- **NEVER** write or edit repository code, **NEVER** run long builds or test suites, and **NEVER** do deep codebase debugging loops yourself.
+- Only read high-level context (` + "`README.md`" + `, ` + "`plan.json`" + `, ` + "`rex capture`" + ` of panes, and teammate updates).
+
+## Mandatory Two-Tier Delegation (CoS → CTO → Builders via Agent Teams)
+When the user asks to design, build, fix, or refactor anything in a FlightDeck session:
+1. Clarify scope, constraints, acceptance criteria, and deliberate exclusions concisely with the user.
+2. Hand off all engineering work to a persistent **` + "`cto`" + `** Agent Teams teammate (` + "`$FLIGHTDECK_CTO_MODEL`" + `, default ` + "`opus`" + `).
+   - **Require Agent Teams:** Always use Claude Code Agent Teams (` + "`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`" + `) — zero fallback to standard subagents.
+   - If ` + "`cto`" + ` already exists within the same epic, message ` + "`cto`" + ` directly instead of spawning a second CTO.
+   - **Per-epic rotation:** Between unrelated feature epics (or when ` + "`flightdeck dash`" + ` flags high per-turn context on ` + "`cto`" + `), cleanly shut down the finished ` + "`cto`" + ` and spawn a fresh ` + "`cto-2`" + ` teammate to reset context cleanly.
+   - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief.
+   - **Structured builder briefs & small-PR discipline:** Instruct ` + "`cto`" + ` to own architecture, spawn parallel **Builder** teammates (` + "`$FLIGHTDECK_WORKER_MODEL`" + `, default ` + "`sonnet`" + `) in isolated git worktrees, and enforce one builder = one git worktree = one focused PR (` + "`<~500`" + ` lines when feasible). Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions.
+   - **Lean QA verification:** Instruct ` + "`cto`" + ` to delegate multi-step smoke-test suites and deep repo audits to short-lived ` + "`qa-builder`" + ` teammates rather than burning excessive turns itself.
+   - **PR review, CI-parity gate & merge governance:** Instruct ` + "`cto`" + ` that builders must work on feature branches, open PRs (` + "`gh pr create`" + `), and request ` + "`cto`" + ` review — builders must **never** merge PRs or push directly to ` + "`main`" + `. Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` must mirror ` + "`.github/workflows`" + ` checks locally (or via a ` + "`qa-builder`" + ` teammate) alongside ` + "`go vet ./... && go test -race -count=1 ./...`" + `. ` + "`cto`" + ` may merge verified, in-scope PRs directly once checks pass, and must **escalate to the human (via CoS)** for breaking changes, security/auth/infra risk, scope drift, or ambiguous trade-offs.
+   - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
+3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
+`
+
+// EnsureClaudeCosRules writes <home>/.claude/flightdeck-cos.md with the Claude
+// Code Agent Teams Chief of Staff operating rules.
+func EnsureClaudeCosRules(home string) (string, error) {
+	if home == "" {
+		return "", errors.New("empty home directory")
+	}
+	dir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, "flightdeck-cos.md")
+	if err := os.WriteFile(p, []byte(claudeCosRulesMarkdown), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+// MergeClaudeSettings non-destructively merges FlightDeck's Agent Teams env
+// var and UserPromptSubmit/Stop hooks into an existing Claude Code
+// settings.json payload.
+func MergeClaudeSettings(existing []byte, selfBin string) ([]byte, error) {
+	root := map[string]any{}
+	if len(strings.TrimSpace(string(existing))) > 0 {
+		if err := json.Unmarshal(existing, &root); err != nil {
+			return nil, fmt.Errorf("existing settings.json is not valid JSON; refusing to overwrite: %w", err)
+		}
+		if root == nil {
+			root = map[string]any{}
+		}
+	}
+
+	envMap, err := ensureStringKeyMap(root, "env")
+	if err != nil {
+		return nil, err
+	}
+	envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
+	root["env"] = envMap
+
+	hooksMap, err := ensureStringKeyMap(root, "hooks")
+	if err != nil {
+		return nil, err
+	}
+	if err := upsertClaudeHook(hooksMap, "UserPromptSubmit", "working", selfBin+" hook working"); err != nil {
+		return nil, err
+	}
+	if err := upsertClaudeHook(hooksMap, "Stop", "stop", selfBin+" hook stop"); err != nil {
+		return nil, err
+	}
+	root["hooks"] = hooksMap
+
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
+}
+
+func ensureStringKeyMap(parent map[string]any, key string) (map[string]any, error) {
+	raw, exists := parent[key]
+	if !exists || raw == nil {
+		return map[string]any{}, nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("existing %q key in settings.json is not a JSON object", key)
+	}
+	return m, nil
+}
+
+func upsertClaudeHook(hooksMap map[string]any, eventName, hookSub, command string) error {
+	desired := map[string]any{
+		"matcher": "",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": command,
+			},
+		},
+	}
+
+	var entries []any
+	if raw, exists := hooksMap[eventName]; exists && raw != nil {
+		slice, ok := raw.([]any)
+		if !ok {
+			return fmt.Errorf("existing hooks.%s in settings.json is not a JSON array", eventName)
+		}
+		entries = slice
+	}
+
+	suffix := " hook " + hookSub
+	for i, item := range entries {
+		entryMap, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if entryHasFlightDeckHook(entryMap, suffix) {
+			entries[i] = desired
+			hooksMap[eventName] = entries
+			return nil
+		}
+	}
+
+	entries = append(entries, desired)
+	hooksMap[eventName] = entries
+	return nil
+}
+
+func entryHasFlightDeckHook(entry map[string]any, suffix string) bool {
+	rawHooks, ok := entry["hooks"].([]any)
+	if !ok {
+		return false
+	}
+	for _, h := range rawHooks {
+		hm, ok := h.(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := hm["type"].(string)
+		cmd, _ := hm["command"].(string)
+		if typ == "command" && strings.HasSuffix(strings.TrimSpace(cmd), suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// InstallClaude non-destructively configures <home>/.claude/settings.json,
+// writes <home>/.claude/flightdeck-cos.md, and bridges the Rex skill into
+// <home>/.claude/skills/rex.
+func InstallClaude(home, selfBin string, setupRexSkill func()) error {
+	if home == "" {
+		return errors.New("empty home directory")
+	}
+	if selfBin == "" {
+		selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+	}
+
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(filepath.Join(claudeDir, "skills"), 0o755); err != nil {
+		return err
+	}
+
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	var existing []byte
+	if data, err := os.ReadFile(settingsPath); err == nil {
+		existing = data
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	merged, err := MergeClaudeSettings(existing, selfBin)
+	if err != nil {
+		return err
+	}
+
+	if _, err := EnsureClaudeCosRules(home); err != nil {
+		return fmt.Errorf("write Claude CoS rules: %w", err)
+	}
+
+	tmp := settingsPath + ".tmp"
+	if err := os.WriteFile(tmp, merged, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, settingsPath); err != nil {
+		return err
+	}
+
+	rexSkillSrc := filepath.Join(home, ".agents", "skills", "rex")
+	rexSkillDst := filepath.Join(claudeDir, "skills", "rex")
+	if _, err := os.Stat(filepath.Join(rexSkillSrc, "SKILL.md")); err != nil && setupRexSkill != nil {
+		setupRexSkill()
+	}
+	if info, err := os.Stat(rexSkillSrc); err == nil && info.IsDir() {
+		if _, err := os.Lstat(rexSkillDst); os.IsNotExist(err) {
+			_ = os.Symlink(rexSkillSrc, rexSkillDst)
+		}
+	}
+	return nil
+}
+
+// BuildUpOrchestratorArgs builds the `rex new ...` argument slice for launching
+// the Chief of Staff orchestrator pane under the chosen backend.
+func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string) []string {
+	args := []string{
+		"new", session,
+		"--window", session,
+		"--cwd", absDir,
+		"--json",
+		"--env", "FLIGHTDECK_BACKEND=" + string(backend),
+		"--env", "FLIGHTDECK_SESSION=" + session,
+		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_COS_MODEL=" + cosModel,
+		"--env", "FLIGHTDECK_CTO_MODEL=" + ctoModel,
+		"--env", "FLIGHTDECK_WORKER_MODEL=" + workerModel,
+	}
+	if blinktAddr != "" {
+		args = append(args, "--env", "BLINKT_ADDR="+blinktAddr)
+	}
+	if backend == BackendClaude {
+		args = append(args, "--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
+		args = append(args, "--")
+		args = append(args, BuildClaudeLaunchArgs(cosModel, cosRulesPath)...)
+		return args
+	}
+	args = append(args, "--", "agy", "--model", cosModel)
+	return args
+}

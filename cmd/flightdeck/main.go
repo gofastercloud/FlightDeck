@@ -69,12 +69,19 @@ func main() {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
 		session := fs.String("session", os.Getenv("BUILDER_SESSION"), "override Rex session name (default FD-<repo>)")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", os.Getenv("FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
 		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
 		testCmd := fs.String("test-cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		_ = fs.Parse(args)
+
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			os.Exit(1)
+		}
 
 		rest := fs.Args()
 		workdir := "."
@@ -87,6 +94,7 @@ func main() {
 			Session:     *session,
 			Workdir:     workdir,
 			Repos:       repos,
+			Backend:     backend,
 			CosModel:    *cosModel,
 			CtoModel:    *ctoModel,
 			WorkerModel: *workerModel,
@@ -100,6 +108,7 @@ func main() {
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
 		session := fs.String("session", os.Getenv("FLIGHTDECK_SESSION"), "FlightDeck session label")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		lookback := fs.Duration("lookback", 60*time.Minute, "include conversations active within this duration")
 		sinceNow := fs.Bool("since-now", false, "only track conversations active from startup onward")
@@ -109,6 +118,11 @@ func main() {
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		_ = fs.Parse(args)
+
+		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck dash: %v\n", err)
+			os.Exit(1)
+		}
 
 		runDash(*session, *brainDir, *lookback, *sinceNow, *interval, *blinktOn, *blinktAddr, *quotaInterval, *once)
 
@@ -158,13 +172,26 @@ func main() {
 	case "install":
 		fs := flag.NewFlagSet("install", flag.ExitOnError)
 		binPath := fs.String("bin", "", "path to flightdeck binary (defaults to ~/.local/bin/flightdeck)")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		_ = fs.Parse(args)
-		if err := flightdeck.RunInstall(*binPath); err != nil {
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
+			os.Exit(1)
+		}
+		if err := flightdeck.RunInstallBackend(*binPath, backend); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
 			os.Exit(1)
 		}
 
 	case "doctor":
+		fs := flag.NewFlagSet("doctor", flag.ExitOnError)
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		_ = fs.Parse(args)
+		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck doctor: %v\n", err)
+			os.Exit(1)
+		}
 		results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
 			BlinktAddr: os.Getenv("BLINKT_ADDR"),
 		})
@@ -173,9 +200,14 @@ func main() {
 
 	case "retro":
 		fs := flag.NewFlagSet("retro", flag.ExitOnError)
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		last := fs.Int("last", 1, "number of recent swarms to include")
 		_ = fs.Parse(args)
+		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
+			os.Exit(1)
+		}
 		swarms, err := flightdeck.CollectRetro(*brainDir, *last)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
