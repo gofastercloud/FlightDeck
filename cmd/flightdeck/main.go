@@ -12,6 +12,7 @@
 //   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
 //   flightdeck doctor [--backend agy|claude]  Verify local FlightDeck environment & hooks
 //   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
+//   flightdeck version                        Print the flightdeck version
 package main
 
 import (
@@ -31,6 +32,17 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/rexosc"
 )
 
+// Version is injected at build time via -ldflags="-X main.Version=...".
+var Version = "dev"
+
+func formatVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		v = "dev"
+	}
+	return "flightdeck " + v
+}
+
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: flightdeck <subcommand> [flags]
 
@@ -44,7 +56,8 @@ Subcommands:
   ls       List active FlightDeck Rex sessions
   install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude)
-  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude)`)
+  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude)
+  version  Print the flightdeck version (also --version, -v)`)
 }
 
 func termSizeFromEnv() (width, height int) {
@@ -362,6 +375,9 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Print(flightdeck.RenderRetro(swarms))
+
+	case "version", "--version", "-v":
+		fmt.Println(formatVersion(Version))
 
 	case "-h", "--help", "help":
 		usage()
