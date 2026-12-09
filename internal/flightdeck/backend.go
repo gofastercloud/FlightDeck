@@ -108,6 +108,7 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
    - **Structured builder briefs & small-PR discipline:** Instruct ` + "`cto`" + ` to own architecture, spawn parallel **Builder** teammates (` + "`$FLIGHTDECK_WORKER_MODEL`" + `, default ` + "`sonnet`" + `) in isolated git worktrees, and enforce one builder = one git worktree = one focused PR (` + "`<~500`" + ` lines when feasible). Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions.
    - **Lean QA verification:** Instruct ` + "`cto`" + ` to delegate multi-step smoke-test suites and deep repo audits to short-lived ` + "`qa-builder`" + ` teammates rather than burning excessive turns itself.
    - **PR review, CI-parity gate & merge governance:** Instruct ` + "`cto`" + ` that builders must work on feature branches, open PRs (` + "`gh pr create`" + `), and request ` + "`cto`" + ` review — builders must **never** merge PRs or push directly to ` + "`main`" + `. Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` must mirror ` + "`.github/workflows`" + ` checks locally (or via a ` + "`qa-builder`" + ` teammate) alongside ` + "`go vet ./... && go test -race -count=1 ./...`" + `. ` + "`cto`" + ` may merge verified, in-scope PRs directly once checks pass, and must **escalate to the human (via CoS)** for breaking changes, security/auth/infra risk, scope drift, or ambiguous trade-offs.
+   - **Merge policy (` + "`FLIGHTDECK_MERGE_POLICY`" + `):** Pass the active ` + "`FLIGHTDECK_MERGE_POLICY`" + ` (` + "`auto`" + ` | ` + "`ci-green`" + ` | ` + "`human-approval`" + `) to ` + "`cto`" + ` in the brief. Under ` + "`auto`" + `, ` + "`cto`" + ` may merge verified, in-scope PRs directly once local checks pass (escalating breaking/security/infra/ambiguous changes). Under ` + "`ci-green`" + `, ` + "`cto`" + ` must wait for GitHub CI checks (` + "`gh pr checks`" + `) to pass in addition to local checks before ` + "`gh pr merge`" + `. Under ` + "`human-approval`" + `, ` + "`cto`" + ` must never run ` + "`gh pr merge`" + ` autonomously and must escalate each verified PR to the human (via CoS) for explicit human approval.
    - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
 `
@@ -294,7 +295,10 @@ func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 
 // BuildUpOrchestratorArgs builds the `rex new ...` argument slice for launching
 // the Chief of Staff orchestrator pane under the chosen backend.
-func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string) []string {
+func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy MergePolicy) []string {
+	if strings.TrimSpace(string(mergePolicy)) == "" {
+		mergePolicy = MergePolicyAuto
+	}
 	args := []string{
 		"new", session,
 		"--window", session,
@@ -303,6 +307,7 @@ func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, 
 		"--env", "FLIGHTDECK_BACKEND=" + string(backend),
 		"--env", "FLIGHTDECK_SESSION=" + session,
 		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_MERGE_POLICY=" + string(mergePolicy),
 		"--env", "FLIGHTDECK_COS_MODEL=" + cosModel,
 		"--env", "FLIGHTDECK_CTO_MODEL=" + ctoModel,
 		"--env", "FLIGHTDECK_WORKER_MODEL=" + workerModel,

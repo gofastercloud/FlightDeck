@@ -112,7 +112,7 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		t.Fatalf("BuildClaudeLaunchArgs() = %v, want %v", launch, wantLaunch)
 	}
 
-	claudeUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendClaude, "sonnet", "opus", "sonnet", "http://127.0.0.1:8080", rulesPath)
+	claudeUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendClaude, "sonnet", "opus", "sonnet", "http://127.0.0.1:8080", rulesPath, MergePolicyCIGreen)
 	wantClaudeUp := []string{
 		"new", "FD-App",
 		"--window", "FD-App",
@@ -121,6 +121,7 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		"--env", "FLIGHTDECK_BACKEND=claude",
 		"--env", "FLIGHTDECK_SESSION=FD-App",
 		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_MERGE_POLICY=ci-green",
 		"--env", "FLIGHTDECK_COS_MODEL=sonnet",
 		"--env", "FLIGHTDECK_CTO_MODEL=opus",
 		"--env", "FLIGHTDECK_WORKER_MODEL=sonnet",
@@ -137,7 +138,7 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		t.Fatalf("BuildUpOrchestratorArgs(claude) =\n  %v\nwant\n  %v", claudeUp, wantClaudeUp)
 	}
 
-	agyUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendAgy, "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "", "")
+	agyUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendAgy, "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "", "", "")
 	wantAgyUp := []string{
 		"new", "FD-App",
 		"--window", "FD-App",
@@ -146,6 +147,7 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		"--env", "FLIGHTDECK_BACKEND=agy",
 		"--env", "FLIGHTDECK_SESSION=FD-App",
 		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_MERGE_POLICY=auto",
 		"--env", "FLIGHTDECK_COS_MODEL=Gemini 4 Neon (Medium)",
 		"--env", "FLIGHTDECK_CTO_MODEL=gemini-4-neon-high",
 		"--env", "FLIGHTDECK_WORKER_MODEL=gemini-4-hydrogen-medium",

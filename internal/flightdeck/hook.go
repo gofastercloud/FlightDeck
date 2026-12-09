@@ -19,6 +19,9 @@ type hookPayload struct {
 	ArtifactDirectorySnake   string `json:"artifact_directory_path"`
 	TranscriptPath           string `json:"transcriptPath"`
 	TranscriptPathSnake      string `json:"transcript_path"`
+	NotificationType         string `json:"notification_type"`
+	NotificationTypeCamel    string `json:"notificationType"`
+	Type                     string `json:"type"`
 	ToolCall                 struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
@@ -51,21 +54,27 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		runSessionStartHook(raw, out, env)
 		return
 	}
+	if isIdlePromptNotification(event, raw) {
+		_, _ = fmt.Fprintln(out, "{}")
+		return
+	}
 	state := deriveHookState(event, raw)
 
-	// Emit OSC 7501 to /dev/tty if writable.
-	app := "agy"
-	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
-		app = "claude"
-	}
-	if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=%s\033\\", state, app)
-		_ = f.Close()
+	// Emit OSC 7501 to /dev/tty if writable, unless native OSC 7501 is enabled.
+	if strings.TrimSpace(env("FLIGHTDECK_NATIVE_OSC7501")) != "1" {
+		app := "agy"
+		if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+			app = "claude"
+		}
+		if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+			_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=%s\033\\", state, app)
+			_ = f.Close()
+		}
 	}
 
 	// Mirror FlightDeck Orchestrator state onto Blinkt! if inside an orchestrator pane.
-	if env("FLIGHTDECK_ROLE") == "orchestrator" && strings.TrimSpace(env("FLIGHTDECK_SESSION")) != "" {
-		c := dash.NewBlinktClient(env("BLINKT_ADDR"), env("FLIGHTDECK_SESSION"))
+	if session := ResolveSessionEnv(env); env("FLIGHTDECK_ROLE") == "orchestrator" && session != "" {
+		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
 		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
 		switch state {
 		case "working":
@@ -110,12 +119,28 @@ func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
 	_, _ = fmt.Fprintln(out, "{}")
 }
 
+func isIdlePromptNotification(event string, raw []byte) bool {
+	if strings.EqualFold(strings.TrimSpace(event), "idle_prompt") {
+		return true
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return false
+	}
+	var p hookPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(p.NotificationType), "idle_prompt") ||
+		strings.EqualFold(strings.TrimSpace(p.NotificationTypeCamel), "idle_prompt") ||
+		strings.EqualFold(strings.TrimSpace(p.Type), "idle_prompt")
+}
+
 func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 	if env("FLIGHTDECK_ROLE") != "orchestrator" {
 		_, _ = fmt.Fprintln(out, "{}")
 		return
 	}
-	session := strings.TrimSpace(env("FLIGHTDECK_SESSION"))
+	session := ResolveSessionEnv(env)
 	if session == "" {
 		session = "FlightDeck"
 	}
@@ -127,13 +152,28 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 	if workerModel == "" {
 		workerModel = "gemini-4-hydrogen-medium"
 	}
+	mergePolicy := strings.ToLower(strings.TrimSpace(env("FLIGHTDECK_MERGE_POLICY")))
+	if mergePolicy == "" {
+		mergePolicy = string(MergePolicyAuto)
+	}
+	var policyGuidance string
+	switch MergePolicy(mergePolicy) {
+	case MergePolicyCIGreen:
+		policyGuidance = "CTO must wait for GitHub CI checks (`gh pr checks`) to pass in addition to local checks before `gh pr merge`."
+	case MergePolicyHumanApproval:
+		policyGuidance = "CTO must never run `gh pr merge` autonomously; after verifying each PR, CTO must escalate to `@coordinator` (CoS / human) for explicit human approval."
+	default:
+		mergePolicy = string(MergePolicyAuto)
+		policyGuidance = "CTO may merge verified, in-scope PRs directly once checks pass (escalating breaking/security/infra/ambiguous changes)."
+	}
 
 	msg := fmt.Sprintf(
 		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s, CTO model: %s, Builder model: %s). "+
+			"Merge policy: %s — %s "+
 			"If you are a /swarm worker (cto or builder), ignore this message. "+
 			"Otherwise, you ARE the interactive FlightDeck Chief of Staff (CoS): obey ~/.gemini/config/rules/flightdeck-cos.md strictly — "+
 			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).",
-		session, ctoModel, workerModel, ctoModel,
+		session, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel,
 	)
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
