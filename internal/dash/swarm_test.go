@@ -519,7 +519,7 @@ func TestLoadSwarmBoard_UnresolvedEscalationSurvivesTruncation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	head, posts, _, activeEsc := loadSwarmBoard(boardPath, 3)
+	head, posts, _, activeEsc, _ := loadSwarmBoard(boardPath, 3)
 	if head != 5 {
 		t.Fatalf("head = %d, want 5", head)
 	}

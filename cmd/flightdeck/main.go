@@ -134,6 +134,7 @@ func main() {
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
+		jsonOut := fs.Bool("json", false, "output snapshot as JSON (implies --once)")
 		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
 		_ = fs.Parse(args)
 
@@ -144,12 +145,14 @@ func main() {
 		}
 
 		resolvedWorkdir := *workdir
-		if backend == flightdeck.BackendClaude && resolvedWorkdir == "" {
+		if resolvedWorkdir == "" {
 			resolvedWorkdir, _ = os.Getwd()
 		}
 
 		runDash(dashOptions{
 			session:       *session,
+			project:       os.Getenv("FLIGHTDECK_PROJECT"),
+			role:          os.Getenv("FLIGHTDECK_ROLE"),
 			backend:       backend,
 			brainDir:      *brainDir,
 			claudeDir:     *claudeDir,
@@ -160,7 +163,8 @@ func main() {
 			blinktOn:      *blinktOn,
 			blinktAddr:    *blinktAddr,
 			quotaInterval: *quotaInterval,
-			once:          *once,
+			once:          *once || *jsonOut,
+			json:          *jsonOut,
 			yolo:          *yoloFlag,
 		})
 
@@ -364,6 +368,8 @@ func main() {
 
 type dashOptions struct {
 	session       string
+	project       string
+	role          string
 	backend       flightdeck.Backend
 	brainDir      string
 	claudeDir     string
@@ -375,15 +381,19 @@ type dashOptions struct {
 	blinktAddr    string
 	quotaInterval time.Duration
 	once          bool
+	json          bool
 	yolo          bool
 }
 
 func runDash(opts dashOptions) {
+	if opts.json {
+		opts.once = true
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	var quotaPoller *dash.QuotaPoller
-	if opts.backend != flightdeck.BackendClaude && opts.quotaInterval > 0 {
+	if opts.backend != flightdeck.BackendClaude && opts.quotaInterval > 0 && !opts.json {
 		quotaPoller = dash.NewQuotaPoller()
 		quotaPoller.Interval = opts.quotaInterval
 		if opts.once {
@@ -453,12 +463,29 @@ func runDash(opts dashOptions) {
 		} else {
 			snap = dash.ScanBrain(dash.ScanOptions{
 				BrainDir: opts.brainDir,
+				Session:  opts.session,
+				Workdir:  opts.workdir,
 				Since:    since,
 				Now:      now,
 			})
 			if quotaPoller != nil {
 				snap.Quota = quotaPoller.Snapshot()
 			}
+		}
+
+		if opts.json {
+			data, err := dash.FormatJSON(snap, dash.JSONOptions{
+				Session:   opts.session,
+				Project:   opts.project,
+				Role:      opts.role,
+				Workspace: opts.workdir,
+			})
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck dash: json: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
 		}
 
 		if blinkt != nil && blinkt.Reachable {

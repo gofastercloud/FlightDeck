@@ -19,6 +19,7 @@ type SwarmMember struct {
 	AppliedModel   string `json:"applied_model"`
 	Model          string `json:"model"`
 	WorkspaceMode  string `json:"workspace_mode"`
+	Workspace      string `json:"workspace"`
 	Phase          string `json:"phase"`
 	WakeMode       string `json:"wake_mode"`
 	WaitSince      int    `json:"wait_since"`
@@ -85,6 +86,7 @@ type SwarmMeta struct {
 	BoardPosts       []BoardPost
 	LastPostByAgent  map[string]string
 	ActiveEscalation *EscalationAlert
+	LatestStatus     string
 	MembersModTime   time.Time
 }
 
@@ -168,7 +170,7 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		}
 	}
 
-	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
+	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation, meta.LatestStatus = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
 	return meta, true
 }
 
@@ -184,18 +186,19 @@ func loadSwarmPlan(path string) (SwarmPlan, bool) {
 	return plan, true
 }
 
-func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert) {
+func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
 	if maxPosts <= 0 {
 		maxPosts = 3
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, nil, nil, nil
+		return 0, nil, nil, nil, ""
 	}
 	defer f.Close()
 
 	var head int
 	var posts []BoardPost
+	rawTextBySeq := make(map[int]string)
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
@@ -211,6 +214,7 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 		if bl.Seq > head {
 			head = bl.Seq
 		}
+		rawTextBySeq[bl.Seq] = bl.Text
 		posts = append(posts, BoardPost{
 			Seq:     bl.Seq,
 			Time:    parseBoardTime(bl.Time),
@@ -224,10 +228,16 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 		return posts[i].Seq > posts[j].Seq
 	})
 	lastPostByAgent := make(map[string]string)
+	var latestStatus string
 	for _, p := range posts {
 		if p.Agent != "" && p.Summary != "" {
 			if _, exists := lastPostByAgent[p.Agent]; !exists {
 				lastPostByAgent[p.Agent] = p.Summary
+			}
+		}
+		if latestStatus == "" {
+			if statusBody, ok := parseStatusPost(rawTextBySeq[p.Seq]); ok {
+				latestStatus = statusBody
 			}
 		}
 	}
@@ -235,7 +245,34 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
 	}
-	return head, posts, lastPostByAgent, activeEsc
+	return head, posts, lastPostByAgent, activeEsc, latestStatus
+}
+
+func parseStatusPost(text string) (string, bool) {
+	s := strings.TrimSpace(text)
+	for s != "" {
+		s = strings.TrimLeft(s, "*_ \t\r\n")
+		if strings.HasPrefix(s, "@") {
+			idx := strings.IndexAny(s, " \t\r\n")
+			if idx < 0 {
+				return "", false
+			}
+			s = strings.TrimSpace(s[idx+1:])
+			continue
+		}
+		break
+	}
+	const tag = "[status]"
+	if len(s) < len(tag) || !strings.EqualFold(s[:len(tag)], tag) {
+		return "", false
+	}
+	body := strings.TrimLeft(s[len(tag):], " \t:-—")
+	body = strings.TrimLeft(body, "\r\n")
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return tag, true
+	}
+	return body, true
 }
 
 // DetectActiveEscalation scans posts in chronological order (by Seq ascending,
@@ -385,6 +422,9 @@ func isSwarmMemberKilled(m SwarmMember) bool {
 func deriveSwarmWorkerState(m SwarmMember, transcriptState AgentState, hasTranscript bool) AgentState {
 	if isSwarmMemberKilled(m) {
 		return StateKilled
+	}
+	if hasTranscript && transcriptState == StateBgCmd {
+		return StateBgCmd
 	}
 	phase := strings.ToUpper(strings.TrimSpace(m.Phase))
 	wake := strings.ToLower(strings.TrimSpace(m.WakeMode))
