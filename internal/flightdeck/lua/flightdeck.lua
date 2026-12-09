@@ -626,6 +626,30 @@ rex.action({
   end,
 })
 
+rex.action({
+  name = "flightdeck_clip_last_response",
+  title = "FlightDeck: Copy Last Orchestrator Response",
+  category = "FlightDeck",
+  run = function(ctx)
+    local view = rex.session.view{}
+    local cmd = { flightdeck_bin, "clip", "--last-response" }
+    local session_label = (view and view.session_label) or (view and view.label) or os.getenv("FLIGHTDECK_SESSION")
+    if session_label and session_label ~= "" then
+      table.insert(cmd, "--session")
+      table.insert(cmd, session_label)
+    end
+    local pwd_block_id = find_block_by_label(view, "orchestrator") or (ctx and ctx.block_id)
+    if pwd_block_id then
+      local pwd_res = rex.block.call("com.superlogical.terminal", "pwd", { block_id = pwd_block_id })
+      if pwd_res and pwd_res.pwd and pwd_res.pwd ~= "" then
+        table.insert(cmd, "--workdir")
+        table.insert(cmd, pwd_res.pwd)
+      end
+    end
+    rex.exec(cmd, { timeout = 10 })
+  end,
+})
+
 -- Exclusive leader key mode for FlightDeck actions.
 rex.mode("flightdeck", { exclusive = true })
 rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
@@ -639,6 +663,7 @@ rex.bind("flightdeck/d", "flightdeck_review_toggle")
 rex.bind("flightdeck/x", "flightdeck_review_close")
 rex.bind("flightdeck/c", "flightdeck_rotate_cto")
 rex.bind("flightdeck/s", "flightdeck_clip_drawer")
+rex.bind("flightdeck/l", "flightdeck_clip_last_response")
 rex.bind("flightdeck/b", "flightdeck_fleet_board")
 rex.bind("flightdeck/enter", "client.mode.exit")
 rex.bind("flightdeck/escape", "client.mode.exit")

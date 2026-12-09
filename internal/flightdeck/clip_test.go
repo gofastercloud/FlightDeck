@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClipStateDirAndSanitise(t *testing.T) {
@@ -375,5 +376,84 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 	}
 	if closeReq.LayerID != "layer-clip-1" || !strings.Contains(msg, "Closed") {
 		t.Fatalf("unexpected close closeReq=%+v msg=%q", closeReq, msg)
+	}
+}
+
+func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
+	brainDir := t.TempDir()
+	logsDir := filepath.Join(brainDir, "conv-clip-last", ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
+	wantText := "## Plan\n\nRun `go test ./...` without wrapping."
+	transcript := strings.Join([]string{
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-ClipLast)"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts + `","model":"gemini-4-neon-high","content":"## Plan\n\nRun ` + "`go test ./...`" + ` without wrapping."}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(logsDir, "transcript.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logsDir, "transcript_full.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default clipboard copy path.
+	var copiedName, copiedContent string
+	msg, err := RunClip(ClipOptions{
+		Action:    ClipLastResponse,
+		Session:   "FD-ClipLast",
+		Backend:   "agy",
+		BrainDir:  brainDir,
+		ClaudeDir: t.TempDir(),
+		GOOS:      "darwin",
+		LookPath: func(bin string) (string, error) {
+			if bin == "pbcopy" {
+				return "/usr/bin/pbcopy", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunClipboard: func(name string, args []string, content string) error {
+			copiedName = name
+			copiedContent = content
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClip(last-response): %v", err)
+	}
+	if copiedName != "pbcopy" {
+		t.Errorf("copiedName = %q, want pbcopy", copiedName)
+	}
+	if copiedContent != wantText {
+		t.Errorf("copiedContent = %q, want %q", copiedContent, wantText)
+	}
+	if !strings.Contains(msg, "FD-ClipLast") || !strings.Contains(msg, "to clipboard") {
+		t.Errorf("unexpected confirmation message: %q", msg)
+	}
+
+	// 2. --stdout path writes verbatim without invoking clipboard.
+	var out bytes.Buffer
+	msg, err = RunClip(ClipOptions{
+		Action:    ClipLastResponse,
+		Session:   "FD-ClipLast",
+		Backend:   "agy",
+		BrainDir:  brainDir,
+		ClaudeDir: t.TempDir(),
+		Stdout:    true,
+		Out:       &out,
+		RunClipboard: func(string, []string, string) error {
+			t.Fatal("RunClipboard should not be called when --stdout is set")
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClip(last-response --stdout): %v", err)
+	}
+	if msg != "" {
+		t.Errorf("expected empty confirmation message for --stdout, got %q", msg)
+	}
+	if out.String() != wantText {
+		t.Errorf("stdout = %q, want %q", out.String(), wantText)
 	}
 }

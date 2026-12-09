@@ -41,6 +41,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		"flightdeck_review_close",
 		"flightdeck_rotate_cto",
 		"flightdeck_clip_drawer",
+		"flightdeck_clip_last_response",
 		"flightdeck_fleet_board",
 	}
 	for _, action := range expectedActions {
@@ -56,6 +57,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`"__new_yolo__"`,
 		`rex.bind("flightdeck/y", "flightdeck_launch_yolo")`,
 		`rex.bind("flightdeck/s", "flightdeck_clip_drawer")`,
+		`rex.bind("flightdeck/l", "flightdeck_clip_last_response")`,
 		`rex.bind("flightdeck/b", "flightdeck_fleet_board")`,
 	} {
 		if !strings.Contains(RexLuaModule, needle) {
@@ -180,14 +182,14 @@ fd.set_leader("ctrl+cmd+d")
 	if !report.Exists {
 		t.Fatal("expected exists=true")
 	}
-	if len(report.Actions) != 11 {
-		t.Errorf("expected 11 actions, got %d", len(report.Actions))
+	if len(report.Actions) != 12 {
+		t.Errorf("expected 12 actions, got %d", len(report.Actions))
 	}
 	if report.Modes != 1 {
 		t.Errorf("expected 1 mode, got %d", report.Modes)
 	}
-	if report.Bindings != 14 {
-		t.Errorf("expected 14 bindings, got %d", report.Bindings)
+	if report.Bindings != 15 {
+		t.Errorf("expected 15 bindings, got %d", report.Bindings)
 	}
 	if len(report.ResumeRulesOmitted) != 0 {
 		t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)

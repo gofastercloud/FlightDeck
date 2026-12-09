@@ -75,8 +75,8 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
-- **Atomic `session.create`, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) so long or multi-line commands never wrap inside narrow panes.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 11 Command Palette actions (including `flightdeck_clip_drawer` and `flightdeck_fleet_board`), and the exclusive `flightdeck` leader key mode (`alt+cmd+d`):
+- **Atomic `session.create`, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 12 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, and `flightdeck_fleet_board`), and the exclusive `flightdeck` leader key mode (`alt+cmd+d`):
 
   | Leader Sequence | Command Palette Action | Description |
   | :--- | :--- | :--- |
@@ -90,6 +90,7 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
   | `alt+cmd+d` then `x` | `flightdeck_review_close` | Close floating review layer |
   | `alt+cmd+d` then `c` | `flightdeck_rotate_cto` | Rotate `cto` worker |
   | `alt+cmd+d` then `s` | `flightdeck_clip_drawer` | Open Command Snippet / Copy Drawer (`flightdeck clip --drawer`) |
+  | `alt+cmd+d` then `l` | `flightdeck_clip_last_response` | Copy Last Orchestrator Response (`flightdeck clip --last-response`) |
   | `alt+cmd+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board Drawer (`flightdeck fleet board --drawer`) |
 
 ### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
@@ -191,6 +192,8 @@ flightdeck retro --all --last 2
 flightdeck clip --set "go test -race -count=1 ./..."
 printf '%s\n' "line 1" "line 2" | flightdeck clip --set -
 flightdeck clip --copy
+flightdeck clip --last-response
+flightdeck clip --last-response --stdout
 flightdeck clip --drawer
 flightdeck clip --close
 
