@@ -8,6 +8,8 @@
 //   flightdeck hook <working|stop>            Antigravity OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls                             List active FD-* Rex sessions
 //   flightdeck install                        Register hooks in ~/.gemini/config/hooks.json
+//   flightdeck doctor                         Verify local FlightDeck environment & hooks
+//   flightdeck retro [--brain DIR] [--last N] Post-run /swarm telemetry & adherence report
 package main
 
 import (
@@ -34,7 +36,9 @@ Subcommands:
   tests    Run the auto-updating project test dashboard
   hook     Handle Antigravity PreInvocation ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions
-  install  Register FlightDeck hooks in ~/.gemini/config/hooks.json and bridge Rex skill`)
+  install  Register FlightDeck hooks in ~/.gemini/config/hooks.json and bridge Rex skill
+  doctor   Check FlightDeck binaries, auth, hooks, rules, Rex skill, and Blinkt!
+  retro    Summarise recent /swarm telemetry, errors, compactions, and role adherence`)
 }
 
 func termSizeFromEnv() (width, height int) {
@@ -159,6 +163,25 @@ func main() {
 			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
 			os.Exit(1)
 		}
+
+	case "doctor":
+		results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
+			BlinktAddr: os.Getenv("BLINKT_ADDR"),
+		})
+		fmt.Print(flightdeck.RenderDoctor(results))
+		os.Exit(flightdeck.DoctorExitCode(results))
+
+	case "retro":
+		fs := flag.NewFlagSet("retro", flag.ExitOnError)
+		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+		last := fs.Int("last", 1, "number of recent swarms to include")
+		_ = fs.Parse(args)
+		swarms, err := flightdeck.CollectRetro(*brainDir, *last)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Print(flightdeck.RenderRetro(swarms))
 
 	case "-h", "--help", "help":
 		usage()
