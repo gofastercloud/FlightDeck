@@ -8,7 +8,8 @@ DEST="$LOCAL_BIN/flightdeck"
 mkdir -p "$LOCAL_BIN"
 
 if command -v go >/dev/null 2>&1; then
-  (cd "$REPO_DIR" && go build -trimpath -ldflags="-s -w" -o "$DEST" ./cmd/flightdeck)
+  VERSION="$(git -C "$REPO_DIR" describe --tags --always --dirty 2>/dev/null || echo dev)"
+  (cd "$REPO_DIR" && go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o "$DEST" ./cmd/flightdeck)
 elif [ -x "$DEST" ]; then
   printf 'go not found in PATH; using existing %s\n' "$DEST"
 else

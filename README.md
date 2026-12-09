@@ -13,7 +13,7 @@ Sessions are named `FD-<repo>` by default (for example `FD-FlightDeck`), so mult
 | **Pane 1** | `orchestrator` | Left (45% width, full height) | Interactive **Chief of Staff** (`agy --model "Gemini 4 Neon (Medium)"`) guided by global `~/.gemini/config/rules/flightdeck-cos.md` and [AGENTS.md](AGENTS.md). Stays light and always available, delegating engineering execution to a persistent `cto` `/swarm` worker. |
 | **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live 3-tier responsive Go dashboard (`flightdeck dash`) showing the `CoS → CTO → Builders` hierarchy, working vs waiting counts, 10m activity sparkline, cache hit bar, Gemini/Claude quota burn rate, swarm board feed, recent events, and Blinkt! LED control. |
 | **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`flightdeck prs`) with open PR count, `r`-to-refresh, and automatic repo detection once a GitHub remote is added. |
-| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`flightdeck tests`) with `.flightdeck.env` / script precedence, `PASS`/`FAIL` status, configurable timeout, and `r`-to-re-run. |
+| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`flightdeck tests`) with `.flightdeck.env` / script precedence, `PASS`/`FAIL`/amber `TIMEOUT` status, configurable timeout (`5m` default on `arm64`, `3m` elsewhere), and `r`-to-re-run. |
 
 ## Two-Tier Native `/swarm` Pattern (`CoS → CTO → Builders`)
 
@@ -25,12 +25,12 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `hook`, `ls`, `install`, `doctor`, `retro`) with no `jq`, `curl`, or `python3` required at runtime.
-- **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `hook`, `ls`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
+- **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, scopes cleanly to the active session and working directory (`--session`, `--workdir`), tracks `bg-cmd` (background command) state, supports `--once --json` structured output, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
 - **Structured Escalation Cards & Live Approval Banner:** When `cto` escalates a PR or decision to `@coordinator`, it uses a mandatory **4-line Escalation Card** (`1. Why this needs your approval`, `2. Blast radius`, `3. Verification status`, `4. Decision needed & CTO recommendation`) prefixed with `[escalate]` or `[approval]` (cleared by `[resolved]`, `[approved]`, or `[done]`). `flightdeck dash` renders a live amber/red `▲ APPROVAL NEEDED:` banner directly above `SWARM BOARD` across `wide`, `medium`, and `compact` layouts for both `agy` `/swarm` and `claude` Agent Teams.
-- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` summarises recent runs, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
+- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, or `--all` across all workspaces) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
 - **Greenfield-Ready `tests` & `prs` Panes:**
-  - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, and enforces a run timeout (`--timeout`, default `3m`).
+  - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, renders an amber `TIMEOUT` badge when runs exceed `--timeout`, and defaults to `5m` on `arm64` (`3m` elsewhere).
   - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
 - **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck leases the LED strip during active sessions and returns it cleanly on exit (cyan bar for actively working agents, pulsing blue while CoS is working, flashing red on stop/error, green/red wipes on worker start/finish).
 - **Supported Surfaces Only:** Uses only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/rules/flightdeck-cos.md`, `~/.gemini/config/skills/`, `AGENTS.md`).
@@ -113,11 +113,14 @@ flightdeck up --backend claude --yolo
 flightdeck ls
 
 # Verify environment & inspect post-run telemetry
+flightdeck --version
 flightdeck doctor
 flightdeck retro --last 2
+flightdeck retro --all --last 2
 
-# Run individual panes standalone / smoke-test with --once
+# Run individual panes standalone / smoke-test with --once or --json
 flightdeck dash --once
+flightdeck dash --once --json
 flightdeck prs --once gofastercloud/FlightDeck
 flightdeck tests --once .
 ```
@@ -132,7 +135,7 @@ flightdeck tests --once .
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
-- `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `3m`)
+- `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `arm64`, `3m` elsewhere)
 - `FLIGHTDECK_NATIVE_OSC7501`: Set to `1` to skip emitting OSC 7501 from `flightdeck hook` when the runtime handles it natively
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
 - `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` (falls back to deprecated `AGY_REPOS`)
