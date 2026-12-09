@@ -403,6 +403,11 @@ func TestEnsureCosRules(t *testing.T) {
 		"next: <next concrete step>",
 		"risks: [<blocker/drift or none>]",
 		"no idle heartbeat spam",
+		"Lean CI & local",
+		"pre-push",
+		"core.hooksPath",
+		"lightweight",
+		"cannot afford to fail",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
