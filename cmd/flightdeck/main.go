@@ -7,6 +7,7 @@
 //   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
 //   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
+//   flightdeck clip [flags]                   Save, copy, or open unwrapped command snippet drawer
 //   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls [--project <X>]             List active FD-* Rex sessions
 //   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
@@ -54,6 +55,7 @@ Subcommands:
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
+  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --drawer, --close)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
@@ -334,6 +336,63 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(msg)
+
+	case "clip":
+		fs := flag.NewFlagSet("clip", flag.ExitOnError)
+		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
+		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
+		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
+		viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
+		drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
+		closeFlag := fs.Bool("close", false, "close existing floating snippet drawer")
+		_ = fs.Parse(args)
+
+		setProvided := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "set" {
+				setProvided = true
+			}
+		})
+
+		actionCount := 0
+		action := flightdeck.ClipDrawer
+		if setProvided {
+			action = flightdeck.ClipSet
+			actionCount++
+		}
+		if *copyFlag {
+			action = flightdeck.ClipCopy
+			actionCount++
+		}
+		if *viewFlag {
+			action = flightdeck.ClipView
+			actionCount++
+		}
+		if *drawerFlag {
+			action = flightdeck.ClipDrawer
+			actionCount++
+		}
+		if *closeFlag {
+			action = flightdeck.ClipClose
+			actionCount++
+		}
+		if actionCount > 1 {
+			fmt.Fprintln(os.Stderr, "flightdeck clip: --set, --copy, --view, --drawer, and --close are mutually exclusive")
+			os.Exit(2)
+		}
+
+		msg, err := flightdeck.RunClip(flightdeck.ClipOptions{
+			Session:  *session,
+			Action:   action,
+			SetValue: *setVal,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck clip: %v\n", err)
+			os.Exit(1)
+		}
+		if msg != "" {
+			fmt.Println(msg)
+		}
 
 	case "hook":
 		event := "working"

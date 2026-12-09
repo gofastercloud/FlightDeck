@@ -320,6 +320,7 @@ func TestInstallClaude(t *testing.T) {
 		"--delete-branch",
 		"ARM64",
 		".githooks/pre-push",
+		"flightdeck clip --set",
 	} {
 		if !strings.Contains(cosText, want) {
 			t.Errorf("flightdeck-cos.md missing %q", want)

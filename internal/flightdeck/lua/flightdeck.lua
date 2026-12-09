@@ -111,6 +111,31 @@ local function find_review_layer(view)
   return window_id, nil
 end
 
+local function find_clip_layer(view)
+  if not view or not view.windows then
+    return nil, nil
+  end
+  local window_id = view.active_window_id
+  if (window_id == nil or window_id == "") and #view.windows > 0 then
+    window_id = view.windows[1].window_id
+  end
+  for _, win in ipairs(view.windows) do
+    if win.window_id == window_id and win.layers then
+      for _, layer in ipairs(win.layers) do
+        if layer.kind == "floating" and layer.blocks then
+          for _, blk in ipairs(layer.blocks) do
+            local lbl = blk.label or ""
+            if lbl == "clip" or string.sub(lbl, 1, 5) == "clip:" then
+              return window_id, layer
+            end
+          end
+        end
+      end
+    end
+  end
+  return window_id, nil
+end
+
 local function read_program_status(session_id, block_id)
   if not block_id then
     return nil
@@ -481,6 +506,57 @@ rex.action({
   end,
 })
 
+rex.action({
+  name = "flightdeck_clip_drawer",
+  title = "FlightDeck: Open Command Snippet / Copy Drawer",
+  category = "FlightDeck",
+  run = function(ctx)
+    local view = rex.session.view{}
+    local window_id, layer = find_clip_layer(view)
+    if layer ~= nil then
+      if layer.state == "minimized" then
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "normal", focus = true })
+      else
+        -- Never pass focus when minimising a floating layer.
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "minimized" })
+      end
+      return
+    end
+
+    local label = "clip"
+    local cmd = { flightdeck_bin, "clip", "--view" }
+    if view and view.label and view.label ~= "" then
+      label = "clip:" .. view.label
+      cmd = { flightdeck_bin, "clip", "--view", "--session", view.label }
+    end
+
+    local opts = {
+      command = cmd,
+      exit = { on_completion = true },
+    }
+    local pwd_block_id = find_block_by_label(view, "orchestrator") or (ctx and ctx.block_id)
+    if pwd_block_id then
+      local pwd_res = rex.block.call("com.superlogical.terminal", "pwd", { block_id = pwd_block_id })
+      if pwd_res and pwd_res.pwd and pwd_res.pwd ~= "" then
+        opts.cwd = pwd_res.pwd
+      end
+    end
+
+    rex.session.new_layer({
+      window_id = window_id,
+      bounds = { 0.02, 0.15, 0.96, 0.70 },
+      focus = true,
+      layout = {
+        block = {
+          flavor = "com.superlogical.terminal.shell",
+          label = label,
+          options = opts,
+        },
+      },
+    })
+  end,
+})
+
 -- Exclusive leader key mode for FlightDeck actions.
 rex.mode("flightdeck", { exclusive = true })
 rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
@@ -493,6 +569,7 @@ rex.bind("flightdeck/r", "flightdeck_refresh_all")
 rex.bind("flightdeck/d", "flightdeck_review_toggle")
 rex.bind("flightdeck/x", "flightdeck_review_close")
 rex.bind("flightdeck/c", "flightdeck_rotate_cto")
+rex.bind("flightdeck/s", "flightdeck_clip_drawer")
 rex.bind("flightdeck/enter", "client.mode.exit")
 rex.bind("flightdeck/escape", "client.mode.exit")
 

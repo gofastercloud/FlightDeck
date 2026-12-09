@@ -1,0 +1,379 @@
+package flightdeck
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestClipStateDirAndSanitise(t *testing.T) {
+	xdgDir, err := ClipStateDir(func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return "/tmp/xdg-state"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("ClipStateDir(XDG): %v", err)
+	}
+	if xdgDir != filepath.Join("/tmp/xdg-state", "flightdeck", "snippets") {
+		t.Fatalf("xdgDir = %q", xdgDir)
+	}
+
+	homeDir, err := ClipStateDir(func(k string) string {
+		if k == "HOME" {
+			return "/Users/alice"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("ClipStateDir(HOME): %v", err)
+	}
+	if homeDir != filepath.Join("/Users/alice", ".local", "state", "flightdeck", "snippets") {
+		t.Fatalf("homeDir = %q", homeDir)
+	}
+
+	cases := map[string]string{
+		"":              "default",
+		"  ":            "default",
+		"FD-FlightDeck": "FD-FlightDeck",
+		"a/b:c d":       "a_b_c_d",
+		"..":            "default",
+		"latest":        "session-latest",
+	}
+	for in, want := range cases {
+		if got := SanitiseSessionName(in); got != want {
+			t.Errorf("SanitiseSessionName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
+	xdg := t.TempDir()
+	env := func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "FLIGHTDECK_SESSION":
+			return "FD-Alpha"
+		default:
+			return ""
+		}
+	}
+
+	longCmd := "go test -race -count=1 ./internal/flightdeck/... && gh pr create --title \"feat: super long unwrapped command line that should never be wrapped\""
+	msg, err := RunClip(ClipOptions{
+		Action:   ClipSet,
+		SetValue: longCmd,
+		Getenv:   env,
+	})
+	if err != nil {
+		t.Fatalf("RunClip(set): %v", err)
+	}
+	if !strings.Contains(msg, "FD-Alpha") {
+		t.Fatalf("unexpected set confirmation: %q", msg)
+	}
+
+	sessionPath := filepath.Join(xdg, "flightdeck", "snippets", "FD-Alpha.txt")
+	gotSession, err := os.ReadFile(sessionPath)
+	if err != nil {
+		t.Fatalf("read session snippet: %v", err)
+	}
+	if string(gotSession) != longCmd {
+		t.Fatalf("session snippet = %q, want %q", string(gotSession), longCmd)
+	}
+
+	latestPath := filepath.Join(xdg, "flightdeck", "snippets", "latest.txt")
+	gotLatest, err := os.ReadFile(latestPath)
+	if err != nil {
+		t.Fatalf("read latest snippet: %v", err)
+	}
+	if string(gotLatest) != longCmd {
+		t.Fatalf("latest snippet = %q, want %q", string(gotLatest), longCmd)
+	}
+
+	// Loading a different session falls back to latest.txt.
+	loaded, session, found, err := LoadSnippet(ClipOptions{
+		Session: "FD-Beta",
+		Getenv:  env,
+	})
+	if err != nil {
+		t.Fatalf("LoadSnippet fallback: %v", err)
+	}
+	if !found || session != "FD-Beta" || loaded != longCmd {
+		t.Fatalf("LoadSnippet fallback = (%q, %q, %v), want (%q, %q, true)", loaded, session, found, longCmd, "FD-Beta")
+	}
+}
+
+func TestClipSetFromStdinAndEmptyError(t *testing.T) {
+	xdg := t.TempDir()
+	env := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return xdg
+		}
+		return ""
+	}
+
+	multi := "echo one\necho two --very-long-flag=value\n"
+	_, err := RunClip(ClipOptions{
+		Session:  "FD-Stdin",
+		Action:   ClipSet,
+		SetValue: "-",
+		In:       strings.NewReader(multi),
+		Getenv:   env,
+	})
+	if err != nil {
+		t.Fatalf("RunClip(set -): %v", err)
+	}
+
+	got, _, found, err := LoadSnippet(ClipOptions{Session: "FD-Stdin", Getenv: env})
+	if err != nil || !found {
+		t.Fatalf("LoadSnippet: found=%v err=%v", found, err)
+	}
+	want := "echo one\necho two --very-long-flag=value"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	if _, err := RunClip(ClipOptions{Action: ClipSet, SetValue: "", Getenv: env}); err == nil {
+		t.Fatal("expected error for empty snippet")
+	}
+}
+
+func TestClipboardSelectionAndOSC52Fallback(t *testing.T) {
+	notFound := func(string) (string, error) { return "", errors.New("not found") }
+
+	if name, args, ok := SelectClipboardCommand("darwin", func(bin string) (string, error) {
+		if bin == "pbcopy" {
+			return "/usr/bin/pbcopy", nil
+		}
+		return "", errors.New("not found")
+	}); !ok || name != "pbcopy" || len(args) != 0 {
+		t.Fatalf("darwin SelectClipboardCommand = (%q, %v, %v)", name, args, ok)
+	}
+
+	if name, args, ok := SelectClipboardCommand("linux", func(bin string) (string, error) {
+		if bin == "wl-copy" {
+			return "/usr/bin/wl-copy", nil
+		}
+		return "", errors.New("not found")
+	}); !ok || name != "wl-copy" || len(args) != 0 {
+		t.Fatalf("linux wl-copy = (%q, %v, %v)", name, args, ok)
+	}
+
+	if name, args, ok := SelectClipboardCommand("linux", func(bin string) (string, error) {
+		if bin == "xclip" {
+			return "/usr/bin/xclip", nil
+		}
+		return "", errors.New("not found")
+	}); !ok || name != "xclip" || len(args) != 2 || args[0] != "-selection" || args[1] != "clipboard" {
+		t.Fatalf("linux xclip = (%q, %v, %v)", name, args, ok)
+	}
+
+	// CopyToClipboard with pbcopy runner preserves exact unwrapped content.
+	var capturedName, capturedContent string
+	xdg := t.TempDir()
+	env := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return xdg
+		}
+		return ""
+	}
+	longCmd := strings.Repeat("a", 120) + " --flag"
+	if _, _, err := SaveSnippet(ClipOptions{Session: "FD-Copy", Getenv: env}, longCmd); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := RunClip(ClipOptions{
+		Session: "FD-Copy",
+		Action:  ClipCopy,
+		Getenv:  env,
+		GOOS:    "darwin",
+		LookPath: func(bin string) (string, error) {
+			if bin == "pbcopy" {
+				return "/usr/bin/pbcopy", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunClipboard: func(name string, args []string, content string) error {
+			capturedName = name
+			capturedContent = content
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClip(copy): %v", err)
+	}
+	if capturedName != "pbcopy" || capturedContent != longCmd || !strings.Contains(msg, "pbcopy") {
+		t.Fatalf("unexpected copy result: name=%q content=%q msg=%q", capturedName, capturedContent, msg)
+	}
+
+	// Fallback to OSC 52 when no clipboard binary exists.
+	var out bytes.Buffer
+	msg, err = RunClip(ClipOptions{
+		Session:  "FD-Copy",
+		Action:   ClipCopy,
+		Getenv:   env,
+		GOOS:     "linux",
+		LookPath: notFound,
+		Out:      &out,
+	})
+	if err != nil {
+		t.Fatalf("RunClip(osc52): %v", err)
+	}
+	wantOSC := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(longCmd)) + "\x07"
+	if out.String() != wantOSC {
+		t.Fatalf("OSC 52 output = %q, want %q", out.String(), wantOSC)
+	}
+	if !strings.Contains(msg, "osc52") {
+		t.Fatalf("expected osc52 in msg, got %q", msg)
+	}
+}
+
+func TestRunClipViewInteractive(t *testing.T) {
+	xdg := t.TempDir()
+	env := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return xdg
+		}
+		return ""
+	}
+	cmd := "rex capture -s FD-FlightDeck -b tests --trim"
+	if _, _, err := SaveSnippet(ClipOptions{Session: "FD-View", Getenv: env}, cmd); err != nil {
+		t.Fatal(err)
+	}
+
+	var copied string
+	var out bytes.Buffer
+	err := RunClipView(ClipOptions{
+		Session: "FD-View",
+		Getenv:  env,
+		GOOS:    "darwin",
+		LookPath: func(bin string) (string, error) {
+			if bin == "pbcopy" {
+				return "/usr/bin/pbcopy", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunClipboard: func(name string, args []string, content string) error {
+			copied = content
+			return nil
+		},
+		In:  strings.NewReader("cq"),
+		Out: &out,
+	})
+	if err != nil {
+		t.Fatalf("RunClipView: %v", err)
+	}
+	if copied != cmd {
+		t.Fatalf("copied = %q, want %q", copied, cmd)
+	}
+	rendered := out.String()
+	for _, want := range []string{
+		"COMMAND SNIPPET — FD-View",
+		cmd,
+		"[c] copy to clipboard",
+		"[q] close",
+		"Copied to clipboard!",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("viewer output missing %q", want)
+		}
+	}
+}
+
+func TestRunClipDrawerOpenToggleClose(t *testing.T) {
+	var calls []string
+	var newLayerReq rexNewLayerRequest
+	var stateReq rexSetLayerStateRequest
+	var closeReq rexCloseLayerRequest
+
+	// 1. Open new floating clip drawer when none exists.
+	msg, err := RunClipDrawer(ClipOptions{
+		Session: "FD-Clip",
+		SelfBin: "/usr/local/bin/flightdeck",
+		Workdir: "/tmp/repo",
+		Runner: func(session, method string, payload []byte) ([]byte, error) {
+			calls = append(calls, method)
+			switch method {
+			case "session.view":
+				return []byte(`{"session_id":"sid-1","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[]}]}`), nil
+			case "session.new_layer":
+				if err := json.Unmarshal(payload, &newLayerReq); err != nil {
+					t.Fatal(err)
+				}
+				return []byte(`{"layer_id":"layer-clip-1","block_ids":["blk-1"],"revision":2}`), nil
+			default:
+				t.Fatalf("unexpected method %s", method)
+				return nil, nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClipDrawer(open): %v", err)
+	}
+	if !strings.Contains(msg, "layer-clip-1") || newLayerReq.Layout.Block.Label != "clip:FD-Clip" {
+		t.Fatalf("unexpected open result: msg=%q req=%+v", msg, newLayerReq)
+	}
+	if got := strings.Join(newLayerReq.Layout.Block.Options.Command, " "); got != "/usr/local/bin/flightdeck clip --view --session FD-Clip" {
+		t.Fatalf("unexpected drawer command: %q", got)
+	}
+	if newLayerReq.Bounds != DefaultClipBounds {
+		t.Fatalf("bounds = %v, want %v", newLayerReq.Bounds, DefaultClipBounds)
+	}
+
+	// 2. Toggle existing normal drawer -> minimised (never passes focus).
+	msg, err = RunClipDrawer(ClipOptions{
+		Session: "FD-Clip",
+		Runner: func(session, method string, payload []byte) ([]byte, error) {
+			switch method {
+			case "session.view":
+				return []byte(`{"session_id":"sid-1","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[{"layer_id":"layer-clip-1","kind":"floating","state":"normal","blocks":[{"block_id":"blk-1","label":"clip:FD-Clip"}]}]}]}`), nil
+			case "session.set_layer_state":
+				if err := json.Unmarshal(payload, &stateReq); err != nil {
+					t.Fatal(err)
+				}
+				return []byte(`{}`), nil
+			default:
+				t.Fatalf("unexpected method %s", method)
+				return nil, nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClipDrawer(minimise): %v", err)
+	}
+	if stateReq.State != "minimized" || stateReq.Focus != nil || !strings.Contains(msg, "Minimised") {
+		t.Fatalf("unexpected minimise stateReq=%+v msg=%q", stateReq, msg)
+	}
+
+	// 3. Close existing drawer with --close.
+	msg, err = RunClipDrawer(ClipOptions{
+		Session: "FD-Clip",
+		Action:  ClipClose,
+		Runner: func(session, method string, payload []byte) ([]byte, error) {
+			switch method {
+			case "session.view":
+				return []byte(`{"session_id":"sid-1","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[{"layer_id":"layer-clip-1","kind":"floating","state":"minimized","blocks":[{"block_id":"blk-1","label":"clip"}]}]}]}`), nil
+			case "session.close_layer":
+				if err := json.Unmarshal(payload, &closeReq); err != nil {
+					t.Fatal(err)
+				}
+				return []byte(`{}`), nil
+			default:
+				t.Fatalf("unexpected method %s", method)
+				return nil, nil
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunClipDrawer(close): %v", err)
+	}
+	if closeReq.LayerID != "layer-clip-1" || !strings.Contains(msg, "Closed") {
+		t.Fatalf("unexpected close closeReq=%+v msg=%q", closeReq, msg)
+	}
+}
