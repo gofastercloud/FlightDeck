@@ -12,15 +12,28 @@ import (
 	"time"
 )
 
+const mergedPRRetention = 5 * time.Minute
+
+// PRTextEntry represents a PR comment or review entry returned by `gh pr list --json`.
+type PRTextEntry struct {
+	Body  string `json:"body"`
+	State string `json:"state,omitempty"`
+}
+
 // PRItem represents one GitHub pull request returned by `gh pr list --json`.
 type PRItem struct {
-	Number         int       `json:"number"`
-	Title          string    `json:"title"`
-	URL            string    `json:"url"`
-	HeadRefName    string    `json:"headRefName"`
-	ReviewDecision string    `json:"reviewDecision"`
-	IsDraft        bool      `json:"isDraft"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	Number         int           `json:"number"`
+	Title          string        `json:"title"`
+	URL            string        `json:"url"`
+	HeadRefName    string        `json:"headRefName"`
+	ReviewDecision string        `json:"reviewDecision"`
+	IsDraft        bool          `json:"isDraft"`
+	State          string        `json:"state"`
+	UpdatedAt      time.Time     `json:"updatedAt"`
+	MergedAt       time.Time     `json:"mergedAt"`
+	Body           string        `json:"body"`
+	Comments       []PRTextEntry `json:"comments"`
+	Reviews        []PRTextEntry `json:"reviews"`
 }
 
 // RepoPRs holds the fetched PRs (or error) for a single owner/repo.
@@ -33,10 +46,40 @@ type RepoPRs struct {
 // PRFetcher retrieves open PRs for a repo (injectable for tests).
 type PRFetcher func(repo string) ([]PRItem, error)
 
-// DefaultPRFetcher invokes `gh pr list` to fetch open pull requests.
+// DefaultPRFetcher invokes `gh pr list` to fetch open and recently merged pull requests.
 func DefaultPRFetcher(repo string) ([]PRItem, error) {
-	cmd := exec.Command("gh", "pr", "list", "-R", repo, "--state", "open",
-		"--json", "number,title,url,headRefName,reviewDecision,isDraft,updatedAt")
+	openPRs, err := fetchPRList(
+		"pr", "list", "-R", repo, "--state", "open",
+		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt",
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	mergedPRs, err := fetchPRList(
+		"pr", "list", "-R", repo, "--state", "merged", "--limit", "10",
+		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt,mergedAt,body,comments,reviews",
+	)
+	if err != nil {
+		return openPRs, nil
+	}
+
+	seen := make(map[int]struct{}, len(openPRs))
+	for _, pr := range openPRs {
+		seen[pr.Number] = struct{}{}
+	}
+	for _, pr := range mergedPRs {
+		if _, ok := seen[pr.Number]; ok {
+			continue
+		}
+		seen[pr.Number] = struct{}{}
+		openPRs = append(openPRs, pr)
+	}
+	return openPRs, nil
+}
+
+func fetchPRList(args ...string) ([]PRItem, error) {
+	cmd := exec.Command("gh", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -53,6 +96,33 @@ func DefaultPRFetcher(repo string) ([]PRItem, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+// MergeApprovalLabel returns "Approved by CTO" when any review, comment, or PR body
+// contains a CTO approval/merge marker, otherwise "Approved by Owner".
+func MergeApprovalLabel(pr PRItem) string {
+	hasCTOMarker := func(s string) bool {
+		lower := strings.ToLower(s)
+		return strings.Contains(lower, "approved by cto") || strings.Contains(lower, "merged by cto")
+	}
+	for _, rev := range pr.Reviews {
+		if hasCTOMarker(rev.Body) {
+			return "Approved by CTO"
+		}
+	}
+	for _, c := range pr.Comments {
+		if hasCTOMarker(c.Body) {
+			return "Approved by CTO"
+		}
+	}
+	if hasCTOMarker(pr.Body) {
+		return "Approved by CTO"
+	}
+	return "Approved by Owner"
+}
+
+func isRecentlyMerged(pr PRItem, now time.Time) bool {
+	return strings.EqualFold(pr.State, "MERGED") && !pr.MergedAt.IsZero() && now.Sub(pr.MergedAt) <= mergedPRRetention
 }
 
 // DetectRepos resolves repos from args -> AGY_REPOS -> `gh repo view`.
@@ -75,8 +145,13 @@ func DetectRepos(args []string) []string {
 func RenderPRBoard(results []RepoPRs, now time.Time) string {
 	total := 0
 	for _, r := range results {
-		if r.Err == "" {
-			total += len(r.PRs)
+		if r.Err != "" {
+			continue
+		}
+		for _, pr := range r.PRs {
+			if !strings.EqualFold(pr.State, "MERGED") {
+				total++
+			}
 		}
 	}
 
@@ -96,12 +171,29 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", r.Err)
 			continue
 		}
-		if len(r.PRs) == 0 {
+		visible := make([]PRItem, 0, len(r.PRs))
+		for _, pr := range r.PRs {
+			if !strings.EqualFold(pr.State, "MERGED") || isRecentlyMerged(pr, now) {
+				visible = append(visible, pr)
+			}
+		}
+		if len(visible) == 0 {
 			b.WriteString("  No open pull requests.\n")
 			continue
 		}
-		for _, pr := range r.PRs {
+		for _, pr := range visible {
 			idLink := osc8(pr.URL, fmt.Sprintf("#%d", pr.Number))
+			if strings.EqualFold(pr.State, "MERGED") {
+				fmt.Fprintf(&b, "  %-6s  %-42s  \033[36m%-18s\033[0m  \033[35m%-10s\033[0m  %s  \033[90m(%s)\033[0m\n",
+					idLink,
+					trunc(pr.Title, 42),
+					trunc(pr.HeadRefName, 18),
+					"MERGED",
+					shortAgo(now, pr.MergedAt),
+					MergeApprovalLabel(pr),
+				)
+				continue
+			}
 			status := pr.ReviewDecision
 			if status == "" {
 				if pr.IsDraft {
