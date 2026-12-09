@@ -149,10 +149,6 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 	}
 
 	paths := discoverClaudeTranscripts(claudeDir, opts.Workdir, opts.Since)
-	if len(paths) == 0 {
-		return snap
-	}
-
 	sessions := make([]claudeParsedSession, 0, len(paths))
 	for _, p := range paths {
 		sessBuckets := make([]int, buckets)
@@ -162,6 +158,14 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		}
 		sessions = append(sessions, sess)
 	}
+
+	if team, ok := loadPrimaryClaudeTeam(claudeDir, opts.Workdir, sessions, opts.MaxBoardPosts); ok {
+		extra := discoverClaudeMemberTranscripts(claudeDir, opts.Workdir, team, opts.Since, now, buckets, bucketWidth, paths)
+		sessions = append(sessions, extra...)
+		populateClaudeTeamSnapshot(&snap, team, sessions, opts.Workdir, maxEvents)
+		return snap
+	}
+
 	if len(sessions) == 0 {
 		return snap
 	}
@@ -175,18 +179,30 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		allEvents = append(allEvents, sess.events...)
 	}
 
-	sort.Slice(snap.Agents, func(i, j int) bool {
-		if snap.Agents[i].Role != snap.Agents[j].Role {
-			return roleRank(snap.Agents[i].Role) < roleRank(snap.Agents[j].Role)
-		}
-		if snap.Agents[i].State != snap.Agents[j].State {
-			return stateRank(snap.Agents[i].State) < stateRank(snap.Agents[j].State)
-		}
-		return snap.Agents[i].LastActivity.After(snap.Agents[j].LastActivity)
-	})
+	sortClaudeSnapshotAgents(snap.Agents)
+	snap.RecentEvents = finaliseClaudeEvents(allEvents, snap.Agents, maxEvents)
 
-	idToName := make(map[string]string, len(snap.Agents))
-	for _, a := range snap.Agents {
+	return snap
+}
+
+func sortClaudeSnapshotAgents(agents []AgentSummary) {
+	sort.Slice(agents, func(i, j int) bool {
+		if agents[i].Role != agents[j].Role {
+			return roleRank(agents[i].Role) < roleRank(agents[j].Role)
+		}
+		if agents[i].State != agents[j].State {
+			return stateRank(agents[i].State) < stateRank(agents[j].State)
+		}
+		if !agents[i].LastActivity.Equal(agents[j].LastActivity) {
+			return agents[i].LastActivity.After(agents[j].LastActivity)
+		}
+		return agents[i].Name < agents[j].Name
+	})
+}
+
+func finaliseClaudeEvents(allEvents []EventEntry, agents []AgentSummary, maxEvents int) []EventEntry {
+	idToName := make(map[string]string, len(agents))
+	for _, a := range agents {
 		idToName[a.ID] = a.Name
 	}
 	for i := range allEvents {
@@ -200,9 +216,7 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 	if len(allEvents) > maxEvents {
 		allEvents = allEvents[:maxEvents]
 	}
-	snap.RecentEvents = allEvents
-
-	return snap
+	return allEvents
 }
 
 func discoverClaudeTranscripts(claudeDir, workdir string, since time.Time) []string {
@@ -228,23 +242,29 @@ func discoverClaudeTranscripts(claudeDir, workdir string, since time.Time) []str
 
 	var paths []string
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		paths = append(paths, listClaudeTranscriptFiles(dir, since)...)
+	}
+	return paths
+}
+
+func listClaudeTranscriptFiles(dir string, since time.Time) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-				continue
-			}
-			info, err := e.Info()
-			if err != nil {
-				continue
-			}
-			if !since.IsZero() && !since.After(time.Now()) && info.ModTime().Before(since) {
-				continue
-			}
-			paths = append(paths, filepath.Join(dir, e.Name()))
+		if !since.IsZero() && !since.After(time.Now()) && info.ModTime().Before(since) {
+			continue
 		}
+		paths = append(paths, filepath.Join(dir, e.Name()))
 	}
 	return paths
 }
