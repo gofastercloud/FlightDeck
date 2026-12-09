@@ -175,6 +175,12 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).",
 		session, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel,
 	)
+	if ResolveYOLOEnv(env) {
+		msg += " YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1): Keep the CoS → CTO → Builders hierarchy (never edit repo files or run builds/tests as CoS) and keep isolated workspace: \"share\" worktrees, feature branches, and `gh pr create` PRs. " +
+			"Relax ceremony: zero escalations, no Escalation Cards, pragmatic PR sizing; instruct `cto` to run a quick local build/test sanity check when a test suite exists, post `Approved by CTO`, and merge verified PRs immediately. " +
+			"Non-negotiable safety floor: NEVER run `git push --force`, `git reset --hard`, destructive branch/history rewrites, or commit secrets, credentials, or keys. " +
+			"Pass this YOLO directive verbatim in the `cto` brief."
+	}
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
 			{

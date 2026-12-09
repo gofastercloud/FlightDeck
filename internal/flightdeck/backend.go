@@ -78,13 +78,23 @@ func CheckClaudeAgentTeams(lookPath func(string) (string, error), runCmd func(na
 // Chief of Staff orchestrator pane with Agent Teams enabled and file-edit tools
 // disallowed.
 func BuildClaudeLaunchArgs(cosModel, cosRulesPath string) []string {
-	return []string{
+	return BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, false)
+}
+
+// BuildClaudeLaunchArgsWithYOLO returns the Claude Code Chief of Staff launch
+// command and flags, appending --dangerously-skip-permissions when yolo is true.
+func BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath string, yolo bool) []string {
+	args := []string{
 		"claude",
 		"--model", cosModel,
 		"--teammate-mode", "in-process",
 		"--disallowedTools", "Edit,Write,NotebookEdit",
 		"--append-system-prompt-file", cosRulesPath,
 	}
+	if yolo {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
 }
 
 const claudeCosRulesMarkdown = `# FlightDeck Chief of Staff (CoS) Operating Rules (Claude Code Agent Teams)
@@ -117,6 +127,13 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
      Instruct ` + "`cto`" + ` to prefix escalated Agent Teams messages to CoS/lead (or swarm board posts) with ` + "`[escalate]`" + ` (or ` + "`[approval]`" + `), followed by a brief one-line reason on the first line, and to clear resolved escalations with ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `.
    - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
+
+## YOLO Mode (` + "`FLIGHTDECK_YOLO=1`" + `)
+When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
+- **Preserve hierarchy & isolated PRs:** Keep the ` + "`CoS → CTO → Builders`" + ` two-tier delegation (CoS never edits repo files or runs builds/tests) and keep isolated git worktrees, feature branches, and ` + "`gh pr create`" + ` PRs.
+- **Zero escalations & fast merges:** Do not raise Escalation Cards or pause for human approval. Instruct ` + "`cto`" + ` to review, run a quick local build/test sanity check when a test suite exists, post ` + "`Approved by CTO`" + `, and merge verified PRs immediately (` + "`gh pr merge`" + `). Keep PR sizing pragmatic rather than splitting artificially.
+- **Non-negotiable safety floor:** Never run ` + "`git push --force`" + `, ` + "`git reset --hard`" + `, destructive branch/history rewrites, or commit secrets, credentials, or keys.
+- **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
 // EnsureClaudeCosRules writes <home>/.claude/flightdeck-cos.md with the Claude
@@ -302,6 +319,13 @@ func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 // BuildUpOrchestratorArgs builds the `rex new ...` argument slice for launching
 // the Chief of Staff orchestrator pane under the chosen backend.
 func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy MergePolicy) []string {
+	return BuildUpOrchestratorArgsWithYOLO(session, absDir, backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath, mergePolicy, false)
+}
+
+// BuildUpOrchestratorArgsWithYOLO builds the `rex new ...` argument slice for
+// launching the Chief of Staff orchestrator pane, adding YOLO env propagation
+// and auto-approve flags when yolo is true.
+func BuildUpOrchestratorArgsWithYOLO(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy MergePolicy, yolo bool) []string {
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = MergePolicyAuto
 	}
@@ -321,12 +345,18 @@ func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, 
 	if blinktAddr != "" {
 		args = append(args, "--env", "BLINKT_ADDR="+blinktAddr)
 	}
+	if yolo {
+		args = append(args, "--env", "FLIGHTDECK_YOLO=1")
+	}
 	if backend == BackendClaude {
 		args = append(args, "--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
 		args = append(args, "--")
-		args = append(args, BuildClaudeLaunchArgs(cosModel, cosRulesPath)...)
+		args = append(args, BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, yolo)...)
 		return args
 	}
 	args = append(args, "--", "agy", "--model", cosModel)
+	if yolo {
+		args = append(args, "--dangerously-skip-permissions")
+	}
 	return args
 }

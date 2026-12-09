@@ -419,3 +419,38 @@ func TestEscalationBanner_AllLayoutsAndWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderYOLOHeaderBadge(t *testing.T) {
+	now := time.Date(2026, 4, 15, 14, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt: now,
+		SwarmTitle:  "YOLO Epic",
+		Agents: []AgentSummary{
+			{ID: "a1", Name: "cto", Role: "cto", Model: "gemini-4-neon-high", State: StateWorking, LastActivity: now},
+		},
+	}
+
+	for _, w := range []int{120, 80, 52, 30} {
+		out := Render(snap, RenderOptions{
+			Session: "FD-VeryLongRepositoryName",
+			Width:   w,
+			YOLO:    true,
+		})
+		assertAllLinesWithinWidth(t, out, w)
+		if !strings.Contains(stripANSI(out), "[YOLO]") {
+			t.Fatalf("width %d: expected [YOLO] badge in header:\n%s", w, stripANSI(out))
+		}
+		if !strings.Contains(out, ansiBold+ansiRed+"[YOLO]"+ansiReset) {
+			t.Fatalf("width %d: expected bold red [YOLO] ANSI sequence", w)
+		}
+	}
+
+	outNoYOLO := Render(snap, RenderOptions{
+		Session: "FD-Demo",
+		Width:   80,
+		YOLO:    false,
+	})
+	if strings.Contains(stripANSI(outNoYOLO), "[YOLO]") {
+		t.Fatalf("did not expect [YOLO] badge when YOLO=false:\n%s", stripANSI(outNoYOLO))
+	}
+}

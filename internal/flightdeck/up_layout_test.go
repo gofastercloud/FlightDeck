@@ -2,7 +2,9 @@ package flightdeck
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -172,4 +174,155 @@ func TestBuildSessionCreateRequestClaudeDefaults(t *testing.T) {
 	if len(tests.Options.Env) != 0 {
 		t.Fatalf("expected empty tests env when TestCmd is unset, got %v", tests.Options.Env)
 	}
+}
+
+func TestResolveYOLOEnv(t *testing.T) {
+	cases := []struct {
+		val  string
+		want bool
+	}{
+		{"1", true},
+		{"true", true},
+		{"TRUE", true},
+		{" yes ", true},
+		{"On", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		got := ResolveYOLOEnv(func(k string) string {
+			if k == "FLIGHTDECK_YOLO" {
+				return tc.val
+			}
+			return ""
+		})
+		if got != tc.want {
+			t.Errorf("ResolveYOLOEnv(%q) = %v, want %v", tc.val, got, tc.want)
+		}
+	}
+}
+
+func TestValidateMergePolicyYOLO(t *testing.T) {
+	if err := ValidateMergePolicyYOLO(MergePolicyCIGreen, false); err != nil {
+		t.Fatalf("expected nil when yolo=false, got %v", err)
+	}
+	if err := ValidateMergePolicyYOLO(MergePolicyAuto, true); err != nil {
+		t.Fatalf("expected nil for auto with yolo=true, got %v", err)
+	}
+	if err := ValidateMergePolicyYOLO("", true); err != nil {
+		t.Fatalf("expected nil for empty policy with yolo=true, got %v", err)
+	}
+	for _, policy := range []MergePolicy{MergePolicyCIGreen, MergePolicyHumanApproval} {
+		if err := ValidateMergePolicyYOLO(policy, true); err == nil {
+			t.Fatalf("expected error for policy %q with yolo=true", policy)
+		}
+	}
+}
+
+func TestRunUpYOLOMergePolicyConflictFailsFast(t *testing.T) {
+	for _, policy := range []MergePolicy{MergePolicyCIGreen, MergePolicyHumanApproval} {
+		err := RunUp(UpOptions{
+			Backend:     BackendAgy,
+			MergePolicy: policy,
+			YOLO:        true,
+			Workdir:     t.TempDir(),
+		})
+		if err == nil {
+			t.Fatalf("expected RunUp to fail fast for YOLO + %q", policy)
+		}
+		if !strings.Contains(err.Error(), "cannot combine --yolo") {
+			t.Fatalf("unexpected error for YOLO + %q: %v", policy, err)
+		}
+	}
+}
+
+func TestBuildSessionCreateRequestYOLO(t *testing.T) {
+	for _, backend := range []Backend{BackendAgy, BackendClaude} {
+		req := BuildSessionCreateRequest(
+			UpOptions{YOLO: true},
+			"FD-Demo",
+			"/tmp/work/Demo",
+			"flightdeck",
+			"cos-model",
+			"cto-model",
+			"worker-model",
+			"/home/dave/.claude/flightdeck-cos.md",
+			backend,
+			MergePolicyAuto,
+		)
+		outer := req.InitialWindows[0].Layout.Split
+		orch := outer.Before.Block
+		if orch.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in orchEnv, got %v", backend, orch.Options.Env)
+		}
+		if !containsArg(orch.Options.Command, "--dangerously-skip-permissions") {
+			t.Fatalf("%s: expected --dangerously-skip-permissions in orchCmd %v", backend, orch.Options.Command)
+		}
+		if backend == BackendClaude && !containsArgPair(orch.Options.Command, "--disallowedTools", "Edit,Write,NotebookEdit") {
+			t.Fatalf("claude: expected --disallowedTools Edit,Write,NotebookEdit preserved in %v", orch.Options.Command)
+		}
+
+		agents := outer.After.Split.Before.Block
+		if !containsArg(agents.Options.Command, "--yolo") {
+			t.Fatalf("%s: expected --yolo in agentsCmd %v", backend, agents.Options.Command)
+		}
+		if agents.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in agents Env, got %v", backend, agents.Options.Env)
+		}
+
+		prs := outer.After.Split.After.Split.Before.Block
+		if prs.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in prs Env, got %v", backend, prs.Options.Env)
+		}
+
+		tests := outer.After.Split.After.Split.After.Block
+		if tests.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in tests Env, got %v", backend, tests.Options.Env)
+		}
+	}
+}
+
+func TestEnsureCosRulesYOLO(t *testing.T) {
+	home := t.TempDir()
+	p, err := EnsureCosRules(home)
+	if err != nil {
+		t.Fatalf("EnsureCosRules: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read cos rules: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"## YOLO Mode (`FLIGHTDECK_YOLO=1`)",
+		"Zero escalations",
+		"Approved by CTO",
+		"git push --force",
+		"git reset --hard",
+		"Pass verbatim",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("cos rules missing %q", want)
+		}
+	}
+}
+
+func containsArg(args []string, target string) bool {
+	for _, a := range args {
+		if a == target {
+			return true
+		}
+	}
+	return false
+}
+
+func containsArgPair(args []string, k, v string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == k && args[i+1] == v {
+			return true
+		}
+	}
+	return false
 }
