@@ -23,6 +23,41 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 2. **CTO / Tech Lead (`cto` persistent `/swarm` worker):** Spawned by CoS on higher reasoning (`--cto-model`, default `gemini-4-neon-high`). Owns architecture, decomposes work into parallel builders with structured briefs (specifying exact owned files, interface signatures, exact verification command, and explicit exclusions), delegates multi-step smoke-test suites and deep repo audits to short-lived `qa-builder` workers (rather than burning 80+ tool calls itself), resolves conflicts, runs a CI-parity gate mirroring `.github/workflows` alongside `go vet ./... && go test -race -count=1 ./...` before `gh pr merge` (or escalates risky/ambiguous PRs to CoS/human), enforces lean CI with local `pre-push` hooks (heavy checks local, GitHub Actions lightweight), sends periodic (`>=15m`) structured YAML `[status]` updates to CoS while active, and reaps finished workers. CoS reuses `cto` within the same epic and rotates cleanly (`swarm kill cto` then a fresh roster name such as `cto-2`, since killed names remain reserved in `/swarm` and `flightdeck dash` recognises `cto` and `cto-*` consistently) between unrelated feature epics or when `flightdeck dash` flags high per-turn context.
 3. **Builders (ephemeral `/swarm` workers):** Spawned by `cto` (`--worker-model`, default `gemini-4-hydrogen-medium`) following small-PR discipline: one builder = one `workspace: "share"` worktree = one focused PR (`<~500` lines when feasible) on a feature branch. Builders never merge directly; they open PRs (`gh pr create`) and request review from `@cto`.
 
+## Pure PM Mode & Hidden Fleet Board (`v0.4.0`)
+
+For multi-repository projects, FlightDeck provides a **Pure PM** coordinator (`FD-PM-<project>`) backed by an append-only **Hidden Fleet Board** for non-intrusive, cross-session coordination.
+
+### Pure PM Mode (`FD-PM-<project>`)
+
+- **Launch:** `flightdeck up --pm --project <X>` (supports both `--backend agy` and `--backend claude`), setting `FLIGHTDECK_ROLE=pm` and `FLIGHTDECK_PROJECT=<X>`.
+- **3-Pane Workspace:** Launches `orchestrator` (Pure PM), `fleet` (`flightdeck fleet dash --project <X>`), and `prs` (`flightdeck prs --project <X>`).
+- **Zero-Code / Zero-`/swarm` Coordination Boundary:** A Pure PM is strictly forbidden from editing repository files, running builds or tests, or spawning `cto`, builders, `qa-builder`, or any `/swarm` workers. It coordinates exclusively across project sessions via `flightdeck fleet` and tracks dependencies in the Master repo's GitHub Issues.
+- **Single-PM Guardrail:** Enforces at most one active `FD-PM-<project>` session per `--project <X>` across local and remote Rex hosts. Fails safe if remote hosts are unreachable unless `--force` is passed (and never overrides a live PM session).
+
+### Hidden Fleet Board Architecture
+
+Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔ CoS messages flow through a persistent, append-only project board:
+
+- **Append-Only JSONL Board:** `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` (defaulting to `~/.local/state/flightdeck/boards/<project>.jsonl` when `XDG_STATE_HOME` is unset).
+- **Per-Session Read Cursors:** `$XDG_STATE_HOME/flightdeck/boards/<project>.cursors/<session>.seq` tracks the highest sequence number read by each session.
+- **Zero-Clobber `flightdeck fleet send`:** `flightdeck fleet send` is board-backed by default so it never interrupts or clobbers typed input in a target pane. Pass `--direct` as an escape hatch when you explicitly need direct `rex send` delivery to the target `orchestrator` pane.
+- **Hook-Based Non-Intrusive Delivery:** `SessionStart` and `PreInvocation` hooks inspect unread Fleet Board messages addressed to the active session (or `@all`) and inject them cleanly via `systemMessage`, advancing the session's cursor without disturbing terminal input.
+
+| Command | Purpose |
+| :--- | :--- |
+| `flightdeck fleet post [--project <X>] [--to <session\|@all>] <message...>` | Append a message to the project's Fleet Board. |
+| `flightdeck fleet read [--project <X>] [--since <N>] [--unread] [--mark-read] [--json]` | Read board messages (full history, since sequence `N`, or unread only) with optional cursor advancement and JSON output. |
+| `flightdeck fleet board [--project <X>] [--drawer] [--close] [--limit N]` | Render the Fleet Board in the terminal or toggle/close its full-width floating Rex drawer. |
+| `flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>` | Post to the Fleet Board by default (`--direct` for raw `rex send` delivery). |
+| `flightdeck fleet status [--project <X>] [--json] [--local-only]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts. |
+| `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard. |
+
+### Master-Repo GitHub Issues Roadmap & CoS → PM Reporting
+
+- **Standard Minimal Labels & Milestones:** Track the cross-repo backlog in Master-repo GitHub Issues (`gh issue`) using `roadmap` (grouped by GitHub Milestones for releases), priority (`P0` / `P1` / `P2`), target module (`mod:<repo>`), and lifecycle state (`ready` → `dispatched` → `blocked`).
+- **Wave Sequencing:** Once an issue's dependencies are satisfied, the PM flips its label to `dispatched`, sends the issue URL and acceptance criteria to the target repository's CoS via `flightdeck fleet send`, and links the resulting PR or tag before closing the Master issue.
+- **Mandatory CoS → PM Reporting Loop:** Whenever `FLIGHTDECK_PROJECT` is set on a member CoS (`FLIGHTDECK_ROLE=orchestrator`), standing rules require it to report back to `FD-PM-$FLIGHTDECK_PROJECT` with `[done]` (session, Master issue `#`, PR `#`/tag, verification summary), `[blocked]`/`[escalate]` on cross-repo blockers, and periodic YAML `[status]` updates while work is in flight.
+
 ## Key Features
 
 - **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `clip`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
@@ -32,11 +67,7 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 - **Greenfield-Ready `tests` & `prs` Panes:**
   - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, renders an amber `TIMEOUT` badge when runs exceed `--timeout`, and defaults to `5m` on `arm64` (`3m` elsewhere).
   - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, supports `--project <X>` to aggregate PRs across all repositories in a project, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
-- **Project Tagging, Cross-Host Fleet & Pure PM Mode (`v0.2.0`):**
-  - **Project tagging (`--project <X>`):** Tag sessions via `--project <X>`, `FLIGHTDECK_PROJECT`, or `.flightdeck.env` across `up`, `dash` (`--json`), `ls`, and `fleet`.
-  - **Cross-host fleet (`flightdeck fleet`):** Discover and coordinate sessions across local and remote Rex hosts via `flightdeck fleet status [--project <X>] [--json] [--local-only]`, `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]`, and `flightdeck fleet send [--project <X>] [--host <H>] <session> <message...>`.
-  - **Pure PM Mode (`flightdeck up --pm --project <X>`):** Launches a 3-pane `FD-PM-<project>` workspace (`orchestrator` with `FLIGHTDECK_ROLE=pm` and zero coding agents, `fleet` running `flightdeck fleet dash --project <X>`, and `prs` running `flightdeck prs --project <X>`) on both `agy` and `claude` backends. The PM tracks the cross-repo roadmap and dependencies in Master-repo GitHub Issues (`gh issue`, labelled `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) and dispatches ready work to target CoS sessions via `flightdeck fleet send`, while tagged member CoS sessions report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `FD-PM-<project>` via `flightdeck fleet send`.
-  - **Single-PM guardrail:** Enforces at most one active PM session per `--project <X>` across local and remote Rex hosts, failing safe when remote hosts are unreachable unless `--force` is supplied (never overrides an existing live PM).
+- **Project Tagging, Cross-Host Fleet & Pure PM Mode (`v0.2.0`–`v0.4.0`):** Tag workspaces with `--project <X>`, `FLIGHTDECK_PROJECT`, or `.flightdeck.env` across `up`, `dash` (`--json`), `ls`, `prs`, and `fleet`; coordinate across local and remote Rex hosts with `flightdeck fleet`; and run a 3-pane `FD-PM-<project>` coordinator backed by the [Hidden Fleet Board](#pure-pm-mode--hidden-fleet-board-v040).
 - **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck leases the LED strip during active sessions and returns it cleanly on exit (cyan bar for actively working agents, pulsing blue while CoS is working, flashing red on stop/error, green/red wipes on worker start/finish).
 - **Supported Surfaces Only:** Uses only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/rules/flightdeck-cos.md`, `~/.gemini/config/skills/`, `AGENTS.md`).
 
@@ -45,7 +76,21 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
 - **Atomic `session.create`, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) so long or multi-line commands never wrap inside narrow panes.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 10 Command Palette actions (`flightdeck_clip_drawer`, etc.), and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`y`/`t`/`p`/`r`/`s`/`d`/`x`/`c`, where `s` / `flightdeck/s` opens the Command Snippet / Copy Drawer).
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 11 Command Palette actions (including `flightdeck_clip_drawer` and `flightdeck_fleet_board`), and the exclusive `flightdeck` leader key mode (`alt+cmd+d`):
+
+  | Leader Sequence | Command Palette Action | Description |
+  | :--- | :--- | :--- |
+  | `alt+cmd+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
+  | `alt+cmd+d` then `w` | `flightdeck_workspaces` | Open workspace switcher |
+  | `alt+cmd+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) |
+  | `alt+cmd+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
+  | `alt+cmd+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
+  | `alt+cmd+d` then `r` | `flightdeck_refresh_all` | Refresh `tests` and `prs` panes |
+  | `alt+cmd+d` then `d` | `flightdeck_review_toggle` | Toggle floating review layer |
+  | `alt+cmd+d` then `x` | `flightdeck_review_close` | Close floating review layer |
+  | `alt+cmd+d` then `c` | `flightdeck_rotate_cto` | Rotate `cto` worker |
+  | `alt+cmd+d` then `s` | `flightdeck_clip_drawer` | Open Command Snippet / Copy Drawer (`flightdeck clip --drawer`) |
+  | `alt+cmd+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board Drawer (`flightdeck fleet board --drawer`) |
 
 ### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
 
@@ -125,11 +170,15 @@ flightdeck up --project myproj
 flightdeck up --pm --project myproj
 flightdeck up --pm --project myproj --backend claude
 
-# Inspect and message your cross-host fleet
+# Inspect, coordinate, and message your cross-host fleet & Fleet Board
 flightdeck ls --project myproj
 flightdeck fleet status --project myproj
 flightdeck fleet dash --project myproj
+flightdeck fleet post --project myproj --to FD-myrepo "Check PR #12"
+flightdeck fleet read --project myproj --unread --mark-read
+flightdeck fleet board --project myproj --drawer
 flightdeck fleet send --project myproj FD-myrepo "Check PR #12"
+flightdeck fleet send --project myproj --direct FD-myrepo "Urgent ping"
 flightdeck prs --project myproj --once
 
 # Verify environment & inspect post-run telemetry
@@ -158,6 +207,7 @@ flightdeck tests --once .
 - `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
 - `FLIGHTDECK_YOLO`: Set to `1` to enable YOLO mode (`--yolo`, `--dangerously-skip-permissions`, immediate YOLO merge with zero escalations)
 - `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`, or `FD-PM-<project>` with `--pm`; falls back to deprecated `BUILDER_SESSION`)
+- `FLIGHTDECK_ROLE`: Workspace role (`orchestrator` or `pm`, set automatically by `flightdeck up` / `flightdeck up --pm`)
 - `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)

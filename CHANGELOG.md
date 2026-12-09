@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.4.0] - 2026-12-10 — Introducing FlightDeck PM
+
+### Added
+- **Hidden PM ↔ CoS Fleet Board (`$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl`)**:
+  - Append-only JSONL project board with per-session read cursors (`<project>.cursors/<session>.seq`) for non-intrusive, zero-clobber PM ↔ CoS coordination.
+  - `flightdeck fleet post [--project <X>] [--to <session|@all>] <message...>`: Posts structured messages to the project's Fleet Board.
+  - `flightdeck fleet read [--project <X>] [--since <N>] [--unread] [--mark-read] [--json]`: Reads board history or unread messages with optional cursor advancement and JSON output.
+  - `flightdeck fleet board [--project <X>] [--drawer] [--close] [--limit N]`: Renders the project Fleet Board in the terminal or inside a full-width floating Rex drawer.
+  - **Zero-clobber `flightdeck fleet send`**: Now posts to the Fleet Board by default instead of injecting keystrokes into an active prompt, with `--direct` retained as an escape hatch for direct `rex send` delivery.
+  - **Hook-based unread delivery**: `SessionStart` and `PreInvocation` hooks inject unread Fleet Board messages for the active session via `systemMessage` without interrupting typed input.
+  - **Rex Lua Fleet Board drawer (`flightdeck/b`)**: Added `flightdeck_fleet_board` Command Palette action and `alt+cmd+d` then `b` leader shortcut in `flightdeck.lua`.
+
+### Changed
+- **PM & CoS standing rules**: Updated Pure PM and member CoS rules (`pm.go`, `up.go`, `backend.go`, `AGENTS.md`) to use the Fleet Board as the primary coordination channel while preserving `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` reporting.
+- **Comprehensive `README.md` technical reference**: Added detailed documentation for Pure PM Mode, the Hidden Fleet Board architecture, Master-repo GitHub Issues `roadmap` wave sequencing, `flightdeck clip`, and Rex Lua keybindings.
+- **GitHub Pages site refresh**: Updated `site/index.html` for `v0.4.0` ("Introducing FlightDeck PM").
+
 ## [v0.3.0] - 2026-12-10
 
 ### Added
