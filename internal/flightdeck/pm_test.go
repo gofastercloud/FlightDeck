@@ -326,7 +326,26 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	agyText := string(agyBytes)
-	for _, needle := range []string{"FLIGHTDECK_ROLE=pm", "NEVER", "cto", "/swarm", "flightdeck fleet status", "flightdeck fleet dash", "flightdeck fleet send"} {
+	for _, needle := range []string{
+		"FLIGHTDECK_ROLE=pm",
+		"NEVER",
+		"cto",
+		"/swarm",
+		"flightdeck fleet status",
+		"flightdeck fleet dash",
+		"flightdeck fleet send",
+		"GitHub Issues Roadmap & Backlog",
+		"gh issue",
+		"roadmap",
+		"P0",
+		"P1",
+		"P2",
+		"mod:<repo>",
+		"ready",
+		"dispatched",
+		"blocked",
+		"acceptance criteria",
+	} {
 		if !strings.Contains(agyText, needle) {
 			t.Errorf("flightdeck-pm.md missing %q", needle)
 		}
@@ -344,7 +363,25 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	claudeText := string(claudeBytes)
-	for _, needle := range []string{"FLIGHTDECK_ROLE=pm", "NEVER", "cto", "flightdeck fleet status", "flightdeck fleet dash", "flightdeck fleet send"} {
+	for _, needle := range []string{
+		"FLIGHTDECK_ROLE=pm",
+		"NEVER",
+		"cto",
+		"flightdeck fleet status",
+		"flightdeck fleet dash",
+		"flightdeck fleet send",
+		"GitHub Issues Roadmap & Backlog",
+		"gh issue",
+		"roadmap",
+		"P0",
+		"P1",
+		"P2",
+		"mod:<repo>",
+		"ready",
+		"dispatched",
+		"blocked",
+		"acceptance criteria",
+	} {
 		if !strings.Contains(claudeText, needle) {
 			t.Errorf("claude flightdeck-pm.md missing %q", needle)
 		}
@@ -389,6 +426,10 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"flightdeck fleet status",
 		"flightdeck fleet dash",
 		"flightdeck fleet send",
+		"Master-repo GitHub Issues",
+		"gh issue",
+		"roadmap",
+		"dispatched",
 	} {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("session-start PM message missing %q in %q", needle, msg)

@@ -187,6 +187,11 @@ Coordinate work exclusively across the project's active FlightDeck sessions usin
 - ` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
 - ` + "`flightdeck fleet dash --project $FLIGHTDECK_PROJECT`" + ` — monitor the live project fleet dashboard.
 - ` + "`flightdeck fleet send <session> <message>`" + ` — send directives, priorities, or escalation responses to an individual session's Chief of Staff (` + "`orchestrator`" + `).
+
+## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `)
+Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):
+- **Standard minimal labels:** ` + "`roadmap`" + ` (with GitHub Milestones for release grouping), priority (` + "`P0`" + ` / ` + "`P1`" + ` / ` + "`P2`" + `), target module (` + "`mod:<repo>`" + `), and lifecycle state (` + "`ready`" + ` → ` + "`dispatched`" + ` → ` + "`blocked`" + `).
+- **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the Master issue.
 `
 
 // EnsurePMRules writes ~/.gemini/config/rules/flightdeck-pm.md so Pure PM
