@@ -244,6 +244,9 @@ func RunInstall(selfBin string) error {
 	}
 
 	hooks["rex-osc7501"] = map[string]any{
+		"SessionStart": []map[string]any{
+			{"type": "command", "command": selfBin + " hook session-start", "timeout": 5},
+		},
 		"PreInvocation": []map[string]any{
 			{"type": "command", "command": selfBin + " hook working", "timeout": 5},
 		},

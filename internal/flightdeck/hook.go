@@ -47,6 +47,10 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		runGuardHook(raw, out, env)
 		return
 	}
+	if event == "session-start" {
+		runSessionStartHook(raw, out, env)
+		return
+	}
 	state := deriveHookState(event, raw)
 
 	// Emit OSC 7501 to /dev/tty if writable.
@@ -98,6 +102,44 @@ func deriveHookState(event string, raw []byte) string {
 func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
 	// Pass-through: PreToolUse runs with shared coordinator context for swarm workers,
 	// so blocking edit_file/write_file here blocks CTO and Builder workers.
-	// CoS delegation is enforced via ~/.gemini/config/rules/flightdeck-cos.md.
+	// CoS delegation is enforced via ~/.gemini/config/rules/flightdeck-cos.md + SessionStart.
 	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
+	if env("FLIGHTDECK_ROLE") != "orchestrator" {
+		_, _ = fmt.Fprintln(out, "{}")
+		return
+	}
+	session := strings.TrimSpace(env("FLIGHTDECK_SESSION"))
+	if session == "" {
+		session = "FlightDeck"
+	}
+	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
+	if ctoModel == "" {
+		ctoModel = "gemini-4-neon-high"
+	}
+	workerModel := strings.TrimSpace(env("FLIGHTDECK_WORKER_MODEL"))
+	if workerModel == "" {
+		workerModel = "gemini-4-hydrogen-medium"
+	}
+
+	msg := fmt.Sprintf(
+		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s, CTO model: %s, Builder model: %s). "+
+			"If you are a /swarm worker (cto or builder), ignore this message. "+
+			"Otherwise, you ARE the interactive FlightDeck Chief of Staff (CoS): obey ~/.gemini/config/rules/flightdeck-cos.md strictly — "+
+			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).",
+		session, ctoModel, workerModel, ctoModel,
+	)
+	resp := map[string]any{
+		"injectSteps": []map[string]any{
+			{
+				"systemMessage": map[string]string{
+					"systemMessage": msg,
+				},
+			},
+		},
+	}
+	enc, _ := json.Marshal(resp)
+	_, _ = fmt.Fprintln(out, string(enc))
 }

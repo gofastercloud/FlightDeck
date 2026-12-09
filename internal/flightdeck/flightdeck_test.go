@@ -221,6 +221,32 @@ func TestRunHookGuard(t *testing.T) {
 	}
 }
 
+func TestRunHookSessionStart(t *testing.T) {
+	// Outside FlightDeck -> {}
+	var out bytes.Buffer
+	RunHook("session-start", strings.NewReader(`{}`), &out, "", func(string) string { return "" })
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("expected empty JSON outside FlightDeck, got %q", out.String())
+	}
+
+	// Inside FlightDeck orchestrator -> injects CoS systemMessage
+	out.Reset()
+	RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
+		switch k {
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_SESSION":
+			return "FD-BlazeSSL"
+		case "FLIGHTDECK_CTO_MODEL":
+			return "gemini-4-neon-high"
+		}
+		return ""
+	})
+	if !strings.Contains(out.String(), `"injectSteps"`) || !strings.Contains(out.String(), `FLIGHTDECK_ROLE=orchestrator is ACTIVE`) || !strings.Contains(out.String(), `FD-BlazeSSL`) {
+		t.Fatalf("expected SessionStart injectSteps with CoS identity, got %q", out.String())
+	}
+}
+
 func TestEnsureCosRules(t *testing.T) {
 	home := t.TempDir()
 	path, err := EnsureCosRules(home)
