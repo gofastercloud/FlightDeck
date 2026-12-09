@@ -85,6 +85,8 @@ type UpOptions struct {
 	Session     string
 	Project     string
 	Role        string
+	PM          bool
+	Force       bool
 	Workdir     string
 	Repos       []string
 	Backend     Backend
@@ -350,11 +352,28 @@ func RunUp(opts UpOptions) error {
 	if err := ValidateProjectName(opts.Project); err != nil {
 		return err
 	}
+	if opts.PM {
+		if strings.TrimSpace(opts.Project) == "" {
+			resolvedProj, err := ResolveProject("", opts.Workdir, os.Getenv)
+			if err != nil {
+				return err
+			}
+			opts.Project = resolvedProj
+		}
+		if strings.TrimSpace(opts.Project) == "" {
+			return errors.New("--pm requires a non-empty project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+		}
+		opts.Role = "pm"
+	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		return fmt.Errorf("required binary %q not found in PATH", "rex")
 	}
 	if backend == BackendClaude {
-		if err := CheckClaudeAgentTeams(nil, nil); err != nil {
+		if opts.PM {
+			if _, err := exec.LookPath("claude"); err != nil {
+				return fmt.Errorf("required binary %q not found in PATH: %w", "claude", err)
+			}
+		} else if err := CheckClaudeAgentTeams(nil, nil); err != nil {
 			return err
 		}
 	} else {
@@ -371,10 +390,21 @@ func RunUp(opts UpOptions) error {
 		return fmt.Errorf("working directory does not exist: %s", absDir)
 	}
 
-	session := DeriveSessionName(opts.Session, absDir, opts.Repos)
+	var session string
+	if opts.PM {
+		session = DerivePMSessionName(opts.Session, opts.Project)
+	} else {
+		session = DeriveSessionName(opts.Session, absDir, opts.Repos)
+	}
 	if exists, _ := rexSessionExists(session); exists {
 		fmt.Printf("Rex session %q already exists. Attach in Rex or kill it with: rex kill %s\n", session, session)
 		return nil
+	}
+
+	if opts.PM {
+		if err := CheckSinglePMGuardrail(opts.Project, opts.Force, FleetOptions{Project: opts.Project}, os.Stderr); err != nil {
+			return err
+		}
 	}
 
 	selfBin := opts.SelfBin
@@ -400,22 +430,39 @@ func RunUp(opts UpOptions) error {
 		workerModel = defWorker
 	}
 
-	// Atomically create the 4-pane session layout via `rex api call session.create -`.
-	var cosRulesPath string
-	if backend == BackendClaude {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
+	// Atomically create the session layout via `rex api call session.create -`.
+	var req RexSessionCreateRequest
+	if opts.PM {
+		var pmRulesPath string
+		if backend == BackendClaude {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			pmRulesPath, err = EnsureClaudePMRules(home)
+			if err != nil {
+				return fmt.Errorf("write Claude PM rules: %w", err)
+			}
+		} else if home, err := os.UserHomeDir(); err == nil {
+			_, _ = EnsurePMRules(home)
 		}
-		cosRulesPath, err = EnsureClaudeCosRules(home)
-		if err != nil {
-			return fmt.Errorf("write Claude CoS rules: %w", err)
+		req = BuildPMSessionCreateRequest(opts, session, absDir, selfBin, cosModel, pmRulesPath, backend)
+	} else {
+		var cosRulesPath string
+		if backend == BackendClaude {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			cosRulesPath, err = EnsureClaudeCosRules(home)
+			if err != nil {
+				return fmt.Errorf("write Claude CoS rules: %w", err)
+			}
+		} else if home, err := os.UserHomeDir(); err == nil {
+			_, _ = EnsureCosRules(home)
 		}
-	} else if home, err := os.UserHomeDir(); err == nil {
-		_, _ = EnsureCosRules(home)
+		req = BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
 	}
-
-	req := BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("marshal session.create request: %w", err)
@@ -453,7 +500,11 @@ func RunUp(opts UpOptions) error {
 		UpdatedAt: time.Now().UTC(),
 	})
 
-	fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
+	if opts.PM {
+		fmt.Printf("PM session %q (%s) ready for project %q: [orchestrator (pm) | fleet / prs]\n", session, sid, opts.Project)
+	} else {
+		fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
+	}
 	return nil
 }
 
@@ -548,6 +599,9 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		}); err != nil {
 			return err
 		}
+		if _, err := EnsureClaudePMRules(home); err != nil {
+			return fmt.Errorf("write Claude PM rules: %w", err)
+		}
 		luaPath, err := InstallRexLuaModule(home, os.Getenv("XDG_CONFIG_HOME"))
 		if err != nil {
 			return err
@@ -584,6 +638,9 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 
 	if _, err := EnsureCosRules(home); err != nil {
 		return fmt.Errorf("write CoS rules: %w", err)
+	}
+	if _, err := EnsurePMRules(home); err != nil {
+		return fmt.Errorf("write PM rules: %w", err)
 	}
 
 	encoded, err := json.MarshalIndent(hooks, "", "  ")

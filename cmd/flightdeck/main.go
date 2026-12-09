@@ -49,9 +49,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: flightdeck <subcommand> [flags]
 
 Subcommands:
-  up       Launch the 4-pane FD-<repo> Rex workspace (Chief of Staff + agents + prs + tests)
+  up       Launch the 4-pane FD-<repo> Rex workspace (or 3-pane FD-PM-<project> with --pm --project <X>)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
-  prs      Run the clickable OSC 8 GitHub Pull Request dashboard
+  prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
@@ -90,8 +90,10 @@ func main() {
 	switch sub {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>)")
+		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
 		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (3-pane FD-PM-<project> workspace, zero coding agents)")
+		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		mergePolicyFlag := fs.String("merge-policy", os.Getenv("FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
@@ -129,6 +131,8 @@ func main() {
 			Session:     *session,
 			Project:     project,
 			Role:        os.Getenv("FLIGHTDECK_ROLE"),
+			PM:          *pmFlag,
+			Force:       *forceFlag,
 			Workdir:     workdir,
 			Repos:       repos,
 			Backend:     backend,
@@ -202,9 +206,16 @@ func main() {
 		fs := flag.NewFlagSet("prs", flag.ExitOnError)
 		once := fs.Bool("once", false, "render once and exit")
 		interval := fs.Duration("interval", 30*time.Second, "refresh interval")
+		projectFlag := fs.String("project", "", "project tag to aggregate repos across all project sessions")
 		var repoFlags stringSliceFlag
 		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
 		_ = fs.Parse(args)
+
+		project := strings.TrimSpace(*projectFlag)
+		if err := flightdeck.ValidateProjectName(project); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck prs: %v\n", err)
+			os.Exit(1)
+		}
 
 		explicit := append([]string(nil), repoFlags...)
 		explicit = append(explicit, fs.Args()...)
@@ -220,8 +231,15 @@ func main() {
 			defer stop()
 		}
 
-		detect := func() []string { return flightdeck.DetectRepos(explicit) }
-		flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+		if project != "" {
+			detect := func() []string {
+				return flightdeck.DetectProjectRepos(project, explicit, flightdeck.FleetOptions{})
+			}
+			flightdeck.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
+		} else {
+			detect := func() []string { return flightdeck.DetectRepos(explicit) }
+			flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
 	case "tests":

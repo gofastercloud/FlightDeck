@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -144,6 +145,40 @@ func DetectRepos(args []string) []string {
 	return nil
 }
 
+// DetectProjectRepos discovers repositories across all tagged FlightDeck
+// sessions in project via DiscoverFleet, merges them with any explicit repos,
+// deduplicates, and returns them sorted.
+func DetectProjectRepos(project string, explicit []string, opts FleetOptions) []string {
+	seen := make(map[string]struct{})
+	add := func(r string) {
+		r = strings.TrimSpace(r)
+		if r != "" {
+			seen[r] = struct{}{}
+		}
+	}
+	for _, r := range explicit {
+		add(r)
+	}
+	if p := strings.TrimSpace(project); p != "" {
+		opts.Project = p
+		report := DiscoverFleet(opts)
+		for _, s := range report.Sessions {
+			for _, r := range s.Repos {
+				add(r)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for r := range seen {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // RenderPRBoard formats the PR board with OSC 8 hyperlinks and total open PR count.
 func RenderPRBoard(results []RepoPRs, now time.Time) string {
 	total := 0
@@ -234,11 +269,12 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 	}
 
 	renderOnce := func() {
-		if len(repos) == 0 && detectRepos != nil {
-			repos = detectRepos()
+		currentRepos := repos
+		if len(currentRepos) == 0 && detectRepos != nil {
+			currentRepos = detectRepos()
 		}
 		var results []RepoPRs
-		for _, repo := range repos {
+		for _, repo := range currentRepos {
 			prs, err := fetcher(repo)
 			res := RepoPRs{Repo: repo, PRs: prs}
 			if err != nil {
