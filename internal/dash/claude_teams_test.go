@@ -332,3 +332,57 @@ func TestScanClaude_TeamSelectionTieBreakAndKilledState(t *testing.T) {
 		t.Fatalf("worker-1 State = %v, want StateKilled", snap.Agents[1].State)
 	}
 }
+
+func TestScanClaude_EscalationDetectionAndClear(t *testing.T) {
+	claudeDir := t.TempDir()
+	workdir := "/tmp/claude-esc-repo"
+	teamDir := filepath.Join(claudeDir, "teams", "esc-team")
+	inboxesDir := filepath.Join(teamDir, "inboxes")
+	if err := os.MkdirAll(inboxesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := `{
+		"name":"esc-team",
+		"members":[
+			{"agentId":"lead","name":"team-lead","agentType":"team-lead","cwd":"` + workdir + `"},
+			{"agentId":"cto","name":"cto","cwd":"` + workdir + `"}
+		]
+	}`
+	if err := os.WriteFile(filepath.Join(teamDir, "config.json"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inboxEsc := `[
+		{"from":"cto","text":"@coordinator [escalate] infra/CI workflow change in PR #22","timestamp":"2026-12-09T12:00:00Z"},
+		{"from":"builder-1","text":"Added unit tests","timestamp":"2026-12-09T12:01:00Z"},
+		{"from":"builder-2","text":"Updated changelog","timestamp":"2026-12-09T12:02:00Z"},
+		{"from":"builder-3","text":"Verified go vet","timestamp":"2026-12-09T12:03:00Z"}
+	]`
+	inboxPath := filepath.Join(inboxesDir, "team-lead.json")
+	if err := os.WriteFile(inboxPath, []byte(inboxEsc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := ScanClaude(ClaudeScanOptions{ClaudeDir: claudeDir, Workdir: workdir, MaxBoardPosts: 3})
+	if snap.ActiveEscalation == nil {
+		t.Fatal("expected ActiveEscalation on Claude snapshot")
+	}
+	if snap.ActiveEscalation.Tag != "escalate" || snap.ActiveEscalation.Agent != "cto" {
+		t.Fatalf("unexpected ActiveEscalation: %+v", snap.ActiveEscalation)
+	}
+
+	// Clearing with a later [approved] message removes ActiveEscalation.
+	inboxCleared := `[
+		{"from":"cto","text":"@coordinator [escalate] infra/CI workflow change in PR #22","timestamp":"2026-12-09T12:00:00Z"},
+		{"from":"team-lead","text":"@cto [approved] Proceed with PR #22","timestamp":"2026-12-09T12:04:00Z"}
+	]`
+	if err := os.WriteFile(inboxPath, []byte(inboxCleared), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snapCleared := ScanClaude(ClaudeScanOptions{ClaudeDir: claudeDir, Workdir: workdir, MaxBoardPosts: 3})
+	if snapCleared.ActiveEscalation != nil {
+		t.Fatalf("expected ActiveEscalation to be cleared after [approved], got %+v", snapCleared.ActiveEscalation)
+	}
+}

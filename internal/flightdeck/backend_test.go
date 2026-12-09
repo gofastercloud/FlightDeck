@@ -288,7 +288,22 @@ func TestInstallClaude(t *testing.T) {
 		t.Fatalf("read flightdeck-cos.md: %v", err)
 	}
 	cosText := string(cosBytes)
-	for _, want := range []string{"Agent Teams", "Approved by CTO", "Hard Boundary", "one builder = one git worktree"} {
+	for _, want := range []string{
+		"Agent Teams",
+		"Approved by CTO",
+		"Hard Boundary",
+		"one builder = one git worktree",
+		"4-line Escalation Card",
+		"Why this needs your approval",
+		"Blast radius",
+		"Verification status",
+		"Decision needed & CTO recommendation",
+		"[escalate]",
+		"[approval]",
+		"[resolved]",
+		"[approved]",
+		"[done]",
+	} {
 		if !strings.Contains(cosText, want) {
 			t.Errorf("flightdeck-cos.md missing %q", want)
 		}

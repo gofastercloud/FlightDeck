@@ -60,6 +60,7 @@ type Snapshot struct {
 	SwarmGoal        string
 	BoardHead        int
 	BoardPosts       []BoardPost
+	ActiveEscalation *EscalationAlert
 	Agents           []AgentSummary
 	ActiveWorkers    int
 	WaitingWorkers   int
@@ -328,6 +329,7 @@ func populateSwarmSnapshot(
 	snap.SwarmGoal = primary.Goal
 	snap.BoardHead = primary.BoardHead
 	snap.BoardPosts = primary.BoardPosts
+	snap.ActiveEscalation = primary.ActiveEscalation
 
 	memberNames := make([]string, 0, len(primary.MembersByName))
 	for name := range primary.MembersByName {

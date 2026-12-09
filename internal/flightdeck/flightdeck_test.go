@@ -384,6 +384,16 @@ func TestEnsureCosRules(t *testing.T) {
 		"go vet ./... && go test -race -count=1 ./...",
 		"Approved by CTO",
 		"FLIGHTDECK_MERGE_POLICY",
+		"4-line Escalation Card",
+		"Why this needs your approval",
+		"Blast radius",
+		"Verification status",
+		"Decision needed & CTO recommendation",
+		"[escalate]",
+		"[approval]",
+		"[resolved]",
+		"[approved]",
+		"[done]",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)

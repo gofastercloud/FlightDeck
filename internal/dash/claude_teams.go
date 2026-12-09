@@ -119,12 +119,13 @@ type claudeTeamMeta struct {
 	TeamID          string
 	Config          claudeTeamConfig
 	ActivityTime    time.Time
-	BoardHead       int
-	BoardPosts      []BoardPost
-	LastPostByAgent map[string]string
-	UnreadByAgent   map[string]int
-	TaskByOwner     map[string]string
-	FallbackGoal    string
+	BoardHead        int
+	BoardPosts       []BoardPost
+	LastPostByAgent  map[string]string
+	UnreadByAgent    map[string]int
+	ActiveEscalation *EscalationAlert
+	TaskByOwner      map[string]string
+	FallbackGoal     string
 }
 
 func loadPrimaryClaudeTeam(
@@ -211,7 +212,7 @@ func loadPrimaryClaudeTeam(
 
 	primary := candidates[0]
 	primary.TaskByOwner, primary.FallbackGoal = loadClaudeTeamTasks(filepath.Join(claudeDir, "tasks", primary.TeamID))
-	primary.BoardHead, primary.BoardPosts, primary.LastPostByAgent, primary.UnreadByAgent =
+	primary.BoardHead, primary.BoardPosts, primary.LastPostByAgent, primary.UnreadByAgent, primary.ActiveEscalation =
 		loadClaudeTeamInboxes(filepath.Join(teamsDir, primary.TeamID, "inboxes"), maxBoardPosts)
 
 	return primary, true
@@ -329,13 +330,13 @@ func loadClaudeTeamTasks(tasksDir string) (map[string]string, string) {
 	return out, fallbackGoal
 }
 
-func loadClaudeTeamInboxes(inboxesDir string, maxPosts int) (int, []BoardPost, map[string]string, map[string]int) {
+func loadClaudeTeamInboxes(inboxesDir string, maxPosts int) (int, []BoardPost, map[string]string, map[string]int, *EscalationAlert) {
 	if maxPosts <= 0 {
 		maxPosts = 3
 	}
 	entries, err := os.ReadDir(inboxesDir)
 	if err != nil {
-		return 0, nil, nil, nil
+		return 0, nil, nil, nil, nil
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Name() < entries[j].Name()
@@ -390,7 +391,7 @@ func loadClaudeTeamInboxes(inboxesDir string, maxPosts int) (int, []BoardPost, m
 	}
 
 	if len(posts) == 0 {
-		return 0, nil, nil, unreadByAgent
+		return 0, nil, nil, unreadByAgent, nil
 	}
 
 	sort.SliceStable(posts, func(i, j int) bool {
@@ -423,10 +424,11 @@ func loadClaudeTeamInboxes(inboxesDir string, maxPosts int) (int, []BoardPost, m
 		}
 	}
 
+	activeEsc := DetectActiveEscalation(posts)
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
 	}
-	return head, posts, lastPostByAgent, unreadByAgent
+	return head, posts, lastPostByAgent, unreadByAgent, activeEsc
 }
 
 func parseClaudeInboxMessage(msg claudeInboxMessage) (summary string, skip bool) {
@@ -536,6 +538,7 @@ func populateClaudeTeamSnapshot(
 	}
 	snap.BoardHead = team.BoardHead
 	snap.BoardPosts = team.BoardPosts
+	snap.ActiveEscalation = team.ActiveEscalation
 
 	matched := matchClaudeTeamMembers(team, sessions)
 	usedSess := make([]bool, len(sessions))

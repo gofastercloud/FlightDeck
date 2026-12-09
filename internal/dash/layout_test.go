@@ -369,3 +369,53 @@ func TestHighContextIndicator(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalationBanner_AllLayoutsAndWidth(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	longReason := "security/secrets rotation required for OAuth signing key across all production workers before merging PR #99"
+	snap := Snapshot{
+		GeneratedAt: now,
+		SwarmTitle:  "Escalation Banner",
+		BoardHead:   5,
+		BoardPosts: []BoardPost{
+			{Seq: 5, Time: now, Agent: "builder-1", Summary: "Routine update after escalation"},
+		},
+		ActiveEscalation: &EscalationAlert{
+			Seq:    1,
+			Time:   now.Add(-2 * time.Minute),
+			Agent:  "cto-4",
+			Tag:    "escalate",
+			Reason: longReason,
+		},
+		Agents: []AgentSummary{
+			{ID: "a1", Name: "Chief of Staff", Role: "chief", Model: "gemini-4-neon-high", State: StateWorking, LastAction: "waiting for approval", LastActivity: now},
+		},
+	}
+
+	for _, w := range []int{120, 80, 60} {
+		out := Render(snap, RenderOptions{Session: "FD", Width: w})
+		assertAllLinesWithinWidth(t, out, w)
+		plain := stripANSI(out)
+		if !strings.Contains(plain, "▲ APPROVAL NEEDED:") {
+			t.Fatalf("width %d: expected escalation banner:\n%s", w, plain)
+		}
+		if w >= 76 {
+			bannerIdx := strings.Index(plain, "▲ APPROVAL NEEDED:")
+			boardIdx := strings.Index(plain, "SWARM BOARD")
+			if boardIdx < 0 || bannerIdx > boardIdx {
+				t.Fatalf("width %d: expected escalation banner above SWARM BOARD (banner=%d, board=%d):\n%s", w, bannerIdx, boardIdx, plain)
+			}
+		}
+	}
+
+	// Also verify banner renders in wide and medium when BoardPosts is empty.
+	snapNoPosts := snap
+	snapNoPosts.BoardPosts = nil
+	for _, w := range []int{120, 80} {
+		out := Render(snapNoPosts, RenderOptions{Session: "FD", Width: w})
+		assertAllLinesWithinWidth(t, out, w)
+		if !strings.Contains(stripANSI(out), "▲ APPROVAL NEEDED:") {
+			t.Fatalf("width %d: expected escalation banner even when BoardPosts is empty:\n%s", w, stripANSI(out))
+		}
+	}
+}

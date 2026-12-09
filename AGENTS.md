@@ -23,6 +23,12 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
    - **Structured builder briefs:** The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, and `kill`s finished builders cleanly. Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions.
    - **Lean verification:** The CTO must delegate multi-step smoke-test suites and deep repo audits to short-lived `qa-builder` workers rather than burning 80+ tool calls itself.
    - **PR review, CI-parity gate & merge authority:** The CTO reviews builder PRs (`gh pr diff` / checks) and, before running `gh pr merge`, mirrors `.github/workflows` checks locally (or via a short-lived `qa-builder`) alongside `go vet ./... && go test -race -count=1 ./...`. The CTO may merge verified, in-scope PRs directly once checks pass, and must **escalate to `@coordinator` (CoS / human)** before merging any PR with breaking changes, security/auth/infra impact, scope drift, or ambiguous trade-offs.
+   - **Mandatory 4-line Escalation Card & board markers:** Whenever `@cto` escalates to `@coordinator` (or CoS asks the human for approval), it MUST use this 4-line Escalation Card:
+     1. **Why this needs your approval** (exact trigger: `security/secrets`, `breaking API change`, `infra/CI`, `scope trade-off`, or `merge-policy: human-approval`)
+     2. **Blast radius** (PR `#N`, `+X/-Y` across `K` files, affected surfaces)
+     3. **Verification status** (exact checks run + pass/fail)
+     4. **Decision needed & CTO recommendation**
+     Prefix escalated swarm board posts (or Agent Teams messages to CoS/lead) with `[escalate]` (or `[approval]`), followed by a brief one-line reason on the first line, and clear resolved escalations with `[resolved]`, `[approved]`, or `[done]`.
    - **CTO merge marker:** Before running `gh pr merge`, `cto` posts `gh pr comment <N> --body "Approved by CTO"` so `flightdeck prs` flags CTO-approved merges as `Approved by CTO` (vs `Approved by Owner` for human merges).
    - The CTO posts milestone updates and escalations back to you on the swarm board; keep the user informed concisely without polling.
 
