@@ -407,7 +407,7 @@ code {
 }
 
 .prereq-callout strong {
-  color: var(--text, inherit);
+  color: var(--ink);
 }
 
 .steps-grid {
