@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.2.0] - 2026-12-10
+
+### Added
+- **`--project <X>` tagging & session metadata**: Tag workspaces with `--project <X>`, `FLIGHTDECK_PROJECT`, or `.flightdeck.env` across `up`, `dash` (`--json`), `ls`, and `fleet`; attaches project, role, workdir, and host metadata to Rex sessions.
+- **Cross-host fleet CLI (`flightdeck fleet`)**:
+  - `flightdeck fleet status [--project <X>] [--json] [--local-only]`: Discovers and inspects active FlightDeck sessions across local and remote Rex hosts.
+  - `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]`: Live 1-row-per-session fleet dashboard.
+  - `flightdeck fleet send [--project <X>] [--host <H>] <session> <message...>`: Delivers messages directly to a target session's `orchestrator` pane across local or remote hosts.
+- **Pure PM Mode (`flightdeck up --pm --project <X>`)**: Launches a 3-pane `FD-PM-<project>` workspace (`orchestrator` with `FLIGHTDECK_ROLE=pm` and zero coding agents, `fleet` running `flightdeck fleet dash --project <X>`, and `prs` running `flightdeck prs --project <X>`) for both `agy` and `claude` backends.
+- **Single-PM guardrail**: Prevents duplicate active PM sessions for the same `--project <X>` across local and remote Rex hosts, failing safe when remote hosts are unreachable unless `--force` is passed.
+- **Project-aggregated PR board (`flightdeck prs --project <X>`)**: Aggregates open and recently merged pull requests across all repositories belonging to a tagged project.
+- **Repo-tracked pre-push hook (`.githooks/pre-push`)**: Runs `go vet ./...` and `go test -race -count=1 ./...`, with a fast single-package `-race` probe (`./internal/rexosc`) on Linux `aarch64`/`arm64` that falls back to `go test -count=1 ./...` with a warning when `-race` is unsupported.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
