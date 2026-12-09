@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck | Parallel engineering teams for Antigravity and Claude Code</title>
-  <meta name="description" content="Ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams. Keeps agent context small across isolated worktrees using official CLI hooks.">
+  <title>FlightDeck v0.4.0 | Introducing FlightDeck PM &amp; parallel engineering teams</title>
+  <meta name="description" content="Coordinate multi-repo architectures from one Pure PM conversation and ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,11 +45,12 @@
         </button>
 
         <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#pm-launch">FlightDeck PM</a></li>
           <li><a href="#telemetry-proof">Context proof</a></li>
           <li><a href="#quality">Code quality</a></li>
           <li><a href="#backends">Antigravity &amp; Claude</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
-          <li><a href="#reference">CLI reference</a></li>
+          <li><a href="#reference">Workflows &amp; CLI</a></li>
           <li><a class="nav-github" href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
@@ -62,26 +63,26 @@
       <div class="hero-backdrop" aria-hidden="true"></div>
       <div class="hero-shell">
         <div class="hero-eyebrow">
+          <span class="eyebrow-badge">v0.4.0 · Introducing FlightDeck PM</span>
           <span class="eyebrow-badge">Google Antigravity (<code>agy</code>)</span>
           <span class="eyebrow-badge eyebrow-badge-emerald">Claude Code Agent Teams</span>
-          <span class="eyebrow-badge eyebrow-badge-muted">Official surfaces only</span>
         </div>
 
-        <h1 id="hero-title">Ship tested pull requests in parallel from one command</h1>
+        <h1 id="hero-title">Ship tested pull requests in parallel—now across entire multi-repo projects</h1>
 
         <p class="hero-copy">
-          FlightDeck turns <code>agy</code> or Claude Code into a structured engineering team inside Rex. Drop one brief, let isolated worktree builders write small pull requests, and have a dedicated CTO check every diff against your tests before it lands.
+          FlightDeck turns <code>agy</code> or Claude Code into a structured engineering organisation inside Rex. Coordinate multi-repo architectures from a single Pure PM conversation, while isolated worktree builders and a dedicated CTO verify every diff before it lands.
         </p>
 
         <div class="hero-actions">
-          <a class="btn-primary" href="#quickstart">Start in 60 seconds</a>
-          <a class="btn-secondary" href="#telemetry-proof">Inspect real retro numbers</a>
+          <a class="btn-primary" href="#pm-launch">Explore FlightDeck PM</a>
+          <a class="btn-secondary" href="#quickstart">Start in 60 seconds</a>
         </div>
 
-        <div class="hero-command" aria-label="Primary launch command">
+        <div class="hero-command" aria-label="Primary launch commands">
           <code id="cmd-hero">flightdeck up</code>
           <span class="hero-cmd-sep" aria-hidden="true">|</span>
-          <code id="cmd-hero-claude">flightdeck up --backend claude</code>
+          <code id="cmd-hero-pm">flightdeck up --pm --project my-app</code>
           <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy flightdeck up command">Copy</button>
         </div>
 
@@ -130,8 +131,52 @@
       </div>
     </section>
 
+    <!-- Introducing FlightDeck PM (v0.4.0) -->
+    <section class="section reveal" id="pm-launch" aria-labelledby="pm-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">New in v0.4.0 · Multi-repo coordination</p>
+          <h2 id="pm-heading">Introducing FlightDeck PM</h2>
+          <p class="section-intro">
+            Coordinate multi-repo architectures across local and remote machines from a single Pure PM conversation—one PM per project, zero code edits, and zero accidental coding agents.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">01</span>
+            <h3>Master-Repo GitHub Issues roadmap</h3>
+            <p>
+              Sequence parallel delivery waves in a centralised GitHub Issues backlog. As upstream tags freeze, dependent repositories unblock automatically, and mandatory Chief of Staff reporting eliminates silent completions.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">02</span>
+            <h3>Hidden PM ↔ CoS Fleet Board</h3>
+            <p>
+              Your control surface stays yours. Inter-agent dispatches and status reports flow through a hidden project board instead of pasting over your draft prompt—open the floating drawer (<code>leader b</code>) to peek anytime.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">03</span>
+            <h3>Unwrapped Command Drawer</h3>
+            <p>
+              Copy long or multi-line commands cleanly without narrow-pane wrapping. <code>flightdeck clip</code> stores snippets and opens a full-width floating drawer (<code>leader s</code>) ready for one-key copy.
+            </p>
+          </article>
+        </div>
+
+        <div class="prereq-bar" role="note" aria-label="Strict two-tier execution summary">
+          <strong>Strict two-tier execution (CoS → CTO → Builders):</strong>
+          Every repository session keeps isolated worktree PRs, local-first <code>pre-push</code> verification with lean CI, live agent/PR/test dashboards, and optional Blinkt! hardware LED status.
+        </div>
+      </div>
+    </section>
+
     <!-- Real Retro Telemetry Proof -->
-    <section class="section reveal" id="telemetry-proof" aria-labelledby="retro-heading">
+    <section class="section section-alt reveal" id="telemetry-proof" aria-labelledby="retro-heading">
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Measured from real runs</p>
@@ -364,7 +409,7 @@
     </section>
 
     <!-- Code Quality & Developer Experience -->
-    <section class="section section-alt reveal" id="quality" aria-labelledby="quality-heading">
+    <section class="section reveal" id="quality" aria-labelledby="quality-heading">
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Code quality and control</p>
@@ -379,15 +424,15 @@
             <span class="pillar-num">01</span>
             <h3>Isolated worktrees, focused pull requests</h3>
             <p>
-              Each builder gets its own branch, worktree, file ownership list, and exact verification command. Sibling tasks run side by side without stepping on each other or producing tangled 3,000-line diffs.
+              Each builder gets its own branch, worktree, file ownership list, and verification target. Sibling tasks run side by side without stepping on each other or producing tangled 3,000-line diffs.
             </p>
           </article>
 
           <article class="pillar-card">
             <span class="pillar-num">02</span>
-            <h3>CTO review and test parity before merge</h3>
+            <h3>Local-first verification and lean CI</h3>
             <p>
-              Builders never push to <code>main</code> or merge their own work. The CTO inspects every PR diff, mirrors your workflow checks and race-tested suites locally, tags merges as <code>Approved by CTO</code>, and cleans up finished worktrees.
+              Builders never push to <code>main</code> or merge their own work. Heavy race and integration suites run locally via <code>pre-push</code> hooks, keeping CI fast while live dashboards and Blinkt! LEDs track status.
             </p>
           </article>
 
@@ -395,7 +440,7 @@
             <span class="pillar-num">03</span>
             <h3>Structured four-line escalations</h3>
             <p>
-              When a change touches security, breaking APIs, CI pipelines, or a gated merge policy, the CTO stops and posts a four-line Escalation Card. The dashboard flashes an approval banner until you sign off.
+              When a change touches security, breaking APIs, CI pipelines, or a gated merge policy, the CTO pauses and posts a four-line Escalation Card. The dashboard flashes an approval banner until you sign off.
             </p>
           </article>
         </div>
@@ -403,7 +448,7 @@
         <div class="policy-playground">
           <div class="policy-controls">
             <h3>Choose how tightly you gate merges</h3>
-            <p>Pass <code>--merge-policy</code> at launch or set <code>FLIGHTDECK_MERGE_POLICY</code> per repo.</p>
+            <p>Customise merge behaviour per launch or per repository.</p>
 
             <div class="policy-tabs" role="tablist" aria-label="Select merge policy">
               <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="false" data-policy="auto"><code>auto</code></button>
@@ -440,7 +485,7 @@
     </section>
 
     <!-- Official ToS-Compliant Backends -->
-    <section class="section reveal" id="backends" aria-labelledby="backends-heading">
+    <section class="section section-alt reveal" id="backends" aria-labelledby="backends-heading">
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Official CLIs, zero workarounds</p>
@@ -460,9 +505,9 @@
               <span class="compliance-pill">Official hooks &amp; /swarm</span>
             </div>
             <ul class="backend-facts">
-              <li>Uses native Antigravity <code>/swarm</code> with isolated <code>workspace: "share"</code> git worktrees.</li>
-              <li>Tiered defaults: <code>Gemini 4 Neon (Medium)</code> for scoping, <code>gemini-4-neon-high</code> for CTO review, and <code>gemini-4-hydrogen-medium</code> for fast builders.</li>
-              <li>Reads local brain transcripts from disk and registers standard hooks in <code>~/.gemini/config/hooks.json</code>.</li>
+              <li>Uses native Antigravity <code>/swarm</code> with isolated git worktrees for parallel builders.</li>
+              <li>Tiered model defaults for Chief of Staff scoping, CTO architecture and review, and fast builder execution.</li>
+              <li>Reads local session transcripts from disk and registers standard hooks cleanly.</li>
               <li>Never reads your OS keyring, extracts OAuth tokens, or wraps the CLI as a model proxy.</li>
             </ul>
             <div class="code-block">
@@ -482,10 +527,10 @@ flightdeck up</code></pre>
               <span class="compliance-pill compliance-pill-emerald">Strict Agent Teams</span>
             </div>
             <ul class="backend-facts">
-              <li>Requires native Claude Code Agent Teams (<code>--teammate-mode</code> and <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>) and fails fast if absent, with no silent fallback to plain subagents.</li>
-              <li>Tiered defaults: <code>sonnet</code> for Chief of Staff, <code>opus</code> for CTO architecture and review, and <code>sonnet</code> for parallel builders.</li>
-              <li>Reads local <code>~/.claude/projects/</code> JSONL transcripts and <code>~/.claude/teams/</code> metadata directly from disk.</li>
-              <li>Strictly local telemetry with zero private Anthropic quota scraping or unofficial API calls.</li>
+              <li>Requires native Claude Code Agent Teams and fails fast if absent, with no silent fallback to plain subagents.</li>
+              <li>Tiered defaults: <code>sonnet</code> for Chief of Staff, <code>opus</code> for CTO review, and <code>sonnet</code> for parallel builders.</li>
+              <li>Reads local session transcripts and team metadata directly from disk.</li>
+              <li>Strictly local telemetry with zero private quota scraping or unofficial API calls.</li>
             </ul>
             <div class="code-block">
               <pre><code id="cmd-claude-backend">flightdeck install --backend claude
@@ -499,14 +544,14 @@ flightdeck up --backend claude</code></pre>
     </section>
 
     <!-- Effortless Quickstart -->
-    <section class="section section-alt reveal" id="quickstart" aria-labelledby="quickstart-heading">
+    <section class="section reveal" id="quickstart" aria-labelledby="quickstart-heading">
       <div class="section-shell">
         <div class="quickstart-top">
           <div class="section-head">
             <p class="section-kicker">Developer experience</p>
             <h2 id="quickstart-heading">From clone to a running workspace in three commands</h2>
             <p class="section-intro">
-              Pick a backend to update the commands. FlightDeck registers the hooks, checks your setup with <code>doctor</code>, then opens a four-pane Rex session for any repo.
+              Pick a backend to update the commands. FlightDeck initialises the hooks, checks your setup with <code>doctor</code>, then opens a persistent Rex workspace for any repository or multi-repo project.
             </p>
           </div>
 
@@ -525,7 +570,7 @@ flightdeck up --backend claude</code></pre>
           <li class="step-card">
             <span class="step-index">01</span>
             <h3>Install hooks and rules</h3>
-            <p id="qs-desc-1">Builds <code>~/.local/bin/flightdeck</code>, writes global CoS rules, and registers standard hooks in <code>~/.gemini/config/hooks.json</code>.</p>
+            <p id="qs-desc-1">Installs the <code>flightdeck</code> binary, configures global Chief of Staff and PM rules, and registers official hooks.</p>
             <div class="code-block">
               <pre><code id="qs-cmd-1">git clone https://github.com/gofastercloud/FlightDeck.git
 cd FlightDeck &amp;&amp; ./install.sh</code></pre>
@@ -545,8 +590,8 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
 
           <li class="step-card">
             <span class="step-index">03</span>
-            <h3>Launch any repository</h3>
-            <p id="qs-desc-3">Opens a persistent <code>FD-&lt;repo&gt;</code> session with live agent telemetry, clickable PRs, and automatic test runs.</p>
+            <h3>Launch a repo or Pure PM</h3>
+            <p id="qs-desc-3">Opens a persistent session with live agent telemetry, clickable PRs, and automatic test runs—or add <code>--pm --project &lt;name&gt;</code> for multi-repo coordination.</p>
             <div class="code-block">
               <pre><code id="qs-cmd-3">flightdeck up ~/Code/my-project owner/my-project</code></pre>
               <button class="copy-btn" type="button" data-copy-target="qs-cmd-3" aria-label="Copy launch command">Copy</button>
@@ -557,46 +602,37 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
     </section>
 
     <!-- Compact Reference Drawer -->
-    <section class="section reveal" id="reference" aria-labelledby="reference-heading">
+    <section class="section section-alt reveal" id="reference" aria-labelledby="reference-heading">
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Reference</p>
-          <h2 id="reference-heading">CLI commands and environment variables</h2>
+          <h2 id="reference-heading">Workflows, keybindings, and technical reference</h2>
           <p class="section-intro">
-            Everything runs from one <code>flightdeck</code> CLI, including standalone pane checks and post-run retrospectives.
+            Everything runs from one <code>flightdeck</code> CLI. For complete flags, configuration files, and architecture details, see the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">GitHub README</a>.
           </p>
         </div>
 
         <div class="accordion">
           <details open>
-            <summary>Subcommands and flags</summary>
+            <summary>Core workflows and commands</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches a persistent <code>FD-&lt;repo&gt;</code> Rex session (or a 3-pane Pure PM workspace <code>FD-PM-&lt;project&gt;</code> with <code>--pm --project &lt;X&gt;</code> and zero coding agents, guarded against duplicate PMs across local and remote hosts, using Master-repo GitHub Issues as the persistent roadmap with bidirectional PM dispatch and CoS <code>[done]</code>/<code>[blocked]</code>/<code>[status]</code> reporting via <code>flightdeck fleet send</code>). Accepts <code>--backend agy|claude</code>, <code>--project &lt;X&gt;</code>, <code>--pm</code>, <code>--force</code>, <code>--merge-policy auto|ci-green|human-approval</code>, <code>--yolo</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
-                <li><code>flightdeck fleet &lt;status|dash|send&gt;</code>: Cross-host fleet discovery, live 1-row-per-session dashboard (<code>dash [--project &lt;X&gt;] [--interval 5s] [--once] [--local-only]</code>) with width-aware ~80-column truncation, JSON/table status (<code>status [--project &lt;X&gt;] [--json] [--local-only]</code>), and orchestrator messaging (<code>send [--project &lt;X&gt;] [--host &lt;H&gt;] &lt;session&gt; &lt;message...&gt;</code>).</li>
-                <li><code>flightdeck dash</code>: Live responsive dashboard scoped by <code>--session</code> / <code>--workdir</code>, tracking context usage, cache hit rates, <code>bg-cmd</code> state, repo-scoped role adherence (<code>[!edit]</code>, <code>[inherit]</code>), automatic stale <code>[status]</code> cleanup on <code>[done]</code>, live approval banners, and optional Blinkt! LED signals. Supports <code>--backend agy|claude</code>, <code>--project &lt;X&gt;</code>, <code>--once</code>, <code>--json</code>, <code>--yolo</code>, <code>--brain</code>, and <code>--claude-dir</code>.</li>
-                <li><code>flightdeck prs [OWNER/REPO...]</code>: Clickable OSC 8 GitHub PR board with dynamic remote detection, width-aware 1-line row truncation at ~80 columns, <code>--project &lt;X&gt;</code> multi-repo aggregation, and 5-minute merged retention showing <code>Approved by CTO</code> or <code>Approved by Owner</code>.</li>
-                <li><code>flightdeck tests [WORKDIR]</code>: Auto-detects test runners from <code>.flightdeck.env</code>, scripts, <code>Makefile</code>, <code>go.mod</code> (reporting greenfield Go repos without <code>*.go</code> files cleanly as <code>NONE</code>), <code>pytest</code>, or <code>package.json</code> with amber <code>TIMEOUT</code> handling and platform-aware timeouts (<code>5m</code> default on <code>arm64</code>, <code>3m</code> elsewhere).</li>
-                <li><code>flightdeck clip [--set CMD | --set - | --copy | --view | --drawer | --close]</code>: Stores and displays unwrapped multi-line command snippets in a full-width floating Rex drawer (<code>alt+cmd+d</code> then <code>s</code>, <code>[c]</code> to copy via <code>pbcopy</code>/<code>wl-copy</code>/<code>xclip</code>/OSC 52, <code>[q]</code> to close).</li>
-                <li><code>flightdeck retro [--cwd DIR | --all] [--last N]</code>: Summarises turns, tool calls, per-CTO breakdowns, peak context, cache hit rate, compactions, and role adherence from local transcripts.</li>
-                <li><code>flightdeck doctor</code> / <code>flightdeck install</code> / <code>flightdeck ls [--project &lt;X&gt;]</code> / <code>flightdeck version</code>: Verifies dependencies, configures official hooks and <code>flightdeck.lua</code>, lists active <code>FD-*</code> sessions, and prints the binary version (<code>--version</code>, <code>-v</code>).</li>
+                <li><code>flightdeck up</code>: Launches a persistent repo session (or a Pure PM workspace with <code>--pm --project &lt;name&gt;</code>) with live telemetry, PR board, and test runner.</li>
+                <li><code>flightdeck fleet</code>: Discovers active sessions across local and remote hosts, renders a live project fleet dashboard, and dispatches messages between PM and Chief of Staff sessions.</li>
+                <li><code>flightdeck dash</code>, <code>prs</code> &amp; <code>tests</code>: Live agent context/cache dashboard with Blinkt! hardware LED support, clickable GitHub PR board, and auto-detected test runner.</li>
+                <li><code>flightdeck clip</code>: Stores unwrapped multi-line commands for the full-width floating drawer (<code>leader s</code>).</li>
+                <li><code>flightdeck retro</code> &amp; <code>doctor</code>: Post-run token, cache, and compaction retrospectives plus pre-flight environment checks.</li>
               </ul>
             </div>
           </details>
 
           <details>
-            <summary>Environment variables and .flightdeck.env</summary>
+            <summary>Floating drawers and Rex keybindings</summary>
             <div class="details-body">
               <ul>
-                <li><code>FLIGHTDECK_BACKEND</code>: Agent backend (<code>agy</code> or <code>claude</code>, default <code>agy</code>).</li>
-                <li><code>FLIGHTDECK_MERGE_POLICY</code>: CTO merge guardrail (<code>auto</code>, <code>ci-green</code>, or <code>human-approval</code>, default <code>auto</code>).</li>
-                <li><code>FLIGHTDECK_YOLO</code>: Set to <code>1</code> to enable YOLO mode (<code>--yolo</code>, immediate YOLO merge with zero escalations while keeping the safety floor).</li>
-                <li><code>FLIGHTDECK_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>, or <code>FD-PM-&lt;project&gt;</code> with <code>--pm</code>).</li>
-                <li><code>FLIGHTDECK_PROJECT</code>: Default project tag for <code>up</code>, <code>dash</code>, and <code>fleet</code> (also read from <code>.flightdeck.env</code>).</li>
-                <li><code>FLIGHTDECK_COS_MODEL</code> / <code>FLIGHTDECK_CTO_MODEL</code> / <code>FLIGHTDECK_WORKER_MODEL</code>: Override default model tiers per role.</li>
-                <li><code>FLIGHTDECK_TEST_CMD</code> &amp; <code>FLIGHTDECK_TEST_TIMEOUT</code>: Override test command (also loaded dynamically from <code>.flightdeck.env</code>) and timeout (default <code>5m</code> on <code>arm64</code>, <code>3m</code> elsewhere).</li>
-                <li><code>FLIGHTDECK_REPOS</code>: Space-separated <code>owner/repo</code> list for <code>flightdeck prs</code>.</li>
-                <li><code>BLINKT_ADDR</code>: Optional local Blinkt! LED strip endpoint (default <code>127.0.0.1:8789</code>).</li>
+                <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer to inspect dispatches and status reports without interrupting your active prompt.</li>
+                <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>flightdeck clip</code>) for copying long or multi-line commands cleanly.</li>
+                <li><code>r</code> (in PRs or tests pane): Immediately refreshes GitHub PR status or re-runs the project test suite.</li>
               </ul>
             </div>
           </details>
@@ -620,7 +656,7 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
   <footer class="site-footer">
     <div class="footer-shell">
       <div class="footer-brand">
-        <strong>FlightDeck</strong>
+        <strong>FlightDeck v0.4.0</strong>
         <span>Open source under the MIT licence.</span>
       </div>
       <div class="footer-links">
