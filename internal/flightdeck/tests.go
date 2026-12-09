@@ -266,6 +266,12 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 			draw()
 			return
 		}
+		if cmdOverride == "" && strings.HasPrefix(cmdStr, "go test") && !hasGoSourceFiles(workdir) {
+			res.Status = "NONE"
+			res.Output = "no Go files yet\n"
+			draw()
+			return
+		}
 		res.Status = "RUNNING"
 		draw()
 
@@ -281,6 +287,8 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 		if ctx.Err() == context.DeadlineExceeded {
 			res.Status = "TIMEOUT"
 			res.Output = strings.TrimRight(res.Output, "\n") + fmt.Sprintf("\n[flightdeck] test command timed out after %s\n", timeout)
+		} else if isNoGoPackagesOutput(res.Output) {
+			res.Status = "NONE"
 		} else if err != nil {
 			res.Status = "FAIL"
 		} else {
@@ -400,4 +408,31 @@ func summariseTestFailure(output string) string {
 		return rexosc.SanitiseSingleLine(lastNonEmpty, 512)
 	}
 	return ""
+}
+
+func hasGoSourceFiles(workdir string) bool {
+	found := false
+	_ = filepath.WalkDir(workdir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".go") {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func isNoGoPackagesOutput(output string) bool {
+	return strings.Contains(output, "no packages to test") ||
+		strings.Contains(output, "matched no packages")
 }

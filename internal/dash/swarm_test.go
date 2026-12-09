@@ -530,3 +530,43 @@ func TestLoadSwarmBoard_UnresolvedEscalationSurvivesTruncation(t *testing.T) {
 		t.Fatalf("expected unresolved escalation from seq 1 to survive truncation, got %+v", activeEsc)
 	}
 }
+
+func TestLoadSwarmBoard_StatusFenceStrippingAndDoneSuperseding(t *testing.T) {
+	dir := t.TempDir()
+	boardPath := filepath.Join(dir, "board.jsonl")
+
+	// 1. Markdown yaml fences are stripped and whitespace normalised.
+	lines := []string{
+		`{"seq":1,"agent":"cto-4","text":"@coordinator [status]\n` + "```yaml\\n" + `epic: v0.3.0\nstatus: on_track\nnext: open PR\n` + "```" + `","time":"2026-12-09 10:00:00"}`,
+	}
+	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, _, got := loadSwarmBoard(boardPath, 10)
+	if strings.Contains(got, "```") || strings.Contains(got, "yaml") {
+		t.Fatalf("expected fences stripped from LatestStatus, got %q", got)
+	}
+	if got != "epic: v0.3.0 status: on_track next: open PR" {
+		t.Fatalf("LatestStatus = %q, want %q", got, "epic: v0.3.0 status: on_track next: open PR")
+	}
+
+	// 2. Newer [done] supersedes earlier [status], clearing LatestStatus.
+	lines = append(lines, `{"seq":2,"agent":"cto-4","text":"@coordinator [done] PR #40 merged","time":"2026-12-09 10:10:00"}`)
+	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, _, got = loadSwarmBoard(boardPath, 10)
+	if got != "" {
+		t.Fatalf("expected [done] to clear LatestStatus, got %q", got)
+	}
+
+	// 3. Newer [status] after an older [done] still displays (with ```yml stripped).
+	lines = append(lines, `{"seq":3,"agent":"cto-5","text":"@coordinator [status]\n` + "```yml\\n" + `epic: next-epic\nstatus: on_track\n` + "```" + `","time":"2026-12-09 10:20:00"}`)
+	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, _, got = loadSwarmBoard(boardPath, 10)
+	if got != "epic: next-epic status: on_track" {
+		t.Fatalf("LatestStatus after new epic = %q, want %q", got, "epic: next-epic status: on_track")
+	}
+}

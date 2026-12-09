@@ -346,3 +346,25 @@ func TestFormatJSON_AndLatestStatus(t *testing.T) {
 		t.Fatalf("unexpected escalation in JSON: %+v", decodedEsc.Escalation)
 	}
 }
+
+func TestExtractLatestStatusFromPosts_FencesAndDone(t *testing.T) {
+	if got := extractLatestStatusFromPosts([]BoardPost{
+		{Seq: 1, Summary: "@coordinator [status] ```yaml epic: alpha status: on_track ```"},
+	}); got != "epic: alpha status: on_track" {
+		t.Fatalf("got %q, want %q", got, "epic: alpha status: on_track")
+	}
+
+	if got := extractLatestStatusFromPosts([]BoardPost{
+		{Seq: 1, Summary: "@coordinator [status] epic: alpha"},
+		{Seq: 2, Summary: "@coordinator [done] PR #10 merged"},
+	}); got != "" {
+		t.Fatalf("expected [done] to supersede [status], got %q", got)
+	}
+
+	if got := extractLatestStatusFromPosts([]BoardPost{
+		{Seq: 1, Summary: "@coordinator [done] PR #10 merged"},
+		{Seq: 2, Summary: "@coordinator [status] ```\nepic: beta\n```"},
+	}); got != "epic: beta" {
+		t.Fatalf("expected newer [status] after [done] to display, got %q", got)
+	}
+}

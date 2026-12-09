@@ -378,3 +378,54 @@ func TestChiefRepoEditBadgeAnd80ColWidth(t *testing.T) {
 	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
 	assertAllLinesWithinWidth(t, out, 80)
 }
+
+func TestRepoEdits_ScopedToWorkdirAndIgnoresTmp(t *testing.T) {
+	brainDir := t.TempDir()
+	workdir := t.TempDir()
+	convID := "chief-repo-scope"
+	convBrain := filepath.Join(brainDir, convID)
+
+	for _, ignored := range []string{
+		"/tmp/setup.nu",
+		"/private/tmp/setup.nu",
+		"/var/folders/xx/yy/T/scratch.txt",
+		"/private/var/folders/xx/yy/T/scratch.txt",
+		"/Users/dave/.gemini/antigravity-cli/brain/other/plan.md",
+		"/Users/dave/other-repo/.claude/settings.json",
+		"/Users/dave/other-repo/foo.go",
+	} {
+		if IsRepoEditPathInWorkdir(ignored, brainDir, convID, workdir) {
+			t.Fatalf("expected %q to be ignored for workdir %q", ignored, workdir)
+		}
+	}
+	if IsRepoEditPath("/tmp/setup.nu", brainDir, convID) {
+		t.Fatal("expected /tmp/setup.nu to be ignored even when workdir is empty")
+	}
+
+	repoFile := filepath.Join(workdir, "foo.go")
+	if !IsRepoEditPathInWorkdir(repoFile, brainDir, convID, workdir) {
+		t.Fatalf("expected %q to count as repo edit for workdir %q", repoFile, workdir)
+	}
+
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	trPath := filepath.Join(convBrain, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(trPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"Set up environment","created_at":"2026-12-09T09:58:00Z"}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T09:58:10Z","status":"DONE","tool_calls":[{"name":"write_file","args":{"Path":"/tmp/setup.nu"}},{"name":"edit_file","args":{"Path":"/private/tmp/helper.sh"}},{"name":"write_file","args":{"Path":"` + filepath.Join(workdir, "foo.go") + `"}}]}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(trPath, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(trPath, now, now)
+
+	snap := ScanBrain(ScanOptions{BrainDir: brainDir, Workdir: workdir, Now: now})
+	if len(snap.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(snap.Agents))
+	}
+	if snap.Agents[0].RepoEdits != 1 {
+		t.Fatalf("RepoEdits = %d, want 1 (only <workdir>/foo.go, ignoring /tmp/setup.nu)", snap.Agents[0].RepoEdits)
+	}
+}

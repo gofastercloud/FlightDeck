@@ -188,3 +188,57 @@ func TestRunTestBoardTimeoutExit124(t *testing.T) {
 		t.Fatalf("expected timeout message in output:\n%s", out)
 	}
 }
+
+func TestRunTestBoardGreenfieldGoMod(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/greenfield\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// .git and vendor .go files must be ignored when checking for repo Go sources.
+	for _, sub := range []string{".git", "vendor"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, sub, "ignored.go"), []byte("package ignored\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var buf bytes.Buffer
+	code := RunTestBoard(dir, "", 50*time.Millisecond, 10*time.Second, true, &buf)
+	if code != 0 {
+		t.Fatalf("greenfield go.mod exit code = %d, want 0; output:\n%s", code, buf.String())
+	}
+	out := buf.String()
+	if strings.Contains(out, "● FAIL") {
+		t.Fatalf("did not expect FAIL for greenfield go.mod:\n%s", out)
+	}
+	if !strings.Contains(out, "○ NO TEST RUNNER") || !strings.Contains(out, "no Go files yet") {
+		t.Fatalf("expected NONE / no Go files yet output, got:\n%s", out)
+	}
+
+	// Adding a real .go test file triggers go test and reports PASS.
+	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package greenfield\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	code = RunTestBoard(dir, "", 50*time.Millisecond, 30*time.Second, true, &buf)
+	if code != 0 {
+		t.Fatalf("with main_test.go exit code = %d, want 0; output:\n%s", code, buf.String())
+	}
+	if !strings.Contains(buf.String(), "● PASS") {
+		t.Fatalf("expected PASS once .go file is added, got:\n%s", buf.String())
+	}
+}
+
+func TestIsNoGoPackagesOutput(t *testing.T) {
+	if !isNoGoPackagesOutput("go: warning: \"./...\" matched no packages\n") {
+		t.Fatal("expected matched no packages to be detected")
+	}
+	if !isNoGoPackagesOutput("no packages to test\n") {
+		t.Fatal("expected no packages to test to be detected")
+	}
+	if isNoGoPackagesOutput("FAIL\texample.com/pkg [build failed]\n") {
+		t.Fatal("did not expect build failure to match no-packages check")
+	}
+}

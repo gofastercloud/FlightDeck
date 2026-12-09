@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -181,6 +182,15 @@ func DetectProjectRepos(project string, explicit []string, opts FleetOptions) []
 
 // RenderPRBoard formats the PR board with OSC 8 hyperlinks and total open PR count.
 func RenderPRBoard(results []RepoPRs, now time.Time) string {
+	return RenderPRBoardWithWidth(results, now, 100)
+}
+
+// RenderPRBoardWithWidth formats the PR board constrained to width terminal columns
+// so each PR row fits on a single line without wrapping.
+func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string {
+	if width <= 0 {
+		width = 80
+	}
 	total := 0
 	for _, r := range results {
 		if r.Err != "" {
@@ -194,19 +204,28 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\033[1;36mOPEN PULL REQUESTS (%d)\033[0m  \033[90m(Cmd+Click #ID • press r to refresh)\033[0m  •  %s\n",
-		total, now.Format("15:04:05"))
-	b.WriteString("\033[90m──────────────────────────────────────────────────────────────────────────\033[0m\n")
+	titlePlain := fmt.Sprintf("OPEN PULL REQUESTS (%d)", total)
+	hintPlain := "  (Cmd+Click #ID • press r to refresh)"
+	timePlain := fmt.Sprintf("  •  %s", now.Format("15:04:05"))
+	switch {
+	case len([]rune(titlePlain))+len([]rune(hintPlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\033[90m%s\033[0m%s\n", titlePlain, hintPlain, timePlain)
+	case len([]rune(titlePlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(&b, "\033[1;36m%s\033[0m%s\n", titlePlain, timePlain)
+	default:
+		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
+	}
+	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(results) == 0 {
-		b.WriteString("No repo configured. Pass owner/repo args or set FLIGHTDECK_REPOS.\n")
+		b.WriteString(trunc("No repo configured. Pass owner/repo args or set FLIGHTDECK_REPOS.", width) + "\n")
 		return b.String()
 	}
 
 	for _, r := range results {
-		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", r.Repo)
+		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
 		if r.Err != "" {
-			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", r.Err)
+			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
 			continue
 		}
 		visible := make([]PRItem, 0, len(r.PRs))
@@ -220,18 +239,34 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 			continue
 		}
 		for _, pr := range visible {
-			idLink := osc8(pr.URL, fmt.Sprintf("#%d", pr.Number))
+			idText := fmt.Sprintf("#%d", pr.Number)
+			idRunes := len([]rune(idText))
+			idWidth := maxInt(6, idRunes)
+			idCell := osc8(pr.URL, idText) + strings.Repeat(" ", idWidth-idRunes)
+
 			if strings.EqualFold(pr.State, "MERGED") {
-				fmt.Fprintf(&b, "  %-6s  %-42s  \033[36m%-18s\033[0m  \033[35m%-10s\033[0m  %s  \033[90m(%s)\033[0m\n",
-					idLink,
-					trunc(pr.Title, 42),
-					trunc(pr.HeadRefName, 18),
-					"MERGED",
-					shortAgo(now, pr.MergedAt),
-					MergeApprovalLabel(pr),
+				ago := shortAgo(now, pr.MergedAt)
+				approval := MergeApprovalLabel(pr)
+				status := "MERGED"
+				fixed := 2 + idWidth + 2 + 2 + 2 + len([]rune(status)) + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+				if width-fixed < 16 && len([]rune(approval)) > 8 {
+					maxApp := maxInt(8, width-(fixed-len([]rune(approval))+16))
+					approval = trunc(approval, maxApp)
+					fixed = 2 + idWidth + 2 + 2 + 2 + len([]rune(status)) + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+				}
+				titleW, branchW := fitPRTitleAndBranch(width - fixed)
+				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  \033[35m%%s\033[0m  %%s  \033[90m(%%s)\033[0m\n", titleW, branchW)
+				fmt.Fprintf(&b, rowFmt,
+					idCell,
+					trunc(pr.Title, titleW),
+					trunc(pr.HeadRefName, branchW),
+					status,
+					ago,
+					approval,
 				)
 				continue
 			}
+
 			status := pr.ReviewDecision
 			if status == "" {
 				if pr.IsDraft {
@@ -240,16 +275,62 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 					status = "OPEN"
 				}
 			}
-			fmt.Fprintf(&b, "  %-6s  %-42s  \033[36m%-18s\033[0m  %-10s  %s\n",
-				idLink,
-				trunc(pr.Title, 42),
-				trunc(pr.HeadRefName, 18),
-				trunc(status, 10),
-				shortAgo(now, pr.UpdatedAt),
+			status = trunc(status, 10)
+			ago := shortAgo(now, pr.UpdatedAt)
+			fixed := 2 + idWidth + 2 + 2 + 2 + 10 + 2 + len([]rune(ago))
+			titleW, branchW := fitPRTitleAndBranch(width - fixed)
+			rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW)
+			fmt.Fprintf(&b, rowFmt,
+				idCell,
+				trunc(pr.Title, titleW),
+				trunc(pr.HeadRefName, branchW),
+				status,
+				ago,
 			)
 		}
 	}
 	return b.String()
+}
+
+func fitPRTitleAndBranch(avail int) (titleW, branchW int) {
+	if avail <= 8 {
+		return maxInt(1, avail/2), maxInt(1, avail-avail/2)
+	}
+	branchW = minInt(18, maxInt(8, avail/3))
+	titleW = minInt(42, avail-branchW)
+	if titleW < 8 {
+		titleW = maxInt(4, avail/2)
+		branchW = maxInt(4, avail-titleW)
+	}
+	return titleW, branchW
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func detectPRBoardWidth() int {
+	if info, err := os.Stdout.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
+		cmd := exec.Command("stty", "size")
+		cmd.Stdin = os.Stdout
+		if out, err := cmd.Output(); err == nil {
+			fields := strings.Fields(string(out))
+			if len(fields) == 2 {
+				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
+					return cols
+				}
+			}
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("COLUMNS")); v != "" {
+		if cols, err := strconv.Atoi(v); err == nil && cols >= 20 {
+			return cols
+		}
+	}
+	return 80
 }
 
 // RunPRBoard runs the live PR dashboard loop (or once if once=true).
@@ -285,7 +366,7 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 		if !once {
 			_, _ = fmt.Fprint(out, "\033[H\033[2J")
 		}
-		_, _ = fmt.Fprint(out, RenderPRBoard(results, time.Now()))
+		_, _ = fmt.Fprint(out, RenderPRBoardWithWidth(results, time.Now(), detectPRBoardWidth()))
 	}
 
 	renderOnce()

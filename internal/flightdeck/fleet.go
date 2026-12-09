@@ -910,6 +910,7 @@ func RenderFleetDash(report FleetReport, width int) string {
 	if width <= 0 {
 		width = 100
 	}
+	cols := computeFleetCols(width)
 	var b strings.Builder
 	projLabel := report.Project
 	if projLabel == "" {
@@ -925,34 +926,55 @@ func RenderFleetDash(report FleetReport, width int) string {
 	if approvals > 0 {
 		headerRight += fmt.Sprintf("  \033[1;31m▲ %d approval\033[0m", approvals)
 	}
+	plainRightLen := len([]rune(fmt.Sprintf("%d sessions", len(report.Sessions))))
+	if approvals > 0 {
+		plainRightLen += len([]rune(fmt.Sprintf("  ▲ %d approval", approvals)))
+	}
+	maxProj := width - len("FLEET    ()") - plainRightLen
+	if maxProj >= 3 {
+		projLabel = truncateFleetCol(projLabel, maxProj)
+	}
 	fmt.Fprintf(&b, "\033[1mFLEET\033[0m  \033[36m%s\033[0m  \033[2m(%s)\033[0m\n", projLabel, headerRight)
 	b.WriteString("\033[2m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(report.Sessions) == 0 {
-		b.WriteString("\033[2mNo active FlightDeck sessions.\033[0m\n")
+		b.WriteString("\033[2m" + truncateFleetCol("No active FlightDeck sessions.", width) + "\033[0m\n")
 	} else {
-		fmt.Fprintf(&b, "\033[2m%-11s %-18s %-12s %-18s %-7s %-4s %-7s %s\033[0m\n",
-			"HOST", "SESSION", "ROLE", "STATE", "AGENTS", "PRS", "TESTS", "STATUS / ALERT")
+		rowFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%s",
+			cols.host, cols.session, cols.role, cols.state, cols.agents, cols.prs, cols.tests)
+		fmt.Fprintf(&b, "\033[2m"+rowFmt+"\033[0m\n",
+			truncateFleetCol("HOST", cols.host),
+			truncateFleetCol("SESSION", cols.session),
+			truncateFleetCol("ROLE", cols.role),
+			truncateFleetCol("STATE", cols.state),
+			truncateFleetCol("AGENTS", cols.agents),
+			truncateFleetCol("PRS", cols.prs),
+			truncateFleetCol("TESTS", cols.tests),
+			truncateFleetCol("STATUS / ALERT", cols.status),
+		)
+		dataFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s %%-%ds %%-%ds %%s %%s\n",
+			cols.host, cols.session, cols.role, cols.agents, cols.prs)
 		for _, s := range report.Sessions {
-			agents := formatAgentsSummary(s)
+			agents := truncateFleetCol(formatAgentsSummary(s), cols.agents)
 			prs := "-"
 			if s.OpenPRs >= 0 {
 				prs = strconv.Itoa(s.OpenPRs)
 			}
+			prs = truncateFleetCol(prs, cols.prs)
 			tests := s.TestsStatus
 			if tests == "" {
 				tests = "-"
 			}
-			stateCell := formatANSIState(s.State, 18)
-			testsCell := formatANSITests(tests, 7)
-			detail := formatStatusOrAlert(s)
+			stateCell := formatANSIState(s.State, cols.state)
+			testsCell := formatANSITests(tests, cols.tests)
+			detail := truncateFleetCol(formatStatusOrAlert(s), cols.status)
 			if s.State == "approval_needed" {
 				detail = "\033[33m" + detail + "\033[0m"
 			}
-			fmt.Fprintf(&b, "%-11s %-18s %-12s %s %-7s %-4s %s %s\n",
-				truncateFleetCol(s.Host, 11),
-				truncateFleetCol(s.Session, 18),
-				truncateFleetCol(s.Role, 12),
+			fmt.Fprintf(&b, dataFmt,
+				truncateFleetCol(s.Host, cols.host),
+				truncateFleetCol(s.Session, cols.session),
+				truncateFleetCol(s.Role, cols.role),
 				stateCell,
 				agents,
 				prs,
@@ -963,9 +985,62 @@ func RenderFleetDash(report FleetReport, width int) string {
 	}
 
 	if names := sortedOfflineHostNames(report.UnreachableHosts); len(names) > 0 {
-		fmt.Fprintf(&b, "\n\033[2mOffline (%d): %s\033[0m\n", len(names), strings.Join(names, ", "))
+		offlineLine := truncateFleetCol(fmt.Sprintf("Offline (%d): %s", len(names), strings.Join(names, ", ")), width)
+		fmt.Fprintf(&b, "\n\033[2m%s\033[0m\n", offlineLine)
 	}
 	return b.String()
+}
+
+type fleetCols struct {
+	host    int
+	session int
+	role    int
+	state   int
+	agents  int
+	prs     int
+	tests   int
+	status  int
+}
+
+func computeFleetCols(width int) fleetCols {
+	if width <= 0 {
+		width = 100
+	}
+	c := fleetCols{
+		host:    11,
+		session: 18,
+		role:    12,
+		state:   18,
+		agents:  7,
+		prs:     4,
+		tests:   7,
+	}
+	const seps = 7
+	const minStatus = 12
+	fixed := func() int {
+		return c.host + c.session + c.role + c.state + c.agents + c.prs + c.tests + seps
+	}
+	shrink := func(ptr *int, minVal int) {
+		over := fixed() + minStatus - width
+		if over <= 0 || *ptr <= minVal {
+			return
+		}
+		cut := minInt(over, *ptr-minVal)
+		*ptr -= cut
+	}
+	shrink(&c.role, 7)
+	shrink(&c.host, 7)
+	shrink(&c.state, 11)
+	shrink(&c.session, 13)
+	shrink(&c.tests, 5)
+	shrink(&c.agents, 5)
+	shrink(&c.prs, 3)
+
+	c.status = width - fixed()
+	if c.status < 4 {
+		c.status = 4
+	}
+	return c
 }
 
 func writeUnreachablePlain(b *strings.Builder, hosts []UnreachableHost) {
@@ -1026,12 +1101,12 @@ func formatANSIState(state string, width int) string {
 	default:
 		colour = "\033[2m"
 	}
-	padded := padVisible(label, width)
+	padded := padVisible(truncateFleetCol(label, width), width)
 	return colour + padded + "\033[0m"
 }
 
 func formatANSITests(tests string, width int) string {
-	padded := padVisible(tests, width)
+	padded := padVisible(truncateFleetCol(tests, width), width)
 	switch tests {
 	case "PASS":
 		return "\033[32m" + padded + "\033[0m"

@@ -679,8 +679,14 @@ type parsedResult struct {
 }
 
 // IsRepoEditPath reports whether targetPath refers to a repository/workspace file
-// rather than an artefact or scratch file inside the conversation's brain directory.
+// rather than an artefact, temp/scratch file, or brain/claude metadata file.
 func IsRepoEditPath(targetPath, brainDir, convID string) bool {
+	return IsRepoEditPathInWorkdir(targetPath, brainDir, convID, "")
+}
+
+// IsRepoEditPathInWorkdir reports whether targetPath is a repository edit for
+// workdir (when known) and outside brain, claude, and temp/scratch directories.
+func IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir string) bool {
 	if strings.TrimSpace(targetPath) == "" {
 		return false
 	}
@@ -698,7 +704,64 @@ func IsRepoEditPath(targetPath, brainDir, convID string) bool {
 			return false
 		}
 	}
-	return true
+	if isMetadataEditPath(clean) {
+		return false
+	}
+	if strings.TrimSpace(workdir) != "" {
+		return isPathWithinDir(clean, workdir)
+	}
+	return !isScratchTempPath(clean)
+}
+
+func isMetadataEditPath(clean string) bool {
+	slashed := filepath.ToSlash(clean)
+	if strings.Contains(slashed, "/.gemini/antigravity-cli/brain/") || strings.HasSuffix(slashed, "/.gemini/antigravity-cli/brain") {
+		return true
+	}
+	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
+		return true
+	}
+	return false
+}
+
+func isScratchTempPath(clean string) bool {
+	slashed := filepath.ToSlash(clean)
+	for _, prefix := range []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"} {
+		if slashed == prefix || strings.HasPrefix(slashed, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvePathForMatch(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved
+	}
+	dir := filepath.Dir(clean)
+	base := filepath.Base(clean)
+	if dir != clean {
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(resolvedDir, base)
+		}
+	}
+	return clean
+}
+
+func isPathWithinDir(targetPath, dir string) bool {
+	if strings.TrimSpace(dir) == "" || strings.TrimSpace(targetPath) == "" {
+		return false
+	}
+	cleanTarget := resolvePathForMatch(targetPath)
+	cleanDir := resolvePathForMatch(dir)
+	if cleanTarget == cleanDir {
+		return true
+	}
+	if cleanDir == string(filepath.Separator) {
+		return strings.HasPrefix(cleanTarget, cleanDir)
+	}
+	return strings.HasPrefix(cleanTarget, cleanDir+string(filepath.Separator))
 }
 
 type bgTask struct {
@@ -835,7 +898,7 @@ func parseTranscript(
 					if target == "" {
 						target = unquote(tc.Args["path"])
 					}
-					if IsRepoEditPath(target, brainDir, convID) {
+					if IsRepoEditPathInWorkdir(target, brainDir, convID, workdir) {
 						res.summary.RepoEdits++
 					}
 				}
