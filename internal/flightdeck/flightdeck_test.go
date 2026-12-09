@@ -605,7 +605,7 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 	})
 	gotYOLO := outYOLO.String()
 	for _, want := range []string{
-		"YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
+		"Merge policy: yolo — YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
 		"zero escalations",
 		"Approved by CTO",
 		"git push --force",
@@ -616,6 +616,9 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 		if !strings.Contains(gotYOLO, want) {
 			t.Errorf("session-start YOLO hook missing %q in:\n%s", want, gotYOLO)
 		}
+	}
+	if strings.Contains(gotYOLO, "escalating breaking") {
+		t.Errorf("session-start YOLO hook must not include non-YOLO escalation guidance:\n%s", gotYOLO)
 	}
 
 	var outNormal bytes.Buffer
