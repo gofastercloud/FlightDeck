@@ -176,10 +176,17 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
 	}
 
-	prsCmd := append([]string{selfBin, "prs"}, opts.Repos...)
+	prsCmd := []string{selfBin, "prs"}
+	for _, repo := range opts.Repos {
+		if repo != "" {
+			prsCmd = append(prsCmd, "--repo", repo)
+		}
+	}
 
+	testsCmd := []string{selfBin, "tests", "--workdir", absDir}
 	var testsEnv map[string]string
 	if opts.TestCmd != "" {
+		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
 		testsEnv = map[string]string{"FLIGHTDECK_TEST_CMD": opts.TestCmd}
 	}
 
@@ -237,7 +244,7 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 												Label:  "tests",
 												Options: RexTerminalOptions{
 													Cwd:     absDir,
-													Command: []string{selfBin, "tests", absDir},
+													Command: testsCmd,
 													Env:     testsEnv,
 												},
 											},

@@ -97,7 +97,7 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 	if prs == nil || prs.Label != "prs" || prs.Flavor != rexTerminalFlavor {
 		t.Fatalf("unexpected prs block: %+v", prs)
 	}
-	wantPRsCmd := []string{"/usr/local/bin/flightdeck", "prs", "owner/repo1", "owner/repo2"}
+	wantPRsCmd := []string{"/usr/local/bin/flightdeck", "prs", "--repo", "owner/repo1", "--repo", "owner/repo2"}
 	if !reflect.DeepEqual(prs.Options.Command, wantPRsCmd) {
 		t.Fatalf("unexpected prs command: got %v, want %v", prs.Options.Command, wantPRsCmd)
 	}
@@ -106,7 +106,7 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 	if tests == nil || tests.Label != "tests" || tests.Flavor != rexTerminalFlavor {
 		t.Fatalf("unexpected tests block: %+v", tests)
 	}
-	wantTestsCmd := []string{"/usr/local/bin/flightdeck", "tests", "/tmp/work/FlightDeck"}
+	wantTestsCmd := []string{"/usr/local/bin/flightdeck", "tests", "--workdir", "/tmp/work/FlightDeck", "--cmd", "go test -race ./..."}
 	if !reflect.DeepEqual(tests.Options.Command, wantTestsCmd) {
 		t.Fatalf("unexpected tests command: got %v, want %v", tests.Options.Command, wantTestsCmd)
 	}
