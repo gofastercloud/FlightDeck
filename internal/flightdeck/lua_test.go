@@ -50,7 +50,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		t.Error(`RexLuaModule missing rex.mode("flightdeck", { exclusive = true })`)
 	}
 
-	for _, forbidden := range []string{"io.popen", "os.execute", "pcall(", "xpcall("} {
+	for _, forbidden := range []string{"io.popen", "os.execute", "pcall(", "xpcall(", "com.superlogical.terminal.input", "prompt =", "default ="} {
 		if strings.Contains(RexLuaModule, forbidden) {
 			t.Errorf("RexLuaModule must not contain %q", forbidden)
 		}

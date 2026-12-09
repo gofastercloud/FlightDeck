@@ -137,23 +137,32 @@ local function find_escalation_record(status)
 end
 
 local function send_terminal_input(session_id, block_id, text)
-  local args = {
-    parts = {
-      { paste = text },
-      { key = "enter" },
-    },
-  }
   if session_id and session_id ~= "" then
     rex.call("block.method", {
       session_id = session_id,
       block_id = block_id,
-      method = "com.superlogical.terminal.input",
-      args = args,
+      method = "write",
+      args = { data = text .. "\r" },
     })
   else
-    args.block_id = block_id
-    rex.block.call("com.superlogical.terminal", "input", args)
+    rex.block.call("com.superlogical.terminal", "write", {
+      block_id = block_id,
+      data = text .. "\r",
+    })
   end
+end
+
+local function expand_tilde(path)
+  if path == "~" then
+    return os.getenv("HOME") or path
+  end
+  if string.sub(path, 1, 2) == "~/" then
+    local home = os.getenv("HOME")
+    if home and home ~= "" then
+      return home .. string.sub(path, 2)
+    end
+  end
+  return path
 end
 
 local function refresh_pane(label)
@@ -229,13 +238,21 @@ rex.action({
     if choice == "approve" then
       send_terminal_input(target_sid, orch_id, "Approved — proceed.")
     elseif choice == "reject" then
-      local reason = rex.ui.input({ title = "Reject Escalation", prompt = "Reason for rejection" })
+      local reason = rex.ui.input({
+        title = "Reject Escalation",
+        placeholder = "Reason for rejection",
+        confirm = "Reject",
+      })
       if reason == nil or reason == "" then
         return
       end
       send_terminal_input(target_sid, orch_id, "Rejected: " .. reason)
     elseif choice == "custom" then
-      local reply = rex.ui.input({ title = "Reply to Orchestrator", prompt = "Message" })
+      local reply = rex.ui.input({
+        title = "Reply to Orchestrator",
+        placeholder = "Message for orchestrator",
+        confirm = "Send",
+      })
       if reply == nil or reply == "" then
         return
       end
@@ -282,12 +299,13 @@ rex.action({
     if choice == "__new__" then
       local dir = rex.ui.input({
         title = "Launch FlightDeck Workspace",
-        prompt = "Directory path",
         placeholder = "~/Code/...",
+        confirm = "Launch",
       })
       if dir == nil or dir == "" then
         return
       end
+      dir = expand_tilde(dir)
       rex.exec({ flightdeck_bin, "up", dir }, { timeout = 30 })
       local base = string.match(dir, "([^/]+)/*$")
       local updated = rex.call("session.list", {})
@@ -339,7 +357,7 @@ rex.action({
   name = "flightdeck_review_toggle",
   title = "FlightDeck: Toggle Floating Review Drawer",
   category = "FlightDeck",
-  run = function()
+  run = function(ctx)
     local view = rex.session.view{}
     local window_id, layer = find_review_layer(view)
     if layer ~= nil then
@@ -367,6 +385,13 @@ rex.action({
 
     local label = "review:shell"
     local opts = { exit = { on_completion = false } }
+    local pwd_block_id = find_block_by_label(view, "orchestrator") or (ctx and ctx.block_id)
+    if pwd_block_id then
+      local pwd_res = rex.block.call("com.superlogical.terminal", "pwd", { block_id = pwd_block_id })
+      if pwd_res and pwd_res.pwd and pwd_res.pwd ~= "" then
+        opts.cwd = pwd_res.pwd
+      end
+    end
     if mode == "pr" then
       label = "review:pr"
       opts.command = { "gh", "pr", "diff" }
@@ -413,8 +438,9 @@ rex.action({
   run = function()
     local next_cto = rex.ui.input({
       title = "Rotate CTO Worker",
-      prompt = "Next CTO roster name",
-      default = "cto-2",
+      placeholder = "Next CTO roster name (e.g. cto-2)",
+      value = "cto-2",
+      confirm = "Rotate",
     })
     if next_cto == nil or next_cto == "" then
       return
