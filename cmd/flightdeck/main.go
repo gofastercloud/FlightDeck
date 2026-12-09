@@ -8,7 +8,8 @@
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
 //   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
 //   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
-//   flightdeck ls                             List active FD-* Rex sessions
+//   flightdeck ls [--project <X>]             List active FD-* Rex sessions
+//   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
 //   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
 //   flightdeck doctor [--backend agy|claude]  Verify local FlightDeck environment & hooks
 //   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
@@ -17,6 +18,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -53,7 +55,8 @@ Subcommands:
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
-  ls       List active FlightDeck Rex sessions
+  ls       List active FlightDeck Rex sessions (--project <X>)
+  fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
   install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude)
   retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude)
@@ -88,6 +91,7 @@ func main() {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>)")
+		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		mergePolicyFlag := fs.String("merge-policy", os.Getenv("FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
@@ -116,8 +120,15 @@ func main() {
 			workdir = rest[0]
 			repos = rest[1:]
 		}
+		project, err := flightdeck.ResolveProject(*projectFlag, workdir, os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			os.Exit(1)
+		}
 		if err := flightdeck.RunUp(flightdeck.UpOptions{
 			Session:     *session,
+			Project:     project,
+			Role:        os.Getenv("FLIGHTDECK_ROLE"),
 			Workdir:     workdir,
 			Repos:       repos,
 			Backend:     backend,
@@ -136,6 +147,7 @@ func main() {
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
+		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
@@ -161,10 +173,15 @@ func main() {
 		if resolvedWorkdir == "" {
 			resolvedWorkdir, _ = os.Getwd()
 		}
+		project, err := flightdeck.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck dash: %v\n", err)
+			os.Exit(1)
+		}
 
 		runDash(dashOptions{
 			session:       *session,
-			project:       os.Getenv("FLIGHTDECK_PROJECT"),
+			project:       project,
 			role:          os.Getenv("FLIGHTDECK_ROLE"),
 			backend:       backend,
 			brainDir:      *brainDir,
@@ -308,10 +325,16 @@ func main() {
 		flightdeck.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
 
 	case "ls":
-		if err := flightdeck.RunList(); err != nil {
+		fs := flag.NewFlagSet("ls", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "filter sessions by project tag")
+		_ = fs.Parse(args)
+		if err := flightdeck.RunListWithOptions(flightdeck.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck ls: %v\n", err)
 			os.Exit(1)
 		}
+
+	case "fleet":
+		runFleetCmd(args)
 
 	case "install":
 		fs := flag.NewFlagSet("install", flag.ExitOnError)
@@ -602,5 +625,146 @@ func clearResumeOnInterrupt(sigCh <-chan os.Signal, token string) {
 			_ = rexosc.EmitResumeClear(os.Stdout, token)
 		}
 	default:
+	}
+}
+
+func fleetUsage() {
+	fmt.Fprintln(os.Stderr, `Usage: flightdeck fleet <subcommand> [flags]
+
+Subcommands:
+  status  Show cross-host fleet sessions (--project <X>, --json, --local-only)
+  dash    Live 1-row-per-session fleet dashboard (--project <X>, --interval 5s, --once, --local-only)
+  send    Send a message to a session's orchestrator pane (--project <X>, --host <H> <session> <message...>)`)
+}
+
+func runFleetCmd(args []string) {
+	if len(args) == 0 {
+		fleetUsage()
+		os.Exit(2)
+	}
+	sub := args[0]
+	rest := args[1:]
+
+	switch sub {
+	case "status":
+		fs := flag.NewFlagSet("fleet status", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		jsonOut := fs.Bool("json", false, "output FleetReport as JSON")
+		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
+		_ = fs.Parse(rest)
+
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet status: %v\n", err)
+			os.Exit(1)
+		}
+		report := flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+			Project:   project,
+			LocalOnly: *localOnly,
+		})
+		if *jsonOut {
+			data, err := json.MarshalIndent(report, "", "  ")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck fleet status: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
+		}
+		fmt.Print(flightdeck.RenderFleetStatus(report))
+
+	case "dash":
+		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		interval := fs.Duration("interval", 5*time.Second, "refresh interval")
+		once := fs.Bool("once", false, "render once and exit")
+		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
+		_ = fs.Parse(rest)
+
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet dash: %v\n", err)
+			os.Exit(1)
+		}
+
+		if !*once {
+			fmt.Print("\033[?1049h\033[?25l")
+			defer fmt.Print("\033[?25h\033[?1049l")
+		}
+
+		renderOnce := func() {
+			report := flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+				Project:   project,
+				LocalOnly: *localOnly,
+			})
+			w, _ := termSize()
+			out := flightdeck.RenderFleetDash(report, w)
+			if !*once {
+				fmt.Print("\033[H\033[2J")
+			}
+			fmt.Print(out)
+		}
+
+		renderOnce()
+		if *once {
+			return
+		}
+
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+		defer signal.Stop(sigCh)
+
+		winchCh := make(chan os.Signal, 1)
+		notifyResize(winchCh)
+		defer signal.Stop(winchCh)
+
+		ticker := time.NewTicker(*interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sigCh:
+				return
+			case <-winchCh:
+				renderOnce()
+			case <-ticker.C:
+				renderOnce()
+			}
+		}
+
+	case "send":
+		fs := flag.NewFlagSet("fleet send", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		hostFlag := fs.String("host", "", "disambiguate target Rex host")
+		_ = fs.Parse(rest)
+
+		pos := fs.Args()
+		if len(pos) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] <session> <message...>")
+			os.Exit(2)
+		}
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet send: %v\n", err)
+			os.Exit(1)
+		}
+		targetSession := pos[0]
+		message := strings.Join(pos[1:], " ")
+		if err := flightdeck.FleetSend(flightdeck.FleetSendOptions{
+			Project: project,
+			Host:    strings.TrimSpace(*hostFlag),
+			Session: targetSession,
+			Message: message,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet send: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "-h", "--help", "help":
+		fleetUsage()
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown fleet subcommand %q\n", sub)
+		fleetUsage()
+		os.Exit(2)
 	}
 }

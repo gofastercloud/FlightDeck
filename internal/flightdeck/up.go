@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // MergePolicy controls CTO pull-request merge authority.
@@ -82,6 +83,8 @@ func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
 	Session     string
+	Project     string
+	Role        string
 	Workdir     string
 	Repos       []string
 	Backend     Backend
@@ -176,15 +179,22 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = MergePolicyAuto
 	}
+	role := strings.TrimSpace(opts.Role)
+	if role == "" {
+		role = "orchestrator"
+	}
 
 	orchEnv := map[string]string{
 		"FLIGHTDECK_BACKEND":      string(backend),
 		"FLIGHTDECK_SESSION":      session,
-		"FLIGHTDECK_ROLE":         "orchestrator",
+		"FLIGHTDECK_ROLE":         role,
 		"FLIGHTDECK_MERGE_POLICY": string(mergePolicy),
 		"FLIGHTDECK_COS_MODEL":    cosModel,
 		"FLIGHTDECK_CTO_MODEL":    ctoModel,
 		"FLIGHTDECK_WORKER_MODEL": workerModel,
+	}
+	if opts.Project != "" {
+		orchEnv["FLIGHTDECK_PROJECT"] = opts.Project
 	}
 	if opts.BlinktAddr != "" {
 		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
@@ -204,6 +214,9 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	}
 
 	agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
+	if opts.Project != "" {
+		agentsCmd = append(agentsCmd, "--project", opts.Project)
+	}
 	if opts.BlinktAddr != "" {
 		agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
 	}
@@ -224,9 +237,23 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
 		testsEnv = map[string]string{"FLIGHTDECK_TEST_CMD": opts.TestCmd}
 	}
+	if opts.Project != "" {
+		agentsEnv = map[string]string{"FLIGHTDECK_PROJECT": opts.Project}
+		prsEnv = map[string]string{"FLIGHTDECK_PROJECT": opts.Project}
+		if testsEnv == nil {
+			testsEnv = map[string]string{}
+		}
+		testsEnv["FLIGHTDECK_PROJECT"] = opts.Project
+	}
 	if opts.YOLO {
-		agentsEnv = map[string]string{"FLIGHTDECK_YOLO": "1"}
-		prsEnv = map[string]string{"FLIGHTDECK_YOLO": "1"}
+		if agentsEnv == nil {
+			agentsEnv = map[string]string{}
+		}
+		agentsEnv["FLIGHTDECK_YOLO"] = "1"
+		if prsEnv == nil {
+			prsEnv = map[string]string{}
+		}
+		prsEnv["FLIGHTDECK_YOLO"] = "1"
 		if testsEnv == nil {
 			testsEnv = map[string]string{}
 		}
@@ -320,6 +347,9 @@ func RunUp(opts UpOptions) error {
 	if err := ValidateMergePolicyYOLO(mergePolicy, opts.YOLO); err != nil {
 		return err
 	}
+	if err := ValidateProjectName(opts.Project); err != nil {
+		return err
+	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		return fmt.Errorf("required binary %q not found in PATH", "rex")
 	}
@@ -405,12 +435,44 @@ func RunUp(opts UpOptions) error {
 	}
 	sid := createResp.SessionID
 
+	repos := opts.Repos
+	if len(repos) == 0 {
+		repos = DetectRepos(nil)
+	}
+	role := strings.TrimSpace(opts.Role)
+	if role == "" {
+		role = "orchestrator"
+	}
+	_ = WriteSessionMeta(SessionMeta{
+		Session:   session,
+		Project:   opts.Project,
+		Role:      role,
+		Workspace: absDir,
+		Repos:     repos,
+		Backend:   string(backend),
+		UpdatedAt: time.Now().UTC(),
+	})
+
 	fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
 	return nil
 }
 
+// ListOptions configures RunListWithOptions.
+type ListOptions struct {
+	Project string
+}
+
 // RunList lists active FlightDeck (FD-*) Rex sessions.
 func RunList() error {
+	return RunListWithOptions(ListOptions{})
+}
+
+// RunListWithOptions lists active FlightDeck (FD-*) Rex sessions, optionally
+// filtered by project and annotated with persisted session metadata.
+func RunListWithOptions(opts ListOptions) error {
+	if err := ValidateProjectName(opts.Project); err != nil {
+		return err
+	}
 	out, err := exec.Command("rex", "--autostart=false", "ls", "--json").Output()
 	if err != nil {
 		return errors.New("could not query rex sessions (is rex server running?)")
@@ -424,15 +486,37 @@ func RunList() error {
 	if err := json.Unmarshal(out, &resp); err != nil {
 		return err
 	}
+	metaBySession := ReadSessionMetaDir(SessionMetaDir())
 	found := 0
 	for _, s := range resp.Sessions {
-		if strings.HasPrefix(s.Label, "FD-") || s.Label == "builder" {
-			fmt.Printf("%-20s %s\n", s.Label, s.SessionID)
-			found++
+		if !isFlightDeckSessionLabel(s.Label) {
+			continue
 		}
+		meta, hasMeta := metaBySession[s.Label]
+		if opts.Project != "" && (!hasMeta || meta.Project != opts.Project) {
+			continue
+		}
+		if hasMeta && (meta.Project != "" || meta.Role != "") {
+			proj := meta.Project
+			if proj == "" {
+				proj = "-"
+			}
+			role := meta.Role
+			if role == "" {
+				role = "orchestrator"
+			}
+			fmt.Printf("%-20s %-44s [project=%s role=%s]\n", s.Label, s.SessionID, proj, role)
+		} else {
+			fmt.Printf("%-20s %s\n", s.Label, s.SessionID)
+		}
+		found++
 	}
 	if found == 0 {
-		fmt.Println("No active FlightDeck sessions.")
+		if opts.Project != "" {
+			fmt.Printf("No active FlightDeck sessions for project %q.\n", opts.Project)
+		} else {
+			fmt.Println("No active FlightDeck sessions.")
+		}
 	}
 	return nil
 }

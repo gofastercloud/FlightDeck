@@ -1,0 +1,499 @@
+package flightdeck
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestResolveProject(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, ".flightdeck.env")
+	if err := os.WriteFile(envFile, []byte("FLIGHTDECK_PROJECT=from-dotenv\n"), 0o644); err != nil {
+		t.Fatalf("write .flightdeck.env: %v", err)
+	}
+
+	// Explicit overrides env and .flightdeck.env.
+	got, err := ResolveProject("explicit-proj_1.0", dir, func(k string) string {
+		if k == "FLIGHTDECK_PROJECT" {
+			return "from-env"
+		}
+		return ""
+	})
+	if err != nil || got != "explicit-proj_1.0" {
+		t.Fatalf("ResolveProject explicit = (%q, %v), want (explicit-proj_1.0, nil)", got, err)
+	}
+
+	// Env overrides .flightdeck.env.
+	got, err = ResolveProject("", dir, func(k string) string {
+		if k == "FLIGHTDECK_PROJECT" {
+			return "from-env"
+		}
+		return ""
+	})
+	if err != nil || got != "from-env" {
+		t.Fatalf("ResolveProject env = (%q, %v), want (from-env, nil)", got, err)
+	}
+
+	// Falls back to .flightdeck.env.
+	got, err = ResolveProject("", dir, func(string) string { return "" })
+	if err != nil || got != "from-dotenv" {
+		t.Fatalf("ResolveProject dotenv = (%q, %v), want (from-dotenv, nil)", got, err)
+	}
+
+	// Empty everywhere returns ("", nil).
+	got, err = ResolveProject("", t.TempDir(), func(string) string { return "" })
+	if err != nil || got != "" {
+		t.Fatalf("ResolveProject empty = (%q, %v), want (\"\", nil)", got, err)
+	}
+
+	// Invalid characters rejected.
+	for _, bad := range []string{"my project", "org/repo", "bad;name", "../escape"} {
+		if _, err := ResolveProject(bad, dir, func(string) string { return "" }); err == nil {
+			t.Errorf("ResolveProject(%q) expected error, got nil", bad)
+		}
+	}
+}
+
+func TestSessionMetaRoundTrip(t *testing.T) {
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+
+	wantDir := filepath.Join(stateHome, "flightdeck", "sessions")
+	if got := SessionMetaDir(); got != wantDir {
+		t.Fatalf("SessionMetaDir() = %q, want %q", got, wantDir)
+	}
+
+	meta := SessionMeta{
+		Session:   "FD-FlightDeck",
+		Project:   "FlightDeck",
+		Role:      "orchestrator",
+		Workspace: "/tmp/FlightDeck",
+		Repos:     []string{"gofastercloud/FlightDeck"},
+		Backend:   "agy",
+		UpdatedAt: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC),
+	}
+	if err := WriteSessionMeta(meta); err != nil {
+		t.Fatalf("WriteSessionMeta: %v", err)
+	}
+
+	// Malformed file should be ignored gracefully.
+	if err := os.WriteFile(filepath.Join(wantDir, "broken.json"), []byte("{not-json"), 0o644); err != nil {
+		t.Fatalf("write broken.json: %v", err)
+	}
+
+	loaded := ReadSessionMetaDir(wantDir)
+	if len(loaded) != 1 {
+		t.Fatalf("ReadSessionMetaDir len = %d, want 1", len(loaded))
+	}
+	got, ok := loaded["FD-FlightDeck"]
+	if !ok {
+		t.Fatalf("FD-FlightDeck missing from ReadSessionMetaDir")
+	}
+	if got.Project != "FlightDeck" || got.Role != "orchestrator" || got.Workspace != "/tmp/FlightDeck" || got.Backend != "agy" {
+		t.Fatalf("unexpected loaded SessionMeta: %+v", got)
+	}
+
+	// Reject path traversal in session name.
+	if err := WriteSessionMeta(SessionMeta{Session: "../bad"}); err == nil {
+		t.Fatal("expected error for invalid session name with slash")
+	}
+}
+
+type fakeFleetRunner struct {
+	hosts       []string
+	hostsErr    error
+	sessions    map[string][]RexSessionInfo
+	sessionErr  map[string]error
+	views       map[string]rexViewResponse
+	blockMethod map[string][]byte
+	captures    map[string]string
+	remoteMeta  map[string]map[string]SessionMeta
+	sent        []fakeSentMessage
+}
+
+type fakeSentMessage struct {
+	host    string
+	session string
+	block   string
+	message string
+}
+
+func (f *fakeFleetRunner) ListHosts() ([]string, error) {
+	return f.hosts, f.hostsErr
+}
+
+func (f *fakeFleetRunner) ListSessions(host string) ([]RexSessionInfo, error) {
+	if err := f.sessionErr[host]; err != nil {
+		return nil, err
+	}
+	return f.sessions[host], nil
+}
+
+func (f *fakeFleetRunner) SessionView(host, session string) (rexViewResponse, error) {
+	if v, ok := f.views[host+"/"+session]; ok {
+		return v, nil
+	}
+	return rexViewResponse{}, errors.New("not found")
+}
+
+func (f *fakeFleetRunner) BlockMethod(host, session, blockID, method string) ([]byte, error) {
+	key := host + "/" + session + "/" + blockID + "/" + method
+	if data, ok := f.blockMethod[key]; ok {
+		return data, nil
+	}
+	return nil, errors.New("not found")
+}
+
+func (f *fakeFleetRunner) CapturePane(host, session, blockLabel string) (string, error) {
+	key := host + "/" + session + "/" + blockLabel
+	if out, ok := f.captures[key]; ok {
+		return out, nil
+	}
+	return "", errors.New("not found")
+}
+
+func (f *fakeFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, error) {
+	if m, ok := f.remoteMeta[host]; ok {
+		return m, nil
+	}
+	return nil, errors.New("no remote meta")
+}
+
+func (f *fakeFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
+	f.sent = append(f.sent, fakeSentMessage{
+		host:    host,
+		session: session,
+		block:   blockLabel,
+		message: message,
+	})
+	return nil
+}
+
+func makeTestView(sessionID string, labels map[string]string) rexViewResponse {
+	var blocks []struct {
+		BlockID string `json:"block_id"`
+		Label   string `json:"label"`
+	}
+	for lbl, id := range labels {
+		blocks = append(blocks, struct {
+			BlockID string `json:"block_id"`
+			Label   string `json:"label"`
+		}{BlockID: id, Label: lbl})
+	}
+	return rexViewResponse{
+		SessionID: sessionID,
+		Windows: []struct {
+			WindowID string `json:"window_id"`
+			Layers   []struct {
+				LayerID string     `json:"layer_id"`
+				Kind    string     `json:"kind"`
+				State   string     `json:"state"`
+				Bounds  [4]float64 `json:"bounds"`
+				Blocks  []struct {
+					BlockID string `json:"block_id"`
+					Label   string `json:"label"`
+				} `json:"blocks"`
+			} `json:"layers"`
+		}{
+			{
+				WindowID: "win:1",
+				Layers: []struct {
+					LayerID string     `json:"layer_id"`
+					Kind    string     `json:"kind"`
+					State   string     `json:"state"`
+					Bounds  [4]float64 `json:"bounds"`
+					Blocks  []struct {
+						BlockID string `json:"block_id"`
+						Label   string `json:"label"`
+					} `json:"blocks"`
+				}{
+					{LayerID: "layer:1", Kind: "tiled", Blocks: blocks},
+				},
+			},
+		},
+	}
+}
+
+func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+	wsLocal := t.TempDir()
+
+	// Local session metadata for FD-LocalApp (project: Alpha).
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-LocalApp",
+		Project:   "Alpha",
+		Role:      "orchestrator",
+		Workspace: wsLocal,
+		Backend:   "agy",
+	}); err != nil {
+		t.Fatalf("writeSessionMetaToDir: %v", err)
+	}
+
+	// Create a brain conversation with an active escalation and [status] post for FD-LocalApp.
+	convDir := filepath.Join(brainDir, "conv-local-1")
+	swarmDir := filepath.Join(convDir, ".system_generated", "swarm")
+	if err := os.MkdirAll(swarmDir, 0o755); err != nil {
+		t.Fatalf("mkdir swarm: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(convDir, "task.md"), []byte("# Task"), 0o644); err != nil {
+		t.Fatalf("write task.md: %v", err)
+	}
+	boardLines := strings.Join([]string{
+		`{"seq":1,"agent":"cto","time":"2026-12-10T08:00:00Z","text":"@coordinator [status]\nepic: alpha-core\nstatus: on_track"}`,
+		`{"seq":2,"agent":"cto","time":"2026-12-10T08:01:00Z","text":"@coordinator [escalate] merge-policy: human-approval\nPR #12 ready"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(swarmDir, "board.jsonl"), []byte(boardLines), 0o644); err != nil {
+		t.Fatalf("write board.jsonl: %v", err)
+	}
+	// Scope conversation to wsLocal via trajectory/metadata or swarm/roster? Let's write trajectory metadata with workspace.
+	metaDir := filepath.Join(convDir, ".system_generated", "logs")
+	if err := os.MkdirAll(metaDir, 0o755); err != nil {
+		t.Fatalf("mkdir logs: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(metaDir, "transcript.jsonl"), []byte(`{"role":"user","content":"`+wsLocal+`"}`+"\n"), 0o644); err != nil {
+		t.Fatalf("write transcript: %v", err)
+	}
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"proxmox", "offline-pi"},
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "session:local-1", Label: "FD-LocalApp"},
+				{SessionID: "session:non-fd", Label: "scratch"},
+			},
+			"proxmox": {
+				{SessionID: "session:px-1", Label: "FD-RemoteAlpha"},
+				{SessionID: "session:px-2", Label: "FD-OtherProj"},
+			},
+		},
+		sessionErr: map[string]error{
+			"offline-pi": errors.New("connection timed out"),
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"proxmox": {
+				"FD-OtherProj": {Session: "FD-OtherProj", Project: "Beta", Role: "pm"},
+			},
+		},
+		views: map[string]rexViewResponse{
+			"local/FD-LocalApp": makeTestView("session:local-1", map[string]string{
+				"orchestrator": "blk:l-orch",
+				"agents":       "blk:l-agents",
+				"prs":          "blk:l-prs",
+				"tests":        "blk:l-tests",
+			}),
+			"proxmox/FD-RemoteAlpha": makeTestView("session:px-1", map[string]string{
+				"orchestrator": "blk:p-orch",
+				"agents":       "blk:p-agents",
+				"prs":          "blk:p-prs",
+				"tests":        "blk:p-tests",
+			}),
+		},
+		blockMethod: map[string][]byte{
+			"local/FD-LocalApp/blk:l-tests/program_status": []byte(`{"records":[{"app":"flightdeck-tests","state":"done","msg":"PASS (1.2s)"}]}`),
+			// FD-RemoteAlpha has no SessionMeta, so it falls back to program_resume_records for --project Alpha!
+			"proxmox/FD-RemoteAlpha/blk:p-agents/program_resume_records": []byte(`{"records":[{"chosen":true,"cwd":"/srv/alpha","command":["flightdeck","dash","--project","Alpha"]}]}`),
+			"proxmox/FD-RemoteAlpha/blk:p-agents/program_status":         []byte(`{"records":[{"app":"flightdeck","state":"working","msg":"2 active, 1 waiting"}]}`),
+			"proxmox/FD-RemoteAlpha/blk:p-tests/program_status":          []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo"}]}`),
+		},
+		captures: map[string]string{
+			"local/FD-LocalApp/prs":      "OPEN PULL REQUESTS (3)  (Cmd+Click #ID)\n",
+			"proxmox/FD-RemoteAlpha/prs": "PRs (1 open)\n",
+		},
+	}
+
+	// Unfiltered report should include FD-LocalApp, FD-RemoteAlpha, FD-OtherProj, and offline-pi unreachable.
+	allReport := DiscoverFleet(FleetOptions{
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+	if len(allReport.Sessions) != 3 {
+		t.Fatalf("unfiltered sessions = %d, want 3: %+v", len(allReport.Sessions), allReport.Sessions)
+	}
+	if len(allReport.UnreachableHosts) != 1 || allReport.UnreachableHosts[0].Host != "offline-pi" {
+		t.Fatalf("unexpected UnreachableHosts: %+v", allReport.UnreachableHosts)
+	}
+
+	// Project-filtered report for Alpha should include only FD-LocalApp and FD-RemoteAlpha.
+	alphaReport := DiscoverFleet(FleetOptions{
+		Project:   "Alpha",
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+	if len(alphaReport.Sessions) != 2 {
+		t.Fatalf("Alpha sessions = %d, want 2: %+v", len(alphaReport.Sessions), alphaReport.Sessions)
+	}
+	localSess := alphaReport.Sessions[0]
+	if localSess.Host != "local" || localSess.Session != "FD-LocalApp" {
+		t.Fatalf("expected local/FD-LocalApp first, got %+v", localSess)
+	}
+	if localSess.OpenPRs != 3 || localSess.TestsStatus != "PASS" {
+		t.Fatalf("local PRs/Tests = (%d, %q), want (3, PASS)", localSess.OpenPRs, localSess.TestsStatus)
+	}
+
+	remoteSess := alphaReport.Sessions[1]
+	if remoteSess.Host != "proxmox" || remoteSess.Session != "FD-RemoteAlpha" || remoteSess.Project != "Alpha" {
+		t.Fatalf("unexpected remote session: %+v", remoteSess)
+	}
+	if remoteSess.State != "working" || remoteSess.ActiveWorkers != 2 || remoteSess.WaitingWorkers != 1 || remoteSess.TotalWorkers != 3 {
+		t.Fatalf("unexpected remote worker state: %+v", remoteSess)
+	}
+	if remoteSess.OpenPRs != 1 || remoteSess.TestsStatus != "FAIL" {
+		t.Fatalf("remote PRs/Tests = (%d, %q), want (1, FAIL)", remoteSess.OpenPRs, remoteSess.TestsStatus)
+	}
+
+	// Verify JSON marshalling works cleanly.
+	if _, err := json.Marshal(alphaReport); err != nil {
+		t.Fatalf("json.Marshal(FleetReport): %v", err)
+	}
+}
+
+func TestRenderFleetStatusAndDash(t *testing.T) {
+	report := FleetReport{
+		Project:     "FlightDeck",
+		GeneratedAt: time.Now().UTC(),
+		Sessions: []FleetSession{
+			{
+				Host:           "local",
+				Session:        "FD-FlightDeck",
+				Project:        "FlightDeck",
+				Role:           "orchestrator",
+				State:          "approval_needed",
+				ActiveWorkers:  1,
+				WaitingWorkers: 2,
+				TotalWorkers:   3,
+				OpenPRs:        2,
+				TestsStatus:    "PASS",
+				Escalation:     "cto: PR #30 needs approval",
+			},
+			{
+				Host:         "proxmox",
+				Session:      "FD-Worker",
+				Project:      "FlightDeck",
+				Role:         "pm",
+				State:        "working",
+				OpenPRs:      -1,
+				TestsStatus:  "RUNNING",
+				LatestStatus: "epic: fleet\nstatus: on_track",
+			},
+		},
+		UnreachableHosts: []UnreachableHost{
+			{Host: "hobby-pi", Error: "timeout"},
+		},
+	}
+
+	plain := RenderFleetStatus(report)
+	for _, want := range []string{"HOST", "FD-FlightDeck", "FD-Worker", "▲ APPROVAL NEEDED", "Unreachable hosts:", "hobby-pi"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("RenderFleetStatus missing %q:\n%s", want, plain)
+		}
+	}
+
+	dashOut := RenderFleetDash(report, 120)
+	for _, want := range []string{"FLEET", "FlightDeck", "▲ APPROVAL NEEDED", "proxmox", "Unreachable hosts: hobby-pi"} {
+		if !strings.Contains(dashOut, want) {
+			t.Errorf("RenderFleetDash missing %q:\n%s", want, dashOut)
+		}
+	}
+}
+
+func TestFleetSend(t *testing.T) {
+	stateDir := t.TempDir()
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Alpha", Project: "Alpha"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Beta", Project: "Beta"})
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"proxmox"},
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s:1", Label: "FD-Alpha"},
+				{SessionID: "s:2", Label: "FD-Beta"},
+				{SessionID: "s:3", Label: "FD-Shared"},
+			},
+			"proxmox": {
+				{SessionID: "s:4", Label: "FD-Shared"},
+			},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"proxmox": {
+				"FD-Shared": {Session: "FD-Shared", Project: "Alpha"},
+			},
+		},
+	}
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Shared", Project: "Alpha"})
+
+	// Happy path.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "FD-Alpha",
+		Message:  "status check",
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend happy path: %v", err)
+	}
+	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != "status check" {
+		t.Fatalf("unexpected sent messages: %+v", runner.sent)
+	}
+
+	// Refusal: session belongs to Beta, not Alpha.
+	err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "FD-Beta",
+		Message:  "hi",
+		Runner:   runner,
+		StateDir: stateDir,
+	})
+	if err == nil || !strings.Contains(err.Error(), `not a live session in project "Alpha"`) {
+		t.Fatalf("expected project boundary refusal, got %v", err)
+	}
+
+	// Refusal: missing project.
+	err = FleetSend(FleetSendOptions{
+		Project:  "",
+		Session:  "FD-Alpha",
+		Message:  "hi",
+		Runner:   runner,
+		StateDir: stateDir,
+	})
+	if err == nil {
+		t.Fatal("expected error when project is empty")
+	}
+
+	// Ambiguity: FD-Shared exists on both local and proxmox in Alpha.
+	err = FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "FD-Shared",
+		Message:  "hi",
+		Runner:   runner,
+		StateDir: stateDir,
+	})
+	if err == nil || !strings.Contains(err.Error(), "multiple hosts") {
+		t.Fatalf("expected ambiguity error, got %v", err)
+	}
+
+	// Disambiguated with --host.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Host:     "proxmox",
+		Session:  "FD-Shared",
+		Message:  "hi remote",
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend disambiguated: %v", err)
+	}
+	if len(runner.sent) != 2 || runner.sent[1].host != "proxmox" || runner.sent[1].message != "hi remote" {
+		t.Fatalf("unexpected sent[1]: %+v", runner.sent)
+	}
+}

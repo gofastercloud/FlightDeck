@@ -1,0 +1,1108 @@
+package flightdeck
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/dash"
+)
+
+var validProjectRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
+// ValidateProjectName ensures a non-empty project tag contains only
+// [a-zA-Z0-9._-]+ (no spaces, slashes, or control characters).
+func ValidateProjectName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if !validProjectRe.MatchString(name) {
+		return fmt.Errorf("invalid project name %q: must match [a-zA-Z0-9._-]+", name)
+	}
+	return nil
+}
+
+// ResolveProject resolves the project tag with precedence:
+// explicit flag -> FLIGHTDECK_PROJECT env -> .flightdeck.env in workdir.
+// Empty values are allowed and return ("", nil); non-empty values are validated.
+func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = strings.TrimSpace(getenv("FLIGHTDECK_PROJECT"))
+	}
+	if raw == "" {
+		dir := workdir
+		if dir == "" {
+			dir = "."
+		}
+		raw = strings.TrimSpace(readFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"))
+	}
+	if raw == "" {
+		return "", nil
+	}
+	if err := ValidateProjectName(raw); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+// SessionMeta stores local metadata for a FlightDeck Rex session so fleet
+// discovery and `flightdeck ls` can map sessions to projects, roles, and repos.
+type SessionMeta struct {
+	Session   string    `json:"session"`
+	Project   string    `json:"project,omitempty"`
+	Role      string    `json:"role,omitempty"` // "orchestrator" or "pm"
+	Workspace string    `json:"workspace,omitempty"`
+	Repos     []string  `json:"repos,omitempty"`
+	Backend   string    `json:"backend,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// SessionMetaDir returns the directory where per-session metadata JSON files
+// are persisted ($XDG_STATE_HOME/flightdeck/sessions or ~/.local/state/flightdeck/sessions).
+func SessionMetaDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "flightdeck", "sessions")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", "flightdeck", "sessions")
+	}
+	return filepath.Join(os.TempDir(), "flightdeck", "sessions")
+}
+
+// WriteSessionMeta persists meta as <SessionMetaDir>/<session>.json.
+func WriteSessionMeta(meta SessionMeta) error {
+	return writeSessionMetaToDir(SessionMetaDir(), meta)
+}
+
+func writeSessionMetaToDir(dir string, meta SessionMeta) error {
+	session := strings.TrimSpace(meta.Session)
+	if session == "" {
+		return errors.New("session name is required")
+	}
+	if strings.ContainsAny(session, `/\`) || session == "." || session == ".." {
+		return fmt.Errorf("invalid session name %q for metadata file", session)
+	}
+	meta.Session = session
+	if meta.UpdatedAt.IsZero() {
+		meta.UpdatedAt = time.Now().UTC()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, session+".json")
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// ReadSessionMetaDir reads all *.json session metadata files from dir,
+// returning a map keyed by session name. Missing directories or malformed files
+// are ignored gracefully.
+func ReadSessionMetaDir(dir string) map[string]SessionMeta {
+	out := make(map[string]SessionMeta)
+	if dir == "" {
+		return out
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var meta SessionMeta
+		if err := json.Unmarshal(data, &meta); err != nil {
+			continue
+		}
+		key := strings.TrimSpace(meta.Session)
+		if key == "" {
+			key = strings.TrimSuffix(entry.Name(), ".json")
+			meta.Session = key
+		}
+		out[key] = meta
+	}
+	return out
+}
+
+// RexSessionInfo represents a single session returned by `rex ls --json`.
+type RexSessionInfo struct {
+	SessionID string `json:"session_id"`
+	Label     string `json:"label"`
+}
+
+// FleetRunner abstracts Rex CLI calls for cross-host fleet discovery and send.
+type FleetRunner interface {
+	ListHosts() ([]string, error)
+	ListSessions(host string) ([]RexSessionInfo, error)
+	SessionView(host, session string) (rexViewResponse, error)
+	BlockMethod(host, session, blockID, method string) ([]byte, error)
+	CapturePane(host, session, blockLabel string) (string, error)
+	FetchRemoteMeta(host string) (map[string]SessionMeta, error)
+	SendToBlock(host, session, blockLabel, message string) error
+}
+
+type rexFleetRunner struct{}
+
+func (r *rexFleetRunner) baseArgs(host string) []string {
+	var args []string
+	if host != "" && host != "local" {
+		args = append(args, "--server", host)
+	}
+	args = append(args, "--timeout", "3s", "--autostart=false")
+	return args
+}
+
+func (r *rexFleetRunner) ListHosts() ([]string, error) {
+	cmd := exec.Command("rex", "--timeout", "3s", "--autostart=false", "hosts", "list", "--json")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	var resp struct {
+		Hosts []struct {
+			Host struct {
+				Label string `json:"label"`
+			} `json:"host"`
+		} `json:"hosts"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("parse rex hosts list: %w", err)
+	}
+	var labels []string
+	for _, h := range resp.Hosts {
+		if l := strings.TrimSpace(h.Host.Label); l != "" {
+			labels = append(labels, l)
+		}
+	}
+	return labels, nil
+}
+
+func (r *rexFleetRunner) ListSessions(host string) ([]RexSessionInfo, error) {
+	args := append(r.baseArgs(host), "ls", "--json")
+	cmd := exec.Command("rex", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	var resp struct {
+		Sessions []RexSessionInfo `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("parse rex ls: %w", err)
+	}
+	return resp.Sessions, nil
+}
+
+func (r *rexFleetRunner) SessionView(host, session string) (rexViewResponse, error) {
+	args := append(r.baseArgs(host), "-s", session, "api", "call", "session.view", "{}")
+	cmd := exec.Command("rex", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return rexViewResponse{}, formatRexCmdErr(err, out)
+	}
+	var view rexViewResponse
+	if err := json.Unmarshal(out, &view); err != nil {
+		return rexViewResponse{}, fmt.Errorf("parse session.view: %w", err)
+	}
+	return view, nil
+}
+
+func (r *rexFleetRunner) BlockMethod(host, session, blockID, method string) ([]byte, error) {
+	payload, err := json.Marshal(map[string]any{
+		"block_id": blockID,
+		"method":   method,
+		"args":     map[string]any{},
+	})
+	if err != nil {
+		return nil, err
+	}
+	args := append(r.baseArgs(host), "-s", session, "api", "call", "block.method", "-")
+	cmd := exec.Command("rex", args...)
+	cmd.Stdin = bytes.NewReader(payload)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	return out, nil
+}
+
+func (r *rexFleetRunner) CapturePane(host, session, blockLabel string) (string, error) {
+	args := append(r.baseArgs(host), "capture", "-s", session, "-b", blockLabel, "--trim")
+	cmd := exec.Command("rex", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", formatRexCmdErr(err, out)
+	}
+	return string(out), nil
+}
+
+func (r *rexFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, error) {
+	tmpDir, err := os.MkdirTemp("", "flightdeck-fleet-meta-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	cmd := exec.Command("rex", "-S", host, "--timeout", "3s", "cp", ":~/.local/state/flightdeck/sessions/*.json", tmpDir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	return ReadSessionMetaDir(tmpDir), nil
+}
+
+func (r *rexFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
+	var sendArgs []string
+	if host != "" && host != "local" {
+		sendArgs = append(sendArgs, "--server", host)
+	}
+	sendArgs = append(sendArgs, "--autostart=false", "send", "-s", session, "-b", blockLabel, "--", message)
+	cmd := exec.Command("rex", sendArgs...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return formatRexCmdErr(err, out)
+	}
+
+	var keyArgs []string
+	if host != "" && host != "local" {
+		keyArgs = append(keyArgs, "--server", host)
+	}
+	keyArgs = append(keyArgs, "--autostart=false", "send-key", "-s", session, "-b", blockLabel, "enter")
+	keyCmd := exec.Command("rex", keyArgs...)
+	if out, err := keyCmd.CombinedOutput(); err != nil {
+		return formatRexCmdErr(err, out)
+	}
+	return nil
+}
+
+func formatRexCmdErr(err error, out []byte) error {
+	msg := strings.TrimSpace(string(out))
+	if msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return err
+}
+
+// FleetSession describes one FlightDeck session discovered on a local or remote Rex host.
+type FleetSession struct {
+	Host           string   `json:"host"` // "local" or Rex host label
+	Session        string   `json:"session"`
+	SessionID      string   `json:"session_id,omitempty"`
+	Project        string   `json:"project,omitempty"`
+	Role           string   `json:"role"` // "orchestrator" or "pm"
+	Workspace      string   `json:"workspace,omitempty"`
+	Repos          []string `json:"repos,omitempty"`
+	State          string   `json:"state"` // approval_needed | error | working | bg-cmd | waiting | idle
+	ActiveWorkers  int      `json:"active_workers"`
+	WaitingWorkers int      `json:"waiting_workers"`
+	TotalWorkers   int      `json:"total_workers"`
+	OpenPRs        int      `json:"open_prs"`               // -1 if unknown
+	TestsStatus    string   `json:"tests_status,omitempty"` // PASS | FAIL | TIMEOUT | RUNNING | NONE
+	Escalation     string   `json:"escalation,omitempty"`
+	LatestStatus   string   `json:"latest_status,omitempty"`
+}
+
+// UnreachableHost records a Rex host that failed to respond during discovery.
+type UnreachableHost struct {
+	Host  string `json:"host"`
+	Error string `json:"error"`
+}
+
+// FleetReport aggregates discovered FlightDeck sessions across local and remote hosts.
+type FleetReport struct {
+	Project          string            `json:"project,omitempty"`
+	GeneratedAt      time.Time         `json:"generated_at"`
+	Sessions         []FleetSession    `json:"sessions"`
+	UnreachableHosts []UnreachableHost `json:"unreachable_hosts,omitempty"`
+}
+
+// FleetOptions configures DiscoverFleet.
+type FleetOptions struct {
+	Project   string
+	LocalOnly bool
+	Runner    FleetRunner
+	StateDir  string
+	BrainDir  string
+	ClaudeDir string
+}
+
+// DiscoverFleet scans the local Rex server and (unless LocalOnly) all configured
+// remote Rex hosts for FlightDeck sessions, enriching each with metadata, live
+// agent/escalation state, PR counts, and test status.
+func DiscoverFleet(opts FleetOptions) FleetReport {
+	runner := opts.Runner
+	if runner == nil {
+		runner = &rexFleetRunner{}
+	}
+	stateDir := opts.StateDir
+	if stateDir == "" {
+		stateDir = SessionMetaDir()
+	}
+	brainDir := opts.BrainDir
+	if brainDir == "" {
+		brainDir = dash.DefaultBrainDir()
+	}
+	claudeDir := opts.ClaudeDir
+	if claudeDir == "" {
+		claudeDir = dash.DefaultClaudeDir()
+	}
+
+	report := FleetReport{
+		Project:     strings.TrimSpace(opts.Project),
+		GeneratedAt: time.Now().UTC(),
+	}
+
+	hosts := []string{"local"}
+	if !opts.LocalOnly {
+		remoteHosts, err := runner.ListHosts()
+		if err != nil {
+			report.UnreachableHosts = append(report.UnreachableHosts, UnreachableHost{
+				Host:  "hosts",
+				Error: err.Error(),
+			})
+		} else {
+			for _, h := range remoteHosts {
+				if h != "" && h != "local" {
+					hosts = append(hosts, h)
+				}
+			}
+		}
+	}
+
+	type hostResult struct {
+		sessions    []FleetSession
+		unreachable *UnreachableHost
+	}
+
+	results := make([]hostResult, len(hosts))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for idx, host := range hosts {
+		wg.Add(1)
+		go func(i int, h string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			sessions, err := discoverHostSessions(h, runner, stateDir, brainDir, claudeDir)
+			if err != nil {
+				results[i] = hostResult{
+					unreachable: &UnreachableHost{Host: h, Error: err.Error()},
+				}
+				return
+			}
+			results[i] = hostResult{sessions: sessions}
+		}(idx, host)
+	}
+	wg.Wait()
+
+	for _, res := range results {
+		if res.unreachable != nil {
+			report.UnreachableHosts = append(report.UnreachableHosts, *res.unreachable)
+		}
+		for _, s := range res.sessions {
+			if report.Project != "" && s.Project != report.Project {
+				continue
+			}
+			report.Sessions = append(report.Sessions, s)
+		}
+	}
+
+	sort.Slice(report.Sessions, func(i, j int) bool {
+		hi, hj := report.Sessions[i].Host, report.Sessions[j].Host
+		if hi != hj {
+			if hi == "local" {
+				return true
+			}
+			if hj == "local" {
+				return false
+			}
+			return hi < hj
+		}
+		return report.Sessions[i].Session < report.Sessions[j].Session
+	})
+	sort.Slice(report.UnreachableHosts, func(i, j int) bool {
+		return report.UnreachableHosts[i].Host < report.UnreachableHosts[j].Host
+	})
+
+	return report
+}
+
+func isFlightDeckSessionLabel(label string) bool {
+	return strings.HasPrefix(label, "FD-") || label == "builder"
+}
+
+func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, claudeDir string) ([]FleetSession, error) {
+	rawSessions, err := runner.ListSessions(host)
+	if err != nil {
+		return nil, err
+	}
+
+	var fdSessions []RexSessionInfo
+	for _, s := range rawSessions {
+		if isFlightDeckSessionLabel(s.Label) {
+			fdSessions = append(fdSessions, s)
+		}
+	}
+	if len(fdSessions) == 0 {
+		return nil, nil
+	}
+
+	var metaMap map[string]SessionMeta
+	if host == "local" {
+		metaMap = ReadSessionMetaDir(stateDir)
+	} else {
+		if m, err := runner.FetchRemoteMeta(host); err == nil {
+			metaMap = m
+		} else {
+			metaMap = map[string]SessionMeta{}
+		}
+	}
+
+	out := make([]FleetSession, 0, len(fdSessions))
+	for _, rs := range fdSessions {
+		fs := FleetSession{
+			Host:      host,
+			Session:   rs.Label,
+			SessionID: rs.SessionID,
+			Role:      "orchestrator",
+			State:     "idle",
+			OpenPRs:   -1,
+		}
+		var backend string
+		if meta, ok := metaMap[rs.Label]; ok {
+			fs.Project = meta.Project
+			if strings.TrimSpace(meta.Role) != "" {
+				fs.Role = meta.Role
+			}
+			fs.Workspace = meta.Workspace
+			fs.Repos = append([]string(nil), meta.Repos...)
+			backend = meta.Backend
+		}
+
+		blocks := map[string]string{}
+		if view, err := runner.SessionView(host, rs.Label); err == nil {
+			for _, win := range view.Windows {
+				for _, layer := range win.Layers {
+					for _, blk := range layer.Blocks {
+						if blk.Label != "" && blk.BlockID != "" {
+							blocks[blk.Label] = blk.BlockID
+						}
+					}
+				}
+			}
+		}
+
+		// Fallback metadata from program_resume_records on the agents block.
+		if agentsID := blocks["agents"]; agentsID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_resume_records"); err == nil {
+				applyResumeRecords(&fs, &backend, raw)
+			}
+		}
+
+		if host == "local" {
+			enrichLocalSession(&fs, backend, brainDir, claudeDir)
+		} else if agentsID := blocks["agents"]; agentsID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
+				applyAgentsProgramStatus(&fs, raw)
+			}
+		}
+
+		if host != "local" && (fs.State == "" || fs.State == "idle") {
+			if orchID := blocks["orchestrator"]; orchID != "" {
+				if raw, err := runner.BlockMethod(host, rs.Label, orchID, "program_status"); err == nil {
+					applyOrchProgramStatus(&fs, raw)
+				}
+			}
+		}
+
+		if testsID := blocks["tests"]; testsID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, testsID, "program_status"); err == nil {
+				if status := parseTestsProgramStatus(raw); status != "" {
+					fs.TestsStatus = status
+				}
+			}
+		}
+
+		if blocks["prs"] != "" {
+			if capOut, err := runner.CapturePane(host, rs.Label, "prs"); err == nil {
+				if n := parseOpenPRCount(capOut); n >= 0 {
+					fs.OpenPRs = n
+				}
+			}
+		}
+
+		if fs.State == "" {
+			fs.State = "idle"
+		}
+		out = append(out, fs)
+	}
+	return out, nil
+}
+
+func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
+	now := time.Now()
+	since := now.Add(-60 * time.Minute)
+	var snap dash.Snapshot
+	if strings.EqualFold(backend, string(BackendClaude)) {
+		snap = dash.ScanClaude(dash.ClaudeScanOptions{
+			ClaudeDir: claudeDir,
+			Workdir:   fs.Workspace,
+			Since:     since,
+			Now:       now,
+		})
+	} else {
+		snap = dash.ScanBrain(dash.ScanOptions{
+			BrainDir: brainDir,
+			Session:  fs.Session,
+			Workdir:  fs.Workspace,
+			Since:    since,
+			Now:      now,
+		})
+	}
+
+	fs.ActiveWorkers = snap.ActiveWorkers
+	fs.WaitingWorkers = snap.WaitingWorkers
+	fs.TotalWorkers = snap.TotalWorkers
+	fs.LatestStatus = strings.TrimSpace(snap.LatestStatus)
+	fs.State = deriveFleetSessionState(snap)
+	if snap.ActiveEscalation != nil {
+		reason := strings.TrimSpace(snap.ActiveEscalation.Reason)
+		agent := strings.TrimSpace(snap.ActiveEscalation.Agent)
+		if agent != "" && reason != "" {
+			fs.Escalation = agent + ": " + reason
+		} else if reason != "" {
+			fs.Escalation = reason
+		} else {
+			fs.Escalation = agent
+		}
+	}
+}
+
+func deriveFleetSessionState(snap dash.Snapshot) string {
+	if snap.ActiveEscalation != nil {
+		return "approval_needed"
+	}
+	hasError := false
+	hasWorking := false
+	hasBgCmd := false
+	hasWaiting := snap.WaitingWorkers > 0
+	for _, a := range snap.Agents {
+		if a.State == dash.StateKilled {
+			continue
+		}
+		switch a.State {
+		case dash.StateError:
+			hasError = true
+		case dash.StateWorking:
+			hasWorking = true
+		case dash.StateBgCmd:
+			hasBgCmd = true
+		case dash.StateWaiting:
+			hasWaiting = true
+		}
+	}
+	switch {
+	case hasError:
+		return "error"
+	case hasWorking:
+		return "working"
+	case hasBgCmd:
+		return "bg-cmd"
+	case hasWaiting:
+		return "waiting"
+	default:
+		return "idle"
+	}
+}
+
+type programResumeRecord struct {
+	Cwd     string   `json:"cwd"`
+	Chosen  bool     `json:"chosen"`
+	Command []string `json:"command"`
+}
+
+func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
+	var resp struct {
+		Records []programResumeRecord `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil || len(resp.Records) == 0 {
+		return
+	}
+	rec := resp.Records[0]
+	for _, r := range resp.Records {
+		if r.Chosen {
+			rec = r
+			break
+		}
+	}
+	if fs.Workspace == "" && strings.TrimSpace(rec.Cwd) != "" {
+		fs.Workspace = strings.TrimSpace(rec.Cwd)
+	}
+	for i := 0; i < len(rec.Command); i++ {
+		arg := rec.Command[i]
+		if arg == "--project" && i+1 < len(rec.Command) {
+			if fs.Project == "" {
+				fs.Project = strings.TrimSpace(rec.Command[i+1])
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--project=") && fs.Project == "" {
+			fs.Project = strings.TrimSpace(strings.TrimPrefix(arg, "--project="))
+			continue
+		}
+		if arg == "--backend" && i+1 < len(rec.Command) {
+			if *backend == "" {
+				*backend = strings.TrimSpace(rec.Command[i+1])
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--backend=") && *backend == "" {
+			*backend = strings.TrimSpace(strings.TrimPrefix(arg, "--backend="))
+		}
+	}
+}
+
+type programStatusRecord struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Kind  string `json:"kind"`
+	App   string `json:"app"`
+	Title string `json:"title"`
+	Msg   string `json:"msg"`
+}
+
+var (
+	activeCountRe  = regexp.MustCompile(`(\d+)\s+active`)
+	waitingCountRe = regexp.MustCompile(`(\d+)\s+waiting`)
+	openPRsRe      = regexp.MustCompile(`(?i)(?:OPEN PULL REQUESTS\s*\((\d+)\)|PRs\s*\((\d+)\s+open\))`)
+)
+
+func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
+	var resp struct {
+		Records []programStatusRecord `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return
+	}
+	var rootState string
+	var workerActive, workerWaiting, workerTotal int
+	var gotCountsFromRoot bool
+	for _, rec := range resp.Records {
+		if rec.ID == "approval" || rec.State == "blocked" {
+			fs.State = "approval_needed"
+			if msg := strings.TrimSpace(rec.Msg); msg != "" {
+				fs.Escalation = msg
+			}
+			continue
+		}
+		if rec.ID == "" && rec.App == "flightdeck" {
+			rootState = rec.State
+			if m := activeCountRe.FindStringSubmatch(rec.Msg); len(m) == 2 {
+				if n, err := strconv.Atoi(m[1]); err == nil {
+					fs.ActiveWorkers = n
+					gotCountsFromRoot = true
+				}
+			}
+			if m := waitingCountRe.FindStringSubmatch(rec.Msg); len(m) == 2 {
+				if n, err := strconv.Atoi(m[1]); err == nil {
+					fs.WaitingWorkers = n
+					gotCountsFromRoot = true
+				}
+			}
+			if gotCountsFromRoot {
+				fs.TotalWorkers = fs.ActiveWorkers + fs.WaitingWorkers
+			}
+			continue
+		}
+		if strings.HasPrefix(rec.ID, "cto/") {
+			workerTotal++
+			switch rec.State {
+			case "working":
+				workerActive++
+			case "idle", "waiting":
+				workerWaiting++
+			}
+		}
+	}
+	if !gotCountsFromRoot && workerTotal > 0 {
+		fs.ActiveWorkers = workerActive
+		fs.WaitingWorkers = workerWaiting
+		fs.TotalWorkers = workerTotal
+	}
+	if fs.State != "approval_needed" {
+		switch rootState {
+		case "error", "working", "bg-cmd", "waiting", "idle":
+			fs.State = rootState
+		}
+	}
+}
+
+func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
+	var resp struct {
+		Records []programStatusRecord `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return
+	}
+	for _, rec := range resp.Records {
+		if rec.State == "blocked" {
+			fs.State = "approval_needed"
+			if fs.Escalation == "" {
+				fs.Escalation = strings.TrimSpace(rec.Msg)
+			}
+			return
+		}
+		if rec.State == "error" || rec.State == "working" {
+			fs.State = rec.State
+		}
+	}
+}
+
+func parseTestsProgramStatus(raw []byte) string {
+	var resp struct {
+		Records []programStatusRecord `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return ""
+	}
+	for _, rec := range resp.Records {
+		if rec.App != "flightdeck-tests" {
+			continue
+		}
+		switch rec.State {
+		case "done":
+			return "PASS"
+		case "error":
+			return "FAIL"
+		case "blocked":
+			return "TIMEOUT"
+		case "working":
+			return "RUNNING"
+		case "idle":
+			return "NONE"
+		}
+	}
+	return ""
+}
+
+func parseOpenPRCount(capture string) int {
+	for _, line := range strings.Split(capture, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if m := openPRsRe.FindStringSubmatch(line); len(m) == 3 {
+			numStr := m[1]
+			if numStr == "" {
+				numStr = m[2]
+			}
+			if n, err := strconv.Atoi(numStr); err == nil {
+				return n
+			}
+		}
+		break
+	}
+	return -1
+}
+
+// RenderFleetStatus renders a clean plain-text table for `flightdeck fleet status`.
+func RenderFleetStatus(report FleetReport) string {
+	var b strings.Builder
+	if len(report.Sessions) == 0 {
+		if report.Project != "" {
+			fmt.Fprintf(&b, "No active FlightDeck sessions for project %q.\n", report.Project)
+		} else {
+			b.WriteString("No active FlightDeck sessions.\n")
+		}
+		writeUnreachablePlain(&b, report.UnreachableHosts)
+		return b.String()
+	}
+
+	fmt.Fprintf(&b, "%-12s %-18s %-14s %-12s %-15s %-8s %-5s %-8s %s\n",
+		"HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "TESTS", "STATUS / ALERT")
+	for _, s := range report.Sessions {
+		proj := s.Project
+		if proj == "" {
+			proj = "-"
+		}
+		agents := formatAgentsSummary(s)
+		prs := "-"
+		if s.OpenPRs >= 0 {
+			prs = strconv.Itoa(s.OpenPRs)
+		}
+		tests := s.TestsStatus
+		if tests == "" {
+			tests = "-"
+		}
+		detail := formatStatusOrAlert(s)
+		fmt.Fprintf(&b, "%-12s %-18s %-14s %-12s %-15s %-8s %-5s %-8s %s\n",
+			truncateFleetCol(s.Host, 12),
+			truncateFleetCol(s.Session, 18),
+			truncateFleetCol(proj, 14),
+			truncateFleetCol(s.Role, 12),
+			truncateFleetCol(s.State, 15),
+			agents,
+			prs,
+			tests,
+			detail,
+		)
+	}
+	writeUnreachablePlain(&b, report.UnreachableHosts)
+	return b.String()
+}
+
+// RenderFleetDash renders a 1-row-per-session ANSI dashboard for `flightdeck fleet dash`.
+func RenderFleetDash(report FleetReport, width int) string {
+	if width <= 0 {
+		width = 100
+	}
+	var b strings.Builder
+	projLabel := report.Project
+	if projLabel == "" {
+		projLabel = "all"
+	}
+	approvals := 0
+	for _, s := range report.Sessions {
+		if s.State == "approval_needed" {
+			approvals++
+		}
+	}
+	headerRight := fmt.Sprintf("%d sessions", len(report.Sessions))
+	if approvals > 0 {
+		headerRight += fmt.Sprintf("  \033[1;31m▲ %d approval\033[0m", approvals)
+	}
+	fmt.Fprintf(&b, "\033[1mFLEET\033[0m  \033[36m%s\033[0m  \033[2m(%s)\033[0m\n", projLabel, headerRight)
+	b.WriteString("\033[2m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
+
+	if len(report.Sessions) == 0 {
+		b.WriteString("\033[2mNo active FlightDeck sessions.\033[0m\n")
+	} else {
+		fmt.Fprintf(&b, "\033[2m%-11s %-18s %-12s %-18s %-7s %-4s %-7s %s\033[0m\n",
+			"HOST", "SESSION", "ROLE", "STATE", "AGENTS", "PRS", "TESTS", "STATUS / ALERT")
+		for _, s := range report.Sessions {
+			agents := formatAgentsSummary(s)
+			prs := "-"
+			if s.OpenPRs >= 0 {
+				prs = strconv.Itoa(s.OpenPRs)
+			}
+			tests := s.TestsStatus
+			if tests == "" {
+				tests = "-"
+			}
+			stateCell := formatANSIState(s.State, 18)
+			testsCell := formatANSITests(tests, 7)
+			detail := formatStatusOrAlert(s)
+			if s.State == "approval_needed" {
+				detail = "\033[33m" + detail + "\033[0m"
+			}
+			fmt.Fprintf(&b, "%-11s %-18s %-12s %s %-7s %-4s %s %s\n",
+				truncateFleetCol(s.Host, 11),
+				truncateFleetCol(s.Session, 18),
+				truncateFleetCol(s.Role, 12),
+				stateCell,
+				agents,
+				prs,
+				testsCell,
+				detail,
+			)
+		}
+	}
+
+	if len(report.UnreachableHosts) > 0 {
+		parts := make([]string, 0, len(report.UnreachableHosts))
+		for _, u := range report.UnreachableHosts {
+			parts = append(parts, fmt.Sprintf("%s (%s)", u.Host, truncateFleetCol(u.Error, 32)))
+		}
+		fmt.Fprintf(&b, "\n\033[2mUnreachable hosts: %s\033[0m\n", strings.Join(parts, ", "))
+	}
+	return b.String()
+}
+
+func writeUnreachablePlain(b *strings.Builder, hosts []UnreachableHost) {
+	if len(hosts) == 0 {
+		return
+	}
+	b.WriteString("\nUnreachable hosts:\n")
+	for _, h := range hosts {
+		fmt.Fprintf(b, "  - %s: %s\n", h.Host, h.Error)
+	}
+}
+
+func formatAgentsSummary(s FleetSession) string {
+	if s.TotalWorkers == 0 && s.ActiveWorkers == 0 && s.WaitingWorkers == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%da/%dw", s.ActiveWorkers, s.WaitingWorkers)
+}
+
+func formatStatusOrAlert(s FleetSession) string {
+	if s.State == "approval_needed" {
+		if s.Escalation != "" {
+			return "▲ APPROVAL NEEDED: " + s.Escalation
+		}
+		return "▲ APPROVAL NEEDED"
+	}
+	if s.LatestStatus != "" {
+		return singleLineSummary(s.LatestStatus, 60)
+	}
+	return "-"
+}
+
+func formatANSIState(state string, width int) string {
+	label := state
+	var colour string
+	switch state {
+	case "approval_needed":
+		label = "▲ APPROVAL NEEDED"
+		colour = "\033[1;31m"
+	case "error":
+		colour = "\033[31m"
+	case "working", "bg-cmd":
+		colour = "\033[32m"
+	case "waiting":
+		colour = "\033[33m"
+	default:
+		colour = "\033[2m"
+	}
+	padded := padVisible(label, width)
+	return colour + padded + "\033[0m"
+}
+
+func formatANSITests(tests string, width int) string {
+	padded := padVisible(tests, width)
+	switch tests {
+	case "PASS":
+		return "\033[32m" + padded + "\033[0m"
+	case "FAIL":
+		return "\033[31m" + padded + "\033[0m"
+	case "TIMEOUT":
+		return "\033[33m" + padded + "\033[0m"
+	case "RUNNING":
+		return "\033[36m" + padded + "\033[0m"
+	default:
+		return "\033[2m" + padded + "\033[0m"
+	}
+}
+
+func padVisible(s string, width int) string {
+	runes := []rune(s)
+	if len(runes) >= width {
+		return string(runes[:width])
+	}
+	return s + strings.Repeat(" ", width-len(runes))
+}
+
+func truncateFleetCol(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	if max <= 1 {
+		return string(runes[:max])
+	}
+	return string(runes[:max-1]) + "…"
+}
+
+func singleLineSummary(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return truncateFleetCol(s, max)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// FleetSendOptions configures FleetSend.
+type FleetSendOptions struct {
+	Project  string
+	Host     string
+	Session  string
+	Message  string
+	Runner   FleetRunner
+	StateDir string
+}
+
+// FleetSend delivers a message to the orchestrator pane of a live FlightDeck
+// session, strictly enforcing that the target session belongs to opts.Project.
+func FleetSend(opts FleetSendOptions) error {
+	project := strings.TrimSpace(opts.Project)
+	if project == "" {
+		return errors.New("fleet send requires a project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+	}
+	if err := ValidateProjectName(project); err != nil {
+		return err
+	}
+	session := strings.TrimSpace(opts.Session)
+	if session == "" {
+		return errors.New("fleet send requires a target session")
+	}
+	if strings.TrimSpace(opts.Message) == "" {
+		return errors.New("fleet send requires a non-empty message")
+	}
+
+	runner := opts.Runner
+	if runner == nil {
+		runner = &rexFleetRunner{}
+	}
+
+	report := DiscoverFleet(FleetOptions{
+		Project:   project,
+		LocalOnly: opts.Host == "local",
+		Runner:    runner,
+		StateDir:  opts.StateDir,
+	})
+
+	var matches []FleetSession
+	for _, s := range report.Sessions {
+		if s.Session != session {
+			continue
+		}
+		if opts.Host != "" && s.Host != opts.Host {
+			continue
+		}
+		matches = append(matches, s)
+	}
+
+	if len(matches) == 0 {
+		return fmt.Errorf("refusing to send to %q: not a live session in project %q", session, project)
+	}
+	if len(matches) > 1 {
+		hosts := make([]string, 0, len(matches))
+		for _, m := range matches {
+			hosts = append(hosts, m.Host)
+		}
+		return fmt.Errorf("session %q matches multiple hosts in project %q (%s); specify --host", session, project, strings.Join(hosts, ", "))
+	}
+
+	target := matches[0]
+	return runner.SendToBlock(target.Host, target.Session, "orchestrator", opts.Message)
+}

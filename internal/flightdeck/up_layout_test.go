@@ -309,6 +309,53 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 	}
 }
 
+func TestBuildSessionCreateRequestProjectAndRole(t *testing.T) {
+	opts := UpOptions{
+		Project: "FlightDeck",
+		Role:    "pm",
+	}
+	req := BuildSessionCreateRequest(
+		opts,
+		"FD-FlightDeck",
+		"/tmp/work/FlightDeck",
+		"/usr/local/bin/flightdeck",
+		"Gemini 4 Neon (Medium)",
+		"gemini-4-neon-high",
+		"gemini-4-hydrogen-medium",
+		"",
+		BackendAgy,
+		MergePolicyAuto,
+	)
+
+	outer := req.InitialWindows[0].Layout.Split
+	orch := outer.Before.Block
+	if got := orch.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("orchestrator FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	}
+	if got := orch.Options.Env["FLIGHTDECK_ROLE"]; got != "pm" {
+		t.Fatalf("orchestrator FLIGHTDECK_ROLE = %q, want pm", got)
+	}
+
+	right := outer.After.Split
+	agents := right.Before.Block
+	if got := agents.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("agents FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	}
+	if !containsArgPair(agents.Options.Command, "--project", "FlightDeck") {
+		t.Fatalf("agents command missing --project FlightDeck: %v", agents.Options.Command)
+	}
+
+	lower := right.After.Split
+	prs := lower.Before.Block
+	if got := prs.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("prs FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	}
+	tests := lower.After.Block
+	if got := tests.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("tests FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	}
+}
+
 func containsArg(args []string, target string) bool {
 	for _, a := range args {
 		if a == target {
