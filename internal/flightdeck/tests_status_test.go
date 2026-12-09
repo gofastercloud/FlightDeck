@@ -1,7 +1,10 @@
 package flightdeck
 
 import (
+	"bytes"
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +97,21 @@ func TestFormatTestStatusOSC(t *testing.T) {
 		}
 	})
 
+	t.Run("timeout", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status:   "TIMEOUT",
+			Duration: 3 * time.Minute,
+		})
+		kv := parseSingleOSC7501(t, seq)
+		if kv["state"] != "blocked" || kv["app"] != "flightdeck-tests" {
+			t.Fatalf("unexpected timeout kv: %v", kv)
+		}
+		msg, err := base64.StdEncoding.DecodeString(kv["msg"])
+		if err != nil || string(msg) != "TIMEOUT (3m0s)" {
+			t.Fatalf("unexpected timeout msg: %q err=%v", string(msg), err)
+		}
+	})
+
 	t.Run("none", func(t *testing.T) {
 		seq := FormatTestStatusOSC(TestResult{Status: "NONE"})
 		kv := parseSingleOSC7501(t, seq)
@@ -101,4 +119,72 @@ func TestFormatTestStatusOSC(t *testing.T) {
 			t.Fatalf("unexpected none kv: %v", kv)
 		}
 	})
+}
+
+func TestDefaultTestTimeoutFor(t *testing.T) {
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, ".flightdeck.env")
+	if err := os.WriteFile(envFile, []byte("FLIGHTDECK_TEST_TIMEOUT=7m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Env var overrides .flightdeck.env and platform defaults.
+	got := defaultTestTimeoutFor("linux", "arm64", dir, func(k string) string {
+		if k == "FLIGHTDECK_TEST_TIMEOUT" {
+			return "90s"
+		}
+		return ""
+	})
+	if got != 90*time.Second {
+		t.Fatalf("env override: got %s, want 90s", got)
+	}
+
+	// 2. .flightdeck.env overrides platform defaults.
+	got = defaultTestTimeoutFor("darwin", "arm64", dir, func(string) string { return "" })
+	if got != 7*time.Minute {
+		t.Fatalf(".flightdeck.env override: got %s, want 7m", got)
+	}
+
+	// 3. linux/arm64 defaults to 5m when no env or .flightdeck.env is set.
+	emptyDir := t.TempDir()
+	got = defaultTestTimeoutFor("linux", "arm64", emptyDir, func(string) string { return "" })
+	if got != 5*time.Minute {
+		t.Fatalf("linux/arm64 default: got %s, want 5m", got)
+	}
+
+	// 4. Other platforms default to 3m.
+	got = defaultTestTimeoutFor("darwin", "arm64", emptyDir, func(string) string { return "" })
+	if got != 3*time.Minute {
+		t.Fatalf("default: got %s, want 3m", got)
+	}
+}
+
+func TestRenderTestBoardTimeoutBadge(t *testing.T) {
+	out := RenderTestBoard(TestResult{
+		Status:   "TIMEOUT",
+		Cmd:      "go test ./...",
+		Duration: 3 * time.Minute,
+	}, time.Now())
+	if !strings.Contains(out, "\033[1;33m▲ TIMEOUT\033[0m") {
+		t.Fatalf("expected amber TIMEOUT badge in output:\n%s", out)
+	}
+	if strings.Contains(out, "● FAIL") {
+		t.Fatalf("did not expect red FAIL badge in TIMEOUT output:\n%s", out)
+	}
+}
+
+func TestRunTestBoardTimeoutExit124(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	code := RunTestBoard(dir, "sleep 2", 50*time.Millisecond, 100*time.Millisecond, true, &buf)
+	if code != 124 {
+		t.Fatalf("exit code = %d, want 124; output:\n%s", code, buf.String())
+	}
+	out := buf.String()
+	if !strings.Contains(out, "▲ TIMEOUT") {
+		t.Fatalf("expected TIMEOUT badge in output:\n%s", out)
+	}
+	if !strings.Contains(out, "[flightdeck] test command timed out after 100ms") {
+		t.Fatalf("expected timeout message in output:\n%s", out)
+	}
 }

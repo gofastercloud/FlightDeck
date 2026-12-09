@@ -296,8 +296,11 @@ func TestRunTestBoardTimeout(t *testing.T) {
 	dir := t.TempDir()
 	var out bytes.Buffer
 	code := RunTestBoard(dir, "sleep 5", time.Second, 150*time.Millisecond, true, &out)
-	if code != 1 {
-		t.Fatalf("expected exit code 1 on timeout, got %d", code)
+	if code != 124 {
+		t.Fatalf("expected exit code 124 on timeout, got %d", code)
+	}
+	if !strings.Contains(out.String(), "▲ TIMEOUT") {
+		t.Fatalf("expected amber TIMEOUT badge in output:\n%s", out.String())
 	}
 	if !strings.Contains(out.String(), "timed out after") {
 		t.Fatalf("expected timeout notice in output:\n%s", out.String())
@@ -408,6 +411,9 @@ func TestEnsureCosRules(t *testing.T) {
 		"core.hooksPath",
 		"lightweight",
 		"cannot afford to fail",
+		"--delete-branch",
+		"ARM64",
+		".githooks/pre-push",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)

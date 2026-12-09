@@ -196,13 +196,7 @@ func main() {
 		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
 		cmdOverride := fs.String("cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
-		defaultTimeout := 3 * time.Minute
-		if v := os.Getenv("FLIGHTDECK_TEST_TIMEOUT"); v != "" {
-			if d, err := time.ParseDuration(v); err == nil && d > 0 {
-				defaultTimeout = d
-			}
-		}
-		timeout := fs.Duration("timeout", defaultTimeout, "max duration for a single test run")
+		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via FLIGHTDECK_TEST_TIMEOUT, .flightdeck.env, or platform default)")
 		_ = fs.Parse(args)
 
 		workdir := strings.TrimSpace(*workdirFlag)
@@ -214,19 +208,24 @@ func main() {
 			}
 		}
 
+		resolvedTimeout := *timeoutFlag
+		if resolvedTimeout <= 0 {
+			resolvedTimeout = flightdeck.DefaultTestTimeout(workdir)
+		}
+
 		var resumeToken string
 		var sigCh <-chan os.Signal
 		if !*once {
 			resumeToken = rexosc.ConsumeResumeToken()
 			absDir := absWorkingDir(workdir)
-			argv := flightdeck.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, *timeout)
+			argv := flightdeck.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
 			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absDir)
 			var stop func()
 			sigCh, stop = watchExitSignals()
 			defer stop()
 		}
 
-		code := flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *timeout, *once, os.Stdout)
+		code := flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
 		clearResumeOnInterrupt(sigCh, resumeToken)
 		os.Exit(code)
 
@@ -334,17 +333,25 @@ func main() {
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 		last := fs.Int("last", 1, "number of recent swarms to include")
+		defaultCwd, _ := os.Getwd()
+		cwd := fs.String("cwd", defaultCwd, "scope retro to swarms touching this working directory")
+		all := fs.Bool("all", false, "include swarms across all workspaces (disables --cwd scoping)")
 		_ = fs.Parse(args)
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
 			os.Exit(1)
 		}
+		retroOpts := flightdeck.RetroOptions{
+			Workdir: *cwd,
+			Last:    *last,
+			All:     *all,
+		}
 		var swarms []flightdeck.RetroSwarm
 		if backend == flightdeck.BackendClaude {
-			swarms, err = flightdeck.CollectRetroClaude(*claudeDir, *last)
+			swarms, err = flightdeck.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
 		} else {
-			swarms, err = flightdeck.CollectRetro(*brainDir, *last)
+			swarms, err = flightdeck.CollectRetroWithOptions(*brainDir, retroOpts)
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)

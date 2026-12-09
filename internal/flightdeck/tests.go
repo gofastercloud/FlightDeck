@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -145,9 +146,36 @@ func RepoFingerprint(workdir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// DefaultTestTimeout resolves the per-run timeout for workdir.
+// Precedence: FLIGHTDECK_TEST_TIMEOUT env var -> .flightdeck.env FLIGHTDECK_TEST_TIMEOUT -> 5m on linux/arm64 -> 3m default.
+func DefaultTestTimeout(workdir string) time.Duration {
+	return defaultTestTimeoutFor(runtime.GOOS, runtime.GOARCH, workdir, os.Getenv)
+}
+
+func defaultTestTimeoutFor(goos, goarch, workdir string, getenv func(string) string) time.Duration {
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("FLIGHTDECK_TEST_TIMEOUT")); v != "" {
+			if d, err := time.ParseDuration(v); err == nil && d > 0 {
+				return d
+			}
+		}
+	}
+	if workdir != "" {
+		if v := strings.TrimSpace(readFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_TIMEOUT")); v != "" {
+			if d, err := time.ParseDuration(v); err == nil && d > 0 {
+				return d
+			}
+		}
+	}
+	if goos == "linux" && goarch == "arm64" {
+		return 5 * time.Minute
+	}
+	return 3 * time.Minute
+}
+
 // TestResult holds the latest test run state.
 type TestResult struct {
-	Status   string // PASS, FAIL, RUNNING, NONE
+	Status   string // PASS, FAIL, TIMEOUT, RUNNING, NONE
 	Cmd      string
 	LastRun  time.Time
 	Duration time.Duration
@@ -162,6 +190,8 @@ func RenderTestBoard(res TestResult, now time.Time) string {
 		badge = "\033[1;32m● PASS\033[0m"
 	case "FAIL":
 		badge = "\033[1;31m● FAIL\033[0m"
+	case "TIMEOUT":
+		badge = "\033[1;33m▲ TIMEOUT\033[0m"
 	case "RUNNING":
 		badge = "\033[1;33m◌ RUNNING…\033[0m"
 	default:
@@ -203,7 +233,7 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 		poll = 3 * time.Second
 	}
 	if timeout <= 0 {
-		timeout = 3 * time.Minute
+		timeout = DefaultTestTimeout(workdir)
 	}
 
 	if !once {
@@ -249,7 +279,7 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 		res.LastRun = time.Now()
 		res.Output = string(raw)
 		if ctx.Err() == context.DeadlineExceeded {
-			res.Status = "FAIL"
+			res.Status = "TIMEOUT"
 			res.Output = strings.TrimRight(res.Output, "\n") + fmt.Sprintf("\n[flightdeck] test command timed out after %s\n", timeout)
 		} else if err != nil {
 			res.Status = "FAIL"
@@ -262,10 +292,14 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 	lastFP := RepoFingerprint(workdir)
 	execTests()
 	if once {
-		if res.Status == "FAIL" {
+		switch res.Status {
+		case "TIMEOUT":
+			return 124
+		case "FAIL":
 			return 1
+		default:
+			return 0
 		}
-		return 0
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -316,6 +350,12 @@ func FormatTestStatusOSC(res TestResult) string {
 			State: "done",
 			App:   "flightdeck-tests",
 			Msg:   fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond)),
+		})
+	case "TIMEOUT":
+		return rexosc.FormatStatus(rexosc.StatusRecord{
+			State: "blocked",
+			App:   "flightdeck-tests",
+			Msg:   fmt.Sprintf("TIMEOUT (%s)", res.Duration.Round(100*time.Millisecond)),
 		})
 	case "FAIL":
 		msg := summariseTestFailure(res.Output)
