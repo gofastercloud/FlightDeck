@@ -180,3 +180,199 @@ func TestRunDoctorFailures(t *testing.T) {
 		t.Errorf("expected flightdeck-cos.md FAIL, got %+v", byName["flightdeck-cos.md"])
 	}
 }
+
+func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
+	t.Helper()
+	home := t.TempDir()
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(filepath.Join(claudeDir, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	settings := `{
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "hooks": {
+    "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command", "command": "flightdeck hook working"}]}],
+    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "flightdeck hook stop"}]}]
+  }
+}`
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeDir, "flightdeck-cos.md"), []byte("# Claude CoS rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	skillDst := filepath.Join(claudeDir, "skills", "rex")
+	if symlinkSkill {
+		skillSrc := filepath.Join(home, ".agents", "skills", "rex")
+		if err := os.MkdirAll(skillSrc, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skillSrc, "SKILL.md"), []byte("# Rex skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(skillSrc, skillDst); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.MkdirAll(skillDst, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skillDst, "SKILL.md"), []byte("# Rex skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
+func TestRunDoctorClaudeAllPass(t *testing.T) {
+	home := setupValidClaudeDoctorHome(t, true)
+	results := RunDoctor(DoctorOptions{
+		Home:       home,
+		Backend:    BackendClaude,
+		BlinktAddr: "127.0.0.1:8789",
+		LookPath: func(name string) (string, error) {
+			return "/usr/local/bin/" + name, nil
+		},
+		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "claude" && len(args) > 0 && args[0] == "--help" {
+				return []byte("Usage: claude [options]\n  --teammate-mode <mode>\n"), nil
+			}
+			return []byte("Logged in to github.com"), nil
+		},
+		ProbeHTTP: func(addr string) bool {
+			return true
+		},
+	})
+
+	if len(results) != 8 {
+		t.Fatalf("expected 8 check results, got %d", len(results))
+	}
+	if code := DoctorExitCode(results); code != 0 {
+		t.Fatalf("expected exit code 0, got %d", code)
+	}
+	for _, r := range results {
+		if r.Status != CheckPass {
+			t.Errorf("check %s expected PASS, got %s (%s)", r.Name, r.Status, r.Detail)
+		}
+	}
+
+	if !strings.Contains(results[6].Detail, "->") {
+		t.Errorf("expected symlink target in rex skill detail, got %q", results[6].Detail)
+	}
+
+	rendered := RenderDoctor(results)
+	if !strings.Contains(rendered, "8 passed, 0 warnings, 0 failed") {
+		t.Errorf("unexpected rendered summary:\n%s", rendered)
+	}
+}
+
+func TestRunDoctorClaudeAgentTeamsUnavailableFails(t *testing.T) {
+	home := setupValidClaudeDoctorHome(t, false)
+
+	// Case 1: claude present, but --help lacks --teammate-mode.
+	results := RunDoctor(DoctorOptions{
+		Home:    home,
+		Backend: BackendClaude,
+		LookPath: func(name string) (string, error) {
+			return "/usr/local/bin/" + name, nil
+		},
+		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "claude" {
+				return []byte("Usage: claude [options]\n  --model <model>\n"), nil
+			}
+			return []byte("Logged in"), nil
+		},
+		ProbeHTTP: func(addr string) bool { return false },
+	})
+
+	if code := DoctorExitCode(results); code != 1 {
+		t.Fatalf("expected exit code 1 when --teammate-mode missing, got %d", code)
+	}
+	byName := map[string]CheckResult{}
+	for _, r := range results {
+		byName[r.Name] = r
+	}
+	if byName["claude"].Status != CheckPass {
+		t.Errorf("expected claude PASS, got %+v", byName["claude"])
+	}
+	if byName["claude teams"].Status != CheckFail || !strings.Contains(byName["claude teams"].Detail, "--teammate-mode") {
+		t.Errorf("expected claude teams FAIL mentioning --teammate-mode, got %+v", byName["claude teams"])
+	}
+
+	// Case 2: claude binary missing from PATH -> both claude and claude teams FAIL.
+	resultsMissing := RunDoctor(DoctorOptions{
+		Home:    home,
+		Backend: BackendClaude,
+		LookPath: func(name string) (string, error) {
+			if name == "claude" {
+				return "", errors.New("not found")
+			}
+			return "/usr/local/bin/" + name, nil
+		},
+		RunCmd:    func(name string, args ...string) ([]byte, error) { return []byte("ok"), nil },
+		ProbeHTTP: func(addr string) bool { return false },
+	})
+	if code := DoctorExitCode(resultsMissing); code != 1 {
+		t.Fatalf("expected exit code 1 when claude missing, got %d", code)
+	}
+	byNameMissing := map[string]CheckResult{}
+	for _, r := range resultsMissing {
+		byNameMissing[r.Name] = r
+	}
+	if byNameMissing["claude"].Status != CheckFail {
+		t.Errorf("expected claude FAIL, got %+v", byNameMissing["claude"])
+	}
+	if byNameMissing["claude teams"].Status != CheckFail {
+		t.Errorf("expected claude teams FAIL, got %+v", byNameMissing["claude teams"])
+	}
+}
+
+func TestRunDoctorClaudeSettingsMissingEnvOrHooks(t *testing.T) {
+	home := setupValidClaudeDoctorHome(t, false)
+	// Missing CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS and Stop hook.
+	badSettings := `{
+  "env": {},
+  "hooks": {
+    "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command", "command": "flightdeck hook working"}]}]
+  }
+}`
+	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(badSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	results := RunDoctor(DoctorOptions{
+		Home:    home,
+		Backend: BackendClaude,
+		LookPath: func(name string) (string, error) {
+			return "/usr/local/bin/" + name, nil
+		},
+		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "claude" {
+				return []byte("--teammate-mode"), nil
+			}
+			return []byte("ok"), nil
+		},
+		ProbeHTTP: func(addr string) bool { return false },
+	})
+
+	if code := DoctorExitCode(results); code != 1 {
+		t.Fatalf("expected exit code 1, got %d", code)
+	}
+	var settingsRes CheckResult
+	for _, r := range results {
+		if r.Name == "settings.json" {
+			settingsRes = r
+			break
+		}
+	}
+	if settingsRes.Status != CheckFail {
+		t.Fatalf("expected settings.json FAIL, got %+v", settingsRes)
+	}
+	if !strings.Contains(settingsRes.Detail, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") || !strings.Contains(settingsRes.Detail, "hooks.Stop") {
+		t.Errorf("expected settings.json detail to mention missing env and Stop hook, got %q", settingsRes.Detail)
+	}
+}

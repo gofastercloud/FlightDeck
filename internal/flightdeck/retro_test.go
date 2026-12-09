@@ -183,3 +183,217 @@ func TestRenderRetroEmpty(t *testing.T) {
 		t.Fatalf("unexpected empty render: %q", got)
 	}
 }
+
+func writeClaudeTeamFixture(t *testing.T, claudeDir, teamID, configJSON string, inboxes map[string]string, modTime time.Time) {
+	t.Helper()
+	teamDir := filepath.Join(claudeDir, "teams", teamID)
+	inboxesDir := filepath.Join(teamDir, "inboxes")
+	if err := os.MkdirAll(inboxesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(teamDir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(configJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(cfgPath, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range inboxes {
+		p := filepath.Join(inboxesDir, name+".json")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func writeClaudeTranscriptFixture(t *testing.T, claudeDir, cwd, sessionID, lines string, modTime time.Time) {
+	t.Helper()
+	projDir := filepath.Join(claudeDir, "projects", "-encoded-"+filepath.Base(cwd))
+	if cwd != "" {
+		// Use exact dash encoding when cwd is provided.
+		projDir = filepath.Join(claudeDir, "projects", encodeTestClaudePath(cwd))
+	}
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tPath := filepath.Join(projDir, sessionID+".jsonl")
+	if err := os.WriteFile(tPath, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tPath, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func encodeTestClaudePath(cwd string) string {
+	clean := filepath.Clean(cwd)
+	var b strings.Builder
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+func TestCollectRetroClaudeOrderingAndTelemetry(t *testing.T) {
+	claudeDir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	older := now.Add(-2 * time.Hour)
+	newer := now.Add(-10 * time.Minute)
+
+	leadCwd := "/repo/flightdeck"
+	worktreeCwd := "/repo/flightdeck-wt"
+
+	// Older team.
+	writeClaudeTeamFixture(t, claudeDir, "team-old", `{
+  "name": "Old Claude Epic",
+  "leadAgentId": "team-lead@team-old",
+  "leadSessionId": "sess-old-lead",
+  "members": [
+    {"agentId": "team-lead@team-old", "name": "team-lead", "agentType": "team-lead", "model": "sonnet", "cwd": "/repo/old"}
+  ]
+}`, nil, older)
+	writeClaudeTranscriptFixture(t, claudeDir, "/repo/old", "sess-old-lead",
+		`{"type":"assistant","sessionId":"sess-old-lead","cwd":"/repo/old","message":{"id":"m-old","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50}}}`,
+		older)
+
+	// Newer team with lead, cto, worker-inherit (same cwd as lead), and worker-wt (different cwd).
+	writeClaudeTeamFixture(t, claudeDir, "team-new", `{
+  "name": "Claude Agent Teams",
+  "leadAgentId": "team-lead@team-new",
+  "leadSessionId": "sess-new-lead-1234",
+  "members": [
+    {"agentId": "team-lead@team-new", "name": "team-lead", "agentType": "team-lead", "model": "sonnet", "cwd": "`+leadCwd+`"},
+    {"agentId": "cto@team-new", "name": "cto", "agentType": "cto", "model": "opus", "cwd": "`+leadCwd+`", "sessionId": "sess-new-cto"},
+    {"agentId": "worker-inherit@team-new", "name": "worker-inherit", "agentType": "general-purpose", "model": "sonnet", "cwd": "`+leadCwd+`", "sessionId": "sess-new-winh"},
+    {"agentId": "worker-wt@team-new", "name": "worker-wt", "agentType": "general-purpose", "model": "sonnet", "cwd": "`+worktreeCwd+`", "sessionId": "sess-new-wwt"}
+  ]
+}`, map[string]string{
+		"team-lead": `[
+  {"from": "cto", "text": "@team-lead plan ready", "timestamp": "2026-12-09T01:00:00Z"},
+  {"from": "worker-wt", "text": "{\"type\":\"idle_notification\"}", "timestamp": "2026-12-09T01:05:00Z"},
+  {"from": "worker-wt", "text": "PR opened", "timestamp": "2026-12-09T01:10:00Z"}
+]`,
+		"cto": `[
+  {"from": "team-lead", "text": "Build PR 4", "timestamp": "2026-12-09T00:50:00Z"},
+  {"from": "worker-wt", "text": "PR opened", "timestamp": "2026-12-09T01:10:00Z"}
+]`,
+		"worker-wt": `[
+  {"from": "cto", "text": "@worker-wt go", "timestamp": "2026-12-09T01:01:00Z"}
+]`,
+	}, older) // config/inboxes older, transcript newer -> UpdatedAt uses newer.
+
+	// Lead edited a repo file + a .claude/ file (only repo file counts -> !edit(1)).
+	writeClaudeTranscriptFixture(t, claudeDir, leadCwd, "sess-new-lead-1234", strings.Join([]string{
+		`{"type":"assistant","sessionId":"sess-new-lead-1234","cwd":"` + leadCwd + `","message":{"id":"ml-1","model":"claude-sonnet-4-6","usage":{"input_tokens":5000,"cache_creation_input_tokens":5000,"cache_read_input_tokens":90000,"output_tokens":400},"content":[{"type":"tool_use","id":"tl-1","name":"Write","input":{"file_path":"` + filepath.Join(claudeDir, "plans", "plan.md") + `"}},{"type":"tool_use","id":"tl-2","name":"Edit","input":{"file_path":"/repo/flightdeck/main.go"}}]}}`,
+	}, "\n"), newer)
+
+	// CTO had 160k peak context (ctx>=150k), same cwd as lead (must NOT flag inherit).
+	writeClaudeTranscriptFixture(t, claudeDir, leadCwd, "sess-new-cto", strings.Join([]string{
+		`{"type":"assistant","sessionId":"sess-new-cto","cwd":"` + leadCwd + `","message":{"id":"mc-1","model":"claude-opus-4-6","usage":{"input_tokens":20000,"cache_creation_input_tokens":20000,"cache_read_input_tokens":120000,"output_tokens":300},"content":[{"type":"tool_use","id":"tc-1","name":"Read","input":{"file_path":"/repo/flightdeck/README.md"}}]}}`,
+	}, "\n"), older)
+
+	// worker-wt: streaming duplicate message.id + duplicate tool_use.id, 1 explicit compact_boundary followed by drop (1 compaction, not 2),
+	// 1 API error, then 260k -> 60k implicit drop (2nd compaction).
+	writeClaudeTranscriptFixture(t, claudeDir, worktreeCwd, "sess-new-wwt", strings.Join([]string{
+		`{"type":"assistant","sessionId":"sess-new-wwt","cwd":"` + worktreeCwd + `","message":{"id":"mw-1","model":"claude-sonnet-4-6","usage":{"input_tokens":10000,"cache_creation_input_tokens":10000,"cache_read_input_tokens":80000,"output_tokens":50},"content":[{"type":"tool_use","id":"tw-1","name":"Read","input":{"file_path":"/repo/flightdeck-wt/a.go"}}]}}`,
+		`{"type":"assistant","sessionId":"sess-new-wwt","cwd":"` + worktreeCwd + `","message":{"id":"mw-1","model":"claude-sonnet-4-6","usage":{"input_tokens":10000,"cache_creation_input_tokens":10000,"cache_read_input_tokens":80000,"output_tokens":200},"content":[{"type":"tool_use","id":"tw-1","name":"Read","input":{"file_path":"/repo/flightdeck-wt/a.go"}}]}}`,
+		`{"type":"system","subtype":"compact_boundary","sessionId":"sess-new-wwt"}`,
+		`{"type":"assistant","sessionId":"sess-new-wwt","isApiErrorMessage":true,"message":{"id":"mw-2","usage":{"input_tokens":5000,"cache_creation_input_tokens":5000,"cache_read_input_tokens":20000,"output_tokens":100},"content":[]}}`,
+		`{"type":"assistant","sessionId":"sess-new-wwt","message":{"id":"mw-3","usage":{"input_tokens":30000,"cache_creation_input_tokens":30000,"cache_read_input_tokens":200000,"output_tokens":400},"content":[{"type":"tool_use","id":"tw-2","name":"Edit","input":{"file_path":"/repo/flightdeck-wt/b.go"}}]}}`,
+		`{"type":"assistant","sessionId":"sess-new-wwt","message":{"id":"mw-4","usage":{"input_tokens":5000,"cache_creation_input_tokens":5000,"cache_read_input_tokens":50000,"output_tokens":100},"content":[]}}`,
+	}, "\n"), newer)
+
+	// last=1 -> only newer team.
+	swarms, err := CollectRetroClaude(claudeDir, 1)
+	if err != nil {
+		t.Fatalf("CollectRetroClaude error: %v", err)
+	}
+	if len(swarms) != 1 {
+		t.Fatalf("expected 1 swarm, got %d", len(swarms))
+	}
+	s := swarms[0]
+	if s.Title != "Claude Agent Teams" || s.CoordConvID != "sess-new-lead-1234" || s.BoardHead != 4 {
+		t.Fatalf("unexpected swarm header: %+v", s)
+	}
+	if len(s.Agents) != 4 {
+		t.Fatalf("expected 4 agents, got %d", len(s.Agents))
+	}
+
+	// Verify sort order: chief, cto, worker-inherit, worker-wt.
+	if s.Agents[0].Role != "chief" || s.Agents[0].Name != "Chief of Staff" {
+		t.Errorf("expected Chief of Staff first, got %+v", s.Agents[0])
+	}
+	if s.Agents[1].Role != "cto" || s.Agents[1].Name != "cto" {
+		t.Errorf("expected cto second, got %+v", s.Agents[1])
+	}
+	if s.Agents[2].Name != "worker-inherit" || s.Agents[3].Name != "worker-wt" {
+		t.Errorf("unexpected worker order: %s, %s", s.Agents[2].Name, s.Agents[3].Name)
+	}
+
+	chief := s.Agents[0]
+	if chief.RepoEdits != 1 || chief.CachePct != 90 || chief.BoardPosts != 1 || chief.Tools != 2 {
+		t.Errorf("unexpected chief metrics: %+v", chief)
+	}
+	if strings.Join(chief.Flags, ",") != "!edit(1)" {
+		t.Errorf("expected chief flags [!edit(1)], got %v", chief.Flags)
+	}
+
+	cto := s.Agents[1]
+	if cto.BoardPosts != 2 || strings.Join(cto.Flags, ",") != "ctx>=150k" {
+		t.Errorf("unexpected cto metrics/flags: %+v", cto)
+	}
+
+	wInh := s.Agents[2]
+	if wInh.WorkspaceMode != "inherit" || strings.Join(wInh.Flags, ",") != "inherit" {
+		t.Errorf("expected worker-inherit to flag inherit, got %+v", wInh)
+	}
+
+	wWt := s.Agents[3]
+	if wWt.Turns != 4 || wWt.Tools != 2 || wWt.PeakContext != 260_000 || wWt.CachePct != 77 || wWt.Errors != 1 || wWt.Compactions != 2 || wWt.BoardPosts != 1 || wWt.RepoEdits != 1 {
+		t.Errorf("unexpected worker-wt metrics: %+v", wWt)
+	}
+	if strings.Join(wWt.Flags, ",") != "ctx>=250k" {
+		t.Errorf("expected worker-wt flags [ctx>=250k], got %v", wWt.Flags)
+	}
+
+	md := RenderRetro(swarms)
+	for _, want := range []string{
+		"## Claude Agent Teams (sess-new)",
+		"| Chief of Staff | chief | sonnet | 1 | 2 | 100k | 90% | 0 | 0 | 1 | !edit(1) |",
+		"| worker-wt | worker | sonnet | 4 | 2 | 260k | 77% | 1 | 2 | 1 | ctx>=250k |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("rendered Markdown missing %q:\n%s", want, md)
+		}
+	}
+
+	// last=2 returns both teams newest-first.
+	all, err := CollectRetroClaude(claudeDir, 2)
+	if err != nil {
+		t.Fatalf("CollectRetroClaude(2) error: %v", err)
+	}
+	if len(all) != 2 || all[0].CoordConvID != "sess-new-lead-1234" || all[1].CoordConvID != "sess-old-lead" {
+		t.Errorf("unexpected ordering for last=2: %+v", all)
+	}
+}
+
+func TestCollectRetroClaudeEmpty(t *testing.T) {
+	swarms, err := CollectRetroClaude(t.TempDir(), 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if swarms != nil {
+		t.Fatalf("expected nil swarms, got %+v", swarms)
+	}
+	if got := RenderRetro(swarms); got != "No swarm runs found.\n" {
+		t.Fatalf("unexpected empty render: %q", got)
+	}
+}
