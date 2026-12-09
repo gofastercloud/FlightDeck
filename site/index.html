@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck | Chief of Staff Workspace for Rex, Antigravity, and Claude Code</title>
-  <meta name="description" content="A persistent 4-pane Chief of Staff, CTO, and parallel Builder cockpit for Rex with Google Antigravity CLI and Claude Code Agent Teams.">
+  <title>FlightDeck | Parallel engineering teams for Antigravity and Claude Code</title>
+  <meta name="description" content="Ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams. Keeps agent context small across isolated worktrees using official CLI hooks.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
@@ -19,11 +19,11 @@
   <header class="site-header" id="site-header">
     <div class="header-inner">
       <a class="site-logo" href="#top" aria-current="page">
-        <svg class="logo-mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="2" y="3" width="9" height="18" rx="2" fill="currentColor"></rect>
-          <rect x="13" y="3" width="9" height="9" rx="2" fill="currentColor" opacity="0.82"></rect>
-          <rect x="13" y="14" width="9" height="3" rx="1.2" fill="currentColor" opacity="0.56"></rect>
-          <rect x="13" y="18.5" width="9" height="2.5" rx="1.2" fill="currentColor" opacity="0.38"></rect>
+        <svg class="logo-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="3" y="4" width="10" height="24" rx="2.5" fill="currentColor"></rect>
+          <rect x="15.5" y="4" width="13.5" height="12" rx="2.5" fill="currentColor" opacity="0.82"></rect>
+          <rect x="15.5" y="18" width="13.5" height="4.5" rx="1.5" fill="#fbbf24"></rect>
+          <rect x="15.5" y="24" width="13.5" height="4" rx="1.5" fill="#34d399"></rect>
         </svg>
         <span>FlightDeck</span>
       </a>
@@ -45,338 +45,539 @@
         </button>
 
         <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="#telemetry-proof">Context proof</a></li>
+          <li><a href="#quality">Code quality</a></li>
+          <li><a href="#backends">Antigravity &amp; Claude</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
-          <li><a href="#hierarchy">CoS and CTO</a></li>
-          <li><a href="#workspace">Workspace</a></li>
-          <li><a href="#telemetry">Telemetry</a></li>
-          <li><a href="#reference">Reference</a></li>
-          <li><a href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a></li>
+          <li><a href="#reference">CLI reference</a></li>
+          <li><a class="nav-github" href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
     </div>
   </header>
 
   <main id="main">
+    <!-- Hero + Cinema Video Stage -->
     <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="hero-backdrop" aria-hidden="true"></div>
       <div class="hero-shell">
-        <h1 id="hero-title">Command your agents without losing the terminal</h1>
-        <p class="hero-copy">
-          Pair Rex with Google Antigravity CLI (<code>agy</code>, default) or Claude Code Agent Teams (<code>--backend claude</code>) into a persistent four-pane cockpit with an always-available Chief of Staff, autonomous CTO PR reviews, live telemetry, and automated tests.
-        </p>
-        <div class="hero-action">
-          <a class="primary-cta" href="#quickstart">Get started</a>
+        <div class="hero-eyebrow">
+          <span class="eyebrow-badge">Google Antigravity (<code>agy</code>)</span>
+          <span class="eyebrow-badge eyebrow-badge-emerald">Claude Code Agent Teams</span>
+          <span class="eyebrow-badge eyebrow-badge-muted">Official surfaces only</span>
         </div>
 
-        <figure class="demo-stage">
-          <video
-            controls
-            playsinline
-            width="1376"
-            height="816"
-            poster="./media/flightdeck-demo.png"
-            preload="metadata"
-          >
-            <source src="./media/flightdeck-demo.webm" type="video/webm">
-            <source src="./media/flightdeck-demo.mp4" type="video/mp4">
-            <track src="./media/flightdeck-demo.vtt" kind="captions" srclang="en" label="English">
-          </video>
-          <figcaption class="demo-caption">
-            Live four-pane FlightDeck workspace on Rex: interactive Chief of Staff on the left, responsive agent dashboard, GitHub PR board, and test runner on the right.
+        <h1 id="hero-title">Ship tested pull requests in parallel from one command</h1>
+
+        <p class="hero-copy">
+          FlightDeck turns <code>agy</code> or Claude Code into a structured engineering team inside Rex. Drop one brief, let isolated worktree builders write small pull requests, and have a dedicated CTO check every diff against your tests before it lands.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn-primary" href="#quickstart">Start in 60 seconds</a>
+          <a class="btn-secondary" href="#telemetry-proof">Inspect real retro numbers</a>
+        </div>
+
+        <div class="hero-command" aria-label="Primary launch command">
+          <code id="cmd-hero">flightdeck up</code>
+          <span class="hero-cmd-sep" aria-hidden="true">|</span>
+          <code id="cmd-hero-claude">flightdeck up --backend claude</code>
+          <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy flightdeck up command">Copy</button>
+        </div>
+
+        <figure class="cinema-stage">
+          <div class="cinema-frame">
+            <video
+              id="demo-video"
+              controls
+              playsinline
+              width="1376"
+              height="816"
+              poster="./media/flightdeck-demo.png"
+              preload="metadata"
+              aria-describedby="demo-transcript"
+            >
+              <source src="./media/flightdeck-demo.webm" type="video/webm">
+              <source src="./media/flightdeck-demo.mp4" type="video/mp4">
+              <track src="./media/flightdeck-demo.vtt" kind="captions" srclang="en" label="English" default>
+            </video>
+          </div>
+
+          <div class="chapter-bar" role="group" aria-label="Jump to video chapter">
+            <button class="chapter-btn is-active" type="button" data-seek="0"><span>01</span> Overview</button>
+            <button class="chapter-btn" type="button" data-seek="6.45"><span>02</span> Plain brief</button>
+            <button class="chapter-btn" type="button" data-seek="14.13"><span>03</span> Parallel context</button>
+            <button class="chapter-btn" type="button" data-seek="25.02"><span>04</span> CTO review &amp; card</button>
+            <button class="chapter-btn" type="button" data-seek="37.17"><span>05</span> Live GridPulse</button>
+            <button class="chapter-btn" type="button" data-seek="50.78"><span>06</span> Launch</button>
+          </div>
+
+          <figcaption class="cinema-caption">
+            <span>Full run from one brief to a live multi-region failover simulator built across four parallel PRs.</span>
+            <details class="transcript-disclosure" id="demo-transcript">
+              <summary>Read transcript</summary>
+              <ol class="transcript-list">
+                <li>FlightDeck turns Google Antigravity and Claude Code into a parallel engineering team in one command.</li>
+                <li>Run flightdeck up and drop a plain-English brief. Your Chief of Staff scopes the spec and hands it to a dedicated CTO.</li>
+                <li>Your CTO splits the work across four isolated git worktrees. Each builder stays under seventy thousand tokens, hitting over ninety percent cache with zero compactions.</li>
+                <li>Builders open small, focused pull requests. The CTO verifies each diff against your tests, merges clean work, and raises a four-line approval card before anything risky lands.</li>
+                <li>Seconds later, GridPulse is live with passing tests. Knock out Europe West and traffic reroutes around the outage with zero dropped requests. Crank the surge slider to triple load, and the cluster absorbs it live.</li>
+                <li>Cleaner pull requests and real parallel speed, built on official Antigravity and Claude Code hooks. Run flightdeck up.</li>
+              </ol>
+            </details>
           </figcaption>
         </figure>
       </div>
     </section>
 
-    <section class="section" id="quickstart" aria-labelledby="quickstart-heading">
+    <!-- Real Retro Telemetry Proof -->
+    <section class="section reveal" id="telemetry-proof" aria-labelledby="retro-heading">
       <div class="section-shell">
-        <h2 id="quickstart-heading">Install and launch in three steps</h2>
-        <p class="section-intro">
-          Install once, register hooks automatically, and launch any repository into its own persistent four-pane Rex session.
-        </p>
+        <div class="section-head">
+          <p class="section-kicker">Measured from real runs</p>
+          <h2 id="retro-heading">Context stays lean even across 15 shipped pull requests</h2>
+          <p class="section-intro">
+            Long agent chats slow down and drop details once context grows past 150k tokens. In run <code>095cd493</code>, FlightDeck built its own Claude Code backend, transcript scanner, escalation banners, and merge-policy guardrails in two and a half hours. These numbers come straight from <code>flightdeck retro</code>.
+          </p>
+        </div>
 
-        <div class="prereq-callout" role="note" aria-label="Prerequisites">
+        <div class="kpi-strip" role="list" aria-label="Verified retro metrics from run 095cd493">
+          <div class="kpi-card" role="listitem">
+            <span class="kpi-value">15 PRs</span>
+            <span class="kpi-label">Merged in 2h 29m</span>
+            <span class="kpi-detail">+6,958 / -305 lines across 74 files</span>
+          </div>
+          <div class="kpi-card kpi-card-emerald" role="listitem">
+            <span class="kpi-value">0</span>
+            <span class="kpi-label">Context compactions</span>
+            <span class="kpi-detail">Across 20 agents, 607 turns, 970 tool calls</span>
+          </div>
+          <div class="kpi-card" role="listitem">
+            <span class="kpi-value">59k</span>
+            <span class="kpi-label">Median builder peak context</span>
+            <span class="kpi-detail">31k to 104k across 15 isolated worktrees</span>
+          </div>
+          <div class="kpi-card kpi-card-emerald" role="listitem">
+            <span class="kpi-value">94%</span>
+            <span class="kpi-label">Average CTO cache hit rate</span>
+            <span class="kpi-detail">93% to 95% across 4 clean epic rotations</span>
+          </div>
+        </div>
+
+        <div class="retro-console">
+          <div class="retro-toolbar">
+            <div class="retro-tabs" role="tablist" aria-label="Filter retro telemetry by role">
+              <button class="retro-tab" type="button" role="tab" id="tab-all" aria-selected="true" data-retro-filter="all">All 20 agents</button>
+              <button class="retro-tab" type="button" role="tab" id="tab-builders" aria-selected="false" data-retro-filter="worker">15 Builders</button>
+              <button class="retro-tab" type="button" role="tab" id="tab-ctos" aria-selected="false" data-retro-filter="cto">4 Rotated CTOs</button>
+              <button class="retro-tab" type="button" role="tab" id="tab-chief" aria-selected="false" data-retro-filter="chief">Chief of Staff</button>
+            </div>
+            <div class="retro-legend" aria-hidden="true">
+              <span><i class="legend-dot dot-ok"></i> Lean (&lt;150k)</span>
+              <span><i class="legend-dot dot-warn"></i> Rotation band (150k to 249k)</span>
+            </div>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="retro-table-caption" class="table-wrapper">
+            <table class="responsive-table retro-table">
+              <caption id="retro-table-caption">Verified telemetry from flightdeck retro (run 095cd493)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Agent</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Turns / Tools</th>
+                  <th scope="col">Peak context (250k scale)</th>
+                  <th scope="col">Cache</th>
+                  <th scope="col">Compactions</th>
+                </tr>
+              </thead>
+              <tbody id="retro-tbody">
+                <!-- Populated statically & enhanced interactively from verified run 095cd493 -->
+                <tr data-role="chief">
+                  <th scope="row">Chief of Staff</th>
+                  <td><span class="role-pill role-chief">chief</span></td>
+                  <td class="mono">60 / 49</td>
+                  <td><div class="ctx-cell"><span class="mono">87k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:34.8%"></div></div></div></td>
+                  <td class="mono">81%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="cto">
+                  <th scope="row">cto</th>
+                  <td><span class="role-pill role-cto">cto</span></td>
+                  <td class="mono">59 / 93</td>
+                  <td><div class="ctx-cell"><span class="mono">162k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:64.8%"></div></div></div></td>
+                  <td class="mono">93%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="cto">
+                  <th scope="row">cto-2</th>
+                  <td><span class="role-pill role-cto">cto</span></td>
+                  <td class="mono">57 / 93</td>
+                  <td><div class="ctx-cell"><span class="mono">182k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:72.8%"></div></div></div></td>
+                  <td class="mono">94%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="cto">
+                  <th scope="row">cto-3</th>
+                  <td><span class="role-pill role-cto">cto</span></td>
+                  <td class="mono">42 / 90</td>
+                  <td><div class="ctx-cell"><span class="mono">193k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:77.2%"></div></div></div></td>
+                  <td class="mono">93%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="cto">
+                  <th scope="row">cto-4</th>
+                  <td><span class="role-pill role-cto">cto</span></td>
+                  <td class="mono">57 / 94</td>
+                  <td><div class="ctx-cell"><span class="mono">210k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:84.0%"></div></div></div></td>
+                  <td class="mono">95%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">backend-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">17 / 28</td>
+                  <td><div class="ctx-cell"><span class="mono">67k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:26.8%"></div></div></div></td>
+                  <td class="mono">89%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">claude-scanner-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">40 / 44</td>
+                  <td><div class="ctx-cell"><span class="mono">67k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:26.8%"></div></div></div></td>
+                  <td class="mono">93%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">claude-teams-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">24 / 35</td>
+                  <td><div class="ctx-cell"><span class="mono">72k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:28.8%"></div></div></div></td>
+                  <td class="mono">91%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">cli-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">29 / 34</td>
+                  <td><div class="ctx-cell"><span class="mono">59k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:23.6%"></div></div></div></td>
+                  <td class="mono">91%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">dash-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">31 / 48</td>
+                  <td><div class="ctx-cell"><span class="mono">64k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:25.6%"></div></div></div></td>
+                  <td class="mono">92%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">docs-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">15 / 27</td>
+                  <td><div class="ctx-cell"><span class="mono">46k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:18.4%"></div></div></div></td>
+                  <td class="mono">88%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">doctor-retro-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">22 / 47</td>
+                  <td><div class="ctx-cell"><span class="mono">104k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:41.6%"></div></div></div></td>
+                  <td class="mono">92%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">escalation-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">46 / 87</td>
+                  <td><div class="ctx-cell"><span class="mono">93k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:37.2%"></div></div></div></td>
+                  <td class="mono">88%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">governance-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">10 / 19</td>
+                  <td><div class="ctx-cell"><span class="mono">34k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:13.6%"></div></div></div></td>
+                  <td class="mono">83%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">policy-cli-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">24 / 52</td>
+                  <td><div class="ctx-cell"><span class="mono">78k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:31.2%"></div></div></div></td>
+                  <td class="mono">91%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">prs-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">15 / 31</td>
+                  <td><div class="ctx-cell"><span class="mono">42k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:16.8%"></div></div></div></td>
+                  <td class="mono">81%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">rules-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">10 / 20</td>
+                  <td><div class="ctx-cell"><span class="mono">33k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:13.2%"></div></div></div></td>
+                  <td class="mono">72%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">signals-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">22 / 39</td>
+                  <td><div class="ctx-cell"><span class="mono">45k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:18.0%"></div></div></div></td>
+                  <td class="mono">89%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">site-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">11 / 15</td>
+                  <td><div class="ctx-cell"><span class="mono">31k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:12.4%"></div></div></div></td>
+                  <td class="mono">83%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">telemetry-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">16 / 25</td>
+                  <td><div class="ctx-cell"><span class="mono">43k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:17.2%"></div></div></div></td>
+                  <td class="mono">88%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="retro-footnote" id="retro-summary">
+            All 20 agents from run 095cd493: 0 compactions, 0 Chief of Staff repo edits, and 0 worktree leaks. 10 of 15 builders finished with zero errors.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Code Quality & Developer Experience -->
+    <section class="section section-alt reveal" id="quality" aria-labelledby="quality-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">Code quality and control</p>
+          <h2 id="quality-heading">Smaller pull requests with a real review gate</h2>
+          <p class="section-intro">
+            Fast generation only helps if the code holds up under review. FlightDeck pairs strict worktree isolation with a dedicated CTO review loop and explicit merge policies so broken or out-of-scope changes stay off <code>main</code>.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">01</span>
+            <h3>Isolated worktrees, focused pull requests</h3>
+            <p>
+              Each builder gets its own branch, worktree, file ownership list, and exact verification command. Sibling tasks run side by side without stepping on each other or producing tangled 3,000-line diffs.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">02</span>
+            <h3>CTO review and test parity before merge</h3>
+            <p>
+              Builders never push to <code>main</code> or merge their own work. The CTO inspects every PR diff, mirrors your workflow checks and race-tested suites locally, tags merges as <code>Approved by CTO</code>, and cleans up finished worktrees.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">03</span>
+            <h3>Structured four-line escalations</h3>
+            <p>
+              When a change touches security, breaking APIs, CI pipelines, or a gated merge policy, the CTO stops and posts a four-line Escalation Card. The dashboard flashes an approval banner until you sign off.
+            </p>
+          </article>
+        </div>
+
+        <div class="policy-playground">
+          <div class="policy-controls">
+            <h3>Choose how tightly you gate merges</h3>
+            <p>Pass <code>--merge-policy</code> at launch or set <code>FLIGHTDECK_MERGE_POLICY</code> per repo.</p>
+
+            <div class="policy-tabs" role="tablist" aria-label="Select merge policy">
+              <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="false" data-policy="auto"><code>auto</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-ci" aria-selected="true" data-policy="ci-green"><code>ci-green</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-human" aria-selected="false" data-policy="human-approval"><code>human-approval</code></button>
+            </div>
+
+            <div class="policy-desc" id="policy-desc" aria-live="polite">
+              <strong><code>flightdeck up --merge-policy ci-green</code></strong>
+              <p>The CTO runs local checks and waits for GitHub Actions (<code>gh pr checks</code>) to pass before merging routine PRs. Security, breaking API, and infra changes still escalate to you.</p>
+            </div>
+          </div>
+
+          <div class="escalation-preview" aria-label="Live approval banner and four-line Escalation Card preview">
+            <div class="preview-banner" id="preview-banner">
+              <span class="banner-icon" aria-hidden="true">▲</span>
+              <span id="preview-banner-text">APPROVAL NEEDED: cto: PR #4 failover thresholds (CI green)</span>
+            </div>
+            <div class="preview-card">
+              <div class="preview-card-head">
+                <span class="mono">@cto to @coordinator</span>
+                <span class="preview-tag" id="preview-tag">[approval]</span>
+              </div>
+              <ol class="esc-lines" id="preview-lines">
+                <li><strong>Why this needs your approval:</strong> Production circuit-breaker trip threshold change (risk review)</li>
+                <li><strong>Blast radius:</strong> PR #4, +244/-12 across 3 files in <code>router/</code> and <code>chaos/</code></li>
+                <li><strong>Verification status:</strong> <code>go vet ./...</code> + <code>go test -race -count=1 ./...</code> PASS (3.8s); GitHub CI green</li>
+                <li><strong>Decision needed &amp; CTO recommendation:</strong> Approve merge of PR #4 to <code>main</code> (recommended)</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Official ToS-Compliant Backends -->
+    <section class="section reveal" id="backends" aria-labelledby="backends-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">Official CLIs, zero workarounds</p>
+          <h2 id="backends-heading">Built cleanly on Google Antigravity and Claude Code</h2>
+          <p class="section-intro">
+            FlightDeck stays inside upstream terms of service. It invokes only the unmodified <code>agy</code> and <code>claude</code> binaries over their official hooks, rules, skills, and native multi-agent teams.
+          </p>
+        </div>
+
+        <div class="backend-grid">
+          <article class="backend-card">
+            <div class="backend-head">
+              <div>
+                <h3>Google Antigravity CLI</h3>
+                <p class="backend-sub">Default backend (<code>--backend agy</code>)</p>
+              </div>
+              <span class="compliance-pill">Official hooks &amp; /swarm</span>
+            </div>
+            <ul class="backend-facts">
+              <li>Uses native Antigravity <code>/swarm</code> with isolated <code>workspace: "share"</code> git worktrees.</li>
+              <li>Tiered defaults: <code>Gemini 4 Neon (Medium)</code> for scoping, <code>gemini-4-neon-high</code> for CTO review, and <code>gemini-4-hydrogen-medium</code> for fast builders.</li>
+              <li>Reads local brain transcripts from disk and registers standard hooks in <code>~/.gemini/config/hooks.json</code>.</li>
+              <li>Never reads your OS keyring, extracts OAuth tokens, or wraps the CLI as a model proxy.</li>
+            </ul>
+            <div class="code-block">
+              <pre><code id="cmd-agy-backend">flightdeck install
+flightdeck doctor
+flightdeck up</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-agy-backend" aria-label="Copy Antigravity commands">Copy</button>
+            </div>
+          </article>
+
+          <article class="backend-card backend-card-claude">
+            <div class="backend-head">
+              <div>
+                <h3>Claude Code Agent Teams</h3>
+                <p class="backend-sub">Native backend (<code>--backend claude</code>)</p>
+              </div>
+              <span class="compliance-pill compliance-pill-emerald">Strict Agent Teams</span>
+            </div>
+            <ul class="backend-facts">
+              <li>Requires native Claude Code Agent Teams (<code>--teammate-mode</code> and <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>) and fails fast if absent, with no silent fallback to plain subagents.</li>
+              <li>Tiered defaults: <code>sonnet</code> for Chief of Staff, <code>opus</code> for CTO architecture and review, and <code>sonnet</code> for parallel builders.</li>
+              <li>Reads local <code>~/.claude/projects/</code> JSONL transcripts and <code>~/.claude/teams/</code> metadata directly from disk.</li>
+              <li>Strictly local telemetry with zero private Anthropic quota scraping or unofficial API calls.</li>
+            </ul>
+            <div class="code-block">
+              <pre><code id="cmd-claude-backend">flightdeck install --backend claude
+flightdeck doctor --backend claude
+flightdeck up --backend claude</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-claude-backend" aria-label="Copy Claude Code commands">Copy</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Effortless Quickstart -->
+    <section class="section section-alt reveal" id="quickstart" aria-labelledby="quickstart-heading">
+      <div class="section-shell">
+        <div class="quickstart-top">
+          <div class="section-head">
+            <p class="section-kicker">Developer experience</p>
+            <h2 id="quickstart-heading">From clone to a running workspace in three commands</h2>
+            <p class="section-intro">
+              Pick a backend to update the commands. FlightDeck registers the hooks, checks your setup with <code>doctor</code>, then opens a four-pane Rex session for any repo.
+            </p>
+          </div>
+
+          <div class="qs-switch" role="tablist" aria-label="Choose backend for quickstart commands">
+            <button class="qs-tab" type="button" role="tab" id="qs-agy" aria-selected="true" data-qs-backend="agy">Antigravity (<code>agy</code>)</button>
+            <button class="qs-tab" type="button" role="tab" id="qs-claude" aria-selected="false" data-qs-backend="claude">Claude Code</button>
+          </div>
+        </div>
+
+        <div class="prereq-bar" role="note" aria-label="Prerequisites">
           <strong>Prerequisites:</strong>
-          <code>Go 1.24+</code>, <code>rex 1.0+</code>, <code>agy</code> or <code>claude</code> with Agent Teams, authenticated <code>gh</code> CLI, and <code>flightdeck doctor</code> to verify your setup.
+          <code>Go 1.24+</code>, <code>rex 1.0+</code>, authenticated <code>gh</code> CLI, and either <code>agy</code> (v1.5+) or <code>claude</code> with Agent Teams enabled.
         </div>
 
         <ol class="steps-grid">
-          <li class="step-item">
-            <h3>1. Build and register hooks</h3>
-            <p>Compiles <code>~/.local/bin/flightdeck</code> and registers CoS rules and hooks for <code>agy</code> (default) or Claude Code Agent Teams (<code>--backend claude</code>, requiring <code>--teammate-mode</code> with zero subagent fallback).</p>
+          <li class="step-card">
+            <span class="step-index">01</span>
+            <h3>Install hooks and rules</h3>
+            <p id="qs-desc-1">Builds <code>~/.local/bin/flightdeck</code>, writes global CoS rules, and registers standard hooks in <code>~/.gemini/config/hooks.json</code>.</p>
             <div class="code-block">
-              <pre><code id="cmd-install">git clone https://github.com/gofastercloud/FlightDeck.git
-cd FlightDeck && ./install.sh
-# Or for Claude Code Agent Teams:
-flightdeck install --backend claude &amp;&amp; flightdeck doctor --backend claude</code></pre>
-              <button class="copy-btn" type="button" data-copy-target="cmd-install">Copy</button>
+              <pre><code id="qs-cmd-1">git clone https://github.com/gofastercloud/FlightDeck.git
+cd FlightDeck &amp;&amp; ./install.sh</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="qs-cmd-1" aria-label="Copy install step">Copy</button>
             </div>
           </li>
 
-          <li class="step-item">
-            <h3>2. Launch a repository workspace</h3>
-            <p>Creates a persistent <code>FD-&lt;repo&gt;</code> Rex session with all four panes wired to your target directory and GitHub remote.</p>
+          <li class="step-card">
+            <span class="step-index">02</span>
+            <h3>Verify your setup</h3>
+            <p id="qs-desc-2">Confirms Rex, your CLI binary, GitHub auth, hooks, and rules are ready before you open a session.</p>
             <div class="code-block">
-              <pre><code id="cmd-up">flightdeck up ~/Code/my-project owner/my-project
-# Or with Claude Code Agent Teams:
-flightdeck up --backend claude ~/Code/my-project owner/my-project</code></pre>
-              <button class="copy-btn" type="button" data-copy-target="cmd-up">Copy</button>
+              <pre><code id="qs-cmd-2">flightdeck doctor</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy doctor command">Copy</button>
             </div>
           </li>
 
-          <li class="step-item">
-            <h3>3. Inspect sessions, doctor, or retro</h3>
-            <p>Verify your environment, render any pane once, or summarise post-run telemetry and role adherence.</p>
+          <li class="step-card">
+            <span class="step-index">03</span>
+            <h3>Launch any repository</h3>
+            <p id="qs-desc-3">Opens a persistent <code>FD-&lt;repo&gt;</code> session with live agent telemetry, clickable PRs, and automatic test runs.</p>
             <div class="code-block">
-              <pre><code id="cmd-check">flightdeck doctor
-flightdeck dash --once
-flightdeck retro --last 2</code></pre>
-              <button class="copy-btn" type="button" data-copy-target="cmd-check">Copy</button>
+              <pre><code id="qs-cmd-3">flightdeck up ~/Code/my-project owner/my-project</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="qs-cmd-3" aria-label="Copy launch command">Copy</button>
             </div>
           </li>
         </ol>
       </div>
     </section>
 
-    <section class="section section-alt" id="hierarchy" aria-labelledby="hierarchy-heading">
+    <!-- Compact Reference Drawer -->
+    <section class="section reveal" id="reference" aria-labelledby="reference-heading">
       <div class="section-shell">
-        <h2 id="hierarchy-heading">Keep your Chief of Staff always available</h2>
-        <p class="section-intro">
-          Long compiler loops and deep refactors used to lock up the interactive prompt. FlightDeck separates conversation from execution across two clean management tiers inside native <code>/swarm</code>.
-        </p>
-
-        <div class="role-selector" role="radiogroup" aria-label="Select orchestration tier">
-          <label class="role-option">
-            <input type="radio" name="role-tier" value="cos" checked>
-            <span>Chief of Staff</span>
-          </label>
-          <label class="role-option">
-            <input type="radio" name="role-tier" value="cto">
-            <span>CTO / Tech Lead</span>
-          </label>
-          <label class="role-option">
-            <input type="radio" name="role-tier" value="builders">
-            <span>Builders</span>
-          </label>
+        <div class="section-head">
+          <p class="section-kicker">Reference</p>
+          <h2 id="reference-heading">CLI commands and environment variables</h2>
+          <p class="section-intro">
+            Everything runs from one <code>flightdeck</code> CLI, including standalone pane checks and post-run retrospectives.
+          </p>
         </div>
-
-        <div class="role-stage" id="role-stage" aria-live="polite">
-          <div class="role-panel" data-role-panel="cos">
-            <div class="role-summary">
-              <h3>Always responsive at the terminal</h3>
-              <p>
-                Runs interactively in the left <code>orchestrator</code> pane on a fast model (default <code>Gemini 4 Neon (Medium)</code>). Translates rough ideas and sudden pivots into crisp briefs, constraints, and acceptance criteria without stalling behind builds or compiler loops. Reuses <code>cto</code> within the same epic and rotates cleanly (<code>swarm kill cto</code> + fresh <code>swarm add</code> using a new roster name such as <code>cto-2</code>, since killed names remain reserved in <code>/swarm</code>) between unrelated feature epics or when <code>flightdeck dash</code> flags high per-turn context.
-              </p>
-            </div>
-            <dl class="role-facts">
-              <div>
-                <dt>Model flag</dt>
-                <dd><code>--cos-model</code> / <code>FLIGHTDECK_COS_MODEL</code></dd>
-              </div>
-              <div>
-                <dt>Hard boundary</dt>
-                <dd>Never edits repo code or runs long test suites directly</dd>
-              </div>
-              <div>
-                <dt>PR authority</dt>
-                <dd>Relays CTO escalations and user merge decisions</dd>
-              </div>
-              <div>
-                <dt>Rule source</dt>
-                <dd><code>~/.gemini/config/rules/flightdeck-cos.md</code></dd>
-              </div>
-            </dl>
-          </div>
-
-          <div class="role-panel" data-role-panel="cto" hidden>
-            <div class="role-summary">
-              <h3>Owns architecture, verification, and PR merges</h3>
-              <p>
-                Spawned as a per-epic <code>cto</code> worker on higher reasoning (default <code>gemini-4-neon-high</code>). Breaks briefs into parallel builder workstreams, delegates multi-step smoke-test suites and deep repo audits to short-lived <code>qa-builder</code> workers rather than burning 80+ tool calls itself, resolves merge conflicts, and reviews every builder pull request.
-              </p>
-            </div>
-            <dl class="role-facts">
-              <div>
-                <dt>Model flag</dt>
-                <dd><code>--cto-model</code> / <code>FLIGHTDECK_CTO_MODEL</code></dd>
-              </div>
-              <div>
-                <dt>PR merge authority</dt>
-                <dd>Reviews and merges verified, in-scope builder PRs directly via <code>gh pr merge</code></dd>
-              </div>
-              <div>
-                <dt>Escalation trigger</dt>
-                <dd>Escalates breaking changes, security/infra risk, or scope drift via a mandatory 4-line Escalation Card (1. Why this needs your approval, 2. Blast radius, 3. Verification status, 4. Decision needed &amp; CTO recommendation) with <code>[escalate]</code> / <code>[approval]</code> markers (cleared by <code>[resolved]</code> / <code>[approved]</code> / <code>[done]</code>)</dd>
-              </div>
-              <div>
-                <dt>Lifecycle cleanup</dt>
-                <dd>Reaps finished builders cleanly with <code>swarm kill</code> once merged; rotated cleanly per epic (<code>swarm kill cto</code> then a fresh roster name such as <code>cto-2</code>) to keep context sharp</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div class="role-panel" data-role-panel="builders" hidden>
-            <div class="role-summary">
-              <h3>Parallel execution in isolated git worktrees</h3>
-              <p>
-                Ephemeral <code>/swarm</code> workers spawned by <code>cto</code> on fast coding models (default <code>gemini-4-hydrogen-medium</code>). Each builder works on its own feature branch inside <code>workspace: "share"</code> without colliding with sibling tasks.
-              </p>
-            </div>
-            <dl class="role-facts">
-              <div>
-                <dt>Model flag</dt>
-                <dd><code>--worker-model</code> / <code>FLIGHTDECK_WORKER_MODEL</code></dd>
-              </div>
-              <div>
-                <dt>Workspace isolation</dt>
-                <dd><code>workspace: "share"</code> git worktrees on dedicated branches</dd>
-              </div>
-              <div>
-                <dt>PR boundary</dt>
-                <dd>Opens PRs via <code>gh pr create</code> and requests <code>@cto</code> review; never merges directly</dd>
-              </div>
-              <div>
-                <dt>Dashboard visibility</dt>
-                <dd>Indented directly beneath <code>cto</code> in <code>flightdeck dash</code></dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="workspace" aria-labelledby="workspace-heading">
-      <div class="section-shell">
-        <h2 id="workspace-heading">Four panes built for real runs</h2>
-        <p class="section-intro">
-          Every pane uses the alternate screen buffer for flicker-free redraws with zero scrollback pollution, and adapts automatically from greenfield repositories with no initial commit to mature multi-service codebases.
-        </p>
-
-        <div class="layout-diagram" aria-label="Four-pane Rex workspace layout">
-          <div class="pane-box pane-orchestrator">
-            <span class="pane-name">orchestrator</span>
-            <span class="pane-meta">45% width, full height</span>
-            <p>Interactive Chief of Staff session. Always ready for your next steer.</p>
-          </div>
-          <div class="pane-right-stack">
-            <div class="pane-box pane-agents">
-              <span class="pane-name">agents</span>
-              <span class="pane-meta">55% width, 50% height</span>
-              <p>3-tier responsive Go dashboard, quota burn rate, swarm board feed, and Blinkt! driver.</p>
-            </div>
-            <div class="pane-box pane-prs">
-              <span class="pane-name">prs</span>
-              <span class="pane-meta">55% width, 25% height</span>
-              <p>Clickable OSC 8 GitHub PR list with dynamic remote detection and 5-minute <code>MERGED</code> retention (<code>Approved by CTO</code> / <code>Approved by Owner</code>).</p>
-            </div>
-            <div class="pane-box pane-tests">
-              <span class="pane-name">tests</span>
-              <span class="pane-meta">55% width, 25% height</span>
-              <p>Greenfield-ready test watcher with <code>.flightdeck.env</code> support and run timeout.</p>
-            </div>
-          </div>
-        </div>
-
-        <div tabindex="0" role="region" aria-labelledby="panes-table-caption" class="table-wrapper">
-          <table class="responsive-table panes-table">
-            <caption id="panes-table-caption">FlightDeck Rex pane layout and behaviour</caption>
-            <thead>
-              <tr>
-                <th scope="col">Pane</th>
-                <th scope="col">Command</th>
-                <th scope="col">Greenfield behaviour</th>
-                <th scope="col">Refresh control</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><code>orchestrator</code></th>
-                <td><code>agy --model &lt;cos&gt;</code></td>
-                <td>Loads global CoS rules automatically on any directory</td>
-                <td>Interactive prompt</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>agents</code></th>
-                <td><code>flightdeck dash</code></td>
-                <td>Tracks CoS, CTO, builders, subagents, and external sessions</td>
-                <td>2s tick and <code>SIGWINCH</code> resize</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>prs</code></th>
-                <td><code>flightdeck prs</code></td>
-                <td>Re-probes <code>gh repo view</code> once a remote exists; retains <code>MERGED</code> PRs for 5 minutes with <code>Approved by CTO</code> / <code>Approved by Owner</code> attribution</td>
-                <td>30s poll or press <code>r</code></td>
-              </tr>
-              <tr>
-                <th scope="row"><code>tests</code></th>
-                <td><code>flightdeck tests</code></td>
-                <td>Fingerprints unborn repos before first commit; respects <code>.flightdeck.env</code></td>
-                <td>3s fingerprint poll or press <code>r</code></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section class="section section-alt" id="telemetry" aria-labelledby="telemetry-heading">
-      <div class="section-shell">
-        <h2 id="telemetry-heading">Live dashboard, quota burn rate, and Blinkt! LEDs</h2>
-        <p class="section-intro">
-          <code>flightdeck dash</code> reads local Antigravity brain transcripts or Claude Code JSONL logs directly from disk with zero polling hacks, adapting cleanly across wide monitors, split panes, and narrow terminals. The Claude backend reports token, cache, and context telemetry locally with no private quota scraping.
-        </p>
-
-        <div class="feature-columns">
-          <article class="feature-column">
-            <h3>3-tier responsive terminal layout</h3>
-            <p>
-              Listens for live <code>SIGWINCH</code> resize events and switches automatically between a two-column wide view, standard medium view, and compact single-column view without clipping active data or leaking headers into scrollback, capping <code>KILLED</code> worker rows to the 3 most recent with a compact <code>+N more killed</code> summary across responsive layouts.
-            </p>
-          </article>
-
-          <article class="feature-column">
-            <h3>Context telemetry, role adherence, and approvals</h3>
-            <p>
-              Distinguishes actively working agents from parked waiting workers, renders builders indented beneath <code>cto</code>, tracks true per-turn context-window telemetry (<code>input + cache_read</code> tokens, flagging amber <code>&gt;=150k</code> and red <code>&gt;=250k</code> with <code>[ctx ...]</code> badges) so it is obvious when to rotate <code>cto</code>, flags inline role-adherence issues (<code>[!edit]</code> when CoS edits a repo file; <code>[inherit]</code> when a live builder lacks worktree/share isolation), renders a live amber/red <code>▲ APPROVAL NEEDED:</code> banner right above <code>SWARM BOARD</code> across <code>wide</code>, <code>medium</code>, and <code>compact</code> layouts (for both <code>agy</code> <code>/swarm</code> and <code>claude</code> Agent Teams), preserves meaningful finished-worker <code>LAST ACTION</code> summaries from <code>board.jsonl</code> (never overwritten by <code>swarm_wait</code>), surfaces unread board posts (<code>[*N]</code>), and displays 5-hour and weekly quota burn rate with depletion ETA.
-            </p>
-          </article>
-
-          <article class="feature-column">
-            <h3>Smart test runner with timeout safety</h3>
-            <p>
-              Detects project tests in strict order: <code>--cmd</code>, <code>.flightdeck.env</code>, <code>./scripts/flightdeck_test.sh</code>, <code>./scripts/test.sh</code>, <code>Makefile</code>, <code>go.mod</code> (with <code>-timeout 2m</code>), <code>pytest</code>, and <code>package.json</code>, guarded by a configurable execution timeout.
-            </p>
-          </article>
-
-          <article class="feature-column">
-            <h3>Optional Blinkt! LED strip signals</h3>
-            <p>
-              When <code>blinkt-status</code> runs on localhost, FlightDeck leases the LED strip during active runs: cyan bar for working agents, pulsing blue while CoS works, flashing red when your reply is needed, and green or red wipes as builders start and finish.
-            </p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="reference" aria-labelledby="reference-heading">
-      <div class="section-shell">
-        <h2 id="reference-heading">CLI flags and environment reference</h2>
-        <p class="section-intro">
-          Every subcommand runs from the single <code>flightdeck</code> binary using only official Antigravity or Claude Code customisation surfaces (<code>--backend agy</code> remains the default).
-        </p>
 
         <div class="accordion">
           <details open>
-            <summary>Subcommands and key flags</summary>
+            <summary>Subcommands and flags</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches the four-pane <code>FD-&lt;repo&gt;</code> workspace. Supports <code>--backend agy|claude</code>, <code>--merge-policy auto|ci-green|human-approval</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
-                <li><code>flightdeck dash</code>: Runs the live agent dashboard and Blinkt! driver. Supports <code>--backend agy|claude</code>, <code>--session</code>, <code>--brain</code>, <code>--claude-dir</code>, <code>--workdir</code>, <code>--lookback</code>, <code>--since-now</code>, <code>--interval</code>, <code>--quota-interval</code>, <code>--blinkt</code>, and <code>--once</code>.</li>
-                <li><code>flightdeck prs [OWNER/REPO...]</code>: Renders the clickable OSC 8 Pull Request board. Supports <code>--interval</code> and <code>--once</code>.</li>
-                <li><code>flightdeck tests [WORKDIR]</code>: Runs the auto-updating test board. Supports <code>--cmd</code>, <code>--poll</code>, <code>--timeout</code>, and <code>--once</code>.</li>
-                <li><code>flightdeck install</code>: Registers hooks, CoS rules, and the Rex skill for <code>--backend agy</code> (default) or <code>--backend claude</code> (<code>~/.claude/settings.json</code> with <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>).</li>
-                <li><code>flightdeck doctor</code>: Verifies Rex, backend CLI (including <code>--teammate-mode</code> Agent Teams check for <code>claude</code>, with zero subagent fallback), <code>gh auth</code>, hooks/settings, CoS rules, Rex skill, and Blinkt!. Supports <code>--backend agy|claude</code>.</li>
-                <li><code>flightdeck retro</code>: Summarises recent <code>/swarm</code> or Claude Agent Teams telemetry, errors, compactions, and role adherence. Supports <code>--backend agy|claude</code>, <code>--brain</code>, <code>--claude-dir</code>, and <code>--last</code>.</li>
-                <li><code>flightdeck ls</code>: Lists active <code>FD-*</code> Rex sessions.</li>
+                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches a persistent <code>FD-&lt;repo&gt;</code> Rex session. Accepts <code>--backend agy|claude</code>, <code>--merge-policy auto|ci-green|human-approval</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
+                <li><code>flightdeck dash</code>: Live responsive dashboard tracking context usage, cache hit rates, role adherence (<code>[!edit]</code>, <code>[inherit]</code>), live approval banners, and optional Blinkt! LED signals. Supports <code>--backend agy|claude</code>, <code>--once</code>, <code>--brain</code>, and <code>--claude-dir</code>.</li>
+                <li><code>flightdeck prs [OWNER/REPO...]</code>: Clickable OSC 8 GitHub PR board with dynamic remote detection and 5-minute merged retention showing <code>Approved by CTO</code> or <code>Approved by Owner</code>.</li>
+                <li><code>flightdeck tests [WORKDIR]</code>: Auto-detects test runners from <code>.flightdeck.env</code>, scripts, <code>Makefile</code>, <code>go.mod</code>, <code>pytest</code>, or <code>package.json</code> with configurable timeouts.</li>
+                <li><code>flightdeck retro [--last N]</code>: Summarises turns, tool calls, peak context, cache hit rate, compactions, and role adherence from local transcripts.</li>
+                <li><code>flightdeck doctor</code> / <code>flightdeck install</code> / <code>flightdeck ls</code>: Verifies dependencies, configures official hooks, and lists active <code>FD-*</code> sessions.</li>
               </ul>
             </div>
           </details>
@@ -386,28 +587,24 @@ flightdeck retro --last 2</code></pre>
             <div class="details-body">
               <ul>
                 <li><code>FLIGHTDECK_BACKEND</code>: Agent backend (<code>agy</code> or <code>claude</code>, default <code>agy</code>).</li>
-                <li><code>FLIGHTDECK_MERGE_POLICY</code>: CTO PR merge guardrail (<code>auto</code>, <code>ci-green</code>, or <code>human-approval</code>, default <code>auto</code>).</li>
-                <li><code>FLIGHTDECK_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>; falls back to deprecated <code>BUILDER_SESSION</code>).</li>
-                <li><code>FLIGHTDECK_COS_MODEL</code>: Interactive Chief of Staff model (default <code>Gemini 4 Neon (Medium)</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
-                <li><code>FLIGHTDECK_CTO_MODEL</code>: Persistent CTO model (default <code>gemini-4-neon-high</code> on <code>agy</code>, <code>opus</code> on <code>claude</code>).</li>
-                <li><code>FLIGHTDECK_WORKER_MODEL</code>: Default Builder model (default <code>gemini-4-hydrogen-medium</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
-                <li><code>FLIGHTDECK_TEST_CMD</code>: Override the auto-detected test command; also read dynamically from <code>.flightdeck.env</code> in the project root.</li>
-                <li><code>FLIGHTDECK_TEST_TIMEOUT</code>: Maximum duration per test run (default <code>3m</code>).</li>
-                <li><code>FLIGHTDECK_NATIVE_OSC7501</code>: Set to <code>1</code> to skip emitting OSC 7501 from <code>flightdeck hook</code> when the runtime handles it natively.</li>
-                <li><code>BLINKT_ADDR</code>: Blinkt control API address (default <code>127.0.0.1:8789</code>).</li>
-                <li><code>FLIGHTDECK_REPOS</code>: Space-separated <code>owner/repo</code> list for <code>flightdeck prs</code> (falls back to deprecated <code>AGY_REPOS</code>).</li>
+                <li><code>FLIGHTDECK_MERGE_POLICY</code>: CTO merge guardrail (<code>auto</code>, <code>ci-green</code>, or <code>human-approval</code>, default <code>auto</code>).</li>
+                <li><code>FLIGHTDECK_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>).</li>
+                <li><code>FLIGHTDECK_COS_MODEL</code> / <code>FLIGHTDECK_CTO_MODEL</code> / <code>FLIGHTDECK_WORKER_MODEL</code>: Override default model tiers per role.</li>
+                <li><code>FLIGHTDECK_TEST_CMD</code> &amp; <code>FLIGHTDECK_TEST_TIMEOUT</code>: Override test command (also loaded dynamically from <code>.flightdeck.env</code>) and timeout (default <code>3m</code>).</li>
+                <li><code>FLIGHTDECK_REPOS</code>: Space-separated <code>owner/repo</code> list for <code>flightdeck prs</code>.</li>
+                <li><code>BLINKT_ADDR</code>: Optional local Blinkt! LED strip endpoint (default <code>127.0.0.1:8789</code>).</li>
               </ul>
             </div>
           </details>
 
           <details>
-            <summary>Cross-compiling for Raspberry Pi and Linux ARM64</summary>
+            <summary>Deploying to headless Linux or Raspberry Pi</summary>
             <div class="details-body">
-              <p>FlightDeck builds cleanly with <code>CGO_ENABLED=0</code> for headless Rex hosts such as Raspberry Pi over Tailscale:</p>
+              <p>Cross-compile cleanly for ARM64 Rex servers over Tailscale:</p>
               <div class="code-block">
                 <pre><code id="cmd-pi">make build-pi
 rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</code></pre>
-                <button class="copy-btn" type="button" data-copy-target="cmd-pi">Copy</button>
+                <button class="copy-btn" type="button" data-copy-target="cmd-pi" aria-label="Copy Raspberry Pi build commands">Copy</button>
               </div>
             </div>
           </details>
@@ -418,14 +615,15 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
 
   <footer class="site-footer">
     <div class="footer-shell">
-      <p>FlightDeck is open source under the MIT licence.</p>
-      <p>
-        <a href="https://github.com/gofastercloud/FlightDeck" rel="noopener">Repository</a>
-        <span aria-hidden="true"> · </span>
+      <div class="footer-brand">
+        <strong>FlightDeck</strong>
+        <span>Open source under the MIT licence.</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a>
         <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">README</a>
-        <span aria-hidden="true"> · </span>
         <a href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
-      </p>
+      </div>
     </div>
   </footer>
 </body>

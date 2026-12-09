@@ -1,39 +1,35 @@
 WEBVTT
 
-00:00:00.350 --> 00:00:08.056
-Meet FlightDeck. One zero-dependency Go binary
-turning Rex and Antigravity into a four-pane
-engineering cockpit.
+00:00:00.300 --> 00:00:06.334
+FlightDeck turns Google Antigravity and Claude
+Code into a parallel engineering team in one
+command.
 
-00:00:08.733 --> 00:00:18.059
-Ask your Chief of Staff to build Stratos, a
-full-stack orbital telemetry app with Nano
-Banana artwork. It briefs a persistent CTO and
-stays free for you.
+00:00:06.750 --> 00:00:13.908
+Run flightdeck up and drop a plain-English
+brief. Your Chief of Staff scopes the spec and
+hands it to a dedicated CTO.
 
-00:00:18.717 --> 00:00:29.557
-Zooming into the live agents panel. Your CTO
-fans out four builders in parallel across
-backend, frontend, artwork, and tests, with live
-cache and quota telemetry.
+00:00:14.433 --> 00:00:24.804
+Your CTO splits the work across four isolated
+git worktrees. Each builder stays under
+seventy thousand tokens, hitting over ninety
+percent cache with zero compactions.
 
-00:00:30.267 --> 00:00:41.917
-Builders open feature pull requests and request
-review. Your CTO checks every diff, verifies
-tests, and autonomously merges verified PRs,
-escalating only risky changes.
+00:00:25.317 --> 00:00:36.863
+Builders open small, focused pull requests.
+The CTO verifies each diff against your tests,
+merges clean work, and raises a four-line
+approval card before anything risky lands.
 
-00:00:42.617 --> 00:00:50.088
-Greenfield test detection turns green
-automatically, builders are reaped cleanly, and
-your Chief of Staff reports ready to ship.
+00:00:37.467 --> 00:00:50.136
+Seconds later, GridPulse is live with passing
+tests. Knock out Europe West and traffic
+reroutes around the outage with zero dropped
+requests. Crank the surge slider to triple
+load, and the cluster absorbs it live.
 
-00:00:50.333 --> 00:01:00.051
-And here is Stratos. Backend API, interactive
-telemetry console, and Nano Banana artwork,
-built, reviewed, and merged autonomously.
-
-00:01:00.717 --> 00:01:07.247
-Stay in command while your CTO and builders ship
-in parallel. Run flightdeck up and take the
-deck.
+00:00:51.083 --> 00:00:58.789
+Cleaner pull requests and real parallel speed,
+built on official Antigravity and Claude Code
+hooks. Run flightdeck up.
