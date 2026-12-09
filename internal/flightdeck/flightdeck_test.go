@@ -231,7 +231,15 @@ func TestEnsureCosRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing flightdeck-cos.md: %v", err)
 	}
-	if !strings.Contains(string(data), "Hard Boundary: No Hands on Keyboard") || !strings.Contains(string(data), `"cto"`) {
-		t.Fatalf("unexpected flightdeck-cos.md content:\n%s", string(data))
+	content := string(data)
+	for _, want := range []string{
+		"Hard Boundary: No Hands on Keyboard",
+		`"cto"`,
+		"swarm kill cto",
+		"qa-builder",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
+		}
 	}
 }
