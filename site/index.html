@@ -155,7 +155,7 @@ flightdeck tests --once .</code></pre>
             <div class="role-summary">
               <h3>Always responsive at the terminal</h3>
               <p>
-                Runs interactively in the left <code>orchestrator</code> pane on a fast model (default <code>Gemini 4 Neon (Medium)</code>). Translates rough ideas and sudden pivots into crisp briefs, constraints, and acceptance criteria without stalling behind builds or compiler loops.
+                Runs interactively in the left <code>orchestrator</code> pane on a fast model (default <code>Gemini 4 Neon (Medium)</code>). Translates rough ideas and sudden pivots into crisp briefs, constraints, and acceptance criteria without stalling behind builds or compiler loops. Reuses <code>cto</code> within the same epic and rotates cleanly (<code>swarm kill cto</code> + fresh <code>swarm add cto</code>) between unrelated feature epics or when <code>flightdeck dash</code> flags high per-turn context.
               </p>
             </div>
             <dl class="role-facts">
@@ -182,7 +182,7 @@ flightdeck tests --once .</code></pre>
             <div class="role-summary">
               <h3>Owns architecture, verification, and PR merges</h3>
               <p>
-                Spawned as a persistent <code>cto</code> worker on higher reasoning (default <code>gemini-4-neon-high</code>). Breaks briefs into parallel builder workstreams, resolves merge conflicts, runs verification gates, and reviews every builder pull request.
+                Spawned as a per-epic <code>cto</code> worker on higher reasoning (default <code>gemini-4-neon-high</code>). Breaks briefs into parallel builder workstreams, delegates multi-step smoke-test suites and deep repo audits to short-lived <code>qa-builder</code> workers rather than burning 80+ tool calls itself, resolves merge conflicts, and reviews every builder pull request.
               </p>
             </div>
             <dl class="role-facts">
@@ -200,7 +200,7 @@ flightdeck tests --once .</code></pre>
               </div>
               <div>
                 <dt>Lifecycle cleanup</dt>
-                <dd>Reaps finished builders cleanly with <code>swarm kill</code> once merged</dd>
+                <dd>Reaps finished builders cleanly with <code>swarm kill</code> once merged; rotated cleanly per epic (<code>swarm kill cto</code> then fresh <code>swarm add cto</code>) to keep context sharp</dd>
               </div>
             </dl>
           </div>
@@ -320,14 +320,14 @@ flightdeck tests --once .</code></pre>
           <article class="feature-column">
             <h3>3-tier responsive terminal layout</h3>
             <p>
-              Listens for live <code>SIGWINCH</code> resize events and switches automatically between a two-column wide view, standard medium view, and compact single-column view without clipping active data or leaking headers into scrollback.
+              Listens for live <code>SIGWINCH</code> resize events and switches automatically between a two-column wide view, standard medium view, and compact single-column view without clipping active data or leaking headers into scrollback, capping <code>KILLED</code> worker rows to the 3 most recent with a compact <code>+N more killed</code> summary across responsive layouts.
             </p>
           </article>
 
           <article class="feature-column">
             <h3>Accurate working and waiting counts</h3>
             <p>
-              Distinguishes actively working agents from parked waiting workers, renders builders indented beneath <code>cto</code>, surfaces unread swarm board posts (<code>[*N]</code>), and displays 5-hour and weekly quota burn rate with depletion ETA.
+              Distinguishes actively working agents from parked waiting workers, renders builders indented beneath <code>cto</code> with a subtle <code>&gt;=150k</code> per-turn input token high-context indicator on live agents so it is obvious when to rotate <code>cto</code>, preserves meaningful finished-worker <code>LAST ACTION</code> summaries from <code>board.jsonl</code> (never overwritten by <code>swarm_wait</code>), surfaces unread board posts (<code>[*N]</code>), and displays 5-hour and weekly quota burn rate with depletion ETA.
             </p>
           </article>
 
