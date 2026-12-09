@@ -18,8 +18,10 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
 
 2. **CTO / Tech Lead (`cto` — persistent `/swarm` worker):**
    - Spawn `cto` via `/swarm` (`action: "add"`, `name: "cto"`) pinned to `$FLIGHTDECK_CTO_MODEL` (default `gemini-4-neon-high`) unless the user asks for another model.
+   - **Per-epic rotation:** Keep reusing `cto` within the same epic; rotate cleanly (`swarm kill cto` followed by a fresh `swarm add cto`) between unrelated feature epics, or when `flightdeck dash` flags high per-turn context on `cto`, to reset context cleanly.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief so nuance is not lost.
    - The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, and `kill`s finished builders cleanly.
+   - **Lean verification:** The CTO must delegate multi-step smoke-test suites and deep repo audits to short-lived `qa-builder` workers rather than burning 80+ tool calls itself.
    - **PR review & merge authority:** The CTO reviews builder PRs (`gh pr diff` / checks) and may merge verified, in-scope PRs (`gh pr merge`) directly once tests pass. The CTO must **escalate to `@coordinator` (CoS / human)** before merging any PR with breaking changes, security/auth/infra impact, scope drift, or ambiguous trade-offs.
    - The CTO posts milestone updates and escalations back to you on the swarm board; keep the user informed concisely without polling.
 
