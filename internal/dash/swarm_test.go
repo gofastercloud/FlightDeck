@@ -263,3 +263,101 @@ func TestSubagentsFallbackAndMalformedFiles(t *testing.T) {
 		t.Fatalf("expected subagent enrichment (quota-dash, killed), got %+v", snap.Agents[1])
 	}
 }
+
+func TestSwarmWaitPreservesLastActionAndLastInputTokens(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Date(2026, 12, 9, 12, 10, 0, 0, time.UTC)
+	convID := "conv-worker-wait"
+
+	writeTranscript(t, brainDir, convID, now, []string{
+		`{"step_index":1,"type":"USER_INPUT","created_at":"2026-12-09T12:08:00Z","content":"implement polish"}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:09:00Z","model":"gemini-4-hydrogen-medium","input_tokens":150000,"output_tokens":400,"tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/internal/dash/render.go\""}}]}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:09:30Z","model":"gemini-4-hydrogen-medium","input_tokens":165000,"output_tokens":100,"tool_calls":[{"name":"swarm_wait","args":{"since":"3"}}]}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:09:45Z","model":"gemini-4-hydrogen-medium","input_tokens":0,"output_tokens":0,"tool_calls":[]}`,
+	})
+
+	snap := ScanBrain(ScanOptions{BrainDir: brainDir, Now: now})
+	if len(snap.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(snap.Agents))
+	}
+	a := snap.Agents[0]
+	if a.LastAction != "edit_file: render.go" {
+		t.Fatalf("LastAction = %q, want %q (swarm_wait must not overwrite)", a.LastAction, "edit_file: render.go")
+	}
+	if a.ToolCalls != 2 {
+		t.Fatalf("ToolCalls = %d, want 2", a.ToolCalls)
+	}
+	if a.LastInputTokens != 165000 {
+		t.Fatalf("LastInputTokens = %d, want 165000 (trailing 0 must not wipe)", a.LastInputTokens)
+	}
+	if a.InputTokens != 315000 {
+		t.Fatalf("InputTokens = %d, want 315000 (cumulative)", a.InputTokens)
+	}
+}
+
+func TestWorkerLastActionBoardFallback(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Date(2026, 12, 9, 12, 15, 0, 0, time.UTC)
+
+	coordID := "coord-fallback"
+	wDoneID := "worker-done"
+	wTaskID := "worker-task"
+	wWorkID := "worker-work"
+
+	writeTranscript(t, brainDir, coordID, now, []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:14:00Z","model":"gemini-4-neon-high","tool_calls":[]}`,
+	})
+	writeTranscript(t, brainDir, wDoneID, now.Add(-1*time.Minute), []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:13:00Z","model":"gemini-4-hydrogen-medium","tool_calls":[{"name":"run_command","args":{"toolSummary":"\"go test\""}},{"name":"swarm_wait","args":{"since":"1"}}]}`,
+	})
+	writeTranscript(t, brainDir, wTaskID, now.Add(-1*time.Minute), []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T12:13:10Z","model":"gemini-4-hydrogen-medium","tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/README.md\""}}]}`,
+	})
+	writeTranscript(t, brainDir, wWorkID, now, []string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"RUNNING","created_at":"2026-12-09T12:14:55Z","model":"gemini-4-hydrogen-medium","tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/internal/dash/swarm.go\""}}]}`,
+	})
+
+	membersJSON := `{
+  "title": "Board Fallback",
+  "members": {
+    "coordinator": {"conversation_id": "` + coordID + `", "role": "coordinator", "phase": "WAITING"},
+    "w-done": {"conversation_id": "` + wDoneID + `", "role": "worker", "phase": "WAITING", "last_read_seq": 5},
+    "w-task": {"conversation_id": "` + wTaskID + `", "role": "worker", "phase": "WAITING", "last_read_seq": 5},
+    "w-work": {"conversation_id": "` + wWorkID + `", "role": "worker", "phase": "WORKING", "last_read_seq": 5}
+  }
+}`
+	writeSwarmFile(t, brainDir, coordID, "swarm/members.json", membersJSON, now)
+
+	planJSON := `{"goal": {"title": "Test fallback"}, "tasks": {"w-task": "Assigned plan task"}}`
+	writeSwarmFile(t, brainDir, coordID, "swarm/plan.json", planJSON, now)
+
+	// Put w-done's [done] post at seq 2, pushed past top-3 BoardPosts by seqs 3, 4, 5.
+	boardJSONL := strings.Join([]string{
+		`{"seq":1,"agent":"coordinator","text":"@w-done start","time":"2026-12-09 12:10:00","kind":"brief"}`,
+		`{"seq":2,"agent":"w-done","text":"@cto [done] PR #42 ready\nDetails here","time":"2026-12-09 12:11:00"}`,
+		`{"seq":3,"agent":"coordinator","text":"msg 3","time":"2026-12-09 12:12:00"}`,
+		`{"seq":4,"agent":"coordinator","text":"msg 4","time":"2026-12-09 12:13:00"}`,
+		`{"seq":5,"agent":"coordinator","text":"msg 5","time":"2026-12-09 12:14:00"}`,
+	}, "\n") + "\n"
+	writeSwarmFile(t, brainDir, coordID, "swarm/board.jsonl", boardJSONL, now)
+
+	snap := ScanBrain(ScanOptions{BrainDir: brainDir, Now: now})
+	if len(snap.BoardPosts) != 3 {
+		t.Fatalf("expected 3 truncated BoardPosts, got %d", len(snap.BoardPosts))
+	}
+
+	byName := map[string]AgentSummary{}
+	for _, a := range snap.Agents {
+		byName[a.Name] = a
+	}
+
+	if got := agentActionText(byName["w-done"]); got != "@cto [done] PR #42 ready" {
+		t.Fatalf("w-done action = %q, want %q", got, "@cto [done] PR #42 ready")
+	}
+	if got := agentActionText(byName["w-task"]); got != "Assigned plan task" {
+		t.Fatalf("w-task action = %q, want %q", got, "Assigned plan task")
+	}
+	if got := agentActionText(byName["w-work"]); got != "edit_file: swarm.go" {
+		t.Fatalf("w-work action = %q, want %q", got, "edit_file: swarm.go")
+	}
+}

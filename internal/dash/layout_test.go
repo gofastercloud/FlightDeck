@@ -267,3 +267,99 @@ func TestANSIHelpers(t *testing.T) {
 		t.Fatalf("stripANSI(padded) = %q, want %q", stripANSI(padded), "● ok    ")
 	}
 }
+
+func TestKilledWorkerRowCap(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt: now,
+		SwarmTitle:  "Polish Release",
+		SwarmGoal:   "Cap killed workers across responsive layouts",
+		Agents: []AgentSummary{
+			{ID: "c1", Name: "Chief of Staff", Role: "chief", Model: "gemini-4-neon-high", State: StateWaiting, ToolCalls: 5, InputTokens: 10000, LastAction: "swarm add", LastActivity: now.Add(-1 * time.Minute)},
+			{ID: "w1", Name: "dash-work", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, ToolCalls: 12, InputTokens: 32000, LastAction: "edit render.go", LastActivity: now.Add(-10 * time.Second)},
+			{ID: "w2", Name: "dash-wait", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWaiting, ToolCalls: 8, InputTokens: 21000, LastAction: "read scanner.go", LastActivity: now.Add(-20 * time.Second)},
+			{ID: "w3", Name: "dash-idle", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateIdle, ToolCalls: 4, InputTokens: 15000, LastAction: "go test", LastActivity: now.Add(-30 * time.Second)},
+			{ID: "w4", Name: "dash-err", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateError, ToolCalls: 3, InputTokens: 11000, LastAction: "build failed", LastActivity: now.Add(-40 * time.Second)},
+			// 5 killed agents in unsorted LastActivity order.
+			{ID: "k-old1", Name: "old-one", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, LastActivity: now.Add(-50 * time.Minute)},
+			{ID: "k-rec2", Name: "rec-two", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, LastActivity: now.Add(-5 * time.Minute)},
+			{ID: "k-old2", Name: "old-two", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, LastActivity: now.Add(-40 * time.Minute)},
+			{ID: "k-rec1", Name: "rec-one", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, LastActivity: now.Add(-2 * time.Minute)},
+			{ID: "k-rec3", Name: "rec-three", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, LastActivity: now.Add(-10 * time.Minute)},
+		},
+	}
+
+	widths := []int{140, 120, 100, 90, 80, 76}
+	for _, w := range widths {
+		out := Render(snap, RenderOptions{Session: "FD", Width: w})
+		assertAllLinesWithinWidth(t, out, w)
+		plain := stripANSI(out)
+
+		for _, mustHave := range []string{"Chief of St", "dash-work", "dash-wait", "dash-idle", "dash-err", "rec-one", "rec-two", "rec-three", "+2 more killed"} {
+			if !strings.Contains(plain, mustHave) {
+				t.Errorf("width %d: expected %q in output:\n%s", w, mustHave, plain)
+			}
+		}
+		for _, mustOmit := range []string{"old-one", "old-two"} {
+			if strings.Contains(plain, mustOmit) {
+				t.Errorf("width %d: expected older killed agent %q to be omitted:\n%s", w, mustOmit, plain)
+			}
+		}
+	}
+
+	// Verify no "+N more killed" line when <= 3 killed agents exist.
+	snapThree := snap
+	snapThree.Agents = []AgentSummary{
+		snap.Agents[0],
+		snap.Agents[1],
+		snap.Agents[5],
+		snap.Agents[6],
+		snap.Agents[8],
+	}
+	for _, w := range []int{140, 90} {
+		plain := stripANSI(Render(snapThree, RenderOptions{Session: "FD", Width: w}))
+		if strings.Contains(plain, "more killed") {
+			t.Errorf("width %d: unexpected 'more killed' line when <= 3 killed agents exist:\n%s", w, plain)
+		}
+	}
+}
+
+func TestHighContextIndicator(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt: now,
+		SwarmTitle:  "Context Indicator",
+		Agents: []AgentSummary{
+			{ID: "a1", Name: "Chief of Staff", Role: "chief", Model: "gemini-4-neon-high", State: StateWorking, InputTokens: 200_000, LastInputTokens: 150_000, LastAction: "review PR", LastActivity: now.Add(-5 * time.Second)},
+			{ID: "a2", Name: "builder-hi", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 350_000, LastInputTokens: 185_000, LastAction: "edit render.go", LastActivity: now.Add(-8 * time.Second)},
+			{ID: "a3", Name: "builder-ok", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 290_000, LastInputTokens: 149_999, LastAction: "run tests", LastActivity: now.Add(-12 * time.Second)},
+			{ID: "a4", Name: "builder-dead", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, InputTokens: 400_000, LastInputTokens: 200_000, LastAction: "finished", LastActivity: now.Add(-2 * time.Minute)},
+		},
+	}
+
+	for _, w := range []int{140, 100, 90, 80} {
+		out := Render(snap, RenderOptions{Session: "FD", Width: w})
+		assertAllLinesWithinWidth(t, out, w)
+		plain := stripANSI(out)
+
+		want150 := "[ctx 150k]"
+		want185 := "[ctx 185k]"
+		if w == 100 {
+			// At width 100, wide-compact actionW is 10 columns, clipping "[ctx 150k]" to "[ctx 150k…".
+			want150 = "[ctx 150k"
+			want185 = "[ctx 185k"
+		}
+		if !strings.Contains(plain, want150) {
+			t.Errorf("width %d: expected %s for 150_000 live agent:\n%s", w, want150, plain)
+		}
+		if !strings.Contains(plain, want185) {
+			t.Errorf("width %d: expected %s for 185_000 live agent:\n%s", w, want185, plain)
+		}
+		if strings.Contains(plain, "[ctx 149k]") {
+			t.Errorf("width %d: did not expect [ctx 149k] for 149_999 agent:\n%s", w, plain)
+		}
+		if strings.Contains(plain, "[ctx 200k]") {
+			t.Errorf("width %d: did not expect [ctx 200k] for killed agent:\n%s", w, plain)
+		}
+	}
+}

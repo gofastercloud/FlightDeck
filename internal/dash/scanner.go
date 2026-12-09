@@ -34,9 +34,11 @@ type AgentSummary struct {
 	Turns           int
 	ToolCalls       int
 	InputTokens     int64
+	LastInputTokens int64
 	CacheReadTokens int64
 	OutputTokens    int64
 	LastAction      string
+	LastBoardPost   string
 	LastActivity    time.Time
 	FirstActivity   time.Time
 }
@@ -382,6 +384,7 @@ func populateSwarmSnapshot(
 			}
 			a.Name = name
 			a.State = deriveSwarmWorkerState(m, a.State, hasTranscript)
+			a.LastBoardPost = primary.LastPostByAgent[name]
 			if !isSwarmMemberKilled(m) && primary.BoardHead > m.LastReadSeq {
 				a.UnreadBoard = primary.BoardHead - m.LastReadSeq
 			}
@@ -650,6 +653,9 @@ func parseTranscript(
 				res.summary.Model = e.Model
 			}
 			res.summary.InputTokens += e.InputTokens
+			if e.InputTokens > 0 {
+				res.summary.LastInputTokens = e.InputTokens
+			}
 			res.summary.CacheReadTokens += e.CacheReadTokens
 			res.summary.OutputTokens += e.OutputTokens
 
@@ -663,7 +669,9 @@ func parseTranscript(
 			for _, tc := range e.ToolCalls {
 				res.summary.ToolCalls++
 				desc := summariseToolCall(tc)
-				res.summary.LastAction = desc
+				if tc.Name != "swarm_wait" {
+					res.summary.LastAction = desc
+				}
 				if !ts.IsZero() {
 					events = append(events, EventEntry{
 						Time:    ts,
