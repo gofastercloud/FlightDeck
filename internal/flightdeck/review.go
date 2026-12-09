@@ -133,7 +133,10 @@ func RunReview(opts ReviewOptions) (string, error) {
 	if session == "" {
 		session = ResolveSessionEnv(os.Getenv)
 	}
-	if session == "" && strings.TrimSpace(os.Getenv("REX_BLOCK")) == "" {
+	if session == "" {
+		session = strings.TrimSpace(os.Getenv("REX_BLOCK"))
+	}
+	if session == "" {
 		return "", errors.New("no Rex session specified: pass --session, set FLIGHTDECK_SESSION, or run inside a Rex pane")
 	}
 

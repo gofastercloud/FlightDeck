@@ -288,3 +288,36 @@ func TestRunReviewValidationErrors(t *testing.T) {
 		t.Fatalf("expected error for unknown mode")
 	}
 }
+
+func TestRunReviewFallsBackToRexBlock(t *testing.T) {
+	t.Setenv("FLIGHTDECK_SESSION", "")
+	t.Setenv("BUILDER_SESSION", "")
+	t.Setenv("REX_BLOCK", "block:abc-123")
+
+	var gotSessions []string
+	runner := func(session, method string, payload []byte) ([]byte, error) {
+		gotSessions = append(gotSessions, session)
+		switch method {
+		case "session.view":
+			return []byte(`{"session_id":"session:xyz","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[]}]}`), nil
+		case "session.new_layer":
+			return []byte(`{"layer_id":"layer-rev","block_ids":["b-rev"],"revision":1}`), nil
+		default:
+			return nil, errors.New("unexpected method: " + method)
+		}
+	}
+
+	msg, err := RunReview(ReviewOptions{
+		Mode:   ReviewModePR,
+		Runner: runner,
+	})
+	if err != nil {
+		t.Fatalf("RunReview failed: %v", err)
+	}
+	if !strings.Contains(msg, "layer-rev") {
+		t.Fatalf("unexpected message: %q", msg)
+	}
+	if len(gotSessions) != 2 || gotSessions[0] != "block:abc-123" || gotSessions[1] != "block:abc-123" {
+		t.Fatalf("expected runner to receive REX_BLOCK as session, got %v", gotSessions)
+	}
+}
