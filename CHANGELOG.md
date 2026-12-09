@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.2.1] - 2026-12-10
+
+### Added
+- **PM GitHub Issues Roadmap Pattern**: Updated Pure PM operating rules (`EnsurePMRules`, `EnsureClaudePMRules`) and the `FLIGHTDECK_ROLE=pm` `SessionStart` hook directive with a Master-repo GitHub Issues (`gh issue`) roadmap and backlog workflow using a minimal label set (`roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) and a `flightdeck fleet send` dispatch loop.
+
 ## [v0.2.0] - 2026-12-10
 
 ### Added
