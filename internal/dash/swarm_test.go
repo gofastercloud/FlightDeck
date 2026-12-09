@@ -100,7 +100,7 @@ func TestSwarmEnrichmentAndScoping(t *testing.T) {
       "role": "worker",
       "desired_state": "RUNNING",
       "model": "gemini-4-hydrogen-low",
-      "workspace_mode": "inherit",
+      "workspace_mode": "share",
       "phase": "WAITING",
       "wake_mode": "waiting",
       "wait_since": 1,
@@ -360,4 +360,83 @@ func TestWorkerLastActionBoardFallback(t *testing.T) {
 	if got := agentActionText(byName["w-work"]); got != "edit_file: swarm.go" {
 		t.Fatalf("w-work action = %q, want %q", got, "edit_file: swarm.go")
 	}
+}
+
+func TestInheritBuilderBadge(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 15, 0, 0, time.UTC)
+	brainDir := t.TempDir()
+	coordID := "coord-inherit"
+
+	writeTranscript := func(convID, body string) {
+		p := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, now, now)
+	}
+
+	writeTranscript(coordID, `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:00Z","status":"WAITING","tool_calls":[{"name":"swarm","args":{"action":"title","title":"Inherit Signals"}}]}`+"\n")
+	writeTranscript("cto-conv", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:10Z","status":"RUNNING","tool_calls":[{"name":"read_file","args":{"Path":"/repo/README.md"}}]}`+"\n")
+	writeTranscript("cto2-conv", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:12Z","status":"WAITING","tool_calls":[{"name":"swarm_wait","args":{}}]}`+"\n")
+	writeTranscript("w-inherit-work", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:20Z","status":"RUNNING","tool_calls":[{"name":"edit_file","args":{"Path":"/repo/a.go"}}]}`+"\n")
+	writeTranscript("w-inherit-wait", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:25Z","status":"WAITING","tool_calls":[{"name":"swarm_wait","args":{}}]}`+"\n")
+	writeTranscript("w-share-work", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:30Z","status":"RUNNING","tool_calls":[{"name":"edit_file","args":{"Path":"/repo/b.go"}}]}`+"\n")
+	writeTranscript("w-inherit-killed", `{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:14:35Z","status":"DONE","tool_calls":[{"name":"post_message","args":{"text":"done"}}]}`+"\n")
+
+	membersJSON := `{
+  "title": "Inherit Signals",
+  "members": {
+    "coordinator": {"conversation_id":"coord-inherit","role":"coordinator","desired_state":"RUNNING","workspace_mode":"inherit","phase":"WAITING","killed":false},
+    "cto": {"conversation_id":"cto-conv","role":"worker","desired_state":"RUNNING","workspace_mode":"inherit","phase":"RUNNING","killed":false},
+    "cto-2": {"conversation_id":"cto2-conv","role":"worker","desired_state":"RUNNING","workspace_mode":"inherit","phase":"WAITING","killed":false},
+    "w-inherit-work": {"conversation_id":"w-inherit-work","role":"worker","desired_state":"RUNNING","workspace_mode":"inherit","phase":"RUNNING","killed":false},
+    "w-inherit-wait": {"conversation_id":"w-inherit-wait","role":"worker","desired_state":"RUNNING","workspace_mode":"inherit","phase":"WAITING","killed":false},
+    "w-share-work": {"conversation_id":"w-share-work","role":"worker","desired_state":"RUNNING","workspace_mode":"share","phase":"RUNNING","killed":false},
+    "w-inherit-killed": {"conversation_id":"w-inherit-killed","role":"worker","desired_state":"KILLED","workspace_mode":"inherit","phase":"KILLED","killed":true}
+  }
+}`
+	writeSwarmFile(t, brainDir, coordID, "swarm/members.json", membersJSON, now)
+
+	snap := ScanBrain(ScanOptions{BrainDir: brainDir, Now: now})
+	byName := map[string]AgentSummary{}
+	for _, a := range snap.Agents {
+		byName[a.Name] = a
+	}
+
+	if isInheritBuilder(byName["cto"]) {
+		t.Fatalf("expected cto not to be flagged as inherit builder: %+v", byName["cto"])
+	}
+	if isInheritBuilder(byName["cto-2"]) {
+		t.Fatalf("expected cto-2 not to be flagged as inherit builder: %+v", byName["cto-2"])
+	}
+	if !isInheritBuilder(byName["w-inherit-work"]) {
+		t.Fatalf("expected working inherit builder to be flagged: %+v", byName["w-inherit-work"])
+	}
+	if !isInheritBuilder(byName["w-inherit-wait"]) {
+		t.Fatalf("expected waiting inherit builder to be flagged: %+v", byName["w-inherit-wait"])
+	}
+	if isInheritBuilder(byName["w-share-work"]) {
+		t.Fatalf("expected share builder not to be flagged: %+v", byName["w-share-work"])
+	}
+	if isInheritBuilder(byName["w-inherit-killed"]) {
+		t.Fatalf("expected killed inherit builder not to be flagged: %+v", byName["w-inherit-killed"])
+	}
+	if isInheritBuilder(AgentSummary{Role: "worker", State: StateIdle, WorkspaceMode: "inherit"}) {
+		t.Fatal("expected idle inherit builder not to be flagged")
+	}
+
+	gotWork := renderAgentAction(byName["w-inherit-work"], 40)
+	if !strings.Contains(gotWork, ansiDim+ansiYellow+"[inherit]"+ansiReset) {
+		t.Fatalf("expected dim yellow [inherit] badge in %q", gotWork)
+	}
+	gotCTO := stripANSI(renderAgentAction(byName["cto"], 40))
+	if strings.Contains(gotCTO, "[inherit]") {
+		t.Fatalf("did not expect [inherit] badge for cto in %q", gotCTO)
+	}
+
+	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
+	assertAllLinesWithinWidth(t, out, 80)
 }
