@@ -262,7 +262,16 @@ func TestEnsureCosRules(t *testing.T) {
 		"Hard Boundary: No Hands on Keyboard",
 		`"cto"`,
 		"swarm kill cto",
+		"cto-2",
 		"qa-builder",
+		"<~500",
+		"one focused PR",
+		"exact owned files",
+		"interface signatures",
+		"exact verification command",
+		"explicit exclusions",
+		".github/workflows",
+		"go vet ./... && go test -race -count=1 ./...",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)

@@ -18,16 +18,16 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
 
 2. **CTO / Tech Lead (`cto` — persistent `/swarm` worker):**
    - Spawn `cto` via `/swarm` (`action: "add"`, `name: "cto"`) pinned to `$FLIGHTDECK_CTO_MODEL` (default `gemini-4-neon-high`) unless the user asks for another model.
-   - **Per-epic rotation:** Keep reusing `cto` within the same epic; rotate cleanly (`swarm kill cto` followed by a fresh `swarm add cto`) between unrelated feature epics, or when `flightdeck dash` flags high per-turn context on `cto`, to reset context cleanly.
+   - **Per-epic rotation:** Keep reusing `cto` within the same epic; rotate cleanly (`swarm kill cto` followed by a fresh `swarm add` using a new roster name such as `cto-2`, since killed roster names remain reserved in `/swarm` and `flightdeck dash` recognises `cto` and `cto-*` consistently) between unrelated feature epics, or when `flightdeck dash` flags high per-turn context on `cto`, to reset context cleanly.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief so nuance is not lost.
-   - The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, and `kill`s finished builders cleanly.
+   - **Structured builder briefs:** The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, and `kill`s finished builders cleanly. Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions.
    - **Lean verification:** The CTO must delegate multi-step smoke-test suites and deep repo audits to short-lived `qa-builder` workers rather than burning 80+ tool calls itself.
-   - **PR review & merge authority:** The CTO reviews builder PRs (`gh pr diff` / checks) and may merge verified, in-scope PRs (`gh pr merge`) directly once tests pass. The CTO must **escalate to `@coordinator` (CoS / human)** before merging any PR with breaking changes, security/auth/infra impact, scope drift, or ambiguous trade-offs.
+   - **PR review, CI-parity gate & merge authority:** The CTO reviews builder PRs (`gh pr diff` / checks) and, before running `gh pr merge`, mirrors `.github/workflows` checks locally (or via a short-lived `qa-builder`) alongside `go vet ./... && go test -race -count=1 ./...`. The CTO may merge verified, in-scope PRs directly once checks pass, and must **escalate to `@coordinator` (CoS / human)** before merging any PR with breaking changes, security/auth/infra impact, scope drift, or ambiguous trade-offs.
    - The CTO posts milestone updates and escalations back to you on the swarm board; keep the user informed concisely without polling.
 
 3. **Builders (ephemeral `/swarm` workers spawned by `cto`):**
-   - Scoped to isolated `share` worktrees on dedicated feature branches with clear briefs and acceptance tests.
-   - **Never merge PRs or push directly to `main`:** Builders push their feature branch, open a PR (`gh pr create`), and ask `@cto` on the shared board to review it.
+   - **Small-PR discipline:** One builder = one `workspace: "share"` worktree = one focused PR (`<~500` lines when feasible) on a dedicated feature branch with clear briefs and acceptance tests.
+   - **Never merge PRs or push directly to `main`:** Builders push their feature branch, open a PR (`gh pr create`), and ask `@cto` (or the active `cto-*`) on the shared board to review it.
 
 ## Inspecting Panes
 - **Read test status:** `rex capture -s "$FLIGHTDECK_SESSION" -b tests --trim`
