@@ -1,6 +1,7 @@
 package flightdeck
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,6 +92,167 @@ func DeriveSessionName(explicit, workdir string, repos []string) string {
 	return "FD-" + name
 }
 
+// rexTerminalFlavor is the Rex block flavor for terminal panes.
+const rexTerminalFlavor = "com.superlogical.terminal.shell"
+
+// RexExitOptions configures pane exit behaviour for a Rex terminal block.
+type RexExitOptions struct {
+	OnCompletion bool `json:"on_completion"`
+}
+
+// RexTerminalOptions configures working directory, environment, command, and
+// exit behaviour for a Rex terminal block.
+type RexTerminalOptions struct {
+	Cwd     string            `json:"cwd,omitempty"`
+	Command []string          `json:"command,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Exit    *RexExitOptions   `json:"exit,omitempty"`
+}
+
+// RexBlockSpec describes a single leaf block in a Rex layout tree.
+type RexBlockSpec struct {
+	Flavor  string             `json:"flavor"`
+	Label   string             `json:"label,omitempty"`
+	Options RexTerminalOptions `json:"options"`
+}
+
+// RexSplitSpec describes a binary split in a Rex layout tree.
+type RexSplitSpec struct {
+	Direction string         `json:"direction"`
+	Ratio     float64        `json:"ratio"`
+	Before    *RexLayoutNode `json:"before"`
+	After     *RexLayoutNode `json:"after"`
+}
+
+// RexLayoutNode represents either a block leaf or a split node in a Rex layout.
+type RexLayoutNode struct {
+	Block *RexBlockSpec `json:"block,omitempty"`
+	Split *RexSplitSpec `json:"split,omitempty"`
+}
+
+// RexInitialWindow describes an initial window in a Rex session.create call.
+type RexInitialWindow struct {
+	WindowLabel string        `json:"window_label,omitempty"`
+	Layout      RexLayoutNode `json:"layout"`
+}
+
+// RexSessionCreateRequest is the JSON payload for `rex api call session.create -`.
+type RexSessionCreateRequest struct {
+	Label          string             `json:"label,omitempty"`
+	InitialWindows []RexInitialWindow `json:"initial_windows"`
+}
+
+// BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
+// for the 4-pane FlightDeck workspace:
+//   Left  (45%): orchestrator (Chief of Staff)
+//   Right (55%): agents (50%) / prs (25%) / tests (25%)
+func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath string, backend Backend, mergePolicy MergePolicy) RexSessionCreateRequest {
+	if strings.TrimSpace(string(mergePolicy)) == "" {
+		mergePolicy = MergePolicyAuto
+	}
+
+	orchEnv := map[string]string{
+		"FLIGHTDECK_BACKEND":      string(backend),
+		"FLIGHTDECK_SESSION":      session,
+		"FLIGHTDECK_ROLE":         "orchestrator",
+		"FLIGHTDECK_MERGE_POLICY": string(mergePolicy),
+		"FLIGHTDECK_COS_MODEL":    cosModel,
+		"FLIGHTDECK_CTO_MODEL":    ctoModel,
+		"FLIGHTDECK_WORKER_MODEL": workerModel,
+	}
+	if opts.BlinktAddr != "" {
+		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
+	}
+	var orchCmd []string
+	if backend == BackendClaude {
+		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
+		orchCmd = BuildClaudeLaunchArgs(cosModel, cosRulesPath)
+	} else {
+		orchCmd = []string{"agy", "--model", cosModel}
+	}
+
+	agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
+	if opts.BlinktAddr != "" {
+		agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
+	}
+
+	prsCmd := append([]string{selfBin, "prs"}, opts.Repos...)
+
+	var testsEnv map[string]string
+	if opts.TestCmd != "" {
+		testsEnv = map[string]string{"FLIGHTDECK_TEST_CMD": opts.TestCmd}
+	}
+
+	return RexSessionCreateRequest{
+		Label: session,
+		InitialWindows: []RexInitialWindow{
+			{
+				WindowLabel: session,
+				Layout: RexLayoutNode{
+					Split: &RexSplitSpec{
+						Direction: "horizontal",
+						Ratio:     0.45,
+						Before: &RexLayoutNode{
+							Block: &RexBlockSpec{
+								Flavor: rexTerminalFlavor,
+								Label:  "orchestrator",
+								Options: RexTerminalOptions{
+									Cwd:     absDir,
+									Command: orchCmd,
+									Env:     orchEnv,
+								},
+							},
+						},
+						After: &RexLayoutNode{
+							Split: &RexSplitSpec{
+								Direction: "vertical",
+								Ratio:     0.5,
+								Before: &RexLayoutNode{
+									Block: &RexBlockSpec{
+										Flavor: rexTerminalFlavor,
+										Label:  "agents",
+										Options: RexTerminalOptions{
+											Cwd:     absDir,
+											Command: agentsCmd,
+										},
+									},
+								},
+								After: &RexLayoutNode{
+									Split: &RexSplitSpec{
+										Direction: "vertical",
+										Ratio:     0.5,
+										Before: &RexLayoutNode{
+											Block: &RexBlockSpec{
+												Flavor: rexTerminalFlavor,
+												Label:  "prs",
+												Options: RexTerminalOptions{
+													Cwd:     absDir,
+													Command: prsCmd,
+												},
+											},
+										},
+										After: &RexLayoutNode{
+											Block: &RexBlockSpec{
+												Flavor: rexTerminalFlavor,
+												Label:  "tests",
+												Options: RexTerminalOptions{
+													Cwd:     absDir,
+													Command: []string{selfBin, "tests", absDir},
+													Env:     testsEnv,
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
 // RunUp idempotently launches the 4-pane Chief of Staff Rex workspace:
 //   Left  (45%): orchestrator (Chief of Staff, Neon)
 //   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
@@ -153,7 +315,7 @@ func RunUp(opts UpOptions) error {
 		workerModel = defWorker
 	}
 
-	// 1. Left Pane (45%): Chief of Staff (fast interactive orchestrator)
+	// Atomically create the 4-pane session layout via `rex api call session.create -`.
 	var cosRulesPath string
 	if backend == BackendClaude {
 		home, err := os.UserHomeDir()
@@ -167,82 +329,26 @@ func RunUp(opts UpOptions) error {
 	} else if home, err := os.UserHomeDir(); err == nil {
 		_, _ = EnsureCosRules(home)
 	}
-	newArgs := BuildUpOrchestratorArgs(session, absDir, backend, cosModel, ctoModel, workerModel, opts.BlinktAddr, cosRulesPath, mergePolicy)
 
-	newOut, err := exec.Command("rex", newArgs...).CombinedOutput()
+	req := BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
+	payload, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("rex new failed: %w: %s", err, strings.TrimSpace(string(newOut)))
+		return fmt.Errorf("marshal session.create request: %w", err)
 	}
-	var newResp struct {
+
+	cmd := exec.Command("rex", "api", "call", "session.create", "-")
+	cmd.Stdin = bytes.NewReader(payload)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("rex session.create failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	var createResp struct {
 		SessionID string `json:"session_id"`
 	}
-	if err := json.Unmarshal(newOut, &newResp); err != nil || newResp.SessionID == "" {
-		return fmt.Errorf("failed to parse rex new output: %s", string(newOut))
+	if err := json.Unmarshal(out, &createResp); err != nil || createResp.SessionID == "" {
+		return fmt.Errorf("failed to parse rex session.create output: %s", string(out))
 	}
-	sid := newResp.SessionID
-
-	// 2. Top-Right Pane (55% width): Go Agent Dashboard + Blinkt! driver
-	dashArgs := []string{
-		"split", "-s", sid, "--split=right", "--ratio", "55",
-		"--label", "agents", "--cwd", absDir, "--focus=false", "--json",
-		"--", selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt",
-	}
-	if opts.BlinktAddr != "" {
-		dashArgs = append(dashArgs, "--blinkt-addr", opts.BlinktAddr)
-	}
-	splitOut, err := exec.Command("rex", dashArgs...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("rex split agents failed: %w: %s", err, strings.TrimSpace(string(splitOut)))
-	}
-	var splitResp struct {
-		AnchorID      string   `json:"anchor_id"`
-		AnchorBlockID string   `json:"anchor_block_id"`
-		BlockIDs      []string `json:"block_ids"`
-	}
-	if err := json.Unmarshal(splitOut, &splitResp); err != nil || len(splitResp.BlockIDs) == 0 {
-		return fmt.Errorf("failed to parse rex split output: %s", string(splitOut))
-	}
-	anchorID := splitResp.AnchorID
-	if anchorID == "" {
-		anchorID = splitResp.AnchorBlockID
-	}
-	agentsID := splitResp.BlockIDs[0]
-
-	if anchorID != "" {
-		_ = exec.Command("rex", "block", "rename", "-s", sid, anchorID, "orchestrator").Run()
-	}
-
-	// 3. Middle-Right Pane (50% of right column): Clickable PR Board
-	prsArgs := []string{
-		"split", "-s", sid, "-b", agentsID, "--split=below", "--ratio", "50",
-		"--label", "prs", "--cwd", absDir, "--focus=false", "--json",
-		"--", selfBin, "prs",
-	}
-	prsArgs = append(prsArgs, opts.Repos...)
-	prsOut, err := exec.Command("rex", prsArgs...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("rex split prs failed: %w: %s", err, strings.TrimSpace(string(prsOut)))
-	}
-	var prsResp struct {
-		BlockIDs []string `json:"block_ids"`
-	}
-	if err := json.Unmarshal(prsOut, &prsResp); err != nil || len(prsResp.BlockIDs) == 0 {
-		return fmt.Errorf("failed to parse rex split prs output: %s", string(prsOut))
-	}
-	prsID := prsResp.BlockIDs[0]
-
-	// 4. Bottom-Right Pane (50% of lower-right = 25% of right column): Live Test Board
-	testArgs := []string{
-		"split", "-s", sid, "-b", prsID, "--split=below", "--ratio", "50",
-		"--label", "tests", "--cwd", absDir, "--focus=false",
-	}
-	if opts.TestCmd != "" {
-		testArgs = append(testArgs, "--env", "FLIGHTDECK_TEST_CMD="+opts.TestCmd)
-	}
-	testArgs = append(testArgs, "--", selfBin, "tests", absDir)
-	if out, err := exec.Command("rex", testArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rex split tests failed: %w: %s", err, strings.TrimSpace(string(out)))
-	}
+	sid := createResp.SessionID
 
 	fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
 	return nil
