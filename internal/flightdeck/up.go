@@ -409,7 +409,12 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		}); err != nil {
 			return err
 		}
+		luaPath, err := InstallRexLuaModule(home, os.Getenv("XDG_CONFIG_HOME"))
+		if err != nil {
+			return err
+		}
 		fmt.Printf("FlightDeck Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
+		fmt.Printf("Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 		return nil
 	}
 
@@ -466,7 +471,13 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		}
 	}
 
+	luaPath, err := InstallRexLuaModule(home, os.Getenv("XDG_CONFIG_HOME"))
+	if err != nil {
+		return err
+	}
+
 	fmt.Printf("FlightDeck hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
+	fmt.Printf("Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 	return nil
 }
 
