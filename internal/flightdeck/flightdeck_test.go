@@ -589,3 +589,49 @@ func TestRunHookNativeOSC7501SkipsTTY(t *testing.T) {
 		t.Fatalf("expected 1 Blinkt! call, got %d", calls)
 	}
 }
+
+func TestRunHookSessionStartYOLO(t *testing.T) {
+	var outYOLO bytes.Buffer
+	RunHook("session-start", strings.NewReader(`{}`), &outYOLO, "", func(k string) string {
+		switch k {
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_SESSION":
+			return "FD-YOLO"
+		case "FLIGHTDECK_YOLO":
+			return "1"
+		}
+		return ""
+	})
+	gotYOLO := outYOLO.String()
+	for _, want := range []string{
+		"Merge policy: yolo — YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
+		"zero escalations",
+		"Approved by CTO",
+		"git push --force",
+		"git reset --hard",
+		"NEVER edit repository files",
+		"Pass this YOLO directive verbatim",
+	} {
+		if !strings.Contains(gotYOLO, want) {
+			t.Errorf("session-start YOLO hook missing %q in:\n%s", want, gotYOLO)
+		}
+	}
+	if strings.Contains(gotYOLO, "escalating breaking") {
+		t.Errorf("session-start YOLO hook must not include non-YOLO escalation guidance:\n%s", gotYOLO)
+	}
+
+	var outNormal bytes.Buffer
+	RunHook("session-start", strings.NewReader(`{}`), &outNormal, "", func(k string) string {
+		switch k {
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_SESSION":
+			return "FD-Normal"
+		}
+		return ""
+	})
+	if strings.Contains(outNormal.String(), "YOLO MODE ACTIVE") {
+		t.Fatalf("did not expect YOLO directive when FLIGHTDECK_YOLO is unset:\n%s", outNormal.String())
+	}
+}

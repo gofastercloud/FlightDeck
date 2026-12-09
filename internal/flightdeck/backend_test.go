@@ -342,3 +342,60 @@ func TestRunHookOSC7501BackendApp(t *testing.T) {
 		t.Fatalf("expected app=claude in OSC 7501 output, got %q", string(ttyBytes))
 	}
 }
+
+func TestBuildClaudeLaunchArgsWithYOLO(t *testing.T) {
+	base := BuildClaudeLaunchArgs("sonnet", "/tmp/cos.md")
+	noYOLO := BuildClaudeLaunchArgsWithYOLO("sonnet", "/tmp/cos.md", false)
+	if !reflect.DeepEqual(base, noYOLO) {
+		t.Fatalf("yolo=false mismatch: got %v, want %v", noYOLO, base)
+	}
+	withYOLO := BuildClaudeLaunchArgsWithYOLO("sonnet", "/tmp/cos.md", true)
+	if len(withYOLO) != len(base)+1 || withYOLO[len(withYOLO)-1] != "--dangerously-skip-permissions" {
+		t.Fatalf("expected --dangerously-skip-permissions appended, got %v", withYOLO)
+	}
+	if !containsArgPair(withYOLO, "--disallowedTools", "Edit,Write,NotebookEdit") {
+		t.Fatalf("expected --disallowedTools preserved, got %v", withYOLO)
+	}
+}
+
+func TestBuildUpOrchestratorArgsWithYOLO(t *testing.T) {
+	agyArgs := BuildUpOrchestratorArgsWithYOLO("FD-Demo", "/tmp/demo", BackendAgy, "cos", "cto", "worker", "", "", MergePolicyAuto, true)
+	if !containsArgPair(agyArgs, "--env", "FLIGHTDECK_YOLO=1") {
+		t.Fatalf("agy: expected --env FLIGHTDECK_YOLO=1 in %v", agyArgs)
+	}
+	if !containsArg(agyArgs, "--dangerously-skip-permissions") {
+		t.Fatalf("agy: expected --dangerously-skip-permissions in %v", agyArgs)
+	}
+
+	claudeArgs := BuildUpOrchestratorArgsWithYOLO("FD-Demo", "/tmp/demo", BackendClaude, "sonnet", "opus", "sonnet", "", "/tmp/cos.md", MergePolicyAuto, true)
+	if !containsArgPair(claudeArgs, "--env", "FLIGHTDECK_YOLO=1") {
+		t.Fatalf("claude: expected --env FLIGHTDECK_YOLO=1 in %v", claudeArgs)
+	}
+	if !containsArg(claudeArgs, "--dangerously-skip-permissions") {
+		t.Fatalf("claude: expected --dangerously-skip-permissions in %v", claudeArgs)
+	}
+}
+
+func TestClaudeCosRulesYOLO(t *testing.T) {
+	home := t.TempDir()
+	p, err := EnsureClaudeCosRules(home)
+	if err != nil {
+		t.Fatalf("EnsureClaudeCosRules: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read claude cos rules: %v", err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"## YOLO Mode (`FLIGHTDECK_YOLO=1`)",
+		"Zero escalations",
+		"Approved by CTO",
+		"git push --force",
+		"git reset --hard",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("claude cos rules missing %q", want)
+		}
+	}
+}

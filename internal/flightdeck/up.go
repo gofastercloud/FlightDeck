@@ -54,6 +54,31 @@ func ResolveSessionEnv(getenv func(string) string) string {
 	return strings.TrimSpace(getenv("BUILDER_SESSION"))
 }
 
+// ResolveYOLOEnv reports whether FLIGHTDECK_YOLO is set to a truthy value
+// ("1", "true", "yes", or "on", case-insensitive).
+func ResolveYOLOEnv(getenv func(string) string) bool {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("FLIGHTDECK_YOLO"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateMergePolicyYOLO rejects combining YOLO mode with non-auto merge policies.
+func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
+	if !yolo {
+		return nil
+	}
+	if policy != "" && policy != MergePolicyAuto {
+		return fmt.Errorf("cannot combine --yolo (FLIGHTDECK_YOLO=1) with --merge-policy=%s: YOLO mode merges verified PRs immediately with zero escalations (omit --merge-policy or use %q)", policy, MergePolicyAuto)
+	}
+	return nil
+}
+
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
 	Session     string
@@ -61,6 +86,7 @@ type UpOptions struct {
 	Repos       []string
 	Backend     Backend
 	MergePolicy MergePolicy
+	YOLO        bool
 	CosModel    string
 	CtoModel    string
 	WorkerModel string
@@ -163,17 +189,26 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	if opts.BlinktAddr != "" {
 		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
 	}
+	if opts.YOLO {
+		orchEnv["FLIGHTDECK_YOLO"] = "1"
+	}
 	var orchCmd []string
 	if backend == BackendClaude {
 		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
-		orchCmd = BuildClaudeLaunchArgs(cosModel, cosRulesPath)
+		orchCmd = BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, opts.YOLO)
 	} else {
 		orchCmd = []string{"agy", "--model", cosModel}
+		if opts.YOLO {
+			orchCmd = append(orchCmd, "--dangerously-skip-permissions")
+		}
 	}
 
 	agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
 	if opts.BlinktAddr != "" {
 		agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
+	}
+	if opts.YOLO {
+		agentsCmd = append(agentsCmd, "--yolo")
 	}
 
 	prsCmd := []string{selfBin, "prs"}
@@ -184,10 +219,18 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	}
 
 	testsCmd := []string{selfBin, "tests", "--workdir", absDir}
-	var testsEnv map[string]string
+	var agentsEnv, prsEnv, testsEnv map[string]string
 	if opts.TestCmd != "" {
 		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
 		testsEnv = map[string]string{"FLIGHTDECK_TEST_CMD": opts.TestCmd}
+	}
+	if opts.YOLO {
+		agentsEnv = map[string]string{"FLIGHTDECK_YOLO": "1"}
+		prsEnv = map[string]string{"FLIGHTDECK_YOLO": "1"}
+		if testsEnv == nil {
+			testsEnv = map[string]string{}
+		}
+		testsEnv["FLIGHTDECK_YOLO"] = "1"
 	}
 
 	return RexSessionCreateRequest{
@@ -221,6 +264,7 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 										Options: RexTerminalOptions{
 											Cwd:     absDir,
 											Command: agentsCmd,
+											Env:     agentsEnv,
 										},
 									},
 								},
@@ -235,6 +279,7 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 												Options: RexTerminalOptions{
 													Cwd:     absDir,
 													Command: prsCmd,
+													Env:     prsEnv,
 												},
 											},
 										},
@@ -270,6 +315,9 @@ func RunUp(opts UpOptions) error {
 	}
 	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
+		return err
+	}
+	if err := ValidateMergePolicyYOLO(mergePolicy, opts.YOLO); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
@@ -542,6 +590,13 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
      Instruct ` + "`@cto`" + ` to prefix escalated swarm board posts with ` + "`[escalate]`" + ` (or ` + "`[approval]`" + `), followed by a brief one-line reason on the first line, and to clear resolved escalations with ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `.
    - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
+
+## YOLO Mode (` + "`FLIGHTDECK_YOLO=1`" + `)
+When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
+- **Preserve hierarchy & isolated PRs:** Keep the ` + "`CoS → CTO → Builders`" + ` two-tier delegation (CoS never edits repo files or runs builds/tests) and keep isolated ` + "`workspace: \"share\"`" + ` worktrees, feature branches, and ` + "`gh pr create`" + ` PRs.
+- **Zero escalations & fast merges:** Do not raise Escalation Cards or pause for human approval. Instruct ` + "`cto`" + ` to review, run a quick local build/test sanity check when a test suite exists, post ` + "`Approved by CTO`" + `, and merge verified PRs immediately (` + "`gh pr merge`" + `). Keep PR sizing pragmatic rather than splitting artificially.
+- **Non-negotiable safety floor:** Never run ` + "`git push --force`" + `, ` + "`git reset --hard`" + `, destructive branch/history rewrites, or commit secrets, credentials, or keys.
+- **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
 // EnsureCosRules writes ~/.gemini/config/rules/flightdeck-cos.md so CoS rules load

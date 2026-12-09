@@ -82,6 +82,7 @@ func main() {
 		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
 		testCmd := fs.String("test-cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
 		_ = fs.Parse(args)
 
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
@@ -108,6 +109,7 @@ func main() {
 			Repos:       repos,
 			Backend:     backend,
 			MergePolicy: mergePolicy,
+			YOLO:        *yoloFlag,
 			CosModel:    *cosModel,
 			CtoModel:    *ctoModel,
 			WorkerModel: *workerModel,
@@ -132,6 +134,7 @@ func main() {
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
+		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
 		_ = fs.Parse(args)
 
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
@@ -158,6 +161,7 @@ func main() {
 			blinktAddr:    *blinktAddr,
 			quotaInterval: *quotaInterval,
 			once:          *once,
+			yolo:          *yoloFlag,
 		})
 
 	case "prs":
@@ -371,6 +375,7 @@ type dashOptions struct {
 	blinktAddr    string
 	quotaInterval time.Duration
 	once          bool
+	yolo          bool
 }
 
 func runDash(opts dashOptions) {
@@ -472,6 +477,7 @@ func runDash(opts dashOptions) {
 			Width:        w,
 			Height:       h,
 			BlinktActive: blinkt != nil && blinkt.Reachable,
+			YOLO:         opts.yolo,
 		})
 		if !opts.once {
 			fmt.Print("\033[H\033[2J")

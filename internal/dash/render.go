@@ -33,6 +33,7 @@ type RenderOptions struct {
 	Width        int
 	Height       int
 	BlinktActive bool
+	YOLO         bool
 }
 
 // Render formats a Snapshot as a clean ANSI dashboard string.
@@ -59,6 +60,9 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	if title == "" {
 		title = "FlightDeck"
 	}
+	if opts.YOLO && maxW < 45 {
+		title = truncate(title, maxInt(4, maxW-18))
+	}
 	blinktBadge := ansiGrey + "blinkt:off" + ansiReset
 	if opts.BlinktActive {
 		blinktBadge = ansiGreen + "● blinkt" + ansiReset
@@ -66,6 +70,9 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%sAGENTS%s  %s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
+	if opts.YOLO {
+		fmt.Fprintf(&b, "  %s%s[YOLO]%s", ansiBold, ansiRed, ansiReset)
+	}
 	if s.SwarmTitle != "" {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
