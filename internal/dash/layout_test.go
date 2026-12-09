@@ -330,10 +330,10 @@ func TestHighContextIndicator(t *testing.T) {
 		GeneratedAt: now,
 		SwarmTitle:  "Context Indicator",
 		Agents: []AgentSummary{
-			{ID: "a1", Name: "Chief of Staff", Role: "chief", Model: "gemini-4-neon-high", State: StateWorking, InputTokens: 200_000, LastInputTokens: 150_000, LastAction: "review PR", LastActivity: now.Add(-5 * time.Second)},
-			{ID: "a2", Name: "builder-hi", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 350_000, LastInputTokens: 185_000, LastAction: "edit render.go", LastActivity: now.Add(-8 * time.Second)},
-			{ID: "a3", Name: "builder-ok", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 290_000, LastInputTokens: 149_999, LastAction: "run tests", LastActivity: now.Add(-12 * time.Second)},
-			{ID: "a4", Name: "builder-dead", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, InputTokens: 400_000, LastInputTokens: 200_000, LastAction: "finished", LastActivity: now.Add(-2 * time.Minute)},
+			{ID: "a1", Name: "Chief of Staff", Role: "chief", Model: "gemini-4-neon-high", State: StateWorking, InputTokens: 200_000, LastContextTokens: 150_000, LastAction: "review PR", LastActivity: now.Add(-5 * time.Second)},
+			{ID: "a2", Name: "builder-crit", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 350_000, LastContextTokens: 260_000, LastAction: "edit render.go", LastActivity: now.Add(-8 * time.Second)},
+			{ID: "a3", Name: "builder-ok", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateWorking, InputTokens: 290_000, LastContextTokens: 149_999, LastAction: "run tests", LastActivity: now.Add(-12 * time.Second)},
+			{ID: "a4", Name: "builder-dead", Role: "worker", Model: "gemini-4-hydrogen-medium", State: StateKilled, InputTokens: 400_000, LastContextTokens: 280_000, LastAction: "finished", LastActivity: now.Add(-2 * time.Minute)},
 		},
 	}
 
@@ -343,23 +343,29 @@ func TestHighContextIndicator(t *testing.T) {
 		plain := stripANSI(out)
 
 		want150 := "[ctx 150k]"
-		want185 := "[ctx 185k]"
+		want260 := "[ctx 260k]"
 		if w == 100 {
 			// At width 100, wide-compact actionW is 10 columns, clipping "[ctx 150k]" to "[ctx 150k…".
 			want150 = "[ctx 150k"
-			want185 = "[ctx 185k"
+			want260 = "[ctx 260k"
 		}
 		if !strings.Contains(plain, want150) {
 			t.Errorf("width %d: expected %s for 150_000 live agent:\n%s", w, want150, plain)
 		}
-		if !strings.Contains(plain, want185) {
-			t.Errorf("width %d: expected %s for 185_000 live agent:\n%s", w, want185, plain)
+		if !strings.Contains(out, ansiYellow+want150) {
+			t.Errorf("width %d: expected amber %s for 150_000 live agent:\n%s", w, want150, out)
+		}
+		if !strings.Contains(plain, want260) {
+			t.Errorf("width %d: expected %s for 260_000 live agent:\n%s", w, want260, plain)
+		}
+		if !strings.Contains(out, ansiRed+want260) {
+			t.Errorf("width %d: expected red %s for 260_000 live agent:\n%s", w, want260, out)
 		}
 		if strings.Contains(plain, "[ctx 149k]") {
 			t.Errorf("width %d: did not expect [ctx 149k] for 149_999 agent:\n%s", w, plain)
 		}
-		if strings.Contains(plain, "[ctx 200k]") {
-			t.Errorf("width %d: did not expect [ctx 200k] for killed agent:\n%s", w, plain)
+		if strings.Contains(plain, "[ctx 280k]") {
+			t.Errorf("width %d: did not expect [ctx 280k] for killed agent:\n%s", w, plain)
 		}
 	}
 }

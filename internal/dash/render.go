@@ -20,8 +20,9 @@ const (
 	ansiCyan    = "\033[36m"
 	ansiGrey    = "\033[90m"
 
-	maxKilledAgentRows           = 3
-	highContextInputTokens int64 = 150_000
+	maxKilledAgentRows          = 3
+	highContextWarnTokens int64 = 150_000
+	highContextCritTokens int64 = 250_000
 )
 
 var sparkBlocks = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
@@ -73,13 +74,8 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 }
 
 func computeStats(s Snapshot) (totalTok int64, cachePct int, extStr string) {
-	totalTok = s.TotalInput + s.TotalOutput
-	if s.TotalInput > 0 {
-		cachePct = int((s.TotalCacheRead * 100) / s.TotalInput)
-		if cachePct > 100 {
-			cachePct = 100
-		}
-	}
+	totalTok = TotalTokens(s.TotalInput, s.TotalCacheRead, s.TotalOutput)
+	cachePct = CacheHitPct(s.TotalInput, s.TotalCacheRead)
 	if s.ExternalSessions > 0 {
 		if s.ExternalActive > 0 {
 			extStr = fmt.Sprintf("  %s(+%d ext, %d act)%s", ansiDim, s.ExternalSessions, s.ExternalActive, ansiReset)
@@ -166,8 +162,17 @@ func selectVisibleAgents(agents []AgentSummary, maxKilled int) (visible []AgentS
 	return visible, hiddenKilled
 }
 
-func isHighContext(a AgentSummary) bool {
-	return a.State != StateKilled && a.LastInputTokens >= highContextInputTokens
+func contextWarningColor(a AgentSummary) string {
+	if a.State == StateKilled {
+		return ""
+	}
+	if a.LastContextTokens >= highContextCritTokens {
+		return ansiRed
+	}
+	if a.LastContextTokens >= highContextWarnTokens {
+		return ansiYellow
+	}
+	return ""
 }
 
 func formatContextTokens(n int64) string {
@@ -182,17 +187,17 @@ func formatContextTokens(n int64) string {
 }
 
 func renderAgentTokens(a AgentSummary, width int) string {
-	tok := fmt.Sprintf("%*s", width, formatTokens(a.InputTokens+a.OutputTokens))
-	if isHighContext(a) {
-		return ansiYellow + tok + ansiReset
+	tok := fmt.Sprintf("%*s", width, formatTokens(TotalTokens(a.InputTokens, a.CacheReadTokens, a.OutputTokens)))
+	if col := contextWarningColor(a); col != "" {
+		return col + tok + ansiReset
 	}
 	return tok
 }
 
 func renderAgentAction(a AgentSummary, width int) string {
 	text := agentActionText(a)
-	if isHighContext(a) {
-		prefix := ansiYellow + fmt.Sprintf("[ctx %s]", formatContextTokens(a.LastInputTokens)) + ansiReset + " "
+	if col := contextWarningColor(a); col != "" {
+		prefix := col + fmt.Sprintf("[ctx %s]", formatContextTokens(a.LastContextTokens)) + ansiReset + " "
 		return padVisible(prefix+text, width)
 	}
 	return padVisible(text, width)

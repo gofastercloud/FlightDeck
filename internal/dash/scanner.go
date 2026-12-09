@@ -33,10 +33,12 @@ type AgentSummary struct {
 	State           AgentState
 	Turns           int
 	ToolCalls       int
-	InputTokens     int64
-	LastInputTokens int64
-	CacheReadTokens int64
-	OutputTokens    int64
+	InputTokens       int64
+	LastInputTokens   int64
+	LastContextTokens int64
+	MaxContextTokens  int64
+	CacheReadTokens   int64
+	OutputTokens      int64
 	LastAction      string
 	LastBoardPost   string
 	LastActivity    time.Time
@@ -656,6 +658,13 @@ func parseTranscript(
 			if e.InputTokens > 0 {
 				res.summary.LastInputTokens = e.InputTokens
 			}
+			turnCtx := e.InputTokens + e.CacheReadTokens
+			if turnCtx > 0 {
+				res.summary.LastContextTokens = turnCtx
+				if turnCtx > res.summary.MaxContextTokens {
+					res.summary.MaxContextTokens = turnCtx
+				}
+			}
 			res.summary.CacheReadTokens += e.CacheReadTokens
 			res.summary.OutputTokens += e.OutputTokens
 
@@ -800,4 +809,18 @@ func truncate(s string, max int) string {
 		return string(r[:max])
 	}
 	return string(r[:max-1]) + "…"
+}
+
+// TotalTokens returns total tokens across uncached input, cached input, and output.
+func TotalTokens(inputTokens, cacheReadTokens, outputTokens int64) int64 {
+	return inputTokens + cacheReadTokens + outputTokens
+}
+
+// CacheHitPct returns the percentage of input tokens served from cache.
+func CacheHitPct(inputTokens, cacheReadTokens int64) int {
+	totalIn := inputTokens + cacheReadTokens
+	if totalIn <= 0 {
+		return 0
+	}
+	return int((cacheReadTokens * 100) / totalIn)
 }

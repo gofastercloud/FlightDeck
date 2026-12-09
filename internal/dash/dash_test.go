@@ -166,3 +166,112 @@ func TestDefaultBrainDir(t *testing.T) {
 		t.Fatalf("expected cli dir %q when present, got %q", cli, got)
 	}
 }
+
+func TestTrueTokenAndContextTelemetry(t *testing.T) {
+	brain := t.TempDir()
+	now := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
+
+	// Turn 1: 10k uncached + 90k cached = 100k context
+	// Turn 2 (peak): 30k uncached + 170k cached = 200k context
+	// Turn 3 (shrinks): 20k uncached + 140k cached = 160k context
+	// Turn 4 (trailing zero-token turn): must not wipe LastContextTokens or MaxContextTokens
+	writeTranscript(t, brain, "telemetry-111111", now.Add(-15*time.Second), []string{
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-09T13:58:00Z","content":"Run telemetry check"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T13:58:10Z","model":"gemini-4-neon-high","input_tokens":10000,"cache_read_tokens":90000,"output_tokens":500,"tool_calls":[]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T13:58:30Z","model":"gemini-4-neon-high","input_tokens":30000,"cache_read_tokens":170000,"output_tokens":700,"tool_calls":[]}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T13:59:00Z","model":"gemini-4-neon-high","input_tokens":20000,"cache_read_tokens":140000,"output_tokens":800,"tool_calls":[]}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-09T13:59:45Z","model":"gemini-4-neon-high","input_tokens":0,"cache_read_tokens":0,"output_tokens":0,"tool_calls":[]}`,
+	})
+
+	snap := ScanBrain(ScanOptions{
+		BrainDir: brain,
+		Since:    now.Add(-10 * time.Minute),
+		Now:      now,
+	})
+	if len(snap.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(snap.Agents))
+	}
+	a := snap.Agents[0]
+	if a.LastContextTokens != 160_000 {
+		t.Fatalf("LastContextTokens = %d, want 160000", a.LastContextTokens)
+	}
+	if a.MaxContextTokens != 200_000 {
+		t.Fatalf("MaxContextTokens = %d, want 200000", a.MaxContextTokens)
+	}
+	if a.LastInputTokens != 20_000 {
+		t.Fatalf("LastInputTokens = %d, want 20000", a.LastInputTokens)
+	}
+
+	// Totals: input=60k, cache=400k, output=2k -> total=462k
+	if got := TotalTokens(a.InputTokens, a.CacheReadTokens, a.OutputTokens); got != 462_000 {
+		t.Fatalf("TotalTokens(agent) = %d, want 462000", got)
+	}
+	totalTok, cachePct, _ := computeStats(snap)
+	if totalTok != 462_000 {
+		t.Fatalf("computeStats totalTok = %d, want 462000", totalTok)
+	}
+	// 400_000 * 100 / (60_000 + 400_000) = 86%
+	if cachePct != 86 {
+		t.Fatalf("computeStats cachePct = %d, want 86", cachePct)
+	}
+
+	// Agent row renders total tokens including cache read (462.0k).
+	tokCell := stripANSI(renderAgentTokens(a, 6))
+	if strings.TrimSpace(tokCell) != "462.0k" {
+		t.Fatalf("renderAgentTokens = %q, want 462.0k", tokCell)
+	}
+}
+
+func TestTokenAndCacheHelpers(t *testing.T) {
+	if got := TotalTokens(10_000, 90_000, 2_500); got != 102_500 {
+		t.Fatalf("TotalTokens = %d, want 102500", got)
+	}
+	if got := CacheHitPct(0, 0); got != 0 {
+		t.Fatalf("CacheHitPct(0, 0) = %d, want 0", got)
+	}
+	if got := CacheHitPct(10_000, 90_000); got != 90 {
+		t.Fatalf("CacheHitPct(10k, 90k) = %d, want 90 (not 100)", got)
+	}
+}
+
+func TestContextWarningThresholds(t *testing.T) {
+	cases := []struct {
+		name  string
+		agent AgentSummary
+		want  string
+	}{
+		{
+			name:  "below warn",
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 149_999},
+			want:  "",
+		},
+		{
+			name:  "at warn",
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 150_000},
+			want:  ansiYellow,
+		},
+		{
+			name:  "below crit",
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 249_999},
+			want:  ansiYellow,
+		},
+		{
+			name:  "at crit",
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 250_000},
+			want:  ansiRed,
+		},
+		{
+			name:  "killed ignores crit",
+			agent: AgentSummary{State: StateKilled, LastContextTokens: 300_000},
+			want:  "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := contextWarningColor(tc.agent); got != tc.want {
+				t.Fatalf("contextWarningColor = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
