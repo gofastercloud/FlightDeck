@@ -314,9 +314,12 @@ func runDash(opts dashOptions) {
 	notifyResize(winchCh)
 	defer signal.Stop(winchCh)
 
+	var statusEmitter *dash.StatusEmitter
 	if !opts.once {
 		fmt.Print("\033[?1049h\033[?25l")
 		defer fmt.Print("\033[?25h\033[?1049l")
+		statusEmitter = dash.NewStatusEmitter(os.Stdout)
+		defer statusEmitter.ClearAll()
 	}
 	defer func() {
 		if blinkt != nil {
@@ -370,6 +373,9 @@ func runDash(opts dashOptions) {
 			fmt.Print("\033[H\033[2J")
 		}
 		fmt.Print(out)
+		if statusEmitter != nil {
+			statusEmitter.Emit(snap)
+		}
 	}
 
 	renderTick()

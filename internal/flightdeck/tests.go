@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/rexosc"
 )
 
 // readFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
@@ -207,14 +209,22 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 	if !once {
 		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
 		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
+		defer fmt.Fprint(out, rexosc.FormatClear(""))
 	}
 
 	var res TestResult
+	lastOSC := ""
 	draw := func() {
 		if !once {
 			_, _ = fmt.Fprint(out, "\033[H\033[2J")
 		}
 		_, _ = fmt.Fprint(out, RenderTestBoard(res, time.Now()))
+		if !once {
+			if osc := FormatTestStatusOSC(res); osc != "" && osc != lastOSC {
+				_, _ = fmt.Fprint(out, osc)
+				lastOSC = osc
+			}
+		}
 	}
 
 	execTests := func() {
@@ -289,4 +299,65 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 			}
 		}
 	}
+}
+
+// FormatTestStatusOSC formats a TestResult as a Rex OSC 7501 status sequence
+// for app=flightdeck-tests.
+func FormatTestStatusOSC(res TestResult) string {
+	switch res.Status {
+	case "RUNNING":
+		return rexosc.FormatStatus(rexosc.StatusRecord{
+			State: "working",
+			App:   "flightdeck-tests",
+			Msg:   res.Cmd,
+		})
+	case "PASS":
+		return rexosc.FormatStatus(rexosc.StatusRecord{
+			State: "done",
+			App:   "flightdeck-tests",
+			Msg:   fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond)),
+		})
+	case "FAIL":
+		msg := summariseTestFailure(res.Output)
+		if msg == "" {
+			msg = "FAIL"
+		}
+		return rexosc.FormatStatus(rexosc.StatusRecord{
+			State: "error",
+			App:   "flightdeck-tests",
+			Msg:   msg,
+		})
+	default:
+		return rexosc.FormatStatus(rexosc.StatusRecord{
+			State: "idle",
+			App:   "flightdeck-tests",
+			Msg:   "no test runner",
+		})
+	}
+}
+
+func summariseTestFailure(output string) string {
+	lines := strings.Split(output, "\n")
+	var firstFAIL string
+	var lastNonEmpty string
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		lastNonEmpty = line
+		if strings.HasPrefix(line, "--- FAIL:") {
+			return rexosc.SanitiseSingleLine(line, 512)
+		}
+		if firstFAIL == "" && strings.HasPrefix(line, "FAIL") {
+			firstFAIL = line
+		}
+	}
+	if firstFAIL != "" {
+		return rexosc.SanitiseSingleLine(firstFAIL, 512)
+	}
+	if lastNonEmpty != "" {
+		return rexosc.SanitiseSingleLine(lastNonEmpty, 512)
+	}
+	return ""
 }
