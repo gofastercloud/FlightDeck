@@ -1,0 +1,446 @@
+-- FlightDeck optional native Rex Lua module.
+-- Load from ~/.config/rex/init.lua with:
+--   require("flightdeck")
+-- or customise directory scoping / leader key:
+--   local fd = require("flightdeck")
+--   fd.set_resume_dir("~/Code")
+--   fd.set_leader("alt+cmd+d")
+
+local M = {}
+
+local flightdeck_bin = "flightdeck"
+local current_leader = "alt+cmd+d"
+
+local function apply_resume_trust(dir)
+  local cfg = {
+    command = { "flightdeck", { "dash", "prs", "tests" } },
+    flags = {
+      ["--session"] = { "keep", values = 1 },
+      ["--backend"] = { "keep", values = 1 },
+      ["--brain"] = { "keep", values = 1 },
+      ["--claude-dir"] = { "keep", values = 1 },
+      ["--workdir"] = { "keep", values = 1 },
+      ["--lookback"] = { "keep", values = 1 },
+      ["--since-now"] = { "keep", values = "optional" },
+      ["--interval"] = { "keep", values = 1 },
+      ["--blinkt"] = { "keep", values = "optional" },
+      ["--blinkt-addr"] = { "keep", values = 1 },
+      ["--quota-interval"] = { "keep", values = 1 },
+      ["--repo"] = { "keep", values = 1 },
+      ["--cmd"] = { "keep", values = 1 },
+      ["--poll"] = { "keep", values = 1 },
+      ["--timeout"] = { "keep", values = 1 },
+      ["--once"] = "refuse",
+    },
+  }
+  if dir ~= nil and dir ~= "" then
+    cfg.dir = dir
+  end
+  rex.set("resume.trust.flightdeck", cfg)
+end
+
+-- Initialise Program Resume trust rules on module load.
+apply_resume_trust(nil)
+
+--- Scope FlightDeck Program Resume trust rules to a specific directory.
+function M.set_resume_dir(dir)
+  apply_resume_trust(dir)
+end
+
+--- Override the FlightDeck leader keybinding (default: "alt+cmd+d").
+function M.set_leader(key)
+  if key == nil or key == "" or key == current_leader then
+    return
+  end
+  rex.unbind(current_leader)
+  current_leader = key
+  rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
+end
+
+--- Override the flightdeck binary path used by workspace/retro actions.
+function M.set_bin(bin)
+  if bin ~= nil and bin ~= "" then
+    flightdeck_bin = bin
+  end
+end
+
+local function find_block_by_label(view, label)
+  if not view or not view.windows then
+    return nil
+  end
+  for _, win in ipairs(view.windows) do
+    if win.layers then
+      for _, layer in ipairs(win.layers) do
+        if layer.blocks then
+          for _, blk in ipairs(layer.blocks) do
+            if blk.label == label then
+              return blk.block_id, win.window_id, layer.layer_id
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function find_review_layer(view)
+  if not view or not view.windows then
+    return nil, nil
+  end
+  local window_id = view.active_window_id
+  if (window_id == nil or window_id == "") and #view.windows > 0 then
+    window_id = view.windows[1].window_id
+  end
+  for _, win in ipairs(view.windows) do
+    if win.window_id == window_id and win.layers then
+      for _, layer in ipairs(win.layers) do
+        if layer.kind == "floating" and layer.blocks then
+          for _, blk in ipairs(layer.blocks) do
+            local lbl = blk.label or ""
+            if lbl == "review" or string.sub(lbl, 1, 7) == "review:" then
+              return window_id, layer
+            end
+          end
+        end
+      end
+    end
+  end
+  return window_id, nil
+end
+
+local function read_program_status(session_id, block_id)
+  if not block_id then
+    return nil
+  end
+  if session_id and session_id ~= "" then
+    return rex.call("block.method", {
+      session_id = session_id,
+      block_id = block_id,
+      method = "com.superlogical.terminal.program_status",
+      args = {},
+    })
+  end
+  return rex.block.call("com.superlogical.terminal", "program_status", { block_id = block_id })
+end
+
+local function find_escalation_record(status)
+  if not status or not status.records then
+    return nil
+  end
+  for _, rec in ipairs(status.records) do
+    if rec.id == "approval" or rec.state == "blocked" then
+      return rec
+    end
+  end
+  return nil
+end
+
+local function send_terminal_input(session_id, block_id, text)
+  local args = {
+    parts = {
+      { paste = text },
+      { key = "enter" },
+    },
+  }
+  if session_id and session_id ~= "" then
+    rex.call("block.method", {
+      session_id = session_id,
+      block_id = block_id,
+      method = "com.superlogical.terminal.input",
+      args = args,
+    })
+  else
+    args.block_id = block_id
+    rex.block.call("com.superlogical.terminal", "input", args)
+  end
+end
+
+local function refresh_pane(label)
+  local view = rex.session.view{}
+  local bid = find_block_by_label(view, label)
+  if bid then
+    rex.block.call("com.superlogical.terminal", "write", { block_id = bid, data = "r" })
+  end
+end
+
+rex.action({
+  name = "flightdeck_escalations",
+  title = "FlightDeck: Review / Approve Escalation…",
+  category = "FlightDeck",
+  run = function()
+    local target_sid = nil
+    local view = rex.session.view{}
+    local agents_id = find_block_by_label(view, "agents")
+    local orch_id = find_block_by_label(view, "orchestrator")
+    local esc = find_escalation_record(read_program_status(nil, agents_id))
+
+    if not esc then
+      local list = rex.call("session.list", {})
+      if list and list.sessions then
+        for _, s in ipairs(list.sessions) do
+          local lbl = s.label or ""
+          if string.sub(lbl, 1, 3) == "FD-" then
+            local sview = rex.call("session.view", { session_id = s.session_id })
+            local said = find_block_by_label(sview, "agents")
+            local cand = find_escalation_record(read_program_status(s.session_id, said))
+            if cand then
+              esc = cand
+              target_sid = s.session_id
+              orch_id = find_block_by_label(sview, "orchestrator")
+              break
+            end
+          end
+        end
+      end
+    end
+
+    if not orch_id then
+      return
+    end
+
+    local title = "FlightDeck Escalation"
+    if esc then
+      title = esc.title or esc.msg or "FlightDeck Escalation"
+    else
+      title = "No Active Escalations"
+    end
+
+    local items = {}
+    if esc then
+      items = {
+        { id = "approve", title = "Approve", subtitle = esc.msg or "Send approval to orchestrator", icon = "star" },
+        { id = "reject", title = "Reject with reason…", subtitle = "Prompt for rejection reason", icon = "tag" },
+        { id = "custom", title = "Custom reply…", subtitle = "Send custom response to orchestrator", icon = "code" },
+        { id = "jump", title = "Jump to orchestrator", subtitle = "Switch to session", icon = "terminal" },
+      }
+    else
+      items = {
+        { id = "custom", title = "Send message to orchestrator…", icon = "code" },
+        { id = "jump", title = "Jump to orchestrator", icon = "terminal" },
+      }
+    end
+
+    local choice = rex.ui.pick({ title = title, items = items })
+    if choice == nil then
+      return
+    end
+
+    if choice == "approve" then
+      send_terminal_input(target_sid, orch_id, "Approved — proceed.")
+    elseif choice == "reject" then
+      local reason = rex.ui.input({ title = "Reject Escalation", prompt = "Reason for rejection" })
+      if reason == nil or reason == "" then
+        return
+      end
+      send_terminal_input(target_sid, orch_id, "Rejected: " .. reason)
+    elseif choice == "custom" then
+      local reply = rex.ui.input({ title = "Reply to Orchestrator", prompt = "Message" })
+      if reply == nil or reply == "" then
+        return
+      end
+      send_terminal_input(target_sid, orch_id, reply)
+    elseif choice == "jump" then
+      if target_sid and target_sid ~= "" then
+        rex.client.queue("session.select", { session_id = target_sid })
+      end
+    end
+  end,
+})
+
+rex.action({
+  name = "flightdeck_workspaces",
+  title = "FlightDeck: Launch or Switch Workspace…",
+  category = "FlightDeck",
+  run = function()
+    local list = rex.call("session.list", {})
+    local items = {}
+    if list and list.sessions then
+      for _, s in ipairs(list.sessions) do
+        local lbl = s.label or ""
+        if string.sub(lbl, 1, 3) == "FD-" then
+          table.insert(items, {
+            id = s.session_id,
+            title = lbl,
+            subtitle = s.session_id,
+            icon = "terminal",
+          })
+        end
+      end
+    end
+    table.insert(items, {
+      id = "__new__",
+      title = "+ Launch New FlightDeck Workspace…",
+      icon = "plus",
+    })
+
+    local choice = rex.ui.pick({ title = "FlightDeck Workspaces", items = items })
+    if choice == nil then
+      return
+    end
+
+    if choice == "__new__" then
+      local dir = rex.ui.input({
+        title = "Launch FlightDeck Workspace",
+        prompt = "Directory path",
+        placeholder = "~/Code/...",
+      })
+      if dir == nil or dir == "" then
+        return
+      end
+      rex.exec({ flightdeck_bin, "up", dir }, { timeout = 30 })
+      local base = string.match(dir, "([^/]+)/*$")
+      local updated = rex.call("session.list", {})
+      if updated and updated.sessions then
+        for _, s in ipairs(updated.sessions) do
+          local lbl = s.label or ""
+          if base and lbl == ("FD-" .. base) then
+            rex.client.queue("session.select", { session_id = s.session_id })
+            return
+          end
+        end
+      end
+      return
+    end
+
+    rex.client.queue("session.select", { session_id = choice })
+  end,
+})
+
+rex.action({
+  name = "flightdeck_refresh_tests",
+  title = "FlightDeck: Refresh Tests Pane",
+  category = "FlightDeck",
+  run = function()
+    refresh_pane("tests")
+  end,
+})
+
+rex.action({
+  name = "flightdeck_refresh_prs",
+  title = "FlightDeck: Refresh PRs Pane",
+  category = "FlightDeck",
+  run = function()
+    refresh_pane("prs")
+  end,
+})
+
+rex.action({
+  name = "flightdeck_refresh_all",
+  title = "FlightDeck: Refresh Tests & PRs",
+  category = "FlightDeck",
+  run = function()
+    refresh_pane("tests")
+    refresh_pane("prs")
+  end,
+})
+
+rex.action({
+  name = "flightdeck_review_toggle",
+  title = "FlightDeck: Toggle Floating Review Drawer",
+  category = "FlightDeck",
+  run = function()
+    local view = rex.session.view{}
+    local window_id, layer = find_review_layer(view)
+    if layer ~= nil then
+      if layer.state == "minimized" then
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "normal", focus = true })
+      else
+        -- Never pass focus when minimising a floating layer.
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "minimized" })
+      end
+      return
+    end
+
+    local mode = rex.ui.pick({
+      title = "Open Floating Review Drawer",
+      items = {
+        { id = "pr", title = "PR Diff", subtitle = "gh pr diff", icon = "branch" },
+        { id = "git", title = "Lazygit", subtitle = "lazygit", icon = "code" },
+        { id = "retro", title = "FlightDeck Retro", subtitle = "flightdeck retro", icon = "document" },
+        { id = "shell", title = "Interactive Shell", subtitle = "Default shell", icon = "terminal" },
+      },
+    })
+    if mode == nil then
+      return
+    end
+
+    local label = "review:shell"
+    local opts = { exit = { on_completion = false } }
+    if mode == "pr" then
+      label = "review:pr"
+      opts.command = { "gh", "pr", "diff" }
+    elseif mode == "git" then
+      label = "review:git"
+      opts.command = { "lazygit" }
+    elseif mode == "retro" then
+      label = "review:retro"
+      opts.command = { flightdeck_bin, "retro" }
+    end
+
+    rex.session.new_layer({
+      window_id = window_id,
+      bounds = { 0.08, 0.08, 0.84, 0.82 },
+      focus = true,
+      layout = {
+        block = {
+          flavor = "com.superlogical.terminal.shell",
+          label = label,
+          options = opts,
+        },
+      },
+    })
+  end,
+})
+
+rex.action({
+  name = "flightdeck_review_close",
+  title = "FlightDeck: Close Floating Review Drawer",
+  category = "FlightDeck",
+  run = function()
+    local view = rex.session.view{}
+    local _, layer = find_review_layer(view)
+    if layer ~= nil then
+      rex.session.close_layer({ layer_id = layer.layer_id })
+    end
+  end,
+})
+
+rex.action({
+  name = "flightdeck_rotate_cto",
+  title = "FlightDeck: Rotate CTO Worker…",
+  category = "FlightDeck",
+  run = function()
+    local next_cto = rex.ui.input({
+      title = "Rotate CTO Worker",
+      prompt = "Next CTO roster name",
+      default = "cto-2",
+    })
+    if next_cto == nil or next_cto == "" then
+      return
+    end
+    local view = rex.session.view{}
+    local orch_id = find_block_by_label(view, "orchestrator")
+    if not orch_id then
+      return
+    end
+    local msg = "Rotate the CTO worker cleanly: kill the current cto worker and spawn a fresh " .. next_cto .. " worker."
+    send_terminal_input(nil, orch_id, msg)
+  end,
+})
+
+-- Exclusive leader key mode for FlightDeck actions.
+rex.mode("flightdeck", { exclusive = true })
+rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
+rex.bind("flightdeck/a", "flightdeck_escalations")
+rex.bind("flightdeck/w", "flightdeck_workspaces")
+rex.bind("flightdeck/t", "flightdeck_refresh_tests")
+rex.bind("flightdeck/p", "flightdeck_refresh_prs")
+rex.bind("flightdeck/r", "flightdeck_refresh_all")
+rex.bind("flightdeck/d", "flightdeck_review_toggle")
+rex.bind("flightdeck/x", "flightdeck_review_close")
+rex.bind("flightdeck/c", "flightdeck_rotate_cto")
+rex.bind("flightdeck/enter", "client.mode.exit")
+rex.bind("flightdeck/escape", "client.mode.exit")
+
+return M

@@ -53,6 +53,9 @@ func setupValidDoctorHome(t *testing.T, symlinkSkill bool) string {
 			t.Fatal(err)
 		}
 	}
+	if _, err := InstallRexLuaModule(home, ""); err != nil {
+		t.Fatal(err)
+	}
 	return home
 }
 
@@ -72,8 +75,8 @@ func TestRunDoctorAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 7 {
-		t.Fatalf("expected 7 check results, got %d", len(results))
+	if len(results) != 8 {
+		t.Fatalf("expected 8 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -90,15 +93,18 @@ func TestRunDoctorAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "7 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "8 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
 
 func TestRunDoctorOptionalWarnings(t *testing.T) {
 	home := setupValidDoctorHome(t, false)
-	// Remove rex skill to trigger WARN.
+	// Remove rex skill and rex lua module to trigger WARN.
 	if err := os.RemoveAll(filepath.Join(home, ".gemini", "config", "skills", "rex")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(home, ".config", "rex", "flightdeck.lua")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,12 +124,12 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0 on warnings only, got %d", code)
 	}
-	if results[5].Status != CheckWarn || results[6].Status != CheckWarn {
-		t.Fatalf("expected rex skill and blinkt to WARN, got %+v and %+v", results[5], results[6])
+	if results[5].Status != CheckWarn || results[6].Status != CheckWarn || results[7].Status != CheckWarn {
+		t.Fatalf("expected rex skill, rex lua module, and blinkt to WARN, got %+v, %+v, and %+v", results[5], results[6], results[7])
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "5 passed, 2 warnings, 0 failed") {
+	if !strings.Contains(rendered, "5 passed, 3 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -225,6 +231,9 @@ func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
 			t.Fatal(err)
 		}
 	}
+	if _, err := InstallRexLuaModule(home, ""); err != nil {
+		t.Fatal(err)
+	}
 	return home
 }
 
@@ -248,8 +257,8 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 8 {
-		t.Fatalf("expected 8 check results, got %d", len(results))
+	if len(results) != 9 {
+		t.Fatalf("expected 9 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -265,8 +274,40 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "8 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "9 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
+	}
+}
+
+func TestCheckRexLuaModule(t *testing.T) {
+	home := t.TempDir()
+	xdg := filepath.Join(t.TempDir(), "xdg")
+
+	// Missing module must WARN (never FAIL).
+	res := checkRexLuaModule(home, xdg)
+	if res.Status != CheckWarn {
+		t.Fatalf("expected CheckWarn when missing, got %+v", res)
+	}
+
+	// Empty module must WARN.
+	dst, err := InstallRexLuaModule(home, xdg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := checkRexLuaModule(home, xdg); res.Status != CheckWarn {
+		t.Fatalf("expected CheckWarn when empty, got %+v", res)
+	}
+
+	// Valid module must PASS.
+	if _, err := InstallRexLuaModule(home, xdg); err != nil {
+		t.Fatal(err)
+	}
+	res = checkRexLuaModule(home, xdg)
+	if res.Status != CheckPass || res.Detail != dst {
+		t.Fatalf("expected CheckPass with %q, got %+v", dst, res)
 	}
 }
 

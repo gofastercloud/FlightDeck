@@ -35,6 +35,13 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 - **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck leases the LED strip during active sessions and returns it cleanly on exit (cyan bar for actively working agents, pulsing blue while CoS is working, flashing red on stop/error, green/red wipes on worker start/finish).
 - **Supported Surfaces Only:** Uses only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/rules/flightdeck-cos.md`, `~/.gemini/config/skills/`, `AGENTS.md`).
 
+## Native Rex Upgrades
+
+- **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
+- **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
+- **Atomic `session.create` & Floating Review Drawer (`flightdeck review`):** `flightdeck up` provisions the 4-pane workspace atomically, and `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command).
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 8 Command Palette actions, and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`t`/`p`/`r`/`d`/`x`/`c`).
+
 ## Prerequisites
 
 > **Before installing or launching FlightDeck:**

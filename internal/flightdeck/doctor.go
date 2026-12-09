@@ -29,12 +29,13 @@ type CheckResult struct {
 
 // DoctorOptions configures dependencies and paths for RunDoctor.
 type DoctorOptions struct {
-	Home       string
-	Backend    Backend
-	BlinktAddr string
-	LookPath   func(string) (string, error)
-	RunCmd     func(name string, args ...string) ([]byte, error)
-	ProbeHTTP  func(addr string) bool
+	Home          string
+	XDGConfigHome string
+	Backend       Backend
+	BlinktAddr    string
+	LookPath      func(string) (string, error)
+	RunCmd        func(name string, args ...string) ([]byte, error)
+	ProbeHTTP     func(addr string) bool
 }
 
 // RunDoctor executes the FlightDeck environment health checks in order.
@@ -45,8 +46,12 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	}
 
 	home := opts.Home
+	xdgConfigHome := opts.XDGConfigHome
 	if home == "" {
 		home, _ = os.UserHomeDir()
+		if xdgConfigHome == "" {
+			xdgConfigHome = os.Getenv("XDG_CONFIG_HOME")
+		}
 	}
 	blinktAddr := opts.BlinktAddr
 	if blinktAddr == "" {
@@ -70,7 +75,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	}
 
 	if backend == BackendClaude {
-		results := make([]CheckResult, 0, 8)
+		results := make([]CheckResult, 0, 9)
 		results = append(results, checkBinary("rex", lookPath))
 		results = append(results, checkBinary("claude", lookPath))
 		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
@@ -78,17 +83,19 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkClaudeSettingsJSON(home))
 		results = append(results, checkClaudeCosRules(home))
 		results = append(results, checkClaudeRexSkill(home))
+		results = append(results, checkRexLuaModule(home, xdgConfigHome))
 		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 		return results
 	}
 
-	results := make([]CheckResult, 0, 7)
+	results := make([]CheckResult, 0, 8)
 	results = append(results, checkBinary("rex", lookPath))
 	results = append(results, checkBinary("agy", lookPath))
 	results = append(results, checkGHAuth(lookPath, runCmd))
 	results = append(results, checkHooksJSON(home))
 	results = append(results, checkCosRules(home))
 	results = append(results, checkRexSkill(home))
+	results = append(results, checkRexLuaModule(home, xdgConfigHome))
 	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 	return results
 }
@@ -247,6 +254,19 @@ func checkClaudeSettingsJSON(home string) CheckResult {
 		}
 	}
 	return CheckResult{Name: "settings.json", Status: CheckPass, Detail: settingsPath}
+}
+
+func checkRexLuaModule(home, xdgConfigHome string) CheckResult {
+	path := filepath.Join(RexConfigDir(home, xdgConfigHome), RexLuaModuleFileName)
+	data, err := os.ReadFile(path)
+	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+		return CheckResult{
+			Name:   "rex lua module",
+			Status: CheckWarn,
+			Detail: fmt.Sprintf("missing %s (optional; run flightdeck install)", path),
+		}
+	}
+	return CheckResult{Name: "rex lua module", Status: CheckPass, Detail: path}
 }
 
 func checkBlinkt(addr string, probeHTTP func(string) bool) CheckResult {
