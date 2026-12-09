@@ -281,8 +281,14 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 		left = append(left, renderQuotaLinesCompact(s.Quota, leftW)...)
 	}
 
-	if len(s.BoardPosts) > 0 {
+	esc := activeEscalation(s)
+	if esc != nil || len(s.BoardPosts) > 0 {
 		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
+		if esc != nil {
+			left = append(left, renderEscalationBanner(esc, leftW))
+		}
+	}
+	if len(s.BoardPosts) > 0 {
 		left = append(left, clipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), leftW))
 		posts := s.BoardPosts
 		if len(posts) > 3 {
@@ -515,8 +521,14 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 	}
 
 	// Swarm board feed
-	if len(s.BoardPosts) > 0 {
+	esc := activeEscalation(s)
+	if esc != nil || len(s.BoardPosts) > 0 {
 		b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
+		if esc != nil {
+			b.WriteString(renderEscalationBanner(esc, w) + "\n")
+		}
+	}
+	if len(s.BoardPosts) > 0 {
 		fmt.Fprintf(&b, "%sSWARM BOARD (#%d)%s\n", ansiDim, s.BoardHead, ansiReset)
 		for _, p := range s.BoardPosts {
 			seqStr := fmt.Sprintf("%d", p.Seq)
@@ -587,12 +599,43 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 		}
 	}
 
+	if esc := activeEscalation(s); esc != nil {
+		b.WriteString(renderEscalationBanner(esc, w) + "\n")
+	}
+
 	if len(s.Agents) > 0 || len(s.RecentEvents) > 0 {
 		hint := ansiDim + "(narrow: widen >=76 for agents & events)" + ansiReset
 		b.WriteString(clipVisible(hint, w) + "\n")
 	}
 
 	return b.String()
+}
+
+func activeEscalation(s Snapshot) *EscalationAlert {
+	if s.ActiveEscalation != nil {
+		return s.ActiveEscalation
+	}
+	return DetectActiveEscalation(s.BoardPosts)
+}
+
+func renderEscalationBanner(esc *EscalationAlert, maxW int) string {
+	if esc == nil {
+		return ""
+	}
+	reason := strings.TrimSpace(esc.Reason)
+	if reason == "" {
+		reason = "Approval required"
+	}
+	line := ansiBold + ansiRed + "▲ APPROVAL NEEDED:" + ansiReset + " " + ansiYellow + reason + ansiReset
+	if esc.Seq > 0 {
+		agent := strings.TrimSpace(esc.Agent)
+		if agent != "" {
+			line += ansiDim + fmt.Sprintf(" (#%d %s)", esc.Seq, agent) + ansiReset
+		} else {
+			line += ansiDim + fmt.Sprintf(" (#%d)", esc.Seq) + ansiReset
+		}
+	}
+	return clipVisible(line, maxW)
 }
 
 func renderStateBadge(s AgentState) string {

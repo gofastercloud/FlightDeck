@@ -440,3 +440,93 @@ func TestInheritBuilderBadge(t *testing.T) {
 	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
 	assertAllLinesWithinWidth(t, out, 80)
 }
+
+func TestDetectActiveEscalation(t *testing.T) {
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+	t.Run("escalate and approval with leading mentions and case insensitivity", func(t *testing.T) {
+		esc := DetectActiveEscalation([]BoardPost{
+			{Seq: 1, Time: t0, Agent: "cto-4", Summary: "@coordinator: [ESCALATE] security/secrets rotation needed"},
+		})
+		if esc == nil {
+			t.Fatal("expected active escalation")
+		}
+		if esc.Tag != "escalate" || esc.Seq != 1 || esc.Agent != "cto-4" || esc.Reason != "security/secrets rotation needed" {
+			t.Fatalf("unexpected escalation: %+v", esc)
+		}
+
+		app := DetectActiveEscalation([]BoardPost{
+			{Seq: 2, Time: t0, Agent: "cto", Summary: "@coordinator, @all **[Approval]** — Breaking API change"},
+		})
+		if app == nil {
+			t.Fatal("expected active approval escalation")
+		}
+		if app.Tag != "approval" || app.Reason != "Breaking API change" {
+			t.Fatalf("unexpected approval alert: %+v", app)
+		}
+
+		emptyReason := DetectActiveEscalation([]BoardPost{
+			{Seq: 3, Time: t0, Agent: "cto", Summary: "[escalate]   "},
+		})
+		if emptyReason == nil || emptyReason.Reason != "Approval required" {
+			t.Fatalf("expected fallback reason, got %+v", emptyReason)
+		}
+	})
+
+	t.Run("cleared by resolved approved or done and re-escalated", func(t *testing.T) {
+		for _, clearTag := range []string{"[resolved]", "@cto-4 [APPROVED] go ahead", "[Done] merged"} {
+			posts := []BoardPost{
+				{Seq: 2, Time: t0.Add(time.Minute), Agent: "coordinator", Summary: clearTag},
+				{Seq: 1, Time: t0, Agent: "cto-4", Summary: "@coordinator [escalate] infra/CI change"},
+			}
+			if got := DetectActiveEscalation(posts); got != nil {
+				t.Fatalf("expected %q to clear escalation, got %+v", clearTag, got)
+			}
+		}
+
+		reEsc := DetectActiveEscalation([]BoardPost{
+			{Seq: 3, Time: t0.Add(2 * time.Minute), Agent: "cto-4", Summary: "@coordinator [approval] Scope trade-off on PR #19"},
+			{Seq: 2, Time: t0.Add(time.Minute), Agent: "coordinator", Summary: "[approved] PR #18"},
+			{Seq: 1, Time: t0, Agent: "cto-4", Summary: "@coordinator [escalate] PR #18"},
+		})
+		if reEsc == nil || reEsc.Seq != 3 || reEsc.Tag != "approval" {
+			t.Fatalf("expected re-escalation at seq 3, got %+v", reEsc)
+		}
+	})
+
+	t.Run("does not false-trigger mid-sentence", func(t *testing.T) {
+		got := DetectActiveEscalation([]BoardPost{
+			{Seq: 1, Time: t0, Agent: "builder", Summary: "Implemented [escalate] banner rendering"},
+			{Seq: 2, Time: t0.Add(time.Second), Agent: "cto", Summary: "@builder nice work on [approval] tests"},
+		})
+		if got != nil {
+			t.Fatalf("expected no escalation for mid-sentence tags, got %+v", got)
+		}
+	})
+}
+
+func TestLoadSwarmBoard_UnresolvedEscalationSurvivesTruncation(t *testing.T) {
+	dir := t.TempDir()
+	boardPath := filepath.Join(dir, "board.jsonl")
+	lines := []string{
+		`{"seq":1,"agent":"cto-4","text":"@coordinator [escalate] PR #16 touches auth middleware","time":"2026-12-09 10:00:00"}`,
+		`{"seq":2,"agent":"b1","text":"Working on tests","time":"2026-12-09 10:01:00"}`,
+		`{"seq":3,"agent":"b2","text":"Updated docs","time":"2026-12-09 10:02:00"}`,
+		`{"seq":4,"agent":"b3","text":"Lint clean","time":"2026-12-09 10:03:00"}`,
+		`{"seq":5,"agent":"b4","text":"Ready for review","time":"2026-12-09 10:04:00"}`,
+	}
+	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	head, posts, _, activeEsc := loadSwarmBoard(boardPath, 3)
+	if head != 5 {
+		t.Fatalf("head = %d, want 5", head)
+	}
+	if len(posts) != 3 {
+		t.Fatalf("len(posts) = %d, want 3", len(posts))
+	}
+	if activeEsc == nil || activeEsc.Seq != 1 || activeEsc.Agent != "cto-4" {
+		t.Fatalf("expected unresolved escalation from seq 1 to survive truncation, got %+v", activeEsc)
+	}
+}

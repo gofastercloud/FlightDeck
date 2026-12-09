@@ -62,19 +62,30 @@ type BoardPost struct {
 	Summary string
 }
 
+// EscalationAlert represents an active, unresolved escalation post on the swarm
+// board or Claude Agent Teams inbox feed.
+type EscalationAlert struct {
+	Seq    int
+	Time   time.Time
+	Agent  string
+	Tag    string // "escalate" or "approval"
+	Reason string // cleaned single-line summary without leading @mention or tag
+}
+
 // SwarmMeta aggregates swarm/members.json, swarm/plan.json, and swarm/board.jsonl
 // for a single coordinator conversation.
 type SwarmMeta struct {
-	CoordConvID     string
-	Title           string
-	Goal            string
-	Tasks           map[string]string
-	MembersByName   map[string]SwarmMember
-	MembersByConvID map[string]SwarmMember
-	BoardHead       int
-	BoardPosts      []BoardPost
-	LastPostByAgent map[string]string
-	MembersModTime  time.Time
+	CoordConvID      string
+	Title            string
+	Goal             string
+	Tasks            map[string]string
+	MembersByName    map[string]SwarmMember
+	MembersByConvID  map[string]SwarmMember
+	BoardHead        int
+	BoardPosts       []BoardPost
+	LastPostByAgent  map[string]string
+	ActiveEscalation *EscalationAlert
+	MembersModTime   time.Time
 }
 
 // SubagentMeta represents a parsed subagents/<subID>.json metadata file.
@@ -157,7 +168,7 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		}
 	}
 
-	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
+	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
 	return meta, true
 }
 
@@ -173,13 +184,13 @@ func loadSwarmPlan(path string) (SwarmPlan, bool) {
 	return plan, true
 }
 
-func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string) {
+func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert) {
 	if maxPosts <= 0 {
 		maxPosts = 3
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, nil, nil
+		return 0, nil, nil, nil
 	}
 	defer f.Close()
 
@@ -220,10 +231,91 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 			}
 		}
 	}
+	activeEsc := DetectActiveEscalation(posts)
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
 	}
-	return head, posts, lastPostByAgent
+	return head, posts, lastPostByAgent, activeEsc
+}
+
+// DetectActiveEscalation scans posts in chronological order (by Seq ascending,
+// breaking ties by Time ascending) and returns the latest unresolved
+// [escalate] or [approval] alert. Any later post starting with [resolved],
+// [approved], or [done] (after optional leading @mentions) clears the active alert.
+func DetectActiveEscalation(posts []BoardPost) *EscalationAlert {
+	if len(posts) == 0 {
+		return nil
+	}
+	ordered := make([]BoardPost, len(posts))
+	copy(ordered, posts)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].Seq != ordered[j].Seq {
+			return ordered[i].Seq < ordered[j].Seq
+		}
+		return ordered[i].Time.Before(ordered[j].Time)
+	})
+
+	var active *EscalationAlert
+	for _, p := range ordered {
+		tag, reason, ok := parseEscalationTag(p.Summary)
+		if !ok {
+			continue
+		}
+		switch tag {
+		case "escalate", "approval":
+			active = &EscalationAlert{
+				Seq:    p.Seq,
+				Time:   p.Time,
+				Agent:  p.Agent,
+				Tag:    tag,
+				Reason: reason,
+			}
+		case "resolved", "approved", "done":
+			active = nil
+		}
+	}
+	return active
+}
+
+func parseEscalationTag(summary string) (tag string, reason string, ok bool) {
+	s := strings.TrimSpace(summary)
+	for s != "" {
+		s = strings.TrimLeft(s, "*_ \t\r\n")
+		if strings.HasPrefix(s, "@") {
+			idx := strings.IndexAny(s, " \t\r\n")
+			if idx < 0 {
+				return "", "", false
+			}
+			s = strings.TrimSpace(s[idx+1:])
+			continue
+		}
+		break
+	}
+	lower := strings.ToLower(s)
+
+	switch {
+	case strings.HasPrefix(lower, "[escalate]"):
+		return "escalate", cleanEscalationReason(s[len("[escalate]"):]), true
+	case strings.HasPrefix(lower, "[approval]"):
+		return "approval", cleanEscalationReason(s[len("[approval]"):]), true
+	case strings.HasPrefix(lower, "[resolved]"):
+		return "resolved", "", true
+	case strings.HasPrefix(lower, "[approved]"):
+		return "approved", "", true
+	case strings.HasPrefix(lower, "[done]"):
+		return "done", "", true
+	default:
+		return "", "", false
+	}
+}
+
+func cleanEscalationReason(rest string) string {
+	cleaned := strings.TrimLeft(rest, " \t\r\n:-—*_")
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if cleaned == "" {
+		return "Approval required"
+	}
+	return cleaned
 }
 
 func parseBoardTime(s string) time.Time {
