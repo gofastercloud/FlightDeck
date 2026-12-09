@@ -5,34 +5,34 @@ Meet FlightDeck. One zero-dependency Go binary
 turning Rex and Antigravity into a four-pane
 engineering cockpit.
 
-00:00:08.756 --> 00:00:18.082
+00:00:08.733 --> 00:00:18.059
 Ask your Chief of Staff to build Stratos, a
 full-stack orbital telemetry app with Nano
 Banana artwork. It briefs a persistent CTO and
 stays free for you.
 
-00:00:18.782 --> 00:00:29.623
+00:00:18.717 --> 00:00:29.557
 Zooming into the live agents panel. Your CTO
 fans out four builders in parallel across
 backend, frontend, artwork, and tests, with live
 cache and quota telemetry.
 
-00:00:30.323 --> 00:00:41.973
+00:00:30.267 --> 00:00:41.917
 Builders open feature pull requests and request
 review. Your CTO checks every diff, verifies
 tests, and autonomously merges verified PRs,
 escalating only risky changes.
 
-00:00:42.673 --> 00:00:50.144
+00:00:42.617 --> 00:00:50.088
 Greenfield test detection turns green
 automatically, builders are reaped cleanly, and
 your Chief of Staff reports ready to ship.
 
-00:00:50.844 --> 00:01:00.562
+00:00:50.333 --> 00:01:00.051
 And here is Stratos. Backend API, interactive
 telemetry console, and Nano Banana artwork,
 built, reviewed, and merged autonomously.
 
-00:01:01.262 --> 00:01:05.859
+00:01:00.717 --> 00:01:05.314
 One zero-dependency Go binary. Run flightdeck up
 and take command.
