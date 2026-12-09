@@ -55,6 +55,19 @@ func ResolveSessionEnv(getenv func(string) string) string {
 	return strings.TrimSpace(getenv("BUILDER_SESSION"))
 }
 
+// ResolveUpSessionEnv returns the default --session value for `flightdeck up`.
+// When invoked from inside an existing FlightDeck pane (FLIGHTDECK_ROLE is set),
+// it returns "" so nested invocations do not inherit the caller's session.
+func ResolveUpSessionEnv(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if strings.TrimSpace(getenv("FLIGHTDECK_ROLE")) != "" {
+		return ""
+	}
+	return ResolveSessionEnv(getenv)
+}
+
 // ResolveYOLOEnv reports whether FLIGHTDECK_YOLO is set to a truthy value
 // ("1", "true", "yes", or "on", case-insensitive).
 func ResolveYOLOEnv(getenv func(string) string) bool {
