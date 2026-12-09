@@ -410,6 +410,11 @@ func TestClaudeCosRulesYOLO(t *testing.T) {
 		"Approved by CTO",
 		"git push --force",
 		"git reset --hard",
+		"## Project PM Reporting (`FLIGHTDECK_PROJECT`)",
+		"FD-PM-$FLIGHTDECK_PROJECT",
+		"flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT",
+		"[blocked]",
+		"Never finish a PM-dispatched task silently",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("claude cos rules missing %q", want)

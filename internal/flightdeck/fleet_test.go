@@ -538,3 +538,32 @@ func TestFleetSend(t *testing.T) {
 		t.Fatalf("unexpected sent[1]: %+v", runner.sent)
 	}
 }
+
+func TestFleetSend_CoSToPM(t *testing.T) {
+	stateDir := t.TempDir()
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Alpha", Project: "Alpha", Role: "orchestrator"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-PM-Alpha", Project: "Alpha", Role: "pm"})
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s:1", Label: "FD-Alpha"},
+				{SessionID: "s:2", Label: "FD-PM-Alpha"},
+			},
+		},
+	}
+
+	msg := "[done] FD-Alpha issue #12 PR #34 merged; go vet & go test -race passed"
+	if err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "FD-PM-Alpha",
+		Message:  msg,
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend CoS->PM failed: %v", err)
+	}
+	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-PM-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != msg {
+		t.Fatalf("unexpected sent messages: %+v", runner.sent)
+	}
+}

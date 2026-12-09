@@ -755,6 +755,12 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
      ` + "```" + `
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 
+## Project PM Reporting (` + "`FLIGHTDECK_PROJECT`" + `)
+Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`FD-PM-$FLIGHTDECK_PROJECT`" + `) via ` + "`flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + `:
+- **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, Master issue ` + "`#`" + ` (if any), PR ` + "`#`" + ` / tag, and verification summary.
+- **On blockers/escalations (` + "`[blocked]`" + ` / ` + "`[escalate]`" + `):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
+- **Periodic progress (` + "`[status]`" + `):** Relay terse, technical YAML ` + "`[status]`" + ` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on ` + "`@cto`" + ` status milestones; stop when idle — no idle heartbeat spam).
+
 ## YOLO Mode (` + "`FLIGHTDECK_YOLO=1`" + `)
 When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
 - **Preserve hierarchy & isolated PRs:** Keep the ` + "`CoS → CTO → Builders`" + ` two-tier delegation (CoS never edits repo files or runs builds/tests) and keep isolated ` + "`workspace: \"share\"`" + ` worktrees, feature branches, and ` + "`gh pr create`" + ` PRs.

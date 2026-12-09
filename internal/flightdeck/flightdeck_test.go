@@ -413,6 +413,11 @@ func TestEnsureCosRules(t *testing.T) {
 		"cannot afford to fail",
 		"--delete-branch",
 		"ARM64",
+		"## Project PM Reporting (`FLIGHTDECK_PROJECT`)",
+		"FD-PM-$FLIGHTDECK_PROJECT",
+		"flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT",
+		"[blocked]",
+		"Never finish a PM-dispatched task silently",
 		".githooks/pre-push",
 	} {
 		if !strings.Contains(content, want) {
