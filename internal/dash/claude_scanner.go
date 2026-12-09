@@ -1,0 +1,672 @@
+package dash
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ClaudeScanOptions controls how Claude Code JSONL transcripts are discovered and windowed.
+type ClaudeScanOptions struct {
+	ClaudeDir     string        // root ~/.claude directory (defaults to DefaultClaudeDir())
+	Workdir       string        // optional project cwd to filter project dir; if empty, scans all dirs under <ClaudeDir>/projects/
+	Since         time.Time     // ignore sessions with no activity since this time
+	Now           time.Time     // reference clock (defaults to time.Now())
+	Buckets       int           // activity sparkline bucket count (default 20)
+	BucketWidth   time.Duration // duration per bucket (default 30s)
+	MaxEvents     int           // max recent events to keep (default 6)
+	MaxBoardPosts int           // max board posts to keep (default 3)
+}
+
+// DefaultClaudeDir returns ~/.claude when the user's home directory is available.
+func DefaultClaudeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".claude")
+}
+
+// EncodeClaudeProjectPath cleans cwd and encodes any character outside [a-zA-Z0-9-] as '-'.
+func EncodeClaudeProjectPath(cwd string) string {
+	if strings.TrimSpace(cwd) == "" {
+		return ""
+	}
+	clean := filepath.Clean(cwd)
+	var b strings.Builder
+	b.Grow(len(clean))
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+type claudeParsedSession struct {
+	summary   AgentSummary
+	sessionID string
+	cwd       string
+	agentName string
+	teamName  string
+	firstUser string
+	events    []EventEntry
+	buckets   []int
+	modTime   time.Time
+}
+
+type claudeJournalEntry struct {
+	Type              string          `json:"type"`
+	SessionID         string          `json:"sessionId"`
+	Cwd               string          `json:"cwd"`
+	Timestamp         string          `json:"timestamp"`
+	AgentName         string          `json:"agentName"`
+	TeamName          string          `json:"teamName"`
+	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	Error             json.RawMessage `json:"error"`
+	Message           *claudeMessage  `json:"message"`
+}
+
+type claudeMessage struct {
+	ID         string          `json:"id"`
+	Role       string          `json:"role"`
+	Model      string          `json:"model"`
+	StopReason string          `json:"stop_reason"`
+	Content    json.RawMessage `json:"content"`
+	Usage      *claudeUsage    `json:"usage"`
+}
+
+type claudeUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+}
+
+type claudeContentBlock struct {
+	Type    string          `json:"type"`
+	Text    string          `json:"text"`
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Input   json.RawMessage `json:"input"`
+	IsError bool            `json:"is_error"`
+}
+
+type claudeTurnTool struct {
+	id    string
+	name  string
+	input json.RawMessage
+	ts    time.Time
+}
+
+type claudeTurn struct {
+	msgID      string
+	model      string
+	stopReason string
+	usage      claudeUsage
+	tools      []claudeTurnTool
+	ts         time.Time
+}
+
+// ScanClaude reads Claude Code JSONL transcripts under opts.ClaudeDir and produces a Snapshot.
+// Quota is always left nil because Claude quota scraping is intentionally excluded.
+func ScanClaude(opts ClaudeScanOptions) Snapshot {
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	buckets := opts.Buckets
+	if buckets <= 0 {
+		buckets = 20
+	}
+	bucketWidth := opts.BucketWidth
+	if bucketWidth <= 0 {
+		bucketWidth = 30 * time.Second
+	}
+	maxEvents := opts.MaxEvents
+	if maxEvents <= 0 {
+		maxEvents = 6
+	}
+	claudeDir := opts.ClaudeDir
+	if claudeDir == "" {
+		claudeDir = DefaultClaudeDir()
+	}
+
+	snap := Snapshot{
+		GeneratedAt:     now,
+		ActivityBuckets: make([]int, buckets),
+		Quota:           nil,
+	}
+	if claudeDir == "" {
+		return snap
+	}
+
+	paths := discoverClaudeTranscripts(claudeDir, opts.Workdir, opts.Since)
+	if len(paths) == 0 {
+		return snap
+	}
+
+	sessions := make([]claudeParsedSession, 0, len(paths))
+	for _, p := range paths {
+		sessBuckets := make([]int, buckets)
+		sess, ok := parseClaudeTranscript(p, claudeDir, now, opts.Since, sessBuckets, bucketWidth)
+		if !ok {
+			continue
+		}
+		sessions = append(sessions, sess)
+	}
+	if len(sessions) == 0 {
+		return snap
+	}
+
+	assignClaudeFallbackRoles(sessions)
+
+	var allEvents []EventEntry
+	for _, sess := range sessions {
+		recordAgent(&snap, sess.summary)
+		addBuckets(snap.ActivityBuckets, sess.buckets)
+		allEvents = append(allEvents, sess.events...)
+	}
+
+	sort.Slice(snap.Agents, func(i, j int) bool {
+		if snap.Agents[i].Role != snap.Agents[j].Role {
+			return roleRank(snap.Agents[i].Role) < roleRank(snap.Agents[j].Role)
+		}
+		if snap.Agents[i].State != snap.Agents[j].State {
+			return stateRank(snap.Agents[i].State) < stateRank(snap.Agents[j].State)
+		}
+		return snap.Agents[i].LastActivity.After(snap.Agents[j].LastActivity)
+	})
+
+	idToName := make(map[string]string, len(snap.Agents))
+	for _, a := range snap.Agents {
+		idToName[a.ID] = a.Name
+	}
+	for i := range allEvents {
+		if n, ok := idToName[allEvents[i].Agent]; ok {
+			allEvents[i].Agent = n
+		}
+	}
+	sort.Slice(allEvents, func(i, j int) bool {
+		return allEvents[i].Time.After(allEvents[j].Time)
+	})
+	if len(allEvents) > maxEvents {
+		allEvents = allEvents[:maxEvents]
+	}
+	snap.RecentEvents = allEvents
+
+	return snap
+}
+
+func discoverClaudeTranscripts(claudeDir, workdir string, since time.Time) []string {
+	projectsRoot := filepath.Join(claudeDir, "projects")
+	var dirs []string
+	if strings.TrimSpace(workdir) != "" {
+		encoded := EncodeClaudeProjectPath(workdir)
+		if encoded == "" {
+			return nil
+		}
+		dirs = []string{filepath.Join(projectsRoot, encoded)}
+	} else {
+		entries, err := os.ReadDir(projectsRoot)
+		if err != nil {
+			return nil
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				dirs = append(dirs, filepath.Join(projectsRoot, e.Name()))
+			}
+		}
+	}
+
+	var paths []string
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if !since.IsZero() && !since.After(time.Now()) && info.ModTime().Before(since) {
+				continue
+			}
+			paths = append(paths, filepath.Join(dir, e.Name()))
+		}
+	}
+	return paths
+}
+
+func assignClaudeFallbackRoles(sessions []claudeParsedSession) {
+	hasChief := false
+	for i := range sessions {
+		name := strings.TrimSpace(sessions[i].agentName)
+		if name == "" {
+			continue
+		}
+		switch {
+		case isCTOName(name):
+			sessions[i].summary.Role = "cto"
+			sessions[i].summary.Name = name
+		case strings.EqualFold(name, "team-lead"):
+			sessions[i].summary.Role = "chief"
+			sessions[i].summary.Name = "Chief of Staff"
+			hasChief = true
+		default:
+			sessions[i].summary.Role = "worker"
+			sessions[i].summary.Name = name
+		}
+	}
+
+	if !hasChief {
+		chiefIdx := pickClaudePrimarySession(sessions)
+		if chiefIdx >= 0 {
+			sessions[chiefIdx].summary.Role = "chief"
+			sessions[chiefIdx].summary.Name = "Chief of Staff"
+		}
+	}
+
+	workerNum := 0
+	for i := range sessions {
+		if sessions[i].summary.Role == "" {
+			workerNum++
+			sessions[i].summary.Role = "worker"
+			sessions[i].summary.Name = inferClaudeWorkerName(sessions[i], workerNum)
+		}
+		if sessions[i].summary.Task == "" && sessions[i].firstUser != "" {
+			sessions[i].summary.Task = cleanClaudeTask(sessions[i].firstUser)
+		}
+	}
+}
+
+func pickClaudePrimarySession(sessions []claudeParsedSession) int {
+	bestIdx := -1
+	var bestTime time.Time
+	for i := range sessions {
+		if sessions[i].summary.Role != "" {
+			continue
+		}
+		t := sessions[i].summary.FirstActivity
+		if t.IsZero() {
+			t = sessions[i].summary.LastActivity
+		}
+		if bestIdx == -1 || (!t.IsZero() && (bestTime.IsZero() || t.Before(bestTime))) {
+			bestIdx = i
+			bestTime = t
+		}
+	}
+	return bestIdx
+}
+
+func inferClaudeWorkerName(sess claudeParsedSession, idx int) string {
+	if sess.agentName != "" {
+		return sess.agentName
+	}
+	if len(sess.sessionID) >= 6 {
+		return "worker-" + sess.sessionID[:6]
+	}
+	if sess.sessionID != "" {
+		return sess.sessionID
+	}
+	return "worker-" + string(rune('0'+idx%10))
+}
+
+func cleanClaudeTask(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return truncate(s, 80)
+}
+
+func parseClaudeTranscript(
+	path, claudeDir string,
+	now, since time.Time,
+	buckets []int,
+	bucketWidth time.Duration,
+) (claudeParsedSession, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return claudeParsedSession{}, false
+	}
+	defer f.Close()
+
+	var modTime time.Time
+	if info, err := f.Stat(); err == nil {
+		modTime = info.ModTime()
+	}
+
+	fallbackID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	sess := claudeParsedSession{
+		summary: AgentSummary{
+			ID:    fallbackID,
+			State: StateIdle,
+		},
+		sessionID: fallbackID,
+		buckets:   buckets,
+		modTime:   modTime,
+	}
+
+	var turns []*claudeTurn
+	turnByMsgID := map[string]*claudeTurn{}
+	seenToolIDs := map[string]bool{}
+
+	var lastEntryType string
+	var lastEntryIsError bool
+	var lastAssistantStopReason string
+	var lastAssistantHasPendingTools bool
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e claudeJournalEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+
+		if e.SessionID != "" {
+			sess.sessionID = e.SessionID
+			sess.summary.ID = e.SessionID
+		}
+		if e.Cwd != "" {
+			sess.cwd = e.Cwd
+		}
+		if e.AgentName != "" {
+			sess.agentName = e.AgentName
+		}
+		if e.TeamName != "" {
+			sess.teamName = e.TeamName
+		}
+
+		ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+		if !ts.IsZero() {
+			if sess.summary.FirstActivity.IsZero() || ts.Before(sess.summary.FirstActivity) {
+				sess.summary.FirstActivity = ts
+			}
+			if ts.After(sess.summary.LastActivity) {
+				sess.summary.LastActivity = ts
+			}
+		}
+
+		lastEntryType = e.Type
+		lastEntryIsError = e.IsAPIErrorMessage || hasClaudeError(e.Error) || e.Type == "error"
+
+		if e.Type == "user" {
+			lastAssistantHasPendingTools = false
+			if sess.firstUser == "" && e.Message != nil {
+				sess.firstUser = extractClaudeUserText(e.Message.Content)
+			}
+		}
+
+		if e.Type == "assistant" && e.Message != nil {
+			msg := e.Message
+			var turn *claudeTurn
+			if msg.ID != "" {
+				turn = turnByMsgID[msg.ID]
+			}
+			if turn == nil {
+				turn = &claudeTurn{msgID: msg.ID}
+				turns = append(turns, turn)
+				if msg.ID != "" {
+					turnByMsgID[msg.ID] = turn
+				}
+			}
+			if msg.Model != "" {
+				turn.model = msg.Model
+			}
+			if msg.StopReason != "" {
+				turn.stopReason = msg.StopReason
+				lastAssistantStopReason = msg.StopReason
+			}
+			if !ts.IsZero() {
+				turn.ts = ts
+			}
+			if msg.Usage != nil {
+				turn.usage = mergeClaudeUsage(turn.usage, *msg.Usage)
+			}
+
+			for _, block := range extractClaudeContentBlocks(msg.Content) {
+				if block.Type != "tool_use" {
+					continue
+				}
+				if block.ID != "" {
+					if seenToolIDs[block.ID] {
+						continue
+					}
+					seenToolIDs[block.ID] = true
+				}
+				toolTS := ts
+				if toolTS.IsZero() {
+					toolTS = turn.ts
+				}
+				turn.tools = append(turn.tools, claudeTurnTool{
+					id:    block.ID,
+					name:  block.Name,
+					input: block.Input,
+					ts:    toolTS,
+				})
+				lastAssistantHasPendingTools = true
+			}
+
+			if msg.StopReason == "end_turn" {
+				lastAssistantHasPendingTools = false
+			} else if msg.StopReason == "tool_use" {
+				lastAssistantHasPendingTools = true
+			}
+		}
+	}
+
+	if sess.summary.LastActivity.IsZero() && !modTime.IsZero() {
+		sess.summary.LastActivity = modTime
+	}
+	if !since.IsZero() && sess.summary.LastActivity.Before(since) {
+		return claudeParsedSession{}, false
+	}
+
+	totalSpan := time.Duration(len(buckets)) * bucketWidth
+	windowStart := now.Add(-totalSpan)
+
+	for _, turn := range turns {
+		sess.summary.Turns++
+		if turn.model != "" {
+			sess.summary.Model = turn.model
+		}
+
+		uncachedIn := turn.usage.InputTokens + turn.usage.CacheCreationInputTokens
+		turnCtx := uncachedIn + turn.usage.CacheReadInputTokens
+		if turnCtx > 0 {
+			sess.summary.LastContextTokens = turnCtx
+			if turnCtx > sess.summary.MaxContextTokens {
+				sess.summary.MaxContextTokens = turnCtx
+			}
+		}
+		if uncachedIn > 0 {
+			sess.summary.LastInputTokens = uncachedIn
+		}
+		sess.summary.InputTokens += uncachedIn
+		sess.summary.CacheReadTokens += turn.usage.CacheReadInputTokens
+		sess.summary.OutputTokens += turn.usage.OutputTokens
+
+		if len(buckets) > 0 && bucketWidth > 0 && !turn.ts.IsZero() && !turn.ts.Before(windowStart) && !turn.ts.After(now) {
+			idx := int(turn.ts.Sub(windowStart) / bucketWidth)
+			if idx >= 0 && idx < len(buckets) {
+				buckets[idx] += 1 + len(turn.tools)
+			}
+		}
+
+		for _, tc := range turn.tools {
+			sess.summary.ToolCalls++
+			if isClaudeEditTool(tc.name) {
+				if target := extractClaudeToolPath(tc.input); isClaudeRepoEditPath(target, claudeDir) {
+					sess.summary.RepoEdits++
+				}
+			}
+			desc := summariseClaudeToolCall(tc.name, tc.input)
+			sess.summary.LastAction = desc
+			if !tc.ts.IsZero() {
+				sess.events = append(sess.events, EventEntry{
+					Time:    tc.ts,
+					Agent:   sess.sessionID,
+					Summary: desc,
+				})
+			}
+		}
+	}
+
+	sess.summary.State = deriveClaudeState(now, sess.summary.LastActivity, lastEntryType, lastEntryIsError, lastAssistantStopReason, lastAssistantHasPendingTools)
+	return sess, true
+}
+
+func deriveClaudeState(
+	now, lastActivity time.Time,
+	lastEntryType string,
+	lastEntryIsError bool,
+	lastAssistantStopReason string,
+	lastAssistantHasPendingTools bool,
+) AgentState {
+	age := now.Sub(lastActivity)
+	switch {
+	case lastEntryIsError:
+		return StateError
+	case lastEntryType == "user" && age < 2*time.Minute:
+		return StateWorking
+	case lastEntryType == "assistant" && (lastAssistantStopReason == "tool_use" || lastAssistantHasPendingTools) && age < 90*time.Second:
+		return StateWorking
+	case lastEntryType == "assistant" && (lastAssistantStopReason == "end_turn" || !lastAssistantHasPendingTools) && age < 15*time.Minute:
+		return StateWaiting
+	default:
+		return StateIdle
+	}
+}
+
+func mergeClaudeUsage(prev, next claudeUsage) claudeUsage {
+	if next.InputTokens > prev.InputTokens {
+		prev.InputTokens = next.InputTokens
+	}
+	if next.CacheCreationInputTokens > prev.CacheCreationInputTokens {
+		prev.CacheCreationInputTokens = next.CacheCreationInputTokens
+	}
+	if next.CacheReadInputTokens > prev.CacheReadInputTokens {
+		prev.CacheReadInputTokens = next.CacheReadInputTokens
+	}
+	if next.OutputTokens > prev.OutputTokens {
+		prev.OutputTokens = next.OutputTokens
+	}
+	return prev
+}
+
+func hasClaudeError(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null" && s != `""` && s != "false"
+}
+
+func extractClaudeUserText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			return s
+		}
+		return ""
+	}
+	for _, b := range extractClaudeContentBlocks(raw) {
+		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
+			return b.Text
+		}
+	}
+	return ""
+}
+
+func extractClaudeContentBlocks(raw json.RawMessage) []claudeContentBlock {
+	trimmed := strings.TrimSpace(string(raw))
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil
+	}
+	var blocks []claudeContentBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return nil
+	}
+	return blocks
+}
+
+func isClaudeEditTool(name string) bool {
+	switch name {
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return true
+	default:
+		return false
+	}
+}
+
+func isClaudeRepoEditPath(targetPath, claudeDir string) bool {
+	if strings.TrimSpace(targetPath) == "" {
+		return false
+	}
+	clean := filepath.Clean(targetPath)
+	if claudeDir != "" {
+		cleanClaude := filepath.Clean(claudeDir)
+		if clean == cleanClaude || strings.HasPrefix(clean, cleanClaude+string(filepath.Separator)) {
+			return false
+		}
+	}
+	slashed := filepath.ToSlash(clean)
+	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
+		return false
+	}
+	return true
+}
+
+func extractClaudeToolPath(raw json.RawMessage) string {
+	var fields map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"file_path", "notebook_path", "path"} {
+		if v, ok := fields[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func summariseClaudeToolCall(name string, raw json.RawMessage) string {
+	var fields map[string]any
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &fields)
+	}
+	switch name {
+	case "Bash":
+		if desc, ok := fields["description"].(string); ok && desc != "" {
+			return "cmd: " + truncate(desc, 40)
+		}
+		if cmd, ok := fields["command"].(string); ok && cmd != "" {
+			return "cmd: " + truncate(cmd, 28)
+		}
+	case "Edit", "Write", "MultiEdit", "Read", "NotebookEdit":
+		if p := extractClaudeToolPath(raw); p != "" {
+			return name + ": " + filepath.Base(p)
+		}
+	case "Grep", "Glob":
+		if pat, ok := fields["pattern"].(string); ok && pat != "" {
+			return name + ": " + truncate(pat, 28)
+		}
+	}
+	return name
+}
