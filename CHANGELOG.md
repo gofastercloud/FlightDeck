@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.3.0] - 2026-12-10
+
+### Added
+- **Unwrapped Command Snippet / Copy Drawer (`flightdeck clip`) (#37)**: Added `flightdeck clip` (`--set`, `--set -`, `--copy`, `--view`, `--drawer`, `--close`) with a full-width floating Rex layer (`[c]` copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` close), Rex Lua leader binding `flightdeck/s` (`alt+cmd+d` then `s`) plus Command Palette action `flightdeck_clip_drawer`, and standing CoS/PM rules in `up.go`, `backend.go`, `pm.go`, and `AGENTS.md`.
+
+### Fixed
+- **Width-aware 1-line `fleet dash` & `prs` rendering (#38)**: Added dynamic column sizing and truncation in `RenderFleetDash` and `RenderPRBoardWithWidth` so headers, session rows, and `MERGED (Approved by CTO)` PR rows never wrap onto a second line at ~80 columns.
+- **Greenfield Go repo test detection (#38)**: `flightdeck tests` now treats repositories with `go.mod` and zero `*.go` files (or `no packages to test`) cleanly as `NONE` instead of red `FAIL`.
+- **Stale `[status]` cleanup (#38)**: `LatestStatus` now strips markdown code fences (```` ```yaml ```` / ```` ``` ````) and clears automatically when a newer `[done]` post supersedes `[status]`.
+- **Repo-scoped `[!edit]` badge (#38)**: CoS `[!edit]` now only flags edits inside the session's repository workspace, ignoring `/tmp/`, `/var/folders/`, Antigravity brain, and `.claude` paths.
+
 ## [v0.2.2] - 2026-12-10
 
 ### Added

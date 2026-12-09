@@ -25,7 +25,7 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `clip`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
 - **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, scopes cleanly to the active session and working directory (`--session`, `--workdir`), tracks `bg-cmd` (background command) state, supports `--once --json` structured output, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
 - **Structured Escalation Cards & Live Approval Banner:** When `cto` escalates a PR or decision to `@coordinator`, it uses a mandatory **4-line Escalation Card** (`1. Why this needs your approval`, `2. Blast radius`, `3. Verification status`, `4. Decision needed & CTO recommendation`) prefixed with `[escalate]` or `[approval]` (cleared by `[resolved]`, `[approved]`, or `[done]`). `flightdeck dash` renders a live amber/red `▲ APPROVAL NEEDED:` banner directly above `SWARM BOARD` across `wide`, `medium`, and `compact` layouts for both `agy` `/swarm` and `claude` Agent Teams.
 - **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, or `--all` across all workspaces) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
@@ -44,8 +44,8 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
-- **Atomic `session.create` & Floating Review Drawer (`flightdeck review`):** `flightdeck up` provisions the 4-pane workspace atomically, and `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command).
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 9 Command Palette actions, and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`y`/`t`/`p`/`r`/`d`/`x`/`c`).
+- **Atomic `session.create`, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) so long or multi-line commands never wrap inside narrow panes.
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 10 Command Palette actions (`flightdeck_clip_drawer`, etc.), and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`y`/`t`/`p`/`r`/`s`/`d`/`x`/`c`, where `s` / `flightdeck/s` opens the Command Snippet / Copy Drawer).
 
 ### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
 
@@ -137,6 +137,13 @@ flightdeck --version
 flightdeck doctor
 flightdeck retro --last 2
 flightdeck retro --all --last 2
+
+# Store, copy, or open unwrapped command snippets in the floating Rex drawer
+flightdeck clip --set "go test -race -count=1 ./..."
+printf '%s\n' "line 1" "line 2" | flightdeck clip --set -
+flightdeck clip --copy
+flightdeck clip --drawer
+flightdeck clip --close
 
 # Run individual panes standalone / smoke-test with --once or --json
 flightdeck dash --once
