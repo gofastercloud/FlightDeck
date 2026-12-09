@@ -30,6 +30,15 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
      4. **Decision needed & CTO recommendation**
      Prefix escalated swarm board posts (or Agent Teams messages to CoS/lead) with `[escalate]` (or `[approval]`), followed by a brief one-line reason on the first line, and clear resolved escalations with `[resolved]`, `[approved]`, or `[done]`.
    - **CTO merge marker:** Before running `gh pr merge`, `cto` posts `gh pr comment <N> --body "Approved by CTO"` so `flightdeck prs` flags CTO-approved merges as `Approved by CTO` (vs `Approved by Owner` for human merges).
+   - **Periodic CTO status updates (at least every 15 minutes):** `cto` sends terse, technical, structured **YAML** status updates back to `@coordinator` (CoS) at least once every 15 minutes while active work is in flight (via a timer/schedule if available, or at check-in/milestone boundaries whenever `>=15m` have elapsed). Stop or cancel updates once the epic is complete or idle (**no idle heartbeat spam**), and do not duplicate telemetry already shown in `flightdeck dash` (tokens, quota, cache hit rate). Prefix each update with `[status]` (e.g. `@coordinator [status]` on the swarm board, or `[status]` in Agent Teams) so it does not collide with `[escalate]`, `[approval]`, `[resolved]`, `[approved]`, or `[done]`, using this minimal YAML schema:
+     ```yaml
+     epic: <short-name>
+     status: on_track | at_risk | blocked
+     active: [<worker>: <task>]
+     done: [<PR# or milestone>]
+     next: <next concrete step>
+     risks: [<blocker/drift or none>]
+     ```
    - The CTO posts milestone updates and escalations back to you on the swarm board; keep the user informed concisely without polling.
 
 3. **Builders (ephemeral `/swarm` workers spawned by `cto`):**

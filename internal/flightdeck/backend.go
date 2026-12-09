@@ -126,6 +126,15 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
      4. **Decision needed & CTO recommendation**
      Instruct ` + "`cto`" + ` to prefix escalated Agent Teams messages to CoS/lead (or swarm board posts) with ` + "`[escalate]`" + ` (or ` + "`[approval]`" + `), followed by a brief one-line reason on the first line, and to clear resolved escalations with ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `.
    - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
+   - **Periodic CTO status updates (at least every 15 minutes):** Instruct ` + "`cto`" + ` to send terse, technical, structured **YAML** status updates back to CoS/lead at least once every 15 minutes while active work is in flight (using a timer/schedule if available, or at check-in/milestone boundaries whenever ` + "`>=15m`" + ` have elapsed). Stop or cancel updates once the epic is complete or idle (**no idle heartbeat spam**), and do not duplicate telemetry already shown in ` + "`flightdeck dash`" + ` (tokens, quota, cache hit rate). Prefix each Agent Teams message with ` + "`[status]`" + ` so it is scannable and does not collide with ` + "`[escalate]`" + `, ` + "`[approval]`" + `, ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `, using this minimal YAML schema:
+     ` + "```yaml" + `
+     epic: <short-name>
+     status: on_track | at_risk | blocked
+     active: [<worker>: <task>]
+     done: [<PR# or milestone>]
+     next: <next concrete step>
+     risks: [<blocker/drift or none>]
+     ` + "```" + `
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
 
 ## YOLO Mode (` + "`FLIGHTDECK_YOLO=1`" + `)

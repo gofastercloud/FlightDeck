@@ -303,6 +303,15 @@ func TestInstallClaude(t *testing.T) {
 		"[resolved]",
 		"[approved]",
 		"[done]",
+		"15 minutes",
+		"[status]",
+		"epic: <short-name>",
+		"status: on_track | at_risk | blocked",
+		"active: [<worker>: <task>]",
+		"done: [<PR# or milestone>]",
+		"next: <next concrete step>",
+		"risks: [<blocker/drift or none>]",
+		"no idle heartbeat spam",
 	} {
 		if !strings.Contains(cosText, want) {
 			t.Errorf("flightdeck-cos.md missing %q", want)

@@ -394,6 +394,15 @@ func TestEnsureCosRules(t *testing.T) {
 		"[resolved]",
 		"[approved]",
 		"[done]",
+		"15 minutes",
+		"[status]",
+		"epic: <short-name>",
+		"status: on_track | at_risk | blocked",
+		"active: [<worker>: <task>]",
+		"done: [<PR# or milestone>]",
+		"next: <next concrete step>",
+		"risks: [<blocker/drift or none>]",
+		"no idle heartbeat spam",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
