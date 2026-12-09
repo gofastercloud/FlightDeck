@@ -40,7 +40,13 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
 - **Atomic `session.create` & Floating Review Drawer (`flightdeck review`):** `flightdeck up` provisions the 4-pane workspace atomically, and `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command).
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 8 Command Palette actions, and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`t`/`p`/`r`/`d`/`x`/`c`).
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 9 Command Palette actions, and the exclusive `flightdeck` key mode (`alt+cmd+d` then `a`/`w`/`y`/`t`/`p`/`r`/`d`/`x`/`c`).
+
+### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
+
+- **Activation:** Launch with `flightdeck up --yolo` or `FLIGHTDECK_YOLO=1` (supported on both `agy` and `claude` backends). FlightDeck passes `--dangerously-skip-permissions` to the orchestrator CLI, propagates `FLIGHTDECK_YOLO=1` across panes, renders a bold red `[YOLO]` badge in `flightdeck dash` that survives Rex OSC 7577 Program Resume, and exposes a YOLO workspace launcher in `flightdeck.lua` (`alt+cmd+d` then `y`, or `+ Launch New FlightDeck Workspace (YOLO)…`).
+- **Merge-Policy Interaction:** YOLO mode defaults to immediate YOLO merge with zero escalations. Combining `--yolo` (or `FLIGHTDECK_YOLO=1`) with an explicit conflicting `--merge-policy` (`ci-green` or `human-approval`) fails fast.
+- **Preserved Hierarchy & Non-Negotiable Safety Floor:** YOLO mode preserves the `CoS → CTO → Builders` hierarchy (CoS remains strictly no-hands-on-keyboard) and isolated worktree feature branches + PRs. It still strictly forbids destructive git operations (`git push --force`, `git reset --hard`, destructive branch/history rewrites) and committing secrets, credentials, or keys.
 
 ## Prerequisites
 
@@ -99,6 +105,10 @@ flightdeck up --cos-model "Gemini 4 Neon (Medium)" --cto-model gemini-4-neon-hig
 flightdeck up --merge-policy ci-green
 flightdeck up --merge-policy human-approval
 
+# Launch in YOLO mode (auto-approve, fast PRs, zero escalations)
+flightdeck up --yolo
+flightdeck up --backend claude --yolo
+
 # List active FlightDeck sessions
 flightdeck ls
 
@@ -116,6 +126,7 @@ flightdeck tests --once .
 
 - `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
 - `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
+- `FLIGHTDECK_YOLO`: Set to `1` to enable YOLO mode (`--yolo`, `--dangerously-skip-permissions`, immediate YOLO merge with zero escalations)
 - `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`; falls back to deprecated `BUILDER_SESSION`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
