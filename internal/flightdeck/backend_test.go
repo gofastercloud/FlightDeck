@@ -1,0 +1,327 @@
+package flightdeck
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestResolveBackend(t *testing.T) {
+	t.Setenv("FLIGHTDECK_BACKEND", "")
+	got, err := ResolveBackend("")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != BackendAgy {
+		t.Fatalf("got %q, want %q", got, BackendAgy)
+	}
+
+	t.Setenv("FLIGHTDECK_BACKEND", "claude")
+	got, err = ResolveBackend("")
+	if err != nil {
+		t.Fatalf("unexpected error from env: %v", err)
+	}
+	if got != BackendClaude {
+		t.Fatalf("got %q, want %q", got, BackendClaude)
+	}
+
+	// Explicit flag overrides env var (and is case-insensitive).
+	got, err = ResolveBackend("AGY")
+	if err != nil {
+		t.Fatalf("unexpected error overriding env: %v", err)
+	}
+	if got != BackendAgy {
+		t.Fatalf("got %q, want %q", got, BackendAgy)
+	}
+
+	if _, err := ResolveBackend("codex"); err == nil {
+		t.Fatal("expected error for invalid backend")
+	}
+}
+
+func TestDefaultModelsForBackend(t *testing.T) {
+	cos, cto, worker := DefaultModelsForBackend(BackendClaude)
+	if cos != "sonnet" || cto != "opus" || worker != "sonnet" {
+		t.Fatalf("claude models = (%q, %q, %q), want (sonnet, opus, sonnet)", cos, cto, worker)
+	}
+
+	cos, cto, worker = DefaultModelsForBackend(BackendAgy)
+	if cos != "Gemini 4 Neon (Medium)" || cto != "gemini-4-neon-high" || worker != "gemini-4-hydrogen-medium" {
+		t.Fatalf("agy models = (%q, %q, %q)", cos, cto, worker)
+	}
+}
+
+func TestCheckClaudeAgentTeams(t *testing.T) {
+	okLookPath := func(name string) (string, error) {
+		if name == "claude" {
+			return "/usr/local/bin/claude", nil
+		}
+		return "", errors.New("not found")
+	}
+
+	// 1. Missing claude binary.
+	err := CheckClaudeAgentTeams(
+		func(string) (string, error) { return "", errors.New("executable file not found") },
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "Agent Teams") || !strings.Contains(err.Error(), "zero fallback") {
+		t.Fatalf("expected explicit Agent Teams / no-fallback error, got: %v", err)
+	}
+
+	// 2. claude --help fails.
+	err = CheckClaudeAgentTeams(okLookPath, func(string, ...string) ([]byte, error) {
+		return []byte("boom"), errors.New("exit status 1")
+	})
+	if err == nil || !strings.Contains(err.Error(), "--teammate-mode") {
+		t.Fatalf("expected error mentioning --teammate-mode, got: %v", err)
+	}
+
+	// 3. claude --help lacks --teammate-mode.
+	err = CheckClaudeAgentTeams(okLookPath, func(string, ...string) ([]byte, error) {
+		return []byte("Usage: claude [options]\n  --model <model>\n"), nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "upgrade") || !strings.Contains(err.Error(), "Agent Teams") || !strings.Contains(err.Error(), "zero fallback") {
+		t.Fatalf("expected upgrade/Agent Teams/no-fallback error, got: %v", err)
+	}
+
+	// 4. claude --help includes --teammate-mode.
+	err = CheckClaudeAgentTeams(okLookPath, func(string, ...string) ([]byte, error) {
+		return []byte("Usage: claude [options]\n  --teammate-mode <mode>\n"), nil
+	})
+	if err != nil {
+		t.Fatalf("expected nil error when --teammate-mode is present, got: %v", err)
+	}
+}
+
+func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
+	rulesPath := "/tmp/home/.claude/flightdeck-cos.md"
+	launch := BuildClaudeLaunchArgs("sonnet", rulesPath)
+	wantLaunch := []string{
+		"claude",
+		"--model", "sonnet",
+		"--teammate-mode", "in-process",
+		"--disallowedTools", "Edit,Write,NotebookEdit",
+		"--append-system-prompt-file", rulesPath,
+	}
+	if !reflect.DeepEqual(launch, wantLaunch) {
+		t.Fatalf("BuildClaudeLaunchArgs() = %v, want %v", launch, wantLaunch)
+	}
+
+	claudeUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendClaude, "sonnet", "opus", "sonnet", "http://127.0.0.1:8080", rulesPath)
+	wantClaudeUp := []string{
+		"new", "FD-App",
+		"--window", "FD-App",
+		"--cwd", "/repo",
+		"--json",
+		"--env", "FLIGHTDECK_BACKEND=claude",
+		"--env", "FLIGHTDECK_SESSION=FD-App",
+		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_COS_MODEL=sonnet",
+		"--env", "FLIGHTDECK_CTO_MODEL=opus",
+		"--env", "FLIGHTDECK_WORKER_MODEL=sonnet",
+		"--env", "BLINKT_ADDR=http://127.0.0.1:8080",
+		"--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1",
+		"--",
+		"claude",
+		"--model", "sonnet",
+		"--teammate-mode", "in-process",
+		"--disallowedTools", "Edit,Write,NotebookEdit",
+		"--append-system-prompt-file", rulesPath,
+	}
+	if !reflect.DeepEqual(claudeUp, wantClaudeUp) {
+		t.Fatalf("BuildUpOrchestratorArgs(claude) =\n  %v\nwant\n  %v", claudeUp, wantClaudeUp)
+	}
+
+	agyUp := BuildUpOrchestratorArgs("FD-App", "/repo", BackendAgy, "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium", "", "")
+	wantAgyUp := []string{
+		"new", "FD-App",
+		"--window", "FD-App",
+		"--cwd", "/repo",
+		"--json",
+		"--env", "FLIGHTDECK_BACKEND=agy",
+		"--env", "FLIGHTDECK_SESSION=FD-App",
+		"--env", "FLIGHTDECK_ROLE=orchestrator",
+		"--env", "FLIGHTDECK_COS_MODEL=Gemini 4 Neon (Medium)",
+		"--env", "FLIGHTDECK_CTO_MODEL=gemini-4-neon-high",
+		"--env", "FLIGHTDECK_WORKER_MODEL=gemini-4-hydrogen-medium",
+		"--",
+		"agy", "--model", "Gemini 4 Neon (Medium)",
+	}
+	if !reflect.DeepEqual(agyUp, wantAgyUp) {
+		t.Fatalf("BuildUpOrchestratorArgs(agy) =\n  %v\nwant\n  %v", agyUp, wantAgyUp)
+	}
+}
+
+func TestMergeClaudeSettings(t *testing.T) {
+	// 1. Fresh creation.
+	out, err := MergeClaudeSettings(nil, "/usr/local/bin/flightdeck")
+	if err != nil {
+		t.Fatalf("fresh MergeClaudeSettings failed: %v", err)
+	}
+	if !strings.HasSuffix(string(out), "\n") {
+		t.Fatal("expected trailing newline")
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("invalid output JSON: %v", err)
+	}
+	envMap := parsed["env"].(map[string]any)
+	if envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
+		t.Fatalf("missing Agent Teams env var: %+v", envMap)
+	}
+
+	// 2. Preserves existing root keys, env keys, and unrelated hooks; updates FlightDeck hooks in place.
+	existing := []byte(`{
+  "theme": "dark",
+  "env": {
+    "CUSTOM_VAR": "keep-me"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "user-guard"}]}
+    ],
+    "UserPromptSubmit": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "user-prompt-logger"}]},
+      {"matcher": "", "hooks": [{"type": "command", "command": "/old/flightdeck hook working"}]}
+    ],
+    "Stop": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "user-stop-logger"}]}
+    ]
+  }
+}`)
+	merged, err := MergeClaudeSettings(existing, "/new/bin/flightdeck")
+	if err != nil {
+		t.Fatalf("merge existing failed: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(merged, &m); err != nil {
+		t.Fatalf("unmarshal merged: %v", err)
+	}
+	if m["theme"] != "dark" {
+		t.Fatalf("lost root key theme: %+v", m)
+	}
+	mEnv := m["env"].(map[string]any)
+	if mEnv["CUSTOM_VAR"] != "keep-me" || mEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
+		t.Fatalf("unexpected env map: %+v", mEnv)
+	}
+	mHooks := m["hooks"].(map[string]any)
+	if len(mHooks["PreToolUse"].([]any)) != 1 {
+		t.Fatalf("expected PreToolUse preserved, got %+v", mHooks["PreToolUse"])
+	}
+	ups := mHooks["UserPromptSubmit"].([]any)
+	if len(ups) != 2 {
+		t.Fatalf("expected 2 UserPromptSubmit entries (user + updated flightdeck), got %d: %+v", len(ups), ups)
+	}
+	updatedCmd := ups[1].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	if updatedCmd != "/new/bin/flightdeck hook working" {
+		t.Fatalf("expected updated command in place, got %q", updatedCmd)
+	}
+	stops := mHooks["Stop"].([]any)
+	if len(stops) != 2 {
+		t.Fatalf("expected 2 Stop entries, got %d: %+v", len(stops), stops)
+	}
+
+	// 3. Refuses invalid JSON.
+	if _, err := MergeClaudeSettings([]byte("{not json"), "/bin/flightdeck"); err == nil {
+		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func TestInstallClaude(t *testing.T) {
+	home := t.TempDir()
+
+	// Seed ~/.agents/skills/rex when setupRexSkill is called.
+	setupCalled := false
+	setupRexSkill := func() {
+		setupCalled = true
+		rexDir := filepath.Join(home, ".agents", "skills", "rex")
+		_ = os.MkdirAll(rexDir, 0o755)
+		_ = os.WriteFile(filepath.Join(rexDir, "SKILL.md"), []byte("# rex skill\n"), 0o644)
+	}
+
+	if err := InstallClaude(home, "/opt/bin/flightdeck", setupRexSkill); err != nil {
+		t.Fatalf("InstallClaude first run failed: %v", err)
+	}
+	if !setupCalled {
+		t.Fatal("expected setupRexSkill to be called when SKILL.md is absent")
+	}
+
+	// Idempotent second run with updated selfBin.
+	setupCalled = false
+	if err := InstallClaude(home, "/opt/bin/flightdeck-v2", setupRexSkill); err != nil {
+		t.Fatalf("InstallClaude second run failed: %v", err)
+	}
+	if setupCalled {
+		t.Fatal("did not expect setupRexSkill to be called when SKILL.md already exists")
+	}
+
+	settingsBytes, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatalf("read settings.json: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(settingsBytes, &parsed); err != nil {
+		t.Fatalf("unmarshal settings.json: %v", err)
+	}
+	hooks := parsed["hooks"].(map[string]any)
+	if got := len(hooks["UserPromptSubmit"].([]any)); got != 1 {
+		t.Fatalf("expected 1 UserPromptSubmit hook after 2 installs, got %d", got)
+	}
+	if got := len(hooks["Stop"].([]any)); got != 1 {
+		t.Fatalf("expected 1 Stop hook after 2 installs, got %d", got)
+	}
+	cmd := hooks["UserPromptSubmit"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	if cmd != "/opt/bin/flightdeck-v2 hook working" {
+		t.Fatalf("expected updated command, got %q", cmd)
+	}
+
+	// Verify CoS rules file.
+	cosBytes, err := os.ReadFile(filepath.Join(home, ".claude", "flightdeck-cos.md"))
+	if err != nil {
+		t.Fatalf("read flightdeck-cos.md: %v", err)
+	}
+	cosText := string(cosBytes)
+	for _, want := range []string{"Agent Teams", "Approved by CTO", "Hard Boundary", "one builder = one git worktree"} {
+		if !strings.Contains(cosText, want) {
+			t.Errorf("flightdeck-cos.md missing %q", want)
+		}
+	}
+
+	// Verify Rex skill symlink.
+	linkTarget, err := os.Readlink(filepath.Join(home, ".claude", "skills", "rex"))
+	if err != nil {
+		t.Fatalf("expected rex skill symlink: %v", err)
+	}
+	wantTarget := filepath.Join(home, ".agents", "skills", "rex")
+	if linkTarget != wantTarget {
+		t.Fatalf("symlink target = %q, want %q", linkTarget, wantTarget)
+	}
+
+	// Refuses invalid JSON in existing settings.json.
+	_ = os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("{invalid"), 0o644)
+	if err := InstallClaude(home, "/opt/bin/flightdeck", nil); err == nil {
+		t.Fatal("expected InstallClaude to fail on invalid settings.json")
+	}
+}
+
+func TestRunHookOSC7501BackendApp(t *testing.T) {
+	ttyFile := filepath.Join(t.TempDir(), "tty")
+	_ = os.WriteFile(ttyFile, nil, 0o644)
+
+	var out bytes.Buffer
+	RunHook("working", strings.NewReader(`{}`), &out, ttyFile, func(k string) string {
+		if k == "FLIGHTDECK_BACKEND" {
+			return "claude"
+		}
+		return ""
+	})
+	ttyBytes, _ := os.ReadFile(ttyFile)
+	if !strings.Contains(string(ttyBytes), "\033]7501;state=working:app=claude\033\\") {
+		t.Fatalf("expected app=claude in OSC 7501 output, got %q", string(ttyBytes))
+	}
+}

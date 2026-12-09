@@ -15,6 +15,7 @@ type UpOptions struct {
 	Session     string
 	Workdir     string
 	Repos       []string
+	Backend     Backend
 	CosModel    string
 	CtoModel    string
 	WorkerModel string
@@ -50,9 +51,20 @@ func DeriveSessionName(explicit, workdir string, repos []string) string {
 //   Left  (45%): orchestrator (Chief of Staff, Neon)
 //   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
 func RunUp(opts UpOptions) error {
-	for _, bin := range []string{"rex", "agy"} {
-		if _, err := exec.LookPath(bin); err != nil {
-			return fmt.Errorf("required binary %q not found in PATH", bin)
+	backend, err := ResolveBackend(string(opts.Backend))
+	if err != nil {
+		return err
+	}
+	if _, err := exec.LookPath("rex"); err != nil {
+		return fmt.Errorf("required binary %q not found in PATH", "rex")
+	}
+	if backend == BackendClaude {
+		if err := CheckClaudeAgentTeams(nil, nil); err != nil {
+			return err
+		}
+	} else {
+		if _, err := exec.LookPath("agy"); err != nil {
+			return fmt.Errorf("required binary %q not found in PATH", "agy")
 		}
 	}
 
@@ -79,38 +91,35 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
+	defCos, defCto, defWorker := DefaultModelsForBackend(backend)
 	cosModel := opts.CosModel
 	if cosModel == "" {
-		cosModel = "Gemini 4 Neon (Medium)"
+		cosModel = defCos
 	}
 	ctoModel := opts.CtoModel
 	if ctoModel == "" {
-		ctoModel = "gemini-4-neon-high"
+		ctoModel = defCto
 	}
 	workerModel := opts.WorkerModel
 	if workerModel == "" {
-		workerModel = "gemini-4-hydrogen-medium"
+		workerModel = defWorker
 	}
 
 	// 1. Left Pane (45%): Chief of Staff (fast interactive orchestrator)
-	if home, err := os.UserHomeDir(); err == nil {
+	var cosRulesPath string
+	if backend == BackendClaude {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		cosRulesPath, err = EnsureClaudeCosRules(home)
+		if err != nil {
+			return fmt.Errorf("write Claude CoS rules: %w", err)
+		}
+	} else if home, err := os.UserHomeDir(); err == nil {
 		_, _ = EnsureCosRules(home)
 	}
-	newArgs := []string{
-		"new", session,
-		"--window", session,
-		"--cwd", absDir,
-		"--json",
-		"--env", "FLIGHTDECK_SESSION=" + session,
-		"--env", "FLIGHTDECK_ROLE=orchestrator",
-		"--env", "FLIGHTDECK_COS_MODEL=" + cosModel,
-		"--env", "FLIGHTDECK_CTO_MODEL=" + ctoModel,
-		"--env", "FLIGHTDECK_WORKER_MODEL=" + workerModel,
-	}
-	if opts.BlinktAddr != "" {
-		newArgs = append(newArgs, "--env", "BLINKT_ADDR="+opts.BlinktAddr)
-	}
-	newArgs = append(newArgs, "--", "agy", "--model", cosModel)
+	newArgs := BuildUpOrchestratorArgs(session, absDir, backend, cosModel, ctoModel, workerModel, opts.BlinktAddr, cosRulesPath)
 
 	newOut, err := exec.Command("rex", newArgs...).CombinedOutput()
 	if err != nil {
@@ -128,7 +137,7 @@ func RunUp(opts UpOptions) error {
 	dashArgs := []string{
 		"split", "-s", sid, "--split=right", "--ratio", "55",
 		"--label", "agents", "--cwd", absDir, "--focus=false", "--json",
-		"--", selfBin, "dash", "--session", session, "--since-now", "--blinkt",
+		"--", selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt",
 	}
 	if opts.BlinktAddr != "" {
 		dashArgs = append(dashArgs, "--blinkt-addr", opts.BlinktAddr)
@@ -222,12 +231,32 @@ func RunList() error {
 // RunInstall non-destructively registers `flightdeck hook` in ~/.gemini/config/hooks.json
 // and bridges the Rex skill into ~/.gemini/config/skills/rex.
 func RunInstall(selfBin string) error {
+	return RunInstallBackend(selfBin, BackendAgy)
+}
+
+// RunInstallBackend non-destructively registers FlightDeck hooks, CoS rules,
+// and the Rex skill for the specified backend.
+func RunInstallBackend(selfBin string, backend Backend) error {
+	resolved, err := ResolveBackend(string(backend))
+	if err != nil {
+		return err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	if selfBin == "" {
 		selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+	}
+
+	if resolved == BackendClaude {
+		if err := InstallClaude(home, selfBin, func() {
+			_ = exec.Command("rex", "skill", "setup").Run()
+		}); err != nil {
+			return err
+		}
+		fmt.Printf("FlightDeck Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
+		return nil
 	}
 
 	geminiDir := filepath.Join(home, ".gemini", "config")
