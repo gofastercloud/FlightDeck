@@ -110,6 +110,8 @@ func main() {
 		session := fs.String("session", os.Getenv("FLIGHTDECK_SESSION"), "FlightDeck session label")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
+		workdir := fs.String("workdir", "", "working directory for Claude project lookup")
 		lookback := fs.Duration("lookback", 60*time.Minute, "include conversations active within this duration")
 		sinceNow := fs.Bool("since-now", false, "only track conversations active from startup onward")
 		interval := fs.Duration("interval", 2*time.Second, "refresh interval")
@@ -119,12 +121,31 @@ func main() {
 		once := fs.Bool("once", false, "render once and exit")
 		_ = fs.Parse(args)
 
-		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck dash: %v\n", err)
 			os.Exit(1)
 		}
 
-		runDash(*session, *brainDir, *lookback, *sinceNow, *interval, *blinktOn, *blinktAddr, *quotaInterval, *once)
+		resolvedWorkdir := *workdir
+		if backend == flightdeck.BackendClaude && resolvedWorkdir == "" {
+			resolvedWorkdir, _ = os.Getwd()
+		}
+
+		runDash(dashOptions{
+			session:       *session,
+			backend:       backend,
+			brainDir:      *brainDir,
+			claudeDir:     *claudeDir,
+			workdir:       resolvedWorkdir,
+			lookback:      *lookback,
+			sinceNow:      *sinceNow,
+			interval:      *interval,
+			blinktOn:      *blinktOn,
+			blinktAddr:    *blinktAddr,
+			quotaInterval: *quotaInterval,
+			once:          *once,
+		})
 
 	case "prs":
 		fs := flag.NewFlagSet("prs", flag.ExitOnError)
@@ -225,15 +246,30 @@ func main() {
 	}
 }
 
-func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, interval time.Duration, blinktOn bool, blinktAddr string, quotaInterval time.Duration, once bool) {
+type dashOptions struct {
+	session       string
+	backend       flightdeck.Backend
+	brainDir      string
+	claudeDir     string
+	workdir       string
+	lookback      time.Duration
+	sinceNow      bool
+	interval      time.Duration
+	blinktOn      bool
+	blinktAddr    string
+	quotaInterval time.Duration
+	once          bool
+}
+
+func runDash(opts dashOptions) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	var quotaPoller *dash.QuotaPoller
-	if quotaInterval > 0 {
+	if opts.backend != flightdeck.BackendClaude && opts.quotaInterval > 0 {
 		quotaPoller = dash.NewQuotaPoller()
-		quotaPoller.Interval = quotaInterval
-		if once {
+		quotaPoller.Interval = opts.quotaInterval
+		if opts.once {
 			quotaPoller.FetchOnce(ctx)
 		} else {
 			go quotaPoller.Start(ctx)
@@ -241,15 +277,15 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 	}
 
 	var since time.Time
-	if sinceNow {
+	if opts.sinceNow {
 		since = time.Now().Add(-15 * time.Second)
-	} else if lookback > 0 {
-		since = time.Now().Add(-lookback)
+	} else if opts.lookback > 0 {
+		since = time.Now().Add(-opts.lookback)
 	}
 
 	var blinkt *dash.BlinktClient
-	if blinktOn && !once {
-		blinkt = dash.NewBlinktClient(blinktAddr, session)
+	if opts.blinktOn && !opts.once {
+		blinkt = dash.NewBlinktClient(opts.blinktAddr, opts.session)
 		blinkt.Probe()
 	}
 
@@ -261,7 +297,7 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 	notifyResize(winchCh)
 	defer signal.Stop(winchCh)
 
-	if !once {
+	if !opts.once {
 		fmt.Print("\033[?1049h\033[?25l")
 		defer fmt.Print("\033[?25h\033[?1049l")
 	}
@@ -274,16 +310,26 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 	prevWorkers := 0
 	renderTick := func() {
 		now := time.Now()
-		if !sinceNow && lookback > 0 {
-			since = now.Add(-lookback)
+		if !opts.sinceNow && opts.lookback > 0 {
+			since = now.Add(-opts.lookback)
 		}
-		snap := dash.ScanBrain(dash.ScanOptions{
-			BrainDir: brainDir,
-			Since:    since,
-			Now:      now,
-		})
-		if quotaPoller != nil {
-			snap.Quota = quotaPoller.Snapshot()
+		var snap dash.Snapshot
+		if opts.backend == flightdeck.BackendClaude {
+			snap = dash.ScanClaude(dash.ClaudeScanOptions{
+				ClaudeDir: opts.claudeDir,
+				Workdir:   opts.workdir,
+				Since:     since,
+				Now:       now,
+			})
+		} else {
+			snap = dash.ScanBrain(dash.ScanOptions{
+				BrainDir: opts.brainDir,
+				Since:    since,
+				Now:      now,
+			})
+			if quotaPoller != nil {
+				snap.Quota = quotaPoller.Snapshot()
+			}
 		}
 
 		if blinkt != nil && blinkt.Reachable {
@@ -298,23 +344,23 @@ func runDash(session, brainDir string, lookback time.Duration, sinceNow bool, in
 
 		w, h := termSize()
 		out := dash.Render(snap, dash.RenderOptions{
-			Session:      session,
+			Session:      opts.session,
 			Width:        w,
 			Height:       h,
 			BlinktActive: blinkt != nil && blinkt.Reachable,
 		})
-		if !once {
+		if !opts.once {
 			fmt.Print("\033[H\033[2J")
 		}
 		fmt.Print(out)
 	}
 
 	renderTick()
-	if once {
+	if opts.once {
 		return
 	}
 
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(opts.interval)
 	defer ticker.Stop()
 	for {
 		select {
