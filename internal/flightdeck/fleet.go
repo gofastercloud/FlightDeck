@@ -183,23 +183,51 @@ func (r *rexFleetRunner) ListHosts() ([]string, error) {
 	if err != nil {
 		return nil, formatRexCmdErr(err, out)
 	}
+	return parseRexHostsList(out)
+}
+
+func parseRexHostsList(data []byte) ([]string, error) {
 	var resp struct {
 		Hosts []struct {
 			Host struct {
-				Label string `json:"label"`
+				ID        string   `json:"id"`
+				Label     string   `json:"label"`
+				Endpoints []string `json:"endpoints"`
 			} `json:"host"`
+			From string `json:"from"`
+			Held bool   `json:"held"`
 		} `json:"hosts"`
 	}
-	if err := json.Unmarshal(out, &resp); err != nil {
+	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, fmt.Errorf("parse rex hosts list: %w", err)
 	}
+	seen := make(map[string]struct{}, len(resp.Hosts))
 	var labels []string
-	for _, h := range resp.Hosts {
-		if l := strings.TrimSpace(h.Host.Label); l != "" {
-			labels = append(labels, l)
+	for _, entry := range resp.Hosts {
+		if entry.Held {
+			continue
+		}
+		label := strings.TrimSpace(entry.Host.Label)
+		if label == "" || !hasNonEmptyEndpoint(entry.Host.Endpoints) {
+			continue
+		}
+		if _, ok := seen[label]; ok {
+			continue
+		}
+		seen[label] = struct{}{}
+		labels = append(labels, label)
+	}
+	sort.Strings(labels)
+	return labels, nil
+}
+
+func hasNonEmptyEndpoint(endpoints []string) bool {
+	for _, ep := range endpoints {
+		if strings.TrimSpace(ep) != "" {
+			return true
 		}
 	}
-	return labels, nil
+	return false
 }
 
 func (r *rexFleetRunner) ListSessions(host string) ([]RexSessionInfo, error) {
@@ -934,24 +962,32 @@ func RenderFleetDash(report FleetReport, width int) string {
 		}
 	}
 
-	if len(report.UnreachableHosts) > 0 {
-		parts := make([]string, 0, len(report.UnreachableHosts))
-		for _, u := range report.UnreachableHosts {
-			parts = append(parts, fmt.Sprintf("%s (%s)", u.Host, truncateFleetCol(u.Error, 32)))
-		}
-		fmt.Fprintf(&b, "\n\033[2mUnreachable hosts: %s\033[0m\n", strings.Join(parts, ", "))
+	if names := sortedOfflineHostNames(report.UnreachableHosts); len(names) > 0 {
+		fmt.Fprintf(&b, "\n\033[2mOffline (%d): %s\033[0m\n", len(names), strings.Join(names, ", "))
 	}
 	return b.String()
 }
 
 func writeUnreachablePlain(b *strings.Builder, hosts []UnreachableHost) {
-	if len(hosts) == 0 {
+	names := sortedOfflineHostNames(hosts)
+	if len(names) == 0 {
 		return
 	}
-	b.WriteString("\nUnreachable hosts:\n")
-	for _, h := range hosts {
-		fmt.Fprintf(b, "  - %s: %s\n", h.Host, h.Error)
+	fmt.Fprintf(b, "\nOffline (%d): %s\n", len(names), strings.Join(names, ", "))
+}
+
+func sortedOfflineHostNames(hosts []UnreachableHost) []string {
+	if len(hosts) == 0 {
+		return nil
 	}
+	names := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		if name := strings.TrimSpace(h.Host); name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func formatAgentsSummary(s FleetSession) string {
