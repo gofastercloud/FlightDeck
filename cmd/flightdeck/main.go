@@ -6,6 +6,7 @@
 //   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
 //   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
+//   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
 //   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls                             List active FD-* Rex sessions
 //   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
@@ -35,6 +36,7 @@ Subcommands:
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard
   tests    Run the auto-updating project test dashboard
+  review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions
   install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
@@ -184,6 +186,60 @@ func main() {
 			workdir = fs.Arg(0)
 		}
 		os.Exit(flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *timeout, *once, os.Stdout))
+
+	case "review":
+		fs := flag.NewFlagSet("review", flag.ExitOnError)
+		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
+		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, or custom")
+		prNum := fs.Int("pr", 0, "PR number for pr mode")
+		builder := fs.String("builder", "", "builder name for builder mode")
+		minimize := fs.Bool("minimize", false, "minimise existing floating review layer")
+		show := fs.Bool("show", false, "restore or open floating review layer")
+		closeLayer := fs.Bool("close", false, "close existing floating review layer")
+		replace := fs.Bool("replace", false, "replace existing floating review layer")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend for retro mode: agy or claude")
+		_ = fs.Parse(args)
+
+		actionCount := 0
+		action := flightdeck.ReviewToggle
+		if *minimize {
+			action = flightdeck.ReviewMinimize
+			actionCount++
+		}
+		if *show {
+			action = flightdeck.ReviewShow
+			actionCount++
+		}
+		if *closeLayer {
+			action = flightdeck.ReviewClose
+			actionCount++
+		}
+		if actionCount > 1 {
+			fmt.Fprintln(os.Stderr, "flightdeck review: --minimize, --show, and --close are mutually exclusive")
+			os.Exit(2)
+		}
+
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
+			os.Exit(1)
+		}
+
+		msg, err := flightdeck.RunReview(flightdeck.ReviewOptions{
+			Session:   *session,
+			Backend:   backend,
+			Mode:      flightdeck.ReviewMode(*mode),
+			PRNumber:  *prNum,
+			Builder:   *builder,
+			CustomCmd: fs.Args(),
+			Action:    action,
+			Replace:   *replace,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(msg)
 
 	case "hook":
 		event := "working"
