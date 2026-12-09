@@ -20,12 +20,15 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/rexosc"
 )
 
 func usage() {
@@ -161,15 +164,32 @@ func main() {
 		fs := flag.NewFlagSet("prs", flag.ExitOnError)
 		once := fs.Bool("once", false, "render once and exit")
 		interval := fs.Duration("interval", 30*time.Second, "refresh interval")
+		var repoFlags stringSliceFlag
+		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
 		_ = fs.Parse(args)
 
-		explicit := fs.Args()
+		explicit := append([]string(nil), repoFlags...)
+		explicit = append(explicit, fs.Args()...)
+
+		var resumeToken string
+		var sigCh <-chan os.Signal
+		if !*once {
+			resumeToken = rexosc.ConsumeResumeToken()
+			argv := flightdeck.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
+			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absWorkingDir(""))
+			var stop func()
+			sigCh, stop = watchExitSignals()
+			defer stop()
+		}
+
 		detect := func() []string { return flightdeck.DetectRepos(explicit) }
 		flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+		clearResumeOnInterrupt(sigCh, resumeToken)
 
 	case "tests":
 		fs := flag.NewFlagSet("tests", flag.ExitOnError)
 		once := fs.Bool("once", false, "run once and exit")
+		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
 		cmdOverride := fs.String("cmd", os.Getenv("FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
 		defaultTimeout := 3 * time.Minute
@@ -181,11 +201,30 @@ func main() {
 		timeout := fs.Duration("timeout", defaultTimeout, "max duration for a single test run")
 		_ = fs.Parse(args)
 
-		workdir := "."
-		if fs.NArg() > 0 {
-			workdir = fs.Arg(0)
+		workdir := strings.TrimSpace(*workdirFlag)
+		if workdir == "" {
+			if fs.NArg() > 0 {
+				workdir = fs.Arg(0)
+			} else {
+				workdir = "."
+			}
 		}
-		os.Exit(flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *timeout, *once, os.Stdout))
+
+		var resumeToken string
+		var sigCh <-chan os.Signal
+		if !*once {
+			resumeToken = rexosc.ConsumeResumeToken()
+			absDir := absWorkingDir(workdir)
+			argv := flightdeck.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, *timeout)
+			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absDir)
+			var stop func()
+			sigCh, stop = watchExitSignals()
+			defer stop()
+		}
+
+		code := flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, *timeout, *once, os.Stdout)
+		clearResumeOnInterrupt(sigCh, resumeToken)
+		os.Exit(code)
 
 	case "review":
 		fs := flag.NewFlagSet("review", flag.ExitOnError)
@@ -371,7 +410,16 @@ func runDash(opts dashOptions) {
 	defer signal.Stop(winchCh)
 
 	var statusEmitter *dash.StatusEmitter
+	var resumeToken string
 	if !opts.once {
+		resumeToken = rexosc.ConsumeResumeToken()
+		argv := flightdeck.BuildDashResumeArgv(
+			rexosc.ResolveExecutable(), opts.session, opts.backend,
+			opts.brainDir, opts.claudeDir, opts.workdir,
+			opts.lookback, opts.sinceNow, opts.interval,
+			opts.blinktOn, opts.blinktAddr, opts.quotaInterval,
+		)
+		_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absWorkingDir(""))
 		fmt.Print("\033[?1049h\033[?25l")
 		defer fmt.Print("\033[?25h\033[?1049l")
 		statusEmitter = dash.NewStatusEmitter(os.Stdout)
@@ -443,12 +491,60 @@ func runDash(opts dashOptions) {
 	defer ticker.Stop()
 	for {
 		select {
-		case <-sigCh:
+		case sig := <-sigCh:
+			if sig == syscall.SIGINT {
+				_ = rexosc.EmitResumeClear(os.Stdout, resumeToken)
+			}
 			return
 		case <-winchCh:
 			renderTick()
 		case <-ticker.C:
 			renderTick()
 		}
+	}
+}
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+
+func (s *stringSliceFlag) Set(v string) error {
+	if v = strings.TrimSpace(v); v != "" {
+		*s = append(*s, v)
+	}
+	return nil
+}
+
+func absWorkingDir(dir string) string {
+	if dir == "" {
+		cwd, err := os.Getwd()
+		if err == nil && filepath.IsAbs(cwd) {
+			return cwd
+		}
+		return ""
+	}
+	abs, err := filepath.Abs(dir)
+	if err == nil && filepath.IsAbs(abs) {
+		return abs
+	}
+	return ""
+}
+
+func watchExitSignals() (<-chan os.Signal, func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+	return ch, func() { signal.Stop(ch) }
+}
+
+func clearResumeOnInterrupt(sigCh <-chan os.Signal, token string) {
+	if sigCh == nil || token == "" {
+		return
+	}
+	select {
+	case sig := <-sigCh:
+		if sig == syscall.SIGINT {
+			_ = rexosc.EmitResumeClear(os.Stdout, token)
+		}
+	default:
 	}
 }
