@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -388,22 +389,62 @@ func TestRenderFleetStatusAndDash(t *testing.T) {
 			},
 		},
 		UnreachableHosts: []UnreachableHost{
-			{Host: "hobby-pi", Error: "timeout"},
+			{Host: "proxmox", Error: `Error: host "proxmox" could not be reached: dial tcp`},
+			{Host: "hobby-pi", Error: `Error: host "hobby-pi" could not be reached: timeout`},
+			{Host: "companion", Error: `Error: host "companion" could not be reached: ssh failed`},
 		},
 	}
 
 	plain := RenderFleetStatus(report)
-	for _, want := range []string{"HOST", "FD-FlightDeck", "FD-Worker", "▲ APPROVAL NEEDED", "Unreachable hosts:", "hobby-pi"} {
+	for _, want := range []string{"HOST", "FD-FlightDeck", "FD-Worker", "▲ APPROVAL NEEDED", "\nOffline (3): companion, hobby-pi, proxmox\n"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("RenderFleetStatus missing %q:\n%s", want, plain)
 		}
 	}
+	for _, unwanted := range []string{"Error: host", "Unreachable hosts:"} {
+		if strings.Contains(plain, unwanted) {
+			t.Errorf("RenderFleetStatus should not contain %q:\n%s", unwanted, plain)
+		}
+	}
 
 	dashOut := RenderFleetDash(report, 120)
-	for _, want := range []string{"FLEET", "FlightDeck", "▲ APPROVAL NEEDED", "proxmox", "Unreachable hosts: hobby-pi"} {
+	for _, want := range []string{"FLEET", "FlightDeck", "▲ APPROVAL NEEDED", "proxmox", "\n\033[2mOffline (3): companion, hobby-pi, proxmox\033[0m\n"} {
 		if !strings.Contains(dashOut, want) {
 			t.Errorf("RenderFleetDash missing %q:\n%s", want, dashOut)
 		}
+	}
+	for _, unwanted := range []string{"Error: host", "Unreachable hosts:"} {
+		if strings.Contains(dashOut, unwanted) {
+			t.Errorf("RenderFleetDash should not contain %q:\n%s", unwanted, dashOut)
+		}
+	}
+}
+
+func TestParseRexHostsList(t *testing.T) {
+	payload := []byte(`{
+		"hosts": [
+			{"host": {"id": "h1", "label": "proxmox", "endpoints": ["ssh://proxmox"]}, "from": "home", "held": false},
+			{"host": {"id": "h2", "label": "hobby-pi", "endpoints": ["wss://pi.local:8090"]}, "from": "home", "held": false},
+			{"host": {"id": "h3", "label": "companion", "endpoints": ["https://companion.local"]}, "from": "home", "held": false},
+			{"host": {"id": "h4", "label": "hobby-pi", "endpoints": ["ssh://pi-dup"]}, "from": "work", "held": false},
+			{"host": {"id": "h5", "label": "held-host", "endpoints": ["ssh://held"]}, "from": "home", "held": true},
+			{"host": {"id": "h6", "label": "no-endpoints", "endpoints": []}, "from": "home", "held": false},
+			{"host": {"id": "h7", "label": "blank-endpoints", "endpoints": ["  "]}, "from": "home", "held": false},
+			{"host": {"id": "h8", "label": "  ", "endpoints": ["ssh://unnamed"]}, "from": "home", "held": false}
+		]
+	}`)
+
+	got, err := parseRexHostsList(payload)
+	if err != nil {
+		t.Fatalf("parseRexHostsList: %v", err)
+	}
+	want := []string{"companion", "hobby-pi", "proxmox"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseRexHostsList = %v, want %v", got, want)
+	}
+
+	if _, err := parseRexHostsList([]byte("{not-json")); err == nil {
+		t.Fatal("expected error for invalid JSON")
 	}
 }
 
