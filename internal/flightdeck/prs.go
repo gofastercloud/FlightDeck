@@ -125,10 +125,13 @@ func isRecentlyMerged(pr PRItem, now time.Time) bool {
 	return strings.EqualFold(pr.State, "MERGED") && !pr.MergedAt.IsZero() && now.Sub(pr.MergedAt) <= mergedPRRetention
 }
 
-// DetectRepos resolves repos from args -> AGY_REPOS -> `gh repo view`.
+// DetectRepos resolves repos from args -> FLIGHTDECK_REPOS (fallback AGY_REPOS) -> `gh repo view`.
 func DetectRepos(args []string) []string {
 	if len(args) > 0 {
 		return args
+	}
+	if env := strings.TrimSpace(os.Getenv("FLIGHTDECK_REPOS")); env != "" {
+		return strings.Fields(env)
 	}
 	if env := strings.TrimSpace(os.Getenv("AGY_REPOS")); env != "" {
 		return strings.Fields(env)
@@ -161,7 +164,7 @@ func RenderPRBoard(results []RepoPRs, now time.Time) string {
 	b.WriteString("\033[90m──────────────────────────────────────────────────────────────────────────\033[0m\n")
 
 	if len(results) == 0 {
-		b.WriteString("No repo configured. Pass owner/repo args or set AGY_REPOS.\n")
+		b.WriteString("No repo configured. Pass owner/repo args or set FLIGHTDECK_REPOS.\n")
 		return b.String()
 	}
 

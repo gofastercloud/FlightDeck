@@ -94,6 +94,11 @@
           Install once, register hooks automatically, and launch any repository into its own persistent four-pane Rex session.
         </p>
 
+        <div class="prereq-callout" role="note" aria-label="Prerequisites">
+          <strong>Prerequisites:</strong>
+          <code>Go 1.24+</code>, <code>rex 1.0+</code>, <code>agy</code> or <code>claude</code> with Agent Teams, authenticated <code>gh</code> CLI, and <code>flightdeck doctor</code> to verify your setup.
+        </div>
+
         <ol class="steps-grid">
           <li class="step-item">
             <h3>1. Build and register hooks</h3>
@@ -364,7 +369,7 @@ flightdeck retro --last 2</code></pre>
             <summary>Subcommands and key flags</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches the four-pane <code>FD-&lt;repo&gt;</code> workspace. Supports <code>--backend agy|claude</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
+                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches the four-pane <code>FD-&lt;repo&gt;</code> workspace. Supports <code>--backend agy|claude</code>, <code>--merge-policy auto|ci-green|human-approval</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
                 <li><code>flightdeck dash</code>: Runs the live agent dashboard and Blinkt! driver. Supports <code>--backend agy|claude</code>, <code>--session</code>, <code>--brain</code>, <code>--claude-dir</code>, <code>--workdir</code>, <code>--lookback</code>, <code>--since-now</code>, <code>--interval</code>, <code>--quota-interval</code>, <code>--blinkt</code>, and <code>--once</code>.</li>
                 <li><code>flightdeck prs [OWNER/REPO...]</code>: Renders the clickable OSC 8 Pull Request board. Supports <code>--interval</code> and <code>--once</code>.</li>
                 <li><code>flightdeck tests [WORKDIR]</code>: Runs the auto-updating test board. Supports <code>--cmd</code>, <code>--poll</code>, <code>--timeout</code>, and <code>--once</code>.</li>
@@ -381,14 +386,16 @@ flightdeck retro --last 2</code></pre>
             <div class="details-body">
               <ul>
                 <li><code>FLIGHTDECK_BACKEND</code>: Agent backend (<code>agy</code> or <code>claude</code>, default <code>agy</code>).</li>
-                <li><code>BUILDER_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>).</li>
+                <li><code>FLIGHTDECK_MERGE_POLICY</code>: CTO PR merge guardrail (<code>auto</code>, <code>ci-green</code>, or <code>human-approval</code>, default <code>auto</code>).</li>
+                <li><code>FLIGHTDECK_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>; falls back to deprecated <code>BUILDER_SESSION</code>).</li>
                 <li><code>FLIGHTDECK_COS_MODEL</code>: Interactive Chief of Staff model (default <code>Gemini 4 Neon (Medium)</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
                 <li><code>FLIGHTDECK_CTO_MODEL</code>: Persistent CTO model (default <code>gemini-4-neon-high</code> on <code>agy</code>, <code>opus</code> on <code>claude</code>).</li>
                 <li><code>FLIGHTDECK_WORKER_MODEL</code>: Default Builder model (default <code>gemini-4-hydrogen-medium</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
                 <li><code>FLIGHTDECK_TEST_CMD</code>: Override the auto-detected test command; also read dynamically from <code>.flightdeck.env</code> in the project root.</li>
                 <li><code>FLIGHTDECK_TEST_TIMEOUT</code>: Maximum duration per test run (default <code>3m</code>).</li>
+                <li><code>FLIGHTDECK_NATIVE_OSC7501</code>: Set to <code>1</code> to skip emitting OSC 7501 from <code>flightdeck hook</code> when the runtime handles it natively.</li>
                 <li><code>BLINKT_ADDR</code>: Blinkt control API address (default <code>127.0.0.1:8789</code>).</li>
-                <li><code>AGY_REPOS</code>: Space-separated <code>owner/repo</code> list for <code>flightdeck prs</code>.</li>
+                <li><code>FLIGHTDECK_REPOS</code>: Space-separated <code>owner/repo</code> list for <code>flightdeck prs</code> (falls back to deprecated <code>AGY_REPOS</code>).</li>
               </ul>
             </div>
           </details>

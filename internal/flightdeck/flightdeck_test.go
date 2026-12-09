@@ -383,9 +383,199 @@ func TestEnsureCosRules(t *testing.T) {
 		".github/workflows",
 		"go vet ./... && go test -race -count=1 ./...",
 		"Approved by CTO",
+		"FLIGHTDECK_MERGE_POLICY",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
 		}
+	}
+}
+
+func TestResolveMergePolicy(t *testing.T) {
+	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	got, err := ResolveMergePolicy("")
+	if err != nil || got != MergePolicyAuto {
+		t.Fatalf("default ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyAuto)
+	}
+
+	t.Setenv("FLIGHTDECK_MERGE_POLICY", "ci-green")
+	got, err = ResolveMergePolicy("")
+	if err != nil || got != MergePolicyCIGreen {
+		t.Fatalf("env ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyCIGreen)
+	}
+
+	got, err = ResolveMergePolicy("  Human-Approval ")
+	if err != nil || got != MergePolicyHumanApproval {
+		t.Fatalf("explicit override ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyHumanApproval)
+	}
+
+	got, err = ResolveMergePolicy("CI-GREEN")
+	if err != nil || got != MergePolicyCIGreen {
+		t.Fatalf("case-insensitive ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyCIGreen)
+	}
+
+	if _, err := ResolveMergePolicy("invalid-policy"); err == nil {
+		t.Fatalf("expected error for invalid merge policy, got nil")
+	}
+}
+
+func TestRunUpInvalidMergePolicy(t *testing.T) {
+	err := RunUp(UpOptions{
+		Backend:     BackendAgy,
+		MergePolicy: "bogus",
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid merge policy") {
+		t.Fatalf("RunUp(bogus merge policy) = %v, want invalid merge policy error", err)
+	}
+}
+
+func TestRunHookSessionStartMergePolicy(t *testing.T) {
+	cases := []struct {
+		policy string
+		want   string
+	}{
+		{policy: "", want: "Merge policy: auto"},
+		{policy: "ci-green", want: "gh pr checks"},
+		{policy: "human-approval", want: "@coordinator"},
+	}
+	for _, tc := range cases {
+		var out bytes.Buffer
+		RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
+			switch k {
+			case "FLIGHTDECK_ROLE":
+				return "orchestrator"
+			case "FLIGHTDECK_SESSION":
+				return "FD-Test"
+			case "FLIGHTDECK_MERGE_POLICY":
+				return tc.policy
+			}
+			return ""
+		})
+		if !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("policy=%q: expected %q in SessionStart output, got %q", tc.policy, tc.want, out.String())
+		}
+	}
+}
+
+func TestResolveSessionEnv(t *testing.T) {
+	got := ResolveSessionEnv(func(k string) string {
+		switch k {
+		case "FLIGHTDECK_SESSION":
+			return " FD-Primary "
+		case "BUILDER_SESSION":
+			return "FD-Legacy"
+		}
+		return ""
+	})
+	if got != "FD-Primary" {
+		t.Fatalf("ResolveSessionEnv() = %q, want FD-Primary", got)
+	}
+
+	got = ResolveSessionEnv(func(k string) string {
+		if k == "BUILDER_SESSION" {
+			return " FD-Legacy "
+		}
+		return ""
+	})
+	if got != "FD-Legacy" {
+		t.Fatalf("ResolveSessionEnv(fallback) = %q, want FD-Legacy", got)
+	}
+}
+
+func TestDetectReposEnvAliases(t *testing.T) {
+	t.Setenv("FLIGHTDECK_REPOS", "org/one org/two")
+	t.Setenv("AGY_REPOS", "org/legacy")
+	got := DetectRepos(nil)
+	if len(got) != 2 || got[0] != "org/one" || got[1] != "org/two" {
+		t.Fatalf("DetectRepos(FLIGHTDECK_REPOS) = %v, want [org/one org/two]", got)
+	}
+
+	t.Setenv("FLIGHTDECK_REPOS", "")
+	got = DetectRepos(nil)
+	if len(got) != 1 || got[0] != "org/legacy" {
+		t.Fatalf("DetectRepos(AGY_REPOS fallback) = %v, want [org/legacy]", got)
+	}
+}
+
+func TestRunHookIgnoresIdlePrompt(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	env := func(k string) string {
+		switch k {
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_SESSION":
+			return "FD-Test"
+		case "BLINKT_ADDR":
+			return srv.URL
+		}
+		return ""
+	}
+
+	cases := []struct {
+		event   string
+		payload string
+	}{
+		{event: "idle_prompt", payload: `{}`},
+		{event: "Notification", payload: `{"notification_type":"idle_prompt"}`},
+		{event: "Notification", payload: `{"notificationType":"idle_prompt"}`},
+	}
+
+	for _, tc := range cases {
+		ttyFile := filepath.Join(t.TempDir(), "tty")
+		_ = os.WriteFile(ttyFile, nil, 0o644)
+		var out bytes.Buffer
+		RunHook(tc.event, strings.NewReader(tc.payload), &out, ttyFile, env)
+		if strings.TrimSpace(out.String()) != "{}" {
+			t.Fatalf("event=%q payload=%q: out = %q, want {}", tc.event, tc.payload, out.String())
+		}
+		if ttyBytes, _ := os.ReadFile(ttyFile); len(ttyBytes) != 0 {
+			t.Fatalf("event=%q payload=%q: expected 0 OSC 7501 bytes, got %q", tc.event, tc.payload, string(ttyBytes))
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("expected 0 Blinkt! calls for idle_prompt, got %d", calls)
+	}
+}
+
+func TestRunHookNativeOSC7501SkipsTTY(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ttyFile := filepath.Join(t.TempDir(), "tty")
+	_ = os.WriteFile(ttyFile, nil, 0o644)
+
+	var out bytes.Buffer
+	RunHook("working", strings.NewReader(`{}`), &out, ttyFile, func(k string) string {
+		switch k {
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_SESSION":
+			return "FD-Test"
+		case "BLINKT_ADDR":
+			return srv.URL
+		case "FLIGHTDECK_NATIVE_OSC7501":
+			return "1"
+		}
+		return ""
+	})
+
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("out = %q, want {}", out.String())
+	}
+	if ttyBytes, _ := os.ReadFile(ttyFile); len(ttyBytes) != 0 {
+		t.Fatalf("expected 0 OSC 7501 bytes when FLIGHTDECK_NATIVE_OSC7501=1, got %q", string(ttyBytes))
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 Blinkt! call, got %d", calls)
 	}
 }

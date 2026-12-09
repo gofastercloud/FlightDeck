@@ -69,8 +69,9 @@ func main() {
 	switch sub {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", os.Getenv("BUILDER_SESSION"), "override Rex session name (default FD-<repo>)")
+		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>)")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		mergePolicyFlag := fs.String("merge-policy", os.Getenv("FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", os.Getenv("FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
 		workerModel := fs.String("worker-model", os.Getenv("FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
@@ -79,6 +80,11 @@ func main() {
 		_ = fs.Parse(args)
 
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			os.Exit(1)
+		}
+		mergePolicy, err := flightdeck.ResolveMergePolicy(*mergePolicyFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			os.Exit(1)
@@ -96,6 +102,7 @@ func main() {
 			Workdir:     workdir,
 			Repos:       repos,
 			Backend:     backend,
+			MergePolicy: mergePolicy,
 			CosModel:    *cosModel,
 			CtoModel:    *ctoModel,
 			WorkerModel: *workerModel,
@@ -108,7 +115,7 @@ func main() {
 
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
-		session := fs.String("session", os.Getenv("FLIGHTDECK_SESSION"), "FlightDeck session label")
+		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")

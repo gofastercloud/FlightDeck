@@ -10,12 +10,56 @@ import (
 	"strings"
 )
 
+// MergePolicy controls CTO pull-request merge authority.
+type MergePolicy string
+
+const (
+	MergePolicyAuto          MergePolicy = "auto"
+	MergePolicyCIGreen       MergePolicy = "ci-green"
+	MergePolicyHumanApproval MergePolicy = "human-approval"
+)
+
+// ResolveMergePolicy resolves the merge policy from an explicit flag value,
+// falling back to FLIGHTDECK_MERGE_POLICY and defaulting to MergePolicyAuto ("auto").
+func ResolveMergePolicy(explicit string) (MergePolicy, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("FLIGHTDECK_MERGE_POLICY"))
+	}
+	if raw == "" {
+		return MergePolicyAuto, nil
+	}
+	switch strings.ToLower(raw) {
+	case string(MergePolicyAuto):
+		return MergePolicyAuto, nil
+	case string(MergePolicyCIGreen):
+		return MergePolicyCIGreen, nil
+	case string(MergePolicyHumanApproval):
+		return MergePolicyHumanApproval, nil
+	default:
+		return "", fmt.Errorf("invalid merge policy %q: must be %q, %q, or %q", raw, MergePolicyAuto, MergePolicyCIGreen, MergePolicyHumanApproval)
+	}
+}
+
+// ResolveSessionEnv returns the trimmed FLIGHTDECK_SESSION value, falling back
+// to the deprecated BUILDER_SESSION variable when FLIGHTDECK_SESSION is unset.
+func ResolveSessionEnv(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if v := strings.TrimSpace(getenv("FLIGHTDECK_SESSION")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(getenv("BUILDER_SESSION"))
+}
+
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
 	Session     string
 	Workdir     string
 	Repos       []string
 	Backend     Backend
+	MergePolicy MergePolicy
 	CosModel    string
 	CtoModel    string
 	WorkerModel string
@@ -52,6 +96,10 @@ func DeriveSessionName(explicit, workdir string, repos []string) string {
 //   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
 func RunUp(opts UpOptions) error {
 	backend, err := ResolveBackend(string(opts.Backend))
+	if err != nil {
+		return err
+	}
+	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
 		return err
 	}
@@ -119,7 +167,7 @@ func RunUp(opts UpOptions) error {
 	} else if home, err := os.UserHomeDir(); err == nil {
 		_, _ = EnsureCosRules(home)
 	}
-	newArgs := BuildUpOrchestratorArgs(session, absDir, backend, cosModel, ctoModel, workerModel, opts.BlinktAddr, cosRulesPath)
+	newArgs := BuildUpOrchestratorArgs(session, absDir, backend, cosModel, ctoModel, workerModel, opts.BlinktAddr, cosRulesPath, mergePolicy)
 
 	newOut, err := exec.Command("rex", newArgs...).CombinedOutput()
 	if err != nil {
@@ -361,6 +409,7 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
    - **Structured builder briefs & small-PR discipline:** Instruct ` + "`cto`" + ` to own architecture, decompose work into parallel **Builder** workers (` + "`swarm add`" + ` with ` + "`workspace: \"share\"`" + `, model ` + "`$FLIGHTDECK_WORKER_MODEL`" + ` / default ` + "`gemini-4-hydrogen-medium`" + `), enforce one builder = one ` + "`workspace: \"share\"`" + ` worktree = one focused PR (` + "`<~500`" + ` lines when feasible), and ` + "`kill`" + ` finished builders cleanly. Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions.
    - **Lean verification:** Instruct ` + "`cto`" + ` to delegate multi-step smoke-test suites and deep repo audits to short-lived ` + "`qa-builder`" + ` workers rather than burning 80+ tool calls itself.
    - **PR review, CI-parity gate & merge governance:** Instruct ` + "`cto`" + ` that builders must work on feature branches, open PRs (` + "`gh pr create`" + `), and ask ` + "`@cto`" + ` to review — builders must **never** merge PRs or push directly to ` + "`main`" + `. Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` must mirror ` + "`.github/workflows`" + ` checks locally (or via a short-lived ` + "`qa-builder`" + `) alongside ` + "`go vet ./... && go test -race -count=1 ./...`" + `. ` + "`cto`" + ` may merge verified, in-scope PRs directly once checks pass, or **escalate to ` + "`@coordinator`" + ` (CoS / human)** for breaking changes, security/infra risk, scope drift, or ambiguous trade-offs.
+   - **Merge policy (` + "`FLIGHTDECK_MERGE_POLICY`" + `):** Pass the active ` + "`FLIGHTDECK_MERGE_POLICY`" + ` (` + "`auto`" + ` | ` + "`ci-green`" + ` | ` + "`human-approval`" + `) to ` + "`cto`" + ` in the brief. Under ` + "`auto`" + `, ` + "`cto`" + ` may merge verified, in-scope PRs directly once local checks pass (escalating breaking/security/infra/ambiguous changes). Under ` + "`ci-green`" + `, ` + "`cto`" + ` must wait for GitHub CI checks (` + "`gh pr checks`" + `) to pass in addition to local checks before ` + "`gh pr merge`" + `. Under ` + "`human-approval`" + `, ` + "`cto`" + ` must never run ` + "`gh pr merge`" + ` autonomously and must escalate each verified PR to ` + "`@coordinator`" + ` (CoS / human) for explicit human approval.
    - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 `

@@ -36,10 +36,12 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 ## Prerequisites
 
-- `rex` (Superlogical Rex CLI v1.0+)
-- `agy` (`~/.local/bin/agy` v1.5+, authenticated interactively) for the default `agy` backend, **or** `claude` (Claude Code CLI with `--teammate-mode` Agent Teams support) for `--backend claude`
-- `gh` (GitHub CLI, authenticated via `gh auth login`)
-- `go` 1.24+ (for building from source; or cross-compile with `make build-pi` for Linux ARM64)
+> **Before installing or launching FlightDeck:**
+> - `Go 1.24+` (for building from source; or cross-compile with `make build-pi` for Linux ARM64)
+> - `rex 1.0+` (Superlogical Rex CLI)
+> - `agy` (`~/.local/bin/agy` v1.5+, authenticated interactively) for the default `agy` backend, **or** `claude` (Claude Code CLI with `--teammate-mode` Agent Teams support) for `--backend claude`
+> - Authenticated `gh` CLI (`gh auth login`)
+> - Run `flightdeck doctor` after installing to verify your local setup
 
 ## Installation
 
@@ -85,6 +87,10 @@ flightdeck up ~/Code/utilities/FlightDeck gofastercloud/FlightDeck
 # Override CoS, CTO, or builder models
 flightdeck up --cos-model "Gemini 4 Neon (Medium)" --cto-model gemini-4-neon-high --worker-model gemini-4-hydrogen-medium
 
+# Enforce CI-green or human-approval PR merge guardrails
+flightdeck up --merge-policy ci-green
+flightdeck up --merge-policy human-approval
+
 # List active FlightDeck sessions
 flightdeck ls
 
@@ -101,14 +107,16 @@ flightdeck tests --once .
 ### Environment Variables
 
 - `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
-- `BUILDER_SESSION`: Override Rex session name (default: `FD-<repo>`)
+- `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
+- `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`; falls back to deprecated `BUILDER_SESSION`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `3m`)
+- `FLIGHTDECK_NATIVE_OSC7501`: Set to `1` to skip emitting OSC 7501 from `flightdeck hook` when the runtime handles it natively
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
-- `AGY_REPOS`: Space-separated `owner/repo` list for `flightdeck prs`
+- `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` (falls back to deprecated `AGY_REPOS`)
 
 ## Licence
 
