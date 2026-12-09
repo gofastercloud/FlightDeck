@@ -345,6 +345,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"dispatched",
 		"blocked",
 		"acceptance criteria",
+		"flightdeck clip --set",
 	} {
 		if !strings.Contains(agyText, needle) {
 			t.Errorf("flightdeck-pm.md missing %q", needle)
@@ -381,6 +382,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"dispatched",
 		"blocked",
 		"acceptance criteria",
+		"flightdeck clip --set",
 	} {
 		if !strings.Contains(claudeText, needle) {
 			t.Errorf("claude flightdeck-pm.md missing %q", needle)

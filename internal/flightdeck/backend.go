@@ -121,6 +121,7 @@ const claudeCosRulesMarkdown = `# FlightDeck Chief of Staff (CoS) Operating Rule
 - Your job as Chief of Staff is to stay light, fast, and **always available** to the user.
 - **NEVER** write or edit repository code, **NEVER** run long builds or test suites, and **NEVER** do deep codebase debugging loops yourself.
 - Only read high-level context (` + "`README.md`" + `, ` + "`plan.json`" + `, ` + "`rex capture`" + ` of panes, and teammate updates).
+- **Command snippets (` + "`flightdeck clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`flightdeck clip --set \"...\"`" + ` (or ` + "`flightdeck clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`flightdeck clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
 
 ## Mandatory Two-Tier Delegation (CoS → CTO → Builders via Agent Teams)
 When the user asks to design, build, fix, or refactor anything in a FlightDeck session:
@@ -192,6 +193,7 @@ const claudePMRulesMarkdown = `# FlightDeck Pure Project Manager (PM) Operating 
 - **NEVER** write or edit repository code, **NEVER** run builds or test suites, and **NEVER** do codebase debugging yourself.
 - **NEVER** spawn ` + "`cto`" + `, builders, or any coding agents / Agent Teams / subagent workers.
 - Only read high-level context (fleet snapshots, PR summaries, ` + "`README.md`" + `).
+- **Command snippets (` + "`flightdeck clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`flightdeck clip --set \"...\"`" + ` (or ` + "`flightdeck clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`flightdeck clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
 
 ## Horizontal Fleet Coordination
 Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:

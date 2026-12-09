@@ -181,6 +181,7 @@ trigger: always_on
 - **NEVER** write or edit repository code (` + "`edit_file`" + ` / ` + "`write_file`" + ` on repo files), **NEVER** run builds or test suites, and **NEVER** do codebase debugging yourself.
 - **NEVER** spawn ` + "`cto`" + `, builders, ` + "`qa-builder`" + `, or any ` + "`/swarm`" + ` workers (` + "`swarm add`" + ` is strictly forbidden in PM mode).
 - Only read high-level context (board/fleet snapshots, PR summaries, ` + "`README.md`" + `).
+- **Command snippets (` + "`flightdeck clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`flightdeck clip --set \"...\"`" + ` (or ` + "`flightdeck clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`flightdeck clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
 
 ## Horizontal Fleet Coordination
 Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:

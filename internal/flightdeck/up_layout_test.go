@@ -302,6 +302,7 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 		"git push --force",
 		"git reset --hard",
 		"Pass verbatim",
+		"flightdeck clip --set",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("cos rules missing %q", want)
