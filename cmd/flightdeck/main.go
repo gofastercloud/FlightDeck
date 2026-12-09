@@ -55,7 +55,7 @@ Subcommands:
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
-  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --drawer, --close)
+  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
@@ -342,6 +342,10 @@ func main() {
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
 		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
 		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
+		lastResponseFlag := fs.Bool("last-response", false, "copy the most recent orchestrator assistant response to clipboard")
+		workdirFlag := fs.String("workdir", "", "working directory for transcript discovery (defaults to current directory)")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend for --last-response: auto, agy, or claude")
+		stdoutFlag := fs.Bool("stdout", false, "print --last-response text to stdout instead of copying to clipboard")
 		viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
 		drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
 		closeFlag := fs.Bool("close", false, "close existing floating snippet drawer")
@@ -364,7 +368,11 @@ func main() {
 			action = flightdeck.ClipCopy
 			actionCount++
 		}
-		if *viewFlag {
+		if *lastResponseFlag {
+			action = flightdeck.ClipLastResponse
+			actionCount++
+		}
+		if *viewFlag && !*lastResponseFlag {
 			action = flightdeck.ClipView
 			actionCount++
 		}
@@ -377,7 +385,11 @@ func main() {
 			actionCount++
 		}
 		if actionCount > 1 {
-			fmt.Fprintln(os.Stderr, "flightdeck clip: --set, --copy, --view, --drawer, and --close are mutually exclusive")
+			fmt.Fprintln(os.Stderr, "flightdeck clip: --set, --copy, --last-response, --view, --drawer, and --close are mutually exclusive")
+			os.Exit(2)
+		}
+		if *stdoutFlag && (!*lastResponseFlag || *viewFlag) {
+			fmt.Fprintln(os.Stderr, "flightdeck clip: --stdout requires --last-response and cannot be combined with --view")
 			os.Exit(2)
 		}
 
@@ -385,6 +397,10 @@ func main() {
 			Session:  *session,
 			Action:   action,
 			SetValue: *setVal,
+			Workdir:  *workdirFlag,
+			Backend:  *backendFlag,
+			Stdout:   *stdoutFlag,
+			View:     *viewFlag,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck clip: %v\n", err)

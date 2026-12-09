@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
 // DefaultClipBounds is the default normalised [x, y, w, h] geometry for the
@@ -22,11 +24,12 @@ var DefaultClipBounds = [4]float64{0.02, 0.15, 0.96, 0.70}
 type ClipAction string
 
 const (
-	ClipDrawer ClipAction = "drawer"
-	ClipClose  ClipAction = "close"
-	ClipSet    ClipAction = "set"
-	ClipCopy   ClipAction = "copy"
-	ClipView   ClipAction = "view"
+	ClipDrawer       ClipAction = "drawer"
+	ClipClose        ClipAction = "close"
+	ClipSet          ClipAction = "set"
+	ClipCopy         ClipAction = "copy"
+	ClipView         ClipAction = "view"
+	ClipLastResponse ClipAction = "last-response"
 )
 
 // ClipOptions configures `flightdeck clip` operations.
@@ -35,6 +38,11 @@ type ClipOptions struct {
 	Action       ClipAction
 	SetValue     string
 	Workdir      string
+	Backend      string
+	BrainDir     string
+	ClaudeDir    string
+	Stdout       bool
+	View         bool
 	SelfBin      string
 	StateDir     string
 	Bounds       [4]float64
@@ -291,12 +299,68 @@ func RunClip(opts ClipOptions) (string, error) {
 	case ClipView:
 		return "", RunClipView(opts)
 
+	case ClipLastResponse:
+		return runClipLastResponse(opts, out)
+
 	case ClipDrawer, ClipClose:
 		return RunClipDrawer(opts)
 
 	default:
 		return "", fmt.Errorf("invalid clip action %q", action)
 	}
+}
+
+func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	session := strings.TrimSpace(opts.Session)
+	if session == "" {
+		session = ResolveSessionEnv(getenv)
+	}
+	workdir := strings.TrimSpace(opts.Workdir)
+	if workdir == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			workdir = cwd
+		}
+	} else if abs, err := filepath.Abs(workdir); err == nil {
+		workdir = abs
+	}
+
+	res, err := dash.ExtractLastAssistantResponse(dash.LastResponseOptions{
+		Session:   session,
+		Workdir:   workdir,
+		Backend:   opts.Backend,
+		BrainDir:  opts.BrainDir,
+		ClaudeDir: opts.ClaudeDir,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	if opts.Stdout {
+		if _, err := io.WriteString(out, res.Text); err != nil {
+			return "", fmt.Errorf("write last response to stdout: %w", err)
+		}
+		return "", nil
+	}
+
+	if opts.View {
+		if _, _, err := SaveSnippet(opts, res.Text); err != nil {
+			return "", err
+		}
+		return "", RunClipView(opts)
+	}
+
+	if _, err := CopyToClipboard(opts, res.Text); err != nil {
+		return "", err
+	}
+	sourceLabel := session
+	if sourceLabel == "" {
+		sourceLabel = res.Backend
+	}
+	return fmt.Sprintf("Copied last response (%d chars) from %s to clipboard", len(res.Text), sourceLabel), nil
 }
 
 // RunClipDrawer opens, toggles, or closes the full-width floating Rex clip

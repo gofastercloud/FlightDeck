@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck v0.4.0 | Introducing FlightDeck PM &amp; parallel engineering teams</title>
+  <title>FlightDeck v0.4.1 | Introducing FlightDeck PM &amp; parallel engineering teams</title>
   <meta name="description" content="Coordinate multi-repo architectures from one Pure PM conversation and ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -63,7 +63,7 @@
       <div class="hero-backdrop" aria-hidden="true"></div>
       <div class="hero-shell">
         <div class="hero-eyebrow">
-          <span class="eyebrow-badge">v0.4.0 · Introducing FlightDeck PM</span>
+          <span class="eyebrow-badge">v0.4.1 · Introducing FlightDeck PM</span>
           <span class="eyebrow-badge">Google Antigravity (<code>agy</code>)</span>
           <span class="eyebrow-badge eyebrow-badge-emerald">Claude Code Agent Teams</span>
         </div>
@@ -163,7 +163,7 @@
             <span class="pillar-num">03</span>
             <h3>Unwrapped Command Drawer</h3>
             <p>
-              Copy long or multi-line commands cleanly without narrow-pane wrapping. <code>flightdeck clip</code> stores snippets and opens a full-width floating drawer (<code>leader s</code>) ready for one-key copy.
+              Copy long or multi-line commands cleanly without narrow-pane wrapping. <code>flightdeck clip</code> stores snippets, opens a full-width floating drawer (<code>leader s</code>), and copies the last orchestrator response directly from the transcript (<code>leader l</code>).
             </p>
           </article>
         </div>
@@ -620,7 +620,7 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
                 <li><code>flightdeck up</code>: Launches a persistent repo session (or a Pure PM workspace with <code>--pm --project &lt;name&gt;</code>) with live telemetry, PR board, and test runner.</li>
                 <li><code>flightdeck fleet</code>: Discovers active sessions across local and remote hosts, renders a live project fleet dashboard, and dispatches messages between PM and Chief of Staff sessions.</li>
                 <li><code>flightdeck dash</code>, <code>prs</code> &amp; <code>tests</code>: Live agent context/cache dashboard with Blinkt! hardware LED support, clickable GitHub PR board, and auto-detected test runner.</li>
-                <li><code>flightdeck clip</code>: Stores unwrapped multi-line commands for the full-width floating drawer (<code>leader s</code>).</li>
+                <li><code>flightdeck clip</code>: Stores unwrapped multi-line commands for the full-width floating drawer (<code>leader s</code>) and copies the last orchestrator response (<code>--last-response</code> / <code>leader l</code>).</li>
                 <li><code>flightdeck retro</code> &amp; <code>doctor</code>: Post-run token, cache, and compaction retrospectives plus pre-flight environment checks.</li>
               </ul>
             </div>
@@ -632,6 +632,7 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
               <ul>
                 <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer to inspect dispatches and status reports without interrupting your active prompt.</li>
                 <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>flightdeck clip</code>) for copying long or multi-line commands cleanly.</li>
+                <li><code>leader l</code>: Copies the <strong>Last Orchestrator Response</strong> directly from the session transcript (<code>flightdeck clip --last-response</code>) as unwrapped Markdown.</li>
                 <li><code>r</code> (in PRs or tests pane): Immediately refreshes GitHub PR status or re-runs the project test suite.</li>
               </ul>
             </div>
@@ -656,7 +657,7 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
   <footer class="site-footer">
     <div class="footer-shell">
       <div class="footer-brand">
-        <strong>FlightDeck v0.4.0</strong>
+        <strong>FlightDeck v0.4.1</strong>
         <span>Open source under the MIT licence.</span>
       </div>
       <div class="footer-links">
