@@ -1,15 +1,16 @@
 // Command flightdeck is a single zero-dependency Go binary powering the
-// FlightDeck Rex + Google Antigravity Chief of Staff workspace:
+// FlightDeck Rex + Chief of Staff workspace (Google Antigravity `agy` default
+// or Claude Code Agent Teams via `--backend claude`):
 //
 //   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace
 //   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
 //   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
-//   flightdeck hook <working|stop>            Antigravity OSC 7501 & Blinkt! lifecycle hook
+//   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls                             List active FD-* Rex sessions
-//   flightdeck install                        Register hooks in ~/.gemini/config/hooks.json
-//   flightdeck doctor                         Verify local FlightDeck environment & hooks
-//   flightdeck retro [--brain DIR] [--last N] Post-run /swarm telemetry & adherence report
+//   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
+//   flightdeck doctor [--backend agy|claude]  Verify local FlightDeck environment & hooks
+//   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
 package main
 
 import (
@@ -34,11 +35,11 @@ Subcommands:
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard
   tests    Run the auto-updating project test dashboard
-  hook     Handle Antigravity PreInvocation ("working") and Stop ("stop") hooks
+  hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions
-  install  Register FlightDeck hooks in ~/.gemini/config/hooks.json and bridge Rex skill
-  doctor   Check FlightDeck binaries, auth, hooks, rules, Rex skill, and Blinkt!
-  retro    Summarise recent /swarm telemetry, errors, compactions, and role adherence`)
+  install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
+  doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude)
+  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude)`)
 }
 
 func termSizeFromEnv() (width, height int) {
@@ -209,11 +210,13 @@ func main() {
 		fs := flag.NewFlagSet("doctor", flag.ExitOnError)
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		_ = fs.Parse(args)
-		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck doctor: %v\n", err)
 			os.Exit(1)
 		}
 		results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
+			Backend:    backend,
 			BlinktAddr: os.Getenv("BLINKT_ADDR"),
 		})
 		fmt.Print(flightdeck.RenderDoctor(results))
@@ -223,13 +226,20 @@ func main() {
 		fs := flag.NewFlagSet("retro", flag.ExitOnError)
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 		last := fs.Int("last", 1, "number of recent swarms to include")
 		_ = fs.Parse(args)
-		if _, err := flightdeck.ResolveBackend(*backendFlag); err != nil {
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
 			os.Exit(1)
 		}
-		swarms, err := flightdeck.CollectRetro(*brainDir, *last)
+		var swarms []flightdeck.RetroSwarm
+		if backend == flightdeck.BackendClaude {
+			swarms, err = flightdeck.CollectRetroClaude(*claudeDir, *last)
+		} else {
+			swarms, err = flightdeck.CollectRetro(*brainDir, *last)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
 			os.Exit(1)

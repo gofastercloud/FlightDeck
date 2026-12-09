@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck | Chief of Staff Workspace for Rex and Antigravity</title>
-  <meta name="description" content="A persistent 4-pane Chief of Staff, CTO, and parallel Builder cockpit for Rex and Google Antigravity CLI.">
+  <title>FlightDeck | Chief of Staff Workspace for Rex, Antigravity, and Claude Code</title>
+  <meta name="description" content="A persistent 4-pane Chief of Staff, CTO, and parallel Builder cockpit for Rex with Google Antigravity CLI and Claude Code Agent Teams.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -61,7 +61,7 @@
       <div class="hero-shell">
         <h1 id="hero-title">Command your agents without losing the terminal</h1>
         <p class="hero-copy">
-          Pair Rex and Antigravity CLI into a persistent four-pane cockpit with an always-available Chief of Staff, autonomous CTO PR reviews, live swarm telemetry, and automated tests.
+          Pair Rex with Google Antigravity CLI (<code>agy</code>, default) or Claude Code Agent Teams (<code>--backend claude</code>) into a persistent four-pane cockpit with an always-available Chief of Staff, autonomous CTO PR reviews, live telemetry, and automated tests.
         </p>
         <div class="hero-action">
           <a class="primary-cta" href="#quickstart">Get started</a>
@@ -97,10 +97,12 @@
         <ol class="steps-grid">
           <li class="step-item">
             <h3>1. Build and register hooks</h3>
-            <p>Compiles the binary into <code>~/.local/bin/flightdeck</code>, writes global CoS rules to <code>~/.gemini/config/rules/flightdeck-cos.md</code>, and wires Rex OSC 7501 hooks.</p>
+            <p>Compiles <code>~/.local/bin/flightdeck</code> and registers CoS rules and hooks for <code>agy</code> (default) or Claude Code Agent Teams (<code>--backend claude</code>, requiring <code>--teammate-mode</code> with zero subagent fallback).</p>
             <div class="code-block">
               <pre><code id="cmd-install">git clone https://github.com/gofastercloud/FlightDeck.git
-cd FlightDeck && ./install.sh</code></pre>
+cd FlightDeck && ./install.sh
+# Or for Claude Code Agent Teams:
+flightdeck install --backend claude &amp;&amp; flightdeck doctor --backend claude</code></pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-install">Copy</button>
             </div>
           </li>
@@ -109,18 +111,20 @@ cd FlightDeck && ./install.sh</code></pre>
             <h3>2. Launch a repository workspace</h3>
             <p>Creates a persistent <code>FD-&lt;repo&gt;</code> Rex session with all four panes wired to your target directory and GitHub remote.</p>
             <div class="code-block">
-              <pre><code id="cmd-up">flightdeck up ~/Code/my-project owner/my-project</code></pre>
+              <pre><code id="cmd-up">flightdeck up ~/Code/my-project owner/my-project
+# Or with Claude Code Agent Teams:
+flightdeck up --backend claude ~/Code/my-project owner/my-project</code></pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-up">Copy</button>
             </div>
           </li>
 
           <li class="step-item">
-            <h3>3. Inspect sessions or smoke-test panes</h3>
-            <p>List running workspaces or render any dashboard pane once to verify local swarm logs, quota polling, PRs, and test detection.</p>
+            <h3>3. Inspect sessions, doctor, or retro</h3>
+            <p>Verify your environment, render any pane once, or summarise post-run telemetry and role adherence.</p>
             <div class="code-block">
-              <pre><code id="cmd-check">flightdeck ls
+              <pre><code id="cmd-check">flightdeck doctor
 flightdeck dash --once
-flightdeck tests --once .</code></pre>
+flightdeck retro --last 2</code></pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-check">Copy</button>
             </div>
           </li>
@@ -313,7 +317,7 @@ flightdeck tests --once .</code></pre>
       <div class="section-shell">
         <h2 id="telemetry-heading">Live dashboard, quota burn rate, and Blinkt! LEDs</h2>
         <p class="section-intro">
-          <code>flightdeck dash</code> reads local Antigravity brain transcripts and swarm state directly from disk with zero polling hacks, adapting cleanly across wide monitors, split panes, and narrow terminals.
+          <code>flightdeck dash</code> reads local Antigravity brain transcripts or Claude Code JSONL logs directly from disk with zero polling hacks, adapting cleanly across wide monitors, split panes, and narrow terminals. The Claude backend reports token, cache, and context telemetry locally with no private quota scraping.
         </p>
 
         <div class="feature-columns">
@@ -352,7 +356,7 @@ flightdeck tests --once .</code></pre>
       <div class="section-shell">
         <h2 id="reference-heading">CLI flags and environment reference</h2>
         <p class="section-intro">
-          Every subcommand runs from the single <code>flightdeck</code> binary using only official Antigravity customisation surfaces.
+          Every subcommand runs from the single <code>flightdeck</code> binary using only official Antigravity or Claude Code customisation surfaces (<code>--backend agy</code> remains the default).
         </p>
 
         <div class="accordion">
@@ -360,11 +364,13 @@ flightdeck tests --once .</code></pre>
             <summary>Subcommands and key flags</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches the four-pane <code>FD-&lt;repo&gt;</code> workspace. Supports <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
-                <li><code>flightdeck dash</code>: Runs the live agent dashboard and Blinkt! driver. Supports <code>--session</code>, <code>--brain</code>, <code>--lookback</code>, <code>--since-now</code>, <code>--interval</code>, <code>--quota-interval</code>, <code>--blinkt</code>, and <code>--once</code>.</li>
+                <li><code>flightdeck up [WORKDIR] [OWNER/REPO...]</code>: Launches the four-pane <code>FD-&lt;repo&gt;</code> workspace. Supports <code>--backend agy|claude</code>, <code>--session</code>, <code>--cos-model</code>, <code>--cto-model</code>, <code>--worker-model</code>, <code>--test-cmd</code>, and <code>--blinkt-addr</code>.</li>
+                <li><code>flightdeck dash</code>: Runs the live agent dashboard and Blinkt! driver. Supports <code>--backend agy|claude</code>, <code>--session</code>, <code>--brain</code>, <code>--claude-dir</code>, <code>--workdir</code>, <code>--lookback</code>, <code>--since-now</code>, <code>--interval</code>, <code>--quota-interval</code>, <code>--blinkt</code>, and <code>--once</code>.</li>
                 <li><code>flightdeck prs [OWNER/REPO...]</code>: Renders the clickable OSC 8 Pull Request board. Supports <code>--interval</code> and <code>--once</code>.</li>
                 <li><code>flightdeck tests [WORKDIR]</code>: Runs the auto-updating test board. Supports <code>--cmd</code>, <code>--poll</code>, <code>--timeout</code>, and <code>--once</code>.</li>
-                <li><code>flightdeck install</code>: Registers <code>rex-osc7501</code> hooks in <code>~/.gemini/config/hooks.json</code>, writes <code>~/.gemini/config/rules/flightdeck-cos.md</code>, and bridges the Rex skill.</li>
+                <li><code>flightdeck install</code>: Registers hooks, CoS rules, and the Rex skill for <code>--backend agy</code> (default) or <code>--backend claude</code> (<code>~/.claude/settings.json</code> with <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>).</li>
+                <li><code>flightdeck doctor</code>: Verifies Rex, backend CLI (including <code>--teammate-mode</code> Agent Teams check for <code>claude</code>, with zero subagent fallback), <code>gh auth</code>, hooks/settings, CoS rules, Rex skill, and Blinkt!. Supports <code>--backend agy|claude</code>.</li>
+                <li><code>flightdeck retro</code>: Summarises recent <code>/swarm</code> or Claude Agent Teams telemetry, errors, compactions, and role adherence. Supports <code>--backend agy|claude</code>, <code>--brain</code>, <code>--claude-dir</code>, and <code>--last</code>.</li>
                 <li><code>flightdeck ls</code>: Lists active <code>FD-*</code> Rex sessions.</li>
               </ul>
             </div>
@@ -374,10 +380,11 @@ flightdeck tests --once .</code></pre>
             <summary>Environment variables and .flightdeck.env</summary>
             <div class="details-body">
               <ul>
+                <li><code>FLIGHTDECK_BACKEND</code>: Agent backend (<code>agy</code> or <code>claude</code>, default <code>agy</code>).</li>
                 <li><code>BUILDER_SESSION</code>: Override the Rex session name (default <code>FD-&lt;repo&gt;</code>).</li>
-                <li><code>FLIGHTDECK_COS_MODEL</code>: Interactive Chief of Staff model (default <code>Gemini 4 Neon (Medium)</code>).</li>
-                <li><code>FLIGHTDECK_CTO_MODEL</code>: Persistent CTO swarm worker model (default <code>gemini-4-neon-high</code>).</li>
-                <li><code>FLIGHTDECK_WORKER_MODEL</code>: Default Builder swarm worker model (default <code>gemini-4-hydrogen-medium</code>).</li>
+                <li><code>FLIGHTDECK_COS_MODEL</code>: Interactive Chief of Staff model (default <code>Gemini 4 Neon (Medium)</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
+                <li><code>FLIGHTDECK_CTO_MODEL</code>: Persistent CTO model (default <code>gemini-4-neon-high</code> on <code>agy</code>, <code>opus</code> on <code>claude</code>).</li>
+                <li><code>FLIGHTDECK_WORKER_MODEL</code>: Default Builder model (default <code>gemini-4-hydrogen-medium</code> on <code>agy</code>, <code>sonnet</code> on <code>claude</code>).</li>
                 <li><code>FLIGHTDECK_TEST_CMD</code>: Override the auto-detected test command; also read dynamically from <code>.flightdeck.env</code> in the project root.</li>
                 <li><code>FLIGHTDECK_TEST_TIMEOUT</code>: Maximum duration per test run (default <code>3m</code>).</li>
                 <li><code>BLINKT_ADDR</code>: Blinkt control API address (default <code>127.0.0.1:8789</code>).</li>

@@ -438,3 +438,661 @@ func formatRetroTokens(n int64) string {
 		return fmt.Sprintf("%d", n)
 	}
 }
+
+type claudeTeamConfig struct {
+	Name          string               `json:"name"`
+	LeadAgentID   string               `json:"leadAgentId"`
+	LeadSessionID string               `json:"leadSessionId"`
+	Members       []claudeTeamMember   `json:"members"`
+}
+
+type claudeTeamMember struct {
+	AgentID   string `json:"agentId"`
+	Name      string `json:"name"`
+	AgentType string `json:"agentType"`
+	Model     string `json:"model"`
+	Cwd       string `json:"cwd"`
+	SessionID string `json:"sessionId"`
+}
+
+type claudeInboxMessage struct {
+	From      string `json:"from"`
+	Text      string `json:"text"`
+	Timestamp string `json:"timestamp"`
+	Type      string `json:"type"`
+}
+
+type claudeRetroJournalEntry struct {
+	Type              string                    `json:"type"`
+	Subtype           string                    `json:"subtype"`
+	SessionID         string                    `json:"sessionId"`
+	Cwd               string                    `json:"cwd"`
+	AgentName         string                    `json:"agentName"`
+	TeamName          string                    `json:"teamName"`
+	IsAPIErrorMessage bool                      `json:"isApiErrorMessage"`
+	Error             json.RawMessage           `json:"error"`
+	Message           *claudeRetroMessage       `json:"message"`
+}
+
+type claudeRetroMessage struct {
+	ID      string           `json:"id"`
+	Model   string           `json:"model"`
+	Content json.RawMessage  `json:"content"`
+	Usage   *claudeRetroUsage `json:"usage"`
+}
+
+type claudeRetroUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+}
+
+type claudeRetroContentBlock struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
+type claudeRetroTool struct {
+	id    string
+	name  string
+	input json.RawMessage
+}
+
+type claudeRetroTurn struct {
+	msgID string
+	model string
+	usage claudeRetroUsage
+	tools []claudeRetroTool
+}
+
+type claudeRetroTranscriptMeta struct {
+	path       string
+	projectDir string
+	sessionID  string
+	agentName  string
+	teamName   string
+	cwd        string
+	modTime    time.Time
+}
+
+// CollectRetroClaude discovers Claude Code Agent Teams under claudeDir/teams,
+// orders them newest-first, and returns telemetry for at most last teams.
+func CollectRetroClaude(claudeDir string, last int) ([]RetroSwarm, error) {
+	if claudeDir == "" {
+		claudeDir = dash.DefaultClaudeDir()
+	}
+	if last <= 0 {
+		last = 1
+	}
+	if claudeDir == "" {
+		return nil, nil
+	}
+
+	teamsDir := filepath.Join(claudeDir, "teams")
+	entries, err := os.ReadDir(teamsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	transcripts := indexClaudeTranscripts(claudeDir)
+
+	var swarms []RetroSwarm
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		teamID := entry.Name()
+		if swarm, ok := collectOneClaudeTeam(claudeDir, teamsDir, teamID, transcripts); ok {
+			swarms = append(swarms, swarm)
+		}
+	}
+
+	sort.Slice(swarms, func(i, j int) bool {
+		if !swarms[i].UpdatedAt.Equal(swarms[j].UpdatedAt) {
+			return swarms[i].UpdatedAt.After(swarms[j].UpdatedAt)
+		}
+		return swarms[i].CoordConvID < swarms[j].CoordConvID
+	})
+
+	if len(swarms) > last {
+		swarms = swarms[:last]
+	}
+	return swarms, nil
+}
+
+func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []claudeRetroTranscriptMeta) (RetroSwarm, bool) {
+	teamDir := filepath.Join(teamsDir, teamID)
+	configPath := filepath.Join(teamDir, "config.json")
+	info, err := os.Stat(configPath)
+	if err != nil || info.IsDir() {
+		return RetroSwarm{}, false
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return RetroSwarm{}, false
+	}
+	var cfg claudeTeamConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return RetroSwarm{}, false
+	}
+
+	updatedAt := info.ModTime()
+	boardHead, postCounts, inboxMod := parseClaudeInboxes(filepath.Join(teamDir, "inboxes"))
+	if inboxMod.After(updatedAt) {
+		updatedAt = inboxMod
+	}
+
+	// Match each member to a transcript and determine leadCwd first.
+	usedPaths := map[string]bool{}
+	matched := make([]*claudeRetroTranscriptMeta, len(cfg.Members))
+	var leadCwd string
+	for i, m := range cfg.Members {
+		isLead := isClaudeTeamLead(m, cfg.LeadAgentID)
+		meta := matchClaudeMemberTranscript(m, isLead, cfg.LeadSessionID, teamID, cfg.Name, transcripts, usedPaths)
+		matched[i] = meta
+		if meta != nil {
+			usedPaths[meta.path] = true
+			if meta.modTime.After(updatedAt) {
+				updatedAt = meta.modTime
+			}
+		}
+		if isLead && leadCwd == "" {
+			if m.Cwd != "" {
+				leadCwd = m.Cwd
+			} else if meta != nil && meta.cwd != "" {
+				leadCwd = meta.cwd
+			}
+		}
+	}
+
+	agents := make([]RetroAgent, 0, len(cfg.Members))
+	for i, m := range cfg.Members {
+		isLead := isClaudeTeamLead(m, cfg.LeadAgentID)
+		role, displayName := normaliseClaudeRole(m, isLead)
+
+		memberCwd := m.Cwd
+		if memberCwd == "" && matched[i] != nil {
+			memberCwd = matched[i].cwd
+		}
+		wsMode := ""
+		if role == "worker" && memberCwd != "" && leadCwd != "" {
+			if filepath.Clean(memberCwd) == filepath.Clean(leadCwd) {
+				wsMode = "inherit"
+			} else {
+				wsMode = "worktree"
+			}
+		}
+
+		agent := RetroAgent{
+			Name:          displayName,
+			Role:          role,
+			Model:         m.Model,
+			WorkspaceMode: wsMode,
+			BoardPosts:    postCounts[m.Name],
+		}
+		if matched[i] != nil {
+			parseClaudeRetroTranscript(matched[i].path, claudeDir, &agent)
+		}
+		agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
+		agent.Flags = computeRetroFlags(agent)
+		agents = append(agents, agent)
+	}
+
+	sort.Slice(agents, func(i, j int) bool {
+		ri, rj := retroRoleRank(agents[i].Role), retroRoleRank(agents[j].Role)
+		if ri != rj {
+			return ri < rj
+		}
+		return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name)
+	})
+
+	coordID := strings.TrimSpace(cfg.LeadSessionID)
+	if coordID == "" {
+		coordID = teamID
+	}
+	title := strings.TrimSpace(cfg.Name)
+	if title == "" {
+		title = teamID
+	}
+
+	return RetroSwarm{
+		CoordConvID: coordID,
+		Title:       title,
+		UpdatedAt:   updatedAt,
+		BoardHead:   boardHead,
+		Agents:      agents,
+	}, true
+}
+
+func isClaudeTeamLead(m claudeTeamMember, leadAgentID string) bool {
+	if leadAgentID != "" && m.AgentID == leadAgentID {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(m.Name), "team-lead")
+}
+
+func normaliseClaudeRole(m claudeTeamMember, isLead bool) (role, displayName string) {
+	if isLead {
+		return "chief", "Chief of Staff"
+	}
+	lower := strings.ToLower(strings.TrimSpace(m.Name))
+	if lower == "cto" || strings.HasPrefix(lower, "cto-") || strings.HasPrefix(lower, "cto_") || strings.EqualFold(m.AgentType, "cto") {
+		return "cto", m.Name
+	}
+	return "worker", m.Name
+}
+
+func parseClaudeInboxes(inboxesDir string) (int, map[string]int, time.Time) {
+	counts := map[string]int{}
+	var maxMod time.Time
+	entries, err := os.ReadDir(inboxesDir)
+	if err != nil {
+		return 0, counts, maxMod
+	}
+
+	type postKey struct {
+		from, ts, text string
+	}
+	seen := map[postKey]bool{}
+	total := 0
+
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		p := filepath.Join(inboxesDir, e.Name())
+		if info, err := e.Info(); err == nil && info.ModTime().After(maxMod) {
+			maxMod = info.ModTime()
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var msgs []claudeInboxMessage
+		if err := json.Unmarshal(raw, &msgs); err != nil {
+			continue
+		}
+		for _, msg := range msgs {
+			if isClaudeIdleNotification(msg) {
+				continue
+			}
+			key := postKey{from: msg.From, ts: msg.Timestamp, text: msg.Text}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			total++
+			if msg.From != "" {
+				counts[msg.From]++
+			}
+		}
+	}
+	return total, counts, maxMod
+}
+
+func isClaudeIdleNotification(msg claudeInboxMessage) bool {
+	if strings.EqualFold(strings.TrimSpace(msg.Type), "idle_notification") {
+		return true
+	}
+	trimmed := strings.TrimSpace(msg.Text)
+	if strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal([]byte(trimmed), &payload) == nil && strings.EqualFold(payload.Type, "idle_notification") {
+			return true
+		}
+	}
+	return false
+}
+
+func indexClaudeTranscripts(claudeDir string) []claudeRetroTranscriptMeta {
+	projectsDir := filepath.Join(claudeDir, "projects")
+	projEntries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return nil
+	}
+
+	var metas []claudeRetroTranscriptMeta
+	for _, pe := range projEntries {
+		if !pe.IsDir() {
+			continue
+		}
+		projPath := filepath.Join(projectsDir, pe.Name())
+		files, err := os.ReadDir(projPath)
+		if err != nil {
+			continue
+		}
+		for _, fe := range files {
+			if fe.IsDir() || !strings.HasSuffix(fe.Name(), ".jsonl") {
+				continue
+			}
+			fullPath := filepath.Join(projPath, fe.Name())
+			info, err := fe.Info()
+			if err != nil {
+				continue
+			}
+			meta := readClaudeTranscriptMeta(fullPath, pe.Name(), info.ModTime())
+			metas = append(metas, meta)
+		}
+	}
+	return metas
+}
+
+func readClaudeTranscriptMeta(path, projectDir string, modTime time.Time) claudeRetroTranscriptMeta {
+	meta := claudeRetroTranscriptMeta{
+		path:       path,
+		projectDir: projectDir,
+		sessionID:  strings.TrimSuffix(filepath.Base(path), ".jsonl"),
+		modTime:    modTime,
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return meta
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e claudeRetroJournalEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+		if e.SessionID != "" {
+			meta.sessionID = e.SessionID
+		}
+		if e.Cwd != "" && meta.cwd == "" {
+			meta.cwd = e.Cwd
+		}
+		if e.AgentName != "" && meta.agentName == "" {
+			meta.agentName = e.AgentName
+		}
+		if e.TeamName != "" && meta.teamName == "" {
+			meta.teamName = e.TeamName
+		}
+		if meta.sessionID != "" && meta.cwd != "" && meta.agentName != "" && meta.teamName != "" {
+			break
+		}
+	}
+	return meta
+}
+
+func matchClaudeMemberTranscript(
+	m claudeTeamMember,
+	isLead bool,
+	leadSessionID, teamID, teamName string,
+	transcripts []claudeRetroTranscriptMeta,
+	usedPaths map[string]bool,
+) *claudeRetroTranscriptMeta {
+	targetSess := strings.TrimSpace(m.SessionID)
+	if isLead && targetSess == "" {
+		targetSess = strings.TrimSpace(leadSessionID)
+	}
+	encodedCwd := dash.EncodeClaudeProjectPath(m.Cwd)
+
+	pickBest := func(matchFn func(t claudeRetroTranscriptMeta) bool) *claudeRetroTranscriptMeta {
+		var fallback *claudeRetroTranscriptMeta
+		for i := range transcripts {
+			t := &transcripts[i]
+			if usedPaths[t.path] || !matchFn(*t) {
+				continue
+			}
+			if encodedCwd != "" && t.projectDir == encodedCwd {
+				return t
+			}
+			if fallback == nil {
+				fallback = t
+			}
+		}
+		return fallback
+	}
+
+	if targetSess != "" {
+		if hit := pickBest(func(t claudeRetroTranscriptMeta) bool {
+			return t.sessionID == targetSess
+		}); hit != nil {
+			return hit
+		}
+	}
+
+	if m.Name != "" {
+		if hit := pickBest(func(t claudeRetroTranscriptMeta) bool {
+			if t.agentName != m.Name {
+				return false
+			}
+			if t.teamName != "" && teamName != "" && t.teamName != teamName && t.teamName != teamID {
+				return false
+			}
+			return true
+		}); hit != nil {
+			return hit
+		}
+	}
+
+	if m.Cwd != "" {
+		cleanTarget := filepath.Clean(m.Cwd)
+		var cwdMatches []*claudeRetroTranscriptMeta
+		for i := range transcripts {
+			t := &transcripts[i]
+			if usedPaths[t.path] {
+				continue
+			}
+			if t.cwd != "" && filepath.Clean(t.cwd) == cleanTarget {
+				cwdMatches = append(cwdMatches, t)
+			}
+		}
+		if len(cwdMatches) == 1 {
+			return cwdMatches[0]
+		}
+	}
+
+	return nil
+}
+
+func parseClaudeRetroTranscript(path, claudeDir string, agent *RetroAgent) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	type timelineItem struct {
+		isCompact bool
+		turn      *claudeRetroTurn
+	}
+
+	var items []timelineItem
+	turnByMsgID := map[string]*claudeRetroTurn{}
+	seenToolIDs := map[string]bool{}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e claudeRetroJournalEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+
+		if e.IsAPIErrorMessage || hasClaudeRawError(e.Error) || strings.EqualFold(e.Type, "error") {
+			agent.Errors++
+		}
+
+		if strings.EqualFold(e.Subtype, "compact_boundary") || strings.Contains(strings.ToLower(e.Type), "compact") {
+			items = append(items, timelineItem{isCompact: true})
+			continue
+		}
+
+		if e.Type != "assistant" || e.Message == nil {
+			continue
+		}
+
+		msg := e.Message
+		var turn *claudeRetroTurn
+		if msg.ID != "" {
+			turn = turnByMsgID[msg.ID]
+		}
+		if turn == nil {
+			turn = &claudeRetroTurn{msgID: msg.ID}
+			items = append(items, timelineItem{turn: turn})
+			if msg.ID != "" {
+				turnByMsgID[msg.ID] = turn
+			}
+		}
+		if msg.Model != "" {
+			turn.model = msg.Model
+		}
+		if msg.Usage != nil {
+			turn.usage = mergeClaudeRetroUsage(turn.usage, *msg.Usage)
+		}
+
+		for _, block := range extractClaudeRetroBlocks(msg.Content) {
+			if block.Type != "tool_use" {
+				continue
+			}
+			if block.ID != "" {
+				if seenToolIDs[block.ID] {
+					continue
+				}
+				seenToolIDs[block.ID] = true
+			}
+			turn.tools = append(turn.tools, claudeRetroTool{
+				id:    block.ID,
+				name:  block.Name,
+				input: block.Input,
+			})
+		}
+	}
+
+	var prevTurnCtx int64
+	justCompacted := false
+
+	for _, item := range items {
+		if item.isCompact {
+			agent.Compactions++
+			justCompacted = true
+			continue
+		}
+
+		turn := item.turn
+		agent.Turns++
+		if agent.Model == "" && turn.model != "" {
+			agent.Model = turn.model
+		}
+
+		uncachedIn := turn.usage.InputTokens + turn.usage.CacheCreationInputTokens
+		turnCtx := uncachedIn + turn.usage.CacheReadInputTokens
+		agent.InputTokens += uncachedIn
+		agent.CacheReadTokens += turn.usage.CacheReadInputTokens
+		agent.OutputTokens += turn.usage.OutputTokens
+
+		if turnCtx > 0 {
+			agent.LastContext = turnCtx
+			if turnCtx > agent.PeakContext {
+				agent.PeakContext = turnCtx
+			}
+			if !justCompacted && prevTurnCtx >= 50_000 && turnCtx*2 <= prevTurnCtx {
+				agent.Compactions++
+			}
+			prevTurnCtx = turnCtx
+		}
+		justCompacted = false
+
+		for _, tc := range turn.tools {
+			agent.Tools++
+			if isClaudeRetroEditTool(tc.name) {
+				if target := extractClaudeRetroToolPath(tc.input); isClaudeRetroRepoEditPath(target, claudeDir) {
+					agent.RepoEdits++
+				}
+			}
+		}
+	}
+}
+
+func mergeClaudeRetroUsage(prev, next claudeRetroUsage) claudeRetroUsage {
+	if next.InputTokens > prev.InputTokens {
+		prev.InputTokens = next.InputTokens
+	}
+	if next.CacheCreationInputTokens > prev.CacheCreationInputTokens {
+		prev.CacheCreationInputTokens = next.CacheCreationInputTokens
+	}
+	if next.CacheReadInputTokens > prev.CacheReadInputTokens {
+		prev.CacheReadInputTokens = next.CacheReadInputTokens
+	}
+	if next.OutputTokens > prev.OutputTokens {
+		prev.OutputTokens = next.OutputTokens
+	}
+	return prev
+}
+
+func hasClaudeRawError(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return s != "" && s != "null" && s != `""` && s != "false"
+}
+
+func extractClaudeRetroBlocks(raw json.RawMessage) []claudeRetroContentBlock {
+	trimmed := strings.TrimSpace(string(raw))
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil
+	}
+	var blocks []claudeRetroContentBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return nil
+	}
+	return blocks
+}
+
+func isClaudeRetroEditTool(name string) bool {
+	switch name {
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		return true
+	default:
+		return false
+	}
+}
+
+func isClaudeRetroRepoEditPath(targetPath, claudeDir string) bool {
+	if strings.TrimSpace(targetPath) == "" {
+		return false
+	}
+	clean := filepath.Clean(targetPath)
+	if claudeDir != "" {
+		cleanClaude := filepath.Clean(claudeDir)
+		if clean == cleanClaude || strings.HasPrefix(clean, cleanClaude+string(filepath.Separator)) {
+			return false
+		}
+	}
+	slashed := filepath.ToSlash(clean)
+	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
+		return false
+	}
+	return true
+}
+
+func extractClaudeRetroToolPath(raw json.RawMessage) string {
+	var fields map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"file_path", "notebook_path", "path"} {
+		if v, ok := fields[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return ""
+}

@@ -1,6 +1,6 @@
 # FlightDeck
 
-A single, zero-dependency Go binary powering a persistent 4-pane **Chief of Staff** workspace for [Rex](https://www.superlogical.com/rex/docs) and the Google Antigravity CLI (`agy`).
+A single, zero-dependency Go binary powering a persistent 4-pane **Chief of Staff** workspace for [Rex](https://www.superlogical.com/rex/docs) with first-class multi-backend support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `FLIGHTDECK_BACKEND=claude`).
 
 **Site & Demo:** [gofastercloud.github.io/FlightDeck](https://gofastercloud.github.io/FlightDeck/)
 
@@ -25,9 +25,9 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `hook`, `ls`, `install`) with no `jq`, `curl`, or `python3` required at runtime.
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `hook`, `ls`, `install`, `doctor`, `retro`) with no `jq`, `curl`, or `python3` required at runtime.
 - **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, and shows a subtle high-context indicator (`>=150k` per-turn input tokens) so it is obvious when to rotate `cto`.
-- **Swarm Board & Quota Telemetry:** Reads local `~/.gemini/antigravity-cli/brain/` transcripts and swarm metadata (`members.json`, `plan.json`, `board.jsonl`, `subagents/`) to show goal, unread board counts (`[*N]`), cross-session totals (`+N ext`), and 5-hour / weekly quota burn rate with depletion ETA.
+- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` summarises recent runs, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
 - **Greenfield-Ready `tests` & `prs` Panes:**
   - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, and enforces a run timeout (`--timeout`, default `3m`).
   - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists.
@@ -37,7 +37,7 @@ FlightDeck keeps the hierarchy strictly to **two management tiers** so you never
 ## Prerequisites
 
 - `rex` (Superlogical Rex CLI v1.0+)
-- `agy` (`~/.local/bin/agy` v1.5+, authenticated interactively)
+- `agy` (`~/.local/bin/agy` v1.5+, authenticated interactively) for the default `agy` backend, **or** `claude` (Claude Code CLI with `--teammate-mode` Agent Teams support) for `--backend claude`
 - `gh` (GitHub CLI, authenticated via `gh auth login`)
 - `go` 1.24+ (for building from source; or cross-compile with `make build-pi` for Linux ARM64)
 
@@ -50,10 +50,33 @@ cd FlightDeck
 
 `./install.sh` builds `~/.local/bin/flightdeck` (or uses an existing binary if `go` is absent), writes the global CoS rules to `~/.gemini/config/rules/flightdeck-cos.md`, registers the `rex-osc7501` hooks in `~/.gemini/config/hooks.json`, and bridges the Rex skill into `~/.gemini/config/skills/rex`.
 
+## Claude Code (Agent Teams)
+
+FlightDeck supports Claude Code as a first-class backend via `--backend claude` or `FLIGHTDECK_BACKEND=claude` (while `--backend agy` remains the default).
+
+- **Hard requirement:** Claude Code CLI supporting `--teammate-mode` and `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. FlightDeck fails fast if Agent Teams are unavailable — there is **zero fallback to standard subagents**.
+- **Default Claude models:** `sonnet` (CoS), `opus` (CTO), and `sonnet` (Builders).
+- **Local telemetry only:** The Claude backend reads local `~/.claude/projects/` JSONL transcripts and `~/.claude/teams/` metadata; it performs **no private Anthropic/Claude quota scraping**.
+
+```bash
+# Configure ~/.claude/settings.json, ~/.claude/flightdeck-cos.md, and Rex skill
+flightdeck install --backend claude
+
+# Verify Rex, Claude CLI + --teammate-mode, gh auth, settings.json, and CoS rules
+flightdeck doctor --backend claude
+
+# Launch FD-<repo> with Claude Code Agent Teams
+flightdeck up --backend claude
+
+# Smoke-test the dashboard or generate a post-run Agent Teams retro
+flightdeck dash --backend claude --once
+flightdeck retro --backend claude
+```
+
 ## Usage
 
 ```bash
-# Launch FD-<repo> for the current directory
+# Launch FD-<repo> for the current directory (defaults to --backend agy)
 flightdeck up
 
 # Launch for a specific directory and GitHub repo(s)
@@ -65,6 +88,10 @@ flightdeck up --cos-model "Gemini 4 Neon (Medium)" --cto-model gemini-4-neon-hig
 # List active FlightDeck sessions
 flightdeck ls
 
+# Verify environment & inspect post-run telemetry
+flightdeck doctor
+flightdeck retro --last 2
+
 # Run individual panes standalone / smoke-test with --once
 flightdeck dash --once
 flightdeck prs --once gofastercloud/FlightDeck
@@ -73,10 +100,11 @@ flightdeck tests --once .
 
 ### Environment Variables
 
+- `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
 - `BUILDER_SESSION`: Override Rex session name (default: `FD-<repo>`)
-- `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)`)
-- `FLIGHTDECK_CTO_MODEL`: Persistent CTO `/swarm` worker model (default: `gemini-4-neon-high`)
-- `FLIGHTDECK_WORKER_MODEL`: Default Builder `/swarm` worker model (default: `gemini-4-hydrogen-medium`)
+- `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
+- `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
+- `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `3m`)
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)

@@ -30,6 +30,7 @@ type CheckResult struct {
 // DoctorOptions configures dependencies and paths for RunDoctor.
 type DoctorOptions struct {
 	Home       string
+	Backend    Backend
 	BlinktAddr string
 	LookPath   func(string) (string, error)
 	RunCmd     func(name string, args ...string) ([]byte, error)
@@ -38,6 +39,11 @@ type DoctorOptions struct {
 
 // RunDoctor executes the FlightDeck environment health checks in order.
 func RunDoctor(opts DoctorOptions) []CheckResult {
+	backend, err := ResolveBackend(string(opts.Backend))
+	if err != nil {
+		return []CheckResult{{Name: "backend", Status: CheckFail, Detail: err.Error()}}
+	}
+
 	home := opts.Home
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -61,6 +67,19 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		probeHTTP = func(addr string) bool {
 			return dash.NewBlinktClient(addr, "doctor").Probe()
 		}
+	}
+
+	if backend == BackendClaude {
+		results := make([]CheckResult, 0, 8)
+		results = append(results, checkBinary("rex", lookPath))
+		results = append(results, checkBinary("claude", lookPath))
+		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
+		results = append(results, checkGHAuth(lookPath, runCmd))
+		results = append(results, checkClaudeSettingsJSON(home))
+		results = append(results, checkClaudeCosRules(home))
+		results = append(results, checkClaudeRexSkill(home))
+		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
+		return results
 	}
 
 	results := make([]CheckResult, 0, 7)
@@ -148,7 +167,14 @@ func isNonEmptySlice(v any) bool {
 }
 
 func checkCosRules(home string) CheckResult {
-	rulesPath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md")
+	return checkCosRulesAt(filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md"))
+}
+
+func checkClaudeCosRules(home string) CheckResult {
+	return checkCosRulesAt(filepath.Join(home, ".claude", "flightdeck-cos.md"))
+}
+
+func checkCosRulesAt(rulesPath string) CheckResult {
 	data, err := os.ReadFile(rulesPath)
 	if err != nil {
 		return CheckResult{Name: "flightdeck-cos.md", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", rulesPath, err)}
@@ -160,7 +186,14 @@ func checkCosRules(home string) CheckResult {
 }
 
 func checkRexSkill(home string) CheckResult {
-	skillDir := filepath.Join(home, ".gemini", "config", "skills", "rex")
+	return checkRexSkillAt(filepath.Join(home, ".gemini", "config", "skills", "rex"))
+}
+
+func checkClaudeRexSkill(home string) CheckResult {
+	return checkRexSkillAt(filepath.Join(home, ".claude", "skills", "rex"))
+}
+
+func checkRexSkillAt(skillDir string) CheckResult {
 	info, err := os.Lstat(skillDir)
 	if err != nil {
 		return CheckResult{Name: "rex skill", Status: CheckWarn, Detail: fmt.Sprintf("missing %s (optional)", skillDir)}
@@ -175,6 +208,45 @@ func checkRexSkill(home string) CheckResult {
 		}
 	}
 	return CheckResult{Name: "rex skill", Status: CheckPass, Detail: skillDir}
+}
+
+func checkClaudeAgentTeamsDoctor(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error)) CheckResult {
+	if err := CheckClaudeAgentTeams(lookPath, runCmd); err != nil {
+		return CheckResult{Name: "claude teams", Status: CheckFail, Detail: err.Error()}
+	}
+	return CheckResult{Name: "claude teams", Status: CheckPass, Detail: "--teammate-mode supported"}
+}
+
+func checkClaudeSettingsJSON(home string) CheckResult {
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", settingsPath, err)}
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: fmt.Sprintf("invalid JSON in %s: %v", settingsPath, err)}
+	}
+
+	var missing []string
+	envMap, _ := parsed["env"].(map[string]any)
+	if val, _ := envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"].(string); val != "1" {
+		missing = append(missing, "env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
+	}
+	hooksMap, _ := parsed["hooks"].(map[string]any)
+	for _, ev := range []string{"UserPromptSubmit", "Stop"} {
+		if hooksMap == nil || !isNonEmptySlice(hooksMap[ev]) {
+			missing = append(missing, "hooks."+ev)
+		}
+	}
+	if len(missing) > 0 {
+		return CheckResult{
+			Name:   "settings.json",
+			Status: CheckFail,
+			Detail: fmt.Sprintf("missing %s", strings.Join(missing, ", ")),
+		}
+	}
+	return CheckResult{Name: "settings.json", Status: CheckPass, Detail: settingsPath}
 }
 
 func checkBlinkt(addr string, probeHTTP func(string) bool) CheckResult {
