@@ -475,22 +475,45 @@ func TestFleetSend(t *testing.T) {
 	}
 	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Shared", Project: "Alpha"})
 
-	// Happy path.
+	// Happy path (default: zero-clobber board-backed delivery).
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
 		Session:  "FD-Alpha",
+		From:     "FD-PM-Alpha",
 		Message:  "status check",
 		Runner:   runner,
 		StateDir: stateDir,
 	}); err != nil {
-		t.Fatalf("FleetSend happy path: %v", err)
+		t.Fatalf("FleetSend happy path (board): %v", err)
 	}
-	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != "status check" {
+	if len(runner.sent) != 0 {
+		t.Fatalf("expected zero terminal injections in default board mode, got %+v", runner.sent)
+	}
+	boardMsgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir: %v", err)
+	}
+	if len(boardMsgs) != 1 || boardMsgs[0].From != "FD-PM-Alpha" || boardMsgs[0].To != "FD-Alpha" || boardMsgs[0].Text != "status check" {
+		t.Fatalf("unexpected board messages: %+v", boardMsgs)
+	}
+
+	// Explicit Direct: true injects into terminal block.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "FD-Alpha",
+		Message:  "direct ping",
+		Direct:   true,
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend direct path: %v", err)
+	}
+	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != "direct ping" {
 		t.Fatalf("unexpected sent messages: %+v", runner.sent)
 	}
 
 	// Refusal: session belongs to Beta, not Alpha.
-	err := FleetSend(FleetSendOptions{
+	err = FleetSend(FleetSendOptions{
 		Project:  "Alpha",
 		Session:  "FD-Beta",
 		Message:  "hi",
@@ -525,12 +548,13 @@ func TestFleetSend(t *testing.T) {
 		t.Fatalf("expected ambiguity error, got %v", err)
 	}
 
-	// Disambiguated with --host.
+	// Disambiguated with --host (Direct: true).
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
 		Host:     "proxmox",
 		Session:  "FD-Shared",
 		Message:  "hi remote",
+		Direct:   true,
 		Runner:   runner,
 		StateDir: stateDir,
 	}); err != nil {
@@ -559,14 +583,22 @@ func TestFleetSend_CoSToPM(t *testing.T) {
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
 		Session:  "FD-PM-Alpha",
+		From:     "FD-Alpha",
 		Message:  msg,
 		Runner:   runner,
 		StateDir: stateDir,
 	}); err != nil {
 		t.Fatalf("FleetSend CoS->PM failed: %v", err)
 	}
-	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-PM-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != msg {
-		t.Fatalf("unexpected sent messages: %+v", runner.sent)
+	if len(runner.sent) != 0 {
+		t.Fatalf("expected zero terminal injections in default board mode, got %+v", runner.sent)
+	}
+	boardMsgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-PM-Alpha")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir: %v", err)
+	}
+	if len(boardMsgs) != 1 || boardMsgs[0].From != "FD-Alpha" || boardMsgs[0].To != "FD-PM-Alpha" || boardMsgs[0].Text != msg {
+		t.Fatalf("unexpected board messages: %+v", boardMsgs)
 	}
 }
 

@@ -303,6 +303,9 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 		"git reset --hard",
 		"Pass verbatim",
 		"flightdeck clip --set",
+		"flightdeck fleet read --unread --mark-read",
+		"flightdeck fleet board",
+		"leader `b`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("cos rules missing %q", want)

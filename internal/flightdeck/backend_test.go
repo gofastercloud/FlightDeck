@@ -416,6 +416,9 @@ func TestClaudeCosRulesYOLO(t *testing.T) {
 		"flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT",
 		"[blocked]",
 		"Never finish a PM-dispatched task silently",
+		"flightdeck fleet read --unread --mark-read",
+		"flightdeck fleet board",
+		"leader `b`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("claude cos rules missing %q", want)
