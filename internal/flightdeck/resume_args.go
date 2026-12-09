@@ -1,7 +1,6 @@
 package flightdeck
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -41,12 +40,16 @@ func BuildDashResumeArgv(
 		argv = append(argv, "--lookback", lookback.String())
 	}
 	if sinceNow {
-		argv = append(argv, "--since-now=true")
+		argv = append(argv, "--since-now")
 	}
 	if interval > 0 {
 		argv = append(argv, "--interval", interval.String())
 	}
-	argv = append(argv, fmt.Sprintf("--blinkt=%t", blinktOn))
+	if blinktOn {
+		argv = append(argv, "--blinkt")
+	} else {
+		argv = append(argv, "--blinkt=false")
+	}
 	if blinktAddr != "" {
 		argv = append(argv, "--blinkt-addr", blinktAddr)
 	}

@@ -33,43 +33,27 @@ type ResumeRecord struct {
 
 // FlightDeckResumeTrustLua is the reference Rex configuration snippet for
 // trusting FlightDeck utility panes (`dash`, `prs`, and `tests`) under
-// `resume.trust.*`. It drops `--once` and keeps only the explicit flags
-// emitted by FlightDeck's resume argv builders.
-const FlightDeckResumeTrustLua = `rex.set("resume.trust.flightdeck_dash", {
-  command = { "flightdeck", "dash" },
+// `resume.trust.flightdeck`. It refuses `--once` and keeps only the explicit
+// flags emitted by FlightDeck's resume argv builders.
+const FlightDeckResumeTrustLua = `rex.set("resume.trust.flightdeck", {
+  command = { "flightdeck", { "dash", "prs", "tests" } },
   flags = {
-    ["--session"] = "keep",
-    ["--backend"] = "keep",
-    ["--brain"] = "keep",
-    ["--claude-dir"] = "keep",
-    ["--workdir"] = "keep",
-    ["--lookback"] = "keep",
-    ["--since-now"] = "keep",
-    ["--interval"] = "keep",
-    ["--blinkt"] = "keep",
-    ["--blinkt-addr"] = "keep",
-    ["--quota-interval"] = "keep",
-    ["--once"] = "drop",
-  },
-})
-
-rex.set("resume.trust.flightdeck_prs", {
-  command = { "flightdeck", "prs" },
-  flags = {
-    ["--interval"] = "keep",
-    ["--repo"] = "keep",
-    ["--once"] = "drop",
-  },
-})
-
-rex.set("resume.trust.flightdeck_tests", {
-  command = { "flightdeck", "tests" },
-  flags = {
-    ["--workdir"] = "keep",
-    ["--cmd"] = "keep",
-    ["--poll"] = "keep",
-    ["--timeout"] = "keep",
-    ["--once"] = "drop",
+    ["--session"] = { "keep", values = 1 },
+    ["--backend"] = { "keep", values = 1 },
+    ["--brain"] = { "keep", values = 1 },
+    ["--claude-dir"] = { "keep", values = 1 },
+    ["--workdir"] = { "keep", values = 1 },
+    ["--lookback"] = { "keep", values = 1 },
+    ["--since-now"] = { "keep", values = "optional" },
+    ["--interval"] = { "keep", values = 1 },
+    ["--blinkt"] = { "keep", values = "optional" },
+    ["--blinkt-addr"] = { "keep", values = 1 },
+    ["--quota-interval"] = { "keep", values = 1 },
+    ["--repo"] = { "keep", values = 1 },
+    ["--cmd"] = { "keep", values = 1 },
+    ["--poll"] = { "keep", values = 1 },
+    ["--timeout"] = { "keep", values = 1 },
+    ["--once"] = "refuse",
   },
 })
 `

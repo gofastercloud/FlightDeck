@@ -39,9 +39,9 @@ func TestBuildDashResumeArgv(t *testing.T) {
 		"--claude-dir", "/home/dave/.claude",
 		"--workdir", "/repo/app",
 		"--lookback", "45m0s",
-		"--since-now=true",
+		"--since-now",
 		"--interval", "2s",
-		"--blinkt=true",
+		"--blinkt",
 		"--blinkt-addr", "http://127.0.0.1:8080",
 		"--quota-interval", "1m0s",
 	} {
@@ -122,16 +122,36 @@ func TestFlightDeckResumeTrustLua_CoversAllEmittedFlags(t *testing.T) {
 		BuildTestsResumeArgv("/usr/local/bin/flightdeck", "/repo", "pytest", 3*time.Second, 3*time.Minute),
 	}
 
+	boolFlags := map[string]bool{
+		"--since-now": true,
+		"--blinkt":    true,
+	}
+
 	for _, argv := range argvs {
 		for _, tok := range argv[2:] {
 			if !strings.HasPrefix(tok, "--") {
 				continue
 			}
 			flagName, _, _ := strings.Cut(tok, "=")
-			needle := `["` + flagName + `"] = "keep"`
+			var needle string
+			if boolFlags[flagName] {
+				needle = `["` + flagName + `"] = { "keep", values = "optional" }`
+			} else {
+				needle = `["` + flagName + `"] = { "keep", values = 1 }`
+			}
 			if !strings.Contains(rexosc.FlightDeckResumeTrustLua, needle) {
 				t.Fatalf("FlightDeckResumeTrustLua missing %s", needle)
 			}
+		}
+	}
+
+	for _, required := range []string{
+		`rex.set("resume.trust.flightdeck"`,
+		`command = { "flightdeck", { "dash", "prs", "tests" } }`,
+		`["--once"] = "refuse"`,
+	} {
+		if !strings.Contains(rexosc.FlightDeckResumeTrustLua, required) {
+			t.Fatalf("FlightDeckResumeTrustLua missing %s", required)
 		}
 	}
 }
