@@ -1,4 +1,6 @@
-# HANDOVER.md — Rex + Google Antigravity (`agy`) 3-Pane Builder MVP
+# HANDOVER.md — Rex + Google Antigravity (`agy`) Builder MVP (Historical Spec)
+
+> **Status:** Historical MVP handover specification. FlightDeck has since evolved into a single zero-dependency Go binary (`cmd/flightdeck`) with a 4-pane layout (`orchestrator | agents / prs / tests`), two-tier `CoS → CTO → Builders` native `/swarm` orchestration, a 3-tier responsive agent dashboard with quota burn rate and Blinkt! integration, and greenfield-aware `tests` and `prs` panes. See [README.md](README.md) and [AGENTS.md](AGENTS.md) for current architecture and usage.
 
 ## 1. Objective
 Build a lean, persistent 3-pane "Builder View" development environment running on a **Rex Server** (macOS or 64-bit ARM64/x64 Linux over Tailscale SSH) paired with **Google Antigravity CLI (`agy`)** on a personal **Google AI Ultra** subscription:

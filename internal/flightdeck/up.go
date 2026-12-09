@@ -325,7 +325,8 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
    - Call ` + "`swarm`" + ` with ` + "`action: \"add\"`" + `, ` + "`name: \"cto\"`" + `, ` + "`model: \"$FLIGHTDECK_CTO_MODEL\"`" + ` (default ` + "`gemini-4-neon-high`" + `).
    - If ` + "`cto`" + ` already exists, post your new brief/pivot to ` + "`@cto`" + ` on the swarm board instead of spawning a second CTO.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief.
-   - Instruct ` + "`cto`" + ` to own architecture, spawn parallel **Builder** workers (` + "`swarm add`" + ` with ` + "`workspace: \"share\"`" + `, model ` + "`$FLIGHTDECK_WORKER_MODEL`" + ` / default ` + "`gemini-4-hydrogen-medium`" + `), run verification gates, open PRs if requested, and ` + "`kill`" + ` finished builders cleanly.
+   - Instruct ` + "`cto`" + ` to own architecture, spawn parallel **Builder** workers (` + "`swarm add`" + ` with ` + "`workspace: \"share\"`" + `, model ` + "`$FLIGHTDECK_WORKER_MODEL`" + ` / default ` + "`gemini-4-hydrogen-medium`" + `), run verification gates, and ` + "`kill`" + ` finished builders cleanly.
+   - **PR review & merge governance:** Instruct ` + "`cto`" + ` that builders must work on feature branches, open PRs (` + "`gh pr create`" + `), and ask ` + "`@cto`" + ` to review — builders must **never** merge PRs or push directly to ` + "`main`" + `. ` + "`cto`" + ` reviews builder PRs and may merge verified, in-scope PRs (` + "`gh pr merge`" + `) directly, or **escalate to ` + "`@coordinator`" + ` (CoS / human)** for breaking changes, security/infra risk, scope drift, or ambiguous trade-offs.
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 `
 

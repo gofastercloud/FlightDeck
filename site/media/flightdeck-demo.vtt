@@ -1,0 +1,37 @@
+WEBVTT
+
+00:00:00.200 --> 00:00:05.111
+Meet FlightDeck — your persistent Chief of Staff
+workspace for Rex and Antigravity.
+
+00:00:05.600 --> 00:00:11.242
+Start from any fresh repository. One command
+launches the full four-pane cockpit.
+
+00:00:11.517 --> 00:00:16.506
+Orchestrator on the left. Live agents, pull
+requests, and tests on the right.
+
+00:00:16.867 --> 00:00:21.856
+Ask the Chief of Staff to build a Pomodoro web
+app with unit tests and a pull request.
+
+00:00:22.717 --> 00:00:27.784
+FlightDeck tracks every agent, tool sparkline,
+and cache hit in real time.
+
+00:00:28.033 --> 00:00:33.023
+Tests turn green automatically, and the new pull
+request lands right in your cockpit.
+
+00:00:33.783 --> 00:00:37.414
+Click straight through to GitHub to review,
+merge, and ship.
+
+00:00:37.967 --> 00:00:42.643
+And here's the finished Pomodoro timer — built,
+tested, and ready to ship.
+
+00:00:43.317 --> 00:00:47.914
+One zero-dependency Go binary. Run flightdeck up
+and take command.

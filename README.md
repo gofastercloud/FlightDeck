@@ -1,28 +1,38 @@
 # FlightDeck
 
-A single, zero-dependency Go binary powering a persistent 4-pane **"Chief of Staff"** workspace for [Rex](https://www.superlogical.com/rex/docs) and the Google Antigravity CLI (`agy`).
+A single, zero-dependency Go binary powering a persistent 4-pane **Chief of Staff** workspace for [Rex](https://www.superlogical.com/rex/docs) and the Google Antigravity CLI (`agy`).
+
+**Site & Demo:** [gofastercloud.github.io/FlightDeck](https://gofastercloud.github.io/FlightDeck/)
 
 ## Workspace Layout
 
-Sessions are named `FD-<repo>` by default (e.g. `FD-FlightDeck`), so multiple workspaces sit cleanly alongside other Rex sessions.
+Sessions are named `FD-<repo>` by default (for example `FD-FlightDeck`), so multiple workspaces sit cleanly alongside other Rex sessions.
 
 | Pane | Label | Geometry | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Pane 1** | `orchestrator` | Left (45% width, full height) | Local `agy --model "Orchestrator (Neon)"` Chief of Staff guided by [AGENTS.md](AGENTS.md), launching native local `/swarm` Hydrogen workers. |
-| **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live Go agent dashboard (`flightdeck dash`) showing Chief of Staff + `/swarm` workers, state badges, 10m activity sparkline, cache efficiency bar, and recent events. |
-| **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`flightdeck prs`) with open PR count and `r`-to-refresh. |
-| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Auto-updating project test runner (`flightdeck tests`) showing `PASS`/`FAIL`, last run time, and `r`-to-re-run. |
+| **Pane 1** | `orchestrator` | Left (45% width, full height) | Interactive **Chief of Staff** (`agy --model "Gemini 4 Neon (Medium)"`) guided by global `~/.gemini/config/rules/flightdeck-cos.md` and [AGENTS.md](AGENTS.md). Stays light and always available, delegating engineering execution to a persistent `cto` `/swarm` worker. |
+| **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live 3-tier responsive Go dashboard (`flightdeck dash`) showing the `CoS → CTO → Builders` hierarchy, working vs waiting counts, 10m activity sparkline, cache hit bar, Gemini/Claude quota burn rate, swarm board feed, recent events, and Blinkt! LED control. |
+| **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`flightdeck prs`) with open PR count, `r`-to-refresh, and automatic repo detection once a GitHub remote is added. |
+| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`flightdeck tests`) with `.flightdeck.env` / script precedence, `PASS`/`FAIL` status, configurable timeout, and `r`-to-re-run. |
+
+## Two-Tier Native `/swarm` Pattern (`CoS → CTO → Builders`)
+
+FlightDeck keeps the hierarchy strictly to **two management tiers** so you never stall waiting on a single overloaded agent:
+
+1. **Chief of Staff (`orchestrator` pane):** Always available on a fast model (`--cos-model`, default `Gemini 4 Neon (Medium)`). Translates rough ideas and pivots into crisp requirements, constraints, and acceptance criteria; never writes repo code or runs long builds.
+2. **CTO / Tech Lead (`cto` persistent `/swarm` worker):** Spawned by CoS on higher reasoning (`--cto-model`, default `gemini-4-neon-high`). Owns architecture, decomposes work into parallel builders, resolves conflicts, runs verification gates, reviews and merges verified builder PRs (or escalates risky/ambiguous PRs to CoS/human), and reaps finished workers.
+3. **Builders (ephemeral `/swarm` workers):** Spawned by `cto` (`--worker-model`, default `gemini-4-hydrogen-medium`) in isolated `workspace: "share"` git worktrees on feature branches. Builders never merge directly; they open PRs (`gh pr create`) and request review from `@cto`.
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `hook`, `ls`, `install`) — no `jq`, `curl`, or `python3` required at runtime.
-- **Native Local `/swarm` Observability:** `flightdeck dash` reads local `~/.gemini/antigravity/brain/*/transcript.jsonl` logs to display live worker states, models, tool counts, tokens, cache hit rate, activity sparkline, and recent tool events.
-- **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck automatically leases the LED strip while a session is active and hands it back to Blocky on exit:
-  - Quiet dim base lease when idle; cyan LED bar showing active `/swarm` worker count
-  - Pulsing blue while Chief of Staff is working (`PreInvocation`); flashing red when it needs your response (`Stop`) or hits an error
-  - Green wipe-right when a worker starts; red wipe-left when a worker finishes
-- **Passive OSC 7501 Hooks:** `flightdeck hook working|stop` emits Rex Program Status Protocol sequences to `/dev/tty` and updates Blinkt! Orchestrator state.
-- **Supported Surfaces Only:** Invokes only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/skills/`, `AGENTS.md`).
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `hook`, `ls`, `install`) with no `jq`, `curl`, or `python3` required at runtime.
+- **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, and indents builders beneath `cto`.
+- **Swarm Board & Quota Telemetry:** Reads local `~/.gemini/antigravity-cli/brain/` transcripts and swarm metadata (`members.json`, `plan.json`, `board.jsonl`, `subagents/`) to show goal, unread board counts (`[*N]`), cross-session totals (`+N ext`), and 5-hour / weekly quota burn rate with depletion ETA.
+- **Greenfield-Ready `tests` & `prs` Panes:**
+  - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, and enforces a run timeout (`--timeout`, default `3m`).
+  - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists.
+- **Optional Blinkt! LED Lease Integration:** When `blinkt-status` is running on localhost (`127.0.0.1:8789`), FlightDeck leases the LED strip during active sessions and returns it cleanly on exit (cyan bar for actively working agents, pulsing blue while CoS is working, flashing red on stop/error, green/red wipes on worker start/finish).
+- **Supported Surfaces Only:** Uses only the unmodified `agy` binary and official customisation surfaces (`~/.gemini/config/hooks.json`, `~/.gemini/config/rules/flightdeck-cos.md`, `~/.gemini/config/skills/`, `AGENTS.md`).
 
 ## Prerequisites
 
@@ -38,7 +48,7 @@ cd FlightDeck
 ./install.sh
 ```
 
-`./install.sh` builds `~/.local/bin/flightdeck` (or uses an existing binary if `go` is absent), registers the `rex-osc7501` hooks in `~/.gemini/config/hooks.json`, and bridges the Rex skill into `~/.gemini/config/skills/rex`.
+`./install.sh` builds `~/.local/bin/flightdeck` (or uses an existing binary if `go` is absent), writes the global CoS rules to `~/.gemini/config/rules/flightdeck-cos.md`, registers the `rex-osc7501` hooks in `~/.gemini/config/hooks.json`, and bridges the Rex skill into `~/.gemini/config/skills/rex`.
 
 ## Usage
 
@@ -48,6 +58,9 @@ flightdeck up
 
 # Launch for a specific directory and GitHub repo(s)
 flightdeck up ~/Code/utilities/FlightDeck gofastercloud/FlightDeck
+
+# Override CoS, CTO, or builder models
+flightdeck up --cos-model "Gemini 4 Neon (Medium)" --cto-model gemini-4-neon-high --worker-model gemini-4-hydrogen-medium
 
 # List active FlightDeck sessions
 flightdeck ls
@@ -61,8 +74,11 @@ flightdeck tests --once .
 ### Environment Variables
 
 - `BUILDER_SESSION`: Override Rex session name (default: `FD-<repo>`)
-- `FLIGHTDECK_WORKER_MODEL`: Default Hydrogen model for `/swarm` workers (default: `gemini-4-hydrogen-medium`)
-- `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests`
+- `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)`)
+- `FLIGHTDECK_CTO_MODEL`: Persistent CTO `/swarm` worker model (default: `gemini-4-neon-high`)
+- `FLIGHTDECK_WORKER_MODEL`: Default Builder `/swarm` worker model (default: `gemini-4-hydrogen-medium`)
+- `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
+- `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `3m`)
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
 - `AGY_REPOS`: Space-separated `owner/repo` list for `flightdeck prs`
 

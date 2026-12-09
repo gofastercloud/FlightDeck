@@ -19,11 +19,13 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
 2. **CTO / Tech Lead (`cto` — persistent `/swarm` worker):**
    - Spawn `cto` via `/swarm` (`action: "add"`, `name: "cto"`) pinned to `$FLIGHTDECK_CTO_MODEL` (default `gemini-4-neon-high`) unless the user asks for another model.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief so nuance is not lost.
-   - The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, opens PRs (`gh pr create`), confirms them in `prs`, and `kill`s finished builders cleanly.
+   - The CTO owns technical architecture, decomposes work into parallel **Builder** workers (`swarm add` with `workspace: "share"` pinned to `$FLIGHTDECK_WORKER_MODEL`, default `gemini-4-hydrogen-medium`), resolves merge/interface conflicts, runs verification gates, and `kill`s finished builders cleanly.
+   - **PR review & merge authority:** The CTO reviews builder PRs (`gh pr diff` / checks) and may merge verified, in-scope PRs (`gh pr merge`) directly once tests pass. The CTO must **escalate to `@coordinator` (CoS / human)** before merging any PR with breaking changes, security/auth/infra impact, scope drift, or ambiguous trade-offs.
    - The CTO posts milestone updates and escalations back to you on the swarm board; keep the user informed concisely without polling.
 
 3. **Builders (ephemeral `/swarm` workers spawned by `cto`):**
-   - Scoped to isolated `share` worktrees with clear briefs and acceptance tests, reporting back to `cto` on the shared board.
+   - Scoped to isolated `share` worktrees on dedicated feature branches with clear briefs and acceptance tests.
+   - **Never merge PRs or push directly to `main`:** Builders push their feature branch, open a PR (`gh pr create`), and ask `@cto` on the shared board to review it.
 
 ## Inspecting Panes
 - **Read test status:** `rex capture -s "$FLIGHTDECK_SESSION" -b tests --trim`
