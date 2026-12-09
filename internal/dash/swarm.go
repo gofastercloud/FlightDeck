@@ -229,15 +229,20 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 	})
 	lastPostByAgent := make(map[string]string)
 	var latestStatus string
+	statusSettled := false
 	for _, p := range posts {
 		if p.Agent != "" && p.Summary != "" {
 			if _, exists := lastPostByAgent[p.Agent]; !exists {
 				lastPostByAgent[p.Agent] = p.Summary
 			}
 		}
-		if latestStatus == "" {
-			if statusBody, ok := parseStatusPost(rawTextBySeq[p.Seq]); ok {
+		if !statusSettled {
+			if tag, _, ok := parseEscalationTag(rawTextBySeq[p.Seq]); ok && tag == "done" {
+				latestStatus = ""
+				statusSettled = true
+			} else if statusBody, ok := parseStatusPost(rawTextBySeq[p.Seq]); ok {
 				latestStatus = statusBody
+				statusSettled = true
 			}
 		}
 	}
@@ -266,13 +271,38 @@ func parseStatusPost(text string) (string, bool) {
 	if len(s) < len(tag) || !strings.EqualFold(s[:len(tag)], tag) {
 		return "", false
 	}
-	body := strings.TrimLeft(s[len(tag):], " \t:-—")
-	body = strings.TrimLeft(body, "\r\n")
-	body = strings.TrimSpace(body)
+	body := cleanStatusBody(s[len(tag):])
 	if body == "" {
 		return tag, true
 	}
 	return body, true
+}
+
+func cleanStatusBody(raw string) string {
+	body := strings.TrimLeft(raw, " \t:-—")
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	lines := strings.Split(body, "\n")
+	var kept []string
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "```") {
+			rest := strings.TrimPrefix(line, "```")
+			lower := strings.ToLower(rest)
+			if strings.HasPrefix(lower, "yaml") {
+				rest = rest[4:]
+			} else if strings.HasPrefix(lower, "yml") {
+				rest = rest[3:]
+			}
+			line = strings.TrimSpace(rest)
+		}
+		if strings.HasSuffix(line, "```") {
+			line = strings.TrimSpace(strings.TrimSuffix(line, "```"))
+		}
+		if line != "" {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(strings.Fields(strings.Join(kept, " ")), " ")
 }
 
 // DetectActiveEscalation scans posts in chronological order (by Seq ascending,

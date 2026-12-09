@@ -278,3 +278,38 @@ func TestScanClaude_SinceFilteringMalformedAndFallbackRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestScanClaude_RepoEditsScopedToWorkdir(t *testing.T) {
+	claudeDir := t.TempDir()
+	workdir := t.TempDir()
+	projDir := filepath.Join(claudeDir, "projects", EncodeClaudeProjectPath(workdir))
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	ts := now.Add(-10 * time.Second).Format(time.RFC3339Nano)
+	repoFile := filepath.Join(workdir, "foo.go")
+
+	lines := []string{
+		`{"type":"user","sessionId":"sess-scope-1","cwd":"` + workdir + `","timestamp":"` + ts + `","message":{"role":"user","content":"Check setup"}}`,
+		`{"type":"assistant","sessionId":"sess-scope-1","cwd":"` + workdir + `","timestamp":"` + ts + `","message":{"id":"msg_1","role":"assistant","model":"claude-opus-4-6","stop_reason":"end_turn","content":[{"type":"tool_use","id":"tu_tmp","name":"Write","input":{"file_path":"/tmp/setup.nu"}},{"type":"tool_use","id":"tu_other","name":"Edit","input":{"file_path":"/Users/dave/other-repo/bar.go"}},{"type":"tool_use","id":"tu_repo","name":"Edit","input":{"file_path":"` + repoFile + `"}}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	}
+	trPath := filepath.Join(projDir, "sess-scope-1.jsonl")
+	if err := os.WriteFile(trPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := ScanClaude(ClaudeScanOptions{
+		ClaudeDir: claudeDir,
+		Workdir:   workdir,
+		Now:       now,
+		Since:     now.Add(-1 * time.Hour),
+	})
+	if len(snap.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(snap.Agents))
+	}
+	if snap.Agents[0].RepoEdits != 1 {
+		t.Fatalf("RepoEdits = %d, want 1 (only <workdir>/foo.go, ignoring /tmp/setup.nu and other-repo)", snap.Agents[0].RepoEdits)
+	}
+}

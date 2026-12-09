@@ -531,7 +531,7 @@ func parseClaudeTranscript(
 		for _, tc := range turn.tools {
 			sess.summary.ToolCalls++
 			if isClaudeEditTool(tc.name) {
-				if target := extractClaudeToolPath(tc.input); isClaudeRepoEditPath(target, claudeDir) {
+				if target := extractClaudeToolPath(tc.input); isClaudeRepoEditPath(target, claudeDir, sess.cwd) {
 					sess.summary.RepoEdits++
 				}
 			}
@@ -635,7 +635,7 @@ func isClaudeEditTool(name string) bool {
 	}
 }
 
-func isClaudeRepoEditPath(targetPath, claudeDir string) bool {
+func isClaudeRepoEditPath(targetPath, claudeDir, workdir string) bool {
 	if strings.TrimSpace(targetPath) == "" {
 		return false
 	}
@@ -646,11 +646,13 @@ func isClaudeRepoEditPath(targetPath, claudeDir string) bool {
 			return false
 		}
 	}
-	slashed := filepath.ToSlash(clean)
-	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
+	if isMetadataEditPath(clean) {
 		return false
 	}
-	return true
+	if strings.TrimSpace(workdir) != "" {
+		return isPathWithinDir(clean, workdir)
+	}
+	return !isScratchTempPath(clean)
 }
 
 func extractClaudeToolPath(raw json.RawMessage) string {

@@ -172,6 +172,9 @@ func extractLatestStatusFromPosts(posts []BoardPost) string {
 		return ordered[i].Seq > ordered[j].Seq
 	})
 	for _, p := range ordered {
+		if tag, _, ok := parseEscalationTag(p.Summary); ok && tag == "done" {
+			return ""
+		}
 		if body, ok := parseStatusPost(p.Summary); ok {
 			return body
 		}

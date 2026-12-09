@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestResolveProject(t *testing.T) {
@@ -566,4 +568,60 @@ func TestFleetSend_CoSToPM(t *testing.T) {
 	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-PM-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != msg {
 		t.Fatalf("unexpected sent messages: %+v", runner.sent)
 	}
+}
+
+func stripTerminalEscapesForTest(s string) string {
+	oscRe := regexp.MustCompile(`\x1b\]8;;[^\x1b]*\x1b\\|\x1b\]8;;\x1b\\`)
+	csiRe := regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	s = oscRe.ReplaceAllString(s, "")
+	return csiRe.ReplaceAllString(s, "")
+}
+
+func TestRenderFleetDash_Width80(t *testing.T) {
+	report := FleetReport{
+		Project: "VeryLongProjectNameForWidthTest",
+		Sessions: []FleetSession{
+			{
+				Host:           "proxmox-node-01",
+				Session:        "FD-VeryLongSessionName",
+				Role:           "orchestrator",
+				State:          "approval_needed",
+				ActiveWorkers:  3,
+				WaitingWorkers: 4,
+				TotalWorkers:   7,
+				OpenPRs:        12,
+				TestsStatus:    "TIMEOUT",
+				Escalation:     "cto-4: PR #999 needs approval for a very long breaking API change across multiple packages",
+			},
+			{
+				Host:         "local",
+				Session:      "FD-FlightDeck",
+				Role:         "builder",
+				State:        "working",
+				OpenPRs:      1,
+				TestsStatus:  "PASS",
+				LatestStatus: "epic: v0.3.0-dash-ui-fixes status: on_track next: open PR with long status description",
+			},
+		},
+		UnreachableHosts: []UnreachableHost{
+			{Host: "alpha-host"},
+			{Host: "beta-host"},
+			{Host: "gamma-host"},
+			{Host: "delta-host"},
+			{Host: "epsilon-host"},
+			{Host: "zeta-host"},
+		},
+	}
+
+	out := RenderFleetDash(report, 80)
+	for i, rawLine := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		plain := stripTerminalEscapesForTest(rawLine)
+		if w := utf8.RuneCountInString(plain); w > 80 {
+			t.Errorf("line %d exceeds width 80 (got %d): %q", i+1, w, plain)
+		}
+	}
+
+	// Narrow widths must not panic.
+	_ = RenderFleetDash(report, 40)
+	_ = RenderFleetDash(report, 20)
 }
