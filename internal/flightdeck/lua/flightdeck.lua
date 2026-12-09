@@ -26,6 +26,7 @@ local function apply_resume_trust(dir)
       ["--blinkt"] = { "keep", values = "optional" },
       ["--blinkt-addr"] = { "keep", values = 1 },
       ["--quota-interval"] = { "keep", values = 1 },
+      ["--yolo"] = { "keep", values = "optional" },
       ["--repo"] = { "keep", values = 1 },
       ["--cmd"] = { "keep", values = 1 },
       ["--poll"] = { "keep", values = 1 },
@@ -173,6 +174,31 @@ local function refresh_pane(label)
   end
 end
 
+local function launch_workspace(yolo)
+  local dir = rex.ui.input({
+    title = yolo and "Launch FlightDeck Workspace (YOLO)" or "Launch FlightDeck Workspace",
+    placeholder = "~/Code/...",
+    confirm = yolo and "Launch YOLO" or "Launch",
+  })
+  if dir == nil or dir == "" then
+    return
+  end
+  dir = expand_tilde(dir)
+  local cmd = yolo and { flightdeck_bin, "up", "--yolo", dir } or { flightdeck_bin, "up", dir }
+  rex.exec(cmd, { timeout = 30 })
+  local base = string.match(dir, "([^/]+)/*$")
+  local updated = rex.call("session.list", {})
+  if updated and updated.sessions then
+    for _, s in ipairs(updated.sessions) do
+      local lbl = s.label or ""
+      if base and lbl == ("FD-" .. base) then
+        rex.client.queue("session.select", { session_id = s.session_id })
+        return
+      end
+    end
+  end
+end
+
 rex.action({
   name = "flightdeck_escalations",
   title = "FlightDeck: Review / Approve Escalation…",
@@ -290,6 +316,12 @@ rex.action({
       title = "+ Launch New FlightDeck Workspace…",
       icon = "plus",
     })
+    table.insert(items, {
+      id = "__new_yolo__",
+      title = "+ Launch New FlightDeck Workspace (YOLO)…",
+      subtitle = "Auto-approve, fast PRs, zero escalations",
+      icon = "star",
+    })
 
     local choice = rex.ui.pick({ title = "FlightDeck Workspaces", items = items })
     if choice == nil then
@@ -297,31 +329,24 @@ rex.action({
     end
 
     if choice == "__new__" then
-      local dir = rex.ui.input({
-        title = "Launch FlightDeck Workspace",
-        placeholder = "~/Code/...",
-        confirm = "Launch",
-      })
-      if dir == nil or dir == "" then
-        return
-      end
-      dir = expand_tilde(dir)
-      rex.exec({ flightdeck_bin, "up", dir }, { timeout = 30 })
-      local base = string.match(dir, "([^/]+)/*$")
-      local updated = rex.call("session.list", {})
-      if updated and updated.sessions then
-        for _, s in ipairs(updated.sessions) do
-          local lbl = s.label or ""
-          if base and lbl == ("FD-" .. base) then
-            rex.client.queue("session.select", { session_id = s.session_id })
-            return
-          end
-        end
-      end
+      launch_workspace(false)
+      return
+    end
+    if choice == "__new_yolo__" then
+      launch_workspace(true)
       return
     end
 
     rex.client.queue("session.select", { session_id = choice })
+  end,
+})
+
+rex.action({
+  name = "flightdeck_launch_yolo",
+  title = "FlightDeck: Launch YOLO Workspace…",
+  category = "FlightDeck",
+  run = function()
+    launch_workspace(true)
   end,
 })
 
@@ -460,6 +485,7 @@ rex.mode("flightdeck", { exclusive = true })
 rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
 rex.bind("flightdeck/a", "flightdeck_escalations")
 rex.bind("flightdeck/w", "flightdeck_workspaces")
+rex.bind("flightdeck/y", "flightdeck_launch_yolo")
 rex.bind("flightdeck/t", "flightdeck_refresh_tests")
 rex.bind("flightdeck/p", "flightdeck_refresh_prs")
 rex.bind("flightdeck/r", "flightdeck_refresh_all")

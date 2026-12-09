@@ -7,7 +7,8 @@ import (
 // BuildDashResumeArgv constructs the OSC 7577 resume argv for `flightdeck dash`.
 // Rex matches the reported argv strictly against `resume.trust.flightdeck`'s
 // `command = { "flightdeck", { "dash", "prs", "tests" } }` and automatically
-// merges allowed flags from the process's live launch command line.
+// merges allowed flags (including `--yolo`) from the process's live launch
+// command line.
 func BuildDashResumeArgv(
 	bin, session string,
 	backend Backend,

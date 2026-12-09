@@ -87,6 +87,7 @@ func TestFlightDeckResumeTrustLua_CoversAllFlags(t *testing.T) {
 		`["--blinkt"] = { "keep", values = "optional" }`,
 		`["--blinkt-addr"] = { "keep", values = 1 }`,
 		`["--quota-interval"] = { "keep", values = 1 }`,
+		`["--yolo"] = { "keep", values = "optional" }`,
 		`["--repo"] = { "keep", values = 1 }`,
 		`["--cmd"] = { "keep", values = 1 }`,
 		`["--poll"] = { "keep", values = 1 }`,
