@@ -109,7 +109,7 @@ func buildStatusRecords(snap Snapshot) map[string]string {
 			continue
 		}
 		switch a.State {
-		case StateWorking:
+		case StateWorking, StateBgCmd:
 			activeCount++
 		case StateWaiting, StateIdle:
 			waitingCount++
@@ -199,7 +199,7 @@ func buildStatusRecords(snap Snapshot) map[string]string {
 
 func mapAgentOSCState(s AgentState) string {
 	switch s {
-	case StateWorking:
+	case StateWorking, StateBgCmd:
 		return "working"
 	case StateError:
 		return "error"
@@ -209,6 +209,11 @@ func mapAgentOSCState(s AgentState) string {
 }
 
 func agentStatusMsg(a AgentSummary) string {
+	if a.State == StateBgCmd {
+		if s := strings.TrimSpace(a.BgCmdDesc); s != "" {
+			return s
+		}
+	}
 	for _, candidate := range []string{a.LastAction, a.Task, a.LastBoardPost} {
 		if s := strings.TrimSpace(candidate); s != "" {
 			return s

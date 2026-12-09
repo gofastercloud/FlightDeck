@@ -210,7 +210,11 @@ func isInheritBuilder(a AgentSummary) bool {
 }
 
 func renderAgentAction(a AgentSummary, width int) string {
-	text := agentActionText(a)
+	return renderAgentActionAt(a, width, time.Now())
+}
+
+func renderAgentActionAt(a AgentSummary, width int, now time.Time) string {
+	text := agentActionTextAt(a, now)
 	var badges []string
 	if isChiefRepoEdit(a) {
 		badges = append(badges, ansiRed+"[!edit]"+ansiReset)
@@ -228,8 +232,25 @@ func renderAgentAction(a AgentSummary, width int) string {
 }
 
 func agentActionText(a AgentSummary) string {
+	return agentActionTextAt(a, time.Now())
+}
+
+func agentActionTextAt(a AgentSummary, now time.Time) string {
 	action := a.LastAction
-	if a.State != StateWorking {
+	if a.State == StateBgCmd {
+		desc := strings.TrimSpace(a.BgCmdDesc)
+		if desc == "" {
+			desc = action
+		}
+		if desc == "" {
+			desc = "bg-cmd"
+		}
+		if !a.BgCmdSince.IsZero() && !now.IsZero() {
+			action = fmt.Sprintf("[%s] %s", formatAge(now, a.BgCmdSince), desc)
+		} else {
+			action = desc
+		}
+	} else if a.State != StateWorking {
 		if a.Task != "" {
 			action = a.Task
 		} else if a.Role != "chief" && a.LastBoardPost != "" {
@@ -338,7 +359,7 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 					truncate(friendlyModel(a.Model), 11),
 					a.ToolCalls,
 					renderAgentTokens(a, 6),
-					renderAgentAction(a, actionW),
+					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
@@ -353,7 +374,7 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 11),
 					renderAgentTokens(a, 6),
-					renderAgentAction(a, actionW),
+					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
@@ -367,7 +388,7 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 					truncate(agentDisplayName(a, hasCTO), 12),
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 10),
-					renderAgentAction(a, actionW),
+					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				right = append(right, clipVisible(line, rightW))
@@ -500,7 +521,7 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 					truncate(friendlyModel(a.Model), 14),
 					a.ToolCalls,
 					renderAgentTokens(a, 7),
-					renderAgentAction(a, 22),
+					renderAgentActionAt(a, 22, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				b.WriteString(clipVisible(line, w) + "\n")
@@ -516,7 +537,7 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 					truncate(friendlyModel(a.Model), 11),
 					a.ToolCalls,
 					renderAgentTokens(a, 6),
-					renderAgentAction(a, actionW),
+					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				b.WriteString(clipVisible(line, w) + "\n")
@@ -649,6 +670,8 @@ func renderStateBadge(s AgentState) string {
 	switch s {
 	case StateWorking:
 		return ansiBlue + ansiBold + "● WORKING " + ansiReset
+	case StateBgCmd:
+		return ansiCyan + ansiBold + "◔ BG-CMD  " + ansiReset
 	case StateWaiting:
 		return ansiYellow + ansiBold + "◐ WAITING " + ansiReset
 	case StateKilled:
