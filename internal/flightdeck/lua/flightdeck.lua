@@ -136,6 +136,31 @@ local function find_clip_layer(view)
   return window_id, nil
 end
 
+local function find_board_layer(view)
+  if not view or not view.windows then
+    return nil, nil
+  end
+  local window_id = view.active_window_id
+  if (window_id == nil or window_id == "") and #view.windows > 0 then
+    window_id = view.windows[1].window_id
+  end
+  for _, win in ipairs(view.windows) do
+    if win.window_id == window_id and win.layers then
+      for _, layer in ipairs(win.layers) do
+        if layer.kind == "floating" and layer.blocks then
+          for _, blk in ipairs(layer.blocks) do
+            local lbl = blk.label or ""
+            if lbl == "board" or string.sub(lbl, 1, 6) == "board:" then
+              return window_id, layer
+            end
+          end
+        end
+      end
+    end
+  end
+  return window_id, nil
+end
+
 local function read_program_status(session_id, block_id)
   if not block_id then
     return nil
@@ -557,6 +582,50 @@ rex.action({
   end,
 })
 
+rex.action({
+  name = "flightdeck_fleet_board",
+  title = "FlightDeck: Open Fleet Board Drawer",
+  category = "FlightDeck",
+  run = function(ctx)
+    local view = rex.session.view{}
+    local window_id, layer = find_board_layer(view)
+    if layer ~= nil then
+      if layer.state == "minimized" then
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "normal", focus = true })
+      else
+        -- Never pass focus when minimising a floating layer.
+        rex.session.set_layer_state({ layer_id = layer.layer_id, state = "minimized" })
+      end
+      return
+    end
+
+    local opts = {
+      command = { flightdeck_bin, "fleet", "board", "--view" },
+      exit = { on_completion = true },
+    }
+    local pwd_block_id = find_block_by_label(view, "orchestrator") or (ctx and ctx.block_id)
+    if pwd_block_id then
+      local pwd_res = rex.block.call("com.superlogical.terminal", "pwd", { block_id = pwd_block_id })
+      if pwd_res and pwd_res.pwd and pwd_res.pwd ~= "" then
+        opts.cwd = pwd_res.pwd
+      end
+    end
+
+    rex.session.new_layer({
+      window_id = window_id,
+      bounds = { 0.02, 0.15, 0.96, 0.70 },
+      focus = true,
+      layout = {
+        block = {
+          flavor = "com.superlogical.terminal.shell",
+          label = "board",
+          options = opts,
+        },
+      },
+    })
+  end,
+})
+
 -- Exclusive leader key mode for FlightDeck actions.
 rex.mode("flightdeck", { exclusive = true })
 rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
@@ -570,6 +639,7 @@ rex.bind("flightdeck/d", "flightdeck_review_toggle")
 rex.bind("flightdeck/x", "flightdeck_review_close")
 rex.bind("flightdeck/c", "flightdeck_rotate_cto")
 rex.bind("flightdeck/s", "flightdeck_clip_drawer")
+rex.bind("flightdeck/b", "flightdeck_fleet_board")
 rex.bind("flightdeck/enter", "client.mode.exit")
 rex.bind("flightdeck/escape", "client.mode.exit")
 

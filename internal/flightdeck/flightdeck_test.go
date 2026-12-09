@@ -660,3 +660,104 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 		t.Fatalf("did not expect YOLO directive when FLIGHTDECK_YOLO is unset:\n%s", outNormal.String())
 	}
 }
+
+func TestRunHookFleetBoardDelivery(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+
+	// Append messages: one for FD-Core, one for FD-Web, one broadcast.
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "start PR 1"); err != nil {
+		t.Fatalf("AppendFleetMessage #1: %v", err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Web", "not for core"); err != nil {
+		t.Fatalf("AppendFleetMessage #2: %v", err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "@all", "sync meeting"); err != nil {
+		t.Fatalf("AppendFleetMessage #3: %v", err)
+	}
+
+	envCore := func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "FLIGHTDECK_PROJECT":
+			return "Alpha"
+		case "FLIGHTDECK_SESSION":
+			return "FD-Core"
+		case "FLIGHTDECK_ROLE":
+			return "orchestrator"
+		case "FLIGHTDECK_NATIVE_OSC7501":
+			return "1"
+		}
+		return ""
+	}
+
+	// First working hook delivers #1 and #3 and advances FD-Core's cursor.
+	var out1 bytes.Buffer
+	RunHook("working", strings.NewReader(`{}`), &out1, filepath.Join(t.TempDir(), "no-tty"), envCore)
+	var resp1 struct {
+		SystemMessage string `json:"systemMessage"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out1.Bytes()), &resp1); err != nil {
+		t.Fatalf("unmarshal working hook output %q: %v", out1.String(), err)
+	}
+	if !strings.Contains(resp1.SystemMessage, "[FlightDeck Fleet Board — Alpha unread messages]") ||
+		!strings.Contains(resp1.SystemMessage, "#1 FD-PM-Alpha -> FD-Core: start PR 1") ||
+		!strings.Contains(resp1.SystemMessage, "#3 FD-PM-Alpha -> @all: sync meeting") ||
+		strings.Contains(resp1.SystemMessage, "not for core") {
+		t.Fatalf("unexpected working hook systemMessage:\n%s", resp1.SystemMessage)
+	}
+
+	// Second working hook has no unread messages -> emits {}.
+	var out2 bytes.Buffer
+	RunHook("working", strings.NewReader(`{}`), &out2, filepath.Join(t.TempDir(), "no-tty"), envCore)
+	if strings.TrimSpace(out2.String()) != "{}" {
+		t.Fatalf("expected {} on second working hook, got %q", out2.String())
+	}
+
+	// Session-start for PM receives unread messages addressed to FD-PM-Alpha or @all.
+	if _, err := AppendFleetMessage("Alpha", "FD-Core", "FD-PM-Alpha", "[done] PR #42 merged"); err != nil {
+		t.Fatalf("AppendFleetMessage #4: %v", err)
+	}
+	envPM := func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "FLIGHTDECK_PROJECT":
+			return "Alpha"
+		case "FLIGHTDECK_SESSION":
+			return "FD-PM-Alpha"
+		case "FLIGHTDECK_ROLE":
+			return "pm"
+		}
+		return ""
+	}
+	var outPM bytes.Buffer
+	RunHook("session-start", strings.NewReader(`{}`), &outPM, "", envPM)
+	var pmResp struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(outPM.Bytes()), &pmResp); err != nil {
+		t.Fatalf("unmarshal PM session-start output %q: %v", outPM.String(), err)
+	}
+	if len(pmResp.InjectSteps) == 0 {
+		t.Fatalf("expected injectSteps in PM session-start output: %s", outPM.String())
+	}
+	gotPM := pmResp.InjectSteps[0].SystemMessage.SystemMessage
+	if !strings.Contains(gotPM, "[FlightDeck Fleet Board — Alpha unread messages]") ||
+		!strings.Contains(gotPM, "#4 FD-Core -> FD-PM-Alpha: [done] PR #42 merged") {
+		t.Fatalf("expected unread Fleet Board message in PM session-start output:\n%s", gotPM)
+	}
+	// Cursor advanced for PM too.
+	unreadPM, err := ReadUnreadFleetMessages("Alpha", "FD-PM-Alpha", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages PM: %v", err)
+	}
+	if len(unreadPM) != 0 {
+		t.Fatalf("expected 0 unread PM messages after session-start, got %d", len(unreadPM))
+	}
+}

@@ -1157,13 +1157,19 @@ type FleetSendOptions struct {
 	Project  string
 	Host     string
 	Session  string
+	From     string
 	Message  string
+	Direct   bool
 	Runner   FleetRunner
 	StateDir string
+	BoardDir string
+	Getenv   func(string) string
 }
 
-// FleetSend delivers a message to the orchestrator pane of a live FlightDeck
-// session, strictly enforcing that the target session belongs to opts.Project.
+// FleetSend delivers a message to a live FlightDeck session, strictly enforcing
+// that the target session belongs to opts.Project. By default (Direct == false)
+// it appends to the shared project Fleet Board so the user's orchestrator prompt
+// is never clobbered; when Direct is true it injects directly into the terminal.
 func FleetSend(opts FleetSendOptions) error {
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
@@ -1215,5 +1221,34 @@ func FleetSend(opts FleetSendOptions) error {
 	}
 
 	target := matches[0]
-	return runner.SendToBlock(target.Host, target.Session, "orchestrator", opts.Message)
+	if opts.Direct {
+		return runner.SendToBlock(target.Host, target.Session, "orchestrator", opts.Message)
+	}
+
+	getenv := opts.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	from := strings.TrimSpace(opts.From)
+	if from == "" {
+		from = ResolveSessionEnv(getenv)
+	}
+	if from == "" {
+		from = "unknown"
+	}
+
+	boardDir := strings.TrimSpace(opts.BoardDir)
+	if boardDir == "" {
+		if strings.TrimSpace(opts.StateDir) != "" {
+			boardDir = filepath.Join(opts.StateDir, "boards")
+		} else {
+			var err error
+			boardDir, err = FleetBoardDir(getenv)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	_, err := appendFleetMessageInDir(boardDir, project, from, target.Session, opts.Message)
+	return err
 }

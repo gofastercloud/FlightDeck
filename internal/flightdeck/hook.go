@@ -89,7 +89,36 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		}
 	}
 
+	if event == "working" {
+		if unread := readUnreadFleetHookMessage(env); unread != "" {
+			enc, _ := json.Marshal(map[string]string{"systemMessage": unread})
+			_, _ = fmt.Fprintln(out, string(enc))
+			return
+		}
+	}
+
 	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func readUnreadFleetHookMessage(env func(string) string) string {
+	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	if role != "orchestrator" && role != "pm" {
+		return ""
+	}
+	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	session := ResolveSessionEnv(env)
+	if project == "" || session == "" {
+		return ""
+	}
+	dir, err := FleetBoardDir(env)
+	if err != nil {
+		return ""
+	}
+	msgs, err := readUnreadFleetMessagesInDir(dir, project, session, true)
+	if err != nil || len(msgs) == 0 {
+		return ""
+	}
+	return FormatFleetUnreadHookMessage(project, msgs)
 }
 
 func deriveHookState(event string, raw []byte) string {
@@ -155,9 +184,12 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 			"FLIGHTDECK_ROLE=pm is ACTIVE (session: %s, project: %s). "+
 				"You are the Pure Project Manager (PM) — obey ~/.gemini/config/rules/flightdeck-pm.md strictly: "+
 				"NEVER write or edit repository files, NEVER run builds or test suites, and NEVER spawn `cto`, builders, `qa-builder`, or any `/swarm` workers (`swarm add` is strictly forbidden). "+
-				"Manage the roadmap via Master-repo GitHub Issues (`gh issue`, labels `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) and coordinate horizontally across project sessions via `flightdeck fleet status`, `flightdeck fleet dash`, and `flightdeck fleet send <session> <message>`.",
+				"Manage the roadmap via Master-repo GitHub Issues (`gh issue`, labels `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) and coordinate horizontally across project sessions via `flightdeck fleet status`, `flightdeck fleet dash`, `flightdeck fleet send <session> <message>`, and `flightdeck fleet read --unread --mark-read`.",
 			session, project,
 		)
+		if unread := readUnreadFleetHookMessage(env); unread != "" {
+			msg += "\n\n" + unread
+		}
 		resp := map[string]any{
 			"injectSteps": []map[string]any{
 				{
@@ -208,7 +240,7 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 	if project != "" {
 		projectHeader = fmt.Sprintf(", project: %s", project)
 		projectDirective = fmt.Sprintf(
-			" Project PM reporting is ACTIVE: report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `FD-PM-%s` via `flightdeck fleet send --project %s FD-PM-%s \"<message>\"` (never finish PM-dispatched tasks silently).",
+			" Project PM reporting is ACTIVE: report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `FD-PM-%s` via `flightdeck fleet send --project %s FD-PM-%s \"<message>\"` (posts to the shared Fleet Board without clobbering prompts; never finish PM-dispatched tasks silently).",
 			project, project, project,
 		)
 	}
@@ -221,6 +253,9 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s",
 		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, projectDirective,
 	)
+	if unread := readUnreadFleetHookMessage(env); unread != "" {
+		msg += "\n\n" + unread
+	}
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
 			{

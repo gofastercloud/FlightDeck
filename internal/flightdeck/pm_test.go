@@ -346,6 +346,10 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"blocked",
 		"acceptance criteria",
 		"flightdeck clip --set",
+		"flightdeck fleet read --unread --mark-read",
+		"flightdeck fleet board",
+		"leader `b`",
+		"zero-clobber",
 	} {
 		if !strings.Contains(agyText, needle) {
 			t.Errorf("flightdeck-pm.md missing %q", needle)
@@ -383,6 +387,10 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"blocked",
 		"acceptance criteria",
 		"flightdeck clip --set",
+		"flightdeck fleet read --unread --mark-read",
+		"flightdeck fleet board",
+		"leader `b`",
+		"zero-clobber",
 	} {
 		if !strings.Contains(claudeText, needle) {
 			t.Errorf("claude flightdeck-pm.md missing %q", needle)

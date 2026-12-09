@@ -711,7 +711,10 @@ func fleetUsage() {
 Subcommands:
   status  Show cross-host fleet sessions (--project <X>, --json, --local-only)
   dash    Live 1-row-per-session fleet dashboard (--project <X>, --interval 5s, --once, --local-only)
-  send    Send a message to a session's orchestrator pane (--project <X>, --host <H> <session> <message...>)`)
+  send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct <session> <message...>)
+  post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
+  read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
+  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)`)
 }
 
 func runFleetCmd(args []string) {
@@ -812,11 +815,12 @@ func runFleetCmd(args []string) {
 		fs := flag.NewFlagSet("fleet send", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		hostFlag := fs.String("host", "", "disambiguate target Rex host")
+		directFlag := fs.Bool("direct", false, "inject directly into the target orchestrator terminal instead of the Fleet Board")
 		_ = fs.Parse(rest)
 
 		pos := fs.Args()
 		if len(pos) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] <session> <message...>")
+			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>")
 			os.Exit(2)
 		}
 		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -831,8 +835,111 @@ func runFleetCmd(args []string) {
 			Host:    strings.TrimSpace(*hostFlag),
 			Session: targetSession,
 			Message: message,
+			Direct:  *directFlag,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet send: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "post":
+		fs := flag.NewFlagSet("fleet post", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		toFlag := fs.String("to", "@all", "target session name or @all")
+		_ = fs.Parse(rest)
+
+		pos := fs.Args()
+		if len(pos) < 1 {
+			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet post [--project <X>] [--to <session|@all>] <message...>")
+			os.Exit(2)
+		}
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet post: %v\n", err)
+			os.Exit(1)
+		}
+		if project == "" {
+			fmt.Fprintln(os.Stderr, "flightdeck fleet post: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			os.Exit(1)
+		}
+		from := flightdeck.ResolveSessionEnv(os.Getenv)
+		if from == "" {
+			from = "unknown"
+		}
+		message := strings.Join(pos, " ")
+		msg, err := flightdeck.AppendFleetMessage(project, from, *toFlag, message)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet post: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Posted #%d to %s board (%s -> %s).\n", msg.Seq, msg.Project, msg.From, msg.To)
+
+	case "read":
+		fs := flag.NewFlagSet("fleet read", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		sinceFlag := fs.Int64("since", 0, "return messages with seq > N")
+		unreadFlag := fs.Bool("unread", false, "return only unread messages for FLIGHTDECK_SESSION (or @all)")
+		markReadFlag := fs.Bool("mark-read", false, "advance the per-session read cursor when --unread is set")
+		jsonOut := fs.Bool("json", false, "output messages as JSON")
+		_ = fs.Parse(rest)
+
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet read: %v\n", err)
+			os.Exit(1)
+		}
+		if project == "" {
+			fmt.Fprintln(os.Stderr, "flightdeck fleet read: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			os.Exit(1)
+		}
+		var msgs []flightdeck.FleetBoardMessage
+		if *unreadFlag {
+			session := flightdeck.ResolveSessionEnv(os.Getenv)
+			if session == "" {
+				fmt.Fprintln(os.Stderr, "flightdeck fleet read: --unread requires FLIGHTDECK_SESSION")
+				os.Exit(1)
+			}
+			msgs, err = flightdeck.ReadUnreadFleetMessages(project, session, *markReadFlag)
+		} else {
+			msgs, err = flightdeck.ReadFleetMessages(project, *sinceFlag, "")
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet read: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonOut {
+			if msgs == nil {
+				msgs = []flightdeck.FleetBoardMessage{}
+			}
+			data, err := json.MarshalIndent(msgs, "", "  ")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck fleet read: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
+		}
+		w, _ := termSize()
+		fmt.Print(flightdeck.RenderFleetBoard(project, msgs, w))
+
+	case "board":
+		fs := flag.NewFlagSet("fleet board", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		drawerFlag := fs.Bool("drawer", false, "open or toggle the floating Rex Fleet Board drawer")
+		closeFlag := fs.Bool("close", false, "close the floating Rex Fleet Board drawer")
+		limitFlag := fs.Int("limit", 50, "maximum number of recent messages to display")
+		viewFlag := fs.Bool("view", false, "run the interactive Fleet Board viewer")
+		_ = fs.Parse(rest)
+
+		w, _ := termSize()
+		if err := flightdeck.RunFleetBoard(flightdeck.FleetBoardOptions{
+			Project: *projectFlag,
+			Limit:   *limitFlag,
+			Width:   w,
+			Drawer:  *drawerFlag,
+			Close:   *closeFlag,
+			View:    *viewFlag,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet board: %v\n", err)
 			os.Exit(1)
 		}
 

@@ -187,7 +187,9 @@ trigger: always_on
 Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:
 - ` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
 - ` + "`flightdeck fleet dash --project $FLIGHTDECK_PROJECT`" + ` — monitor the live project fleet dashboard.
-- ` + "`flightdeck fleet send <session> <message>`" + ` — send directives, priorities, or escalation responses to an individual session's Chief of Staff (` + "`orchestrator`" + `).
+- ` + "`flightdeck fleet send <session> <message>`" + ` — post directives, priorities, or escalation responses to the hidden project Fleet Board (zero-clobber, delivered via hooks).
+- ` + "`flightdeck fleet read --unread --mark-read`" + ` — check unread Fleet Board messages for this session.
+- ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
 
 ## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `)
 Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):

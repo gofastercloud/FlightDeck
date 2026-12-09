@@ -155,7 +155,7 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
 
 ## Project PM Reporting (` + "`FLIGHTDECK_PROJECT`" + `)
-Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`FD-PM-$FLIGHTDECK_PROJECT`" + `) via ` + "`flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + `:
+Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`FD-PM-$FLIGHTDECK_PROJECT`" + `) via ` + "`flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`flightdeck fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`flightdeck fleet board`" + ` or leader ` + "`b`" + `):
 - **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, Master issue ` + "`#`" + ` (if any), PR ` + "`#`" + ` / tag, and verification summary.
 - **On blockers/escalations (` + "`[blocked]`" + ` / ` + "`[escalate]`" + `):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
 - **Periodic progress (` + "`[status]`" + `):** Relay terse, technical YAML ` + "`[status]`" + ` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on ` + "`@cto`" + ` status milestones; stop when idle — no idle heartbeat spam).
@@ -199,7 +199,9 @@ const claudePMRulesMarkdown = `# FlightDeck Pure Project Manager (PM) Operating 
 Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:
 - ` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
 - ` + "`flightdeck fleet dash --project $FLIGHTDECK_PROJECT`" + ` — monitor the live project fleet dashboard.
-- ` + "`flightdeck fleet send <session> <message>`" + ` — send directives, priorities, or escalation responses to an individual session's Chief of Staff (` + "`orchestrator`" + `).
+- ` + "`flightdeck fleet send <session> <message>`" + ` — post directives, priorities, or escalation responses to the hidden project Fleet Board (zero-clobber, delivered via hooks).
+- ` + "`flightdeck fleet read --unread --mark-read`" + ` — check unread Fleet Board messages for this session.
+- ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
 
 ## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `)
 Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):
