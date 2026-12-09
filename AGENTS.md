@@ -46,6 +46,12 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
    - **Small-PR discipline:** One builder = one `workspace: "share"` worktree = one focused PR (`<~500` lines when feasible) on a dedicated feature branch with clear briefs and acceptance tests.
    - **Never merge PRs or push directly to `main`:** Builders push their feature branch, open a PR (`gh pr create`), and ask `@cto` (or the active `cto-*`) on the shared board to review it.
 
+## Project PM Reporting (`FLIGHTDECK_PROJECT`)
+Whenever `FLIGHTDECK_PROJECT` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (`FD-PM-$FLIGHTDECK_PROJECT`) via `flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT "<message>"`:
+- **On completion (`[done]`):** Never finish a PM-dispatched task silently — immediately send a concise `[done]` report with session name, Master issue `#` (if any), PR `#` / tag, and verification summary.
+- **On blockers/escalations (`[blocked]` / `[escalate]`):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
+- **Periodic progress (`[status]`):** Relay terse, technical YAML `[status]` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on `@cto` status milestones; stop when idle — no idle heartbeat spam).
+
 ## Inspecting Panes
 - **Read test status:** `rex capture -s "$FLIGHTDECK_SESSION" -b tests --trim`
 - **Force a test re-run:** `rex send-key -s "$FLIGHTDECK_SESSION" -b tests r`

@@ -437,6 +437,67 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	}
 }
 
+func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
+	runWithProject := func(project string) string {
+		t.Helper()
+		var out bytes.Buffer
+		env := func(k string) string {
+			switch k {
+			case "FLIGHTDECK_ROLE":
+				return "orchestrator"
+			case "FLIGHTDECK_SESSION":
+				return "FD-worker"
+			case "FLIGHTDECK_PROJECT":
+				return project
+			default:
+				return ""
+			}
+		}
+		RunHook("session-start", strings.NewReader("{}"), &out, "", env)
+		var resp struct {
+			InjectSteps []struct {
+				SystemMessage struct {
+					SystemMessage string `json:"systemMessage"`
+				} `json:"systemMessage"`
+			} `json:"injectSteps"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal hook output: %v (%s)", err, out.String())
+		}
+		if len(resp.InjectSteps) != 1 {
+			t.Fatalf("expected 1 injectStep, got %d", len(resp.InjectSteps))
+		}
+		return resp.InjectSteps[0].SystemMessage.SystemMessage
+	}
+
+	withProject := runWithProject("alpha")
+	for _, needle := range []string{
+		"session: FD-worker, project: alpha,",
+		"FD-PM-alpha",
+		"flightdeck fleet send --project alpha FD-PM-alpha",
+		"[done]",
+		"[blocked]",
+		"[escalate]",
+		"[status]",
+		"never finish PM-dispatched tasks silently",
+	} {
+		if !strings.Contains(withProject, needle) {
+			t.Errorf("orchestrator with project missing %q in %q", needle, withProject)
+		}
+	}
+
+	withoutProject := runWithProject("")
+	for _, unwanted := range []string{
+		"project:",
+		"FD-PM-",
+		"flightdeck fleet send",
+	} {
+		if strings.Contains(withoutProject, unwanted) {
+			t.Errorf("orchestrator without project unexpectedly contained %q in %q", unwanted, withoutProject)
+		}
+	}
+}
+
 func TestDetectProjectRepos(t *testing.T) {
 	stateDir := t.TempDir()
 	brainDir := t.TempDir()

@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.2.2] - 2026-12-10
+
+### Added
+- **Mandatory CoS → PM Reporting Standing Rules**: Added **Project PM Reporting (`FLIGHTDECK_PROJECT`)** rules to `EnsureCosRules`, `EnsureClaudeCosRules`, and `AGENTS.md`, plus a project-aware `SessionStart` hook directive for `FLIGHTDECK_ROLE=orchestrator` when `FLIGHTDECK_PROJECT` is set, requiring member CoS sessions to report `[done]`, `[blocked]`/`[escalate]`, and periodic YAML `[status]` updates back to `FD-PM-$FLIGHTDECK_PROJECT` via `flightdeck fleet send`.
+
+### Fixed
+- **Pre-push worktree isolation & nested `flightdeck up` safety (#34)**: Isolated `.githooks/pre-push` from `GIT_*` worktree environment variables and prevented nested `flightdeck up` runs from inheriting parent session state.
+- **Fleet offline-host footer & `rex hosts list --json` hardening (#35)**: Tidied the `flightdeck fleet dash` footer to render a clean `Offline (N): ...` summary and hardened `rex hosts list --json` parsing against unexpected output.
+
 ## [v0.2.1] - 2026-12-10
 
 ### Added

@@ -202,13 +202,24 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 		}
 	}
 
+	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	projectHeader := ""
+	projectDirective := ""
+	if project != "" {
+		projectHeader = fmt.Sprintf(", project: %s", project)
+		projectDirective = fmt.Sprintf(
+			" Project PM reporting is ACTIVE: report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `FD-PM-%s` via `flightdeck fleet send --project %s FD-PM-%s \"<message>\"` (never finish PM-dispatched tasks silently).",
+			project, project, project,
+		)
+	}
+
 	msg := fmt.Sprintf(
-		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s, CTO model: %s, Builder model: %s). "+
+		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s%s, CTO model: %s, Builder model: %s). "+
 			"Merge policy: %s — %s "+
 			"If you are a /swarm worker (cto or builder), ignore this message. "+
 			"Otherwise, you ARE the interactive FlightDeck Chief of Staff (CoS): obey ~/.gemini/config/rules/flightdeck-cos.md strictly — "+
-			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).",
-		session, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel,
+			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s",
+		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, projectDirective,
 	)
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
