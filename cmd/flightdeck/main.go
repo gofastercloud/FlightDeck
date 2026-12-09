@@ -90,7 +90,7 @@ func main() {
 	switch sub {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
+		session := fs.String("session", flightdeck.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
 		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (3-pane FD-PM-<project> workspace, zero coding agents)")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")

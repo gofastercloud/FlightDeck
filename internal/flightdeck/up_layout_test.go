@@ -373,3 +373,52 @@ func containsArgPair(args []string, k, v string) bool {
 	}
 	return false
 }
+
+func TestResolveUpSessionEnv(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "orchestrator ignores FLIGHTDECK_SESSION",
+			env: map[string]string{
+				"FLIGHTDECK_ROLE":    "orchestrator",
+				"FLIGHTDECK_SESSION": "FD-FlightDeck",
+			},
+			want: "",
+		},
+		{
+			name: "pm ignores FLIGHTDECK_SESSION",
+			env: map[string]string{
+				"FLIGHTDECK_ROLE":    "pm",
+				"FLIGHTDECK_SESSION": "FD-PM-FlightDeck",
+			},
+			want: "",
+		},
+		{
+			name: "unset role inherits FLIGHTDECK_SESSION",
+			env: map[string]string{
+				"FLIGHTDECK_SESSION": "FD-Custom",
+			},
+			want: "FD-Custom",
+		},
+		{
+			name: "unset role falls back to BUILDER_SESSION",
+			env: map[string]string{
+				"BUILDER_SESSION": "FD-Legacy",
+			},
+			want: "FD-Legacy",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveUpSessionEnv(func(k string) string {
+				return tc.env[k]
+			})
+			if got != tc.want {
+				t.Fatalf("ResolveUpSessionEnv() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
