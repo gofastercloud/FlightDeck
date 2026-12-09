@@ -48,6 +48,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 	}
 
 	for _, needle := range []string{
+		`["--project"]`,
 		`["--yolo"]`,
 		`"--yolo"`,
 		`"__new_yolo__"`,

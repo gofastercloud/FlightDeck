@@ -16,6 +16,7 @@ local function apply_resume_trust(dir)
     command = { "flightdeck", { "dash", "prs", "tests" } },
     flags = {
       ["--session"] = { "keep", values = 1 },
+      ["--project"] = { "keep", values = 1 },
       ["--backend"] = { "keep", values = 1 },
       ["--brain"] = { "keep", values = 1 },
       ["--claude-dir"] = { "keep", values = 1 },
