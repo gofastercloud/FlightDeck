@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.1] - 2026-12-10
 
+### Added
+- **Executive Summary CLI (`bsq summary [N]`, `#148`)**:
+  - Added `bsq summary [N]` (`--project`, `--repo`, `--workdir`, `--json`, `-n N`) to render a concise **Shipped**, **In Flight**, and **Up Next** brief across single repositories or multi-repo `--project` fleets.
+- **Scoped Engineering Stats CLI & PWA View (`bsq stats`, `/api/stats`, `#149`)**:
+  - Added `bsq stats` (`--scope repo|project|user|team`, `--project`, `--since 24h|7d|30d|all`, `--json`) and the local/Tailscale PWA **Stats** tab (`/api/stats`) with rollups covering Delivery, Critic Quality & Rework, Layer-1 Automated Code Quality, and Tokens & Efficiency.
+- **Local OSS Acorns Demo & `bordersquirrel.io` / `README.md` Launch Refresh (`#146`)**:
+  - Added reproducible local OSS Acorns demo footage (`demos/acorns/` via `demo-builder` + `vhs`/`ffmpeg`) and embedded it on `bordersquirrel.io` (`site/index.html`) alongside a `v0.9.1` OSS-only refresh of `site/` and `README.md`.
+
 ### Changed
+- **Rex BorderSquirrel UI, Command Palette & Lua Cutover (`#148`)**:
+  - Migrated Rex Lua module (`bordersquirrel.lua`, `require("bordersquirrel")`), `BorderSquirrel:` Command Palette entries, and UI headers to BorderSquirrel while preserving a non-breaking `require("flightdeck")` / `flightdeck.lua` compatibility shim.
 - **Repository & Go Module Cutover to `gofastercloud/bordersquirrel` (`#141`)**:
   - Completed the repository rename cutover from FlightDeck to `gofastercloud/bordersquirrel`, updating the Go module path, self-upgrade (`bsq upgrade`), release workflows, `site/install.sh`, `Makefile` (`BIN ?= bsq`, `./cmd/bsq`, `dist/bsq-linux-arm64`), GitHub Pages workflow, `site/index.html`, and repository documentation.
   - Preserved full backwards compatibility for existing installations via the `flightdeck -> bsq` CLI symlink shim, `FLIGHTDECK_*` / `.flightdeck.env` dual-read configuration, and `FLIGHTDECK_VERSION` support in `site/install.sh`.

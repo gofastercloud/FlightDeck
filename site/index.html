@@ -48,6 +48,7 @@
           <li><a href="#rex">Built on Rex</a></li>
           <li><a href="#telemetry-proof">Proof</a></li>
           <li><a href="#quality">Critic &amp; Merge</a></li>
+          <li><a href="#acorns">Acorns</a></li>
           <li><a href="#web-approvals">Mobile</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
           <li><a class="nav-github" href="https://github.com/gofastercloud/bordersquirrel" rel="noopener">GitHub</a></li>
@@ -190,6 +191,10 @@
 
           <div class="rex-cards">
             <div class="rex-mini">
+              <h3>BorderSquirrel Lua &amp; Command Palette</h3>
+              <p>Add <code>require("bordersquirrel")</code> in <code>~/.config/rex/init.lua</code> (with a non-breaking <code>require("flightdeck")</code> shim) for <code>BorderSquirrel:</code> Command Palette actions and <code>ctrl+alt+d</code> leader shortcuts.</p>
+            </div>
+            <div class="rex-mini">
               <h3>Floating drawers on demand</h3>
               <p>Peek at the hidden PM ↔ CoS Fleet Board (<code>leader b</code>) or copy unwrapped multi-line commands (<code>leader s</code>) and the last orchestrator reply (<code>leader l</code>) without cramping your panes.</p>
             </div>
@@ -302,7 +307,7 @@
           <p class="section-kicker">Review &amp; merge control</p>
           <h2 id="quality-heading">You decide when BorderSquirrel merges and when it pauses</h2>
           <p class="section-intro">
-            Every PR passes local <code>pre-push</code> checks and an Adversarial Reviewer before merge. Pick how tightly you want to gate <code>main</code>, and whenever a change crosses a boundary you care about, the CTO sends a four-line Escalation Card.
+            Every PR passes local <code>pre-push</code> checks, pluggable <code>bsq lint</code> adapters, and an Adversarial Reviewer (Critic) via <code>bsq verify-and-land</code> and the bisecting <code>bsq mq</code> merge queue. Pick how tightly you want to gate <code>main</code>, and whenever a change crosses a boundary you care about, the CTO sends a four-line Escalation Card.
           </p>
         </div>
 
@@ -345,6 +350,101 @@
       </div>
     </section>
 
+    <!-- Acorns Domain Cartridges -->
+    <section class="section reveal" id="acorns" aria-labelledby="acorns-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">Acorns Domain Cartridges</p>
+          <h2 id="acorns-heading">Specialised domain workflows with zero-pollution isolation</h2>
+          <p class="section-intro">
+            Load declarative cartridges with <code>bsq up --acorn &lt;name&gt;</code> or inspect them with <code>bsq acorn list|show|check</code> and <code>bsq doctor --acorn &lt;name&gt;</code>. Each cartridge wires mechanical <code>WorktreeGrant</code> boundaries, deterministic Layer-1 gates, and a blind domain Critic without bloating your root <code>AGENTS.md</code>—and omitting <code>--acorn</code> leaves the pure software factory untouched.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">threat-model</span>
+            <h3>Architecture &amp; agentic threat modelling</h3>
+            <p>
+              Keeps the codebase read-only with writes restricted to <code>security/**</code>. Produces Mermaid DFDs, STRIDE, OWASP Agentic Top 10 (<code>ASI01</code>–<code>ASI10</code>), CSA MAESTRO, deterministic SARIF 2.1.0 / MITRE / <code>file:line</code> verification (<code>bsq acorn check threat-model</code>), and a blind Red-Team Critic.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">press</span>
+            <h3>Books &amp; technical monographs</h3>
+            <p>
+              Locks your style bible and glossary while sharding chapters across <code>chapters/ch-XX.{qmd,typ}</code>. Integrates optional <code>vale</code>, <code>typst</code>, and <code>quarto</code> checks alongside a blind Continuity &amp; Copy Critic.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">studio</span>
+            <h3>Executive decks &amp; visual explainers</h3>
+            <p>
+              Locks <code>theme/*</code> and enforces crisp slide hygiene with deterministic density (<code>bsq acorn check studio-density</code>: <code>&lt;=5</code> bullets, <code>&lt;=45</code> words/slide) and overflow checks, <code>BSQ_PORT_HTTP</code> live preview, and a blind Pyramid Principle Exec Critic.
+            </p>
+          </article>
+        </div>
+
+        <figure class="feature-media">
+          <div class="media-frame">
+            <video
+              controls
+              preload="metadata"
+              playsinline
+              poster="./media/acorns-demo-poster.png"
+            >
+              <source src="./media/acorns-demo.webm" type="video/webm">
+              <source src="./media/acorns-demo.mp4" type="video/mp4">
+            </video>
+          </div>
+          <figcaption>
+            Local OSS Acorns walkthrough: <code>bsq acorn list</code>, <code>bsq acorn show threat-model</code>, and deterministic Layer-1 verification with <code>bsq acorn check</code>.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Always-On Loop, Org Packs & Executive Visibility -->
+    <section class="section section-alt reveal" id="automation" aria-labelledby="automation-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">Fleet operations through v0.9.1</p>
+          <h2 id="automation-heading">Always-on loops, shared org packs, and executive visibility</h2>
+          <p class="section-intro">
+            Run BorderSquirrel unattended on a local workstation or Raspberry Pi (<code>hobby-pi</code>) with native GitHub App auth (or automatic <code>gh</code> CLI fallback), shared organisation rules, and instant fleet rollups.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">01</span>
+            <h3>Proactive <code>bsq watch</code> &amp; <code>bsq orders</code></h3>
+            <p>
+              Watches GitHub <code>check_suite.failed</code>, PR review comments, and <code>bsq:ready</code> issues via headless ACP workers and <code>bsq verify-and-land</code>. Schedule recurring orders (<code>dep-vuln-sweep</code>, <code>retro-summary</code>, <code>stale-worktree-reap</code>) with <code>systemd</code> or <code>launchd</code> daemon helpers and native GitHub App REST auth (with <code>gh</code> CLI fallback).
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">02</span>
+            <h3>Monotonic <code>--org-pack</code> &amp; <code>bsq lint</code></h3>
+            <p>
+              Share read-only organisation policies (<code>ForbiddenGlobs</code>), Critic rubrics, and progressive-disclosure skills via <code>--org-pack</code> without bloating root <code>AGENTS.md</code>. Pair with <code>bsq lint</code> auto-detected Go, Python, and JS/TS adapters or custom <code>.bsq/linters.json</code> gates.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">03</span>
+            <h3><code>bsq summary</code> &amp; <code>bsq stats</code></h3>
+            <p>
+              Run <code>bsq summary [N]</code> for a crisp Shipped / In Flight / Up Next executive brief across single repos or <code>--project</code> fleets, and <code>bsq stats</code> (<code>--scope repo|project|user|team</code>, <code>--since 24h|7d|30d|all</code>, <code>--json</code>) or the PWA <strong>Stats</strong> tab (<code>/api/stats</code>) for delivery, Critic rework, and token efficiency rollups.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- Mobile & Desktop Push Approvals -->
     <section class="section reveal" id="web-approvals" aria-labelledby="web-heading">
       <div class="section-shell">
@@ -352,7 +452,7 @@
           <p class="section-kicker">Away from your desk</p>
           <h2 id="web-heading">Approve builds from your lock screen with Face ID</h2>
           <p class="section-intro">
-            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/bsq/</code>, with seamless <code>/flightdeck/</code> compatibility). When an agent hits a security escalation or blocked permission prompt, you get a Web Push notification, inspect the diff or terminal excerpt, and sign off with WebAuthn biometrics.
+            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/bsq/</code>, with seamless <code>/flightdeck/</code> compatibility). Inspect the live <strong>Stats</strong> tab (<code>/api/stats</code>), receive Web Push notifications on security escalations or blocked prompts, review diffs, and sign off with WebAuthn Face ID / Touch ID.
           </p>
         </div>
 
@@ -510,11 +610,14 @@ bsq up --backend claude</code></pre>
             <summary>Core commands</summary>
             <div class="details-body">
               <ul>
-                <li><code>bsq up</code>: Launches a persistent repo session (or Pure PM with <code>--pm --project &lt;name&gt;</code>, or fast autonomous mode with <code>--yolo</code>).</li>
+                <li><code>bsq up</code>: Launches a persistent repo session (or Pure PM with <code>--pm --project &lt;name&gt;</code>, domain cartridge with <code>--acorn &lt;name&gt;</code>, or autonomous mode with <code>--yolo</code>).</li>
+                <li><code>bsq acorn</code>: Lists, inspects, and runs deterministic Layer-1 checks (<code>list|show|check</code>) for built-in and custom domain cartridges.</li>
+                <li><code>bsq summary [N]</code> &amp; <code>bsq stats</code>: Executive Shipped / In Flight / Up Next briefs and scoped rollups (<code>--scope repo|project|user|team</code>, <code>--since 24h|7d|30d|all</code>, <code>--json</code>).</li>
+                <li><code>bsq verify-and-land</code> &amp; <code>bsq mq</code>: Bounded zero-context Critic bounce loop and bisecting merge queue across ready PRs.</li>
+                <li><code>bsq watch</code>, <code>bsq orders</code> &amp; <code>bsq lint</code>: Proactive GitHub loop, recurring maintenance schedules (with <code>systemd</code>/<code>launchd</code> helpers), and pluggable language/repo linters.</li>
                 <li><code>bsq fleet</code>: Discovers active sessions across local and remote hosts, renders the live project fleet dashboard, dispatches Fleet Board messages, and runs <code>fleet retro</code>.</li>
-                <li><code>bsq mq</code>: Runs a bisecting merge queue across multiple ready PRs so failing diffs are isolated automatically.</li>
-                <li><code>bsq web serve</code>: Runs the Tailscale-ready PWA approval engine with Web Push and WebAuthn biometric sign-off (mounted at <code>/bsq/</code> by default, with <code>/flightdeck/</code> compatibility).</li>
-                <li><code>bsq retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks.</li>
+                <li><code>bsq web serve</code>: Runs the Tailscale-ready PWA approval console and <strong>Stats</strong> view (<code>/api/stats</code>) with Web Push and WebAuthn biometric sign-off (mounted at <code>/bsq/</code> by default, with <code>/flightdeck/</code> compatibility).</li>
+                <li><code>bsq retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks (<code>--acorn &lt;name&gt;</code> supported).</li>
               </ul>
             </div>
           </details>
@@ -522,6 +625,7 @@ bsq up --backend claude</code></pre>
           <details>
             <summary>Floating drawers and Rex keybindings</summary>
             <div class="details-body">
+              <p>Enable the Rex integration by adding <code>require("bordersquirrel")</code> (or the non-breaking <code>require("flightdeck")</code> shim) to <code>~/.config/rex/init.lua</code>:</p>
               <ul>
                 <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer without interrupting your active prompt.</li>
                 <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>bsq clip</code>) for copying long or multi-line commands cleanly.</li>
