@@ -547,3 +547,45 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	}
 	return a.SendRexInput(ctx, approval.Host, approval.Session, block, msg+"\r")
 }
+
+// FleetWorkspaceResolver implements web.SessionWorkspaceResolver using live
+// fleet discovery snapshots.
+type FleetWorkspaceResolver struct {
+	Project  string
+	Discover FleetDiscoverFunc
+}
+
+// ResolveWorkspace returns the workspace directory for (host, session), or an
+// error wrapping web.ErrDocNotFound and os.ErrNotExist when not found.
+func (r *FleetWorkspaceResolver) ResolveWorkspace(_ context.Context, host, session string) (string, error) {
+	targetHost := strings.TrimSpace(host)
+	if targetHost == "" {
+		targetHost = defaultGitHost
+	}
+	targetSession := strings.TrimSpace(session)
+	if targetSession == "" {
+		return "", fmt.Errorf("%w: %w: empty session", web.ErrDocNotFound, os.ErrNotExist)
+	}
+
+	discover := r.Discover
+	if discover == nil {
+		discover = flightdeck.DiscoverFleet
+	}
+	report := discover(flightdeck.FleetOptions{Project: r.Project})
+	for _, s := range report.Sessions {
+		sHost := strings.TrimSpace(s.Host)
+		if sHost == "" {
+			sHost = defaultGitHost
+		}
+		if sHost != targetHost {
+			continue
+		}
+		if s.Session == targetSession || s.RexSession() == targetSession {
+			if strings.TrimSpace(s.Workspace) != "" {
+				return s.Workspace, nil
+			}
+			break
+		}
+	}
+	return "", fmt.Errorf("%w: %w: workspace not found for %s/%s", web.ErrDocNotFound, os.ErrNotExist, targetHost, targetSession)
+}

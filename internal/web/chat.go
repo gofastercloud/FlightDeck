@@ -181,19 +181,30 @@ type idempotencyEntry struct {
 	expiresAt time.Time
 }
 
-// ChatBridge coordinates chat history retrieval, outbound message dispatch,
-// bounded MsgID idempotency deduplication, and SSE broadcasting.
-type ChatBridge struct {
-	source ChatSource
-	sender ChatSender
-	sse    SSEBroadcaster
-	ttl    time.Duration
-	max    int
-	now    func() time.Time
+const (
+	// DefaultChatHistoryMax bounds the number of outbound operator messages
+	// retained in memory per (host, session) pair.
+	DefaultChatHistoryMax = 200
 
-	mu    sync.Mutex
-	cache map[string]idempotencyEntry
-	order []string
+	fleetBoardDedupWindow = 5 * time.Second
+)
+
+// ChatBridge coordinates chat history retrieval, outbound message dispatch,
+// bounded MsgID idempotency deduplication, per-session outbound history, and
+// SSE broadcasting.
+type ChatBridge struct {
+	source     ChatSource
+	sender     ChatSender
+	sse        SSEBroadcaster
+	ttl        time.Duration
+	max        int
+	maxHistory int
+	now        func() time.Time
+
+	mu      sync.Mutex
+	cache   map[string]idempotencyEntry
+	order   []string
+	history map[string][]ChatMessage
 }
 
 // NewChatBridge constructs a ChatBridge with bounded idempotency cache.
@@ -215,22 +226,91 @@ func NewChatBridge(
 		now = time.Now
 	}
 	return &ChatBridge{
-		source: source,
-		sender: sender,
-		sse:    sse,
-		ttl:    ttl,
-		max:    maxEntries,
-		now:    now,
-		cache:  make(map[string]idempotencyEntry),
+		source:     source,
+		sender:     sender,
+		sse:        sse,
+		ttl:        ttl,
+		max:        maxEntries,
+		maxHistory: DefaultChatHistoryMax,
+		now:        now,
+		cache:      make(map[string]idempotencyEntry),
+		history:    make(map[string][]ChatMessage),
 	}
 }
 
-// ListMessages retrieves the merged chronological message list.
+// ListMessages retrieves the merged chronological message list, combining
+// ChatSource messages with recorded outbound web messages and deduplicating.
 func (b *ChatBridge) ListMessages(ctx context.Context, host, session, project string) ([]ChatMessage, error) {
 	if b.source == nil {
 		return nil, errors.New("chat source not configured")
 	}
-	return b.source.ListMessages(ctx, host, session, project)
+	sourceMsgs, err := b.source.ListMessages(ctx, host, session, project)
+	if err != nil {
+		return nil, err
+	}
+
+	sessionKey := host + "\x00" + session
+	b.mu.Lock()
+	recorded := append([]ChatMessage(nil), b.history[sessionKey]...)
+	b.mu.Unlock()
+
+	merged := make([]ChatMessage, 0, len(sourceMsgs)+len(recorded))
+	seenIDs := make(map[string]struct{}, len(sourceMsgs)+len(recorded))
+
+	for _, m := range sourceMsgs {
+		if m.ID != "" {
+			if _, ok := seenIDs[m.ID]; ok {
+				continue
+			}
+			seenIDs[m.ID] = struct{}{}
+		}
+		merged = append(merged, m)
+	}
+
+	for _, m := range recorded {
+		if m.ID != "" {
+			if _, ok := seenIDs[m.ID]; ok {
+				continue
+			}
+		}
+		if matchesFleetBoardMessage(m, sourceMsgs) {
+			continue
+		}
+		if m.ID != "" {
+			seenIDs[m.ID] = struct{}{}
+		}
+		merged = append(merged, m)
+	}
+
+	sort.SliceStable(merged, func(i, j int) bool {
+		if !merged[i].Timestamp.Equal(merged[j].Timestamp) {
+			return merged[i].Timestamp.Before(merged[j].Timestamp)
+		}
+		return merged[i].Seq < merged[j].Seq
+	})
+	return merged, nil
+}
+
+func matchesFleetBoardMessage(outbound ChatMessage, sourceMsgs []ChatMessage) bool {
+	for _, sm := range sourceMsgs {
+		if sm.Source != "fleet_board" {
+			continue
+		}
+		if sm.Text != outbound.Text || sm.To != outbound.To {
+			continue
+		}
+		if outbound.From != "" && sm.From != "" && sm.From != outbound.From {
+			continue
+		}
+		diff := sm.Timestamp.Sub(outbound.Timestamp)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff <= fleetBoardDedupWindow {
+			return true
+		}
+	}
+	return false
 }
 
 // Send dispatches a chat message, enforcing MsgID idempotency within the
@@ -297,20 +377,45 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 		b.mu.Unlock()
 	}
 
+	if msgID == "" {
+		msgID = fmt.Sprintf("web-%d", now.UnixNano())
+	}
+	from := strings.TrimSpace(req.From)
+	if from == "" {
+		from = "operator"
+	}
+	outbound := ChatMessage{
+		ID:        msgID,
+		Source:    "web",
+		Host:      host,
+		Session:   session,
+		Project:   req.Project,
+		From:      from,
+		To:        session,
+		Text:      req.Text,
+		Timestamp: res.SentAt,
+	}
+
+	sessionKey := host + "\x00" + session
+	b.mu.Lock()
+	if b.history == nil {
+		b.history = make(map[string][]ChatMessage)
+	}
+	hist := append(b.history[sessionKey], outbound)
+	maxHist := b.maxHistory
+	if maxHist <= 0 {
+		maxHist = DefaultChatHistoryMax
+	}
+	if len(hist) > maxHist {
+		hist = hist[len(hist)-maxHist:]
+	}
+	b.history[sessionKey] = hist
+	b.mu.Unlock()
+
 	if b.sse != nil {
 		b.sse.Broadcast(SSEEvent{
 			Type: EventChatMessage,
-			Data: ChatMessage{
-				ID:        msgID,
-				Source:    "web",
-				Host:      host,
-				Session:   session,
-				Project:   req.Project,
-				From:      req.From,
-				To:        session,
-				Text:      req.Text,
-				Timestamp: res.SentAt,
-			},
+			Data: outbound,
 		})
 	}
 

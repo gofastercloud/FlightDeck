@@ -240,6 +240,27 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		CaptureLines:  web.DefaultCaptureLines,
 	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
 
+	workspaceResolver := &FleetWorkspaceResolver{
+		Project: project,
+	}
+	docsBackend := &web.RemoteDocBackend{
+		Local: &web.LocalDocBackend{
+			Resolver: workspaceResolver,
+		},
+		Resolver: workspaceResolver,
+		Remote: web.RexRemoteAdapter{
+			Client: flightdeck.NewRexRemoteClient(flightdeck.RexRemoteOptions{}),
+		},
+	}
+	chatBridge := web.NewChatBridge(
+		&web.DefaultChatSource{Resolver: workspaceResolver},
+		web.DefaultChatSender{},
+		sse,
+		0,
+		0,
+		nil,
+	)
+
 	srv := web.NewServer(web.Config{
 		ListenAddr:    cfg.ListenAddr,
 		PollInterval:  cfg.PollInterval,
@@ -249,6 +270,8 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		BasePath:      basePath,
 	}, web.ServerDependencies{
 		Approvals: approvals,
+		Docs:      docsBackend,
+		Chat:      chatBridge,
 		SSE:       sse,
 		WebAuthn:  webauthnGate,
 		ExtraRoutes: func(mux *http.ServeMux) {

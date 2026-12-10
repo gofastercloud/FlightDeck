@@ -1,0 +1,186 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type stubChatSource struct {
+	messages []ChatMessage
+}
+
+func (s *stubChatSource) ListMessages(_ context.Context, _, _, _ string) ([]ChatMessage, error) {
+	return append([]ChatMessage(nil), s.messages...), nil
+}
+
+type stubChatSender struct {
+	calls atomic.Int32
+}
+
+func (s *stubChatSender) Send(_ context.Context, _, _ string, _ ChatSendRequest) error {
+	s.calls.Add(1)
+	return nil
+}
+
+func TestChatBridgePostGetRoundTripAndChronologicalMerge(t *testing.T) {
+	t.Parallel()
+
+	base := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	now := base.Add(10 * time.Second)
+	src := &stubChatSource{
+		messages: []ChatMessage{
+			{
+				ID:        "board-1",
+				Source:    "fleet_board",
+				Host:      "local",
+				Session:   "FD-FlightDeck",
+				From:      "FD-PM",
+				To:        "FD-FlightDeck",
+				Text:      "Initial dispatch",
+				Timestamp: base,
+				Seq:       1,
+			},
+			{
+				ID:        "assistant-1",
+				Source:    "assistant_response",
+				Host:      "local",
+				Session:   "FD-FlightDeck",
+				From:      "FD-FlightDeck",
+				To:        "operator",
+				Text:      "Working on it now",
+				Timestamp: base.Add(20 * time.Second),
+			},
+		},
+	}
+	sender := &stubChatSender{}
+	bridge := NewChatBridge(src, sender, nil, time.Minute, 64, func() time.Time { return now })
+
+	srv := NewServer(Config{}, ServerDependencies{
+		Chat:     bridge,
+		Identity: TailscaleHeaderIdentity{},
+	})
+
+	// POST outbound message.
+	body := `{"msg_id":"m-100","text":"Status check please"}`
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/chat", bytes.NewBufferString(body))
+	req.Header.Set("Origin", "http://127.0.0.1:19501")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Tailscale-User-Login", "dave")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /chat: status %d, body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Simulate page reload by calling GET twice.
+	for attempt := 1; attempt <= 2; attempt++ {
+		getReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/chat", nil)
+		getRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(getRec, getReq)
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET /chat (attempt %d): status %d", attempt, getRec.Code)
+		}
+		var payload struct {
+			Messages []ChatMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(getRec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("unmarshal GET /chat: %v", err)
+		}
+		if len(payload.Messages) != 3 {
+			t.Fatalf("attempt %d: got %d messages, want 3: %+v", attempt, len(payload.Messages), payload.Messages)
+		}
+		if payload.Messages[0].ID != "board-1" || payload.Messages[1].ID != "m-100" || payload.Messages[2].ID != "assistant-1" {
+			t.Fatalf("attempt %d: unexpected chronological order: %+v", attempt, payload.Messages)
+		}
+		if payload.Messages[1].Source != "web" || payload.Messages[1].From != "dave" {
+			t.Errorf("attempt %d: outbound message metadata = %+v", attempt, payload.Messages[1])
+		}
+	}
+}
+
+func TestChatBridgeDeduplication(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 8, 5, 0, 0, time.UTC)
+	src := &stubChatSource{}
+	sender := &stubChatSender{}
+	bridge := NewChatBridge(src, sender, nil, time.Minute, 64, func() time.Time { return now })
+
+	// Duplicate POST with same msg_id should only record once and send once.
+	for i := 0; i < 2; i++ {
+		res, err := bridge.Send(context.Background(), "local", "FD-FlightDeck", ChatSendRequest{
+			MsgID: "dup-1",
+			Text:  "Hello CoS",
+			From:  "dave",
+		})
+		if err != nil {
+			t.Fatalf("Send %d: %v", i, err)
+		}
+		if i == 1 && !res.Deduplicated {
+			t.Errorf("second Send expected Deduplicated=true")
+		}
+	}
+	if sender.calls.Load() != 1 {
+		t.Errorf("sender calls = %d, want 1", sender.calls.Load())
+	}
+
+	// If ChatSource also returns the same ID or matching fleet_board entry, ListMessages deduplicates.
+	src.messages = []ChatMessage{
+		{
+			ID:        "board-99",
+			Source:    "fleet_board",
+			Host:      "local",
+			Session:   "FD-FlightDeck",
+			From:      "dave",
+			To:        "FD-FlightDeck",
+			Text:      "Hello CoS",
+			Timestamp: now.Add(1 * time.Second),
+			Seq:       99,
+		},
+	}
+	msgs, err := bridge.ListMessages(context.Background(), "local", "FD-FlightDeck", "FlightDeck")
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(msgs) != 1 || msgs[0].ID != "board-99" {
+		t.Fatalf("expected 1 deduplicated fleet_board message, got %+v", msgs)
+	}
+}
+
+func TestChatBridgeRingBufferBounds(t *testing.T) {
+	t.Parallel()
+
+	tick := time.Date(2026, 12, 10, 8, 10, 0, 0, time.UTC)
+	bridge := NewChatBridge(&stubChatSource{}, &stubChatSender{}, nil, time.Minute, 64, func() time.Time {
+		tick = tick.Add(time.Second)
+		return tick
+	})
+
+	total := DefaultChatHistoryMax + 15
+	for i := 0; i < total; i++ {
+		if _, err := bridge.Send(context.Background(), "local", "FD-FlightDeck", ChatSendRequest{
+			MsgID: fmt.Sprintf("m-%d", i),
+			Text:  fmt.Sprintf("msg %d", i),
+		}); err != nil {
+			t.Fatalf("Send %d: %v", i, err)
+		}
+	}
+
+	msgs, err := bridge.ListMessages(context.Background(), "local", "FD-FlightDeck", "")
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(msgs) != DefaultChatHistoryMax {
+		t.Fatalf("got %d messages, want %d", len(msgs), DefaultChatHistoryMax)
+	}
+	if msgs[0].ID != "m-15" {
+		t.Errorf("oldest retained ID = %q, want m-15", msgs[0].ID)
+	}
+}

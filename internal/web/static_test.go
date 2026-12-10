@@ -195,3 +195,38 @@ func TestStaticHandlerMethodNotAllowed(t *testing.T) {
 		t.Errorf("POST /: got %d, want %d", rec.Code, http.StatusMethodNotAllowed)
 	}
 }
+
+func TestStaticMobilePWAInvariants(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+
+	idxRec := httptest.NewRecorder()
+	h.ServeHTTP(idxRec, httptest.NewRequest(http.MethodGet, "/index.html", nil))
+	if idxRec.Code != http.StatusOK {
+		t.Fatalf("GET /index.html: status %d", idxRec.Code)
+	}
+	html := idxRec.Body.String()
+	for _, want := range []string{`viewport-fit=cover`, `id="session-select"`, `id="chat-form"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	cssRec := httptest.NewRecorder()
+	h.ServeHTTP(cssRec, httptest.NewRequest(http.MethodGet, "/styles.css", nil))
+	if cssRec.Code != http.StatusOK {
+		t.Fatalf("GET /styles.css: status %d", cssRec.Code)
+	}
+	css := cssRec.Body.String()
+	for _, want := range []string{
+		`env(safe-area-inset-top)`,
+		`env(safe-area-inset-bottom)`,
+		`overflow-x: hidden`,
+		`overflow-wrap: anywhere`,
+		`min-height: 44px`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
+	}
+}

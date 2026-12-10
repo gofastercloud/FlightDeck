@@ -29,6 +29,9 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
@@ -54,6 +57,8 @@ body {
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  width: 100%;
+  max-width: 100vw;
   overflow: hidden;
 }
 
@@ -62,8 +67,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: var(--topbar-height);
-  padding: env(safe-area-inset-top) 14px 0;
+  min-height: calc(var(--topbar-height) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -147,8 +152,10 @@ body {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
-  padding: 12px 14px;
+  overflow-x: hidden;
+  padding: 12px max(14px, env(safe-area-inset-right)) 16px max(14px, env(safe-area-inset-left));
   gap: 12px;
 }
 
@@ -175,21 +182,36 @@ body {
 
 .detail-header {
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .session-picker-wrap {
-  flex: 1;
-  min-width: 160px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.session-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .select {
+  flex: 1;
+  min-width: 0;
   width: 100%;
+  min-height: 40px;
   background: var(--surface-elevated);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
   font-size: 13px;
+  text-overflow: ellipsis;
 }
 
 .segmented {
@@ -329,6 +351,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card.is-highlighted {
@@ -350,12 +374,15 @@ body {
   gap: 6px;
   font-size: 12px;
   color: var(--text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .card-title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .card-summary {
@@ -363,6 +390,7 @@ body {
   font-size: 13px;
   color: var(--text-muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .excerpt-toggle {
@@ -410,7 +438,11 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   background: #080c11;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -495,6 +527,8 @@ body {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  min-height: 44px;
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -503,6 +537,7 @@ body {
   padding: 10px 12px;
   cursor: pointer;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .doc-viewer {
@@ -607,6 +642,8 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 10px 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-msg-web {
@@ -617,16 +654,36 @@ body {
 .chat-msg-head {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   font-size: 11px;
   color: var(--text-muted);
   margin-bottom: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+
+.chat-msg-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.chat-status {
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.chat-status-sending { color: var(--warning); }
+.chat-status-sent { color: var(--success); }
+.chat-status-failed { color: var(--danger); }
 
 .chat-msg-body {
   margin: 0;
   font-size: 14px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
@@ -655,8 +712,8 @@ body {
 .bottom-nav {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  min-height: var(--nav-height);
-  padding-bottom: env(safe-area-inset-bottom);
+  min-height: calc(var(--nav-height) + env(safe-area-inset-bottom));
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--surface);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
@@ -667,12 +724,31 @@ body {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 44px;
+  padding: 6px 4px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+
+@media (max-width: 1023px) {
+  .btn,
+  .btn-sm,
+  .select,
+  .input,
+  .chat-input,
+  .seg-btn {
+    min-height: 44px;
+  }
+
+  .select,
+  .input,
+  .chat-input {
+    font-size: 16px;
+  }
 }
 
 .nav-btn.is-active {
