@@ -20,8 +20,11 @@ type Store struct {
 	ledgerPath         string
 	lockPath           string
 	snapshotPath       string
-	lockFile           *os.File
-	mu                 sync.RWMutex
+	lockFile *os.File
+	// mu serialises all in-process flock calls on lockFile because kernel flock(2)
+	// is per-open-file-description rather than refcounted per goroutine; a shared
+	// RLock would let one reader's LOCK_UN release another reader's LOCK_SH.
+	mu                 sync.Mutex
 	lastSeq            uint64
 	eventsSinceCompact int
 }
@@ -185,8 +188,8 @@ func (s *Store) Append(ev Envelope) (Envelope, error) {
 // ReadAll reads and CRC-verifies all events currently in ledger.jsonl under a
 // shared lock, returning valid events and any mid-file corruption diagnostics.
 func (s *Store) ReadAll() ([]Envelope, []Diagnostic, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if err := s.flock(syscall.LOCK_SH); err != nil {
 		return nil, nil, err
@@ -198,8 +201,8 @@ func (s *Store) ReadAll() ([]Envelope, []Diagnostic, error) {
 
 // Snapshot returns the current materialised SnapshotState from ledger.snapshot.json.
 func (s *Store) Snapshot() (SnapshotState, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if err := s.flock(syscall.LOCK_SH); err != nil {
 		return SnapshotState{}, err
@@ -213,8 +216,8 @@ func (s *Store) Snapshot() (SnapshotState, error) {
 // setting NeedsSnapshot when sinceSeq > 0 and compaction has pruned events
 // needed for contiguous incremental synchronisation.
 func (s *Store) Tail(sinceSeq uint64, limit int) (TailResult, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if err := s.flock(syscall.LOCK_SH); err != nil {
 		return TailResult{}, err

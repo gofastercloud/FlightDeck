@@ -28,8 +28,8 @@ type ReconcileReport struct {
 // ledger.jsonl with Seq > snapshot.LastSeq, returning the folded SnapshotState,
 // the replayed events, and any mid-file corruption diagnostics.
 func (s *Store) Replay() (SnapshotState, []Envelope, []Diagnostic, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	if err := s.flock(syscall.LOCK_SH); err != nil {
 		return SnapshotState{}, nil, nil, err
