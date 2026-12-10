@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc1] - 2026-12-10
+
+### Changed
+- **Internal Go Package Rename (`internal/flightdeck/` → `internal/bsq/`, `#178`)**:
+  - Completed the Milestone 11 internal Go package rename from `internal/flightdeck/` to `internal/bsq/` and refreshed security threat-model `file:line` anchors, while preserving 100% compatibility shims (`flightdeck -> bsq`, `FLIGHTDECK_*`, `.flightdeck.env`, `.flightdeck/`, `FlightDeck-*` Git trailers, `FD-*` session prefixes, and `flightdeck.lua`).
+- **`bordersquirrel.io` Polish & WCAG/ARIA Accessibility (`#179`)**:
+  - Added an absolute `og:image` URL, explicit `<video>` dimensions and `aria-label` attributes, `tablist`/`tabpanel` ARIA wiring, `bsq retro` proof tags, and the `v1.0.0-rc1` kicker, while removing dead retro CSS/JS.
+- **RC1 Audit & Strict OSS-Only Threat-Model/Documentation Hygiene**:
+  - Completed a zero-context RC1 audit across Go packages, the security threat model, documentation/CLI `--help`, and `bordersquirrel.io`.
+  - Removed remaining hosted/cloud terminology from `security/` and `CHANGELOG.md`, refreshed `TM-ACP-003` and `TM-EXT-001` threat-model anchors and mitigations, and updated stale `internal/flightdeck/` references in docs.
+
+### Added
+- **RC1 Warn-First Live Rollout Readiness Skill (`#177`)**:
+  - Added `.agents/skills/live-rollout/SKILL.md` documenting a warn-first coordinated live rollout runbook for upgrading `bsq` across active local and remote (`hobby-pi`) Rex sessions without disrupting in-flight agents.
+
+### Security & Hardening
+- **Headless PTY Environment Allowlist, Org-Pack Skill Tree Validation & CLI Consistency (`#183`)**:
+  - Hardened `TM-ACP-003` with an explicit headless PTY base-environment allowlist (`filterBlockBaseEnv` in `internal/runtime/env_filter.go`) so host credentials are never inherited by child blocks.
+  - Hardened `TM-EXT-001` with recursive org-pack skill tree symlink validation (`validateSkillTree` in `internal/bsq/org_pack.go`).
+  - Cleaned up OSS-only auth comments and aligned `bsq` `--help` usage output.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
@@ -76,7 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.7.5] - 2026-12-10
 
 ### Added
-- **RFC-003 Cloud Seams — Runtime Driver & Linux Headless PTY (`#97`)**:
+- **RFC-003 Headless Runtime Seams — Runtime Driver & Linux Headless PTY (`#97`)**:
   - Added the `internal/runtime` `Driver` seam (`rex` default and `headless` Linux `/dev/ptmx` PTY driver with OSC 7501 tap and ring buffer) alongside `BSQ_RUNTIME` / `--runtime` configuration.
 - **Pluggable Web Auth, `0600` Secret Loader & Ledger Usage Attribution (`#97`)**:
   - Added pluggable web authentication (`--auth-mode`), `0600`-enforced secret file loading, and per-role/per-model token usage and cost attribution in the run ledger and `bsq retro`.

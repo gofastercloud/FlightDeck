@@ -87,6 +87,6 @@ BorderSquirrel is built around a non-negotiable OSS principle: **local, `hobby-p
 
 - **Zero external control-plane dependencies:** `bsq` is a single compiled Go binary (`darwin`/`linux`, `amd64`/`arm64`) storing state locally in `.bsq/` (with `.flightdeck/` fallback) and `$XDG_STATE_HOME/bsq/`.
 - **Backend choice:** Target `agy` (default), Claude Code Agent Teams (`--backend claude`), or headless ACP (`--backend acp` with `--runtime headless`) for zero-Rex container or `hobby-pi` execution.
-- **Configuration transparency:** Every setting resolves cleanly across 4 documented tiers—CLI flag → `BSQ_*` (with `FLIGHTDECK_*` fallback) → `.bsq.env` / `.flightdeck.env` → compiled default in `internal/flightdeck/config.go`.
+- **Configuration transparency:** Every setting resolves cleanly across 4 documented tiers—CLI flag → `BSQ_*` (with `FLIGHTDECK_*` fallback) → `.bsq.env` / `.flightdeck.env` → compiled default in `internal/bsq/config.go`.
 
 Next: [Chapter 2: Mechanical Governance & Adversarial Verification](ch-02-governance.md).

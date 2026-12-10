@@ -19,8 +19,9 @@ threats:
       - AML.T0010
     anchors:
       - internal/bsq/org_pack.go:53-112
-      - internal/bsq/org_pack.go:156-177
-      - internal/bsq/org_pack.go:414-465
+      - internal/bsq/org_pack.go:156-176
+      - internal/bsq/org_pack.go:324-374
+      - internal/bsq/org_pack.go:459-515
     description: >
       An Org Policy Pack (--org-pack) supplies forbidden globs, required checks,
       custom Critic rubrics, linters, and skill directories. Symlink escapes,
@@ -29,11 +30,13 @@ threats:
     mitigation: >
       LoadOrgPack canonicalises the pack root and validates every subpath with
       resolveSafePackSubpath and pathWithinRoot to block symlink escapes
-      (internal/bsq/org_pack.go:70-112). readBoundedRubricFile caps
-      rubrics, isValidSkillName sanitises skill directory names, and
-      MergeForbiddenGlobs / MergeRequiredChecks union org and repo rules so
-      repos cannot weaken org policy (internal/bsq/org_pack.go:156, 258,
-      322-329).
+      (internal/bsq/org_pack.go:70-112). validateSkillTree recursively verifies
+      every file, subdirectory, and symlink inside discovered skill directories
+      stays within packRoot (internal/bsq/org_pack.go:324-362).
+      readBoundedRubricFile caps rubrics, isValidSkillName sanitises skill
+      directory names, and MergeForbiddenGlobs / MergeRequiredChecks union org
+      and repo rules so repos cannot weaken org policy
+      (internal/bsq/org_pack.go:156, 258, 367-374).
     residual_risk: Medium
 
   - id: TM-EXT-002

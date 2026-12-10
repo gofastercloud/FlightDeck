@@ -84,17 +84,22 @@ threats:
       - AML.T0051.000
     anchors:
       - internal/runtime/pty_linux.go:109-145
-      - internal/runtime/pty_linux.go:377-398
+      - internal/runtime/pty_linux.go:377-379
+      - internal/runtime/env_filter.go:8-89
       - internal/runtime/osc_tap.go:139-160
     description: >
       HeadlessPTYDriver.SpawnBlock launches agent processes in a new session with
       a controlling Linux PTY (Setsid and Setctty at internal/runtime/pty_linux.go:134-138)
       and constructs child environment variables via buildBlockEnv
-      (internal/runtime/pty_linux.go:377-398). Malicious child output can emit
+      (internal/runtime/pty_linux.go:377-379) and buildBlockEnvFrom
+      (internal/runtime/env_filter.go:66-89). Malicious child output can emit
       crafted OSC/CSI escape sequences to spoof approval prompts or corrupt
       terminal state captured by OSCTap (internal/runtime/osc_tap.go:139).
     mitigation: >
-      Isolate child environments to explicit allowlisted variables plus
+      Isolate child environments via filterBlockBaseEnv
+      (internal/runtime/env_filter.go:43-64) to an explicit allowlist of safe
+      host keys (PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, TMPDIR, TZ,
+      SSH_AUTH_SOCK, and LC_/XDG_/BSQ_/FLIGHTDECK_ prefixes) plus
       session-scoped 0600 tmpfs secrets rather than inheriting host credentials.
       Sanitise all PTY excerpts through StripANSI and RedactSecrets before
       rendering in the web console or push notifications
