@@ -129,6 +129,44 @@ func TestLoadOrgPack_RejectsSymlinkEscape(t *testing.T) {
 			t.Fatalf("expected skill symlink escape error, got %v", err)
 		}
 	})
+
+	t.Run("nested skill symlink escape", func(t *testing.T) {
+		packDir := t.TempDir()
+		nestedDir := filepath.Join(packDir, "skills", "good-name", "references")
+		if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(packDir, "skills", "good-name", "SKILL.md"), []byte("# Skill\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideFile, filepath.Join(nestedDir, "leak.json")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadOrgPack(packDir); err == nil || !strings.Contains(err.Error(), "escapes pack root") {
+			t.Fatalf("expected nested skill symlink escape error, got %v", err)
+		}
+	})
+
+	t.Run("clean nested skill subdirectories pass", func(t *testing.T) {
+		packDir := t.TempDir()
+		nestedDir := filepath.Join(packDir, "skills", "clean-skill", "references", "deep")
+		if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(packDir, "skills", "clean-skill", "SKILL.md"), []byte("# Clean\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(nestedDir, "guide.md"), []byte("guide"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		pack, err := LoadOrgPack(packDir)
+		if err != nil {
+			t.Fatalf("LoadOrgPack unexpected error: %v", err)
+		}
+		if !reflect.DeepEqual(pack.SkillDirs, []string{"clean-skill"}) {
+			t.Fatalf("SkillDirs = %v, want [clean-skill]", pack.SkillDirs)
+		}
+	})
 }
 
 func TestLoadOrgPack_RubricCappedAt16KB(t *testing.T) {

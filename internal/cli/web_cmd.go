@@ -24,7 +24,7 @@ import (
 const defaultHealthProbeTimeout = 2 * time.Second
 
 func webUsage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: flightdeck web <subcommand> [flags]
+	fmt.Fprintln(w, `Usage: bsq web <subcommand> [flags]
 
 Subcommands:
   serve   Run the loopback-hardened web console, SSE hub, and approval engine

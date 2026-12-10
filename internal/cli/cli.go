@@ -77,12 +77,12 @@ Subcommands:
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
-  orders   List or run declarative recurring maintenance orders (list, run, daemon)
+  orders   List or run declarative recurring maintenance orders (list, run, daemon, history)
   acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
   standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active BorderSquirrel Rex sessions (FD-*, --project <X>)
-  fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send)
+  fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send, post, read, board, retro)
   install  Register BorderSquirrel hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release (--check to check only)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
@@ -134,7 +134,7 @@ func Main(argv []string, version string) int {
 		maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 		timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 		autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
-		mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
+		mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval")
 		cosModel := fs.String("cos-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
 		workerModel := fs.String("worker-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
@@ -227,7 +227,7 @@ func Main(argv []string, version string) int {
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
 		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
 		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 		workdir := fs.String("workdir", "", "working directory for Claude project lookup")
@@ -442,13 +442,13 @@ func Main(argv []string, version string) int {
 			actionCount++
 		}
 		if actionCount > 1 {
-			fmt.Fprintln(os.Stderr, "flightdeck review: --minimize, --show, and --close are mutually exclusive")
+			fmt.Fprintln(os.Stderr, "bsq review: --minimize, --show, and --close are mutually exclusive")
 			return 2
 		}
 
 		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bsq review: %v\n", err)
 			return 1
 		}
 
@@ -464,7 +464,7 @@ func Main(argv []string, version string) int {
 			Acorn:     strings.TrimSpace(*acornFlag),
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bsq review: %v\n", err)
 			return 1
 		}
 		fmt.Println(msg)
@@ -624,8 +624,8 @@ func Main(argv []string, version string) int {
 
 	case "install":
 		fs := flag.NewFlagSet("install", flag.ExitOnError)
-		binPath := fs.String("bin", "", "path to flightdeck binary (defaults to ~/.local/bin/flightdeck)")
-		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		binPath := fs.String("bin", "", "path to bsq binary (defaults to ~/.local/bin/bsq)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude")
 		_ = fs.Parse(args)
 		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
@@ -927,7 +927,7 @@ func clearResumeOnInterrupt(sigCh <-chan os.Signal, token string) {
 }
 
 func fleetUsage() {
-	fmt.Fprintln(os.Stderr, `Usage: flightdeck fleet <subcommand> [flags]
+	fmt.Fprintln(os.Stderr, `Usage: bsq fleet <subcommand> [flags]
 
 Subcommands:
   status  Show cross-host fleet sessions (--project <X>, --json, --local-only, --verbose)
@@ -1128,7 +1128,7 @@ func runFleetCmd(args []string) int {
 
 		pos := fs.Args()
 		if len(pos) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
+			fmt.Fprintln(os.Stderr, "Usage: bsq fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
 			return 2
 		}
 		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -1160,7 +1160,7 @@ func runFleetCmd(args []string) int {
 
 		pos := fs.Args()
 		if len(pos) < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet post [--project <X>] [--to <session|@all>] <message...>")
+			fmt.Fprintln(os.Stderr, "Usage: bsq fleet post [--project <X>] [--to <session|@all>] <message...>")
 			return 2
 		}
 		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -1255,7 +1255,7 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.Remo
 	}
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude")
 	remoteFlag := fs.String("remote", "", "probe a remote Rex host instead of local environment")
 	timeoutFlag := fs.Duration("timeout", 0, "Rex remote probe timeout (0 resolves via FLIGHTDECK_REX_TIMEOUT)")
 	skewFlag := fs.Duration("clock-skew-tolerance", 0, "allowable clock skew tolerance (0 resolves via FLIGHTDECK_CLOCK_SKEW_TOLERANCE)")
@@ -1314,7 +1314,7 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("retro", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude")
 	brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 	claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 	last := fs.Int("last", 1, "number of recent swarms to include")

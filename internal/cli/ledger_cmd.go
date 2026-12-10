@@ -13,7 +13,7 @@ import (
 )
 
 func ledgerUsage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: flightdeck ledger <subcommand> [flags]
+	fmt.Fprintln(w, `Usage: bsq ledger <subcommand> [flags]
 
 Subcommands:
   tail      Read events after a sequence cursor (--workdir <dir>, --since-seq <N>, --limit <K>, --json)

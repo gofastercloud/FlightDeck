@@ -311,9 +311,54 @@ func discoverOrgPackSkills(packRoot string) ([]string, error) {
 		if err != nil || mdInfo.IsDir() {
 			continue
 		}
+		if err := validateSkillTree(packRoot, skillDir, make(map[string]bool)); err != nil {
+			return nil, err
+		}
 		skills = append(skills, name)
 	}
 	return skills, nil
+}
+
+// validateSkillTree recursively verifies that every file, subdirectory, and
+// symlink inside a discovered skill directory stays within packRoot.
+func validateSkillTree(packRoot, dir string, visited map[string]bool) error {
+	canonDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if !pathWithinRoot(canonDir, packRoot) {
+		return fmt.Errorf("org-pack path %q escapes pack root %q via symlink", dir, packRoot)
+	}
+	if visited[canonDir] {
+		return nil
+	}
+	visited[canonDir] = true
+
+	entries, err := os.ReadDir(canonDir)
+	if err != nil {
+		return fmt.Errorf("read org-pack skill dir %q: %w", canonDir, err)
+	}
+	for _, entry := range entries {
+		childPath := filepath.Join(canonDir, entry.Name())
+		rel, err := filepath.Rel(packRoot, childPath)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolveSafePackSubpath(packRoot, rel)
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if err := validateSkillTree(packRoot, resolved, visited); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // MergeForbiddenGlobs returns the monotonic union of orgGlobs and repoGlobs.
