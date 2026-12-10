@@ -1,8 +1,8 @@
 package dash
 
 import (
-	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +20,12 @@ type ClaudeScanOptions struct {
 	BucketWidth   time.Duration // duration per bucket (default 30s)
 	MaxEvents     int           // max recent events to keep (default 6)
 	MaxBoardPosts int           // max board posts to keep (default 3)
+	TailCache     *TailCache    // optional incremental transcript cache
+	StallAfter    time.Duration // optional watchdog stall threshold override
+	WorkingUserTTL time.Duration // optional TTL for working state after user turn (default 2m)
+	WorkingToolTTL time.Duration // optional TTL for working state after tool call (default 90s)
+	WaitingTTL    time.Duration // optional TTL for waiting state after end_turn (default 15m)
+	Getenv        func(string) string
 }
 
 // DefaultClaudeDir returns ~/.claude when the user's home directory is available.
@@ -148,11 +154,12 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		return snap
 	}
 
+	thresholds := resolveStateThresholds(opts.WorkingUserTTL, opts.WorkingToolTTL, opts.WaitingTTL)
 	paths := discoverClaudeTranscripts(claudeDir, opts.Workdir, opts.Since)
 	sessions := make([]claudeParsedSession, 0, len(paths))
 	for _, p := range paths {
 		sessBuckets := make([]int, buckets)
-		sess, ok := parseClaudeTranscript(p, claudeDir, now, opts.Since, sessBuckets, bucketWidth)
+		sess, ok := parseClaudeTranscriptWithCache(p, claudeDir, now, opts.Since, sessBuckets, bucketWidth, opts.TailCache, thresholds)
 		if !ok {
 			continue
 		}
@@ -348,87 +355,128 @@ func cleanClaudeTask(s string) string {
 	return truncate(s, 80)
 }
 
+type claudeTailEntry struct {
+	cursor                       TailCursor
+	sessionID                    string
+	cwd                          string
+	agentName                    string
+	teamName                     string
+	firstUser                    string
+	firstActivity                time.Time
+	lastActivity                 time.Time
+	turns                        []*claudeTurn
+	turnByMsgID                  map[string]*claudeTurn
+	seenToolIDs                  map[string]bool
+	lastEntryType                string
+	lastEntryIsError             bool
+	lastAssistantStopReason      string
+	lastAssistantHasPendingTools bool
+}
+
+func newClaudeTailEntry(fallbackID string) *claudeTailEntry {
+	return &claudeTailEntry{
+		sessionID:   fallbackID,
+		turnByMsgID: map[string]*claudeTurn{},
+		seenToolIDs: map[string]bool{},
+	}
+}
+
 func parseClaudeTranscript(
 	path, claudeDir string,
 	now, since time.Time,
 	buckets []int,
 	bucketWidth time.Duration,
 ) (claudeParsedSession, bool) {
+	return parseClaudeTranscriptWithCache(path, claudeDir, now, since, buckets, bucketWidth, nil, defaultStateThresholds())
+}
+
+func parseClaudeTranscriptWithCache(
+	path, claudeDir string,
+	now, since time.Time,
+	buckets []int,
+	bucketWidth time.Duration,
+	cache *TailCache,
+	thresholds stateThresholds,
+) (claudeParsedSession, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return claudeParsedSession{}, false
+	}
+	inode := fileInode(info)
+	size := info.Size()
+	mtime := info.ModTime()
+	fallbackID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+
+	var entry *claudeTailEntry
+	var startOffset int64
+	var hadPrevious bool
+
+	if cache != nil {
+		entry, startOffset, hadPrevious = cache.lookupClaude(path, inode, size)
+		if entry != nil && startOffset == size {
+			// Zero-read cache hit: recompute time-windowed buckets and state against current now.
+			cache.touchCursorMtime(path, mtime)
+			return buildClaudeParsedSession(entry, path, claudeDir, mtime, now, since, buckets, bucketWidth, thresholds)
+		}
+	}
+
+	if entry == nil {
+		entry = newClaudeTailEntry(fallbackID)
+		startOffset = 0
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		return claudeParsedSession{}, false
 	}
 	defer f.Close()
 
-	var modTime time.Time
-	if info, err := f.Stat(); err == nil {
-		modTime = info.ModTime()
-	}
-
-	fallbackID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
-	sess := claudeParsedSession{
-		summary: AgentSummary{
-			ID:    fallbackID,
-			State: StateIdle,
-		},
-		sessionID: fallbackID,
-		buckets:   buckets,
-		modTime:   modTime,
-	}
-
-	var turns []*claudeTurn
-	turnByMsgID := map[string]*claudeTurn{}
-	seenToolIDs := map[string]bool{}
-
-	var lastEntryType string
-	var lastEntryIsError bool
-	var lastAssistantStopReason string
-	var lastAssistantHasPendingTools bool
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			if _, err2 := f.Seek(0, io.SeekStart); err2 != nil {
+				return claudeParsedSession{}, false
+			}
+			entry = newClaudeTailEntry(fallbackID)
+			startOffset = 0
 		}
+	}
+
+	newOffset := readCompleteLines(f, startOffset, func(line string) {
 		var e claudeJournalEntry
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
+			return
 		}
 
 		if e.SessionID != "" {
-			sess.sessionID = e.SessionID
-			sess.summary.ID = e.SessionID
+			entry.sessionID = e.SessionID
 		}
 		if e.Cwd != "" {
-			sess.cwd = e.Cwd
+			entry.cwd = e.Cwd
 		}
 		if e.AgentName != "" {
-			sess.agentName = e.AgentName
+			entry.agentName = e.AgentName
 		}
 		if e.TeamName != "" {
-			sess.teamName = e.TeamName
+			entry.teamName = e.TeamName
 		}
 
 		ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 		if !ts.IsZero() {
-			if sess.summary.FirstActivity.IsZero() || ts.Before(sess.summary.FirstActivity) {
-				sess.summary.FirstActivity = ts
+			if entry.firstActivity.IsZero() || ts.Before(entry.firstActivity) {
+				entry.firstActivity = ts
 			}
-			if ts.After(sess.summary.LastActivity) {
-				sess.summary.LastActivity = ts
+			if ts.After(entry.lastActivity) {
+				entry.lastActivity = ts
 			}
 		}
 
-		lastEntryType = e.Type
-		lastEntryIsError = e.IsAPIErrorMessage || hasClaudeError(e.Error) || e.Type == "error"
+		entry.lastEntryType = e.Type
+		entry.lastEntryIsError = e.IsAPIErrorMessage || hasClaudeError(e.Error) || e.Type == "error"
 
 		if e.Type == "user" {
-			lastAssistantHasPendingTools = false
-			if sess.firstUser == "" && e.Message != nil {
-				sess.firstUser = extractClaudeUserText(e.Message.Content)
+			entry.lastAssistantHasPendingTools = false
+			if entry.firstUser == "" && e.Message != nil {
+				entry.firstUser = extractClaudeUserText(e.Message.Content)
 			}
 		}
 
@@ -436,13 +484,13 @@ func parseClaudeTranscript(
 			msg := e.Message
 			var turn *claudeTurn
 			if msg.ID != "" {
-				turn = turnByMsgID[msg.ID]
+				turn = entry.turnByMsgID[msg.ID]
 			}
 			if turn == nil {
 				turn = &claudeTurn{msgID: msg.ID}
-				turns = append(turns, turn)
+				entry.turns = append(entry.turns, turn)
 				if msg.ID != "" {
-					turnByMsgID[msg.ID] = turn
+					entry.turnByMsgID[msg.ID] = turn
 				}
 			}
 			if msg.Model != "" {
@@ -450,7 +498,7 @@ func parseClaudeTranscript(
 			}
 			if msg.StopReason != "" {
 				turn.stopReason = msg.StopReason
-				lastAssistantStopReason = msg.StopReason
+				entry.lastAssistantStopReason = msg.StopReason
 			}
 			if !ts.IsZero() {
 				turn.ts = ts
@@ -464,10 +512,10 @@ func parseClaudeTranscript(
 					continue
 				}
 				if block.ID != "" {
-					if seenToolIDs[block.ID] {
+					if entry.seenToolIDs[block.ID] {
 						continue
 					}
-					seenToolIDs[block.ID] = true
+					entry.seenToolIDs[block.ID] = true
 				}
 				toolTS := ts
 				if toolTS.IsZero() {
@@ -479,15 +527,74 @@ func parseClaudeTranscript(
 					input: block.Input,
 					ts:    toolTS,
 				})
-				lastAssistantHasPendingTools = true
+				entry.lastAssistantHasPendingTools = true
 			}
 
 			if msg.StopReason == "end_turn" {
-				lastAssistantHasPendingTools = false
+				entry.lastAssistantHasPendingTools = false
 			} else if msg.StopReason == "tool_use" {
-				lastAssistantHasPendingTools = true
+				entry.lastAssistantHasPendingTools = true
 			}
 		}
+	})
+
+	lastGrowthAt := entry.cursor.LastGrowthAt
+	if newOffset > startOffset {
+		if hadPrevious {
+			lastGrowthAt = now
+		} else if !mtime.IsZero() {
+			lastGrowthAt = mtime
+		} else {
+			lastGrowthAt = now
+		}
+	} else if lastGrowthAt.IsZero() {
+		if !mtime.IsZero() {
+			lastGrowthAt = mtime
+		} else {
+			lastGrowthAt = now
+		}
+	}
+
+	entry.cursor = TailCursor{
+		Path:         path,
+		Inode:        inode,
+		ByteOffset:   newOffset,
+		LastGrowthAt: lastGrowthAt,
+		Mtime:        mtime,
+	}
+
+	if cache != nil {
+		cache.storeClaude(path, entry)
+	}
+
+	return buildClaudeParsedSession(entry, path, claudeDir, mtime, now, since, buckets, bucketWidth, thresholds)
+}
+
+func buildClaudeParsedSession(
+	entry *claudeTailEntry,
+	path, claudeDir string,
+	modTime, now, since time.Time,
+	buckets []int,
+	bucketWidth time.Duration,
+	thresholds stateThresholds,
+) (claudeParsedSession, bool) {
+	sess := claudeParsedSession{
+		summary: AgentSummary{
+			ID:             entry.sessionID,
+			State:          StateIdle,
+			FirstActivity:  entry.firstActivity,
+			LastActivity:   entry.lastActivity,
+			TranscriptPath: path,
+			ByteOffset:     entry.cursor.ByteOffset,
+			LastGrowthAt:   entry.cursor.LastGrowthAt,
+		},
+		sessionID: entry.sessionID,
+		cwd:       entry.cwd,
+		agentName: entry.agentName,
+		teamName:  entry.teamName,
+		firstUser: entry.firstUser,
+		buckets:   buckets,
+		modTime:   modTime,
 	}
 
 	if sess.summary.LastActivity.IsZero() && !modTime.IsZero() {
@@ -500,7 +607,7 @@ func parseClaudeTranscript(
 	totalSpan := time.Duration(len(buckets)) * bucketWidth
 	windowStart := now.Add(-totalSpan)
 
-	for _, turn := range turns {
+	for _, turn := range entry.turns {
 		sess.summary.Turns++
 		if turn.model != "" {
 			sess.summary.Model = turn.model
@@ -547,7 +654,7 @@ func parseClaudeTranscript(
 		}
 	}
 
-	sess.summary.State = deriveClaudeState(now, sess.summary.LastActivity, lastEntryType, lastEntryIsError, lastAssistantStopReason, lastAssistantHasPendingTools)
+	sess.summary.State = deriveClaudeState(now, sess.summary.LastActivity, entry.lastEntryType, entry.lastEntryIsError, entry.lastAssistantStopReason, entry.lastAssistantHasPendingTools, thresholds)
 	return sess, true
 }
 
@@ -557,16 +664,17 @@ func deriveClaudeState(
 	lastEntryIsError bool,
 	lastAssistantStopReason string,
 	lastAssistantHasPendingTools bool,
+	thresholds stateThresholds,
 ) AgentState {
 	age := now.Sub(lastActivity)
 	switch {
 	case lastEntryIsError:
 		return StateError
-	case lastEntryType == "user" && age < 2*time.Minute:
+	case lastEntryType == "user" && age < thresholds.workingUserTTL:
 		return StateWorking
-	case lastEntryType == "assistant" && (lastAssistantStopReason == "tool_use" || lastAssistantHasPendingTools) && age < 90*time.Second:
+	case lastEntryType == "assistant" && (lastAssistantStopReason == "tool_use" || lastAssistantHasPendingTools) && age < thresholds.workingToolTTL:
 		return StateWorking
-	case lastEntryType == "assistant" && (lastAssistantStopReason == "end_turn" || !lastAssistantHasPendingTools) && age < 15*time.Minute:
+	case lastEntryType == "assistant" && (lastAssistantStopReason == "end_turn" || !lastAssistantHasPendingTools) && age < thresholds.waitingTTL:
 		return StateWaiting
 	default:
 		return StateIdle

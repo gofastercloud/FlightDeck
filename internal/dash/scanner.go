@@ -3,10 +3,14 @@ package dash
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -47,6 +51,9 @@ type AgentSummary struct {
 	BgCmdSince      time.Time
 	LastActivity    time.Time
 	FirstActivity   time.Time
+	TranscriptPath  string
+	ByteOffset      int64
+	LastGrowthAt    time.Time
 }
 
 // EventEntry is a single recent tool or swarm lifecycle event for the feed.
@@ -112,6 +119,12 @@ type ScanOptions struct {
 	BucketWidth   time.Duration // duration per bucket (default 30s)
 	MaxEvents     int           // max recent events to keep (default 6)
 	MaxBoardPosts int           // max swarm board posts to keep (default 3)
+	TailCache     *TailCache    // optional incremental transcript cache
+	StallAfter    time.Duration // optional watchdog stall threshold override
+	WorkingUserTTL time.Duration // optional TTL for working state after USER_INPUT (default 2m)
+	WorkingToolTTL time.Duration // optional TTL for working state after tool call (default 90s)
+	WaitingTTL    time.Duration // optional TTL for waiting state after PLANNER_RESPONSE (default 15m)
+	Getenv        func(string) string
 }
 
 // DefaultBrainDir returns ~/.gemini/antigravity-cli/brain when present,
@@ -215,7 +228,8 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		}
 
 		convBuckets := make([]int, buckets)
-		pc, title, added, killed, evs, ok := parseTranscript(trPath, opts.BrainDir, convID, opts.Workdir, now, opts.Since, convBuckets, bucketWidth)
+		thresholds := resolveStateThresholds(opts.WorkingUserTTL, opts.WorkingToolTTL, opts.WaitingTTL)
+		pc, title, added, killed, evs, ok := parseTranscriptWithCache(trPath, opts.BrainDir, convID, opts.Workdir, now, opts.Since, convBuckets, bucketWidth, opts.TailCache, thresholds)
 		if !ok {
 			continue
 		}
@@ -890,81 +904,103 @@ func parseTranscript(
 	buckets []int,
 	bucketWidth time.Duration,
 ) (parsedResult, string, map[string]string, map[string]bool, []EventEntry, bool) {
-	f, err := os.Open(path)
-	if err != nil {
+	return parseTranscriptWithCache(path, brainDir, convID, workdir, now, since, buckets, bucketWidth, nil, defaultStateThresholds())
+}
+
+func parseTranscriptWithCache(
+	path, brainDir, convID, workdir string,
+	now, since time.Time,
+	buckets []int,
+	bucketWidth time.Duration,
+	cache *TailCache,
+	thresholds stateThresholds,
+) (parsedResult, string, map[string]string, map[string]bool, []EventEntry, bool) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
 		return parsedResult{}, "", nil, nil, nil, false
 	}
-	defer f.Close()
+	inode := fileInode(info)
+	size := info.Size()
+	mtime := info.ModTime()
 
 	var cleanWorkdir string
 	if workdir != "" {
 		cleanWorkdir = filepath.Clean(workdir)
 	}
 
-	res := parsedResult{
-		summary: AgentSummary{
-			ID:    convID,
-			State: StateIdle,
-		},
-	}
-	var swarmTitle string
-	added := map[string]string{}
-	killed := map[string]bool{}
-	var events []EventEntry
-	openBgTasks := map[string]bgTask{}
-	var bgTaskOrder []string
+	var entry *brainTailEntry
+	var startOffset int64
+	var hadPrevious bool
 
-	var lastType, lastStatus string
-	var lastHadTools bool
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	totalSpan := time.Duration(len(buckets)) * bucketWidth
-	windowStart := now.Add(-totalSpan)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	if cache != nil {
+		entry, startOffset, hadPrevious = cache.lookupBrain(path, inode, size)
+		if entry != nil && startOffset == size {
+			// Zero-read cache hit: recompute time-windowed buckets and state against current now.
+			cache.touchCursorMtime(path, mtime)
+			return finaliseBrainEntry(entry, path, mtime, now, since, buckets, bucketWidth, thresholds)
 		}
+	}
+
+	if entry == nil {
+		entry = newBrainTailEntry(convID)
+		startOffset = 0
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return parsedResult{}, "", nil, nil, nil, false
+	}
+	defer f.Close()
+
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			// Fall back to full re-parse if seek fails.
+			if _, err2 := f.Seek(0, io.SeekStart); err2 != nil {
+				return parsedResult{}, "", nil, nil, nil, false
+			}
+			entry = newBrainTailEntry(convID)
+			startOffset = 0
+		}
+	}
+
+	newOffset := readCompleteLines(f, startOffset, func(line string) {
 		var e transcriptEntry
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
+			return
 		}
 
 		ts, _ := time.Parse(time.RFC3339, e.CreatedAt)
 		if !ts.IsZero() {
-			if res.summary.FirstActivity.IsZero() || ts.Before(res.summary.FirstActivity) {
-				res.summary.FirstActivity = ts
+			if entry.res.summary.FirstActivity.IsZero() || ts.Before(entry.res.summary.FirstActivity) {
+				entry.res.summary.FirstActivity = ts
 			}
-			if ts.After(res.summary.LastActivity) {
-				res.summary.LastActivity = ts
+			if ts.After(entry.res.summary.LastActivity) {
+				entry.res.summary.LastActivity = ts
 			}
 		}
 
-		if e.Type == "USER_INPUT" && res.firstUser == "" {
-			res.firstUser = e.Content
+		if e.Type == "USER_INPUT" && entry.res.firstUser == "" {
+			entry.res.firstUser = e.Content
 		}
 
 		if e.Type == "SYSTEM_MESSAGE" {
 			if lbl, role := parseSessionLabelAndRole(e.Content); lbl != "" {
-				res.sessionLabel = lbl
-				res.sessionRole = role
+				entry.res.sessionLabel = lbl
+				entry.res.sessionRole = role
 			}
-			for id := range openBgTasks {
+			for id := range entry.openBgTasks {
 				if strings.Contains(e.Content, id) {
-					delete(openBgTasks, id)
+					delete(entry.openBgTasks, id)
 				}
 			}
 		}
 
 		if e.Type == "GENERIC" {
 			if taskID, desc, ok := parseBgTaskGeneric(e.Content); ok {
-				if _, exists := openBgTasks[taskID]; !exists {
-					bgTaskOrder = append(bgTaskOrder, taskID)
+				if _, exists := entry.openBgTasks[taskID]; !exists {
+					entry.bgTaskOrder = append(entry.bgTaskOrder, taskID)
 				}
-				openBgTasks[taskID] = bgTask{
+				entry.openBgTasks[taskID] = bgTask{
 					id:    taskID,
 					desc:  desc,
 					since: ts,
@@ -973,37 +1009,37 @@ func parseTranscript(
 		}
 
 		if e.Type == "PLANNER_RESPONSE" {
-			res.summary.Turns++
+			entry.res.summary.Turns++
 			if e.Model != "" {
-				res.summary.Model = e.Model
+				entry.res.summary.Model = e.Model
 			}
-			res.summary.InputTokens += e.InputTokens
+			entry.res.summary.InputTokens += e.InputTokens
 			if e.InputTokens > 0 {
-				res.summary.LastInputTokens = e.InputTokens
+				entry.res.summary.LastInputTokens = e.InputTokens
 			}
 			turnCtx := e.InputTokens + e.CacheReadTokens
 			if turnCtx > 0 {
-				res.summary.LastContextTokens = turnCtx
-				if turnCtx > res.summary.MaxContextTokens {
-					res.summary.MaxContextTokens = turnCtx
+				entry.res.summary.LastContextTokens = turnCtx
+				if turnCtx > entry.res.summary.MaxContextTokens {
+					entry.res.summary.MaxContextTokens = turnCtx
 				}
 			}
-			res.summary.CacheReadTokens += e.CacheReadTokens
-			res.summary.OutputTokens += e.OutputTokens
+			entry.res.summary.CacheReadTokens += e.CacheReadTokens
+			entry.res.summary.OutputTokens += e.OutputTokens
 
-			if !ts.IsZero() && !ts.Before(windowStart) && !ts.After(now) {
-				idx := int(ts.Sub(windowStart) / bucketWidth)
-				if idx >= 0 && idx < len(buckets) {
-					buckets[idx] += 1 + len(e.ToolCalls)
-				}
+			if !ts.IsZero() {
+				entry.bucketHits = append(entry.bucketHits, bucketHit{
+					ts:     ts,
+					weight: 1 + len(e.ToolCalls),
+				})
 			}
 
 			for _, tc := range e.ToolCalls {
-				res.summary.ToolCalls++
-				if cleanWorkdir != "" && !res.touchesWorkdir {
+				entry.res.summary.ToolCalls++
+				if cleanWorkdir != "" && !entry.res.touchesWorkdir {
 					for _, key := range []string{"Path", "path", "Cwd", "cwd"} {
 						if pathTouchesWorkdir(tc.Args[key], cleanWorkdir) {
-							res.touchesWorkdir = true
+							entry.res.touchesWorkdir = true
 							break
 						}
 					}
@@ -1014,15 +1050,15 @@ func parseTranscript(
 						target = unquote(tc.Args["path"])
 					}
 					if IsRepoEditPathInWorkdir(target, brainDir, convID, workdir) {
-						res.summary.RepoEdits++
+						entry.res.summary.RepoEdits++
 					}
 				}
 				desc := summariseToolCall(tc)
 				if tc.Name != "swarm_wait" {
-					res.summary.LastAction = desc
+					entry.res.summary.LastAction = desc
 				}
 				if !ts.IsZero() {
-					events = append(events, EventEntry{
+					entry.events = append(entry.events, EventEntry{
 						Time:    ts,
 						Agent:   convID,
 						Summary: desc,
@@ -1030,12 +1066,12 @@ func parseTranscript(
 				}
 
 				if tc.Name == "swarm" {
-					res.isSwarmCoord = true
+					entry.res.isSwarmCoord = true
 					action := unquote(tc.Args["action"])
 					switch action {
 					case "title":
 						if t := unquote(tc.Args["title"]); t != "" {
-							swarmTitle = t
+							entry.swarmTitle = t
 						}
 					case "add":
 						name := unquote(tc.Args["name"])
@@ -1044,11 +1080,11 @@ func parseTranscript(
 							brief = brief[:40]
 						}
 						if name != "" {
-							added[name] = brief
+							entry.added[name] = brief
 						}
 					case "kill":
 						if name := unquote(tc.Args["name"]); name != "" {
-							killed[name] = true
+							entry.killed[name] = true
 						}
 					}
 				} else if tc.Name == "manage_task" {
@@ -1061,69 +1097,137 @@ func parseTranscript(
 						taskID = unquote(tc.Args["task_id"])
 					}
 					if strings.EqualFold(action, "kill") && taskID != "" {
-						delete(openBgTasks, taskID)
+						delete(entry.openBgTasks, taskID)
 					}
 				} else if tc.Name == "invoke_subagent" {
-					res.isSwarmCoord = true
+					entry.res.isSwarmCoord = true
 					role := unquote(tc.Args["Role"])
 					prompt := unquote(tc.Args["Prompt"])
 					if len(prompt) > 40 {
 						prompt = prompt[:40]
 					}
 					if role != "" {
-						added[role] = prompt
+						entry.added[role] = prompt
 					}
 				}
 			}
-			lastHadTools = len(e.ToolCalls) > 0
+			entry.lastHadTools = len(e.ToolCalls) > 0
 		}
 
-		lastType = e.Type
-		lastStatus = strings.ToUpper(e.Status)
+		entry.lastType = e.Type
+		entry.lastStatus = strings.ToUpper(e.Status)
+	})
+
+	lastGrowthAt := entry.cursor.LastGrowthAt
+	if newOffset > startOffset {
+		if hadPrevious {
+			lastGrowthAt = now
+		} else if !mtime.IsZero() {
+			lastGrowthAt = mtime
+		} else {
+			lastGrowthAt = now
+		}
+	} else if lastGrowthAt.IsZero() {
+		if !mtime.IsZero() {
+			lastGrowthAt = mtime
+		} else {
+			lastGrowthAt = now
+		}
 	}
 
+	entry.cursor = TailCursor{
+		Path:         path,
+		Inode:        inode,
+		ByteOffset:   newOffset,
+		LastGrowthAt: lastGrowthAt,
+		Mtime:        mtime,
+	}
+
+	if cache != nil {
+		cache.storeBrain(path, entry)
+	}
+
+	return finaliseBrainEntry(entry, path, mtime, now, since, buckets, bucketWidth, thresholds)
+}
+
+func finaliseBrainEntry(
+	entry *brainTailEntry,
+	path string,
+	mtime time.Time,
+	now, since time.Time,
+	buckets []int,
+	bucketWidth time.Duration,
+	thresholds stateThresholds,
+) (parsedResult, string, map[string]string, map[string]bool, []EventEntry, bool) {
+	res := entry.res
 	if res.summary.LastActivity.IsZero() {
-		if info, err := os.Stat(path); err == nil {
-			res.summary.LastActivity = info.ModTime()
-		}
+		res.summary.LastActivity = mtime
 	}
 	if !since.IsZero() && res.summary.LastActivity.Before(since) {
 		return parsedResult{}, "", nil, nil, nil, false
 	}
 
+	if len(buckets) > 0 && bucketWidth > 0 {
+		totalSpan := time.Duration(len(buckets)) * bucketWidth
+		windowStart := now.Add(-totalSpan)
+		for _, h := range entry.bucketHits {
+			if !h.ts.Before(windowStart) && !h.ts.After(now) {
+				idx := int(h.ts.Sub(windowStart) / bucketWidth)
+				if idx >= 0 && idx < len(buckets) {
+					buckets[idx] += h.weight
+				}
+			}
+		}
+	}
+
 	// Derive live state from the latest transcript step + recency.
 	age := now.Sub(res.summary.LastActivity)
 	switch {
-	case strings.Contains(lastStatus, "ERROR") || strings.Contains(lastStatus, "FAIL"):
+	case strings.Contains(entry.lastStatus, "ERROR") || strings.Contains(entry.lastStatus, "FAIL"):
 		res.summary.State = StateError
-	case lastStatus == "RUNNING" || lastStatus == "PENDING" || lastStatus == "IN_PROGRESS":
+	case entry.lastStatus == "RUNNING" || entry.lastStatus == "PENDING" || entry.lastStatus == "IN_PROGRESS":
 		res.summary.State = StateWorking
-	case lastType == "USER_INPUT" && age < 2*time.Minute:
+	case entry.lastType == "USER_INPUT" && age < thresholds.workingUserTTL:
 		res.summary.State = StateWorking
-	case lastType == "PLANNER_RESPONSE" && lastHadTools && age < 90*time.Second:
+	case entry.lastType == "PLANNER_RESPONSE" && entry.lastHadTools && age < thresholds.workingToolTTL:
 		// A planner response that emitted tool calls is actively awaiting tool completion.
 		res.summary.State = StateWorking
-	case lastType == "PLANNER_RESPONSE" && !lastHadTools && age < 15*time.Minute:
+	case entry.lastType == "PLANNER_RESPONSE" && !entry.lastHadTools && age < thresholds.waitingTTL:
 		res.summary.State = StateWaiting
 	default:
 		res.summary.State = StateIdle
 	}
 
-	if len(openBgTasks) > 0 {
-		for i := len(bgTaskOrder) - 1; i >= 0; i-- {
-			if bt, ok := openBgTasks[bgTaskOrder[i]]; ok {
+	if len(entry.openBgTasks) > 0 {
+		for i := len(entry.bgTaskOrder) - 1; i >= 0; i-- {
+			if bt, ok := entry.openBgTasks[entry.bgTaskOrder[i]]; ok {
 				res.summary.BgCmdDesc = bt.desc
 				res.summary.BgCmdSince = bt.since
 				break
 			}
 		}
 		if res.summary.State == StateWaiting || res.summary.State == StateIdle ||
-			(res.summary.State == StateWorking && age >= 90*time.Second) {
+			(res.summary.State == StateWorking && age >= thresholds.workingToolTTL) {
 			res.summary.State = StateBgCmd
 		}
 	}
 
-	return res, swarmTitle, added, killed, events, true
+	res.summary.TranscriptPath = path
+	res.summary.ByteOffset = entry.cursor.ByteOffset
+	res.summary.LastGrowthAt = entry.cursor.LastGrowthAt
+
+	addedCopy := make(map[string]string, len(entry.added))
+	for k, v := range entry.added {
+		addedCopy[k] = v
+	}
+	killedCopy := make(map[string]bool, len(entry.killed))
+	for k, v := range entry.killed {
+		killedCopy[k] = v
+	}
+	eventsCopy := make([]EventEntry, len(entry.events))
+	copy(eventsCopy, entry.events)
+
+	return res, entry.swarmTitle, addedCopy, killedCopy, eventsCopy, true
 }
 
 func parseSessionLabel(content string) string {
@@ -1299,4 +1403,513 @@ func CacheHitPct(inputTokens, cacheReadTokens int64) int {
 		return 0
 	}
 	return int((cacheReadTokens * 100) / totalIn)
+}
+
+const (
+	// EnvWatchdogStallAfter configures the stall threshold before watchdog probes a flat transcript.
+	EnvWatchdogStallAfter = "FLIGHTDECK_WATCHDOG_STALL_AFTER"
+	// DefaultWatchdogStallAfter is the default watchdog stall threshold.
+	DefaultWatchdogStallAfter = 5 * time.Minute
+
+	// EnvWatchdogActiveProcs configures the comma-separated allowlist of build/test child process names
+	// that exempt a pane from watchdog stall escalation.
+	EnvWatchdogActiveProcs = "FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"
+	// DefaultWatchdogActiveProcs is the default comma-separated list of active build/test process names.
+	DefaultWatchdogActiveProcs = "go,compile,link,gcc,clang,rustc,cargo,pytest,node,tsc,make,ninja"
+
+	// DefaultWorkingUserTTL is the default recency window for StateWorking after a user turn.
+	DefaultWorkingUserTTL = 2 * time.Minute
+	// DefaultWorkingToolTTL is the default recency window for StateWorking after a tool-emitting turn.
+	DefaultWorkingToolTTL = 90 * time.Second
+	// DefaultWaitingTTL is the default recency window for StateWaiting after a non-tool planner turn.
+	DefaultWaitingTTL = 15 * time.Minute
+)
+
+type stateThresholds struct {
+	workingUserTTL time.Duration
+	workingToolTTL time.Duration
+	waitingTTL     time.Duration
+}
+
+func defaultStateThresholds() stateThresholds {
+	return stateThresholds{
+		workingUserTTL: DefaultWorkingUserTTL,
+		workingToolTTL: DefaultWorkingToolTTL,
+		waitingTTL:     DefaultWaitingTTL,
+	}
+}
+
+func resolveStateThresholds(userTTL, toolTTL, waitingTTL time.Duration) stateThresholds {
+	th := defaultStateThresholds()
+	if userTTL > 0 {
+		th.workingUserTTL = userTTL
+	}
+	if toolTTL > 0 {
+		th.workingToolTTL = toolTTL
+	}
+	if waitingTTL > 0 {
+		th.waitingTTL = waitingTTL
+	}
+	return th
+}
+
+func resolveDashGetenv(getenv func(string) string) func(string) string {
+	if getenv != nil {
+		return getenv
+	}
+	return os.Getenv
+}
+
+func readFlightdeckEnvKey(workdir, key string) string {
+	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, ".flightdeck.env"))
+	if err != nil {
+		return ""
+	}
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
+		}
+		eqIdx := strings.IndexByte(line, '=')
+		if eqIdx <= 0 {
+			continue
+		}
+		if strings.TrimSpace(line[:eqIdx]) != key {
+			continue
+		}
+		val := strings.TrimSpace(line[eqIdx+1:])
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		return strings.TrimSpace(val)
+	}
+	return ""
+}
+
+// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 4-tier precedence:
+// explicit (> 0) -> getenv(FLIGHTDECK_WATCHDOG_STALL_AFTER) -> .flightdeck.env in workdir -> DefaultWatchdogStallAfter.
+func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
+	if explicit > 0 {
+		return explicit
+	}
+	get := resolveDashGetenv(getenv)
+	if d, err := time.ParseDuration(strings.TrimSpace(get(EnvWatchdogStallAfter))); err == nil && d > 0 {
+		return d
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(readFlightdeckEnvKey(workdir, EnvWatchdogStallAfter))); err == nil && d > 0 {
+		return d
+	}
+	return DefaultWatchdogStallAfter
+}
+
+// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 4-tier precedence:
+// explicit (non-empty) -> getenv(FLIGHTDECK_WATCHDOG_ACTIVE_PROCS) -> .flightdeck.env in workdir -> DefaultWatchdogActiveProcs.
+func ResolveWatchdogActiveProcs(explicit []string, workdir string, getenv func(string) string) []string {
+	if len(explicit) > 0 {
+		if parsed := ParseActiveProcNames(strings.Join(explicit, ",")); len(parsed) > 0 {
+			return parsed
+		}
+	}
+	get := resolveDashGetenv(getenv)
+	if parsed := ParseActiveProcNames(get(EnvWatchdogActiveProcs)); len(parsed) > 0 {
+		return parsed
+	}
+	if parsed := ParseActiveProcNames(readFlightdeckEnvKey(workdir, EnvWatchdogActiveProcs)); len(parsed) > 0 {
+		return parsed
+	}
+	return ParseActiveProcNames(DefaultWatchdogActiveProcs)
+}
+
+// TailCursor tracks the incremental byte offset and file identity for a JSONL transcript.
+type TailCursor struct {
+	Path         string
+	Inode        uint64
+	ByteOffset   int64
+	LastGrowthAt time.Time
+	Mtime        time.Time
+}
+
+type bucketHit struct {
+	ts     time.Time
+	weight int
+}
+
+type brainTailEntry struct {
+	cursor       TailCursor
+	res          parsedResult
+	swarmTitle   string
+	added        map[string]string
+	killed       map[string]bool
+	events       []EventEntry
+	openBgTasks  map[string]bgTask
+	bgTaskOrder  []string
+	lastType     string
+	lastStatus   string
+	lastHadTools bool
+	bucketHits   []bucketHit
+}
+
+func newBrainTailEntry(convID string) *brainTailEntry {
+	return &brainTailEntry{
+		res: parsedResult{
+			summary: AgentSummary{
+				ID:    convID,
+				State: StateIdle,
+			},
+		},
+		added:       map[string]string{},
+		killed:      map[string]bool{},
+		openBgTasks: map[string]bgTask{},
+	}
+}
+
+// TailCache stores thread-safe incremental transcript cursors and parsed state
+// for both Antigravity and Claude Code JSONL transcripts.
+type TailCache struct {
+	mu      sync.Mutex
+	brains  map[string]*brainTailEntry
+	claude  map[string]*claudeTailEntry
+	cursors map[string]TailCursor
+}
+
+// NewTailCache constructs an empty thread-safe TailCache.
+func NewTailCache() *TailCache {
+	return &TailCache{
+		brains:  map[string]*brainTailEntry{},
+		claude:  map[string]*claudeTailEntry{},
+		cursors: map[string]TailCursor{},
+	}
+}
+
+// Cursor returns the cached TailCursor for path if present.
+func (c *TailCache) Cursor(path string) (TailCursor, bool) {
+	if c == nil {
+		return TailCursor{}, false
+	}
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur, ok := c.cursors[key]
+	return cur, ok
+}
+
+// SnapshotCursors returns a copy of all cached TailCursors keyed by cleaned path.
+func (c *TailCache) SnapshotCursors() map[string]TailCursor {
+	if c == nil {
+		return map[string]TailCursor{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]TailCursor, len(c.cursors))
+	for k, v := range c.cursors {
+		out[k] = v
+	}
+	return out
+}
+
+// Reset clears all cached cursors and parsed transcript state.
+func (c *TailCache) Reset() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.brains = map[string]*brainTailEntry{}
+	c.claude = map[string]*claudeTailEntry{}
+	c.cursors = map[string]TailCursor{}
+}
+
+func (c *TailCache) touchCursorMtime(path string, mtime time.Time) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur, ok := c.cursors[key]; ok {
+		cur.Mtime = mtime
+		c.cursors[key] = cur
+	}
+	if b, ok := c.brains[key]; ok {
+		b.cursor.Mtime = mtime
+	}
+	if cl, ok := c.claude[key]; ok {
+		cl.cursor.Mtime = mtime
+	}
+}
+
+func (c *TailCache) lookupBrain(path string, inode uint64, size int64) (*brainTailEntry, int64, bool) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.brains[key]
+	if !ok {
+		return nil, 0, false
+	}
+	if entry.cursor.Inode != inode || size < entry.cursor.ByteOffset {
+		delete(c.brains, key)
+		delete(c.cursors, key)
+		return nil, 0, true
+	}
+	return entry, entry.cursor.ByteOffset, true
+}
+
+func (c *TailCache) storeBrain(path string, entry *brainTailEntry) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.brains[key] = entry
+	c.cursors[key] = entry.cursor
+}
+
+func (c *TailCache) lookupClaude(path string, inode uint64, size int64) (*claudeTailEntry, int64, bool) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.claude[key]
+	if !ok {
+		return nil, 0, false
+	}
+	if entry.cursor.Inode != inode || size < entry.cursor.ByteOffset {
+		delete(c.claude, key)
+		delete(c.cursors, key)
+		return nil, 0, true
+	}
+	return entry, entry.cursor.ByteOffset, true
+}
+
+func (c *TailCache) storeClaude(path string, entry *claudeTailEntry) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.claude[key] = entry
+	c.cursors[key] = entry.cursor
+}
+
+func fileInode(info os.FileInfo) uint64 {
+	if info == nil {
+		return 0
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return uint64(st.Ino)
+	}
+	return 0
+}
+
+// readCompleteLines reads newline-terminated lines from r starting at startOffset,
+// invoking fn for each trimmed non-empty line, and returns the exact byte offset
+// immediately after the last complete '\n' (never advancing past a partial trailing line).
+func readCompleteLines(r io.Reader, startOffset int64, fn func(line string)) int64 {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	offset := startOffset
+	for {
+		lineBytes, err := reader.ReadBytes('\n')
+		if len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\n' {
+			offset += int64(len(lineBytes))
+			trimmed := strings.TrimSpace(string(lineBytes))
+			if trimmed != "" {
+				fn(trimmed)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return offset
+}
+
+// ProcessInfo describes a single OS process discovered by the child-tree inspector.
+type ProcessInfo struct {
+	PID     int
+	PPID    int
+	State   string
+	Comm    string
+	Cmdline string
+}
+
+// ParseActiveProcNames parses a comma-separated list of process names into a
+// deduplicated, lowercased slice.
+func ParseActiveProcNames(csv string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(csv, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+// HasActiveBuildDescendant returns true and the matching descendant ProcessInfo if
+// rootPID has any non-zombie, non-stopped descendant matching allowlist (defaulting
+// to DefaultWatchdogActiveProcs when allowlist is empty).
+func HasActiveBuildDescendant(rootPID int, allowlist []string) (bool, ProcessInfo, error) {
+	if rootPID <= 0 {
+		return false, ProcessInfo{}, nil
+	}
+	if len(allowlist) == 0 {
+		allowlist = ParseActiveProcNames(DefaultWatchdogActiveProcs)
+	}
+	allowSet := make(map[string]bool, len(allowlist))
+	for _, name := range allowlist {
+		n := strings.ToLower(strings.TrimSpace(name))
+		if n != "" {
+			allowSet[n] = true
+		}
+	}
+	if len(allowSet) == 0 {
+		return false, ProcessInfo{}, nil
+	}
+
+	descendants, err := ListDescendants(rootPID)
+	if err != nil {
+		return false, ProcessInfo{}, err
+	}
+	for _, p := range descendants {
+		if isZombieOrStoppedState(p.State) {
+			continue
+		}
+		if processMatchesAllowlist(p, allowSet) {
+			return true, p, nil
+		}
+	}
+	return false, ProcessInfo{}, nil
+}
+
+func isZombieOrStoppedState(state string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(state))
+	return strings.HasPrefix(upper, "Z") || strings.HasPrefix(upper, "T")
+}
+
+func processMatchesAllowlist(p ProcessInfo, allowSet map[string]bool) bool {
+	if comm := strings.TrimSpace(p.Comm); comm != "" {
+		base := strings.ToLower(filepath.Base(comm))
+		if allowSet[base] {
+			return true
+		}
+	}
+	if cmdline := strings.TrimSpace(p.Cmdline); cmdline != "" {
+		if fields := strings.Fields(cmdline); len(fields) > 0 {
+			base := strings.ToLower(filepath.Base(fields[0]))
+			if allowSet[base] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseLinuxProcStat parses a single /proc/<pid>/stat line, handling comm values
+// containing spaces or nested parentheses via strings.LastIndexByte(raw, ')').
+func parseLinuxProcStat(raw string) (ProcessInfo, error) {
+	openIdx := strings.IndexByte(raw, '(')
+	closeIdx := strings.LastIndexByte(raw, ')')
+	if openIdx <= 0 || closeIdx <= openIdx {
+		return ProcessInfo{}, io.ErrUnexpectedEOF
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(raw[:openIdx]))
+	if err != nil {
+		return ProcessInfo{}, err
+	}
+	comm := raw[openIdx+1 : closeIdx]
+	rest := strings.Fields(raw[closeIdx+1:])
+	if len(rest) < 2 {
+		return ProcessInfo{}, io.ErrUnexpectedEOF
+	}
+	ppid, err := strconv.Atoi(rest[1])
+	if err != nil {
+		return ProcessInfo{}, err
+	}
+	return ProcessInfo{
+		PID:   pid,
+		PPID:  ppid,
+		State: rest[0],
+		Comm:  comm,
+	}, nil
+}
+
+// parseDarwinPSOutput parses `ps -eo pid=,ppid=,stat=,comm=` output, preserving
+// spaces in the trailing comm column.
+func parseDarwinPSOutput(raw string) []ProcessInfo {
+	var out []ProcessInfo
+	for _, rawLine := range strings.Split(raw, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		pidStr, rest, ok := nextWhitespaceField(line)
+		if !ok {
+			continue
+		}
+		ppidStr, rest, ok := nextWhitespaceField(rest)
+		if !ok {
+			continue
+		}
+		stateStr, comm, ok := nextWhitespaceField(rest)
+		if !ok {
+			continue
+		}
+		pid, err := strconv.Atoi(pidStr)
+		if err != nil {
+			continue
+		}
+		ppid, err := strconv.Atoi(ppidStr)
+		if err != nil {
+			continue
+		}
+		out = append(out, ProcessInfo{
+			PID:   pid,
+			PPID:  ppid,
+			State: stateStr,
+			Comm:  strings.TrimSpace(comm),
+		})
+	}
+	return out
+}
+
+func nextWhitespaceField(s string) (field, rest string, ok bool) {
+	s = strings.TrimLeft(s, " \t")
+	if s == "" {
+		return "", "", false
+	}
+	idx := strings.IndexAny(s, " \t")
+	if idx < 0 {
+		return s, "", true
+	}
+	return s[:idx], strings.TrimLeft(s[idx:], " \t"), true
+}
+
+// findDescendantsFromList returns all transitive children of rootPID via BFS,
+// excluding rootPID itself and guarding against PPID cycles.
+func findDescendantsFromList(rootPID int, all []ProcessInfo) []ProcessInfo {
+	if rootPID <= 0 || len(all) == 0 {
+		return nil
+	}
+	childrenByPPID := make(map[int][]ProcessInfo, len(all))
+	for _, p := range all {
+		childrenByPPID[p.PPID] = append(childrenByPPID[p.PPID], p)
+	}
+
+	var descendants []ProcessInfo
+	queue := []int{rootPID}
+	visited := map[int]bool{rootPID: true}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range childrenByPPID[cur] {
+			if visited[child.PID] {
+				continue
+			}
+			visited[child.PID] = true
+			descendants = append(descendants, child)
+			queue = append(queue, child.PID)
+		}
+	}
+	return descendants
 }
