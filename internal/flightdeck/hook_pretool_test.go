@@ -249,6 +249,10 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 		"CLAUDE_ENV_FILE":                claudeEnvFile,
 		"FLIGHTDECK_PORT_BASE":           "42000",
 		"FLIGHTDECK_PORT_STRIDE":         "20",
+		"FLIGHTDECK_WORKTREE_SLOT":       "1",
+		"FLIGHTDECK_PORT_HTTP":           "42000",
+		"FLIGHTDECK_PORT_MCP":            "42001",
+		"FLIGHTDECK_PORT_METRICS":        "42002",
 		"FLIGHTDECK_SCRATCH_DIR":         filepath.Join(tmp, "scratch"),
 		"FLIGHTDECK_RESET_BRIEFING":      briefingPath,
 		"FLIGHTDECK_MAX_PARALLEL_BUILDERS": "4",
@@ -264,6 +268,16 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	}
 	if !strings.Contains(string(envContent), "export FLIGHTDECK_PORT_BASE='42000'\n") {
 		t.Fatalf("missing FLIGHTDECK_PORT_BASE export in %q", string(envContent))
+	}
+	for _, wantExport := range []string{
+		"export FLIGHTDECK_WORKTREE_SLOT='1'\n",
+		"export FLIGHTDECK_PORT_HTTP='42000'\n",
+		"export FLIGHTDECK_PORT_MCP='42001'\n",
+		"export FLIGHTDECK_PORT_METRICS='42002'\n",
+	} {
+		if !strings.Contains(string(envContent), wantExport) {
+			t.Fatalf("missing %q in %q", wantExport, string(envContent))
+		}
 	}
 
 	// 2. Briefing injected once and atomically renamed to .injected.
