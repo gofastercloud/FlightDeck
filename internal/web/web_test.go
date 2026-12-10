@@ -894,7 +894,7 @@ func TestServerBasePathRouting(t *testing.T) {
 	legacySWReq.Host = "127.0.0.1:19501"
 	legacySWRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(legacySWRec, legacySWReq)
-	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v7") {
+	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v8") {
 		t.Fatalf("GET /flightdeck/sw.js: status=%d", legacySWRec.Code)
 	}
 

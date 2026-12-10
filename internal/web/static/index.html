@@ -14,6 +14,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
+  <script src="./mermaid.js" defer></script>
 </head>
 <body>
   <div class="app-shell" data-active-tab="inbox">
@@ -24,6 +25,7 @@
         <span id="sse-pill" class="pill pill-muted">Connecting</span>
       </div>
       <div class="topbar-actions">
+        <button id="status-update-btn" class="btn btn-ghost btn-sm" type="button">Status</button>
         <button id="desktop-stats-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Stats</button>
         <button id="settings-toggle" class="icon-btn" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">
           <svg class="icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -166,6 +168,7 @@
             <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-since="30d">30d</button>
             <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-since="all">All</button>
           </div>
+          <select id="stats-project-select" class="select stats-project-select" aria-label="Stats project" hidden></select>
         </div>
         <div id="stats-meta" class="stats-meta"></div>
         <div id="stats-warnings" class="stats-warnings" role="status" hidden></div>
@@ -226,6 +229,40 @@
         <span class="nav-label">Stats</span>
       </button>
     </nav>
+
+    <section id="status-modal" class="status-modal" role="dialog" aria-modal="true" aria-labelledby="status-modal-title" hidden>
+      <div class="status-modal-backdrop" id="status-modal-backdrop"></div>
+      <div class="status-modal-sheet">
+        <header class="status-modal-header">
+          <h2 id="status-modal-title" class="status-modal-title">Status Update</h2>
+          <div class="status-modal-header-actions">
+            <button id="summary-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+            <button id="status-modal-close-btn" class="btn btn-ghost btn-sm" type="button">Done</button>
+          </div>
+        </header>
+        <div class="status-modal-controls">
+          <select id="summary-project-select" class="select status-select" aria-label="Filter by project">
+            <option value="">Auto (Current)</option>
+          </select>
+          <select id="summary-limit-select" class="select status-select" aria-label="Item limit">
+            <option value="5">Last 5</option>
+            <option value="10" selected>Last 10</option>
+            <option value="20">Last 20</option>
+            <option value="30">Last 30</option>
+          </select>
+          <div id="summary-format-group" class="segmented" role="tablist" aria-label="Summary format">
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-summary-format="markdown">Markdown</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-summary-format="text">Text</button>
+          </div>
+        </div>
+        <div id="summary-meta" class="stats-meta"></div>
+        <div id="summary-body" class="status-modal-body"></div>
+        <footer class="status-modal-footer">
+          <button id="summary-copy-btn" class="btn btn-primary" type="button">Copy Update</button>
+          <button id="summary-share-btn" class="btn" type="button" hidden>Share</button>
+        </footer>
+      </div>
+    </section>
 
     <div id="toast-region" class="toast-region" aria-live="polite"></div>
   </div>

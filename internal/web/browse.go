@@ -55,6 +55,8 @@ type SessionWorkspaceResolver interface {
 // browser whitelist:
 //   - root *.md (no slash, ends in .md)
 //   - docs/**/*.md
+//   - security/**/*.{md,mmd,yaml,yml,json}
+//   - architecture/**/*.{md,mmd,yaml,yml,json}
 //   - .bsq/contracts/*.json, .flightdeck/contracts/*.json
 //   - .bsq/verdicts/*.json, .flightdeck/verdicts/*.json
 //
@@ -91,27 +93,40 @@ func ValidateDocPath(relPath string) (string, error) {
 	return cleaned, nil
 }
 
+func hasAllowedStructuredDocExt(lower string) bool {
+	return strings.HasSuffix(lower, ".md") ||
+		strings.HasSuffix(lower, ".mmd") ||
+		strings.HasSuffix(lower, ".yaml") ||
+		strings.HasSuffix(lower, ".yml") ||
+		strings.HasSuffix(lower, ".json")
+}
+
 func matchesDocWhitelist(p string) bool {
+	lower := strings.ToLower(p)
 	// 1. Root *.md (no slash).
-	if !strings.Contains(p, "/") && strings.HasSuffix(strings.ToLower(p), ".md") {
+	if !strings.Contains(p, "/") && strings.HasSuffix(lower, ".md") {
 		return true
 	}
 	// 2. docs/**/*.md (at least one file under docs/).
-	if strings.HasPrefix(p, "docs/") && strings.HasSuffix(strings.ToLower(p), ".md") {
+	if strings.HasPrefix(p, "docs/") && strings.HasSuffix(lower, ".md") {
 		return true
 	}
-	// 3. .bsq/contracts/*.json and .flightdeck/contracts/*.json (single level).
+	// 3. security/** and architecture/** with allowed doc/diagram extensions.
+	if (strings.HasPrefix(p, "security/") || strings.HasPrefix(p, "architecture/")) && hasAllowedStructuredDocExt(lower) {
+		return true
+	}
+	// 4. .bsq/contracts/*.json and .flightdeck/contracts/*.json (single level).
 	for _, prefix := range []string{".bsq/contracts/", ".flightdeck/contracts/"} {
-		if strings.HasPrefix(p, prefix) && strings.HasSuffix(strings.ToLower(p), ".json") {
+		if strings.HasPrefix(p, prefix) && strings.HasSuffix(lower, ".json") {
 			rest := strings.TrimPrefix(p, prefix)
 			if rest != "" && !strings.Contains(rest, "/") {
 				return true
 			}
 		}
 	}
-	// 4. .bsq/verdicts/*.json and .flightdeck/verdicts/*.json (single level).
+	// 5. .bsq/verdicts/*.json and .flightdeck/verdicts/*.json (single level).
 	for _, prefix := range []string{".bsq/verdicts/", ".flightdeck/verdicts/"} {
-		if strings.HasPrefix(p, prefix) && strings.HasSuffix(strings.ToLower(p), ".json") {
+		if strings.HasPrefix(p, prefix) && strings.HasSuffix(lower, ".json") {
 			rest := strings.TrimPrefix(p, prefix)
 			if rest != "" && !strings.Contains(rest, "/") {
 				return true
@@ -183,26 +198,28 @@ func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, ma
 		}
 	}
 
-	// 2. docs/**/*.md
-	docsDir := filepath.Join(resolvedRoot, "docs")
-	if resolvedDocs, err := filepath.EvalSymlinks(docsDir); err == nil && isWithinResolvedRoot(resolvedRoot, resolvedDocs) {
-		_ = filepath.WalkDir(resolvedDocs, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() {
+	// 2 & 3. docs/**/*.md, security/**, architecture/**
+	for _, dirName := range []string{"docs", "security", "architecture"} {
+		subDir := filepath.Join(resolvedRoot, dirName)
+		if resolvedDir, err := filepath.EvalSymlinks(subDir); err == nil && isWithinResolvedRoot(resolvedRoot, resolvedDir) {
+			_ = filepath.WalkDir(resolvedDir, func(p string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() {
+					return nil
+				}
+				relFromDir, err := filepath.Rel(resolvedDir, p)
+				if err != nil {
+					return nil
+				}
+				rel := path.Join(dirName, filepath.ToSlash(relFromDir))
+				if _, vErr := ValidateDocPath(rel); vErr != nil {
+					return nil
+				}
+				if docEntry, ok := statSafeDoc(resolvedRoot, rel); ok {
+					entries = append(entries, docEntry)
+				}
 				return nil
-			}
-			relFromDocs, err := filepath.Rel(resolvedDocs, p)
-			if err != nil {
-				return nil
-			}
-			rel := path.Join("docs", filepath.ToSlash(relFromDocs))
-			if _, vErr := ValidateDocPath(rel); vErr != nil {
-				return nil
-			}
-			if docEntry, ok := statSafeDoc(resolvedRoot, rel); ok {
-				entries = append(entries, docEntry)
-			}
-			return nil
-		})
+			})
+		}
 	}
 
 	// 3 & 4. .bsq/{contracts,verdicts}/*.json and .flightdeck/{contracts,verdicts}/*.json
@@ -397,7 +414,7 @@ func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, m
 		return nil, err
 	}
 	// List candidate files safely using find in the workspace root.
-	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' -o -path './.flightdeck/contracts/*.json' -o -path './.flightdeck/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
+	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './security/*.mmd' -o -path './security/*/*.mmd' -o -path './security/*.yaml' -o -path './security/*/*.yaml' -o -path './security/*.yml' -o -path './security/*/*.yml' -o -path './security/*.json' -o -path './security/*/*.json' -o -path './architecture/*.mmd' -o -path './architecture/*/*.mmd' -o -path './architecture/*.yaml' -o -path './architecture/*/*.yaml' -o -path './architecture/*.yml' -o -path './architecture/*/*.yml' -o -path './architecture/*.json' -o -path './architecture/*/*.json' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' -o -path './.flightdeck/contracts/*.json' -o -path './.flightdeck/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
 	out, err := b.Remote.RunRemote(ctx, host, session, cmd)
 	if err != nil {
 		return nil, err

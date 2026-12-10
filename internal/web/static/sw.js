@@ -1,7 +1,7 @@
 /* BorderSquirrel Service Worker — static shell cache, Web Push & Badging. */
 'use strict';
 
-const CACHE_NAME = 'bsq-shell-v7';
+const CACHE_NAME = 'bsq-shell-v8';
 const API_SEGMENT = 'api/';
 const INDEX_PATH = './index.html';
 const DEFAULT_DEEP_LINK = './';
@@ -13,6 +13,7 @@ const STATIC_SHELL_URLS = [
   './index.html',
   './styles.css',
   './app.js',
+  './mermaid.js',
   './manifest.webmanifest',
   './icons/icon-32.png',
   './icons/icon-180.png',

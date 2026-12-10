@@ -99,8 +99,8 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if manifest["scope"] != "./" {
 		t.Errorf("manifest scope = %v, want ./", manifest["scope"])
 	}
-	if !strings.Contains(swRec.Body.String(), "bsq-shell-v7") {
-		t.Errorf("GET /sw.js: expected bsq-shell-v7 cache key")
+	if !strings.Contains(swRec.Body.String(), "bsq-shell-v8") {
+		t.Errorf("GET /sw.js: expected bsq-shell-v8 cache key")
 	}
 }
 
@@ -197,7 +197,7 @@ func TestStaticIndexHTMLCSPCompliance(t *testing.T) {
 		if body != "" {
 			t.Errorf("index.html contains inline <script> body: %q", body)
 		}
-		if !strings.Contains(attrs, `src="./app.js"`) {
+		if !strings.Contains(attrs, `src="./app.js"`) && !strings.Contains(attrs, `src="./mermaid.js"`) {
 			t.Errorf("unexpected <script> attributes: %q", attrs)
 		}
 	}
@@ -378,8 +378,8 @@ func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
 			t.Errorf("formatDocSize missing %q", want)
 		}
 	}
-	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v7") {
-		t.Error("service worker cache must be bsq-shell-v7")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v8") {
+		t.Error("service worker cache must be bsq-shell-v8")
 	}
 }
 
@@ -517,6 +517,44 @@ func TestStaticApprovalResyncAndSWTag(t *testing.T) {
 	} {
 		if !strings.Contains(sw, want) {
 			t.Errorf("sw.js missing %q", want)
+		}
+	}
+}
+
+func TestStaticPWAExperienceControlsAndMermaidCSP(t *testing.T) {
+	t.Parallel()
+	idx := fetchStatic(t, "/index.html")
+	for _, want := range []string{
+		`src="./mermaid.js"`,
+		`id="status-update-btn"`,
+		`id="status-modal"`,
+		`id="stats-project-select"`,
+		`id="summary-copy-btn"`,
+	} {
+		if !strings.Contains(idx, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	mmd := fetchStatic(t, "/mermaid.js")
+	if strings.Contains(mmd, ".innerHTML") {
+		t.Error("mermaid.js must not use .innerHTML")
+	}
+	if strings.Contains(mmd, "eval(") {
+		t.Error("mermaid.js must not use eval(")
+	}
+	if !strings.Contains(mmd, "createElementNS") || !strings.Contains(mmd, "BSQMermaid") {
+		t.Error("mermaid.js missing expected SVG DOM builder or BSQMermaid export")
+	}
+
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{
+		`./api/v1/summary`,
+		`BSQMermaid.render`,
+		`syncFleetProjects`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
 		}
 	}
 }

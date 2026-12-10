@@ -292,3 +292,42 @@ func TestStatsEndpointsBasePathAuthMethodAndError(t *testing.T) {
 		}
 	})
 }
+
+type stubFleetForStats struct {
+	report bsq.FleetReport
+}
+
+func (f stubFleetForStats) Discover(_ context.Context, _ string) bsq.FleetReport {
+	return f.report
+}
+
+func TestStatsWindowAliasAndFleetProjectAutoDetect(t *testing.T) {
+	t.Parallel()
+
+	stub := &stubStatsProvider{report: sampleStatsReport()}
+	fleet := stubFleetForStats{
+		report: bsq.FleetReport{
+			Sessions: []bsq.FleetSession{
+				{Host: "local", Session: "FD-Idle", Project: "idle-proj", State: "idle"},
+				{Host: "local", Session: "FD-Active", Project: "bordersquirrel", State: "working"},
+			},
+		},
+	}
+	srv := NewServer(Config{}, ServerDependencies{
+		Stats: stub,
+		Fleet: fleet,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/stats?scope=project&window=30d", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/stats: status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if stub.lastOpts.Since != "30d" {
+		t.Errorf("Since = %q, want 30d", stub.lastOpts.Since)
+	}
+	if stub.lastOpts.Project != "bordersquirrel" {
+		t.Errorf("Project = %q, want bordersquirrel", stub.lastOpts.Project)
+	}
+}
