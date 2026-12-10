@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-10
+
+### Added
+- **Polyglot 6-Language Support, Web Framework Skills & Unified Standards Analyser (`#153`)**:
+  - Extended `bsq lint` auto-detection to **Rust** (`cargo check`, `clippy`, `rustfmt`, `rust-analyzer`) and **Java** (`mvn`, `gradle`, `checkstyle`, `spotbugs`, `jdtls`) alongside Go, Python (`ruff`, `ty`/`pyright`, `pytest`), and JS/TS (`tsc`, `eslint`, `biome`).
+  - Added 15 embedded progressive-disclosure `SKILL.md` packs (`go`, `python`, `javascript`, `typescript`, `rust`, `java`, `react-nextjs`, `vue-nuxt`, `svelte-sveltekit`, `astro`, `tailwind-modern-css`, `fastapi`, `spring-boot`, `axum`, `hono-express`) symlinked cleanly into `.agents/skills/` and `.claude/skills/`.
+  - Added unified `bsq standards init|analyze|show [--mode code|publishing|auto]` generating `.bsq/standards.md`, `.bsq/publishing-standards.md`, and optional `.bsq/linters.json` / `.vale.ini`, backed by a monotonic 4-tier loader (`org > repo > user > built-in`).
+- **First-Class Scheduled Orders & Built-in `--acorn hostmaster` (`#157`)**:
+  - Added a pure-stdlib 5-field cron parser with `timezone` and `@hourly`/`@daily`/`@weekly`/`@monthly` macros, backwards-compatible `interval` support, idempotent run ledger + dedupe window + `bsq orders history`, Acorn-bound orders (`acorn`, `sources`, `approval: auto|pwa-faceid`), native OS calendar timers (`systemd --user` `OnCalendar` and macOS `launchd` `StartCalendarInterval`), and `bsq watch` scheduled orders tick.
+  - Added the built-in `--acorn hostmaster` cartridge with deterministic Layer-1 verification (`bsq acorn check hostmaster`) and monotonic publishing standards integration.
+- **First-Party `--acorn web-agency` Cartridge (`#162`)**:
+  - Added the built-in `--acorn web-agency` brief-to-site web design & engineering cartridge (`Creative Director`, `Design Systems Architect`, `Page/Component Builders`, and `Design, A11y & Perf Critic`) with progressive-disclosure `modern-web-craft` and `provider-aware-imagery` skills and `BSQ_PORT_HTTP` live preview.
+  - Added pure-Go Layer-1 HTML/a11y/link/CWV verification plus an optional loopback-only Lighthouse verifier (`bsq acorn check web-agency`) and monotonic coding + publishing standards integration.
+- **Third-Party Acorn Lifecycle, Authoring Guide & `acorn-builder` Skill (`#166`)**:
+  - Added fail-closed `bsq acorn install <git-url|local-path>[@tag|@sha]`, `bsq acorn remove <name>`, and `bsq acorn verify <name|path>` with zero-execution Git staging, `.git/` stripping, and source-tier labels (`org-pack`/`user`/`built-in`) in `bsq acorn list`.
+  - Added the embedded `acorn-builder` progressive-disclosure skill and [docs/acorns-authoring.md](docs/acorns-authoring.md) authoring guide.
+
 ## [0.9.2] - 2026-12-10
 
 ### Added

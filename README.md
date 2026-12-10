@@ -50,9 +50,10 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
 - **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
 - **Crash-Durable Run Ledger & Watchdog (`bsq ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `bsq reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
-- **Pluggable Linters (`bsq lint`):** Auto-detected adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`), and JS/TS (`biome`/`eslint`, `tsc --noEmit`) plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push`:
+- **Pluggable 6-Language Linters (`bsq lint`) & Unified Standards (`bsq standards`):** Auto-detected adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`, `pytest`), JS/TS (`biome`/`eslint`, `tsc --noEmit`), Rust (`cargo check`, `clippy`, `rustfmt`, `rust-analyzer`), and Java (`mvn`, `gradle`, `checkstyle`, `spotbugs`, `jdtls`) plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push`. Run `bsq standards init|analyze|show [--mode code|publishing|auto]` to generate `.bsq/standards.md`, `.bsq/publishing-standards.md`, and optional `.bsq/linters.json` / `.vale.ini` (4-tier monotonic loader: `org > repo > user > built-in`), backed by 15 embedded progressive-disclosure `SKILL.md` packs (`go`, `python`, `javascript`, `typescript`, `rust`, `java`, `react-nextjs`, `vue-nuxt`, `svelte-sveltekit`, `astro`, `tailwind-modern-css`, `fastapi`, `spring-boot`, `axum`, `hono-express`).
   ```bash
   bsq lint [--workdir .] [--org-pack /path/to/pack] [--changed-only] [--skip-builtin] [--json]
+  bsq standards init --mode auto
   ```
 
 ## Acorns Cartridge Engine (`--acorn`)
@@ -60,11 +61,14 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
 BorderSquirrel supports optional declarative domain cartridges (`--acorn <name>` / `BSQ_ACORN=<name>`) that adapt role personas, skills, `WorktreeGrant` globs, Layer-1 checks, and runtime ports for specialised workflows. Omitting `--acorn` guarantees zero-pollution behaviour: the pure software factory runs completely untouched.
 
 ```bash
-bsq acorn list                        # list available built-in, user, and org cartridges
-bsq acorn show threat-model           # inspect persona overlays, grants, and Layer-1 checks
-bsq doctor --acorn threat-model       # verify optional/required binaries for a cartridge
-bsq up --acorn threat-model           # launch a 4-pane workspace with the cartridge active
-bsq acorn check studio-density .      # run deterministic Layer-1 cartridge checks directly
+bsq acorn list                                    # list built-in, user, and org-pack cartridges
+bsq acorn show threat-model                       # inspect persona overlays, grants, and Layer-1 checks
+bsq doctor --acorn threat-model                   # verify optional/required binaries for a cartridge
+bsq up --acorn threat-model                       # launch a 4-pane workspace with the cartridge active
+bsq acorn check web-agency .                      # run deterministic Layer-1 cartridge checks directly
+bsq acorn install <git-url|path>@v1.0.0           # fail-closed third-party Acorn install (tag/SHA pinned)
+bsq acorn verify <name|path>                      # validate cartridge manifest, grants, and skills
+bsq acorn remove <name>                           # remove a user-installed Acorn
 ```
 
 | Cartridge | Purpose | Writes / Locks | Critic & Deterministic Checks |
@@ -72,17 +76,20 @@ bsq acorn check studio-density .      # run deterministic Layer-1 cartridge chec
 | `threat-model` | STRIDE, OWASP Agentic Top 10 (`ASI01`–`ASI10`), CSA MAESTRO, Mermaid DFDs, SARIF 2.1.0 | Read-only repo; writes restricted to `security/**` | Blind Red-Team Critic + `threat-model` SARIF / MITRE / `file:line` anchor verifier |
 | `press` | Long-form books & technical monographs (`chapters/ch-XX.{qmd,typ}`) | Locked style bible & glossary | Blind Continuity & Copy Critic + optional `vale` / `typst` / `quarto` |
 | `studio` | Executive decks & visual explainers (`slides/NN-<section>.md`, `charts/*.svg`, `panels/level-N.js`) | Locked `theme/*` | Blind Pyramid Principle Exec Critic + `studio-density` (`<=5` bullets, `<=45` words/slide) + `studio-overflow` (`BSQ_PORT_HTTP`) |
+| `hostmaster` | Scheduled editorial/research briefings & Acorn-bound digests | Output/digest paths + monotonic publishing standards | Deterministic `bsq acorn check hostmaster` + publishing Critic |
+| `web-agency` | Brief-to-site web design & engineering (`Creative Director`, `Design Systems Architect`, `Page/Component Builders`) | `BSQ_PORT_HTTP` live preview + `modern-web-craft` / `provider-aware-imagery` skills | Design, A11y & Perf Critic + pure-Go Layer-1 HTML/a11y/link/CWV & optional loopback Lighthouse (`bsq acorn check web-agency`) |
 
-Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins. For reproducible local demo footage (`vhs` + `ffmpeg` via `demo-builder`), see [demos/acorns/README.md](demos/acorns/README.md).
+Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins. Third-party Acorns install fail-closed via zero-execution Git staging (`.git/` stripped), and you can scaffold your own with the embedded `acorn-builder` skill and [docs/acorns-authoring.md](docs/acorns-authoring.md). For reproducible local demo footage (`vhs` + `ffmpeg` via `demo-builder`), see [demos/acorns/README.md](demos/acorns/README.md).
 
 ## Always-On Watch, Orders, GitHub App & Org Packs
 
-- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) are persisted in the ledger:
+- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Recurring and scheduled orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) support 5-field cron expressions (`timezone`, `@hourly`/`@daily`/`@weekly`/`@monthly`), Acorn bindings (`acorn`, `sources`, `approval: auto|pwa-faceid`), idempotent ledger dedupe (`bsq orders history`), and native OS calendar timers (`systemd --user` `OnCalendar` / macOS `launchd` `StartCalendarInterval`):
   ```bash
   bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--max-concurrent 2] [--once] [--dry-run] [--json]
   bsq watch daemon install             # install launchd / systemd --user daemon (hobby-pi friendly)
   bsq orders list                      # inspect built-in and .bsq/orders.json schedules
   bsq orders run --due                 # execute due recurring orders now
+  bsq orders history                   # inspect idempotent scheduled order run ledger
   bsq orders daemon install            # install launchd / systemd --user orders timer
   ```
 - **Native GitHub App Auth (Optional, `gh` CLI Fallback):** For unattended daemons (`bsq watch`, `bsq prs`, `bsq issues`, `bsq mq`), place `github-app.env` and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR` / `$XDG_CONFIG_HOME/bsq`) with `chmod 0600` and verify with `bsq doctor`. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
@@ -185,7 +192,8 @@ bsq stats [--scope repo|project|user|team] [--project myproj] [--since 24h|7d|30
 bsq retro [--last 2] [--json|--jsonl]
 
 # Hardened Controls, Review & Snippets
-bsq acorn <list|show|check>
+bsq acorn <list|show|check|install|verify|remove>
+bsq standards <init|analyze|show> [--mode code|publishing|auto]
 bsq grant <init-key|issue|verify|show>
 bsq verify-and-land <PR#> [--dry-run]
 bsq mq <enqueue|status|run|eject|pause|resume>
@@ -197,7 +205,7 @@ bsq reset [orchestrator|agents|fleet|prs|issues|tests]
 
 # Always-On Daemon & Orders
 bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
-bsq orders <list|run --due|daemon install>
+bsq orders <list|run --due|history|daemon install>
 ```
 
 ## Configuration Precedence (4-Tier)
