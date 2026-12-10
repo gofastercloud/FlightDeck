@@ -167,6 +167,10 @@ func Detect(workdir string) []string {
 		add("go")
 	}
 
+	if regularFileExists(filepath.Join(workdir, "acorn.json")) {
+		add("acorn-builder")
+	}
+
 	for _, pyManifest := range []string{"pyproject.toml", "requirements.txt"} {
 		path := filepath.Join(workdir, pyManifest)
 		if raw, readErr := os.ReadFile(path); readErr == nil {
