@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/acorn"
 )
 
 const (
@@ -74,6 +76,7 @@ type LinterCommandRunner func(ctx context.Context, workdir, bin string, args []s
 type LinterRunOptions struct {
 	Workdir     string
 	OrgPackDir  string
+	Acorn       string
 	Files       []string
 	ChangedOnly bool
 	SkipBuiltin bool
@@ -155,10 +158,40 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 		timeout = defaultLinterTimeout
 	}
 
-	mergedCustom, err := LoadMergedLinters(workdir, opts.OrgPackDir, opts.Getenv)
+	activeAcorn, err := LoadActiveAcorn(opts.Acorn, workdir, opts.OrgPackDir, opts.Getenv)
 	if err != nil {
 		return LinterSuiteResult{}, err
 	}
+
+	var mergedCustom []OrgPackLinter
+	if activeAcorn == nil {
+		mergedCustom, err = LoadMergedLinters(workdir, opts.OrgPackDir, opts.Getenv)
+		if err != nil {
+			return LinterSuiteResult{}, err
+		}
+	} else {
+		var orgLinters []OrgPackLinter
+		if resolvedOrg := ResolveOrgPackDir(opts.OrgPackDir, workdir, opts.Getenv); resolvedOrg != "" {
+			pack, packErr := LoadOrgPack(resolvedOrg)
+			if packErr != nil {
+				return LinterSuiteResult{}, packErr
+			}
+			if pack != nil {
+				orgLinters = pack.Linters
+			}
+		}
+		repoLinters, repoErr := LoadRepoLinters(workdir)
+		if repoErr != nil {
+			return LinterSuiteResult{}, repoErr
+		}
+		acornLinters := AcornLayer1Linters(activeAcorn)
+		combined := make([]OrgPackLinter, 0, len(acornLinters)+len(repoLinters))
+		combined = append(combined, acornLinters...)
+		combined = append(combined, repoLinters...)
+		mergedCustom = MergeOrgAndRepoLinters(orgLinters, combined)
+	}
+
+	skipBuiltin := opts.SkipBuiltin || (activeAcorn != nil && activeAcorn.Manifest.ArtifactMode != "" && activeAcorn.Manifest.ArtifactMode != acorn.ArtifactModeCode)
 
 	var adapters []LinterAdapter
 	severityOverrides := make(map[string]FindingSeverity)
@@ -171,7 +204,7 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 		}
 		adapters = append(adapters, NewCustomLinterAdapter(cfg, lookPath, cmdRunner, timeout))
 	}
-	if !opts.SkipBuiltin {
+	if !skipBuiltin {
 		builtins := builtinLinterAdapters(workdir, lookPath, cmdRunner, timeout)
 		for _, b := range builtins {
 			if override, ok := severityOverrides[strings.ToLower(strings.TrimSpace(b.Name()))]; ok && override == SeverityBlocking {
