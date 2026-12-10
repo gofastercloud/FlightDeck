@@ -369,8 +369,16 @@ func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 			if sub == "pr" && (act == "list" || act == "view" || act == "status") {
 				return nil
 			}
-			if allowGHIssue && sub == "issue" && (act == "list" || act == "view" || act == "status") {
-				return nil
+			if allowGHIssue {
+				if sub == "issue" && isAllowedPMGHIssueAction(act) {
+					return nil
+				}
+				if sub == "label" && isAllowedPMGHLabelAction(act) {
+					return nil
+				}
+				if sub == "api" && isAllowedPMGHAPICall(cmd.Args[2:]) {
+					return nil
+				}
 			}
 		}
 		return fmt.Errorf("gh subcommand %v is not permitted for this role", cmd.Args[1:])
@@ -382,6 +390,79 @@ func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 		return fmt.Errorf("git %q is not permitted for this role", sub)
 	default:
 		return fmt.Errorf("command %q is not permitted for this role", bin)
+	}
+}
+
+func isAllowedPMGHIssueAction(act string) bool {
+	switch act {
+	case "list", "view", "status", "create", "edit", "comment",
+		"close", "reopen", "lock", "unlock", "pin", "unpin", "develop":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedPMGHLabelAction(act string) bool {
+	switch act {
+	case "list", "create", "edit", "clone", "delete":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedPMGHAPICall(args []string) bool {
+	var endpoints []string
+	skipNext := false
+	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if a == "--" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			switch a {
+			case "-X", "--method", "-f", "--field", "-F", "--raw-field",
+				"-H", "--header", "-q", "--jq", "-t", "--template",
+				"--cache", "--hostname", "--input", "-p", "--preview":
+				skipNext = true
+			}
+			continue
+		}
+		endpoints = append(endpoints, a)
+	}
+	if len(endpoints) != 1 {
+		return false
+	}
+	return isAllowedPMGHAPIEndpoint(endpoints[0])
+}
+
+func isAllowedPMGHAPIEndpoint(raw string) bool {
+	ep := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(ep, '?'); idx >= 0 {
+		ep = ep[:idx]
+	}
+	ep = strings.Trim(ep, "/")
+	if ep == "" {
+		return false
+	}
+	parts := strings.Split(ep, "/")
+	if len(parts) < 4 || parts[0] != "repos" {
+		return false
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	switch parts[3] {
+	case "milestones", "issues", "labels":
+		return true
+	default:
+		return false
 	}
 }
 

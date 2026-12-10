@@ -539,3 +539,70 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 		t.Fatalf("expected wrapper hook installed, got %q (err=%v)", string(installed), err)
 	}
 }
+
+func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
+	wt := t.TempDir()
+	env := testEnvLookup(map[string]string{
+		"FLIGHTDECK_ROLE": RolePM,
+	})
+
+	// 1. Agy allow: gh issue create & gh api milestones
+	for _, cmd := range []string{
+		`gh issue create --title "Wave 2"`,
+		`gh label create mod:cli`,
+		`gh api repos/gofastercloud/FlightDeck/milestones -X POST -f title="v0.5.0"`,
+		`flightdeck fleet status --project Alpha`,
+	} {
+		var out bytes.Buffer
+		payload := `{"cwd":` + `"` + wt + `"` + `,"toolCall":{"name":"run_command","args":{"CommandLine":` + mustJSONString(cmd) + `}}}`
+		RunHook("pre-tool-use", strings.NewReader(payload), &out, "/dev/null", env)
+		if out.String() != "{}\n" {
+			t.Fatalf("agy PM allow %q = %q, want \"{}\\\\n\"", cmd, out.String())
+		}
+	}
+
+	// 2. Agy deny: gh pr merge & edit_file
+	for _, payload := range []string{
+		`{"cwd":` + `"` + wt + `"` + `,"toolCall":{"name":"run_command","args":{"CommandLine":"gh pr merge 12 --squash"}}}`,
+		`{"cwd":` + `"` + wt + `"` + `,"toolCall":{"name":"edit_file","args":{"Path":"README.md"}}}`,
+	} {
+		var out bytes.Buffer
+		RunHook("pre-tool-use", strings.NewReader(payload), &out, "/dev/null", env)
+		var resp map[string]string
+		if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal agy PM deny %q: %v", out.String(), err)
+		}
+		if resp["decision"] != "deny" {
+			t.Fatalf("expected agy PM deny for %s, got %+v", payload, resp)
+		}
+	}
+
+	// 3. Claude allow -> empty stdout
+	var claudeOut bytes.Buffer
+	claudeAllow := `{"session_id":"s1","hook_event_name":"PreToolUse","cwd":` + `"` + wt + `"` + `,"tool_name":"Bash","tool_input":{"command":"gh issue edit 5 --add-label dispatched"}}`
+	RunHook("pre-tool-use", strings.NewReader(claudeAllow), &claudeOut, "/dev/null", env)
+	if claudeOut.String() != "" {
+		t.Fatalf("claude PM allow = %q, want empty stdout", claudeOut.String())
+	}
+
+	// 4. Claude deny -> permissionDecision == "deny"
+	claudeOut.Reset()
+	claudeDeny := `{"session_id":"s1","hook_event_name":"PreToolUse","cwd":` + `"` + wt + `"` + `,"tool_name":"Bash","tool_input":{"command":"gh pr merge 5"}}`
+	RunHook("pre-tool-use", strings.NewReader(claudeDeny), &claudeOut, "/dev/null", env)
+	var claudeResp struct {
+		HookSpecificOutput struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(claudeOut.Bytes(), &claudeResp); err != nil {
+		t.Fatalf("unmarshal claude PM deny %q: %v", claudeOut.String(), err)
+	}
+	if claudeResp.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("expected claude PM deny, got %+v", claudeResp)
+	}
+}
+
+func mustJSONString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
