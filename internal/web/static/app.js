@@ -1,0 +1,1281 @@
+/* FlightDeck Console — embedded vanilla PWA client. */
+'use strict';
+
+(() => {
+  const HTTP_CONFLICT = 409;
+  const HTTP_OK_MIN = 200;
+  const HTTP_OK_MAX = 299;
+  const SSE_RECONNECT_DELAY_MS = 3000;
+  const TOAST_DURATION_MS = 4000;
+  const EXCERPT_PREVIEW_LINES = 6;
+  const MAX_RESOLVED_HISTORY = 20;
+  const UUID_BYTE_COUNT = 16;
+  const HTTP_JSON_HEADER = 'application/json';
+
+  const CHANNEL_REX_OSC = 'rex_osc';
+  const KIND_AUTH = 'auth';
+  const KIND_PERMISSION = 'permission';
+  const CRITIC_WATCHDOG_RE = /\b(critic|watchdog|circuit[-_ ]?breaker|3[-_ ]?strike|mq_conflict)\b/i;
+  const OPTION_LINE_RE = /^\s*([1-9])[.)]\s+(.+)$/;
+
+  const state = {
+    activeTab: 'inbox',
+    detailMode: 'browse',
+    approvals: [],
+    expandedApprovals: new Set(),
+    optimisticPending: new Set(),
+    highlightedApprovalId: null,
+    fleet: { sessions: [], unreachable_hosts: [] },
+    mqBySession: new Map(),
+    selectedHost: '',
+    selectedSession: '',
+    docs: [],
+    activeDoc: null,
+    chatMessages: [],
+    seenChatIds: new Set(),
+    sseConnected: false,
+    swReg: null,
+    vapidKeyBytes: null,
+    pushSubscribed: false,
+  };
+
+  const dom = {};
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function showToast(message, isError = false) {
+    const toast = el('div', isError ? 'toast toast-error' : 'toast', message);
+    dom.toastRegion.appendChild(toast);
+    window.setTimeout(() => {
+      if (toast.parentNode) {
+        toast.parentNode.removeChild(toast);
+      }
+    }, TOAST_DURATION_MS);
+  }
+
+  function generateMsgID() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return window.crypto.randomUUID();
+    }
+    const bytes = new Uint8Array(UUID_BYTE_COUNT);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function base64UrlToUint8Array(base64Url) {
+    const padLen = (4 - (base64Url.length % 4)) % 4;
+    const base64 = (base64Url + '='.repeat(padLen)).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = window.atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) {
+      out[i] = raw.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function isStandalonePWA() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true;
+  }
+
+  function isSafariBrowser() {
+    const ua = window.navigator.userAgent || '';
+    return /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|Edg|EdgiOS|OPR|Android/i.test(ua);
+  }
+
+  function formatTime(isoStr) {
+    if (!isoStr) {
+      return '';
+    }
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) {
+      return '';
+    }
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function apiGet(path) {
+    const resp = await fetch(path, { headers: { Accept: HTTP_JSON_HEADER } });
+    if (!resp.ok) {
+      const err = new Error(`HTTP ${resp.status}`);
+      err.status = resp.status;
+      throw err;
+    }
+    return resp.json();
+  }
+
+  async function apiPost(path, body) {
+    const resp = await fetch(path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': HTTP_JSON_HEADER,
+        Accept: HTTP_JSON_HEADER,
+      },
+      body: JSON.stringify(body),
+    });
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch (_err) {
+      data = null;
+    }
+    if (resp.status < HTTP_OK_MIN || resp.status > HTTP_OK_MAX) {
+      const msg = (data && data.error) ? data.error : `HTTP ${resp.status}`;
+      const err = new Error(msg);
+      err.status = resp.status;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+
+  // Single resolution entry point so PR-W3A can wrap with WebAuthn assertions.
+  async function resolveApproval(id, body) {
+    const item = state.approvals.find((a) => a.id === id);
+    const snapshot = item ? Object.assign({}, item) : null;
+
+    state.optimisticPending.add(id);
+    if (item) {
+      item.resolved_at = new Date().toISOString();
+      item.resolved_via = 'web';
+      item.resolution = body.action;
+    }
+    renderInbox();
+
+    try {
+      const updated = await apiPost(`/api/v1/approvals/${encodeURIComponent(id)}/resolve`, body);
+      state.optimisticPending.delete(id);
+      upsertApproval(updated);
+      renderInbox();
+      showToast(`Resolved (${body.action})`);
+      return updated;
+    } catch (err) {
+      state.optimisticPending.delete(id);
+      if (snapshot) {
+        upsertApproval(snapshot);
+      }
+      if (err && err.status === HTTP_CONFLICT) {
+        showToast('Approval changed or superseded — refreshed', true);
+        await fetchApprovals();
+      } else {
+        renderInbox();
+        showToast(`Resolve failed: ${err.message}`, true);
+      }
+      return null;
+    }
+  }
+
+  function approvalPriorityTier(ap) {
+    if (ap.channel === CHANNEL_REX_OSC) {
+      return 0;
+    }
+    const haystack = `${ap.title || ''} ${ap.summary || ''} ${ap.id || ''}`;
+    if (CRITIC_WATCHDOG_RE.test(haystack)) {
+      return 2;
+    }
+    return 1;
+  }
+
+  function approvalCategoryLabel(ap) {
+    if (ap.kind === KIND_AUTH) {
+      return { text: 'Auth Handoff', cls: 'pill pill-warn' };
+    }
+    if (ap.channel === CHANNEL_REX_OSC) {
+      return { text: `Rex ${ap.kind || 'blocked'}`, cls: 'pill pill-danger' };
+    }
+    const tier = approvalPriorityTier(ap);
+    if (tier === 2) {
+      return { text: 'Critic / Watchdog', cls: 'pill pill-warn' };
+    }
+    return { text: 'CTO Escalation', cls: 'pill pill-accent' };
+  }
+
+  function parseNumberedOptions(excerpt) {
+    if (!excerpt) {
+      return [];
+    }
+    const options = [];
+    const seen = new Set();
+    const lines = excerpt.split('\n');
+    for (const line of lines) {
+      const m = OPTION_LINE_RE.exec(line);
+      if (m && !seen.has(m[1])) {
+        seen.add(m[1]);
+        options.push({ num: m[1], label: m[2].trim() });
+      }
+    }
+    return options;
+  }
+
+  function upsertApproval(ap) {
+    if (!ap || !ap.id) {
+      return;
+    }
+    const idx = state.approvals.findIndex((a) => a.id === ap.id);
+    if (idx >= 0) {
+      state.approvals[idx] = ap;
+    } else {
+      state.approvals.unshift(ap);
+    }
+  }
+
+  function updateAppBadge(pendingCount) {
+    if (window.navigator && typeof window.navigator.setAppBadge === 'function') {
+      if (pendingCount > 0) {
+        window.navigator.setAppBadge(pendingCount).catch(() => {});
+      } else if (typeof window.navigator.clearAppBadge === 'function') {
+        window.navigator.clearAppBadge().catch(() => {});
+      }
+    }
+    if (window.navigator && navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({
+        type: 'flightdeck.badge',
+        count: pendingCount,
+      });
+    }
+  }
+
+  function renderInbox() {
+    const pending = [];
+    const resolved = [];
+
+    for (const ap of state.approvals) {
+      if (ap.resolved_at) {
+        resolved.push(ap);
+      } else {
+        pending.push(ap);
+      }
+    }
+
+    pending.sort((a, b) => {
+      const tierDiff = approvalPriorityTier(a) - approvalPriorityTier(b);
+      if (tierDiff !== 0) {
+        return tierDiff;
+      }
+      return new Date(b.opened_at || 0).getTime() - new Date(a.opened_at || 0).getTime();
+    });
+
+    resolved.sort((a, b) => new Date(b.resolved_at || 0).getTime() - new Date(a.resolved_at || 0).getTime());
+    const recentResolved = resolved.slice(0, MAX_RESOLVED_HISTORY);
+
+    dom.inboxCount.textContent = String(pending.length);
+    if (pending.length > 0) {
+      dom.navInboxBadge.textContent = String(pending.length);
+      dom.navInboxBadge.hidden = false;
+    } else {
+      dom.navInboxBadge.hidden = true;
+    }
+    updateAppBadge(pending.length);
+
+    clearNode(dom.inboxPending);
+    if (pending.length === 0) {
+      dom.inboxPending.appendChild(el('div', 'empty-state', 'No pending approvals.'));
+    } else {
+      for (const ap of pending) {
+        dom.inboxPending.appendChild(renderApprovalCard(ap, false));
+      }
+    }
+
+    dom.historyCount.textContent = String(recentResolved.length);
+    dom.inboxHistoryWrap.hidden = recentResolved.length === 0;
+    clearNode(dom.inboxHistory);
+    for (const ap of recentResolved) {
+      dom.inboxHistory.appendChild(renderApprovalCard(ap, true));
+    }
+  }
+
+  function renderApprovalCard(ap, isResolved) {
+    const isExpanded = state.expandedApprovals.has(ap.id);
+    const isHighlighted = state.highlightedApprovalId === ap.id;
+    const card = el('article', isHighlighted ? 'card is-highlighted' : 'card');
+    card.dataset.approvalId = ap.id;
+
+    const top = el('div', 'card-top');
+    const meta = el('div', 'card-meta');
+    const cat = approvalCategoryLabel(ap);
+    meta.appendChild(el('span', cat.cls, cat.text));
+    meta.appendChild(el('span', null, `${ap.host || 'local'} / ${ap.session || '-'}`));
+    if (ap.block_id) {
+      meta.appendChild(el('span', 'pill pill-subtle', ap.block_id));
+    }
+    if (ap.head_sha) {
+      meta.appendChild(el('span', 'pill pill-subtle', ap.head_sha.slice(0, 7)));
+    }
+    top.appendChild(meta);
+    top.appendChild(el('span', 'card-meta', formatTime(isResolved ? ap.resolved_at : ap.opened_at)));
+    card.appendChild(top);
+
+    card.appendChild(el('h2', 'card-title', ap.title || ap.id));
+    if (ap.summary) {
+      card.appendChild(el('p', 'card-summary', ap.summary));
+    }
+
+    if (ap.excerpt) {
+      const lines = ap.excerpt.split('\n');
+      const needsTruncate = lines.length > EXCERPT_PREVIEW_LINES;
+      const shownLines = isExpanded || !needsTruncate ? lines : lines.slice(-EXCERPT_PREVIEW_LINES);
+      card.appendChild(el('pre', 'excerpt-box', shownLines.join('\n')));
+
+      if (needsTruncate) {
+        const toggleBtn = el(
+          'button',
+          'btn btn-ghost btn-sm excerpt-toggle',
+          isExpanded ? 'Collapse details' : `Expand tail (${lines.length} lines)`
+        );
+        toggleBtn.type = 'button';
+        toggleBtn.addEventListener('click', () => {
+          if (state.expandedApprovals.has(ap.id)) {
+            state.expandedApprovals.delete(ap.id);
+          } else {
+            state.expandedApprovals.add(ap.id);
+          }
+          renderInbox();
+        });
+        card.appendChild(toggleBtn);
+      }
+    }
+
+    if (isResolved) {
+      const resMeta = el('div', 'card-meta');
+      resMeta.appendChild(el('span', 'pill pill-live', `Resolved via ${ap.resolved_via || 'web'}`));
+      if (ap.resolution) {
+        resMeta.appendChild(el('span', null, ap.resolution));
+      }
+      if (ap.resolved_by) {
+        resMeta.appendChild(el('span', null, `by ${ap.resolved_by}`));
+      }
+      card.appendChild(resMeta);
+      return card;
+    }
+
+    if (ap.kind === KIND_AUTH) {
+      const cmd = `rex attach -s ${ap.session}`;
+      const handoff = el('div', 'handoff-box');
+      handoff.appendChild(el('span', null, cmd));
+      const copyBtn = el('button', 'btn btn-sm', 'Copy');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(cmd).then(() => showToast('Copied command')).catch(() => {});
+        }
+      });
+      handoff.appendChild(copyBtn);
+      card.appendChild(handoff);
+      return card;
+    }
+
+    const actions = el('div', 'card-actions');
+    const busy = state.optimisticPending.has(ap.id);
+    const expectedHead = ap.head_sha || '';
+
+    const approveBtn = el('button', 'btn btn-approve', 'Approve');
+    approveBtn.type = 'button';
+    approveBtn.disabled = busy;
+    approveBtn.addEventListener('click', () => {
+      resolveApproval(ap.id, { action: 'approve', expected_head_sha: expectedHead });
+    });
+    actions.appendChild(approveBtn);
+
+    if (ap.kind === KIND_PERMISSION) {
+      const options = parseNumberedOptions(ap.excerpt);
+      for (const opt of options) {
+        const optBtn = el('button', 'btn btn-sm', `${opt.num}: ${opt.label.slice(0, 22)}`);
+        optBtn.type = 'button';
+        optBtn.disabled = busy;
+        optBtn.addEventListener('click', () => {
+          resolveApproval(ap.id, {
+            action: 'choice',
+            choice: opt.num,
+            expected_head_sha: expectedHead,
+          });
+        });
+        actions.appendChild(optBtn);
+      }
+    }
+
+    const replyBox = el('form', 'reply-box');
+    replyBox.hidden = true;
+    const replyInput = el('input', 'input');
+    replyInput.type = 'text';
+    replyInput.placeholder = 'Reply or rejection reason...';
+    const replySubmit = el('button', 'btn btn-primary btn-sm', 'Send');
+    replySubmit.type = 'submit';
+    replyBox.appendChild(replyInput);
+    replyBox.appendChild(replySubmit);
+
+    let pendingMode = 'text';
+
+    const rejectBtn = el('button', 'btn btn-deny', 'Reject…');
+    rejectBtn.type = 'button';
+    rejectBtn.disabled = busy;
+    rejectBtn.addEventListener('click', () => {
+      pendingMode = 'deny';
+      replyInput.placeholder = 'Reason for rejection (optional)...';
+      replySubmit.textContent = 'Confirm Reject';
+      replyBox.hidden = false;
+      replyInput.focus();
+    });
+    actions.appendChild(rejectBtn);
+
+    const replyBtn = el('button', 'btn btn-ghost', 'Reply…');
+    replyBtn.type = 'button';
+    replyBtn.disabled = busy;
+    replyBtn.addEventListener('click', () => {
+      pendingMode = 'text';
+      replyInput.placeholder = 'Reply text...';
+      replySubmit.textContent = 'Send Reply';
+      replyBox.hidden = false;
+      replyInput.focus();
+    });
+    actions.appendChild(replyBtn);
+
+    replyBox.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = replyInput.value.trim();
+      if (pendingMode === 'text' && !text) {
+        return;
+      }
+      resolveApproval(ap.id, {
+        action: pendingMode,
+        text,
+        expected_head_sha: expectedHead,
+      });
+    });
+
+    card.appendChild(actions);
+    card.appendChild(replyBox);
+    return card;
+  }
+
+  function sessionStateBadgeClass(sessionState) {
+    switch (sessionState) {
+      case 'approval_needed':
+      case 'error':
+        return 'pill pill-danger';
+      case 'working':
+      case 'bg-cmd':
+        return 'pill pill-accent';
+      case 'waiting':
+        return 'pill pill-warn';
+      default:
+        return 'pill pill-muted';
+    }
+  }
+
+  function renderFleet() {
+    renderMergeQueueStrip();
+
+    const hostsMap = new Map();
+    const sessions = state.fleet.sessions || [];
+    for (const s of sessions) {
+      const host = s.host || 'local';
+      if (!hostsMap.has(host)) {
+        hostsMap.set(host, []);
+      }
+      hostsMap.get(host).push(s);
+    }
+
+    const unreachable = new Map();
+    for (const u of (state.fleet.unreachable_hosts || [])) {
+      unreachable.set(u.host, u.error || 'unreachable');
+      if (!hostsMap.has(u.host)) {
+        hostsMap.set(u.host, []);
+      }
+    }
+
+    clearNode(dom.fleetHosts);
+    if (hostsMap.size === 0) {
+      dom.fleetHosts.appendChild(el('div', 'empty-state', 'No active FlightDeck sessions discovered.'));
+      return;
+    }
+
+    for (const [host, hostSessions] of hostsMap.entries()) {
+      const group = el('section', 'host-group');
+      const hdr = el('div', 'host-header');
+      hdr.appendChild(el('span', null, host));
+      const isOffline = unreachable.has(host);
+      hdr.appendChild(el('span', isOffline ? 'pill pill-danger' : 'pill pill-live', isOffline ? 'OFFLINE' : 'ONLINE'));
+      group.appendChild(hdr);
+
+      if (isOffline) {
+        group.appendChild(el('div', 'card-summary', unreachable.get(host)));
+      }
+
+      for (const s of hostSessions) {
+        const card = el('article', 'card');
+        const top = el('div', 'card-top');
+        const titleWrap = el('div', 'card-meta');
+        titleWrap.appendChild(el('strong', null, s.session));
+        titleWrap.appendChild(el('span', 'pill pill-subtle', s.role || 'orchestrator'));
+        top.appendChild(titleWrap);
+        top.appendChild(el('span', sessionStateBadgeClass(s.state), s.state || 'idle'));
+        card.appendChild(top);
+
+        const stats = el('div', 'session-stats');
+        stats.appendChild(el('span', null, `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} waiting (${s.total_workers || 0} total)`));
+        const prText = (typeof s.open_prs === 'number' && s.open_prs >= 0) ? String(s.open_prs) : '—';
+        stats.appendChild(el('span', null, `PRs: ${prText}`));
+        if (s.tests_status) {
+          const testLabel = s.tests_detail ? `${s.tests_status} (${s.tests_detail})` : s.tests_status;
+          stats.appendChild(el('span', null, `Tests: ${testLabel}`));
+        }
+        card.appendChild(stats);
+
+        if (s.escalation || s.latest_status) {
+          card.appendChild(el('p', 'card-summary', s.escalation || s.latest_status));
+        }
+
+        const actions = el('div', 'card-actions');
+        const browseBtn = el('button', 'btn btn-ghost btn-sm', 'Browse Docs');
+        browseBtn.type = 'button';
+        browseBtn.addEventListener('click', () => {
+          selectSession(s.host || 'local', s.session);
+          setActiveTab('browse');
+        });
+        const chatBtn = el('button', 'btn btn-ghost btn-sm', 'Open Chat');
+        chatBtn.type = 'button';
+        chatBtn.addEventListener('click', () => {
+          selectSession(s.host || 'local', s.session);
+          setActiveTab('chat');
+        });
+        actions.appendChild(browseBtn);
+        actions.appendChild(chatBtn);
+        card.appendChild(actions);
+
+        group.appendChild(card);
+      }
+
+      dom.fleetHosts.appendChild(group);
+    }
+  }
+
+  function renderMergeQueueStrip() {
+    clearNode(dom.mqStrip);
+    if (state.mqBySession.size === 0) {
+      dom.mqStrip.hidden = true;
+      return;
+    }
+    dom.mqStrip.hidden = false;
+    dom.mqStrip.appendChild(el('strong', 'card-meta', 'Merge Queue'));
+    for (const [sessionKey, mq] of state.mqBySession.entries()) {
+      const parts = [];
+      for (const [k, v] of Object.entries(mq)) {
+        if (v !== null && v !== undefined && v !== '') {
+          parts.push(`${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`);
+        }
+      }
+      dom.mqStrip.appendChild(el('div', 'card-summary', parts.length ? parts.join(' · ') : sessionKey));
+    }
+  }
+
+  function syncSessionPicker() {
+    const sessions = state.fleet.sessions || [];
+    const prevKey = state.selectedSession ? `${state.selectedHost}/${state.selectedSession}` : '';
+    clearNode(dom.sessionSelect);
+
+    if (sessions.length === 0) {
+      const opt = el('option', null, 'No active sessions');
+      opt.value = '';
+      dom.sessionSelect.appendChild(opt);
+      return;
+    }
+
+    let foundPrev = false;
+    for (const s of sessions) {
+      const host = s.host || 'local';
+      const val = `${host}/${s.session}`;
+      const opt = el('option', null, `${val} (${s.role || 'orchestrator'})`);
+      opt.value = val;
+      if (val === prevKey) {
+        foundPrev = true;
+      }
+      dom.sessionSelect.appendChild(opt);
+    }
+
+    if (foundPrev) {
+      dom.sessionSelect.value = prevKey;
+    } else {
+      const first = sessions[0];
+      state.selectedHost = first.host || 'local';
+      state.selectedSession = first.session;
+      dom.sessionSelect.value = `${state.selectedHost}/${state.selectedSession}`;
+      loadSessionDetail();
+    }
+  }
+
+  function selectSession(host, session) {
+    state.selectedHost = host;
+    state.selectedSession = session;
+    const key = `${host}/${session}`;
+    if (dom.sessionSelect.querySelector(`option[value="${CSS.escape(key)}"]`)) {
+      dom.sessionSelect.value = key;
+    }
+    state.activeDoc = null;
+    loadSessionDetail();
+  }
+
+  async function loadSessionDetail() {
+    if (!state.selectedHost || !state.selectedSession) {
+      return;
+    }
+    await Promise.all([loadDocsList(), loadChatHistory()]);
+  }
+
+  async function loadDocsList() {
+    const host = encodeURIComponent(state.selectedHost);
+    const session = encodeURIComponent(state.selectedSession);
+    clearNode(dom.browseList);
+    dom.browseViewer.hidden = true;
+    dom.browseList.hidden = false;
+
+    try {
+      const data = await apiGet(`/api/v1/sessions/${host}/${session}/docs`);
+      state.docs = data.docs || [];
+      if (state.docs.length === 0) {
+        dom.browseList.appendChild(el('div', 'empty-state', 'No readable docs or contracts in this workspace.'));
+        return;
+      }
+      for (const doc of state.docs) {
+        const btn = el('button', 'doc-item');
+        btn.type = 'button';
+        btn.appendChild(el('span', null, doc.path));
+        btn.appendChild(el('span', 'card-meta', `${doc.size} B`));
+        btn.addEventListener('click', () => openDoc(doc.path));
+        dom.browseList.appendChild(btn);
+      }
+    } catch (err) {
+      dom.browseList.appendChild(el('div', 'empty-state', `Unable to load docs: ${err.message}`));
+    }
+  }
+
+  async function openDoc(docPath) {
+    const host = encodeURIComponent(state.selectedHost);
+    const session = encodeURIComponent(state.selectedSession);
+    const encodedPath = docPath.split('/').map(encodeURIComponent).join('/');
+    try {
+      const doc = await apiGet(`/api/v1/sessions/${host}/${session}/docs/${encodedPath}`);
+      state.activeDoc = doc;
+      dom.browseDocPath.textContent = doc.path || docPath;
+      clearNode(dom.browseDocBody);
+      renderDocContent(dom.browseDocBody, doc.path || docPath, doc.content || '');
+      dom.browseList.hidden = true;
+      dom.browseViewer.hidden = false;
+    } catch (err) {
+      showToast(`Failed to read doc: ${err.message}`, true);
+    }
+  }
+
+  // Safe DOM-only renderer: never assigns innerHTML from untrusted content.
+  function renderDocContent(container, path, content) {
+    const lower = path.toLowerCase();
+    if (lower.endsWith('.json')) {
+      renderJSONBlock(container, content);
+      return;
+    }
+    if (lower.endsWith('.diff') || lower.endsWith('.patch')) {
+      renderDiffBlock(container, content);
+      return;
+    }
+    renderMarkdown(container, content);
+  }
+
+  function renderJSONBlock(container, raw) {
+    const pre = el('pre');
+    let text = raw;
+    try {
+      text = JSON.stringify(JSON.parse(raw), null, 2);
+    } catch (_err) {
+      pre.textContent = raw;
+      container.appendChild(pre);
+      return;
+    }
+    const tokenRe = /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        pre.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      const tok = match[0];
+      let cls = 'json-num';
+      if (tok.startsWith('"')) {
+        cls = tok.endsWith(':') ? 'json-key' : 'json-str';
+      } else if (tok === 'true' || tok === 'false') {
+        cls = 'json-bool';
+      } else if (tok === 'null') {
+        cls = 'json-null';
+      }
+      pre.appendChild(el('span', cls, tok));
+      lastIdx = tokenRe.lastIndex;
+    }
+    if (lastIdx < text.length) {
+      pre.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+    container.appendChild(pre);
+  }
+
+  function renderDiffBlock(container, raw) {
+    const pre = el('pre');
+    for (const line of raw.split('\n')) {
+      let cls = '';
+      if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) {
+        cls = 'diff-hunk';
+      } else if (line.startsWith('+')) {
+        cls = 'diff-add';
+      } else if (line.startsWith('-')) {
+        cls = 'diff-del';
+      }
+      if (cls) {
+        pre.appendChild(el('span', cls, line));
+      } else {
+        pre.appendChild(document.createTextNode(`${line}\n`));
+      }
+    }
+    container.appendChild(pre);
+  }
+
+  function appendInlineMarkdown(parent, text) {
+    const inlineRe = /(`[^`]+`|\*\*[^*]+\*\*|\[([^\]]+)\]\(([^)]+)\))/g;
+    let last = 0;
+    let m;
+    while ((m = inlineRe.exec(text)) !== null) {
+      if (m.index > last) {
+        parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      }
+      const full = m[0];
+      if (full.startsWith('`')) {
+        parent.appendChild(el('code', null, full.slice(1, -1)));
+      } else if (full.startsWith('**')) {
+        parent.appendChild(el('strong', null, full.slice(2, -2)));
+      } else {
+        const href = m[3].trim();
+        if (/^(https?:\/\/|\/)/i.test(href)) {
+          const a = el('a', null, m[2]);
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(m[2]));
+        }
+      }
+      last = inlineRe.lastIndex;
+    }
+    if (last < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function renderMarkdown(container, raw) {
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.startsWith('```')) {
+        const lang = line.slice(3).trim().toLowerCase();
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].startsWith('```')) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        const body = codeLines.join('\n');
+        if (lang === 'diff' || lang === 'patch') {
+          renderDiffBlock(container, body);
+        } else if (lang === 'json') {
+          renderJSONBlock(container, body);
+        } else {
+          const pre = el('pre');
+          pre.appendChild(el('code', null, body));
+          container.appendChild(pre);
+        }
+        i += 1;
+        continue;
+      }
+
+      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      if (heading) {
+        const h = el(`h${heading[1].length}`);
+        appendInlineMarkdown(h, heading[2]);
+        container.appendChild(h);
+        i += 1;
+        continue;
+      }
+
+      if (/^---+$/.test(line.trim())) {
+        container.appendChild(el('hr'));
+        i += 1;
+        continue;
+      }
+
+      if (line.startsWith('> ')) {
+        const bq = el('blockquote');
+        appendInlineMarkdown(bq, line.slice(2));
+        container.appendChild(bq);
+        i += 1;
+        continue;
+      }
+
+      if (/^\s*[-*]\s+/.test(line)) {
+        const ul = el('ul');
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          const li = el('li');
+          appendInlineMarkdown(li, lines[i].replace(/^\s*[-*]\s+/, ''));
+          ul.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ul);
+        continue;
+      }
+
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+
+      const p = el('p');
+      appendInlineMarkdown(p, line);
+      container.appendChild(p);
+      i += 1;
+    }
+  }
+
+  async function loadChatHistory() {
+    const host = encodeURIComponent(state.selectedHost);
+    const session = encodeURIComponent(state.selectedSession);
+    try {
+      const data = await apiGet(`/api/v1/sessions/${host}/${session}/chat`);
+      state.chatMessages = data.messages || [];
+      state.seenChatIds = new Set(state.chatMessages.map((m) => m.id).filter(Boolean));
+      renderChatFeed();
+    } catch (err) {
+      clearNode(dom.chatFeed);
+      dom.chatFeed.appendChild(el('div', 'empty-state', `Unable to load chat: ${err.message}`));
+    }
+  }
+
+  function renderChatFeed() {
+    clearNode(dom.chatFeed);
+    if (state.chatMessages.length === 0) {
+      dom.chatFeed.appendChild(el('div', 'empty-state', 'No messages yet for this session.'));
+      return;
+    }
+    for (const msg of state.chatMessages) {
+      const box = el('article', msg.source === 'web' ? 'chat-msg chat-msg-web' : 'chat-msg');
+      const head = el('div', 'chat-msg-head');
+      head.appendChild(el('span', null, `${msg.from || msg.source || 'agent'}`));
+      head.appendChild(el('span', null, formatTime(msg.timestamp)));
+      box.appendChild(head);
+      box.appendChild(el('p', 'chat-msg-body', msg.text || ''));
+      dom.chatFeed.appendChild(box);
+    }
+    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+  }
+
+  function setActiveTab(tab) {
+    state.activeTab = tab;
+    dom.shell.dataset.activeTab = tab;
+    for (const btn of dom.navButtons) {
+      btn.classList.toggle('is-active', btn.dataset.tab === tab);
+    }
+    if (tab === 'browse') {
+      setDetailMode('browse');
+    } else if (tab === 'chat') {
+      setDetailMode('chat');
+    }
+  }
+
+  function setDetailMode(mode) {
+    state.detailMode = mode;
+    const isBrowse = mode === 'browse';
+    dom.detailBrowseBtn.classList.toggle('is-active', isBrowse);
+    dom.detailBrowseBtn.setAttribute('aria-selected', String(isBrowse));
+    dom.detailChatBtn.classList.toggle('is-active', !isBrowse);
+    dom.detailChatBtn.setAttribute('aria-selected', String(!isBrowse));
+    dom.panelBrowse.hidden = !isBrowse;
+    dom.panelChat.hidden = isBrowse;
+  }
+
+  async function fetchHealth() {
+    try {
+      const health = await apiGet('/api/v1/health');
+      if (health && health.identity && health.identity.login) {
+        dom.identityPill.textContent = health.identity.login;
+        dom.identityPill.hidden = false;
+      }
+    } catch (_err) {
+      // Non-fatal on initial probe.
+    }
+  }
+
+  async function fetchApprovals() {
+    try {
+      const data = await apiGet('/api/v1/approvals');
+      state.approvals = (data && data.approvals) ? data.approvals : [];
+      renderInbox();
+    } catch (err) {
+      showToast(`Approvals fetch failed: ${err.message}`, true);
+    }
+  }
+
+  async function fetchFleet() {
+    try {
+      const report = await apiGet('/api/v1/fleet');
+      state.fleet = report || { sessions: [], unreachable_hosts: [] };
+      renderFleet();
+      syncSessionPicker();
+    } catch (err) {
+      showToast(`Fleet fetch failed: ${err.message}`, true);
+    }
+  }
+
+  function setSSEStatus(connected) {
+    state.sseConnected = connected;
+    dom.ssePill.textContent = connected ? 'Live' : 'Reconnecting';
+    dom.ssePill.className = connected ? 'pill pill-live' : 'pill pill-warn';
+  }
+
+  function connectSSE() {
+    const es = new EventSource('/api/v1/events');
+    es.onopen = () => setSSEStatus(true);
+    es.onerror = () => {
+      setSSEStatus(false);
+      es.close();
+      window.setTimeout(connectSSE, SSE_RECONNECT_DELAY_MS);
+    };
+
+    es.addEventListener('fleet.tick', (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data && Array.isArray(data.sessions)) {
+          state.fleet = data;
+          renderFleet();
+          syncSessionPicker();
+        }
+      } catch (_err) {}
+    });
+
+    es.addEventListener('approval.opened', (ev) => {
+      try {
+        const ap = JSON.parse(ev.data);
+        upsertApproval(ap);
+        renderInbox();
+      } catch (_err) {}
+    });
+
+    es.addEventListener('approval.resolved', (ev) => {
+      try {
+        const ap = JSON.parse(ev.data);
+        upsertApproval(ap);
+        renderInbox();
+      } catch (_err) {}
+    });
+
+    es.addEventListener('chat.message', (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.host === state.selectedHost && msg.session === state.selectedSession) {
+          if (!msg.id || !state.seenChatIds.has(msg.id)) {
+            if (msg.id) {
+              state.seenChatIds.add(msg.id);
+            }
+            state.chatMessages.push(msg);
+            renderChatFeed();
+          }
+        }
+      } catch (_err) {}
+    });
+
+    es.addEventListener('mq.updated', (ev) => {
+      try {
+        const mq = JSON.parse(ev.data);
+        if (mq && typeof mq === 'object') {
+          const key = mq.session || 'default';
+          state.mqBySession.set(key, mq);
+          renderMergeQueueStrip();
+        }
+      } catch (_err) {}
+    });
+  }
+
+  function updatePushUI() {
+    const standalone = isStandalonePWA();
+    const regularSafari = !standalone && isSafariBrowser();
+
+    if (regularSafari) {
+      dom.iosBanner.hidden = false;
+      dom.enablePushBtn.hidden = true;
+      dom.disablePushBtn.hidden = true;
+      dom.pushStatusText.textContent = 'Add FlightDeck to your Home Screen to enable lock-screen push notifications.';
+      return;
+    }
+
+    dom.iosBanner.hidden = true;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      dom.enablePushBtn.hidden = true;
+      dom.disablePushBtn.hidden = true;
+      dom.pushStatusText.textContent = 'Web Push is not supported in this browser.';
+      return;
+    }
+
+    if (state.pushSubscribed) {
+      dom.enablePushBtn.hidden = true;
+      dom.disablePushBtn.hidden = false;
+      dom.pushStatusText.textContent = 'Lock-screen push notifications are active.';
+    } else {
+      dom.enablePushBtn.hidden = false;
+      dom.disablePushBtn.hidden = true;
+      dom.enablePushBtn.disabled = !(state.swReg && state.vapidKeyBytes);
+      dom.pushStatusText.textContent = state.vapidKeyBytes
+        ? 'Receive lock-screen alerts for blocked prompts and escalations.'
+        : 'Push server key unavailable.';
+    }
+  }
+
+  async function initPush() {
+    updatePushUI();
+    if (!('serviceWorker' in navigator)) {
+      return;
+    }
+
+    try {
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      const [reg, keyPayload] = await Promise.all([
+        navigator.serviceWorker.ready,
+        apiGet('/api/v1/push/vapid-public-key').catch(() => null),
+      ]);
+      state.swReg = reg;
+      if (keyPayload && keyPayload.public_key) {
+        state.vapidKeyBytes = base64UrlToUint8Array(keyPayload.public_key);
+      }
+      if (reg && reg.pushManager) {
+        const sub = await reg.pushManager.getSubscription();
+        state.pushSubscribed = Boolean(sub);
+      }
+    } catch (_err) {
+      // Keep UI usable even if push endpoint is not yet configured.
+    }
+    updatePushUI();
+  }
+
+  // Frame-1 user-gesture handler: zero awaits before Notification.requestPermission().
+  function handleEnablePushClick() {
+    if (!state.swReg || !state.vapidKeyBytes || !('Notification' in window)) {
+      return;
+    }
+    const permPromise = Notification.requestPermission();
+    permPromise
+      .then((perm) => {
+        if (perm !== 'granted') {
+          showToast('Notification permission denied', true);
+          return null;
+        }
+        return state.swReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: state.vapidKeyBytes,
+        });
+      })
+      .then((sub) => {
+        if (!sub) {
+          return null;
+        }
+        return apiPost('/api/v1/push/subscribe', sub.toJSON()).then(() => {
+          state.pushSubscribed = true;
+          updatePushUI();
+          showToast('Push notifications enabled');
+        });
+      })
+      .catch((err) => {
+        showToast(`Push setup failed: ${err.message}`, true);
+      });
+  }
+
+  async function handleDisablePushClick() {
+    if (!state.swReg || !state.swReg.pushManager) {
+      return;
+    }
+    try {
+      const sub = await state.swReg.pushManager.getSubscription();
+      if (sub) {
+        await apiPost('/api/v1/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+        await sub.unsubscribe();
+      }
+      state.pushSubscribed = false;
+      updatePushUI();
+      showToast('Push notifications disabled');
+    } catch (err) {
+      showToast(`Disable failed: ${err.message}`, true);
+    }
+  }
+
+  function applyDeepLink() {
+    const params = new URLSearchParams(window.location.search);
+    const approvalId = params.get('approval');
+    if (approvalId) {
+      state.highlightedApprovalId = approvalId;
+      state.expandedApprovals.add(approvalId);
+      setActiveTab('inbox');
+    }
+  }
+
+  function bindEvents() {
+    dom.settingsToggle.addEventListener('click', () => {
+      const nextHidden = !dom.settingsPanel.hidden;
+      dom.settingsPanel.hidden = nextHidden;
+      dom.settingsToggle.setAttribute('aria-expanded', String(!nextHidden));
+    });
+
+    dom.enablePushBtn.addEventListener('click', handleEnablePushClick);
+    dom.disablePushBtn.addEventListener('click', handleDisablePushClick);
+
+    dom.fleetRefreshBtn.addEventListener('click', fetchFleet);
+
+    for (const btn of dom.navButtons) {
+      btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
+    }
+
+    dom.detailBrowseBtn.addEventListener('click', () => setDetailMode('browse'));
+    dom.detailChatBtn.addEventListener('click', () => setDetailMode('chat'));
+
+    dom.sessionSelect.addEventListener('change', () => {
+      const val = dom.sessionSelect.value;
+      if (!val) {
+        return;
+      }
+      const slash = val.indexOf('/');
+      if (slash > 0) {
+        selectSession(val.slice(0, slash), val.slice(slash + 1));
+      }
+    });
+
+    dom.browseBackBtn.addEventListener('click', () => {
+      state.activeDoc = null;
+      dom.browseViewer.hidden = true;
+      dom.browseList.hidden = false;
+    });
+
+    let pendingMsgID = null;
+    dom.chatForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const text = dom.chatInput.value.trim();
+      if (!text || !state.selectedHost || !state.selectedSession) {
+        return;
+      }
+      if (!pendingMsgID) {
+        pendingMsgID = generateMsgID();
+      }
+      dom.chatSendBtn.disabled = true;
+      try {
+        const host = encodeURIComponent(state.selectedHost);
+        const session = encodeURIComponent(state.selectedSession);
+        await apiPost(`/api/v1/sessions/${host}/${session}/chat`, {
+          msg_id: pendingMsgID,
+          text,
+        });
+        dom.chatInput.value = '';
+        pendingMsgID = null;
+        await loadChatHistory();
+      } catch (err) {
+        showToast(`Send failed: ${err.message}`, true);
+      } finally {
+        dom.chatSendBtn.disabled = false;
+      }
+    });
+
+    dom.chatInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        dom.chatForm.requestSubmit();
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        fetchApprovals();
+        fetchFleet();
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        if (ev.data && ev.data.type === 'flightdeck.navigate' && ev.data.url) {
+          window.history.replaceState(null, '', ev.data.url);
+          applyDeepLink();
+          renderInbox();
+        }
+      });
+    }
+  }
+
+  function cacheDOM() {
+    dom.shell = document.querySelector('.app-shell');
+    dom.ssePill = document.getElementById('sse-pill');
+    dom.identityPill = document.getElementById('identity-pill');
+    dom.settingsToggle = document.getElementById('settings-toggle');
+    dom.settingsPanel = document.getElementById('settings');
+    dom.iosBanner = document.getElementById('ios-install-banner');
+    dom.enablePushBtn = document.getElementById('enable-push-btn');
+    dom.disablePushBtn = document.getElementById('disable-push-btn');
+    dom.pushStatusText = document.getElementById('push-status-text');
+    dom.inboxCount = document.getElementById('inbox-count');
+    dom.navInboxBadge = document.getElementById('nav-inbox-badge');
+    dom.inboxPending = document.getElementById('inbox-pending');
+    dom.inboxHistoryWrap = document.getElementById('inbox-history-wrap');
+    dom.historyCount = document.getElementById('history-count');
+    dom.inboxHistory = document.getElementById('inbox-history');
+    dom.fleetRefreshBtn = document.getElementById('fleet-refresh-btn');
+    dom.mqStrip = document.getElementById('mq-strip');
+    dom.fleetHosts = document.getElementById('fleet-hosts');
+    dom.sessionSelect = document.getElementById('session-select');
+    dom.detailBrowseBtn = document.getElementById('detail-mode-browse');
+    dom.detailChatBtn = document.getElementById('detail-mode-chat');
+    dom.panelBrowse = document.getElementById('panel-browse');
+    dom.panelChat = document.getElementById('panel-chat');
+    dom.browseList = document.getElementById('browse-list');
+    dom.browseViewer = document.getElementById('browse-viewer');
+    dom.browseBackBtn = document.getElementById('browse-back-btn');
+    dom.browseDocPath = document.getElementById('browse-doc-path');
+    dom.browseDocBody = document.getElementById('browse-doc-body');
+    dom.chatFeed = document.getElementById('chat-feed');
+    dom.chatForm = document.getElementById('chat-form');
+    dom.chatInput = document.getElementById('chat-input');
+    dom.chatSendBtn = document.getElementById('chat-send-btn');
+    dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
+    dom.toastRegion = document.getElementById('toast-region');
+  }
+
+  function init() {
+    cacheDOM();
+    applyDeepLink();
+    bindEvents();
+    initPush();
+    fetchHealth();
+    fetchApprovals();
+    fetchFleet();
+    connectSSE();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1016">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FlightDeck">
+  <title>FlightDeck Console</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell" data-active-tab="inbox">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="/icons/icon-180.png" alt="" width="24" height="24">
+        <span class="brand-name">FlightDeck</span>
+        <span id="sse-pill" class="pill pill-muted">Connecting</span>
+      </div>
+      <div class="topbar-actions">
+        <span id="identity-pill" class="pill pill-subtle" hidden></span>
+        <button id="settings-toggle" class="btn btn-ghost" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
+      </div>
+    </header>
+
+    <div id="ios-install-banner" class="install-banner" role="status" hidden>
+      <span>Tap Share &rarr; Add to Home Screen to enable lock-screen push approvals.</span>
+    </div>
+
+    <section id="settings" class="settings-panel" aria-label="Console settings" hidden>
+      <div class="settings-row">
+        <div class="settings-info">
+          <h2 class="settings-title">Push Notifications</h2>
+          <p id="push-status-text" class="settings-desc">Receive lock-screen alerts for blocked prompts and escalations.</p>
+        </div>
+        <div class="settings-controls">
+          <button id="enable-push-btn" class="btn btn-primary" type="button">Enable Push</button>
+          <button id="disable-push-btn" class="btn btn-ghost" type="button" hidden>Disable Push</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section id="tab-inbox" class="pane pane-inbox" aria-label="Approval Inbox">
+        <header class="pane-header">
+          <h1 class="pane-title">Inbox</h1>
+          <span id="inbox-count" class="badge">0</span>
+        </header>
+        <div id="inbox-pending" class="card-list"></div>
+        <details id="inbox-history-wrap" class="history-wrap" hidden>
+          <summary class="history-summary">Recent resolved (<span id="history-count">0</span>)</summary>
+          <div id="inbox-history" class="card-list"></div>
+        </details>
+      </section>
+
+      <section id="tab-fleet" class="pane pane-fleet" aria-label="Fleet Overview">
+        <header class="pane-header">
+          <h1 class="pane-title">Fleet</h1>
+          <button id="fleet-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </header>
+        <div id="mq-strip" class="mq-strip" hidden></div>
+        <div id="fleet-hosts" class="host-groups"></div>
+      </section>
+
+      <section id="tab-detail" class="pane pane-detail" aria-label="Workspace Detail">
+        <header class="pane-header detail-header">
+          <div class="session-picker-wrap">
+            <label class="sr-only" for="session-select">Target session</label>
+            <select id="session-select" class="select"></select>
+          </div>
+          <div class="segmented" role="tablist" aria-label="Detail view">
+            <button id="detail-mode-browse" class="seg-btn is-active" type="button" role="tab" aria-selected="true">Browse</button>
+            <button id="detail-mode-chat" class="seg-btn" type="button" role="tab" aria-selected="false">CoS Chat</button>
+          </div>
+        </header>
+
+        <div id="panel-browse" class="detail-panel">
+          <div id="browse-list" class="doc-list"></div>
+          <article id="browse-viewer" class="doc-viewer" hidden>
+            <header class="doc-viewer-header">
+              <button id="browse-back-btn" class="btn btn-ghost btn-sm" type="button">&larr; Files</button>
+              <span id="browse-doc-path" class="doc-path"></span>
+            </header>
+            <div id="browse-doc-body" class="doc-body"></div>
+          </article>
+        </div>
+
+        <div id="panel-chat" class="detail-panel chat-panel" hidden>
+          <div id="chat-feed" class="chat-feed" aria-live="polite"></div>
+          <form id="chat-form" class="chat-composer">
+            <label class="sr-only" for="chat-input">Message to session</label>
+            <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message CoS / PM..." required></textarea>
+            <button id="chat-send-btn" class="btn btn-primary" type="submit">Send</button>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Primary navigation">
+      <button class="nav-btn is-active" type="button" data-tab="inbox">
+        <span class="nav-label">Inbox</span>
+        <span id="nav-inbox-badge" class="nav-badge" hidden>0</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="fleet">
+        <span class="nav-label">Fleet</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="browse">
+        <span class="nav-label">Browse</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="chat">
+        <span class="nav-label">CoS Chat</span>
+      </button>
+    </nav>
+
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+  </div>
+</body>
+</html>
