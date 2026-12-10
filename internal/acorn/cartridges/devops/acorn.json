@@ -1,0 +1,94 @@
+{
+  "name": "devops",
+  "version": "0.1.0",
+  "description": "Infrastructure-as-Code, CI/CD, container hardening, developer platform deployment, and SRE rollback guardrails with a blind SRE & Security Critic.",
+  "artifact_mode": "code",
+  "grant_defaults": {
+    "read_only_repo": false,
+    "allowed_write_globs": [
+      "infra/**",
+      "deploy/**",
+      ".github/workflows/**",
+      ".githooks/**",
+      "Dockerfile*",
+      "docker-compose*.yml",
+      "docker-compose*.yaml",
+      "compose*.yml",
+      "compose*.yaml",
+      "fly.toml",
+      "wrangler.toml",
+      "wrangler.json",
+      "wrangler.jsonc",
+      "vercel.json",
+      "railway.json",
+      "railway.toml",
+      "terraform/**",
+      "tofu/**",
+      "cdk/**",
+      "template.yaml",
+      "samconfig.toml",
+      "docs/runbooks/**"
+    ],
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "devops-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "devops",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line"
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "terraform",
+      "tofu",
+      "wrangler",
+      "flyctl",
+      "docker",
+      "actionlint",
+      "hadolint"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "terraform",
+        "required": false,
+        "install": "brew install hashicorp/tap/terraform (optional IaC validator)"
+      },
+      {
+        "name": "tofu",
+        "required": false,
+        "install": "brew install opentofu (optional OpenTofu IaC validator)"
+      },
+      {
+        "name": "wrangler",
+        "required": false,
+        "install": "npm install -g wrangler (optional Cloudflare Workers/Pages CLI)"
+      },
+      {
+        "name": "flyctl",
+        "required": false,
+        "install": "brew install flyctl (optional Fly.io CLI)"
+      },
+      {
+        "name": "actionlint",
+        "required": false,
+        "install": "brew install actionlint (optional GitHub Actions workflow linter)"
+      },
+      {
+        "name": "hadolint",
+        "required": false,
+        "install": "brew install hadolint (optional Dockerfile linter)"
+      }
+    ]
+  }
+}

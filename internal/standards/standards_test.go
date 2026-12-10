@@ -343,6 +343,78 @@ func writeTestFile(t *testing.T, path, content string) {
 	}
 }
 
+func TestAnalyzeAndInitInfraPatternsAndNoClobber(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "infra", "main.tf"), "terraform {}\n")
+	writeTestFile(t, filepath.Join(dir, "tofu", "main.tofu"), "terraform {}\n")
+	writeTestFile(t, filepath.Join(dir, "cdk.json"), `{"app":"npx ts-node bin/app.ts"}`+"\n")
+	writeTestFile(t, filepath.Join(dir, "template.yaml"), "AWSTemplateFormatVersion: '2010-09-09'\n")
+	writeTestFile(t, filepath.Join(dir, "Dockerfile"), "FROM golang:1.24-alpine\nUSER 65532:65532\n")
+	writeTestFile(t, filepath.Join(dir, "docker-compose.yml"), "services: {}\n")
+	writeTestFile(t, filepath.Join(dir, "wrangler.toml"), "name = \"edge-worker\"\n")
+	writeTestFile(t, filepath.Join(dir, "fly.toml"), "app = \"my-app\"\n")
+	writeTestFile(t, filepath.Join(dir, "vercel.json"), "{}\n")
+	writeTestFile(t, filepath.Join(dir, "railway.json"), "{}\n")
+	writeTestFile(t, filepath.Join(dir, ".github", "workflows", "ci.yml"), "name: ci\n")
+	writeTestFile(t, filepath.Join(dir, ".githooks", "pre-push"), "#!/bin/sh\ngo test ./...\n")
+
+	rep, err := Analyze(dir, ModeAuto)
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	if len(rep.EffectiveModes) != 1 || rep.EffectiveModes[0] != ModeCode {
+		t.Fatalf("expected [code], got %v", rep.EffectiveModes)
+	}
+	if rep.Infra == nil {
+		t.Fatal("expected non-nil Infra report")
+	}
+	for _, wantIaC := range []string{"aws-cdk", "aws-sam", "opentofu", "terraform"} {
+		assertContains(t, rep.Infra.IaCTools, wantIaC)
+	}
+	for _, wantContainer := range []string{"dockerfile", "docker-compose"} {
+		assertContains(t, rep.Infra.Containers, wantContainer)
+	}
+	for _, wantPlatform := range []string{"cloudflare-wrangler", "fly-io", "railway", "vercel"} {
+		assertContains(t, rep.Infra.Platforms, wantPlatform)
+	}
+	for _, wantDir := range []string{"infra", "tofu"} {
+		assertContains(t, rep.Infra.InfraDirs, wantDir)
+	}
+	assertContains(t, rep.Infra.LocalHooks, ".githooks/pre-push")
+	assertContains(t, rep.CIWorkflows, ".github/workflows/ci.yml")
+	assertContains(t, rep.RecommendedSkills, "devops")
+
+	// Hand-edited standards file must never be clobbered without Force.
+	handEdited := "# Custom Hand-Edited Standards\n\nDo not overwrite me.\n"
+	stdPath := filepath.Join(dir, ".bsq", "standards.md")
+	writeTestFile(t, stdPath, handEdited)
+
+	if _, err := Init(InitOptions{Workdir: dir, Mode: ModeAuto}); err == nil {
+		t.Fatal("expected no-clobber error when .bsq/standards.md already exists")
+	}
+	gotAfterNoClobber, err := os.ReadFile(stdPath)
+	if err != nil {
+		t.Fatalf("read .bsq/standards.md: %v", err)
+	}
+	if string(gotAfterNoClobber) != handEdited {
+		t.Fatalf("hand-edited standards.md was clobbered: got %q", string(gotAfterNoClobber))
+	}
+
+	// Stdout mode emits the infra section without touching disk.
+	stdoutRes, err := Init(InitOptions{Workdir: dir, Mode: ModeAuto, Stdout: true})
+	if err != nil {
+		t.Fatalf("Stdout Init failed: %v", err)
+	}
+	if len(stdoutRes.Files) != 1 || !strings.Contains(stdoutRes.Files[0].Content, "## Infrastructure & CI/CD") {
+		t.Fatalf("expected Infrastructure & CI/CD section in generated standards, got %+v", stdoutRes.Files)
+	}
+	for _, expected := range []string{"terraform", "cloudflare-wrangler", "fly-io", ".githooks/pre-push"} {
+		if !strings.Contains(stdoutRes.Files[0].Content, expected) {
+			t.Fatalf("expected %q in generated standards:\n%s", expected, stdoutRes.Files[0].Content)
+		}
+	}
+}
+
 func assertContains(t *testing.T, items []string, want string) {
 	t.Helper()
 	for _, item := range items {

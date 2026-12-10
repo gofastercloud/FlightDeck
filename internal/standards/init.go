@@ -151,6 +151,17 @@ func renderCodingStandards(r Report) string {
 	if len(r.TestRunners) > 0 {
 		b.WriteString(fmt.Sprintf("- Run local verification (%s) before pushing.\n", strings.Join(r.TestRunners, ", ")))
 	}
+	if r.Infra != nil {
+		b.WriteString("\n## Infrastructure & CI/CD\n")
+		b.WriteString(fmt.Sprintf("- IaC tools: %s\n", joinOrNone(r.Infra.IaCTools)))
+		b.WriteString(fmt.Sprintf("- Containers: %s\n", joinOrNone(r.Infra.Containers)))
+		b.WriteString(fmt.Sprintf("- Deployment platforms: %s\n", joinOrNone(r.Infra.Platforms)))
+		b.WriteString(fmt.Sprintf("- Infrastructure directories: %s\n", joinOrNone(r.Infra.InfraDirs)))
+		b.WriteString(fmt.Sprintf("- Config manifests: %s\n", joinOrNone(r.Infra.ConfigFiles)))
+		b.WriteString(fmt.Sprintf("- Local hooks: %s\n", joinOrNone(r.Infra.LocalHooks)))
+		b.WriteString("- Keep secrets out of manifests, workflows, and container layers; use OIDC or platform secret bindings.\n")
+		b.WriteString("- Review IaC plans before applying and require explicit approval for production, IAM, DNS, or billing mutations.\n")
+	}
 	return b.String()
 }
 

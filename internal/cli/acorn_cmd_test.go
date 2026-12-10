@@ -646,3 +646,43 @@ func TestRunAcornCmdInstallListVerifyRemove(t *testing.T) {
 		}
 	})
 }
+
+func TestRunAcornCheckDevOps(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM golang:1.24-alpine\nUSER 65532:65532\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vercel.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var outPass, errPass bytes.Buffer
+	code := runAcornCmd([]string{"check", "devops", dir, "--json"}, &outPass, &errPass)
+	if code != 0 {
+		t.Fatalf("check devops pass code = %d, want 0 (stdout=%s stderr=%s)", code, outPass.String(), errPass.String())
+	}
+	var passRep lineCheckJSONReport
+	if err := json.Unmarshal(outPass.Bytes(), &passRep); err != nil {
+		t.Fatalf("unmarshal pass json: %v\n%s", err, outPass.String())
+	}
+	if !passRep.Passed || passRep.Check != "devops" || len(passRep.Diagnostics) != 0 {
+		t.Fatalf("unexpected pass report: %+v", passRep)
+	}
+
+	// Introduce a blocking Dockerfile violation.
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM alpine:latest\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var outFail, errFail bytes.Buffer
+	code = runAcornCmd([]string{"check", "devops", dir, "--json"}, &outFail, &errFail)
+	if code != 1 {
+		t.Fatalf("check devops fail code = %d, want 1", code)
+	}
+	var failRep lineCheckJSONReport
+	if err := json.Unmarshal(outFail.Bytes(), &failRep); err != nil {
+		t.Fatalf("unmarshal fail json: %v\n%s", err, outFail.String())
+	}
+	if failRep.Passed || len(failRep.Diagnostics) == 0 {
+		t.Fatalf("expected failed report with diagnostics, got %+v", failRep)
+	}
+}

@@ -28,7 +28,7 @@ func acornUsage(w io.Writer) {
 Subcommands:
   list     List available Acorn domain cartridges (--json, --org-pack <dir>)
   show     Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check    Run deterministic Layer-1 Acorn checks (<threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])
+  check    Run deterministic Layer-1 Acorn checks (<threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency|devops> [workdir] [--url <loopback-url>] [--json])
   install  Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
   remove   Remove an installed user-tier Acorn cartridge (<name> [--json])
   verify   Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])`)
@@ -293,14 +293,14 @@ func formatListOrNone(items []string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency|devops> [workdir] [--url <loopback-url>] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	urlFlag := fs.String("url", "", "loopback preview URL for studio-overflow")
-	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster, web-agency, software-architect)")
+	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster, web-agency, software-architect, devops)")
 	fs.Usage = func() { acornCheckUsage(stdout) }
 
 	positional, err := parseFlagsMixed(fs, args)
@@ -349,6 +349,15 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
 	case "web-agency":
 		return runWebAgencyCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
+	case "devops":
+		diags, err = acorn.CheckDevOps(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
 	default:
 		fmt.Fprintf(stderr, "bsq acorn check: unknown check %q\n", checkName)
 		acornCheckUsage(stderr)
