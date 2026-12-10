@@ -64,6 +64,21 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`rex.bind("flightdeck/o", "flightdeck_reset_orchestrator")`,
 		`rex.bind("flightdeck/h", "flightdeck_shortcuts")`,
 		`title = "FlightDeck: Keyboard Shortcuts…"`,
+		`current_resume_dir`,
+		`discover_repos`,
+		`"~/Code"`,
+		`"find"`,
+		`"-maxdepth"`,
+		`".git"`,
+		`"-prune"`,
+		`contract_tilde`,
+		`"__custom__"`,
+		`"Enter custom path…"`,
+		`r.ok`,
+		`r.stderr`,
+		`r.stdout`,
+		`"FlightDeck Launch Failed"`,
+		`error(`,
 	} {
 		if !strings.Contains(RexLuaModule, needle) {
 			t.Errorf("RexLuaModule missing %s", needle)
