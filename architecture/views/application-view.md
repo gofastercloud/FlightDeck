@@ -44,5 +44,5 @@ BorderSquirrel is an OSS local-first control plane for multi-agent software engi
 ## 4. Synchronous vs Asynchronous Boundaries & Failure Modes
 
 - **Synchronous `PreToolUse` Hooks (`internal/bsq/policy.go:34-60`):** Execute strictly in-process with zero network calls. Missing grants or unparseable arguments fail closed (`Allowed: false`).
-- **Asynchronous Approvals (`internal/web/approvals.go:40-50`):** `ChannelRexOSC` and `ChannelEscalation` items persist in the Run Ledger, fan out to SSE clients and `webpush.Sender`, and resolve idempotently (`ErrConflict` -> HTTP `409` on concurrent resolution).
+- **Asynchronous Approvals (`internal/web/approvals.go:22-50`):** `ChannelRexOSC`, `ChannelIPC`, and `ChannelEscalation` items persist in the Run Ledger, fan out to SSE clients and `webpush.Sender`, and resolve idempotently (`ErrConflict` -> HTTP `409` on concurrent resolution).
 - **ACP Subprocess Stdio (`internal/acp/client.go:30-34`):** Bounded `stderr` capture (`defaultStderrMaxBytes = 32 KiB`), `64 KiB` read buffer, and `2s` graceful close timeout (`defaultCloseGrace`) before `SIGKILL`.
