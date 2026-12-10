@@ -20,7 +20,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 		gotNames = append(gotNames, s.Name)
 	}
 
-	wantNames := []string{"hostmaster", "press", "studio", "threat-model"}
+	wantNames := []string{"hostmaster", "press", "studio", "threat-model", "web-agency"}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Fatalf("List(wave1) names = %v, want %v", gotNames, wantNames)
 	}
@@ -33,7 +33,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 }
 
 func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
-	wave1 := []string{"threat-model", "press", "studio", "hostmaster"}
+	wave1 := []string{"threat-model", "press", "studio", "hostmaster", "web-agency"}
 	for _, name := range wave1 {
 		t.Run(name, func(t *testing.T) {
 			opts := LoadOptions{XDGConfigHome: t.TempDir()}
@@ -44,11 +44,15 @@ func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
 			if a.Source != SourceBuiltin {
 				t.Errorf("Source = %q, want %q", a.Source, SourceBuiltin)
 			}
-			if a.Manifest.ArtifactMode != ArtifactModeDocument {
-				t.Errorf("ArtifactMode = %q, want %q", a.Manifest.ArtifactMode, ArtifactModeDocument)
+			wantMode := ArtifactModeDocument
+			if name == "web-agency" {
+				wantMode = ArtifactModeCode
 			}
-			if a.Manifest.Verify.EffectiveRevertCheck(ArtifactModeDocument) {
-				t.Errorf("EffectiveRevertCheck(document) = true, want false")
+			if a.Manifest.ArtifactMode != wantMode {
+				t.Errorf("ArtifactMode = %q, want %q", a.Manifest.ArtifactMode, wantMode)
+			}
+			if a.Manifest.Verify.EffectiveRevertCheck(wantMode) {
+				t.Errorf("EffectiveRevertCheck(%s) = true, want false", wantMode)
 			}
 			for _, role := range ValidPersonaRoles {
 				if strings.TrimSpace(a.Personas[role]) == "" {

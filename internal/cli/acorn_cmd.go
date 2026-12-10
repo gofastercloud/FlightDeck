@@ -23,7 +23,7 @@ func acornUsage(w io.Writer) {
 Subcommands:
   list    List available Acorn domain cartridges (--json, --org-pack <dir>)
   show    Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster> [workdir] [--url <loopback-url>] [--json])`)
+  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])`)
 }
 
 func runAcornCmd(args []string, stdout, stderr io.Writer) int {
@@ -264,7 +264,7 @@ func formatListOrNone(items []string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow|hostmaster> [workdir] [--url <loopback-url>] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
@@ -324,6 +324,8 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
 	case "hostmaster":
 		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
+	case "web-agency":
+		return runWebAgencyCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "bsq acorn check: unknown check %q\n", checkName)
 		acornCheckUsage(stderr)
@@ -383,6 +385,38 @@ func runHostmasterCheckCmd(workdir string, jsonOut bool, stdout, stderr io.Write
 	}
 	for _, f := range report.Findings {
 		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func runWebAgencyCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stderr io.Writer) int {
+	report, err := acorn.CheckWebAgency(workdir, acorn.WebAgencyCheckOptions{
+		PreviewURL: strings.TrimSpace(previewURL),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check web-agency: %v\n", err)
+		return 1
+	}
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check web-agency: encode json: %v\n", err)
+			return 1
+		}
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	}
+	for _, f := range report.Findings {
+		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	if report.LighthouseSkipped && report.SkipReason != "" {
+		fmt.Fprintf(stdout, "lighthouse: skipped (%s)\n", report.SkipReason)
 	}
 	if !report.Passed {
 		return 1

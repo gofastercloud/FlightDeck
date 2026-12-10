@@ -325,4 +325,58 @@ func TestRunAcornCmdCheck(t *testing.T) {
 			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
+
+	t.Run("web-agency help exits 0", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "web-agency", "--help"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr: %s)", code, errBuf.String())
+		}
+	})
+
+	t.Run("web-agency pass and json", func(t *testing.T) {
+		dir := t.TempDir()
+		html := "<!DOCTYPE html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Test</title></head><body><main><h1>Hi</h1></main></body></html>"
+		if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(html), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "web-agency", "--json", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		var report acorn.WebAgencyCheckReport
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+			t.Fatalf("unmarshal json: %v\n%s", err, out.String())
+		}
+		if !report.Passed || report.FilesChecked != 1 {
+			t.Fatalf("unexpected report: %+v", report)
+		}
+	})
+
+	t.Run("web-agency fail and ssrf guard", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "bad.html"), []byte("<html><body><img src=\"x.png\"></body></html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "web-agency", dir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(out.String(), "blocking:") {
+			t.Fatalf("expected blocking diagnostic, got:\n%s", out.String())
+		}
+
+		var out2, errBuf2 bytes.Buffer
+		code2 := runAcornCmd([]string{"check", "web-agency", "--url", "https://example.com", dir}, &out2, &errBuf2)
+		if code2 != 1 {
+			t.Fatalf("expected SSRF rejection code 1, got %d", code2)
+		}
+		if !strings.Contains(errBuf2.String(), "loopback") {
+			t.Fatalf("expected loopback error, got:\n%s", errBuf2.String())
+		}
+	})
 }
