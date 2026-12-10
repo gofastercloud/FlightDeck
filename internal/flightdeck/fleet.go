@@ -178,12 +178,14 @@ func (r *rexFleetRunner) baseArgs(host string) []string {
 	if host != "" && host != "local" {
 		args = append(args, "--server", host)
 	}
-	args = append(args, "--timeout", "3s", "--autostart=false")
+	timeout := ResolveDurationConfig(nil, "", EnvRexTimeout, DefaultRexTimeout, false, nil)
+	args = append(args, "--timeout", timeout.String(), "--autostart=false")
 	return args
 }
 
 func (r *rexFleetRunner) ListHosts() ([]string, error) {
-	cmd := exec.Command("rex", "--timeout", "3s", "--autostart=false", "hosts", "list", "--json")
+	timeout := ResolveDurationConfig(nil, "", EnvRexTimeout, DefaultRexTimeout, false, nil)
+	cmd := exec.Command("rex", "--timeout", timeout.String(), "--autostart=false", "hosts", "list", "--json")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, formatRexCmdErr(err, out)
@@ -301,7 +303,8 @@ func (r *rexFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, e
 	}
 	defer os.RemoveAll(tmpDir)
 
-	cmd := exec.Command("rex", "-S", host, "--timeout", "3s", "cp", ":~/.local/state/flightdeck/sessions/*.json", tmpDir)
+	timeout := ResolveDurationConfig(nil, "", EnvRexTimeout, DefaultRexTimeout, false, nil)
+	cmd := exec.Command("rex", "-S", host, "--timeout", timeout.String(), "cp", ":~/.local/state/flightdeck/sessions/*.json", tmpDir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, formatRexCmdErr(err, out)
@@ -436,7 +439,8 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 	}
 
 	results := make([]hostResult, len(hosts))
-	sem := make(chan struct{}, 6)
+	concurrency := int(ResolveInt64Config(0, "", EnvFleetDiscoverConcurrency, DefaultFleetDiscoverConcurrency, nil))
+	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for idx, host := range hosts {
 		wg.Add(1)

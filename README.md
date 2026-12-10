@@ -228,26 +228,81 @@ flightdeck tests --once .
 
 All FlightDeck configuration follows a single precedence order: `CLI flag → environment variable (FLIGHTDECK_*) → per-repo .flightdeck.env → documented default`.
 
+#### Core, Session & Models
 - `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
 - `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
 - `FLIGHTDECK_YOLO`: Set to `1` to enable YOLO mode (`--yolo`, `--dangerously-skip-permissions`, immediate YOLO merge with zero escalations)
 - `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`, or `FD-PM-<project>` with `--pm`; falls back to deprecated `BUILDER_SESSION`)
 - `FLIGHTDECK_ROLE`: Workspace role (`orchestrator` or `pm`, set automatically by `flightdeck up` / `flightdeck up --pm`)
 - `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
-- `FLIGHTDECK_FLEET_AUTO_WAKE`: Auto-wake `idle`/`waiting` target sessions on `[dispatch]` messages via `flightdeck fleet send` (default: `true`, overridable with `--wake` / `--no-wake`)
-- `FLIGHTDECK_PM_REPORT_REMINDER`: Remind CoS on turn end (`Stop` hook) if a read PM `[dispatch]` has no subsequent `[done]` or `[blocked]` reply (default: `true`, also read from `.flightdeck.env`)
-- `FLIGHTDECK_PM_REPORT_COOLDOWN`: Minimum interval between PM reporting reminders for the same dispatch and before reminding while workers are active (default: `15m`, `0s` disables cooldown; also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
-- `FLIGHTDECK_CTO_WARN_CTX`: CTO context-token threshold that triggers a proactive rotation warning in `flightdeck hook` and at incoming PM `[dispatch]` epic boundaries (default: `150000`, also read from `.flightdeck.env`)
-- `FLIGHTDECK_CTO_ROTATE_CTX`: CTO context-token threshold that triggers a mandatory rotation directive in `flightdeck hook` (default: `200000`, also read from `.flightdeck.env`)
+- `FLIGHTDECK_CTO_WARN_CTX`: CTO context-token threshold that triggers a proactive rotation warning in `flightdeck hook` and at incoming PM `[dispatch]` epic boundaries (default: `150000`)
+- `FLIGHTDECK_CTO_ROTATE_CTX`: CTO context-token threshold that triggers a mandatory rotation directive in `flightdeck hook` (default: `200000`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
-- `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
-- `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `arm64`, `3m` elsewhere)
-- `FLIGHTDECK_TESTS_STALE_AFTER`: Age threshold after which a failing or timed-out test result is marked `stale` in `flightdeck fleet status --verbose` and `flightdeck fleet dash` (default: `30m`; also read from `.flightdeck.env`)
+- `FLIGHTDECK_MAX_PARALLEL_BUILDERS`: Maximum parallel builder workers (default: `2`)
 - `FLIGHTDECK_NATIVE_OSC7501`: Set to `1` to skip emitting OSC 7501 from `flightdeck hook` when the runtime handles it natively
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
 - `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` (falls back to deprecated `AGY_REPOS`)
+
+#### Tests & Fleet Coordination
+- `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests`
+- `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `linux/arm64`, `3m` elsewhere)
+- `FLIGHTDECK_TESTS_STALE_AFTER`: Age threshold after which a failing or timed-out test result is marked `stale` in `flightdeck fleet status --verbose` and `flightdeck fleet dash` (default: `30m`)
+- `FLIGHTDECK_FLEET_AUTO_WAKE`: Auto-wake `idle`/`waiting` target sessions on `[dispatch]` messages via `flightdeck fleet send` (default: `true`)
+- `FLIGHTDECK_PM_REPORT_REMINDER`: Remind CoS on turn end (`Stop` hook) if a read PM `[dispatch]` has no subsequent `[done]` or `[blocked]` reply (default: `true`)
+- `FLIGHTDECK_PM_REPORT_COOLDOWN`: Minimum interval between PM reporting reminders for the same dispatch and before reminding while workers are active (default: `15m`, `0s` disables cooldown)
+- `FLIGHTDECK_FLEET_DISCOVER_CONCURRENCY`: Maximum concurrent host probes in `DiscoverFleet` (default: `6`)
+- `FLIGHTDECK_CLOCK_SKEW_TOLERANCE`: Allowable clock skew across fleet hosts (default: `5s`)
+- `FLIGHTDECK_RETRO_LAST`: Default `--last` session count for `flightdeck fleet retro` (default: `3`)
+- `FLIGHTDECK_BOARD_MAX_RETRIES`: Maximum delivery retries for Fleet Board messages (default: `3`)
+
+#### Remote Rex Transport
+- `FLIGHTDECK_REX_TIMEOUT`: Default timeout for short Rex control-plane queries (default: `5s`)
+- `FLIGHTDECK_REX_CP_TIMEOUT`: Timeout for `rex cp` transfers (default: `15s`)
+- `FLIGHTDECK_REX_RUN_TIMEOUT`: Timeout for `rex run --wait` commands (default: `30s`)
+- `FLIGHTDECK_REX_RECONNECT_INTERVAL`: Polling interval when waiting for Rex reconnects (default: `5s`)
+- `FLIGHTDECK_REX_RECONNECT_TIMEOUT`: Overall timeout when reconnecting to a Rex host (default: `30s`)
+
+#### Mechanical Policy & Hooks
+- `FLIGHTDECK_HOOK_BUDGET`: Latency budget for `flightdeck hook` invocations (default: `15ms`)
+- `FLIGHTDECK_GRANT_KEY_PATH`: Host-scoped HMAC worktree grant signing key path (default: `$XDG_STATE_HOME/flightdeck/grant.key` or `~/.local/state/flightdeck/grant.key`)
+- `FLIGHTDECK_STRICT_POLICY`: Enable strict mechanical role/ownership policy enforcement (default: `true`)
+
+#### Adversarial Critic
+- `FLIGHTDECK_CRITIC_ENABLED`: Enable the zero-context adversarial critic pass (default: `true`)
+- `FLIGHTDECK_CRITIC_MAX_ATTEMPTS`: Maximum builder–critic retry attempts (default: `3`)
+- `FLIGHTDECK_CRITIC_BACKEND`: Agent backend for the adversarial critic (default: `agy`)
+- `FLIGHTDECK_CRITIC_MODEL`: Model override for the adversarial critic (default: `""`)
+- `FLIGHTDECK_CRITIC_EFFORT`: Reasoning effort level for the adversarial critic (default: `high`)
+- `FLIGHTDECK_CRITIC_TIMEOUT`: Timeout for a single adversarial critic pass (default: `4m`)
+- `FLIGHTDECK_CRITIC_REVERT_CHECK`: Enable anti-falsification revert check in the critic pass (default: `true`)
+
+#### Serialised Merge Queue
+- `FLIGHTDECK_MQ_BATCH_SIZE`: Maximum PR batch size for the merge queue (default: `4`)
+- `FLIGHTDECK_MQ_VERIFY_TIMEOUT`: Verification timeout for a merge queue candidate (default: `5m`)
+- `FLIGHTDECK_MQ_FLAKY_RETRIES`: Number of flaky-test retries in the merge queue (default: `1`)
+- `FLIGHTDECK_MQ_MERGE_METHOD`: GitHub merge method used by the merge queue (default: `squash`)
+- `FLIGHTDECK_MQ_CHECK_INTERVAL`: Polling interval for GitHub CI checks in the merge queue (default: `15s`)
+
+#### Run Ledger, Watchdog & Recovery
+- `FLIGHTDECK_WATCHDOG_INTERVAL`: Watchdog tick interval (default: `15s`)
+- `FLIGHTDECK_WATCHDOG_STALL_AFTER`: Inactivity duration before a worker is marked stalled (default: `5m`)
+- `FLIGHTDECK_WATCHDOG_MAX_RESETS`: Maximum automatic resets before watchdog escalation (default: `3`)
+- `FLIGHTDECK_WATCHDOG_BACKOFF_BASE`: Base backoff duration between watchdog resets (default: `30s`)
+- `FLIGHTDECK_WATCHDOG_ACTIVE_PROCS`: Comma-separated active process names that suppress stall detection (default: `go,compile,link,gcc,clang,rustc,cargo,pytest,node,tsc,make,ninja`)
+- `FLIGHTDECK_LEDGER_COMPACT_EVERY`: Ledger record count triggering automatic snapshot compaction (default: `500`)
+- `FLIGHTDECK_LEDGER_FSYNC`: Run ledger `fsync` policy (default: `always`)
+- `FLIGHTDECK_RESET_BRIEFING_MAX_BYTES`: Maximum byte size of a recovery briefing capsule (default: `14000`)
+- `FLIGHTDECK_RECONCILE_GH_TIMEOUT`: GitHub reconciliation timeout during startup (default: `10s`)
+
+#### Ephemeral Port Leases & Orphan Reaper
+- `FLIGHTDECK_PORT_RANGE_START`: Base TCP port for contiguous per-worktree port blocks (default: `20000`)
+- `FLIGHTDECK_PORT_STRIDE`: Number of contiguous ports allocated per worktree slot (default: `10`)
+- `FLIGHTDECK_PORT_MAX_SLOTS`: Maximum concurrent worktree port-block slots (default: `100`)
+- `FLIGHTDECK_SCRATCH_ROOT`: Host-scoped root directory for per-worktree scratch directories (default: `$XDG_STATE_HOME/flightdeck/scratch` or `~/.local/state/flightdeck/scratch`)
+- `FLIGHTDECK_REAP_GRACE`: `SIGTERM`-to-`SIGKILL` grace period for orphan process reaping (default: `2s`)
+- `FLIGHTDECK_ALLOW_WILDCARD_BIND`: Permit wildcard (`0.0.0.0` / `::`) binds in policy checks (default: `false`)
 
 ## Licence
 

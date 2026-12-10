@@ -180,3 +180,240 @@ func TestResolveDurationConfig(t *testing.T) {
 		t.Fatalf("fallback: got %s, want 5m", got)
 	}
 }
+
+func TestResolveNonNegativeInt64Config(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("NN_KEY=0\n"), 0o644); err != nil {
+		t.Fatalf("write .flightdeck.env: %v", err)
+	}
+	env := map[string]string{"NN_KEY": "5"}
+	getenv := func(k string) string { return env[k] }
+
+	zero := int64(0)
+	if got := ResolveNonNegativeInt64Config(&zero, dir, "NN_KEY", 9, getenv); got != 0 {
+		t.Fatalf("explicit zero: got %d, want 0", got)
+	}
+	neg := int64(-1)
+	if got := ResolveNonNegativeInt64Config(&neg, dir, "NN_KEY", 9, getenv); got != 5 {
+		t.Fatalf("negative explicit should fall through to env: got %d, want 5", got)
+	}
+	env["NN_KEY"] = "-2"
+	if got := ResolveNonNegativeInt64Config(nil, dir, "NN_KEY", 9, getenv); got != 0 {
+		t.Fatalf("negative env should fall through to file 0: got %d, want 0", got)
+	}
+	env["NN_KEY"] = "invalid"
+	if got := ResolveNonNegativeInt64Config(nil, t.TempDir(), "NN_KEY", 9, getenv); got != 9 {
+		t.Fatalf("fallback: got %d, want 9", got)
+	}
+}
+
+func TestConfigXDGStatePaths(t *testing.T) {
+	xdgEnv := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return "/var/state/xdg"
+		}
+		return "/home/alice"
+	}
+	if got, want := DefaultGrantKeyPath(xdgEnv), filepath.Join("/var/state/xdg", "flightdeck", "grant.key"); got != want {
+		t.Fatalf("DefaultGrantKeyPath(xdg): got %q, want %q", got, want)
+	}
+	if got, want := DefaultScratchRoot(xdgEnv), filepath.Join("/var/state/xdg", "flightdeck", "scratch"); got != want {
+		t.Fatalf("DefaultScratchRoot(xdg): got %q, want %q", got, want)
+	}
+
+	homeEnv := func(k string) string {
+		if k == "HOME" {
+			return "/home/bob"
+		}
+		return ""
+	}
+	if got, want := DefaultGrantKeyPath(homeEnv), filepath.Join("/home/bob", ".local", "state", "flightdeck", "grant.key"); got != want {
+		t.Fatalf("DefaultGrantKeyPath(home): got %q, want %q", got, want)
+	}
+	if got, want := DefaultScratchRoot(homeEnv), filepath.Join("/home/bob", ".local", "state", "flightdeck", "scratch"); got != want {
+		t.Fatalf("DefaultScratchRoot(home): got %q, want %q", got, want)
+	}
+}
+
+func TestConfigRegistryAllKeys(t *testing.T) {
+	if DefaultTestTimeoutDefault != 3*time.Minute || DefaultTestTimeoutARM64 != 5*time.Minute {
+		t.Fatalf("unexpected test timeout defaults: %v / %v", DefaultTestTimeoutDefault, DefaultTestTimeoutARM64)
+	}
+	if EnvTestTimeout != "FLIGHTDECK_TEST_TIMEOUT" {
+		t.Fatalf("unexpected EnvTestTimeout: %q", EnvTestTimeout)
+	}
+
+	t.Run("durations", func(t *testing.T) {
+		cases := []struct {
+			key      string
+			def      time.Duration
+			envVal   string
+			envDur   time.Duration
+			fileVal  string
+			fileDur  time.Duration
+			explicit time.Duration
+		}{
+			{EnvRexTimeout, DefaultRexTimeout, "9s", 9 * time.Second, "7s", 7 * time.Second, 2 * time.Second},
+			{EnvRexCPTimeout, DefaultRexCPTimeout, "20s", 20 * time.Second, "12s", 12 * time.Second, 3 * time.Second},
+			{EnvRexRunTimeout, DefaultRexRunTimeout, "45s", 45 * time.Second, "25s", 25 * time.Second, 4 * time.Second},
+			{EnvRexReconnectInterval, DefaultRexReconnectInterval, "8s", 8 * time.Second, "6s", 6 * time.Second, 1 * time.Second},
+			{EnvRexReconnectTimeout, DefaultRexReconnectTimeout, "60s", 60 * time.Second, "40s", 40 * time.Second, 10 * time.Second},
+			{EnvClockSkewTolerance, DefaultClockSkewTolerance, "7s", 7 * time.Second, "4s", 4 * time.Second, 2 * time.Second},
+			{EnvHookBudget, DefaultHookBudget, "25ms", 25 * time.Millisecond, "10ms", 10 * time.Millisecond, 5 * time.Millisecond},
+			{EnvCriticTimeout, DefaultCriticTimeout, "6m", 6 * time.Minute, "3m", 3 * time.Minute, 1 * time.Minute},
+			{EnvMQVerifyTimeout, DefaultMQVerifyTimeout, "8m", 8 * time.Minute, "4m", 4 * time.Minute, 2 * time.Minute},
+			{EnvMQCheckInterval, DefaultMQCheckInterval, "20s", 20 * time.Second, "10s", 10 * time.Second, 5 * time.Second},
+			{EnvWatchdogInterval, DefaultWatchdogInterval, "25s", 25 * time.Second, "12s", 12 * time.Second, 3 * time.Second},
+			{EnvWatchdogStallAfter, DefaultWatchdogStallAfter, "8m", 8 * time.Minute, "4m", 4 * time.Minute, 1 * time.Minute},
+			{EnvWatchdogBackoffBase, DefaultWatchdogBackoffBase, "45s", 45 * time.Second, "20s", 20 * time.Second, 5 * time.Second},
+			{EnvReconcileGHTimeout, DefaultReconcileGHTimeout, "15s", 15 * time.Second, "8s", 8 * time.Second, 2 * time.Second},
+			{EnvReapGrace, DefaultReapGrace, "4s", 4 * time.Second, "3s", 3 * time.Second, 1 * time.Second},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: tc.envVal}
+			getenv := func(k string) string { return env[k] }
+			if got := ResolveDurationConfig(&tc.explicit, dir, tc.key, tc.def, false, getenv); got != tc.explicit {
+				t.Errorf("%s explicit: got %s, want %s", tc.key, got, tc.explicit)
+			}
+			if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.envDur {
+				t.Errorf("%s env: got %s, want %s", tc.key, got, tc.envDur)
+			}
+			env[tc.key] = "invalid"
+			if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.fileDur {
+				t.Errorf("%s file fallthrough: got %s, want %s", tc.key, got, tc.fileDur)
+			}
+			if got := ResolveDurationConfig(nil, t.TempDir(), tc.key, tc.def, false, getenv); got != tc.def {
+				t.Errorf("%s default: got %s, want %s", tc.key, got, tc.def)
+			}
+		}
+	})
+
+	t.Run("int64s", func(t *testing.T) {
+		cases := []struct {
+			key      string
+			def      int64
+			envVal   string
+			envInt   int64
+			fileVal  string
+			fileInt  int64
+			explicit int64
+		}{
+			{EnvFleetDiscoverConcurrency, DefaultFleetDiscoverConcurrency, "12", 12, "8", 8, 4},
+			{EnvMaxParallelBuilders, DefaultMaxParallelBuilders, "5", 5, "3", 3, 1},
+			{EnvRetroLast, DefaultRetroLast, "7", 7, "4", 4, 2},
+			{EnvBoardMaxRetries, DefaultBoardMaxRetries, "6", 6, "2", 2, 1},
+			{EnvCriticMaxAttempts, DefaultCriticMaxAttempts, "5", 5, "2", 2, 1},
+			{EnvMQBatchSize, DefaultMQBatchSize, "8", 8, "6", 6, 2},
+			{EnvMQFlakyRetries, DefaultMQFlakyRetries, "3", 3, "2", 2, 1},
+			{EnvWatchdogMaxResets, DefaultWatchdogMaxResets, "5", 5, "2", 2, 1},
+			{EnvLedgerCompactEvery, DefaultLedgerCompactEvery, "1000", 1000, "250", 250, 100},
+			{EnvResetBriefingMaxBytes, DefaultResetBriefingMaxBytes, "12000", 12000, "10000", 10000, 8000},
+			{EnvPortRangeStart, DefaultPortRangeStart, "30000", 30000, "25000", 25000, 21000},
+			{EnvPortStride, DefaultPortStride, "20", 20, "16", 16, 8},
+			{EnvPortMaxSlots, DefaultPortMaxSlots, "200", 200, "50", 50, 10},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: tc.envVal}
+			getenv := func(k string) string { return env[k] }
+			if got := ResolveInt64Config(tc.explicit, dir, tc.key, tc.def, getenv); got != tc.explicit {
+				t.Errorf("%s explicit: got %d, want %d", tc.key, got, tc.explicit)
+			}
+			if got := ResolveInt64Config(0, dir, tc.key, tc.def, getenv); got != tc.envInt {
+				t.Errorf("%s env: got %d, want %d", tc.key, got, tc.envInt)
+			}
+			env[tc.key] = "bad"
+			if got := ResolveInt64Config(0, dir, tc.key, tc.def, getenv); got != tc.fileInt {
+				t.Errorf("%s file fallthrough: got %d, want %d", tc.key, got, tc.fileInt)
+			}
+			if got := ResolveInt64Config(0, t.TempDir(), tc.key, tc.def, getenv); got != tc.def {
+				t.Errorf("%s default: got %d, want %d", tc.key, got, tc.def)
+			}
+		}
+	})
+
+	t.Run("bools", func(t *testing.T) {
+		cases := []struct {
+			key string
+			def bool
+		}{
+			{EnvStrictPolicy, DefaultStrictPolicy},
+			{EnvCriticEnabled, DefaultCriticEnabled},
+			{EnvCriticRevertCheck, DefaultCriticRevertCheck},
+			{EnvAllowWildcardBind, DefaultAllowWildcardBind},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			flipped := !tc.def
+			fileStr := "false"
+			if flipped {
+				fileStr = "true"
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+fileStr+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: fileStr}
+			getenv := func(k string) string { return env[k] }
+			if got := ResolveBoolConfig(&tc.def, dir, tc.key, tc.def, getenv); got != tc.def {
+				t.Errorf("%s explicit: got %v, want %v", tc.key, got, tc.def)
+			}
+			if got := ResolveBoolConfig(nil, dir, tc.key, tc.def, getenv); got != flipped {
+				t.Errorf("%s env: got %v, want %v", tc.key, got, flipped)
+			}
+			env[tc.key] = "invalid"
+			if got := ResolveBoolConfig(nil, dir, tc.key, tc.def, getenv); got != flipped {
+				t.Errorf("%s file fallthrough: got %v, want %v", tc.key, got, flipped)
+			}
+			if got := ResolveBoolConfig(nil, t.TempDir(), tc.key, tc.def, getenv); got != tc.def {
+				t.Errorf("%s default: got %v, want %v", tc.key, got, tc.def)
+			}
+		}
+	})
+
+	t.Run("strings", func(t *testing.T) {
+		cases := []struct {
+			key      string
+			def      string
+			envVal   string
+			fileVal  string
+			explicit string
+		}{
+			{EnvGrantKeyPath, DefaultGrantKeyPath(nil), "/tmp/env.key", "/tmp/file.key", "/tmp/flag.key"},
+			{EnvCriticBackend, DefaultCriticBackend, "claude", "agy", "custom"},
+			{EnvCriticModel, DefaultCriticModel, "opus", "sonnet", "haiku"},
+			{EnvCriticEffort, DefaultCriticEffort, "medium", "low", "max"},
+			{EnvMQMergeMethod, DefaultMQMergeMethod, "rebase", "merge", "squash"},
+			{EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, "go,cargo", "go", "make"},
+			{EnvLedgerFsync, DefaultLedgerFsync, "interval", "none", "always"},
+			{EnvScratchRoot, DefaultScratchRoot(nil), "/tmp/env-scratch", "/tmp/file-scratch", "/tmp/flag-scratch"},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: tc.envVal}
+			getenv := func(k string) string { return env[k] }
+			if got := ResolveStringConfig(tc.explicit, dir, tc.key, tc.def, getenv); got != tc.explicit {
+				t.Errorf("%s explicit: got %q, want %q", tc.key, got, tc.explicit)
+			}
+			if got := ResolveStringConfig("", dir, tc.key, tc.def, getenv); got != tc.envVal {
+				t.Errorf("%s env: got %q, want %q", tc.key, got, tc.envVal)
+			}
+			env[tc.key] = ""
+			if got := ResolveStringConfig("", dir, tc.key, tc.def, getenv); got != tc.fileVal {
+				t.Errorf("%s file fallthrough: got %q, want %q", tc.key, got, tc.fileVal)
+			}
+			if got := ResolveStringConfig("", t.TempDir(), tc.key, tc.def, getenv); got != tc.def {
+				t.Errorf("%s default: got %q, want %q", tc.key, got, tc.def)
+			}
+		}
+	})
+}

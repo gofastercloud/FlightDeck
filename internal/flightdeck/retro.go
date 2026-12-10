@@ -546,9 +546,9 @@ func computeRetroFlags(a RetroAgent) []string {
 	if a.Role == "worker" && strings.EqualFold(a.WorkspaceMode, "inherit") && a.RepoEdits > 0 {
 		flags = append(flags, "inherit(rw)")
 	}
-	if a.PeakContext >= 250_000 {
+	if a.PeakContext >= DefaultCTORotateCtx {
 		flags = append(flags, "ctx>=250k")
-	} else if a.PeakContext >= 150_000 {
+	} else if a.PeakContext >= DefaultCTOWarnCtx {
 		flags = append(flags, "ctx>=150k")
 	}
 	return flags

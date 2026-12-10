@@ -22,7 +22,7 @@ const (
 
 	maxKilledAgentRows          = 3
 	highContextWarnTokens int64 = 150_000
-	highContextCritTokens int64 = 250_000
+	highContextCritTokens int64 = 200_000
 )
 
 var sparkBlocks = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
