@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 	"github.com/gofastercloud/FlightDeck/internal/webpush"
 )
 
@@ -221,5 +223,37 @@ func TestWebServeRejectsWildcardBind(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "loopback") {
 		t.Fatalf("expected loopback error, got %q", stderr.String())
+	}
+}
+
+func TestWebServeStaticHandlerWired(t *testing.T) {
+	dir := t.TempDir()
+	cfg := flightdeck.ResolveWebConfig(dir, flightdeck.WebConfig{}, func(string) string { return "" }, nil)
+	srv, _, sse, err := buildWebServeServer(cfg, "", webRuntimeDeps{
+		VAPIDPath: filepath.Join(dir, "vapid.json"),
+		SubsPath:  filepath.Join(dir, "subs.json"),
+	}, &fakeWebRunner{})
+	if err != nil {
+		t.Fatalf("buildWebServeServer: %v", err)
+	}
+	defer sse.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "127.0.0.1:19501"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(strings.ToLower(rec.Body.String()), "<!doctype html>") {
+		t.Fatalf("GET / status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	swReq := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	swReq.Host = "127.0.0.1:19501"
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("GET /sw.js status=%d", swRec.Code)
+	}
+	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/" {
+		t.Fatalf("Service-Worker-Allowed=%q, want /", got)
 	}
 }

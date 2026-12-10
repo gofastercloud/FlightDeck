@@ -133,49 +133,11 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		VAPIDSubject: *subjectFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
 
-	vapid, err := webpush.LoadOrCreateVAPIDKeys(deps.VAPIDPath)
+	srv, approvals, sse, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web serve: load VAPID keys: %v\n", err)
+		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
 		return 1
 	}
-	store := webpush.NewStore(deps.SubsPath)
-	sender := webpush.NewSender(vapid, store, cfg.VAPIDSubject)
-	pushAdapter := &WebPushAdapter{
-		Sender: sender,
-		TTL:    cfg.PushTTL,
-		Origin: cfg.PublicOrigin,
-	}
-
-	sse := web.NewSSEHub(web.DefaultSSEKeepalive, 64)
-	rexSrc := &RexSourceAdapter{
-		Project: *projectFlag,
-		Runner:  runner,
-	}
-	escSrc := &EscalationSourceAdapter{
-		Project: *projectFlag,
-		Runner:  runner,
-	}
-	dispatcher := &ActionDispatcherAdapter{
-		Runner: runner,
-	}
-	approvals := web.NewApprovalEngine(web.ApprovalEngineConfig{
-		ApprovalGrace: cfg.PushDelay,
-		CaptureLines:  web.DefaultCaptureLines,
-	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
-
-	srv := web.NewServer(web.Config{
-		ListenAddr:    cfg.ListenAddr,
-		PollInterval:  cfg.PollInterval,
-		ApprovalGrace: cfg.PushDelay,
-		PushTTL:       cfg.PushTTL,
-		Project:       *projectFlag,
-	}, web.ServerDependencies{
-		Approvals: approvals,
-		SSE:       sse,
-		ExtraRoutes: func(mux *http.ServeMux) {
-			RegisterPushRoutes(mux, vapid, store)
-		},
-	})
 
 	if err := srv.ValidateBindAddress(); err != nil {
 		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
@@ -206,6 +168,53 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		return 1
 	}
 	return 0
+}
+
+func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRuntimeDeps, runner WebCommandRunner) (*web.Server, *web.ApprovalEngine, *web.SSEHub, error) {
+	vapid, err := webpush.LoadOrCreateVAPIDKeys(deps.VAPIDPath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("load VAPID keys: %w", err)
+	}
+	store := webpush.NewStore(deps.SubsPath)
+	sender := webpush.NewSender(vapid, store, cfg.VAPIDSubject)
+	pushAdapter := &WebPushAdapter{
+		Sender: sender,
+		TTL:    cfg.PushTTL,
+		Origin: cfg.PublicOrigin,
+	}
+
+	sse := web.NewSSEHub(web.DefaultSSEKeepalive, 64)
+	rexSrc := &RexSourceAdapter{
+		Project: project,
+		Runner:  runner,
+	}
+	escSrc := &EscalationSourceAdapter{
+		Project: project,
+		Runner:  runner,
+	}
+	dispatcher := &ActionDispatcherAdapter{
+		Runner: runner,
+	}
+	approvals := web.NewApprovalEngine(web.ApprovalEngineConfig{
+		ApprovalGrace: cfg.PushDelay,
+		CaptureLines:  web.DefaultCaptureLines,
+	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
+
+	srv := web.NewServer(web.Config{
+		ListenAddr:    cfg.ListenAddr,
+		PollInterval:  cfg.PollInterval,
+		ApprovalGrace: cfg.PushDelay,
+		PushTTL:       cfg.PushTTL,
+		Project:       project,
+	}, web.ServerDependencies{
+		Approvals: approvals,
+		SSE:       sse,
+		ExtraRoutes: func(mux *http.ServeMux) {
+			RegisterPushRoutes(mux, vapid, store)
+		},
+		StaticHandler: web.NewStaticHandler(),
+	})
+	return srv, approvals, sse, nil
 }
 
 func runWebPollLoop(ctx context.Context, interval time.Duration, approvals *web.ApprovalEngine, sse *web.SSEHub, stderr io.Writer) {
