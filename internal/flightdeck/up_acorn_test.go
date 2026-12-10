@@ -32,7 +32,7 @@ func (r *acornTestUpRunner) APICall(_ string, method string, payload []byte) ([]
 	return []byte(`{}`), nil
 }
 
-func writeTestAcornCartridge(t *testing.T, orgPackDir, name, manifestJSON string, skillFiles map[string]string) {
+func writeUpDoctorTestAcorn(t *testing.T, orgPackDir, name, manifestJSON string, skillFiles map[string]string) {
 	t.Helper()
 	root := filepath.Join(orgPackDir, "acorns", name)
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -106,7 +106,7 @@ func TestBuildSessionCreateRequestAcornZeroPollution(t *testing.T) {
 
 func TestBuildSessionCreateRequestAcornEnvWatchdogAndPort(t *testing.T) {
 	orgPackDir := t.TempDir()
-	writeTestAcornCartridge(t, orgPackDir, "lean4-proof", `{
+	writeUpDoctorTestAcorn(t, orgPackDir, "lean4-proof", `{
 		"name": "lean4-proof",
 		"version": "1.0.0",
 		"artifact_mode": "proof",
@@ -165,7 +165,7 @@ func TestBuildSessionCreateRequestAcornEnvWatchdogAndPort(t *testing.T) {
 
 func TestRunUpWithAcornSyncsSkillsAndFailsOnMissing(t *testing.T) {
 	orgPackDir := t.TempDir()
-	writeTestAcornCartridge(t, orgPackDir, "proof-kit", `{
+	writeUpDoctorTestAcorn(t, orgPackDir, "proof-kit", `{
 		"name": "proof-kit",
 		"version": "0.1.0",
 		"artifact_mode": "proof",

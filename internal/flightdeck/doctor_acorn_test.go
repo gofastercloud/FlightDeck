@@ -63,7 +63,7 @@ func TestRunDoctorAcornUnknownCartridgeFails(t *testing.T) {
 
 func TestRunDoctorAcornChecksBinaries(t *testing.T) {
 	orgPackDir := t.TempDir()
-	writeTestAcornCartridge(t, orgPackDir, "lean4", `{
+	writeUpDoctorTestAcorn(t, orgPackDir, "lean4", `{
 		"name": "lean4",
 		"version": "1.0.0",
 		"artifact_mode": "proof",
