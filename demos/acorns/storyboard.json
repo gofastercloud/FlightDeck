@@ -1,0 +1,124 @@
+{
+  "name": "acorns-demo",
+  "mode": "terminal",
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "poster_time": 3.5,
+  "frame": {
+    "preset": "catppuccin",
+    "padding": 36,
+    "radius": 16,
+    "shadow": true,
+    "window_bar": false
+  },
+  "terminal": {
+    "theme": "Catppuccin Mocha",
+    "font_size": 16,
+    "padding": 20,
+    "window_bar": "Colorful",
+    "cadence": "brisk",
+    "shell": "bash",
+    "cwd": "/tmp/bordersquirrel-demo",
+    "env": {
+      "HOME": "/tmp/bsq-demo-home",
+      "PATH": "/tmp/bsq-demo-bin:/opt/homebrew/bin:/usr/bin:/bin",
+      "PS1": "$ "
+    }
+  },
+  "steps": [
+    {
+      "action": "hide"
+    },
+    {
+      "action": "type",
+      "text": "export PS1='$ ' && clear",
+      "enter": true
+    },
+    {
+      "action": "pause",
+      "ms": 300
+    },
+    {
+      "action": "show"
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn list",
+      "enter": true,
+      "after_ms": 1400
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn show threat-model",
+      "enter": true,
+      "after_ms": 1800
+    },
+    {
+      "action": "ctrl",
+      "key": "l",
+      "after_ms": 250
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn show press",
+      "enter": true,
+      "after_ms": 1300
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn show studio",
+      "enter": true,
+      "after_ms": 1500
+    },
+    {
+      "action": "ctrl",
+      "key": "l",
+      "after_ms": 250
+    },
+    {
+      "action": "type",
+      "text": "bsq doctor --acorn threat-model",
+      "enter": true,
+      "after_ms": 1600
+    },
+    {
+      "action": "ctrl",
+      "key": "l",
+      "after_ms": 250
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn check threat-model .",
+      "enter": true,
+      "after_ms": 1400
+    },
+    {
+      "action": "hide"
+    },
+    {
+      "action": "type",
+      "text": "sed -i '' 's/auth.go:99/auth.go:3/' security/threat-model.md && clear",
+      "enter": true
+    },
+    {
+      "action": "pause",
+      "ms": 200
+    },
+    {
+      "action": "show"
+    },
+    {
+      "action": "type",
+      "text": "bsq acorn check threat-model . && echo '✓ Layer-1 gate passed'",
+      "enter": true,
+      "after_ms": 1300
+    },
+    {
+      "action": "type",
+      "text": "bsq up --acorn threat-model --help 2>&1 | grep -A1 -E '^  -(acorn|grant|runtime)'",
+      "enter": true,
+      "after_ms": 1800
+    }
+  ]
+}
