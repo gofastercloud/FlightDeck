@@ -369,7 +369,7 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 	if !strings.Contains(string(ttyBytes), "state=error:app=claude") {
 		t.Fatalf("expected OSC 7501 error sequence, got %q", string(ttyBytes))
 	}
-	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(wt, ".flightdeck")})
+	store, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(wt)})
 	if err != nil {
 		t.Fatalf("open ledger: %v", err)
 	}
@@ -599,6 +599,38 @@ func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
 	}
 	if claudeResp.HookSpecificOutput.PermissionDecision != "deny" {
 		t.Fatalf("expected claude PM deny, got %+v", claudeResp)
+	}
+}
+
+func TestHookDualReadBSQEnv(t *testing.T) {
+	wt := t.TempDir()
+	env := func(k string) string {
+		switch k {
+		case "BSQ_ROLE":
+			return RolePM
+		case "BSQ_BACKEND":
+			return "claude"
+		case "FLIGHTDECK_ROLE":
+			return RoleBuilder // BSQ_ROLE must win
+		case "FLIGHTDECK_BACKEND":
+			return "agy" // BSQ_BACKEND must win
+		default:
+			return ""
+		}
+	}
+	var out bytes.Buffer
+	denyPayload := `{"session_id":"s1","hook_event_name":"PreToolUse","cwd":` + `"` + wt + `"` + `,"tool_name":"Bash","tool_input":{"command":"gh pr merge 5"}}`
+	RunHook("pre-tool-use", strings.NewReader(denyPayload), &out, "/dev/null", env)
+	var claudeResp struct {
+		HookSpecificOutput struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &claudeResp); err != nil {
+		t.Fatalf("unmarshal claude PM deny with BSQ_* env %q: %v", out.String(), err)
+	}
+	if claudeResp.HookSpecificOutput.PermissionDecision != "deny" {
+		t.Fatalf("expected claude PM deny via BSQ_ROLE/BSQ_BACKEND, got %+v", claudeResp)
 	}
 }
 

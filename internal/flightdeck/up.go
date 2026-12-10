@@ -989,11 +989,12 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 	}
 	getenv := resolveGetenv(opts.Getenv)
 
-	// 1. Best-effort .flightdeck/ exclusion in Git info/exclude.
+	// 1. Best-effort .bsq/ and .flightdeck/ exclusion in Git info/exclude.
+	_ = EnsureGitInfoExclude(absDir, ".bsq/")
 	_ = EnsureGitInfoExclude(absDir, ".flightdeck/")
 
 	// 2. Open ledger Store, replay state, and record SESSION_STARTED.
-	ledgerDir := filepath.Join(absDir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(absDir)
 	res.LedgerDir = ledgerDir
 	fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", absDir, EnvLedgerFsync, DefaultLedgerFsync, getenv))
 	compactEvery := int(ResolveInt64Config(0, absDir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, getenv))

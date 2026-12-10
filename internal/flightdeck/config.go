@@ -412,6 +412,21 @@ func ResolveRepoStatePath(workdir string, elem ...string) string {
 	return bsqPath
 }
 
+// ResolveLedgerDir resolves the per-repo run-ledger directory, preferring
+// <workdir>/.bsq when ledger.jsonl or ledger.snapshot.json exists there,
+// falling back to <workdir>/.flightdeck when either exists there, and
+// defaulting fresh repositories to <workdir>/.bsq.
+func ResolveLedgerDir(workdir string) string {
+	for _, dir := range []string{RepoStateDir(workdir), LegacyRepoStateDir(workdir)} {
+		for _, file := range []string{"ledger.jsonl", "ledger.snapshot.json"} {
+			if _, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				return dir
+			}
+		}
+	}
+	return RepoStateDir(workdir)
+}
+
 // DefaultGrantKeyPath returns the host-scoped path for the worktree grant HMAC signing key
 // ($XDG_STATE_HOME/bsq/grant.key or legacy $XDG_STATE_HOME/flightdeck/grant.key).
 func DefaultGrantKeyPath(getenv func(string) string) string {

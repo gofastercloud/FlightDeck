@@ -821,7 +821,7 @@ func CollectMQSummary(workdir string) *RetroMQSummary {
 		}
 	}
 
-	ledgerPath := ResolveRepoStatePath(workdir, "ledger.jsonl")
+	ledgerPath := filepath.Join(ResolveLedgerDir(workdir), "ledger.jsonl")
 	if f, err := os.Open(ledgerPath); err == nil {
 		defer f.Close()
 		scanner := bufio.NewScanner(f)

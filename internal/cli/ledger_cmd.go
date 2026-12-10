@@ -30,7 +30,7 @@ func openLedgerStore(workdir string) (*ledger.Store, ledger.RepairReport, error)
 	compactEvery := flightdeck.ResolveInt64Config(0, wd, flightdeck.EnvLedgerCompactEvery, flightdeck.DefaultLedgerCompactEvery, os.Getenv)
 	fsyncPolicy := flightdeck.ResolveStringConfig("", wd, flightdeck.EnvLedgerFsync, flightdeck.DefaultLedgerFsync, os.Getenv)
 	return ledger.Open(ledger.Options{
-		Dir:          flightdeck.ResolveRepoStatePath(wd),
+		Dir:          flightdeck.ResolveLedgerDir(wd),
 		Fsync:        ledger.ParseFsyncPolicy(fsyncPolicy),
 		CompactEvery: int(compactEvery),
 	})

@@ -21,7 +21,8 @@ const (
 	WorktreeGrantVersion = 1
 
 	// WorktreeGrantRelPath is the worktree-relative path to the signed grant manifest.
-	WorktreeGrantRelPath = ".flightdeck/worktree-grant.json"
+	WorktreeGrantRelPath = ".bsq/worktree-grant.json"
+	LegacyWorktreeGrantRelPath = ".flightdeck/worktree-grant.json"
 
 	// RolePM is the pure Project Manager role.
 	RolePM = "pm"
@@ -276,7 +277,7 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	}
 	data = append(data, '\n')
 
-	targetPath := filepath.Join(canonicalRoot, WorktreeGrantRelPath)
+	targetPath := ResolveRepoStatePath(canonicalRoot, "worktree-grant.json")
 	grantDir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(grantDir, 0o755); err != nil {
 		return "", fmt.Errorf("create grant dir %s: %w", grantDir, err)
@@ -310,6 +311,9 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	}
 	cleanup = false
 
+	if err := EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
+		return "", err
+	}
 	if err := EnsureGitInfoExclude(canonicalRoot, ".flightdeck/"); err != nil {
 		return "", err
 	}
@@ -377,7 +381,7 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 	}
 
 	for {
-		for _, rel := range []string{filepath.Join(".bsq", "worktree-grant.json"), WorktreeGrantRelPath} {
+		for _, rel := range []string{WorktreeGrantRelPath, LegacyWorktreeGrantRelPath} {
 			candidate := filepath.Join(dir, rel)
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 				return candidate, true

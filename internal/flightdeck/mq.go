@@ -1451,7 +1451,7 @@ func appendMQLedgerEventBestEffort(workdir string, getenv func(string) string, e
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(workdir)
 	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
 		if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
 			return

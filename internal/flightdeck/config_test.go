@@ -761,3 +761,46 @@ func TestResolveStateFileAndRepoStatePath(t *testing.T) {
 		t.Fatalf("bsq repo preferred = %q, want %q", got, wantRepoFresh)
 	}
 }
+
+func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
+	repo := t.TempDir()
+
+	// Fresh repo defaults to .bsq.
+	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".bsq"); got != want {
+		t.Fatalf("fresh ResolveLedgerDir = %q, want %q", got, want)
+	}
+	if got, want := ContractPath(repo, "t-1"), filepath.Join(repo, ".bsq", "contracts", "t-1.json"); got != want {
+		t.Fatalf("fresh ContractPath = %q, want %q", got, want)
+	}
+	if got, want := VerdictPath(repo, "t-1", 1), filepath.Join(repo, ".bsq", "verdicts", "t-1-attempt-1.json"); got != want {
+		t.Fatalf("fresh VerdictPath = %q, want %q", got, want)
+	}
+	if got, want := BriefingPath(repo, "agents"), filepath.Join(repo, ".bsq", "reset-briefing-agents.md"); got != want {
+		t.Fatalf("fresh BriefingPath = %q, want %q", got, want)
+	}
+
+	// Having .bsq/mq/queue.json MUST NOT split an existing .flightdeck/ledger.jsonl repo.
+	if err := os.MkdirAll(filepath.Join(repo, ".bsq", "mq"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".bsq", "mq", "queue.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".flightdeck"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".flightdeck", "ledger.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".flightdeck"); got != want {
+		t.Fatalf("legacy ledger with .bsq/mq present: ResolveLedgerDir = %q, want %q", got, want)
+	}
+
+	// Once .bsq/ledger.jsonl exists, .bsq takes precedence.
+	if err := os.WriteFile(filepath.Join(repo, ".bsq", "ledger.jsonl"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".bsq"); got != want {
+		t.Fatalf("bsq ledger preferred: ResolveLedgerDir = %q, want %q", got, want)
+	}
+}

@@ -338,7 +338,7 @@ func RunReset(opts ResetOptions) error {
 		fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", workdir, EnvLedgerFsync, DefaultLedgerFsync, getenv))
 		compactEvery := int(ResolveInt64Config(0, workdir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, getenv))
 		if st, _, openErr := ledger.Open(ledger.Options{
-			Dir:          filepath.Join(workdir, ".flightdeck"),
+			Dir:          ResolveLedgerDir(workdir),
 			Fsync:        fsyncPolicy,
 			CompactEvery: compactEvery,
 		}); openErr == nil {

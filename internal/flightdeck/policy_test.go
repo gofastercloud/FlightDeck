@@ -547,3 +547,45 @@ func TestPolicyPM_IssuesLabelsMilestonesAndHardDenies(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyBSQBinaryAndSensitivePaths(t *testing.T) {
+	wt := t.TempDir()
+	xdg := filepath.Join(wt, "xdg")
+
+	// Read-only roles (PM, CoS, Critic) must be allowed to invoke bsq.
+	for _, role := range []string{RolePM, RoleCoS, RoleCritic} {
+		if dec := EvaluatePolicy(PolicyRequest{Role: role, Cwd: wt, ToolName: "run_command", Args: map[string]any{"CommandLine": "bsq fleet status --project demo"}}); !dec.Allowed {
+			t.Fatalf("%s bsq command denied: %s", role, dec.Reason)
+		}
+	}
+
+	// Builders must be blocked from writing bsq/grant.key and .bsq/worktree-grant.json.
+	grant := &WorktreeGrant{
+		Version:      WorktreeGrantVersion,
+		RunID:        "r1",
+		Session:      "s1",
+		Role:         RoleBuilder,
+		TaskID:       "t1",
+		AgentID:      "b1",
+		WorktreeRoot: wt,
+		AllowedGlobs: []string{"**"},
+	}
+	for _, target := range []string{
+		filepath.Join(xdg, "bsq", "grant.key"),
+		filepath.Join(xdg, "flightdeck", "grant.key"),
+		filepath.Join(wt, ".bsq", "worktree-grant.json"),
+		filepath.Join(wt, ".flightdeck", "worktree-grant.json"),
+	} {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:         RoleBuilder,
+			Grant:        grant,
+			Cwd:          wt,
+			XDGStateHome: xdg,
+			ToolName:     "write_file",
+			Args:         map[string]any{"Path": target},
+		})
+		if dec.Allowed {
+			t.Fatalf("builder write to sensitive path %q must be denied", target)
+		}
+	}
+}

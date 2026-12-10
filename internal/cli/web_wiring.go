@@ -480,7 +480,7 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 			})
 			posts = snap.BoardPosts
 
-			ledgerDir := filepath.Join(fs.Workspace, ".flightdeck")
+			ledgerDir := flightdeck.ResolveLedgerDir(fs.Workspace)
 			if _, statErr := os.Stat(filepath.Join(ledgerDir, "ledger.jsonl")); statErr == nil {
 				if st, _, openErr := ledger.Open(ledger.Options{
 					Dir:                ledgerDir,

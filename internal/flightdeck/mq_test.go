@@ -402,7 +402,7 @@ func TestMQHumanApprovalPartitioning(t *testing.T) {
 	}
 
 	// Verify ESCALATION_OPENED and PR_MERGED in ledger.
-	lStore, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+	lStore, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}
@@ -783,7 +783,7 @@ func TestMQLandingTrailersCIGreenAndStaleVerdict(t *testing.T) {
 	}
 
 	// Verify MQ_ENQUEUED and PR_MERGED in ledger.
-	lStore, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+	lStore, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}

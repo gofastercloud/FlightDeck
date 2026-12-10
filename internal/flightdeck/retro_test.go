@@ -827,7 +827,7 @@ func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
 		`{"seq":2,"type":"MQ_FLAKY_RETRY","payload":{"pr":2,"flaky_retry":1}}`,
 		`{"seq":3,"type":"PR_MERGED","payload":{"pr":1}}`,
 	}, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck", "ledger.jsonl"), []byte(ledgerContent), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ResolveLedgerDir(workdir), "ledger.jsonl"), []byte(ledgerContent), 0o644); err != nil {
 		t.Fatalf("write ledger.jsonl: %v", err)
 	}
 
