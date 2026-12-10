@@ -772,7 +772,7 @@ func fleetUsage() {
 
 Subcommands:
   status  Show cross-host fleet sessions (--project <X>, --json, --local-only)
-  dash    Live 1-row-per-session fleet dashboard (--project <X>, --interval 5s, --once, --local-only)
+  dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 5s, --quota-interval 60s, --once, --local-only)
   send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
@@ -856,7 +856,9 @@ func runFleetCmd(args []string) {
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend (agy or claude)")
 		interval := fs.Duration("interval", 5*time.Second, "refresh interval")
+		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		_ = fs.Parse(rest)
@@ -865,6 +867,25 @@ func runFleetCmd(args []string) {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet dash: %v\n", err)
 			os.Exit(1)
+		}
+		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet dash: %v\n", err)
+			os.Exit(1)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var quotaPoller *dash.QuotaPoller
+		if backend != flightdeck.BackendClaude && *quotaInterval > 0 {
+			quotaPoller = dash.NewQuotaPoller()
+			quotaPoller.Interval = *quotaInterval
+			if *once {
+				quotaPoller.FetchOnce(ctx)
+			} else {
+				go quotaPoller.Start(ctx)
+			}
 		}
 
 		if !*once {
@@ -878,7 +899,15 @@ func runFleetCmd(args []string) {
 				LocalOnly: *localOnly,
 			})
 			w, _ := termSize()
-			out := flightdeck.RenderFleetDash(report, w)
+			var quota *dash.QuotaSnapshot
+			if quotaPoller != nil {
+				quota = quotaPoller.Snapshot()
+			}
+			out := flightdeck.RenderFleetDashWithOptions(report, flightdeck.FleetDashRenderOptions{
+				Width:   w,
+				Backend: backend,
+				Quota:   quota,
+			})
 			if !*once {
 				fmt.Print("\033[H\033[2J")
 			}

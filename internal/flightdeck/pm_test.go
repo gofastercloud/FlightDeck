@@ -270,7 +270,7 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if !slices.Equal(fleetBlk.Options.Command, wantFleetCmd) {
 			t.Fatalf("fleet cmd = %v, want %v", fleetBlk.Options.Command, wantFleetCmd)
 		}
-		if fleetBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || fleetBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
+		if fleetBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || fleetBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || fleetBlk.Options.Env["FLIGHTDECK_BACKEND"] != string(BackendAgy) {
 			t.Fatalf("unexpected fleet env: %+v", fleetBlk.Options.Env)
 		}
 
@@ -307,6 +307,10 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		}
 		if !slices.Equal(orch.Options.Command, wantCmd) {
 			t.Fatalf("claude PM cmd = %v, want %v", orch.Options.Command, wantCmd)
+		}
+		fleetBlk := req.InitialWindows[0].Layout.Split.After.Split.Before.Block
+		if fleetBlk == nil || fleetBlk.Options.Env["FLIGHTDECK_BACKEND"] != string(BackendClaude) {
+			t.Fatalf("unexpected claude fleet env: %+v", fleetBlk)
 		}
 	})
 }

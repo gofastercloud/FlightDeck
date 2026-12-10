@@ -97,6 +97,7 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 	fleetEnv := map[string]string{
 		"FLIGHTDECK_PROJECT": opts.Project,
 		"FLIGHTDECK_ROLE":    "pm",
+		"FLIGHTDECK_BACKEND": string(backend),
 	}
 
 	prsCmd := []string{selfBin, "prs", "--project", opts.Project}

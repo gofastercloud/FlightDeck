@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
 func TestResolveProject(t *testing.T) {
@@ -863,4 +865,198 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 		t.Fatalf("Orchestrator workers = waiting=%d total=%d, want 1/1",
 			orchSess.WaitingWorkers, orchSess.TotalWorkers)
 	}
+}
+
+func TestAggregateFleetWorkers(t *testing.T) {
+	report := FleetReport{
+		Sessions: []FleetSession{
+			{Session: "FD-a", ActiveWorkers: 2, WaitingWorkers: 1, TotalWorkers: 4},
+			{Session: "FD-b", ActiveWorkers: 1, WaitingWorkers: 2, TotalWorkers: 1}, // TotalWorkers < Active+Waiting -> clamped to 3
+			{Session: "FD-PM-x", ActiveWorkers: 0, WaitingWorkers: 0, TotalWorkers: 0},
+		},
+	}
+
+	got := AggregateFleetWorkers(report)
+	want := FleetWorkerSummary{
+		Working: 3,
+		Waiting: 3,
+		Active:  6,
+		Total:   7,
+	}
+	if got != want {
+		t.Fatalf("AggregateFleetWorkers = %+v, want %+v", got, want)
+	}
+}
+
+func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
+	report := FleetReport{
+		Project: "FlightDeck",
+		Sessions: []FleetSession{
+			{
+				Host:           "local",
+				Session:        "FD-FlightDeck",
+				Role:           "orchestrator",
+				State:          "working",
+				ActiveWorkers:  3,
+				WaitingWorkers: 2,
+				TotalWorkers:   5,
+				OpenPRs:        2,
+				TestsStatus:    "PASS",
+				LatestStatus:   "shipping PR 1",
+			},
+		},
+	}
+	sampleQuota := &dash.QuotaSnapshot{
+		FetchedAt: time.Now(),
+		Groups: []dash.QuotaGroup{
+			{
+				Name: "Gemini Models",
+				Buckets: []dash.QuotaBucket{
+					{
+						Window:            dash.Window5h,
+						RemainingFraction: 0.75,
+						UsedPct:           25,
+						BurnRatePerHour:   5.0,
+						ResetTime:         time.Now().Add(3 * time.Hour),
+						TimeUntilReset:    3 * time.Hour,
+						ProjectedEndPct:   40,
+					},
+					{
+						Window:            dash.WindowWeekly,
+						RemainingFraction: 0.80,
+						UsedPct:           20,
+						BurnRatePerHour:   0.5,
+						ResetTime:         time.Now().Add(72 * time.Hour),
+						TimeUntilReset:    72 * time.Hour,
+						ProjectedEndPct:   56,
+					},
+				},
+			},
+		},
+	}
+
+	assertMaxWidth := func(t *testing.T, out string, maxW int) {
+		t.Helper()
+		for i, rawLine := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			plain := stripTerminalEscapesForTest(rawLine)
+			if w := utf8.RuneCountInString(plain); w > maxW {
+				t.Errorf("width %d: line %d exceeds %d (got %d): %q", maxW, i+1, maxW, w, plain)
+			}
+		}
+	}
+
+	t.Run("wide side-by-side with quota", func(t *testing.T) {
+		out := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   110,
+			Backend: BackendAgy,
+			Quota:   sampleQuota,
+		})
+		assertMaxWidth(t, out, 110)
+		plain := stripTerminalEscapesForTest(out)
+		if !strings.Contains(plain, "Workers: 3 working · 2 waiting · 5 active") {
+			t.Fatalf("missing workers summary:\n%s", plain)
+		}
+		if !strings.Contains(plain, " │ Quota (Gemini)") {
+			t.Fatalf("expected side-by-side ' │ Quota (Gemini)' on wide terminal:\n%s", plain)
+		}
+		if !strings.Contains(plain, "5h:") || !strings.Contains(plain, "Wk:") {
+			t.Fatalf("missing 5h/Wk quota lines:\n%s", plain)
+		}
+		// Ensure no per-agent / swarm board / recent events clutter.
+		for _, forbidden := range []string{"SWARM BOARD", "RECENT EVENTS"} {
+			if strings.Contains(plain, forbidden) {
+				t.Fatalf("unexpected %q clutter in fleet dash:\n%s", forbidden, plain)
+			}
+		}
+	})
+
+	t.Run("medium stacked with quota", func(t *testing.T) {
+		out := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   80,
+			Backend: BackendAgy,
+			Quota:   sampleQuota,
+		})
+		assertMaxWidth(t, out, 80)
+		plain := stripTerminalEscapesForTest(out)
+		if !strings.Contains(plain, "Workers: 3 working · 2 waiting · 5 active") {
+			t.Fatalf("missing medium workers summary:\n%s", plain)
+		}
+		if strings.Contains(plain, " │ Quota") {
+			t.Fatalf("medium width should stack rather than side-by-side:\n%s", plain)
+		}
+		if !strings.Contains(plain, "Quota (Gemini)") || !strings.Contains(plain, "5h:") {
+			t.Fatalf("missing stacked quota lines:\n%s", plain)
+		}
+	})
+
+	t.Run("narrow shortened form and safe clipping", func(t *testing.T) {
+		for _, w := range []int{55, 40, 20} {
+			out := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+				Width:   w,
+				Backend: BackendAgy,
+				Quota:   sampleQuota,
+			})
+			assertMaxWidth(t, out, w)
+			plain := stripTerminalEscapesForTest(out)
+			if w >= 40 && !strings.Contains(plain, "Workers: 3w · 2 wait · 5 act") {
+				t.Fatalf("width %d: missing shortened workers summary:\n%s", w, plain)
+			}
+		}
+	})
+
+	t.Run("stale and error quota", func(t *testing.T) {
+		errOut := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   100,
+			Backend: BackendAgy,
+			Quota:   &dash.QuotaSnapshot{Err: "agy timed out"},
+		})
+		assertMaxWidth(t, errOut, 100)
+		if !strings.Contains(stripTerminalEscapesForTest(errOut), "Quota: unavailable") {
+			t.Fatalf("expected unavailable quota line:\n%s", stripTerminalEscapesForTest(errOut))
+		}
+
+		staleSnap := *sampleQuota
+		staleSnap.Stale = true
+		staleOut := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   100,
+			Backend: BackendAgy,
+			Quota:   &staleSnap,
+		})
+		assertMaxWidth(t, staleOut, 100)
+		if !strings.Contains(stripTerminalEscapesForTest(staleOut), "(stale)") {
+			t.Fatalf("expected stale tag:\n%s", stripTerminalEscapesForTest(staleOut))
+		}
+	})
+
+	t.Run("without quota renders 1-line workers summary", func(t *testing.T) {
+		out := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   100,
+			Backend: BackendAgy,
+			Quota:   nil,
+		})
+		assertMaxWidth(t, out, 100)
+		plain := stripTerminalEscapesForTest(out)
+		if !strings.Contains(plain, "Workers: 3 working · 2 waiting · 5 active") {
+			t.Fatalf("missing workers summary:\n%s", plain)
+		}
+		if strings.Contains(plain, "Quota") {
+			t.Fatalf("unexpected quota output when Quota is nil:\n%s", plain)
+		}
+	})
+
+	t.Run("claude backend strictly suppresses quota", func(t *testing.T) {
+		out := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
+			Width:   110,
+			Backend: BackendClaude,
+			Quota:   sampleQuota,
+		})
+		assertMaxWidth(t, out, 110)
+		plain := stripTerminalEscapesForTest(out)
+		if !strings.Contains(plain, "Workers: 3 working · 2 waiting · 5 active") {
+			t.Fatalf("missing workers summary:\n%s", plain)
+		}
+		if strings.Contains(plain, "Quota") || strings.Contains(plain, "5h:") || strings.Contains(plain, "Wk:") {
+			t.Fatalf("claude backend must strictly omit quota even if snapshot is provided:\n%s", plain)
+		}
+	})
 }
