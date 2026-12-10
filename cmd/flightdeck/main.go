@@ -773,7 +773,7 @@ func fleetUsage() {
 Subcommands:
   status  Show cross-host fleet sessions (--project <X>, --json, --local-only)
   dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 5s, --quota-interval 60s, --once, --local-only)
-  send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct <session> <message...>)
+  send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
   board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)
@@ -945,11 +945,22 @@ func runFleetCmd(args []string) {
 		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		hostFlag := fs.String("host", "", "disambiguate target Rex host")
 		directFlag := fs.Bool("direct", false, "inject directly into the target orchestrator terminal instead of the Fleet Board")
+		wakeFlag := fs.Bool("wake", false, "post to Fleet Board and force wake-up injection even if working or non-dispatch")
+		noWakeFlag := fs.Bool("no-wake", false, "post to Fleet Board only without auto-waking idle or waiting sessions")
 		_ = fs.Parse(rest)
+
+		if *wakeFlag && *noWakeFlag {
+			fmt.Fprintln(os.Stderr, "flightdeck fleet send: --wake and --no-wake are mutually exclusive")
+			os.Exit(2)
+		}
+		if *directFlag && (*wakeFlag || *noWakeFlag) {
+			fmt.Fprintln(os.Stderr, "flightdeck fleet send: --direct cannot be combined with --wake or --no-wake")
+			os.Exit(2)
+		}
 
 		pos := fs.Args()
 		if len(pos) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>")
+			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
 			os.Exit(2)
 		}
 		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -960,11 +971,14 @@ func runFleetCmd(args []string) {
 		targetSession := pos[0]
 		message := strings.Join(pos[1:], " ")
 		if err := flightdeck.FleetSend(flightdeck.FleetSendOptions{
-			Project: project,
-			Host:    strings.TrimSpace(*hostFlag),
-			Session: targetSession,
-			Message: message,
-			Direct:  *directFlag,
+			Project:     project,
+			Host:        strings.TrimSpace(*hostFlag),
+			Session:     targetSession,
+			Message:     message,
+			Direct:      *directFlag,
+			ForceWake:   *wakeFlag,
+			DisableWake: *noWakeFlag,
+			Workdir:     ".",
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet send: %v\n", err)
 			os.Exit(1)

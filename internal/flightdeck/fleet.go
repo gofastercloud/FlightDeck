@@ -1286,25 +1286,42 @@ func minInt(a, b int) int {
 	return b
 }
 
+// IsDispatchMessage reports whether text carries a [dispatch] marker (case-insensitive).
+func IsDispatchMessage(text string) bool {
+	return strings.Contains(strings.ToLower(text), "[dispatch]")
+}
+
 // FleetSendOptions configures FleetSend.
 type FleetSendOptions struct {
-	Project  string
-	Host     string
-	Session  string
-	From     string
-	Message  string
-	Direct   bool
-	Runner   FleetRunner
-	StateDir string
-	BoardDir string
-	Getenv   func(string) string
+	Project     string
+	Host        string
+	Session     string
+	From        string
+	Message     string
+	Direct      bool
+	ForceWake   bool   // --wake: post to board AND force wake-up injection even if working or non-dispatch
+	DisableWake bool   // --no-wake: post to board only, never auto-wake
+	Workdir     string // directory used for .flightdeck.env lookup (defaults to target.Workspace or ".")
+	Runner      FleetRunner
+	StateDir    string
+	BoardDir    string
+	Getenv      func(string) string
 }
 
 // FleetSend delivers a message to a live FlightDeck session, strictly enforcing
 // that the target session belongs to opts.Project. By default (Direct == false)
 // it appends to the shared project Fleet Board so the user's orchestrator prompt
 // is never clobbered; when Direct is true it injects directly into the terminal.
+// For board-backed [dispatch] messages to idle or waiting sessions, it also
+// injects a lightweight wake-up prompt unless disabled via DisableWake or
+// FLIGHTDECK_FLEET_AUTO_WAKE.
 func FleetSend(opts FleetSendOptions) error {
+	if opts.ForceWake && opts.DisableWake {
+		return errors.New("--wake and --no-wake are mutually exclusive")
+	}
+	if opts.Direct && (opts.ForceWake || opts.DisableWake) {
+		return errors.New("--direct cannot be combined with --wake or --no-wake")
+	}
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
 		return errors.New("fleet send requires a project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
@@ -1383,6 +1400,36 @@ func FleetSend(opts FleetSendOptions) error {
 			}
 		}
 	}
-	_, err := appendFleetMessageInDir(boardDir, project, from, target.Session, opts.Message)
-	return err
+	posted, err := appendFleetMessageInDir(boardDir, project, from, target.Session, opts.Message)
+	if err != nil {
+		return err
+	}
+
+	workdir := strings.TrimSpace(opts.Workdir)
+	if workdir == "" {
+		workdir = strings.TrimSpace(target.Workspace)
+	}
+	if workdir == "" {
+		workdir = "."
+	}
+
+	var shouldWake bool
+	switch {
+	case opts.ForceWake:
+		shouldWake = true
+	case opts.DisableWake:
+		shouldWake = false
+	default:
+		autoWake := ResolveBoolConfig(nil, workdir, EnvFleetAutoWake, DefaultFleetAutoWake, getenv)
+		isIdleOrWaiting := target.State == "idle" || target.State == "waiting"
+		shouldWake = autoWake && isIdleOrWaiting && IsDispatchMessage(opts.Message)
+	}
+
+	if shouldWake {
+		wakePrompt := fmt.Sprintf("New Fleet Board dispatch (#%d) from %s — read and action it now.", posted.Seq, from)
+		if err := runner.SendToBlock(target.Host, target.Session, "orchestrator", wakePrompt); err != nil {
+			return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
+		}
+	}
+	return nil
 }
