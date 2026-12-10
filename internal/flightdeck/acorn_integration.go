@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
 
 // AcornRubricHeading is the section heading inserted for an Acorn cartridge's
@@ -125,4 +126,36 @@ func MergeAcornCriticRubric(orgRubric, acornRubric, repoRubric string) string {
 		sections = append(sections, RepoRubricHeading+"\n"+repoTrim)
 	}
 	return strings.Join(sections, "\n\n")
+}
+
+// LoadAcornPublishingStandards loads publishing standards with monotonic
+// org > repo > user > built-in precedence, passing the Acorn cartridge's
+// critic rubric as the lowest-precedence built-in tier when a is non-nil.
+func LoadAcornPublishingStandards(a *acorn.Acorn, workdir, orgPackDir string, getenv func(string) string) (standards.Resolved, error) {
+	return loadAcornStandards(standards.ModePublishing, a, workdir, orgPackDir, getenv)
+}
+
+// LoadAcornCodingStandards loads coding standards with monotonic
+// org > repo > user > built-in precedence, passing the Acorn cartridge's
+// critic rubric as the lowest-precedence built-in tier when a is non-nil.
+func LoadAcornCodingStandards(a *acorn.Acorn, workdir, orgPackDir string, getenv func(string) string) (standards.Resolved, error) {
+	return loadAcornStandards(standards.ModeCode, a, workdir, orgPackDir, getenv)
+}
+
+func loadAcornStandards(mode standards.Mode, a *acorn.Acorn, workdir, orgPackDir string, getenv func(string) string) (standards.Resolved, error) {
+	resolvedOrg := ResolveOrgPackDir(orgPackDir, workdir, getenv)
+	var builtin string
+	if a != nil {
+		builtin = strings.TrimSpace(a.CriticRubric)
+	}
+	opts := standards.LoadOptions{
+		Workdir:    workdir,
+		OrgPackDir: resolvedOrg,
+		Builtin:    builtin,
+		Getenv:     getenv,
+	}
+	if mode == standards.ModePublishing {
+		return standards.LoadPublishingStandards(opts)
+	}
+	return standards.LoadCodingStandards(opts)
 }

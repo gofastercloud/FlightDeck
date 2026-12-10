@@ -20,7 +20,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 		gotNames = append(gotNames, s.Name)
 	}
 
-	wantNames := []string{"press", "studio", "threat-model"}
+	wantNames := []string{"hostmaster", "press", "studio", "threat-model"}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Fatalf("List(wave1) names = %v, want %v", gotNames, wantNames)
 	}
@@ -33,7 +33,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 }
 
 func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
-	wave1 := []string{"threat-model", "press", "studio"}
+	wave1 := []string{"threat-model", "press", "studio", "hostmaster"}
 	for _, name := range wave1 {
 		t.Run(name, func(t *testing.T) {
 			opts := LoadOptions{XDGConfigHome: t.TempDir()}

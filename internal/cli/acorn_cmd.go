@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,7 +23,7 @@ func acornUsage(w io.Writer) {
 Subcommands:
   list    List available Acorn domain cartridges (--json, --org-pack <dir>)
   show    Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow> [workdir] [--url <loopback-url>])`)
+  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster> [workdir] [--url <loopback-url>] [--json])`)
 }
 
 func runAcornCmd(args []string, stdout, stderr io.Writer) int {
@@ -69,6 +70,9 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 	jsonFlag := fs.Bool("json", false, "output JSON array")
 	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() > 0 {
@@ -148,6 +152,9 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 	jsonFlag := fs.Bool("json", false, "output JSON")
 	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() != 1 {
@@ -257,14 +264,18 @@ func formatListOrNone(items []string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow> [workdir] [--url <loopback-url>]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow|hostmaster> [workdir] [--url <loopback-url>] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	urlFlag := fs.String("url", "", "loopback preview URL for studio-overflow")
+	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster)")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	if fs.NArg() == 0 {
@@ -278,10 +289,15 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		fs2 := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 		fs2.SetOutput(stderr)
 		urlFlag2 := fs2.String("url", *urlFlag, "loopback preview URL for studio-overflow")
+		jsonFlag2 := fs2.Bool("json", *jsonFlag, "output JSON report (hostmaster)")
 		if err := fs2.Parse(remaining); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
 			return 2
 		}
 		*urlFlag = *urlFlag2
+		*jsonFlag = *jsonFlag2
 		remaining = fs2.Args()
 	}
 
@@ -306,6 +322,8 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	case "studio-overflow":
 		previewURL := resolveStudioOverflowURL(*urlFlag, os.Getenv)
 		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
+	case "hostmaster":
+		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "bsq acorn check: unknown check %q\n", checkName)
 		acornCheckUsage(stderr)
@@ -343,4 +361,31 @@ func resolveStudioOverflowURL(flagURL string, getenv func(string) string) string
 		}
 	}
 	return ""
+}
+
+func runHostmasterCheckCmd(workdir string, jsonOut bool, stdout, stderr io.Writer) int {
+	report, err := acorn.CheckHostmaster(workdir)
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check hostmaster: %v\n", err)
+		return 1
+	}
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check hostmaster: encode json: %v\n", err)
+			return 1
+		}
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	}
+	for _, f := range report.Findings {
+		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
 }

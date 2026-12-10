@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
 
 func writeTestAcornCartridge(t *testing.T, baseDir, name, manifestJSON string, personas map[string]string, rubric string) string {
@@ -199,5 +200,79 @@ func TestAcornLayer1LintersAndMergeRubric(t *testing.T) {
 	repoIdx := strings.Index(merged, RepoRubricHeading)
 	if orgIdx == -1 || acornIdx == -1 || repoIdx == -1 || !(orgIdx < acornIdx && acornIdx < repoIdx) {
 		t.Fatalf("expected strict org > acorn > repo order, got:\n%s", merged)
+	}
+}
+
+func TestLoadAcornPublishingAndCodingStandards(t *testing.T) {
+	tmp := t.TempDir()
+	orgDir := filepath.Join(tmp, "org-pack")
+	repoDir := filepath.Join(tmp, "repo")
+	xdgDir := filepath.Join(tmp, "xdg")
+	for _, d := range []string{
+		orgDir,
+		filepath.Join(repoDir, ".bsq"),
+		filepath.Join(xdgDir, "bsq"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(orgDir, "publishing-standards.md"), []byte("Org publishing rule."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".bsq", "publishing-standards.md"), []byte("Repo publishing rule."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(xdgDir, "bsq", "publishing-standards.md"), []byte("User publishing rule."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(orgDir, "standards.md"), []byte("Org coding rule."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".bsq", "standards.md"), []byte("Repo coding rule."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env := testEnvLookup(map[string]string{
+		"XDG_CONFIG_HOME": xdgDir,
+		"HOME":            tmp,
+	})
+
+	hostmasterAcorn, err := acorn.Load("hostmaster", acorn.LoadOptions{XDGConfigHome: xdgDir})
+	if err != nil {
+		t.Fatalf("Load(hostmaster) error = %v", err)
+	}
+
+	pub, err := LoadAcornPublishingStandards(hostmasterAcorn, repoDir, orgDir, env)
+	if err != nil {
+		t.Fatalf("LoadAcornPublishingStandards error = %v", err)
+	}
+	if pub.Kind != "publishing" || len(pub.Layers) != 4 {
+		t.Fatalf("unexpected publishing layers: kind=%q len=%d", pub.Kind, len(pub.Layers))
+	}
+	wantTiers := []standards.Tier{standards.TierOrg, standards.TierRepo, standards.TierUser, standards.TierBuiltin}
+	for i, wantTier := range wantTiers {
+		if pub.Layers[i].Tier != wantTier {
+			t.Errorf("layer[%d].Tier = %q, want %q", i, pub.Layers[i].Tier, wantTier)
+		}
+	}
+	if !strings.Contains(pub.Merged, "Org publishing rule.") ||
+		!strings.Contains(pub.Merged, "Repo publishing rule.") ||
+		!strings.Contains(pub.Merged, "User publishing rule.") ||
+		!strings.Contains(pub.Merged, "Blind Editorial & Fact-Checker Critic Rubric") {
+		t.Fatalf("merged publishing standards missing expected tier content:\n%s", pub.Merged)
+	}
+
+	coding, err := LoadAcornCodingStandards(nil, repoDir, orgDir, env)
+	if err != nil {
+		t.Fatalf("LoadAcornCodingStandards(nil) error = %v", err)
+	}
+	if coding.Kind != "coding" || len(coding.Layers) != 2 {
+		t.Fatalf("unexpected coding layers: kind=%q len=%d", coding.Kind, len(coding.Layers))
+	}
+	if coding.Layers[0].Tier != standards.TierOrg || coding.Layers[1].Tier != standards.TierRepo {
+		t.Fatalf("unexpected coding tier order: %+v", coding.Layers)
 	}
 }
