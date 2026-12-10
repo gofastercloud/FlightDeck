@@ -1045,3 +1045,115 @@ func ResolveRoleModelConfig(workdir string, backend Backend, getenv func(string)
 		ACPTimeout:       ResolveDurationConfig(nil, workdir, EnvACPTimeout, DefaultACPTimeout, false, getenv),
 	}
 }
+
+// --- Proactive Watcher & Maintenance Orders ---
+
+const (
+	// EnvWatchRepos configures a comma-separated list of GitHub repositories (owner/repo)
+	// monitored by `bsq watch`. Empty defaults to resolving the current workdir's origin remote.
+	EnvWatchRepos = "BSQ_WATCH_REPOS"
+
+	// EnvWatchInterval configures the polling interval for `bsq watch`.
+	EnvWatchInterval = "BSQ_WATCH_INTERVAL"
+	// DefaultWatchInterval is the default polling interval for `bsq watch`.
+	DefaultWatchInterval = 60 * time.Second
+
+	// EnvWatchLabel configures the GitHub issue label watched by `bsq watch`.
+	EnvWatchLabel = "BSQ_WATCH_LABEL"
+	// DefaultWatchLabel is the default issue label watched by `bsq watch`.
+	DefaultWatchLabel = "bsq:ready"
+
+	// EnvWatchMaxConcurrent configures the maximum concurrent worker dispatches in `bsq watch`.
+	EnvWatchMaxConcurrent = "BSQ_WATCH_MAX_CONCURRENT"
+	// DefaultWatchMaxConcurrent is the default concurrency limit for `bsq watch`.
+	DefaultWatchMaxConcurrent = 2
+
+	// EnvOrdersFile configures the path to the declarative maintenance orders JSON file.
+	EnvOrdersFile = "BSQ_ORDERS_FILE"
+	// DefaultOrdersFile is the default repo-relative path for declarative maintenance orders.
+	DefaultOrdersFile = ".bsq/orders.json"
+)
+
+// WatchConfig holds the resolved configuration for `bsq watch`.
+type WatchConfig struct {
+	Repos         []string
+	Interval      time.Duration
+	Label         string
+	MaxConcurrent int
+}
+
+// ParseRepoList splits a comma-separated list of owner/repo entries, trimming
+// whitespace and omitting empty items.
+func ParseRepoList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// ResolveWatchConfig resolves `bsq watch` settings with 6-tier precedence
+// (explicit -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env -> .flightdeck.env -> defaults).
+// When Repos resolves empty, it attempts to resolve the current workdir's GitHub origin remote.
+func ResolveWatchConfig(workdir string, explicit WatchConfig, getenv func(string) string) WatchConfig {
+	var repos []string
+	for _, r := range explicit.Repos {
+		if trimmed := strings.TrimSpace(r); trimmed != "" {
+			repos = append(repos, trimmed)
+		}
+	}
+	if len(repos) == 0 {
+		rawRepos := ResolveStringConfig("", workdir, EnvWatchRepos, "", getenv)
+		repos = ParseRepoList(rawRepos)
+	}
+	if len(repos) == 0 {
+		if owner, repo, err := ResolveGitHubRepo(workdir); err == nil && owner != "" && repo != "" {
+			repos = []string{owner + "/" + repo}
+		}
+	}
+
+	var intervalPtr *time.Duration
+	if explicit.Interval > 0 {
+		d := explicit.Interval
+		intervalPtr = &d
+	}
+
+	maxConc := int(ResolveInt64Config(int64(explicit.MaxConcurrent), workdir, EnvWatchMaxConcurrent, int64(DefaultWatchMaxConcurrent), getenv))
+	if maxConc <= 0 {
+		maxConc = DefaultWatchMaxConcurrent
+	}
+
+	return WatchConfig{
+		Repos:         repos,
+		Interval:      ResolveDurationConfig(intervalPtr, workdir, EnvWatchInterval, DefaultWatchInterval, false, getenv),
+		Label:         ResolveStringConfig(explicit.Label, workdir, EnvWatchLabel, DefaultWatchLabel, getenv),
+		MaxConcurrent: maxConc,
+	}
+}
+
+// ResolveOrdersFile resolves the declarative maintenance orders path using 6-tier
+// precedence, falling back to `.bsq/orders.json` (or legacy `.flightdeck/orders.json`
+// if present) via ResolveRepoStatePath.
+func ResolveOrdersFile(explicit, workdir string, getenv func(string) string) string {
+	resolved := ResolveStringConfig(explicit, workdir, EnvOrdersFile, "", getenv)
+	if resolved != "" {
+		if !filepath.IsAbs(resolved) && strings.TrimSpace(workdir) != "" {
+			return filepath.Join(workdir, resolved)
+		}
+		return resolved
+	}
+	return ResolveRepoStatePath(workdir, "orders.json")
+}

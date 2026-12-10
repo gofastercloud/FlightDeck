@@ -72,6 +72,8 @@ Subcommands:
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
+  watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
+  orders   List or run declarative recurring maintenance orders (list, run, daemon)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
@@ -653,6 +655,12 @@ func Main(argv []string, version string) int {
 
 	case "retro":
 		return runRetroCmd(args, os.Stdout, os.Stderr)
+
+	case "watch":
+		return runWatchCmd(args, os.Stdout, os.Stderr)
+
+	case "orders":
+		return runOrdersCmd(args, os.Stdout, os.Stderr)
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(version))

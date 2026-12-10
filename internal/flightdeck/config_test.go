@@ -1039,3 +1039,94 @@ func TestEnvGHAppConstantsAndDualKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveWatchConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(
+		"FLIGHTDECK_WATCH_REPOS=org/legacy1, org/legacy2\n"+
+			"FLIGHTDECK_WATCH_INTERVAL=45s\n"+
+			"FLIGHTDECK_WATCH_LABEL=legacy:ready\n"+
+			"FLIGHTDECK_WATCH_MAX_CONCURRENT=3\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
+		"BSQ_WATCH_REPOS=org/bsq1, org/bsq2\n"+
+			"BSQ_WATCH_INTERVAL=30s\n"+
+			"BSQ_WATCH_LABEL=bsq:go\n"+
+			"BSQ_WATCH_MAX_CONCURRENT=4\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	nilEnv := func(string) string { return "" }
+	def := ResolveWatchConfig(t.TempDir(), WatchConfig{}, nilEnv)
+	if def.Interval != DefaultWatchInterval || def.Label != DefaultWatchLabel || def.MaxConcurrent != DefaultWatchMaxConcurrent {
+		t.Fatalf("unexpected defaults: %+v", def)
+	}
+
+	fromFile := ResolveWatchConfig(dir, WatchConfig{}, nilEnv)
+	if len(fromFile.Repos) != 2 || fromFile.Repos[0] != "org/bsq1" || fromFile.Repos[1] != "org/bsq2" {
+		t.Fatalf("expected .bsq.env repos, got %+v", fromFile.Repos)
+	}
+	if fromFile.Interval != 30*time.Second || fromFile.Label != "bsq:go" || fromFile.MaxConcurrent != 4 {
+		t.Fatalf("expected .bsq.env watch config, got %+v", fromFile)
+	}
+
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_WATCH_REPOS":          "org/fd-env",
+		"BSQ_WATCH_REPOS":                 "org/env1, org/env2, org/env1",
+		"BSQ_WATCH_INTERVAL":              "90s",
+		"BSQ_WATCH_LABEL":                 "env:ready",
+		"BSQ_WATCH_MAX_CONCURRENT":        "5",
+	})
+	fromEnv := ResolveWatchConfig(dir, WatchConfig{}, env)
+	if len(fromEnv.Repos) != 2 || fromEnv.Repos[0] != "org/env1" || fromEnv.Repos[1] != "org/env2" {
+		t.Fatalf("expected deduplicated env repos, got %+v", fromEnv.Repos)
+	}
+	if fromEnv.Interval != 90*time.Second || fromEnv.Label != "env:ready" || fromEnv.MaxConcurrent != 5 {
+		t.Fatalf("expected env watch config, got %+v", fromEnv)
+	}
+
+	explicit := ResolveWatchConfig(dir, WatchConfig{
+		Repos:         []string{"org/explicit"},
+		Interval:      15 * time.Second,
+		Label:         "explicit:ready",
+		MaxConcurrent: 1,
+	}, env)
+	if len(explicit.Repos) != 1 || explicit.Repos[0] != "org/explicit" || explicit.Interval != 15*time.Second || explicit.Label != "explicit:ready" || explicit.MaxConcurrent != 1 {
+		t.Fatalf("expected explicit precedence, got %+v", explicit)
+	}
+}
+
+func TestResolveOrdersFile(t *testing.T) {
+	dir := t.TempDir()
+	nilEnv := func(string) string { return "" }
+
+	if got, want := ResolveOrdersFile("", dir, nilEnv), filepath.Join(dir, ".bsq", "orders.json"); got != want {
+		t.Fatalf("fresh ResolveOrdersFile = %q, want %q", got, want)
+	}
+
+	// Legacy .flightdeck/orders.json fallback when .bsq/orders.json absent.
+	if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, ".flightdeck", "orders.json")
+	if err := os.WriteFile(legacyPath, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveOrdersFile("", dir, nilEnv); got != legacyPath {
+		t.Fatalf("legacy ResolveOrdersFile = %q, want %q", got, legacyPath)
+	}
+
+	// Env var overrides repo state path and resolves relative paths against workdir.
+	env := testEnvMap(map[string]string{"BSQ_ORDERS_FILE": "custom/orders.json"})
+	if got, want := ResolveOrdersFile("", dir, env), filepath.Join(dir, "custom", "orders.json"); got != want {
+		t.Fatalf("env ResolveOrdersFile = %q, want %q", got, want)
+	}
+
+	// Explicit flag overrides env.
+	if got, want := ResolveOrdersFile("/abs/orders.json", dir, env), "/abs/orders.json"; got != want {
+		t.Fatalf("explicit ResolveOrdersFile = %q, want %q", got, want)
+	}
+}

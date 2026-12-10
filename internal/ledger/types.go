@@ -43,6 +43,10 @@ const (
 	EventApprovalResolved  EventType = "APPROVAL_RESOLVED"
 	EventSnapshotCompacted EventType = "SNAPSHOT_COMPACTED"
 	EventTurnCompleted     EventType = "TURN_COMPLETED"
+	EventWatchEvent        EventType = "WATCH_EVENT"
+	EventWatchDispatched   EventType = "WATCH_DISPATCHED"
+	EventOrderTriggered    EventType = "ORDER_TRIGGERED"
+	EventOrderCompleted    EventType = "ORDER_COMPLETED"
 )
 
 // UsageAttribution records token usage and estimated API-equivalent cost for
@@ -156,9 +160,36 @@ type MergedPRInfo struct {
 
 // EscalationInfo records an escalation opened during execution.
 type EscalationInfo struct {
-	ID     string `json:"id"`
-	Pane   string `json:"pane,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	ID       string `json:"id"`
+	Pane     string `json:"pane,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	HeadSHA  string `json:"head_sha,omitempty"`
+	PRNumber int    `json:"pr_number,omitempty"`
+	Summary  string `json:"summary,omitempty"`
+}
+
+// WatchEventPayload records a proactive watcher observation or dispatch.
+type WatchEventPayload struct {
+	EventKey string `json:"event_key"`
+	Kind     string `json:"kind"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number,omitempty"`
+	HeadSHA  string `json:"head_sha,omitempty"`
+	Outcome  string `json:"outcome,omitempty"`
+	PRNumber int    `json:"pr_number,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// OrderRunPayload records a declarative maintenance order trigger or completion.
+type OrderRunPayload struct {
+	OrderName  string `json:"order_name"`
+	Kind       string `json:"kind"`
+	Repo       string `json:"repo,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // ApprovalResolvedPayload records an approval resolution stamped with the
