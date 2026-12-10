@@ -4,12 +4,12 @@
 -- or customise directory scoping / leader key:
 --   local fd = require("flightdeck")
 --   fd.set_resume_dir("~/Code")
---   fd.set_leader("alt+cmd+d")
+--   fd.set_leader("ctrl+alt+d")
 
 local M = {}
 
 local flightdeck_bin = "flightdeck"
-local current_leader = "alt+cmd+d"
+local current_leader = "ctrl+alt+d"
 
 local function apply_resume_trust(dir)
   local cfg = {
@@ -49,7 +49,7 @@ function M.set_resume_dir(dir)
   apply_resume_trust(dir)
 end
 
---- Override the FlightDeck leader keybinding (default: "alt+cmd+d").
+--- Override the FlightDeck leader keybinding (default: "ctrl+alt+d").
 function M.set_leader(key)
   if key == nil or key == "" or key == current_leader then
     return

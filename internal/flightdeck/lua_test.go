@@ -67,6 +67,13 @@ func TestRexLuaModuleContents(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(RexLuaModule, `local current_leader = "ctrl+alt+d"`) {
+		t.Error(`RexLuaModule missing default leader local current_leader = "ctrl+alt+d"`)
+	}
+	if strings.Contains(RexLuaModule, `"alt+cmd+d"`) {
+		t.Error(`RexLuaModule must not contain legacy default leader "alt+cmd+d"`)
+	}
+
 	if !strings.Contains(RexLuaModule, `rex.mode("flightdeck", { exclusive = true })`) {
 		t.Error(`RexLuaModule missing rex.mode("flightdeck", { exclusive = true })`)
 	}
@@ -149,54 +156,73 @@ func TestRexConfigCheckFlightDeckLua(t *testing.T) {
 		t.Skip("rex binary not in PATH; skipping live rex config check")
 	}
 
-	xdg := t.TempDir()
-	if _, err := InstallRexLuaModule(t.TempDir(), xdg); err != nil {
-		t.Fatalf("InstallRexLuaModule: %v", err)
-	}
-
-	initPath := filepath.Join(xdg, "rex", "init.lua")
-	initLua := `local fd = require("flightdeck")
+	cases := []struct {
+		name    string
+		initLua string
+	}{
+		{
+			name: "default_leader",
+			initLua: `local fd = require("flightdeck")
+fd.set_resume_dir("~/Code")
+`,
+		},
+		{
+			name: "custom_leader_override",
+			initLua: `local fd = require("flightdeck")
 fd.set_resume_dir("~/Code")
 fd.set_leader("ctrl+cmd+d")
-`
-	if err := os.WriteFile(initPath, []byte(initLua), 0o644); err != nil {
-		t.Fatal(err)
+`,
+		},
 	}
 
-	cmd := exec.Command("rex", "config", "check", initPath, "--json")
-	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+xdg)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("rex config check failed: %v\noutput:\n%s", err, string(out))
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			if _, err := InstallRexLuaModule(t.TempDir(), xdg); err != nil {
+				t.Fatalf("InstallRexLuaModule: %v", err)
+			}
 
-	var report struct {
-		Exists             bool              `json:"exists"`
-		Bindings           int               `json:"bindings"`
-		Modes              int               `json:"modes"`
-		Actions            []json.RawMessage `json:"actions"`
-		ResumeRulesOmitted []json.RawMessage `json:"resume_rules_omitted"`
-		Diagnostics        []json.RawMessage `json:"diagnostics"`
-	}
-	if err := json.Unmarshal(out, &report); err != nil {
-		t.Fatalf("parse rex config check JSON: %v\noutput:\n%s", err, string(out))
-	}
-	if !report.Exists {
-		t.Fatal("expected exists=true")
-	}
-	if len(report.Actions) != 13 {
-		t.Errorf("expected 13 actions, got %d", len(report.Actions))
-	}
-	if report.Modes != 1 {
-		t.Errorf("expected 1 mode, got %d", report.Modes)
-	}
-	if report.Bindings != 16 {
-		t.Errorf("expected 16 bindings, got %d", report.Bindings)
-	}
-	if len(report.ResumeRulesOmitted) != 0 {
-		t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)
-	}
-	if len(report.Diagnostics) != 0 {
-		t.Errorf("expected 0 diagnostics, got %s", string(out))
+			initPath := filepath.Join(xdg, "rex", "init.lua")
+			if err := os.WriteFile(initPath, []byte(tc.initLua), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := exec.Command("rex", "config", "check", initPath, "--json")
+			cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+xdg)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("rex config check failed: %v\noutput:\n%s", err, string(out))
+			}
+
+			var report struct {
+				Exists             bool              `json:"exists"`
+				Bindings           int               `json:"bindings"`
+				Modes              int               `json:"modes"`
+				Actions            []json.RawMessage `json:"actions"`
+				ResumeRulesOmitted []json.RawMessage `json:"resume_rules_omitted"`
+				Diagnostics        []json.RawMessage `json:"diagnostics"`
+			}
+			if err := json.Unmarshal(out, &report); err != nil {
+				t.Fatalf("parse rex config check JSON: %v\noutput:\n%s", err, string(out))
+			}
+			if !report.Exists {
+				t.Fatal("expected exists=true")
+			}
+			if len(report.Actions) != 13 {
+				t.Errorf("expected 13 actions, got %d", len(report.Actions))
+			}
+			if report.Modes != 1 {
+				t.Errorf("expected 1 mode, got %d", report.Modes)
+			}
+			if report.Bindings != 16 {
+				t.Errorf("expected 16 bindings, got %d", report.Bindings)
+			}
+			if len(report.ResumeRulesOmitted) != 0 {
+				t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)
+			}
+			if len(report.Diagnostics) != 0 {
+				t.Errorf("expected 0 diagnostics, got %s", string(out))
+			}
+		})
 	}
 }
