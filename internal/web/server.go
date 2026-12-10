@@ -1,0 +1,273 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+)
+
+// Default tuneable values for Config.
+const (
+	DefaultListenAddr         = "127.0.0.1:19501"
+	DefaultPollInterval       = 2 * time.Second
+	DefaultApprovalGrace      = 1500 * time.Millisecond
+	DefaultPushTTL            = 3600 * time.Second
+	DefaultSSEKeepalive       = 15 * time.Second
+	DefaultMaxDocBytes        = 512 * 1024
+	DefaultCaptureLines       = 25
+	DefaultChatIdempotencyTTL = 10 * time.Minute
+	DefaultChatIdempotencyMax = 1024
+	DefaultReadHeaderTimeout  = 10 * time.Second
+)
+
+// ErrNonLoopbackBind is returned when ListenAndServe is called with a
+// non-loopback ListenAddr while AllowNonLoopback is false.
+var ErrNonLoopbackBind = errors.New("refusing to bind non-loopback address without AllowNonLoopback")
+
+// Config holds all tuneable parameters for the FlightDeck web server.
+type Config struct {
+	ListenAddr         string
+	AllowNonLoopback   bool
+	PollInterval       time.Duration
+	ApprovalGrace      time.Duration
+	PushTTL            time.Duration
+	SSEKeepalive       time.Duration
+	MaxDocBytes        int64
+	CaptureLines       int
+	ChatIdempotencyTTL time.Duration
+	ChatIdempotencyMax int
+	ReadHeaderTimeout  time.Duration
+	Project            string
+}
+
+// WithDefaults returns a copy of Config with zero-valued fields populated
+// using documented defaults.
+func (c Config) WithDefaults() Config {
+	if strings.TrimSpace(c.ListenAddr) == "" {
+		c.ListenAddr = DefaultListenAddr
+	}
+	if c.PollInterval <= 0 {
+		c.PollInterval = DefaultPollInterval
+	}
+	if c.ApprovalGrace <= 0 {
+		c.ApprovalGrace = DefaultApprovalGrace
+	}
+	if c.PushTTL <= 0 {
+		c.PushTTL = DefaultPushTTL
+	}
+	if c.SSEKeepalive <= 0 {
+		c.SSEKeepalive = DefaultSSEKeepalive
+	}
+	if c.MaxDocBytes <= 0 {
+		c.MaxDocBytes = DefaultMaxDocBytes
+	}
+	if c.CaptureLines <= 0 {
+		c.CaptureLines = DefaultCaptureLines
+	}
+	if c.ChatIdempotencyTTL <= 0 {
+		c.ChatIdempotencyTTL = DefaultChatIdempotencyTTL
+	}
+	if c.ChatIdempotencyMax <= 0 {
+		c.ChatIdempotencyMax = DefaultChatIdempotencyMax
+	}
+	if c.ReadHeaderTimeout <= 0 {
+		c.ReadHeaderTimeout = DefaultReadHeaderTimeout
+	}
+	return c
+}
+
+// FleetProvider supplies live fleet discovery snapshots for GET /api/v1/fleet.
+type FleetProvider interface {
+	Discover(ctx context.Context, project string) flightdeck.FleetReport
+}
+
+// DefaultFleetProvider delegates to flightdeck.DiscoverFleet.
+type DefaultFleetProvider struct{}
+
+// Discover implements FleetProvider.
+func (DefaultFleetProvider) Discover(_ context.Context, project string) flightdeck.FleetReport {
+	return flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+		Project: project,
+	})
+}
+
+// ServerDependencies groups injectable subsystems for Server.
+type ServerDependencies struct {
+	Fleet         FleetProvider
+	Approvals     *ApprovalEngine
+	Docs          DocBackend
+	Chat          *ChatBridge
+	SSE           *SSEHub
+	Identity      IdentityResolver
+	ExtraRoutes   func(mux *http.ServeMux)
+	StaticHandler http.Handler
+}
+
+// Server exposes the hardened HTTP API, SSE hub, and extension hooks.
+type Server struct {
+	cfg       Config
+	fleet     FleetProvider
+	approvals *ApprovalEngine
+	docs      DocBackend
+	chat      *ChatBridge
+	sse       *SSEHub
+	identity  IdentityResolver
+	handler   http.Handler
+}
+
+// NewServer constructs a configured Server with all API routes wired behind
+// HardeningMiddleware.
+func NewServer(cfg Config, deps ServerDependencies) *Server {
+	cfg = cfg.WithDefaults()
+
+	sse := deps.SSE
+	if sse == nil {
+		sse = NewSSEHub(cfg.SSEKeepalive, 64)
+	}
+	fleet := deps.Fleet
+	if fleet == nil {
+		fleet = DefaultFleetProvider{}
+	}
+	approvals := deps.Approvals
+	if approvals == nil {
+		approvals = NewApprovalEngine(ApprovalEngineConfig{
+			ApprovalGrace: cfg.ApprovalGrace,
+			CaptureLines:  cfg.CaptureLines,
+		}, nil, nil, nil, nil, sse)
+	}
+	chat := deps.Chat
+	if chat == nil {
+		chat = NewChatBridge(&DefaultChatSource{}, DefaultChatSender{}, sse, cfg.ChatIdempotencyTTL, cfg.ChatIdempotencyMax, nil)
+	}
+	identity := deps.Identity
+	if identity == nil {
+		identity = TailscaleHeaderIdentity{}
+	}
+
+	s := &Server{
+		cfg:       cfg,
+		fleet:     fleet,
+		approvals: approvals,
+		docs:      deps.Docs,
+		chat:      chat,
+		sse:       sse,
+		identity:  identity,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/fleet", s.handleFleet)
+	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
+	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
+	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs", s.handleListDocs)
+	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs/{path...}", s.handleReadDoc)
+	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/chat", s.handleGetChat)
+	mux.HandleFunc("POST /api/v1/sessions/{host}/{session}/chat", s.handlePostChat)
+	mux.Handle("GET /api/v1/events", s.sse)
+
+	if deps.ExtraRoutes != nil {
+		deps.ExtraRoutes(mux)
+	}
+	if deps.StaticHandler != nil {
+		mux.Handle("/", deps.StaticHandler)
+	}
+
+	s.handler = HardeningMiddleware(identity, mux)
+	return s
+}
+
+// Handler returns the hardened HTTP handler for testing or custom listeners.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// SSE returns the server's SSEHub.
+func (s *Server) SSE() *SSEHub {
+	return s.sse
+}
+
+// Approvals returns the server's ApprovalEngine.
+func (s *Server) Approvals() *ApprovalEngine {
+	return s.approvals
+}
+
+// ValidateBindAddress checks that ListenAddr is loopback unless AllowNonLoopback is true.
+func (s *Server) ValidateBindAddress() error {
+	if !s.cfg.AllowNonLoopback && !IsLoopbackAddr(s.cfg.ListenAddr) {
+		return fmt.Errorf("%w: %q", ErrNonLoopbackBind, s.cfg.ListenAddr)
+	}
+	return nil
+}
+
+// ListenAndServe validates the bind address, starts the HTTP server, and
+// blocks until ctx is cancelled or the server fails.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	if err := s.ValidateBindAddress(); err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
+	}
+
+	httpSrv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.sse.Close()
+		_ = httpSrv.Shutdown(shutdownCtx)
+		return <-errCh
+	case err := <-errCh:
+		s.sse.Close()
+		return err
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ident, _ := IdentityFromContext(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "ok",
+		"identity": ident,
+	})
+}
+
+func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
+	project := strings.TrimSpace(r.URL.Query().Get("project"))
+	if project == "" {
+		project = s.cfg.Project
+	}
+	report := s.fleet.Discover(r.Context(), project)
+	writeJSON(w, http.StatusOK, report)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErrorJSON(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
