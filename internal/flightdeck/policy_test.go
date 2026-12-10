@@ -211,6 +211,8 @@ func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
 		"echo x > README.md",
 		"sed -i 's/a/b/' .github/workflows/ci.yml",
 		"cp internal/flightdeck/a.go /tmp/leak.go",
+		"cp -t " + outside + " internal/flightdeck/a.go",
+		"mv --target-directory=.github/workflows internal/flightdeck/a.go",
 		"gh pr merge 12",
 		"git push origin main",
 		"git push --force origin feat/x",
@@ -226,6 +228,17 @@ func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
 		}); dec.Allowed {
 			t.Fatalf("expected builder shell %q to be denied", cmd)
 		}
+	}
+
+	// chmod +x on an owned file must be allowed (mode +x is not treated as a file path).
+	if dec := EvaluatePolicy(PolicyRequest{
+		Role:     RoleBuilder,
+		Grant:    grant,
+		Cwd:      wt,
+		ToolName: "run_command",
+		Args:     map[string]any{"CommandLine": "chmod +x internal/flightdeck/policy.go"},
+	}); !dec.Allowed {
+		t.Fatalf("expected chmod +x on owned file to be allowed, got: %s", dec.Reason)
 	}
 }
 

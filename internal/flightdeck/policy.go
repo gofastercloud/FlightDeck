@@ -513,6 +513,8 @@ func mutatorTargetPaths(args []string) []string {
 	var paths []string
 	skipNext := false
 	seenScript := false
+	seenChmodMode := false
+	seenChmodRef := false
 	for _, a := range args[1:] {
 		if skipNext {
 			skipNext = false
@@ -524,13 +526,28 @@ func mutatorTargetPaths(args []string) []string {
 			}
 			continue
 		}
+		if (bin == "cp" || bin == "mv" || bin == "ln") && strings.HasPrefix(a, "--target-directory=") {
+			if dir := strings.TrimPrefix(a, "--target-directory="); dir != "" {
+				paths = append(paths, dir)
+			}
+			continue
+		}
+		if (bin == "cp" || bin == "mv" || bin == "ln") && strings.HasPrefix(a, "-t") && len(a) > 2 {
+			paths = append(paths, a[2:])
+			continue
+		}
+		if bin == "chmod" && strings.HasPrefix(a, "--reference=") {
+			seenChmodRef = true
+			continue
+		}
 		if strings.HasPrefix(a, "-") && a != "-" {
 			if bin == "sed" && (a == "-e" || a == "-f") {
 				skipNext = true
 				seenScript = true
 			}
-			if (bin == "cp" || bin == "mv" || bin == "ln") && (a == "-t" || a == "--target-directory") {
+			if bin == "chmod" && a == "--reference" {
 				skipNext = true
+				seenChmodRef = true
 			}
 			if bin == "truncate" && (a == "-s" || a == "--size" || a == "-r" || a == "--reference") {
 				skipNext = true
@@ -541,9 +558,58 @@ func mutatorTargetPaths(args []string) []string {
 			seenScript = true
 			continue
 		}
+		if bin == "chmod" && !seenChmodRef && !seenChmodMode && isChmodMode(a) {
+			seenChmodMode = true
+			continue
+		}
 		paths = append(paths, a)
 	}
 	return paths
+}
+
+func isChmodMode(s string) bool {
+	if s == "" {
+		return false
+	}
+	// Octal mode: e.g. 755, 0755, 0600
+	if len(s) >= 3 && len(s) <= 4 {
+		allOctal := true
+		for _, r := range s {
+			if r < '0' || r > '7' {
+				allOctal = false
+				break
+			}
+		}
+		if allOctal {
+			return true
+		}
+	}
+	// Symbolic mode: e.g. +x, u+x, go-w, a=rx, u+rwX,g+r
+	for _, clause := range strings.Split(s, ",") {
+		if clause == "" {
+			return false
+		}
+		opIdx := strings.IndexAny(clause, "+-=")
+		if opIdx < 0 {
+			return false
+		}
+		who := clause[:opIdx]
+		perms := clause[opIdx+1:]
+		for _, r := range who {
+			if !strings.ContainsRune("ugoa", r) {
+				return false
+			}
+		}
+		if perms == "" {
+			return false
+		}
+		for _, r := range perms {
+			if !strings.ContainsRune("rwxXstugo", r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func gitSubcommand(args []string) string {
