@@ -367,6 +367,27 @@ const (
 	EnvRuntime = "FLIGHTDECK_RUNTIME"
 	// DefaultRuntime is the default execution runtime driver.
 	DefaultRuntime = "rex"
+
+	// --- RFC-003: ACP & Per-Role Model Router ---
+
+	// EnvModelCoS configures the Chief of Staff model (BSQ_MODEL_COS > FLIGHTDECK_MODEL_COS).
+	EnvModelCoS = "FLIGHTDECK_MODEL_COS"
+	// EnvModelCTO configures the CTO model (BSQ_MODEL_CTO > FLIGHTDECK_MODEL_CTO).
+	EnvModelCTO = "FLIGHTDECK_MODEL_CTO"
+	// EnvModelBuilder configures the builder worker model (BSQ_MODEL_BUILDER > FLIGHTDECK_MODEL_BUILDER).
+	EnvModelBuilder = "FLIGHTDECK_MODEL_BUILDER"
+	// EnvModelCritic configures the adversarial critic model (BSQ_MODEL_CRITIC > FLIGHTDECK_MODEL_CRITIC).
+	EnvModelCritic = "FLIGHTDECK_MODEL_CRITIC"
+	// EnvProviderEndpoint configures an optional custom ACP/LLM provider endpoint URL.
+	EnvProviderEndpoint = "FLIGHTDECK_PROVIDER_ENDPOINT"
+	// EnvACPCommand configures the ACP v1 subprocess command (default "opencode acp").
+	EnvACPCommand = "FLIGHTDECK_ACP_COMMAND"
+	// DefaultACPCommand is the default ACP v1 subprocess command.
+	DefaultACPCommand = "opencode acp"
+	// EnvACPTimeout configures the timeout for an ACP prompt/session invocation.
+	EnvACPTimeout = "FLIGHTDECK_ACP_TIMEOUT"
+	// DefaultACPTimeout is the default ACP invocation timeout.
+	DefaultACPTimeout = 5 * time.Minute
 )
 
 func stateRootForApp(getenv func(string) string, app string) string {
@@ -950,5 +971,37 @@ func ResolveRuntime(explicit, workdir string, getenv func(string) string) (strin
 		return raw, nil
 	default:
 		return "", fmt.Errorf("invalid %s %q: must be \"rex\" or \"headless\"", EnvRuntime, raw)
+	}
+}
+
+// RoleModelConfig holds resolved per-role model and ACP provider routing settings.
+type RoleModelConfig struct {
+	CoS              string
+	CTO              string
+	Builder          string
+	Critic           string
+	ProviderEndpoint string
+	ACPCommand       string
+	ACPTimeout       time.Duration
+}
+
+// ResolveRoleModelConfig resolves per-role model and ACP provider settings using
+// 6-tier precedence (BSQ_* -> FLIGHTDECK_* -> .bsq.env -> .flightdeck.env ->
+// backend defaults).
+func ResolveRoleModelConfig(workdir string, backend Backend, getenv func(string) string) RoleModelConfig {
+	defaultCoS, defaultCTO, defaultBuilder := DefaultModelsForBackend(backend)
+	cosFallback := ResolveStringConfig("", workdir, "FLIGHTDECK_COS_MODEL", defaultCoS, getenv)
+	ctoFallback := ResolveStringConfig("", workdir, "FLIGHTDECK_CTO_MODEL", defaultCTO, getenv)
+	builderFallback := ResolveStringConfig("", workdir, "FLIGHTDECK_WORKER_MODEL", defaultBuilder, getenv)
+	criticFallback := ResolveStringConfig("", workdir, EnvCriticModel, ctoFallback, getenv)
+
+	return RoleModelConfig{
+		CoS:              ResolveStringConfig("", workdir, EnvModelCoS, cosFallback, getenv),
+		CTO:              ResolveStringConfig("", workdir, EnvModelCTO, ctoFallback, getenv),
+		Builder:          ResolveStringConfig("", workdir, EnvModelBuilder, builderFallback, getenv),
+		Critic:           ResolveStringConfig("", workdir, EnvModelCritic, criticFallback, getenv),
+		ProviderEndpoint: ResolveStringConfig("", workdir, EnvProviderEndpoint, "", getenv),
+		ACPCommand:       ResolveStringConfig("", workdir, EnvACPCommand, DefaultACPCommand, getenv),
+		ACPTimeout:       ResolveDurationConfig(nil, workdir, EnvACPTimeout, DefaultACPTimeout, false, getenv),
 	}
 }

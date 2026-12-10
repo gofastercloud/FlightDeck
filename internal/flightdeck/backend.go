@@ -17,6 +17,7 @@ type Backend string
 const (
 	BackendAgy    Backend = "agy"
 	BackendClaude Backend = "claude"
+	BackendACP    Backend = "acp"
 )
 
 // ResolveBackend resolves the configured backend from an explicit flag value,
@@ -34,18 +35,51 @@ func ResolveBackend(explicit string) (Backend, error) {
 		return BackendAgy, nil
 	case string(BackendClaude):
 		return BackendClaude, nil
+	case string(BackendACP):
+		return BackendACP, nil
 	default:
-		return "", fmt.Errorf("invalid backend %q: must be %q or %q", raw, BackendAgy, BackendClaude)
+		return "", fmt.Errorf("invalid backend %q: must be %q, %q, or %q", raw, BackendAgy, BackendClaude, BackendACP)
 	}
 }
 
 // DefaultModelsForBackend returns the default (cos, cto, worker) model names
 // for the given backend.
 func DefaultModelsForBackend(b Backend) (cos, cto, worker string) {
-	if b == BackendClaude {
+	switch b {
+	case BackendClaude:
 		return "sonnet", "opus", "sonnet"
+	case BackendACP:
+		return "google/gemini-2.5-flash", "google/gemini-2.5-pro", "google/gemini-2.5-flash"
+	default:
+		return "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium"
 	}
-	return "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium"
+}
+
+// BuildACPLaunchArgs returns the command and arguments to spawn an ACP v1
+// agent subprocess for the given working directory. When customCmd is empty,
+// it defaults to `opencode acp --cwd <workdir>`.
+func BuildACPLaunchArgs(workdir, customCmd string) []string {
+	var args []string
+	if fields := strings.Fields(strings.TrimSpace(customCmd)); len(fields) > 0 {
+		args = append(args, fields...)
+	} else {
+		args = []string{"opencode", "acp"}
+	}
+	wd := strings.TrimSpace(workdir)
+	if wd == "" {
+		return args
+	}
+	hasCwd := false
+	for _, a := range args {
+		if a == "--cwd" || strings.HasPrefix(a, "--cwd=") {
+			hasCwd = true
+			break
+		}
+	}
+	if !hasCwd {
+		args = append(args, "--cwd", wd)
+	}
+	return args
 }
 
 // CheckClaudeAgentTeams verifies that the claude CLI is installed and supports

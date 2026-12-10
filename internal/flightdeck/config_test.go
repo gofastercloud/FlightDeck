@@ -895,3 +895,69 @@ func TestResolveRuntime(t *testing.T) {
 		t.Fatal("invalid ResolveRuntime expected error, got nil")
 	}
 }
+
+func TestResolveRoleModelConfig(t *testing.T) {
+	dir := t.TempDir()
+	nilEnv := func(string) string { return "" }
+
+	// 1. Compiled defaults for BackendACP.
+	defCoS, defCTO, defBuilder := DefaultModelsForBackend(BackendACP)
+	cfg := ResolveRoleModelConfig(dir, BackendACP, nilEnv)
+	if cfg.CoS != defCoS || cfg.CTO != defCTO || cfg.Builder != defBuilder || cfg.Critic != defCTO {
+		t.Fatalf("default ACP RoleModelConfig = %+v, want (%q, %q, %q, %q)", cfg, defCoS, defCTO, defBuilder, defCTO)
+	}
+	if cfg.ACPCommand != DefaultACPCommand || cfg.ACPTimeout != DefaultACPTimeout || cfg.ProviderEndpoint != "" {
+		t.Fatalf("default ACP command/timeout/endpoint = %+v", cfg)
+	}
+
+	// 2. .flightdeck.env tier.
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(
+		"FLIGHTDECK_MODEL_COS=fd-cos\n"+
+			"FLIGHTDECK_MODEL_CTO=fd-cto\n"+
+			"FLIGHTDECK_MODEL_BUILDER=fd-builder\n"+
+			"FLIGHTDECK_MODEL_CRITIC=fd-critic\n"+
+			"FLIGHTDECK_PROVIDER_ENDPOINT=https://fd.example/v1\n"+
+			"FLIGHTDECK_ACP_COMMAND=opencode acp --log-level debug\n"+
+			"FLIGHTDECK_ACP_TIMEOUT=2m\n",
+	), 0o600); err != nil {
+		t.Fatalf("write .flightdeck.env: %v", err)
+	}
+	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
+	if cfg.CoS != "fd-cos" || cfg.CTO != "fd-cto" || cfg.Builder != "fd-builder" || cfg.Critic != "fd-critic" {
+		t.Fatalf(".flightdeck.env RoleModelConfig = %+v", cfg)
+	}
+	if cfg.ProviderEndpoint != "https://fd.example/v1" || cfg.ACPCommand != "opencode acp --log-level debug" || cfg.ACPTimeout != 2*time.Minute {
+		t.Fatalf(".flightdeck.env endpoint/cmd/timeout = %+v", cfg)
+	}
+
+	// 3. .bsq.env overrides .flightdeck.env.
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
+		"BSQ_MODEL_CTO=bsq-file-cto\n"+
+			"BSQ_ACP_TIMEOUT=3m\n",
+	), 0o600); err != nil {
+		t.Fatalf("write .bsq.env: %v", err)
+	}
+	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
+	if cfg.CTO != "bsq-file-cto" || cfg.ACPTimeout != 3*time.Minute {
+		t.Fatalf(".bsq.env override = %+v", cfg)
+	}
+
+	// 4. Env FLIGHTDECK_* overridden by BSQ_*.
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_MODEL_COS":         "env-fd-cos",
+		"BSQ_MODEL_COS":                "env-bsq-cos",
+		"BSQ_MODEL_BUILDER":            "env-bsq-builder",
+		"BSQ_MODEL_CRITIC":             "env-bsq-critic",
+		"FLIGHTDECK_PROVIDER_ENDPOINT": "https://env-fd.example/v1",
+		"BSQ_PROVIDER_ENDPOINT":        "https://env-bsq.example/v1",
+		"BSQ_ACP_COMMAND":              "custom-acp",
+		"BSQ_ACP_TIMEOUT":              "90s",
+	})
+	cfg = ResolveRoleModelConfig(dir, BackendACP, env)
+	if cfg.CoS != "env-bsq-cos" || cfg.CTO != "bsq-file-cto" || cfg.Builder != "env-bsq-builder" || cfg.Critic != "env-bsq-critic" {
+		t.Fatalf("env BSQ_* RoleModelConfig = %+v", cfg)
+	}
+	if cfg.ProviderEndpoint != "https://env-bsq.example/v1" || cfg.ACPCommand != "custom-acp" || cfg.ACPTimeout != 90*time.Second {
+		t.Fatalf("env BSQ_* endpoint/cmd/timeout = %+v", cfg)
+	}
+}

@@ -41,6 +41,7 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 	"github.com/gofastercloud/FlightDeck/internal/rexosc"
+	"github.com/gofastercloud/FlightDeck/internal/runtime"
 )
 
 func formatVersion(v string) string {
@@ -55,7 +56,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: bsq <subcommand> [flags] (compatibility symlink: flightdeck)
 
 Subcommands:
-  up       Launch the 4-pane FD-<repo> Rex workspace (or add tab to live FD-PM-<project>; 4-pane FD-PM-<project> with --pm)
+  up       Launch the 4-pane FD-<repo> Rex workspace (or add tab to live FD-PM-<project>; 4-pane FD-PM-<project> with --pm; headless ACP with --runtime headless --backend acp)
+  acp      Execute a headless ACP v1 prompt session (--prompt "...", --workdir, --model, --env-file)
   promote  Convert a live FD-<repo> session into a tab inside FD-PM-<project> (--project <X>, --session <S>, --yolo)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
@@ -112,8 +114,13 @@ func Main(argv []string, version string) int {
 		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane FD-PM-<project> workspace, zero coding agents)")
 		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (auto-detected if unset)")
+		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
 		runtimeFlag := fs.String("runtime", flightdeck.LookupEnvDual(nil, flightdeck.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
+		promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
+		acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
+		envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
+		timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
+		autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
 		mergePolicyFlag := fs.String("merge-policy", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
@@ -145,9 +152,24 @@ func Main(argv []string, version string) int {
 			workdir = rest[0]
 			repos = rest[1:]
 		}
-		if _, err := flightdeck.ResolveRuntime(*runtimeFlag, workdir, os.Getenv); err != nil {
+		runtimeName, err := flightdeck.ResolveRuntime(*runtimeFlag, workdir, os.Getenv)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
+		}
+		if backend == flightdeck.BackendACP || (runtimeName == runtime.RuntimeHeadless && strings.TrimSpace(*promptFlag) != "") {
+			return runHeadlessACP(context.Background(), headlessACPOptions{
+				Session:        *session,
+				Workdir:        workdir,
+				Model:          *cosModel,
+				Prompt:         *promptFlag,
+				ACPCommand:     *acpCmdFlag,
+				EnvFile:        *envFileFlag,
+				Timeout:        *timeoutFlag,
+				AutoApprove:    *autoApproveFlag || *yoloFlag,
+				UseHeadlessPTY: runtimeName == runtime.RuntimeHeadless,
+				Getenv:         os.Getenv,
+			}, os.Stdout, os.Stderr)
 		}
 		project, err := flightdeck.ResolveProject(*projectFlag, workdir, os.Getenv)
 		if err != nil {
@@ -175,6 +197,9 @@ func Main(argv []string, version string) int {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
 		}
+
+	case "acp":
+		return runACPSubcommand(args, os.Stdout, os.Stderr)
 
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
@@ -939,6 +964,9 @@ func runFleetCmd(args []string) int {
 			return 0
 		}
 		fmt.Print(flightdeck.RenderFleetRetroWithOptions(report, flightdeck.FleetRetroRenderOptions{Verbose: *verbose}))
+
+	case "acp":
+		return runACPSubcommand(args, os.Stdout, os.Stderr)
 
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)

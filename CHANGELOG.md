@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-12-10
+
+### Added
+- **RFC-003 Cloud Seams — Runtime Driver & Linux Headless PTY (`#97`)**:
+  - Added the `internal/runtime` `Driver` seam (`rex` default and `headless` Linux `/dev/ptmx` PTY driver with OSC 7501 tap and ring buffer) alongside `BSQ_RUNTIME` / `--runtime` configuration.
+- **Pluggable Web Auth, `0600` Secret Loader & Ledger Usage Attribution (`#97`)**:
+  - Added pluggable web authentication (`--auth-mode`), `0600`-enforced secret file loading, and per-role/per-model token usage and cost attribution in the run ledger and `bsq retro`.
+- **ACP v1 JSON-RPC 2.0 Client & Per-Role Model Router (`#97`)**:
+  - Added pure-stdlib `internal/acp` bidirectional JSON-RPC 2.0 client (`opencode acp --cwd <worktree>` default) with `initialize`, `authenticate`, `session/new`, `session/prompt`, `session/update` streaming, and `session/request_permission` wired to `flightdeck.EvaluatePolicy` (`WorktreeGrant`) and `ApprovalForwarder`.
+  - Added `BackendACP` (`--backend acp`), `BuildACPLaunchArgs`, and 6-tier `BSQ_MODEL_*` / `FLIGHTDECK_MODEL_*` / `BSQ_PROVIDER_ENDPOINT` / `BSQ_ACP_COMMAND` / `BSQ_ACP_TIMEOUT` per-role routing.
+  - Wired `bsq up --runtime headless --backend acp --prompt "..."` and `bsq acp` for zero-Rex, zero-OAuth headless container execution.
+
+### Fixed
+- **Remote Doctor Probe (`#108`)**:
+  - Fixed `bsq doctor --remote <host>` probe handling for remote Rex hosts.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

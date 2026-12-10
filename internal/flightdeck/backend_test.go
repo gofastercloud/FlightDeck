@@ -542,3 +542,42 @@ func TestBuildUpOrchestratorArgsWithEnv(t *testing.T) {
 		t.Fatalf("missing FLIGHTDECK_SCRATCH_DIR in %v", args)
 	}
 }
+
+func TestResolveBackendACPAndLaunchArgs(t *testing.T) {
+	t.Setenv("BSQ_BACKEND", "")
+	t.Setenv("FLIGHTDECK_BACKEND", "")
+
+	got, err := ResolveBackend("ACP")
+	if err != nil || got != BackendACP {
+		t.Fatalf("ResolveBackend(ACP) = (%q, %v), want (%q, nil)", got, err, BackendACP)
+	}
+
+	t.Setenv("BSQ_BACKEND", "acp")
+	got, err = ResolveBackend("")
+	if err != nil || got != BackendACP {
+		t.Fatalf("ResolveBackend(env acp) = (%q, %v), want (%q, nil)", got, err, BackendACP)
+	}
+
+	cos, cto, worker := DefaultModelsForBackend(BackendACP)
+	if cos == "" || cto == "" || worker == "" {
+		t.Fatalf("DefaultModelsForBackend(BackendACP) returned empty model: (%q, %q, %q)", cos, cto, worker)
+	}
+
+	defaultArgs := BuildACPLaunchArgs("/repo/wt", "")
+	wantDefault := []string{"opencode", "acp", "--cwd", "/repo/wt"}
+	if !reflect.DeepEqual(defaultArgs, wantDefault) {
+		t.Fatalf("BuildACPLaunchArgs default = %v, want %v", defaultArgs, wantDefault)
+	}
+
+	customArgs := BuildACPLaunchArgs("/repo/wt", "custom-acp --flag")
+	wantCustom := []string{"custom-acp", "--flag", "--cwd", "/repo/wt"}
+	if !reflect.DeepEqual(customArgs, wantCustom) {
+		t.Fatalf("BuildACPLaunchArgs custom = %v, want %v", customArgs, wantCustom)
+	}
+
+	explicitCwdArgs := BuildACPLaunchArgs("/repo/wt", "opencode acp --cwd /override")
+	wantExplicitCwd := []string{"opencode", "acp", "--cwd", "/override"}
+	if !reflect.DeepEqual(explicitCwdArgs, wantExplicitCwd) {
+		t.Fatalf("BuildACPLaunchArgs explicit --cwd = %v, want %v", explicitCwdArgs, wantExplicitCwd)
+	}
+}
