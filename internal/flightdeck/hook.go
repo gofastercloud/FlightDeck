@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/FlightDeck/internal/acorn"
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
@@ -899,11 +900,22 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 				orgForbiddenGlobs = pack.Policy.ForbiddenGlobs
 			}
 		}
+		var activeAcorn *acorn.Acorn
+		if acornName := ResolveAcorn("", workdir, env); acornName != "" {
+			var acornErr error
+			activeAcorn, acornErr = LoadActiveAcorn(acornName, workdir, "", env)
+			if acornErr != nil {
+				res.FailClosed = true
+				if res.DenyReason == "" {
+					res.DenyReason = fmt.Sprintf("acorn load failed: %v", acornErr)
+				}
+			}
+		}
 		artifactDir := strings.TrimSpace(p.ArtifactDirectoryPath)
 		if artifactDir == "" {
 			artifactDir = strings.TrimSpace(p.ArtifactDirectorySnake)
 		}
-		dec = EvaluatePolicy(PolicyRequest{
+		req := PolicyRequest{
 			Role:              res.Role,
 			Grant:             res.Grant,
 			FailClosed:        res.FailClosed,
@@ -919,7 +931,9 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			HomeDir:           strings.TrimSpace(env("HOME")),
 			XDGStateHome:      strings.TrimSpace(env("XDG_STATE_HOME")),
 			OrgForbiddenGlobs: orgForbiddenGlobs,
-		})
+		}
+		ApplyAcornGrantDefaults(&req, activeAcorn)
+		dec = EvaluatePolicy(req)
 	}
 
 	if !dec.Allowed {
@@ -1145,8 +1159,16 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	portAd := formatPortAdvertisement(envVars)
 
 	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
+	var acornOverlay string
+	if acornName := ResolveAcorn("", workdir, env); acornName != "" {
+		if ac, acErr := LoadActiveAcorn(acornName, workdir, "", env); acErr != nil {
+			acornOverlay = fmt.Sprintf("Warning: Acorn cartridge %q load failed: %v", acornName, acErr)
+		} else {
+			acornOverlay = FormatAcornPersonaOverlay(ac, role)
+		}
+	}
 	if role != "orchestrator" && role != "pm" {
-		if extra := joinNonEmpty("\n\n", portAd, resetBriefing); extra != "" {
+		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay); extra != "" {
 			resp := map[string]any{
 				"injectSteps": []map[string]any{
 					{
@@ -1187,7 +1209,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		if _, unread := readUnreadFleetHookMessagesWithDeps(env, deps); unread != "" {
 			msg += "\n\n" + unread
 		}
-		if extra := joinNonEmpty("\n\n", portAd, resetBriefing); extra != "" {
+		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay); extra != "" {
 			msg += "\n\n" + extra
 		}
 		resp := map[string]any{
@@ -1260,7 +1282,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
 	ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
 	cosNotice := checkCoSHandoverHookMessageWithDeps(p, env, deps)
-	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, cosNotice, resetBriefing); extra != "" {
+	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, cosNotice, resetBriefing, acornOverlay); extra != "" {
 		msg += "\n\n" + extra
 	}
 	resp := map[string]any{

@@ -45,9 +45,13 @@ type PolicyRequest struct {
 	ScratchDir        string
 	ArtifactDir       string
 	GrantKeyPath      string
-	HomeDir           string
-	XDGStateHome      string
-	OrgForbiddenGlobs []string
+	HomeDir                string
+	XDGStateHome           string
+	OrgForbiddenGlobs      []string
+	AcornReadOnlyRepo      bool
+	AcornAllowedWriteGlobs []string
+	AcornLockedGlobs       []string
+	AcornAllowWebResearch  bool
 }
 
 // PolicyDecision is the deterministic outcome of EvaluatePolicy.
@@ -841,15 +845,44 @@ func checkBuilderWritePath(raw string, req PolicyRequest, home string) error {
 			return fmt.Errorf("path %q matches denied_globs %q", relSlash, denied)
 		}
 	}
+	for _, locked := range req.AcornLockedGlobs {
+		if matchGlob(locked, relSlash) {
+			return fmt.Errorf("path %q matches acorn locked_globs %q", relSlash, locked)
+		}
+	}
 	if len(req.Grant.AllowedGlobs) == 0 {
 		return fmt.Errorf("path %q not permitted: allowed_globs is empty", relSlash)
 	}
+	grantAllowed := false
 	for _, allowed := range req.Grant.AllowedGlobs {
 		if matchGlob(allowed, relSlash) {
-			return nil
+			grantAllowed = true
+			break
 		}
 	}
-	return fmt.Errorf("path %q does not match any allowed_globs", relSlash)
+	if !grantAllowed {
+		return fmt.Errorf("path %q does not match any allowed_globs", relSlash)
+	}
+	if req.AcornReadOnlyRepo {
+		if len(req.AcornAllowedWriteGlobs) == 0 {
+			return fmt.Errorf("path %q denied: acorn read_only_repo is enabled with no allowed_write_globs", relSlash)
+		}
+		for _, allowed := range req.AcornAllowedWriteGlobs {
+			if matchGlob(allowed, relSlash) {
+				return nil
+			}
+		}
+		return fmt.Errorf("path %q denied: acorn read_only_repo restricts writes to allowed_write_globs", relSlash)
+	}
+	if len(req.AcornAllowedWriteGlobs) > 0 {
+		for _, allowed := range req.AcornAllowedWriteGlobs {
+			if matchGlob(allowed, relSlash) {
+				return nil
+			}
+		}
+		return fmt.Errorf("path %q does not match any acorn allowed_write_globs", relSlash)
+	}
+	return nil
 }
 
 func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnvFlightdeck bool) bool {

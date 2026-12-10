@@ -743,7 +743,8 @@ type CriticRunOptions struct {
 	Pane        string
 	Config      CriticConfig
 	OrgPackDir  string
-	StateDir       string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
+	Acorn       string
+	StateDir    string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
 	SkipLinters    bool
 	Getenv         func(string) string
 	Now            func() time.Time
@@ -814,6 +815,11 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		}
 	}
 
+	activeAcorn, err := LoadActiveAcorn(opts.Acorn, opts.Workdir, opts.OrgPackDir, opts.Getenv)
+	if err != nil {
+		return CriticRunResult{}, err
+	}
+
 	baseRef := strings.TrimSpace(opts.BaseRef)
 	if baseRef == "" {
 		baseRef = strings.TrimSpace(contract.BaseRef)
@@ -881,6 +887,10 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	ownershipFindings := CheckPathOwnership(changedFiles, contract)
 	staticFindings := ScanDiffAntiFalsification(diffU0)
 
+	revertCheckEnabled := cfg.IsRevertCheck()
+	if activeAcorn != nil && !activeAcorn.Manifest.Verify.EffectiveRevertCheck(activeAcorn.Manifest.ArtifactMode) {
+		revertCheckEnabled = false
+	}
 	revertSummary, revertFindings, revertEvidence, err := RunRevertCheck(
 		ctx,
 		tmpWorktree,
@@ -888,7 +898,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		headSHA,
 		changedFiles,
 		contract,
-		cfg.IsRevertCheck(),
+		revertCheckEnabled,
 		cfg.Timeout,
 		opts.CheckRunner,
 	)
@@ -926,9 +936,14 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	var linterBlocking []BlockingFinding
 	var layer1Advisory []AdvisoryFinding
 	if !opts.SkipLinters {
+		acornName := opts.Acorn
+		if acornName == "" && activeAcorn != nil {
+			acornName = activeAcorn.Manifest.Name
+		}
 		linterOpts := LinterRunOptions{
 			Workdir:     tmpWorktree,
 			OrgPackDir:  opts.OrgPackDir,
+			Acorn:       acornName,
 			Files:       changedFiles,
 			ChangedOnly: len(changedFiles) > 0,
 			Timeout:     cfg.Timeout,
@@ -969,8 +984,17 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	if err != nil {
 		return CriticRunResult{}, err
 	}
-	mergedRubric := MergeCriticRubric(orgRubric, customRubric)
+	var acornRubric string
+	var acornPersona string
+	if activeAcorn != nil {
+		acornRubric = activeAcorn.CriticRubric
+		acornPersona = FormatAcornPersonaOverlay(activeAcorn, RoleCritic)
+	}
+	mergedRubric := MergeAcornCriticRubric(orgRubric, acornRubric, customRubric)
 	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, mergedRubric)
+	if acornPersona != "" {
+		prompt = acornPersona + "\n\n" + prompt
+	}
 
 	var verdict CriticVerdict
 	if len(layer1Findings) > 0 {
@@ -1154,7 +1178,7 @@ func BuildCriticPromptWithRubric(
 	b.WriteString("\n\n")
 
 	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
-		if strings.HasPrefix(trimmedRubric, OrgRubricHeading) {
+		if strings.HasPrefix(trimmedRubric, OrgRubricHeading) || strings.HasPrefix(trimmedRubric, AcornRubricHeading) {
 			b.WriteString(trimmedRubric)
 		} else {
 			b.WriteString(RepoRubricHeading + "\n")
