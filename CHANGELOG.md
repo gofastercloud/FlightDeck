@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-10
+
+### Added
+- **Proactive Always-On Loop (`bsq watch` & `bsq orders`, `#109`)**:
+  - Autonomous watcher for GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using `#92` native GitHub App tokens (or `gh` CLI fallback), headless ACP worker dispatch, autonomous `bsq verify-and-land`, and selective BorderSquirrel PWA Face ID sign-off buzz (green verified PRs or `K=3` escalations only).
+  - Declarative recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, custom `.bsq/orders.json`) persisted in `internal/ledger`, plus `systemd --user` / `launchd` daemon helpers (`bsq watch daemon`, `bsq orders daemon`) for `hobby-pi`.
+- **Native GitHub App Integration (`#92`)**:
+  - Pure-stdlib GitHub REST client (`GHClient`) and thread-safe 1h cached installation token source (`GHAppTokenSource`) reading `0600`-verified `~/.config/bsq/github-app.{env,pem}` (honouring `BSQ_GH_APP_CONFIG_DIR` / `XDG_CONFIG_HOME/bsq`), wired into `bsq prs`, `bsq issues`, `bsq mq`, `bsq doctor`, and `bsq watch` with first-class local `gh` CLI fallback when unconfigured.
+- **OSS Multi-Repo & Teams Seams (`#124`)**:
+  - Monotonic `--org-pack` (`BSQ_ORG_PACK_DIR`) loader for shared read-only organisation policies (`ForbiddenGlobs`), Critic rubrics, `linters.json`, and progressive-disclosure `skills/<name>/SKILL.md` symlinking into `.agents/skills/` and `.claude/skills/` without bloating root `AGENTS.md`.
+  - Expanded org- and group-aware `web.Principal` (`{OrgID, UserID, Email, Roles, Groups}` with `"local"` defaults), `APPROVAL_RESOLVED` ledger events, and `BSQ-Approved-By` Git commit trailers.
+- **Pluggable LSP & Linter Integration (`#89`)**:
+  - Declarative `.bsq/linters.json` (monotonically merged with `--org-pack`) and auto-detected pure-stdlib linter adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`), and JS/TS (`biome`/`eslint`, `tsc --noEmit`) with graceful skips when absent, wired into Critic Layer 1, `bsq lint`, and `.githooks/pre-push`.
+
+### Fixed
+- **Multi-Tab `fleet send --wake` Ambiguous `orchestrator` Block Target (`#118`)**:
+  - Always targets the exact `OrchestratorBlockID` (including parent PM sessions with multiple tabs) with live window-scoped `SessionView` fallback when metadata lacks a block ID.
+
 ## [0.7.5] - 2026-12-10
 
 ### Added
