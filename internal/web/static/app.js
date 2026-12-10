@@ -33,6 +33,7 @@
     activeDoc: null,
     chatMessages: [],
     seenChatIds: new Set(),
+    optimisticChatById: new Map(),
     sseConnected: false,
     swReg: null,
     vapidKeyBytes: null,
@@ -655,9 +656,17 @@
     }
   }
 
+  function formatSessionRole(role) {
+    const r = String(role || 'orchestrator').trim().toLowerCase();
+    if (r === 'pm') return 'PM';
+    if (r === 'cos' || r === 'orchestrator') return 'CoS';
+    if (r === 'builder' || r === 'worker') return 'Worker';
+    return String(role || 'Session');
+  }
+
   function syncSessionPicker() {
     const sessions = state.fleet.sessions || [];
-    const prevKey = state.selectedSession ? `${state.selectedHost}/${state.selectedSession}` : '';
+    const prevKey = state.selectedSession ? `${state.selectedHost || 'local'}/${state.selectedSession}` : '';
     clearNode(dom.sessionSelect);
 
     if (sessions.length === 0) {
@@ -671,7 +680,7 @@
     for (const s of sessions) {
       const host = s.host || 'local';
       const val = `${host}/${s.session}`;
-      const opt = el('option', null, `${val} (${s.role || 'orchestrator'})`);
+      const opt = el('option', null, `${formatSessionRole(s.role)} · ${s.session} (${host})`);
       opt.value = val;
       if (val === prevKey) {
         foundPrev = true;
@@ -681,12 +690,17 @@
 
     if (foundPrev) {
       dom.sessionSelect.value = prevKey;
-    } else {
+    } else if (!prevKey) {
       const first = sessions[0];
       state.selectedHost = first.host || 'local';
       state.selectedSession = first.session;
       dom.sessionSelect.value = `${state.selectedHost}/${state.selectedSession}`;
       loadSessionDetail();
+    } else {
+      const opt = el('option', null, `Session · ${state.selectedSession} (${state.selectedHost || 'local'})`);
+      opt.value = prevKey;
+      dom.sessionSelect.appendChild(opt);
+      dom.sessionSelect.value = prevKey;
     }
   }
 
@@ -934,6 +948,11 @@
       const data = await apiGet(`./api/v1/sessions/${host}/${session}/chat`);
       state.chatMessages = data.messages || [];
       state.seenChatIds = new Set(state.chatMessages.map((m) => m.id).filter(Boolean));
+      for (const m of state.chatMessages) {
+        if (m.id && state.optimisticChatById.has(m.id)) {
+          state.optimisticChatById.delete(m.id);
+        }
+      }
       renderChatFeed();
     } catch (err) {
       clearNode(dom.chatFeed);
@@ -941,17 +960,47 @@
     }
   }
 
+  function renderChatStatusLabel(status) {
+    if (status === 'sending') return 'Sending…';
+    if (status === 'failed') return 'Failed';
+    if (status === 'sent') return 'Sent';
+    return '';
+  }
+
   function renderChatFeed() {
     clearNode(dom.chatFeed);
-    if (state.chatMessages.length === 0) {
+    const combined = [...state.chatMessages];
+    for (const opt of state.optimisticChatById.values()) {
+      if (opt.host !== state.selectedHost || opt.session !== state.selectedSession) {
+        continue;
+      }
+      if (opt.id && state.seenChatIds.has(opt.id)) {
+        continue;
+      }
+      combined.push(opt);
+    }
+
+    if (combined.length === 0) {
       dom.chatFeed.appendChild(el('div', 'empty-state', 'No messages yet for this session.'));
       return;
     }
-    for (const msg of state.chatMessages) {
-      const box = el('article', msg.source === 'web' ? 'chat-msg chat-msg-web' : 'chat-msg');
+    for (const msg of combined) {
+      const isWeb = msg.source === 'web';
+      const box = el('article', isWeb ? 'chat-msg chat-msg-web' : 'chat-msg');
       const head = el('div', 'chat-msg-head');
       head.appendChild(el('span', null, `${msg.from || msg.source || 'agent'}`));
-      head.appendChild(el('span', null, formatTime(msg.timestamp)));
+      const metaRight = el('span', 'chat-msg-meta-right');
+      if (isWeb) {
+        const statusText = renderChatStatusLabel(msg.status || 'sent');
+        if (statusText) {
+          const statusClass = msg.status === 'failed'
+            ? 'chat-status chat-status-failed'
+            : (msg.status === 'sending' ? 'chat-status chat-status-sending' : 'chat-status chat-status-sent');
+          metaRight.appendChild(el('span', statusClass, statusText));
+        }
+      }
+      metaRight.appendChild(el('span', null, formatTime(msg.timestamp)));
+      head.appendChild(metaRight);
       box.appendChild(head);
       box.appendChild(el('p', 'chat-msg-body', msg.text || ''));
       dom.chatFeed.appendChild(box);
@@ -1062,6 +1111,9 @@
       try {
         const msg = JSON.parse(ev.data);
         if (msg.host === state.selectedHost && msg.session === state.selectedSession) {
+          if (msg.id && state.optimisticChatById.has(msg.id)) {
+            state.optimisticChatById.delete(msg.id);
+          }
           if (!msg.id || !state.seenChatIds.has(msg.id)) {
             if (msg.id) {
               state.seenChatIds.add(msg.id);
@@ -1241,28 +1293,47 @@
       dom.browseList.hidden = false;
     });
 
-    let pendingMsgID = null;
     dom.chatForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const text = dom.chatInput.value.trim();
       if (!text || !state.selectedHost || !state.selectedSession) {
         return;
       }
-      if (!pendingMsgID) {
-        pendingMsgID = generateMsgID();
-      }
+      const targetHost = state.selectedHost;
+      const targetSession = state.selectedSession;
+      const msgID = generateMsgID();
+      const optimistic = {
+        id: msgID,
+        source: 'web',
+        host: targetHost,
+        session: targetSession,
+        from: dom.identityPill.textContent || 'You',
+        to: targetSession,
+        text,
+        timestamp: new Date().toISOString(),
+        status: 'sending',
+      };
+      state.optimisticChatById.set(msgID, optimistic);
+      dom.chatInput.value = '';
+      renderChatFeed();
+
       dom.chatSendBtn.disabled = true;
       try {
-        const host = encodeURIComponent(state.selectedHost);
-        const session = encodeURIComponent(state.selectedSession);
-        await apiPost(`./api/v1/sessions/${host}/${session}/chat`, {
-          msg_id: pendingMsgID,
+        const host = encodeURIComponent(targetHost);
+        const session = encodeURIComponent(targetSession);
+        const res = await apiPost(`./api/v1/sessions/${host}/${session}/chat`, {
+          msg_id: msgID,
           text,
         });
-        dom.chatInput.value = '';
-        pendingMsgID = null;
+        optimistic.status = 'sent';
+        if (res && res.sent_at) {
+          optimistic.timestamp = res.sent_at;
+        }
+        renderChatFeed();
         await loadChatHistory();
       } catch (err) {
+        optimistic.status = 'failed';
+        renderChatFeed();
         showToast(`Send failed: ${err.message}`, true);
       } finally {
         dom.chatSendBtn.disabled = false;

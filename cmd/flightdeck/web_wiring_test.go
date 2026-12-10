@@ -371,3 +371,99 @@ func TestBuildApprovalNavigateURL(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("# FlightDeck\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "docs", "guide.md"), []byte("# Guide\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := &FleetWorkspaceResolver{
+		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
+			return flightdeck.FleetReport{
+				Sessions: []flightdeck.FleetSession{
+					{Host: "local", Session: "FD-FlightDeck", Workspace: ws},
+				},
+			}
+		},
+	}
+
+	docsBackend := &web.RemoteDocBackend{
+		Local:    &web.LocalDocBackend{Resolver: resolver},
+		Resolver: resolver,
+	}
+	srv := web.NewServer(web.Config{}, web.ServerDependencies{
+		Docs:     docsBackend,
+		Identity: web.TailscaleHeaderIdentity{},
+	})
+
+	// 1. Known local session lists docs with 200 OK (never 501).
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/docs", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET docs: status %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Docs []web.DocEntry `json:"docs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal docs: %v", err)
+	}
+	if len(listResp.Docs) != 2 {
+		t.Fatalf("got %d docs, want 2: %+v", len(listResp.Docs), listResp.Docs)
+	}
+
+	// 2. Whitelisted doc read returns 200 OK with content.
+	readRec := httptest.NewRecorder()
+	readReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/docs/README.md", nil)
+	srv.Handler().ServeHTTP(readRec, readReq)
+	if readRec.Code != http.StatusOK {
+		t.Fatalf("GET README.md: status %d, body=%s", readRec.Code, readRec.Body.String())
+	}
+	var doc web.DocContent
+	if err := json.Unmarshal(readRec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("unmarshal doc: %v", err)
+	}
+	if doc.Content != "# FlightDeck\n" {
+		t.Errorf("doc content = %q, want %q", doc.Content, "# FlightDeck\n")
+	}
+
+	// 3. Unknown session returns clean 404 Not Found (never 501).
+	missingRec := httptest.NewRecorder()
+	missingReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/unknown-session/docs", nil)
+	srv.Handler().ServeHTTP(missingRec, missingReq)
+	if missingRec.Code != http.StatusNotFound {
+		t.Fatalf("GET unknown session docs: status %d, want 404, body=%s", missingRec.Code, missingRec.Body.String())
+	}
+}
+
+func TestBuildWebServeServerDocsNot501(t *testing.T) {
+	dir := t.TempDir()
+	srv, _, _, err := buildWebServeServer(flightdeck.WebConfig{
+		ListenAddr: "127.0.0.1:0",
+		Biometric:  "off",
+	}, "", webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "webauthn.json"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("buildWebServeServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/nonexistent/docs", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusNotImplemented {
+		t.Fatalf("GET docs returned 501 Not Implemented: %s", rec.Body.String())
+	}
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET docs for unknown session: got %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+}
