@@ -91,6 +91,15 @@
     return out;
   }
 
+  function arrayBufferToBase64Url(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return window.btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
   function isStandalonePWA() {
     return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
       || window.navigator.standalone === true;
@@ -147,9 +156,69 @@
     return data;
   }
 
-  // Single resolution entry point so PR-W3A can wrap with WebAuthn assertions.
+  function requiresBiometricForItem(item, action) {
+    const mode = state.biometricMode || 'off';
+    if (mode === 'off') return false;
+    if (mode === 'approvals') return true;
+    if (mode === 'destructive') {
+      const kind = item ? item.kind : '';
+      return (action === 'approve' || action === 'choice') &&
+        (kind === 'escalation' || kind === 'auth' || kind === 'permission');
+    }
+    return false;
+  }
+
+  async function obtainBiometricAssertion(id, item, action, expectedHeadSHA) {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      throw new Error('WebAuthn is not supported in this browser');
+    }
+    let ch = (item && item.biometric && item.biometric.required && action === 'approve')
+      ? item.biometric
+      : null;
+    if (!ch) {
+      ch = await apiPost('/api/v1/webauthn/challenge', {
+        approval_id: id,
+        action,
+        head_sha: expectedHeadSHA || (item && item.head_sha) || '',
+      });
+      if (!ch || !ch.required) return null;
+    }
+    const allowCredentials = (ch.credential_ids || []).map((cid) => ({
+      type: 'public-key',
+      id: base64UrlToUint8Array(cid),
+    }));
+    const cred = await navigator.credentials.get({
+      publicKey: {
+        challenge: base64UrlToUint8Array(ch.challenge),
+        rpId: ch.rp_id,
+        userVerification: 'required',
+        timeout: 60000,
+        allowCredentials,
+      },
+    });
+    return {
+      credential_id: arrayBufferToBase64Url(cred.rawId),
+      client_data_json_b64: arrayBufferToBase64Url(cred.response.clientDataJSON),
+      auth_data_b64: arrayBufferToBase64Url(cred.response.authenticatorData),
+      signature_b64: arrayBufferToBase64Url(cred.response.signature),
+      nonce: ch.nonce,
+    };
+  }
+
+  // Single resolution entry point wrapped with 0-RTT WebAuthn step-up when required.
   async function resolveApproval(id, body) {
     const item = state.approvals.find((a) => a.id === id);
+    if (requiresBiometricForItem(item, body.action)) {
+      try {
+        const assertion = await obtainBiometricAssertion(id, item, body.action, body.expected_head_sha);
+        if (assertion) {
+          body = Object.assign({}, body, { webauthn: assertion });
+        }
+      } catch (err) {
+        showToast(`Biometric verification failed: ${err.message}`, true);
+        return null;
+      }
+    }
     const snapshot = item ? Object.assign({}, item) : null;
 
     state.optimisticPending.add(id);
@@ -1262,11 +1331,79 @@
     dom.toastRegion = document.getElementById('toast-region');
   }
 
+  async function initBiometric() {
+    if (!dom.settingsPanel) return;
+    let row = document.getElementById('biometric-settings-row');
+    if (!row) {
+      row = el('div', 'settings-row');
+      row.id = 'biometric-settings-row';
+      const info = el('div', 'settings-info');
+      info.appendChild(el('h2', 'settings-title', 'Biometric Approval Gate'));
+      const desc = el('p', 'settings-desc', 'Checking WebAuthn status...');
+      desc.id = 'biometric-status-text';
+      info.appendChild(desc);
+      const controls = el('div', 'settings-controls');
+      const btn = el('button', 'btn btn-primary', 'Register Face ID / Touch ID');
+      btn.id = 'register-biometric-btn';
+      btn.type = 'button';
+      btn.addEventListener('click', handleRegisterBiometricClick);
+      controls.appendChild(btn);
+      row.appendChild(info);
+      row.appendChild(controls);
+      dom.settingsPanel.appendChild(row);
+    }
+    try {
+      const status = await apiGet('/api/v1/webauthn/status');
+      state.biometricMode = status.mode || 'off';
+      const desc = document.getElementById('biometric-status-text');
+      if (desc) {
+        desc.textContent = `Mode: ${state.biometricMode} · Enrolled passkeys: ${status.credential_count || 0} (${status.rp_id || 'localhost'})`;
+      }
+    } catch (_err) {
+      const desc = document.getElementById('biometric-status-text');
+      if (desc) desc.textContent = 'WebAuthn status unavailable.';
+    }
+  }
+
+  async function handleRegisterBiometricClick() {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      showToast('WebAuthn is not supported in this browser', true);
+      return;
+    }
+    try {
+      const opts = await apiPost('/api/v1/webauthn/register/begin', {});
+      const publicKey = Object.assign({}, opts, {
+        challenge: base64UrlToUint8Array(opts.challenge),
+        user: Object.assign({}, opts.user, { id: base64UrlToUint8Array(opts.user.id) }),
+      });
+      const cred = await navigator.credentials.create({ publicKey });
+      if (!cred || !cred.response || typeof cred.response.getPublicKey !== 'function') {
+        throw new Error('Browser does not expose getPublicKey()');
+      }
+      const spki = cred.response.getPublicKey();
+      const alg = cred.response.getPublicKeyAlgorithm();
+      const authData = cred.response.getAuthenticatorData();
+      await apiPost('/api/v1/webauthn/register/finish', {
+        credential_id: arrayBufferToBase64Url(cred.rawId),
+        spki_der_b64: arrayBufferToBase64Url(spki),
+        algorithm: alg,
+        client_data_json_b64: arrayBufferToBase64Url(cred.response.clientDataJSON),
+        auth_data_b64: arrayBufferToBase64Url(authData),
+        label: 'Browser Passkey',
+      });
+      showToast('Face ID / Touch ID passkey enrolled');
+      await initBiometric();
+    } catch (err) {
+      showToast(`Passkey registration failed: ${err.message}`, true);
+    }
+  }
+
   function init() {
     cacheDOM();
     applyDeepLink();
     bindEvents();
     initPush();
+    initBiometric();
     fetchHealth();
     fetchApprovals();
     fetchFleet();

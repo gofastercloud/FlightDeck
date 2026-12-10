@@ -475,6 +475,7 @@ func TestWebConfigKeys(t *testing.T) {
 			{EnvWebListenAddr, DefaultWebListenAddr, "127.0.0.1:19510", "127.0.0.1:19520", "127.0.0.1:19530"},
 			{EnvWebPublicOrigin, DefaultWebPublicOrigin, "https://env.ts.net", "https://file.ts.net", "https://flag.ts.net"},
 			{EnvWebVAPIDSubject, DefaultWebVAPIDSubject, "mailto:env@example.com", "mailto:file@example.com", "https://example.com"},
+			{EnvWebBiometric, DefaultWebBiometric, "approvals", "destructive", "approvals"},
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
@@ -514,8 +515,18 @@ func TestWebConfigKeys(t *testing.T) {
 			discovered.PollInterval != DefaultWebPollInterval ||
 			discovered.PushDelay != DefaultWebPushDelay ||
 			discovered.PushTTL != DefaultWebPushTTL ||
-			discovered.VAPIDSubject != DefaultWebVAPIDSubject {
+			discovered.VAPIDSubject != DefaultWebVAPIDSubject ||
+			discovered.Biometric != DefaultWebBiometric {
 			t.Fatalf("unexpected defaults: %+v", discovered)
+		}
+
+		for _, valid := range []string{"off", "approvals", "destructive", "  DESTRUCTIVE "} {
+			if got, err := ValidateWebBiometric(valid); err != nil || got == "" {
+				t.Fatalf("ValidateWebBiometric(%q) unexpected err=%v got=%q", valid, err, got)
+			}
+		}
+		if _, err := ValidateWebBiometric("invalid-mode"); err == nil {
+			t.Fatal("expected ValidateWebBiometric(\"invalid-mode\") to fail")
 		}
 
 		// Explicit/env origin skips discovery.

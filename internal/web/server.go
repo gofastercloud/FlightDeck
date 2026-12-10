@@ -106,6 +106,7 @@ type ServerDependencies struct {
 	Chat          *ChatBridge
 	SSE           *SSEHub
 	Identity      IdentityResolver
+	WebAuthn      *WebAuthnGate
 	ExtraRoutes   func(mux *http.ServeMux)
 	StaticHandler http.Handler
 }
@@ -119,6 +120,7 @@ type Server struct {
 	chat      *ChatBridge
 	sse       *SSEHub
 	identity  IdentityResolver
+	webauthn  *WebAuthnGate
 	handler   http.Handler
 }
 
@@ -159,6 +161,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		chat:      chat,
 		sse:       sse,
 		identity:  identity,
+		webauthn:  deps.WebAuthn,
 	}
 
 	mux := http.NewServeMux()
@@ -170,6 +173,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs/{path...}", s.handleReadDoc)
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/chat", s.handleGetChat)
 	mux.HandleFunc("POST /api/v1/sessions/{host}/{session}/chat", s.handlePostChat)
+	mux.HandleFunc("GET /api/v1/webauthn/status", s.handleWebAuthnStatus)
+	mux.HandleFunc("POST /api/v1/webauthn/register/begin", s.handleWebAuthnRegisterBegin)
+	mux.HandleFunc("POST /api/v1/webauthn/register/finish", s.handleWebAuthnRegisterFinish)
+	mux.HandleFunc("POST /api/v1/webauthn/challenge", s.handleWebAuthnChallenge)
 	mux.Handle("GET /api/v1/events", s.sse)
 
 	if deps.ExtraRoutes != nil {
