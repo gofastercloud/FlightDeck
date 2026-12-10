@@ -9,12 +9,17 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 // RexBlockInfo represents a single block entry from `rex block ls --json`.
 type RexBlockInfo struct {
 	BlockID string `json:"block_id"`
 	Label   string `json:"label"`
+	PID     int    `json:"pid,omitempty"`
+	PGID    int    `json:"pgid,omitempty"`
 }
 
 // ResetRunner abstracts the Rex CLI operations used by RunReset so tests can
@@ -60,13 +65,25 @@ func (r *rexResetRunner) CloseBlock(session, blockID string) error {
 
 // ResetOptions configures RunReset.
 type ResetOptions struct {
-	Session  string
-	Block    string // orchestrator | agents | fleet | prs | tests (defaults to orchestrator)
-	StateDir string
-	HomeDir  string
-	SelfBin  string
-	Workdir  string // optional fallback when SessionMeta has no workspace
-	Runner   ResetRunner
+	Session          string
+	Block            string // orchestrator | agents | fleet | prs | tests (defaults to orchestrator)
+	StateDir         string
+	HomeDir          string
+	SelfBin          string
+	Workdir          string // optional fallback when SessionMeta has no workspace
+	Runner           ResetRunner
+	Reason           string
+	WaveID           string
+	Goal             string
+	PortStateDir     string
+	ScratchRoot      string
+	ProtectedPGIDs   []int
+	MaxBriefingBytes int
+	SkipBriefing     bool
+	SkipReap         bool
+	Getenv           func(string) string
+	Reaper           func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
+	GitOutput        func(workdir string, args ...string) (string, error)
 }
 
 var validResetBlocks = map[string]bool{
@@ -88,9 +105,11 @@ func RunReset(opts ResetOptions) error {
 		return fmt.Errorf("invalid block %q: must be one of orchestrator, agents, fleet, prs, tests", block)
 	}
 
+	getenv := resolveGetenv(opts.Getenv)
+
 	session := strings.TrimSpace(opts.Session)
 	if session == "" {
-		session = ResolveSessionEnv(os.Getenv)
+		session = ResolveSessionEnv(getenv)
 	}
 	if session == "" {
 		return errors.New("session name is required (pass --session or set FLIGHTDECK_SESSION)")
@@ -237,6 +256,80 @@ func RunReset(opts ResetOptions) error {
 		return fmt.Errorf("block %q not found in Rex session %q", block, session)
 	}
 
+	portStateDir := resolveResetPortStateDir(opts.PortStateDir, opts.StateDir, getenv)
+	leaseOpts := PortLeaseOptions{
+		StateDir:    portStateDir,
+		ScratchRoot: opts.ScratchRoot,
+		Getenv:      getenv,
+	}
+
+	var leases []PortLease
+	if !opts.SkipReap || (block == "orchestrator" && !opts.SkipBriefing) {
+		if listed, listErr := ListPortLeases(leaseOpts); listErr == nil {
+			leases = listed
+		}
+	}
+
+	var (
+		ledgerStore *ledger.Store
+		snap        ledger.SnapshotState
+	)
+	if workdir != "" {
+		fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", workdir, EnvLedgerFsync, DefaultLedgerFsync, getenv))
+		compactEvery := int(ResolveInt64Config(0, workdir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, getenv))
+		if st, _, openErr := ledger.Open(ledger.Options{
+			Dir:          filepath.Join(workdir, ".flightdeck"),
+			Fsync:        fsyncPolicy,
+			CompactEvery: compactEvery,
+		}); openErr == nil {
+			ledgerStore = st
+			defer func() { _ = ledgerStore.Close() }()
+			if replayed, _, _, replayErr := ledgerStore.Replay(); replayErr == nil {
+				snap = replayed
+			}
+		}
+	}
+
+	attempt := snap.PaneResets[block] + 1
+	waveID := strings.TrimSpace(opts.WaveID)
+	if waveID == "" {
+		waveID = strings.TrimSpace(snap.ActiveWave)
+	}
+
+	var (
+		briefingPath string
+		briefingHash string
+	)
+	if block == "orchestrator" && !opts.SkipBriefing && workdir != "" {
+		briefing := BuildRecoveryBriefing(RecoveryBriefingOptions{
+			Session:      session,
+			Role:         role,
+			Pane:         block,
+			ResetAttempt: attempt,
+			MergePolicy:  string(mergePolicy),
+			YOLO:         meta.Yolo,
+			WaveID:       waveID,
+			Goal:         opts.Goal,
+			Reason:       opts.Reason,
+			Workdir:      workdir,
+			MaxBytes:     opts.MaxBriefingBytes,
+			Snapshot:     &snap,
+			PortLeases:   leases,
+			Getenv:       getenv,
+			GitOutput:    opts.GitOutput,
+		})
+		writtenPath, writeErr := WriteRecoveryBriefing(workdir, block, briefing)
+		if writeErr != nil {
+			return fmt.Errorf("write recovery briefing: %w", writeErr)
+		}
+		briefingPath = writtenPath
+		briefingHash = briefing.Hash
+		if spec.Options.Env == nil {
+			spec.Options.Env = make(map[string]string)
+		}
+		spec.Options.Env["FLIGHTDECK_RESET_BRIEFING"] = briefingPath
+	}
+
 	spawnArgs := buildResetSpawnArgs(session, oldBlockID, block, spec)
 	if err := runner.SpawnBlock(spawnArgs); err != nil {
 		return err
@@ -244,7 +337,120 @@ func RunReset(opts ResetOptions) error {
 	if err := runner.CloseBlock(session, oldBlockID); err != nil {
 		return err
 	}
+
+	var reapedSlots []int
+	if !opts.SkipReap && len(leases) > 0 {
+		protectedPGIDs := collectProtectedPGIDs(blocks, opts.ProtectedPGIDs)
+		reaper := opts.Reaper
+		if reaper == nil {
+			reaper = ReapAndReleaseLease
+		}
+		for _, lease := range leases {
+			if !leaseMatchesResetTarget(lease, session, workdir) {
+				continue
+			}
+			if lease.PGID <= 1 || isProtectedPGID(lease.PGID, protectedPGIDs) {
+				continue
+			}
+			res, reapErr := reaper(leaseOpts, lease, protectedPGIDs)
+			if reapErr != nil {
+				if res.SkippedProtected {
+					continue
+				}
+				return fmt.Errorf("reap port lease slot %d (pgid %d): %w", lease.Slot, lease.PGID, reapErr)
+			}
+			reapedSlots = append(reapedSlots, lease.Slot)
+		}
+	}
+
+	if ledgerStore != nil {
+		payload := struct {
+			Pane         string `json:"pane"`
+			OldBlockID   string `json:"old_block_id"`
+			Attempt      int    `json:"attempt"`
+			Reason       string `json:"reason,omitempty"`
+			BriefingPath string `json:"briefing_path,omitempty"`
+			BriefingHash string `json:"briefing_hash,omitempty"`
+			ReapedSlots  []int  `json:"reaped_slots,omitempty"`
+		}{
+			Pane:         block,
+			OldBlockID:   oldBlockID,
+			Attempt:      attempt,
+			Reason:       strings.TrimSpace(opts.Reason),
+			BriefingPath: briefingPath,
+			BriefingHash: briefingHash,
+			ReapedSlots:  reapedSlots,
+		}
+		if rawPayload, marshalErr := json.Marshal(payload); marshalErr == nil {
+			_, _ = ledgerStore.Append(ledger.Envelope{
+				Type:    ledger.EventPaneReset,
+				Session: session,
+				Pane:    block,
+				TaskID:  waveID,
+				Payload: rawPayload,
+			})
+		}
+	}
 	return nil
+}
+
+func resolveResetPortStateDir(explicitPortStateDir, stateDir string, getenv func(string) string) string {
+	if trimmed := strings.TrimSpace(explicitPortStateDir); trimmed != "" {
+		return trimmed
+	}
+	if trimmed := strings.TrimSpace(stateDir); trimmed != "" {
+		return filepath.Dir(trimmed)
+	}
+	return flightdeckStatePath(getenv)
+}
+
+func collectProtectedPGIDs(blocks []RexBlockInfo, extra []int) []int {
+	seen := make(map[int]bool)
+	var out []int
+	add := func(pgid int) {
+		if pgid > 1 && !seen[pgid] {
+			seen[pgid] = true
+			out = append(out, pgid)
+		}
+	}
+	add(syscall.Getpgrp())
+	for _, pgid := range extra {
+		add(pgid)
+	}
+	for _, blk := range blocks {
+		if !isProtectedRexBlockLabel(blk.Label) {
+			continue
+		}
+		if blk.PGID > 1 {
+			add(blk.PGID)
+			continue
+		}
+		if blk.PID > 1 {
+			if pgid, err := syscall.Getpgid(blk.PID); err == nil {
+				add(pgid)
+			}
+		}
+	}
+	return out
+}
+
+func isProtectedRexBlockLabel(label string) bool {
+	switch strings.TrimSpace(label) {
+	case "orchestrator", "agents", "dash", "prs", "tests", "fleet":
+		return true
+	default:
+		return false
+	}
+}
+
+func leaseMatchesResetTarget(lease PortLease, session, workdir string) bool {
+	if strings.TrimSpace(lease.Session) != "" && lease.Session == session {
+		return true
+	}
+	if workdir != "" && strings.TrimSpace(lease.WorktreePath) != "" {
+		return filepath.Clean(lease.WorktreePath) == filepath.Clean(workdir)
+	}
+	return false
 }
 
 func loadSessionMetaForReset(stateDir, session string) (SessionMeta, error) {

@@ -1,12 +1,16 @@
 package flightdeck
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 type fakeResetRunner struct {
@@ -256,6 +260,11 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 			if !slices.Contains(flags, "--focus=false") {
 				t.Errorf("utility block %s must spawn with --focus=false: %v", tc.block, flags)
 			}
+			for _, f := range flags {
+				if strings.HasPrefix(f, "FLIGHTDECK_RESET_BRIEFING=") {
+					t.Errorf("utility block %s must not inject FLIGHTDECK_RESET_BRIEFING: %v", tc.block, flags)
+				}
+			}
 			if !slices.Contains(flags, "--label") || !slices.Contains(flags, tc.block) {
 				t.Errorf("missing --label %s: %v", tc.block, flags)
 			}
@@ -269,6 +278,7 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 }
 
 func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
+	t.Chdir(t.TempDir())
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()
 	legacyJSON := `{"session":"FD-Legacy","updated_at":"2026-10-01T00:00:00Z"}`
@@ -362,4 +372,224 @@ func TestRunReset_Errors(t *testing.T) {
 			t.Fatalf("expected list error, got %v", err)
 		}
 	})
+}
+
+func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
+	stateDir := t.TempDir()
+	portStateDir := t.TempDir()
+	homeDir := t.TempDir()
+	workdir := t.TempDir()
+
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:     "FD-Brief",
+		Role:        "orchestrator",
+		Workspace:   workdir,
+		Backend:     "agy",
+		MergePolicy: "auto",
+		Yolo:        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeResetRunner{
+		blocks: []RexBlockInfo{{BlockID: "block:orch-1", Label: "orchestrator"}},
+	}
+
+	opts := ResetOptions{
+		Session:      "FD-Brief",
+		Block:        "orchestrator",
+		StateDir:     stateDir,
+		PortStateDir: portStateDir,
+		HomeDir:      homeDir,
+		SelfBin:      "flightdeck",
+		Runner:       runner,
+		Reason:       "manual_reset",
+		WaveID:       "wave-3",
+		Goal:         "Recover cleanly with deterministic briefing",
+		GitOutput: func(_ string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "status" {
+				return " M reset.go\n", nil
+			}
+			return " reset.go | 10 +++++-----\n", nil
+		},
+	}
+
+	if err := RunReset(opts); err != nil {
+		t.Fatalf("first RunReset: %v", err)
+	}
+
+	wantPath := BriefingPath(workdir, "orchestrator")
+	data, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("expected briefing file at %s: %v", wantPath, err)
+	}
+	if !strings.Contains(string(data), "Reset Attempt: #1") {
+		t.Errorf("expected Reset Attempt: #1 in briefing, got:\n%s", string(data))
+	}
+	if !strings.Contains(string(data), "Recover cleanly with deterministic briefing") {
+		t.Errorf("expected Goal in briefing, got:\n%s", string(data))
+	}
+
+	flags, _ := splitCmdFromArgs(runner.spawnArgs)
+	if !slices.Contains(flags, "FLIGHTDECK_RESET_BRIEFING="+wantPath) {
+		t.Errorf("expected FLIGHTDECK_RESET_BRIEFING=%s in spawn flags: %v", wantPath, flags)
+	}
+
+	// Second reset should increment attempt to #2 via ledger replay.
+	if err := RunReset(opts); err != nil {
+		t.Fatalf("second RunReset: %v", err)
+	}
+	data2, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("read second briefing: %v", err)
+	}
+	if !strings.Contains(string(data2), "Reset Attempt: #2") {
+		t.Errorf("expected Reset Attempt: #2 in second briefing, got:\n%s", string(data2))
+	}
+
+	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(workdir, ".flightdeck")})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	defer store.Close()
+
+	events, _, err := store.ReadAll()
+	if err != nil {
+		t.Fatalf("store.ReadAll: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("expected 2 PANE_RESET events, got %d", len(events))
+	}
+	for idx, ev := range events {
+		if ev.Type != ledger.EventPaneReset {
+			t.Errorf("event %d type = %s, want PANE_RESET", idx, ev.Type)
+		}
+		var payload struct {
+			Pane         string `json:"pane"`
+			OldBlockID   string `json:"old_block_id"`
+			Attempt      int    `json:"attempt"`
+			Reason       string `json:"reason"`
+			BriefingPath string `json:"briefing_path"`
+			BriefingHash string `json:"briefing_hash"`
+		}
+		if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+			t.Fatalf("unmarshal payload %d: %v", idx, err)
+		}
+		if payload.Attempt != idx+1 {
+			t.Errorf("event %d attempt = %d, want %d", idx, payload.Attempt, idx+1)
+		}
+		if payload.BriefingPath != wantPath {
+			t.Errorf("event %d briefing_path = %q, want %q", idx, payload.BriefingPath, wantPath)
+		}
+		if len(payload.BriefingHash) != 64 {
+			t.Errorf("event %d briefing_hash len = %d, want 64", idx, len(payload.BriefingHash))
+		}
+	}
+}
+
+func TestRunReset_PGIDOrphanReap_ProtectsRexBlocks(t *testing.T) {
+	stateDir := t.TempDir()
+	portStateDir := t.TempDir()
+	homeDir := t.TempDir()
+	workdir := t.TempDir()
+
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-Reap",
+		Role:      "orchestrator",
+		Workspace: workdir,
+		Backend:   "agy",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed port-leases.json with:
+	// - slot 1: target session worktree lease (PGID 44444) -> should be reaped
+	// - slot 2: lease sharing protected orchestrator Rex block PGID 55555 -> must NOT be signalled
+	// - slot 3: lease sharing protected agents Rex block PGID 66666 -> must NOT be signalled
+	// - slot 4: another session's lease (PGID 77777) -> must NOT be touched
+	leasesPath := filepath.Join(portStateDir, portLeasesFileName)
+	now := time.Now().UTC()
+	seedLeases := []PortLease{
+		{Slot: 1, BasePort: 20010, Stride: 10, Session: "FD-Reap", WorktreePath: filepath.Join(workdir, "wt1"), PGID: 44444, AcquiredAt: now},
+		{Slot: 2, BasePort: 20020, Stride: 10, Session: "FD-Reap", WorktreePath: filepath.Join(workdir, "wt2"), PGID: 55555, AcquiredAt: now},
+		{Slot: 3, BasePort: 20030, Stride: 10, Session: "FD-Reap", WorktreePath: filepath.Join(workdir, "wt3"), PGID: 66666, AcquiredAt: now},
+		{Slot: 4, BasePort: 20040, Stride: 10, Session: "FD-Other", WorktreePath: "/tmp/other-wt", PGID: 77777, AcquiredAt: now},
+	}
+	if err := writePortLeasesFileAtomic(leasesPath, seedLeases); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeResetRunner{
+		blocks: []RexBlockInfo{
+			{BlockID: "b-orch", Label: "orchestrator", PGID: 55555},
+			{BlockID: "b-agents", Label: "agents", PGID: 66666},
+			{BlockID: "b-prs", Label: "prs", PGID: 88888},
+		},
+	}
+
+	var reaped []PortLease
+	var seenProtected []int
+	if err := RunReset(ResetOptions{
+		Session:      "FD-Reap",
+		Block:        "orchestrator",
+		StateDir:     stateDir,
+		PortStateDir: portStateDir,
+		HomeDir:      homeDir,
+		SelfBin:      "flightdeck",
+		Runner:       runner,
+		SkipBriefing: true,
+		Reaper: func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error) {
+			reaped = append(reaped, lease)
+			seenProtected = append([]int(nil), protectedPGIDs...)
+			if err := ReleasePortLease(leaseOpts, lease.Slot); err != nil {
+				return ReapResult{}, err
+			}
+			return ReapResult{PGID: lease.PGID, Reaped: true}, nil
+		},
+	}); err != nil {
+		t.Fatalf("RunReset: %v", err)
+	}
+
+	if len(reaped) != 1 || reaped[0].Slot != 1 || reaped[0].PGID != 44444 {
+		t.Fatalf("expected only slot 1 (PGID 44444) to be reaped, got %+v", reaped)
+	}
+	for _, wantProtected := range []int{55555, 66666, 88888} {
+		if !slices.Contains(seenProtected, wantProtected) {
+			t.Errorf("expected protected PGID %d in %v", wantProtected, seenProtected)
+		}
+	}
+
+	remaining, err := ListPortLeases(PortLeaseOptions{StateDir: portStateDir})
+	if err != nil {
+		t.Fatalf("ListPortLeases: %v", err)
+	}
+	var remainingSlots []int
+	for _, l := range remaining {
+		remainingSlots = append(remainingSlots, l.Slot)
+	}
+	if !slices.Equal(remainingSlots, []int{2, 3, 4}) {
+		t.Errorf("remaining lease slots = %v, want [2 3 4]", remainingSlots)
+	}
+
+	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(workdir, ".flightdeck")})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	defer store.Close()
+	events, _, err := store.ReadAll()
+	if err != nil {
+		t.Fatalf("store.ReadAll: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("expected 1 PANE_RESET event, got %d", len(events))
+	}
+	var payload struct {
+		ReapedSlots []int `json:"reaped_slots"`
+	}
+	if err := json.Unmarshal(events[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if !slices.Equal(payload.ReapedSlots, []int{1}) {
+		t.Errorf("reaped_slots = %v, want [1]", payload.ReapedSlots)
+	}
 }
