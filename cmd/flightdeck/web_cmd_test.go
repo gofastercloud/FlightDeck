@@ -173,6 +173,7 @@ func TestWebDaemonLinux(t *testing.T) {
 		Home:     home,
 		BinPath:  "/home/pi/.local/bin/flightdeck",
 		Username: "pi",
+		Getenv:   func(string) string { return "" },
 		Runner:   runner,
 	}
 
