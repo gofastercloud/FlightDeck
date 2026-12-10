@@ -119,6 +119,7 @@ func (DefaultFleetProvider) Discover(_ context.Context, project string) bsq.Flee
 type ServerDependencies struct {
 	Fleet         FleetProvider
 	Stats         StatsProvider
+	Summary       SummaryProvider
 	Approvals     *ApprovalEngine
 	Docs          DocBackend
 	Chat          *ChatBridge
@@ -135,6 +136,7 @@ type Server struct {
 	cfg       Config
 	fleet     FleetProvider
 	stats     StatsProvider
+	summary   SummaryProvider
 	approvals *ApprovalEngine
 	docs      DocBackend
 	chat      *ChatBridge
@@ -162,6 +164,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	if stats == nil {
 		stats = DefaultStatsProvider{}
 	}
+	summary := deps.Summary
+	if summary == nil {
+		summary = DefaultSummaryProvider{}
+	}
 	approvals := deps.Approvals
 	if approvals == nil {
 		approvals = NewApprovalEngine(ApprovalEngineConfig{
@@ -188,6 +194,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		cfg:       cfg,
 		fleet:     fleet,
 		stats:     stats,
+		summary:   summary,
 		approvals: approvals,
 		docs:      deps.Docs,
 		chat:      chat,
@@ -215,6 +222,8 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux.HandleFunc("GET /api/v1/fleet", s.handleFleet)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
+	mux.HandleFunc("GET /api/summary", s.handleSummary)
+	mux.HandleFunc("GET /api/v1/summary", s.handleSummary)
 	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs", s.handleListDocs)
@@ -265,7 +274,7 @@ func isLegacyStaticAssetPath(sub string) bool {
 		return true
 	}
 	switch sub {
-	case "/sw.js", "/manifest.webmanifest", "/app.js", "/styles.css", "/apple-touch-icon.png", "/favicon.png", "/favicon.ico":
+	case "/sw.js", "/manifest.webmanifest", "/app.js", "/mermaid.js", "/styles.css", "/apple-touch-icon.png", "/favicon.png", "/favicon.ico":
 		return true
 	default:
 		return false

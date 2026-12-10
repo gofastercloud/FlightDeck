@@ -44,9 +44,17 @@
     pushSubscribed: false,
     statsScope: 'repo',
     statsSince: '7d',
+    statsProject: '',
+    fleetProjects: [],
     statsReport: null,
     statsLoading: false,
     statsError: null,
+    summaryReport: null,
+    summaryLoading: false,
+    summaryError: null,
+    summaryFormat: 'markdown',
+    summaryProject: '',
+    summaryLimit: 10,
     lastNonStatsTab: 'inbox',
   };
 
@@ -946,8 +954,18 @@
   // Safe DOM-only renderer: never assigns innerHTML from untrusted content.
   function renderDocContent(container, path, content) {
     const lower = path.toLowerCase();
+    if (lower.endsWith('.mmd') && window.BSQMermaid) {
+      window.BSQMermaid.render(container, content);
+      return;
+    }
     if (lower.endsWith('.json')) {
       renderJSONBlock(container, content);
+      return;
+    }
+    if (lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+      const pre = el('pre');
+      pre.appendChild(el('code', null, content));
+      container.appendChild(pre);
       return;
     }
     if (lower.endsWith('.diff') || lower.endsWith('.patch')) {
@@ -1058,7 +1076,9 @@
           i += 1;
         }
         const body = codeLines.join('\n');
-        if (lang === 'diff' || lang === 'patch') {
+        if (lang === 'mermaid' && window.BSQMermaid) {
+          window.BSQMermaid.render(container, body);
+        } else if (lang === 'diff' || lang === 'patch') {
           renderDiffBlock(container, body);
         } else if (lang === 'json') {
           renderJSONBlock(container, body);
@@ -1396,6 +1416,7 @@
       const prevFleet = state.fleet;
       state.fleet = report || { sessions: [], unreachable_hosts: [] };
       noteFleetTransitions(prevFleet, state.fleet);
+      syncFleetProjects();
       renderFleet();
       syncSessionPicker();
     } catch (err) {
@@ -1451,12 +1472,66 @@
     return card;
   }
 
+  function syncFleetProjects() {
+    const projects = new Set();
+    let activeProject = '';
+    if (state.fleet && state.fleet.project) {
+      projects.add(state.fleet.project);
+      activeProject = state.fleet.project;
+    }
+    const sessions = (state.fleet && state.fleet.sessions) || [];
+    for (const s of sessions) {
+      if (s.project) {
+        projects.add(s.project);
+        if (!activeProject && s.state && s.state !== 'idle') {
+          activeProject = s.project;
+        }
+      }
+    }
+    state.fleetProjects = Array.from(projects).sort();
+    if (!state.statsProject && activeProject) {
+      state.statsProject = activeProject;
+    } else if (!state.statsProject && state.fleetProjects.length > 0) {
+      state.statsProject = state.fleetProjects[0];
+    }
+
+    if (dom.statsProjectSelect) {
+      clearNode(dom.statsProjectSelect);
+      const autoOpt = el('option', null, 'Auto Project');
+      autoOpt.value = '';
+      dom.statsProjectSelect.appendChild(autoOpt);
+      for (const p of state.fleetProjects) {
+        const opt = el('option', null, p);
+        opt.value = p;
+        dom.statsProjectSelect.appendChild(opt);
+      }
+      dom.statsProjectSelect.value = state.statsProject || '';
+      dom.statsProjectSelect.hidden = state.fleetProjects.length === 0 && state.statsScope !== 'project';
+    }
+
+    if (dom.summaryProjectSelect) {
+      clearNode(dom.summaryProjectSelect);
+      const autoOpt = el('option', null, 'Auto (Current)');
+      autoOpt.value = '';
+      dom.summaryProjectSelect.appendChild(autoOpt);
+      for (const p of state.fleetProjects) {
+        const opt = el('option', null, p);
+        opt.value = p;
+        dom.summaryProjectSelect.appendChild(opt);
+      }
+      dom.summaryProjectSelect.value = state.summaryProject || '';
+    }
+  }
+
   function setStatsScope(scope) {
     state.statsScope = scope;
     for (const btn of dom.statsScopeBtns) {
       const active = btn.dataset.statsScope === scope;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
+    }
+    if (dom.statsProjectSelect) {
+      dom.statsProjectSelect.hidden = state.fleetProjects.length === 0 && scope !== 'project';
     }
     fetchStats();
   }
@@ -1482,7 +1557,10 @@
       renderStats();
     }
     try {
-      const url = `./api/stats?scope=${encodeURIComponent(state.statsScope)}&since=${encodeURIComponent(state.statsSince)}`;
+      let url = `./api/stats?scope=${encodeURIComponent(state.statsScope)}&since=${encodeURIComponent(state.statsSince)}`;
+      if (state.statsProject) {
+        url += `&project=${encodeURIComponent(state.statsProject)}`;
+      }
       const report = await apiGet(url);
       state.statsReport = report || null;
       state.statsError = null;
@@ -1888,6 +1966,179 @@
     dom.settingsToggle.setAttribute('aria-expanded', String(open));
   }
 
+  function openStatusModal() {
+    if (!dom.statusModal) return;
+    dom.statusModal.hidden = false;
+    if (dom.summaryShareBtn) {
+      dom.summaryShareBtn.hidden = !(navigator && typeof navigator.share === 'function');
+    }
+    fetchSummary();
+  }
+
+  function closeStatusModal() {
+    if (!dom.statusModal) return;
+    dom.statusModal.hidden = true;
+  }
+
+  async function fetchSummary() {
+    if (!dom.summaryBody) return;
+    state.summaryLoading = true;
+    state.summaryError = null;
+    if (dom.summaryRefreshBtn) dom.summaryRefreshBtn.disabled = true;
+    renderSummary();
+    try {
+      let url = `./api/v1/summary?limit=${encodeURIComponent(state.summaryLimit)}`;
+      if (state.summaryProject) {
+        url += `&project=${encodeURIComponent(state.summaryProject)}`;
+      }
+      const res = await apiGet(url);
+      state.summaryReport = res || null;
+      state.summaryError = null;
+    } catch (err) {
+      state.summaryError = err.message || 'Failed to collect summary';
+      showToast(`Status summary failed: ${state.summaryError}`, true);
+    } finally {
+      state.summaryLoading = false;
+      if (dom.summaryRefreshBtn) dom.summaryRefreshBtn.disabled = false;
+      renderSummary();
+    }
+  }
+
+  function renderSummarySection(title, items, renderItem) {
+    const sec = el('section', 'summary-section');
+    const hdr = el('div', 'summary-section-header');
+    hdr.appendChild(el('h3', 'summary-section-title', title));
+    hdr.appendChild(el('span', 'badge', String(items.length)));
+    sec.appendChild(hdr);
+    if (items.length === 0) {
+      sec.appendChild(el('p', 'summary-empty', 'None'));
+      return sec;
+    }
+    const ul = el('ul', 'summary-list');
+    for (const item of items) {
+      ul.appendChild(renderItem(item));
+    }
+    sec.appendChild(ul);
+    return sec;
+  }
+
+  function renderSummary() {
+    if (!dom.summaryBody) return;
+    clearNode(dom.summaryBody);
+
+    if (state.summaryLoading && !state.summaryReport) {
+      if (dom.summaryMeta) dom.summaryMeta.textContent = 'Collecting status summary…';
+      dom.summaryBody.appendChild(el('div', 'stats-empty', 'Gathering shipped, in-flight, and up-next items…'));
+      return;
+    }
+    if (state.summaryError && !state.summaryReport) {
+      if (dom.summaryMeta) dom.summaryMeta.textContent = 'Summary unavailable';
+      dom.summaryBody.appendChild(el('div', 'stats-empty', state.summaryError));
+      return;
+    }
+    const rep = state.summaryReport;
+    if (!rep) {
+      if (dom.summaryMeta) dom.summaryMeta.textContent = '';
+      return;
+    }
+
+    if (dom.summaryMeta) {
+      const parts = [rep.mode === 'project' && rep.project ? `Project: ${rep.project}` : (rep.repos && rep.repos[0] ? rep.repos[0] : 'Workspace')];
+      if (Array.isArray(rep.repos)) parts.push(`Repos: ${rep.repos.length}`);
+      if (rep.generated_at) parts.push(`Updated ${new Date(rep.generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+      dom.summaryMeta.textContent = parts.join(' · ');
+    }
+
+    const shipped = Array.isArray(rep.shipped) ? rep.shipped : [];
+    dom.summaryBody.appendChild(renderSummarySection('Shipped', shipped, (item) => {
+      const li = el('li', 'summary-item');
+      const ref = item.kind === 'release' ? (item.tag || 'release') : `#${item.number}`;
+      li.appendChild(el('span', 'pill pill-live', item.kind || 'pr'));
+      li.appendChild(document.createTextNode(` ${ref} ${item.title || ''}`));
+      return li;
+    }));
+
+    const inf = rep.in_flight || {};
+    const inFlightRows = [];
+    for (const iss of (inf.issues || [])) inFlightRows.push({ kind: 'issue', label: `#${iss.number} ${iss.title}` });
+    for (const pr of (inf.prs || [])) inFlightRows.push({ kind: 'pr', label: `#${pr.number} ${pr.title}` });
+    for (const sess of (inf.sessions || [])) inFlightRows.push({ kind: 'session', label: `${sess.session} (${sess.state}, ${sess.workers}w)` });
+    dom.summaryBody.appendChild(renderSummarySection('In Flight', inFlightRows, (row) => {
+      const li = el('li', 'summary-item');
+      li.appendChild(el('span', 'pill pill-subtle', row.kind));
+      li.appendChild(document.createTextNode(` ${row.label}`));
+      return li;
+    }));
+
+    const upNext = Array.isArray(rep.up_next) ? rep.up_next : [];
+    dom.summaryBody.appendChild(renderSummarySection('Up Next', upNext, (item) => {
+      const li = el('li', 'summary-item');
+      if (item.priority) li.appendChild(el('span', 'pill pill-warn', item.priority));
+      li.appendChild(document.createTextNode(` #${item.number} ${item.title || ''}`));
+      return li;
+    }));
+  }
+
+  function getSummaryCopyText() {
+    if (!state.summaryReport) return '';
+    return state.summaryFormat === 'text'
+      ? (state.summaryReport.text || '')
+      : (state.summaryReport.markdown || state.summaryReport.text || '');
+  }
+
+  async function copySummaryToClipboard() {
+    const content = getSummaryCopyText();
+    if (!content) {
+      showToast('Nothing to copy yet', true);
+      return;
+    }
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(content);
+        copied = true;
+      } catch (_err) {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      const ta = document.createElement('textarea');
+      ta.value = content;
+      ta.setAttribute('readonly', '');
+      ta.className = 'sr-only';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        copied = document.execCommand('copy');
+      } catch (_err) {
+        copied = false;
+      }
+      document.body.removeChild(ta);
+    }
+    if (copied && dom.summaryCopyBtn) {
+      const prev = dom.summaryCopyBtn.textContent;
+      dom.summaryCopyBtn.textContent = 'Copied!';
+      showToast('Status update copied to clipboard');
+      window.setTimeout(() => {
+        if (dom.summaryCopyBtn) dom.summaryCopyBtn.textContent = prev;
+      }, 2000);
+    } else {
+      showToast('Unable to copy to clipboard', true);
+    }
+  }
+
+  async function shareSummary() {
+    const content = getSummaryCopyText();
+    if (!content || !navigator.share) return;
+    try {
+      await navigator.share({ title: 'BorderSquirrel Status Update', text: content });
+    } catch (err) {
+      if (err && err.name !== 'AbortError') {
+        showToast(`Share failed: ${err.message}`, true);
+      }
+    }
+  }
+
   function bindEvents() {
     dom.settingsToggle.addEventListener('click', () => {
       setSettingsOpen(dom.settingsPanel.hidden);
@@ -1923,6 +2174,52 @@
     }
     for (const btn of dom.statsSinceBtns) {
       btn.addEventListener('click', () => setStatsSince(btn.dataset.statsSince));
+    }
+    if (dom.statsProjectSelect) {
+      dom.statsProjectSelect.addEventListener('change', () => {
+        state.statsProject = dom.statsProjectSelect.value || '';
+        fetchStats();
+      });
+    }
+    if (dom.statusUpdateBtn) {
+      dom.statusUpdateBtn.addEventListener('click', openStatusModal);
+    }
+    if (dom.statusModalCloseBtn) {
+      dom.statusModalCloseBtn.addEventListener('click', closeStatusModal);
+    }
+    if (dom.statusModalBackdrop) {
+      dom.statusModalBackdrop.addEventListener('click', closeStatusModal);
+    }
+    if (dom.summaryRefreshBtn) {
+      dom.summaryRefreshBtn.addEventListener('click', fetchSummary);
+    }
+    if (dom.summaryProjectSelect) {
+      dom.summaryProjectSelect.addEventListener('change', () => {
+        state.summaryProject = dom.summaryProjectSelect.value || '';
+        fetchSummary();
+      });
+    }
+    if (dom.summaryLimitSelect) {
+      dom.summaryLimitSelect.addEventListener('change', () => {
+        state.summaryLimit = Number(dom.summaryLimitSelect.value) || 10;
+        fetchSummary();
+      });
+    }
+    for (const btn of dom.summaryFormatBtns) {
+      btn.addEventListener('click', () => {
+        state.summaryFormat = btn.dataset.summaryFormat || 'markdown';
+        for (const b of dom.summaryFormatBtns) {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
+        }
+      });
+    }
+    if (dom.summaryCopyBtn) {
+      dom.summaryCopyBtn.addEventListener('click', copySummaryToClipboard);
+    }
+    if (dom.summaryShareBtn) {
+      dom.summaryShareBtn.addEventListener('click', shareSummary);
     }
 
     for (const btn of dom.navButtons) {
@@ -2079,13 +2376,26 @@
     dom.chatSendBtn = document.getElementById('chat-send-btn');
     dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
     dom.desktopStatsToggle = document.getElementById('desktop-stats-toggle');
+    dom.statusUpdateBtn = document.getElementById('status-update-btn');
     dom.statsRefreshBtn = document.getElementById('stats-refresh-btn');
     dom.statsScopeBtns = Array.from(document.querySelectorAll('[data-stats-scope]'));
     dom.statsSinceBtns = Array.from(document.querySelectorAll('[data-stats-since]'));
+    dom.statsProjectSelect = document.getElementById('stats-project-select');
     dom.statsMeta = document.getElementById('stats-meta');
     dom.statsWarnings = document.getElementById('stats-warnings');
     dom.statsKpis = document.getElementById('stats-kpis');
     dom.statsRollups = document.getElementById('stats-rollups');
+    dom.statusModal = document.getElementById('status-modal');
+    dom.statusModalBackdrop = document.getElementById('status-modal-backdrop');
+    dom.statusModalCloseBtn = document.getElementById('status-modal-close-btn');
+    dom.summaryRefreshBtn = document.getElementById('summary-refresh-btn');
+    dom.summaryProjectSelect = document.getElementById('summary-project-select');
+    dom.summaryLimitSelect = document.getElementById('summary-limit-select');
+    dom.summaryFormatBtns = Array.from(document.querySelectorAll('[data-summary-format]'));
+    dom.summaryMeta = document.getElementById('summary-meta');
+    dom.summaryBody = document.getElementById('summary-body');
+    dom.summaryCopyBtn = document.getElementById('summary-copy-btn');
+    dom.summaryShareBtn = document.getElementById('summary-share-btn');
     dom.toastRegion = document.getElementById('toast-region');
   }
 

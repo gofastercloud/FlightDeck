@@ -39,6 +39,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	rawSince := strings.TrimSpace(q.Get("since"))
 	if rawSince == "" {
+		rawSince = strings.TrimSpace(q.Get("window"))
+	}
+	if rawSince == "" {
 		rawSince = "7d"
 	}
 	if _, _, err := bsq.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
@@ -49,6 +52,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	project := strings.TrimSpace(q.Get("project"))
 	if project == "" {
 		project = s.cfg.Project
+	}
+	if project == "" && scope == bsq.StatsScopeProject && s.fleet != nil {
+		project = autoDetectFleetProject(s.fleet.Discover(r.Context(), ""))
 	}
 	repo := strings.TrimSpace(q.Get("repo"))
 
@@ -65,4 +71,24 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, report)
+}
+
+func autoDetectFleetProject(rep bsq.FleetReport) string {
+	if p := strings.TrimSpace(rep.Project); p != "" {
+		return p
+	}
+	var fallback string
+	for _, sess := range rep.Sessions {
+		p := strings.TrimSpace(sess.Project)
+		if p == "" {
+			continue
+		}
+		if sess.State != "idle" && sess.State != "" {
+			return p
+		}
+		if fallback == "" {
+			fallback = p
+		}
+	}
+	return fallback
 }

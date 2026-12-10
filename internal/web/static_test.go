@@ -197,7 +197,7 @@ func TestStaticIndexHTMLCSPCompliance(t *testing.T) {
 		if body != "" {
 			t.Errorf("index.html contains inline <script> body: %q", body)
 		}
-		if !strings.Contains(attrs, `src="./app.js"`) {
+		if !strings.Contains(attrs, `src="./app.js"`) && !strings.Contains(attrs, `src="./mermaid.js"`) {
 			t.Errorf("unexpected <script> attributes: %q", attrs)
 		}
 	}
@@ -517,6 +517,44 @@ func TestStaticApprovalResyncAndSWTag(t *testing.T) {
 	} {
 		if !strings.Contains(sw, want) {
 			t.Errorf("sw.js missing %q", want)
+		}
+	}
+}
+
+func TestStaticPWAExperienceControlsAndMermaidCSP(t *testing.T) {
+	t.Parallel()
+	idx := fetchStatic(t, "/index.html")
+	for _, want := range []string{
+		`src="./mermaid.js"`,
+		`id="status-update-btn"`,
+		`id="status-modal"`,
+		`id="stats-project-select"`,
+		`id="summary-copy-btn"`,
+	} {
+		if !strings.Contains(idx, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	mmd := fetchStatic(t, "/mermaid.js")
+	if strings.Contains(mmd, ".innerHTML") {
+		t.Error("mermaid.js must not use .innerHTML")
+	}
+	if strings.Contains(mmd, "eval(") {
+		t.Error("mermaid.js must not use eval(")
+	}
+	if !strings.Contains(mmd, "createElementNS") || !strings.Contains(mmd, "BSQMermaid") {
+		t.Error("mermaid.js missing expected SVG DOM builder or BSQMermaid export")
+	}
+
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{
+		`./api/v1/summary`,
+		`BSQMermaid.render`,
+		`syncFleetProjects`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
 		}
 	}
 }
