@@ -5,36 +5,102 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
 type hookPayload struct {
-	TerminationReason        string `json:"terminationReason"`
-	Error                    string `json:"error"`
-	ConversationID           string `json:"conversationId"`
-	ConversationIDSnake      string `json:"conversation_id"`
-	ArtifactDirectoryPath    string `json:"artifactDirectoryPath"`
-	ArtifactDirectorySnake   string `json:"artifact_directory_path"`
-	TranscriptPath           string `json:"transcriptPath"`
-	TranscriptPathSnake      string `json:"transcript_path"`
-	NotificationType         string `json:"notification_type"`
-	NotificationTypeCamel    string `json:"notificationType"`
-	Type                     string `json:"type"`
-	ToolCall                 struct {
+	TerminationReason      string   `json:"terminationReason"`
+	Error                  string   `json:"error"`
+	ConversationID         string   `json:"conversationId"`
+	ConversationIDSnake    string   `json:"conversation_id"`
+	ArtifactDirectoryPath  string   `json:"artifactDirectoryPath"`
+	ArtifactDirectorySnake string   `json:"artifact_directory_path"`
+	TranscriptPath         string   `json:"transcriptPath"`
+	TranscriptPathSnake    string   `json:"transcript_path"`
+	NotificationType       string   `json:"notification_type"`
+	NotificationTypeCamel  string   `json:"notificationType"`
+	Type                   string   `json:"type"`
+	Cwd                    string   `json:"cwd"`
+	WorkspacePaths         []string `json:"workspacePaths"`
+	ContinuationActive     bool     `json:"continuationActive"` // Antigravity Stop hook loop guard
+	StopHookActive         bool     `json:"stop_hook_active"`   // Claude Code Stop hook loop guard
+	ToolCall               struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
 }
 
+type hookDeps struct {
+	scanBrain  func(dash.ScanOptions) dash.Snapshot
+	scanClaude func(dash.ClaudeScanOptions) dash.Snapshot
+	brainDir   string
+	claudeDir  string
+	workdir    string
+	boardsDir  string
+	hooksDir   string
+	now        func() time.Time
+}
+
+type pmReportHookState struct {
+	LastDispatchSeq int64     `json:"last_dispatch_seq"`
+	LastRemindedAt  time.Time `json:"last_reminded_at"`
+}
+
+// HookStateDir returns the directory where hook state files are stored
+// ($XDG_STATE_HOME/flightdeck/hooks or ~/.local/state/flightdeck/hooks).
+func HookStateDir(getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "flightdeck", "hooks"), nil
+	}
+	home := strings.TrimSpace(getenv("HOME"))
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory: %w", err)
+		}
+	}
+	return filepath.Join(home, ".local", "state", "flightdeck", "hooks"), nil
+}
+
+func resolveHookWorkdir(p hookPayload, fallback string) string {
+	if wd := strings.TrimSpace(fallback); wd != "" {
+		return wd
+	}
+	if wd := strings.TrimSpace(p.Cwd); wd != "" {
+		return wd
+	}
+	for _, wp := range p.WorkspacePaths {
+		if wd := strings.TrimSpace(wp); wd != "" {
+			return wd
+		}
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return wd
+	}
+	return ""
+}
+
 // RunHook handles Antigravity PreInvocation ("working"), Stop ("stop"), and
 // PreToolUse ("guard") hooks.
 // For "working"/"stop", it emits Rex OSC 7501 status sequences to ttyPath,
-// mirrors Orchestrator state onto Blinkt!, and writes "{}\n" to out.
+// mirrors Orchestrator state onto Blinkt!, and writes "{}\n" (or a Stop hook
+// reminder decision) to out.
 // For "guard", it blocks Chief of Staff edits to repository files while
 // allowing artifact writes and allowing CTO/Builder /swarm workers.
 func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
+	runHookWithDeps(event, stdin, out, ttyPath, env, hookDeps{})
+}
+
+func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string, deps hookDeps) {
 	if event == "" {
 		event = "working"
 	}
@@ -97,7 +163,238 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		}
 	}
 
+	if event == "stop" {
+		if reason := pmReportReminder(raw, state, env, deps); reason != "" {
+			decision := "continue"
+			if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+				decision = "block"
+			}
+			enc, _ := json.Marshal(map[string]string{
+				"decision": decision,
+				"reason":   reason,
+			})
+			_, _ = fmt.Fprintln(out, string(enc))
+			return
+		}
+	}
+
 	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func pmReportReminder(raw []byte, state string, env func(string) string, deps hookDeps) string {
+	if state != "done" {
+		return ""
+	}
+	if strings.TrimSpace(env("FLIGHTDECK_ROLE")) != "orchestrator" {
+		return ""
+	}
+	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	session := ResolveSessionEnv(env)
+	if project == "" || session == "" {
+		return ""
+	}
+
+	var p hookPayload
+	_ = json.Unmarshal(raw, &p)
+	if p.ContinuationActive || p.StopHookActive {
+		return ""
+	}
+
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	if !ResolveBoolConfig(nil, workdir, EnvPMReportReminder, DefaultPMReportReminder, env) {
+		return ""
+	}
+
+	boardsDir := deps.boardsDir
+	if boardsDir == "" {
+		var err error
+		boardsDir, err = FleetBoardDir(env)
+		if err != nil {
+			return ""
+		}
+	}
+
+	cursor := readFleetBoardCursor(boardsDir, project, session)
+	if cursor <= 0 {
+		return ""
+	}
+
+	msgs, err := readFleetMessagesInDir(boardsDir, project, 0, "")
+	if err != nil || len(msgs) == 0 {
+		return ""
+	}
+
+	dispatch, found := latestReadPMDispatch(msgs, cursor, session)
+	if !found {
+		return ""
+	}
+
+	closed, lastStatusTime := inspectDispatchReplies(msgs, dispatch.Seq, session)
+	if closed {
+		return ""
+	}
+
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
+	cooldown := ResolveDurationConfig(nil, workdir, EnvPMReportCooldown, DefaultPMReportCooldown, true, env)
+
+	hooksDir := deps.hooksDir
+	if hooksDir == "" {
+		hooksDir, err = HookStateDir(env)
+		if err != nil {
+			return ""
+		}
+	}
+	statePath := filepath.Join(hooksDir, SanitiseSessionName(session)+"-pm-report.json")
+	if prev, ok := readPMReportHookState(statePath); ok {
+		if prev.LastDispatchSeq == dispatch.Seq && !prev.LastRemindedAt.IsZero() && cooldown > 0 && now.Sub(prev.LastRemindedAt) < cooldown {
+			return ""
+		}
+	}
+
+	activeWorkers := countActiveHookWorkers(workdir, session, now, env, deps)
+	lastProgress, _ := time.Parse(time.RFC3339Nano, dispatch.TS)
+	if lastStatusTime.After(lastProgress) {
+		lastProgress = lastStatusTime
+	}
+	if activeWorkers > 0 && !lastProgress.IsZero() && cooldown > 0 && now.Sub(lastProgress) < cooldown {
+		return ""
+	}
+
+	_ = writePMReportHookState(statePath, pmReportHookState{
+		LastDispatchSeq: dispatch.Seq,
+		LastRemindedAt:  now,
+	})
+
+	return fmt.Sprintf(
+		"[FlightDeck PM Reminder] You read PM dispatch #%d without posting a [done] or [blocked] reply to FD-PM-%s. "+
+			"Before going idle, report completion or current status via: flightdeck fleet send --project %s FD-PM-%s \"[done] <summary>\" (or \"[status] ...\" if work is still in progress).",
+		dispatch.Seq, project, project, project,
+	)
+}
+
+func readFleetBoardCursor(boardsDir, project, session string) int64 {
+	raw, err := os.ReadFile(FleetBoardCursorPath(boardsDir, project, session))
+	if err != nil {
+		return 0
+	}
+	cursor, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || cursor <= 0 {
+		return 0
+	}
+	return cursor
+}
+
+func latestReadPMDispatch(msgs []FleetBoardMessage, cursor int64, session string) (FleetBoardMessage, bool) {
+	var latest FleetBoardMessage
+	var found bool
+	for _, m := range msgs {
+		if m.Seq > cursor {
+			continue
+		}
+		if m.To != session && m.To != "@all" {
+			continue
+		}
+		if strings.EqualFold(m.From, session) {
+			continue
+		}
+		if !IsDispatchMessage(m.Text) {
+			continue
+		}
+		if !found || m.Seq > latest.Seq {
+			latest = m
+			found = true
+		}
+	}
+	return latest, found
+}
+
+func inspectDispatchReplies(msgs []FleetBoardMessage, dispatchSeq int64, session string) (closed bool, lastStatusTime time.Time) {
+	for _, m := range msgs {
+		if m.Seq <= dispatchSeq || !strings.EqualFold(m.From, session) {
+			continue
+		}
+		lower := strings.ToLower(m.Text)
+		if strings.Contains(lower, "[done]") || strings.Contains(lower, "[blocked]") {
+			return true, time.Time{}
+		}
+		if strings.Contains(lower, "[status]") {
+			if ts, err := time.Parse(time.RFC3339Nano, m.TS); err == nil && ts.After(lastStatusTime) {
+				lastStatusTime = ts
+			}
+		}
+	}
+	return false, lastStatusTime
+}
+
+func countActiveHookWorkers(workdir, session string, now time.Time, env func(string) string, deps hookDeps) int {
+	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+		claudeDir := deps.claudeDir
+		if claudeDir == "" {
+			claudeDir = dash.DefaultClaudeDir()
+		}
+		opts := dash.ClaudeScanOptions{
+			ClaudeDir: claudeDir,
+			Workdir:   workdir,
+			Now:       now,
+		}
+		if deps.scanClaude != nil {
+			return deps.scanClaude(opts).ActiveWorkers
+		}
+		if claudeDir != "" {
+			if info, err := os.Stat(claudeDir); err == nil && info.IsDir() {
+				return dash.ScanClaude(opts).ActiveWorkers
+			}
+		}
+		return 0
+	}
+
+	brainDir := deps.brainDir
+	if brainDir == "" {
+		brainDir = dash.DefaultBrainDir()
+	}
+	opts := dash.ScanOptions{
+		BrainDir:      brainDir,
+		Session:       session,
+		Workdir:       workdir,
+		Role:          "orchestrator",
+		StrictSession: true,
+		Now:           now,
+	}
+	if deps.scanBrain != nil {
+		return deps.scanBrain(opts).ActiveWorkers
+	}
+	if brainDir != "" {
+		if info, err := os.Stat(brainDir); err == nil && info.IsDir() {
+			return dash.ScanBrain(opts).ActiveWorkers
+		}
+	}
+	return 0
+}
+
+func readPMReportHookState(path string) (pmReportHookState, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return pmReportHookState{}, false
+	}
+	var st pmReportHookState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return pmReportHookState{}, false
+	}
+	return st, true
+}
+
+func writePMReportHookState(path string, st pmReportHookState) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 func readUnreadFleetHookMessage(env func(string) string) string {

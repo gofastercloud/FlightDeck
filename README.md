@@ -235,6 +235,8 @@ All FlightDeck configuration follows a single precedence order: `CLI flag → en
 - `FLIGHTDECK_ROLE`: Workspace role (`orchestrator` or `pm`, set automatically by `flightdeck up` / `flightdeck up --pm`)
 - `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_FLEET_AUTO_WAKE`: Auto-wake `idle`/`waiting` target sessions on `[dispatch]` messages via `flightdeck fleet send` (default: `true`, overridable with `--wake` / `--no-wake`)
+- `FLIGHTDECK_PM_REPORT_REMINDER`: Remind CoS on turn end (`Stop` hook) if a read PM `[dispatch]` has no subsequent `[done]` or `[blocked]` reply (default: `true`, also read from `.flightdeck.env`)
+- `FLIGHTDECK_PM_REPORT_COOLDOWN`: Minimum interval between PM reporting reminders for the same dispatch and before reminding while workers are active (default: `15m`, `0s` disables cooldown; also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)

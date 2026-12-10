@@ -17,6 +17,21 @@ const (
 	// environment variables, nor .flightdeck.env override it.
 	DefaultFleetAutoWake = true
 
+	// EnvPMReportReminder controls whether the CoS Stop hook reminds the
+	// Chief of Staff to report `[done]` or `[status]` back to the PM when a
+	// read `[dispatch]` has no subsequent `[done]` or `[blocked]` reply.
+	EnvPMReportReminder = "FLIGHTDECK_PM_REPORT_REMINDER"
+
+	// DefaultPMReportReminder is the default CoS PM reporting reminder behaviour.
+	DefaultPMReportReminder = true
+
+	// EnvPMReportCooldown sets the minimum interval between PM reporting
+	// reminders for the same dispatch and before reminding while workers are active.
+	EnvPMReportCooldown = "FLIGHTDECK_PM_REPORT_COOLDOWN"
+
+	// DefaultPMReportCooldown is the default cooldown between PM reporting reminders.
+	DefaultPMReportCooldown = 15 * time.Minute
+
 	// EnvTestsStaleAfter configures the age threshold after which a failing or timed-out
 	// test result is marked stale in `flightdeck fleet status` and `flightdeck fleet dash`.
 	EnvTestsStaleAfter = "FLIGHTDECK_TESTS_STALE_AFTER"
