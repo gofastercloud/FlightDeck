@@ -1,11 +1,13 @@
 package flightdeck
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,6 +185,171 @@ type UpOptions struct {
 	HomeDir             string
 	Runner              UpRunner
 	Getenv              func(string) string
+	LookPath            func(string) (string, error)
+	IsTTY               func() bool
+	Stdin               io.Reader
+	Stdout              io.Writer
+	Stderr              io.Writer
+	InstallBackend      func(selfBin string, backend Backend) error
+}
+
+// BackendDetectOptions configures ResolveUpBackend for testable backend
+// auto-detection during `flightdeck up`.
+type BackendDetectOptions struct {
+	Explicit string
+	Getenv   func(string) string
+	LookPath func(string) (string, error)
+	IsTTY    func() bool
+	Stdin    io.Reader
+	Stderr   io.Writer
+}
+
+func defaultIsStdinTTY() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+// ResolveUpBackend resolves the agent backend for `flightdeck up`.
+// When both Explicit and FLIGHTDECK_BACKEND are empty, it probes PATH for `agy`
+// and `claude`:
+//   - only `agy` found -> BackendAgy
+//   - only `claude` found -> BackendClaude
+//   - both found + interactive TTY -> prompts once on Stderr
+//   - both found + non-interactive -> BackendAgy
+//   - neither found -> friendly 1-line install message + error
+func ResolveUpBackend(opts BackendDetectOptions) (Backend, error) {
+	getenv := resolveGetenv(opts.Getenv)
+	if raw := strings.TrimSpace(opts.Explicit); raw != "" {
+		return ResolveBackend(raw)
+	}
+	if envRaw := strings.TrimSpace(getenv("FLIGHTDECK_BACKEND")); envRaw != "" {
+		return ResolveBackend(envRaw)
+	}
+
+	lookPath := opts.LookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	isTTY := opts.IsTTY
+	if isTTY == nil {
+		isTTY = defaultIsStdinTTY
+	}
+	stdin := opts.Stdin
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	stderr := opts.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+
+	_, agyErr := lookPath("agy")
+	_, claudeErr := lookPath("claude")
+	hasAgy := agyErr == nil
+	hasClaude := claudeErr == nil
+
+	switch {
+	case hasAgy && !hasClaude:
+		return BackendAgy, nil
+	case !hasAgy && hasClaude:
+		return BackendClaude, nil
+	case !hasAgy && !hasClaude:
+		return "", errors.New("no supported agent CLI found in PATH: install Google Antigravity (agy) or Claude Code (claude) and re-run flightdeck up")
+	default:
+		// Both are installed.
+		if !isTTY() {
+			return BackendAgy, nil
+		}
+		fmt.Fprint(stderr, "Choose backend: [1] agy (default)  [2] claude: ")
+		reader := bufio.NewReader(stdin)
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("read backend selection: %w", err)
+		}
+		choice := strings.ToLower(strings.TrimSpace(line))
+		switch choice {
+		case "", "1", string(BackendAgy):
+			return BackendAgy, nil
+		case "2", string(BackendClaude):
+			return BackendClaude, nil
+		default:
+			return "", fmt.Errorf("invalid backend choice %q: enter 1 (agy) or 2 (claude)", choice)
+		}
+	}
+}
+
+// RexInitLuaTip is the single-line tip printed when ~/.config/rex/init.lua
+// is missing or does not require("flightdeck").
+const RexInitLuaTip = `Tip: add require("flightdeck") to ~/.config/rex/init.lua and run rex config reload for ctrl+alt+d shortcuts`
+
+// NeedsBackendInstall reports whether FlightDeck hooks, CoS/PM rules, or the
+// Rex Lua module are missing for the chosen backend.
+func NeedsBackendInstall(home, xdgConfigHome string, backend Backend, stat func(string) (os.FileInfo, error), readFile func(string) ([]byte, error)) bool {
+	if strings.TrimSpace(home) == "" {
+		return false
+	}
+	if stat == nil {
+		stat = os.Stat
+	}
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+
+	luaPath := filepath.Join(RexConfigDir(home, xdgConfigHome), RexLuaModuleFileName)
+	if _, err := stat(luaPath); err != nil {
+		return true
+	}
+
+	if backend == BackendClaude {
+		cosPath := filepath.Join(home, ".claude", "flightdeck-cos.md")
+		pmPath := filepath.Join(home, ".claude", "flightdeck-pm.md")
+		settingsPath := filepath.Join(home, ".claude", "settings.json")
+		if _, err := stat(cosPath); err != nil {
+			return true
+		}
+		if _, err := stat(pmPath); err != nil {
+			return true
+		}
+		data, err := readFile(settingsPath)
+		if err != nil || !strings.Contains(string(data), "flightdeck hook") {
+			return true
+		}
+		return false
+	}
+
+	cosPath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md")
+	pmPath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-pm.md")
+	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
+	if _, err := stat(cosPath); err != nil {
+		return true
+	}
+	if _, err := stat(pmPath); err != nil {
+		return true
+	}
+	data, err := readFile(hooksPath)
+	if err != nil || !strings.Contains(string(data), "rex-osc7501") {
+		return true
+	}
+	return false
+}
+
+// CheckRexInitLuaTip checks <RexConfigDir>/init.lua and writes RexInitLuaTip
+// to w if the file is missing or does not reference "flightdeck".
+func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byte, error), w io.Writer) {
+	if strings.TrimSpace(home) == "" || w == nil {
+		return
+	}
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+	initPath := filepath.Join(RexConfigDir(home, xdgConfigHome), "init.lua")
+	data, err := readFile(initPath)
+	if err != nil || !strings.Contains(string(data), "flightdeck") {
+		fmt.Fprintln(w, RexInitLuaTip)
+	}
 }
 
 // DeriveSessionName computes FD-<repo> when session is empty.
@@ -469,9 +636,9 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 //   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
 func RunUp(opts UpOptions) error {
 	getenv := resolveGetenv(opts.Getenv)
-	backend, err := ResolveBackend(string(opts.Backend))
-	if err != nil {
-		return err
+	stdout := opts.Stdout
+	if stdout == nil {
+		stdout = os.Stdout
 	}
 	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
@@ -495,6 +662,17 @@ func RunUp(opts UpOptions) error {
 			return errors.New("--pm requires a non-empty project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
 		}
 		opts.Role = "pm"
+	}
+	backend, err := ResolveUpBackend(BackendDetectOptions{
+		Explicit: string(opts.Backend),
+		Getenv:   getenv,
+		LookPath: opts.LookPath,
+		IsTTY:    opts.IsTTY,
+		Stdin:    opts.Stdin,
+		Stderr:   opts.Stderr,
+	})
+	if err != nil {
+		return err
 	}
 	if opts.Runner == nil {
 		if _, err := exec.LookPath("rex"); err != nil {
@@ -632,6 +810,20 @@ func RunUp(opts UpOptions) error {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
+
+	xdgConfigHome := getenv("XDG_CONFIG_HOME")
+	if NeedsBackendInstall(home, xdgConfigHome, backend, nil, nil) {
+		if opts.InstallBackend != nil {
+			if err := opts.InstallBackend(selfBin, backend); err != nil {
+				return fmt.Errorf("auto-install %s backend: %w", backend, err)
+			}
+		} else {
+			if err := runInstallBackendWithHome(selfBin, backend, home, xdgConfigHome, stdout); err != nil {
+				return fmt.Errorf("auto-install %s backend: %w", backend, err)
+			}
+		}
+	}
+	CheckRexInitLuaTip(home, xdgConfigHome, nil, stdout)
 
 	// Atomically create the session (or tab) layout via Rex RPC.
 	var req RexSessionCreateRequest
@@ -1087,13 +1279,23 @@ func RunInstall(selfBin string) error {
 // RunInstallBackend non-destructively registers FlightDeck hooks, CoS rules,
 // and the Rex skill for the specified backend.
 func RunInstallBackend(selfBin string, backend Backend) error {
+	return runInstallBackendWithHome(selfBin, backend, "", os.Getenv("XDG_CONFIG_HOME"), os.Stdout)
+}
+
+func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigHome string, stdout io.Writer) error {
 	resolved, err := ResolveBackend(string(backend))
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
+	if strings.TrimSpace(home) == "" {
+		var homeErr error
+		home, homeErr = os.UserHomeDir()
+		if homeErr != nil {
+			return homeErr
+		}
+	}
+	if stdout == nil {
+		stdout = os.Stdout
 	}
 	if selfBin == "" {
 		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
@@ -1117,12 +1319,12 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		if _, err := EnsureClaudePMRules(home); err != nil {
 			return fmt.Errorf("write Claude PM rules: %w", err)
 		}
-		luaPath, err := InstallRexLuaModule(home, os.Getenv("XDG_CONFIG_HOME"))
+		luaPath, err := InstallRexLuaModule(home, xdgConfigHome)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("FlightDeck Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
-		fmt.Printf("Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
+		fmt.Fprintf(stdout, "FlightDeck Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
+		fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 		return nil
 	}
 
@@ -1185,13 +1387,13 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		}
 	}
 
-	luaPath, err := InstallRexLuaModule(home, os.Getenv("XDG_CONFIG_HOME"))
+	luaPath, err := InstallRexLuaModule(home, xdgConfigHome)
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("FlightDeck hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
-	fmt.Printf("Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
+	fmt.Fprintf(stdout, "FlightDeck hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
+	fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 	return nil
 }
 
