@@ -275,7 +275,7 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		SSE:       sse,
 		WebAuthn:  webauthnGate,
 		ExtraRoutes: func(mux *http.ServeMux) {
-			RegisterPushRoutes(mux, vapid, store)
+			RegisterPushRoutes(mux, vapid, store, sender, cfg.PublicOrigin, basePath)
 		},
 		StaticHandler: web.NewStaticHandlerWithBasePath(basePath),
 	})

@@ -53,6 +53,7 @@ type PendingApproval struct {
 	Session     string     `json:"session"`
 	BlockID     string     `json:"block_id,omitempty"`
 	Kind        string     `json:"kind"` // permission | question | auth | escalation
+	App         string     `json:"app,omitempty"`
 	StateSeq    string     `json:"state_seq"`
 	Title       string     `json:"title"`
 	Summary     string     `json:"summary"`
@@ -82,6 +83,7 @@ type RexBlockedItem struct {
 	Session  string
 	BlockID  string
 	Kind     string // permission | question | auth
+	App      string // e.g. agy | claude
 	StateSeq string
 	Title    string
 	Summary  string
@@ -263,6 +265,7 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 				Session:    item.Session,
 				BlockID:    item.BlockID,
 				Kind:       kind,
+				App:        strings.TrimSpace(item.App),
 				StateSeq:   item.StateSeq,
 				Title:      item.Title,
 				Summary:    item.Summary,
@@ -464,7 +467,7 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 	if e.dispatcher != nil {
 		switch snapshot.Channel {
 		case ChannelRexOSC:
-			input, err := formatRexResolutionInput(req)
+			input, err := formatRexResolutionInput(snapshot, req)
 			if err != nil {
 				return PendingApproval{}, err
 			}
@@ -510,11 +513,28 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 	return out, nil
 }
 
-func formatRexResolutionInput(req ResolveRequest) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+func formatRexResolutionInput(ap PendingApproval, req ResolveRequest) (string, error) {
+	act := strings.ToLower(strings.TrimSpace(req.Action))
+	switch act {
 	case "approve", "yes", "y":
+		if ap.Kind == "permission" && !hasYesNoPrompt(ap.Excerpt) {
+			if isAgyApproval(ap) {
+				// agy interactive permission menus confirm via Ctrl-K rather than y+Enter.
+				return "\x0b", nil
+			}
+			if isClaudeApproval(ap) {
+				// Claude Code interactive permission menus highlight option 1 by default; Enter confirms.
+				return "\r", nil
+			}
+		}
 		return "y\r", nil
 	case "deny", "no", "n":
+		if ap.Kind == "permission" && !hasYesNoPrompt(ap.Excerpt) {
+			if isAgyApproval(ap) || isClaudeApproval(ap) {
+				// Esc cancels interactive permission menus without risking accidental option-1 confirmation.
+				return "\x1b", nil
+			}
+		}
 		return "n\r", nil
 	case "choice":
 		if strings.TrimSpace(req.Choice) == "" {
@@ -529,6 +549,30 @@ func formatRexResolutionInput(req ResolveRequest) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported resolve action %q", req.Action)
 	}
+}
+
+var yesNoPromptRe = regexp.MustCompile(`(?i)[\[(]y/n[\])]`)
+
+func hasYesNoPrompt(excerpt string) bool {
+	return yesNoPromptRe.MatchString(excerpt)
+}
+
+func isAgyApproval(ap PendingApproval) bool {
+	app := strings.ToLower(strings.TrimSpace(ap.App))
+	if app == "agy" || app == "antigravity" {
+		return true
+	}
+	lower := strings.ToLower(ap.Excerpt)
+	return strings.Contains(lower, "ctrl+k") || strings.Contains(lower, "ctrl-k") || strings.Contains(lower, "^k")
+}
+
+func isClaudeApproval(ap PendingApproval) bool {
+	if strings.EqualFold(strings.TrimSpace(ap.App), "claude") {
+		return true
+	}
+	return strings.Contains(ap.Excerpt, "❯ 1.") ||
+		strings.Contains(ap.Excerpt, "Do you want to proceed?") ||
+		strings.Contains(ap.Excerpt, "Yes, and don't ask again")
 }
 
 func summariseResolution(req ResolveRequest) string {

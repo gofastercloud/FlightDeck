@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/web"
 	"github.com/gofastercloud/FlightDeck/internal/webpush"
 )
 
@@ -382,5 +383,117 @@ func TestWebServeTailscaleSetPath(t *testing.T) {
 	want := []string{"serve", "--bg", "--set-path", "/flightdeck", "http://127.0.0.1:19501"}
 	if gotName != "tailscale" || strings.Join(gotArgs, "|") != strings.Join(want, "|") {
 		t.Fatalf("tailscale call = %s %v, want tailscale %v", gotName, gotArgs, want)
+	}
+}
+
+func TestPushTestRoute(t *testing.T) {
+	dir := t.TempDir()
+	vapid, err := webpush.LoadOrCreateVAPIDKeys(filepath.Join(dir, "vapid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := webpush.NewStore(filepath.Join(dir, "subs.json"))
+
+	sub1Endpoint := "https://fcm.googleapis.com/fcm/send/push-test-ok"
+	sub2Endpoint := "https://fcm.googleapis.com/fcm/send/push-test-gone"
+
+	var deliveredCount int
+	sender := webpush.NewSender(vapid, store, "mailto:test@example.com")
+	sender.Client = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			deliveredCount++
+			if req.Header.Get("Authorization") == "" || req.Header.Get("Content-Encoding") != "aes128gcm" {
+				t.Fatalf("missing VAPID/ECE headers: %+v", req.Header)
+			}
+			status := http.StatusCreated
+			if req.URL.String() == sub2Endpoint {
+				status = http.StatusGone
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	srv := web.NewServer(web.Config{BasePath: "/flightdeck"}, web.ServerDependencies{
+		ExtraRoutes: func(mux *http.ServeMux) {
+			RegisterPushRoutes(mux, vapid, store, sender, "https://box.ts.net", "/flightdeck")
+		},
+	})
+	defer srv.SSE().Close()
+
+	// 1. Wrong method -> 405 Method Not Allowed.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/push/test", nil)
+	getReq.Host = "127.0.0.1:19501"
+	getRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/v1/push/test: status=%d, want 405", getRec.Code)
+	}
+
+	// 2. Zero subscriptions -> 400 Bad Request with expected JSON error.
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/v1/push/test", nil)
+	emptyReq.Host = "127.0.0.1:19501"
+	emptyReq.Header.Set("Content-Type", "application/json")
+	emptyRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /api/v1/push/test (0 subs): status=%d body=%s", emptyRec.Code, emptyRec.Body.String())
+	}
+	var errBody map[string]string
+	if err := json.Unmarshal(emptyRec.Body.Bytes(), &errBody); err != nil {
+		t.Fatal(err)
+	}
+	if errBody["error"] != "no push subscriptions registered" {
+		t.Fatalf("unexpected error=%q", errBody["error"])
+	}
+
+	// 3. Base-path route (/flightdeck/api/v1/push/test) also enforces 0-sub 400.
+	baseEmptyReq := httptest.NewRequest(http.MethodPost, "/flightdeck/api/v1/push/test", nil)
+	baseEmptyReq.Host = "127.0.0.1:19501"
+	baseEmptyReq.Header.Set("Content-Type", "application/json")
+	baseEmptyRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(baseEmptyRec, baseEmptyReq)
+	if baseEmptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("POST /flightdeck/api/v1/push/test (0 subs): status=%d body=%s", baseEmptyRec.Code, baseEmptyRec.Body.String())
+	}
+
+	// 4. Register two subscriptions (one succeeds with 201, one expires with 410) -> 200 OK with counts & pruning.
+	keys := validTestSubKeys(t)
+	if err := store.Upsert(webpush.Subscription{Endpoint: sub1Endpoint, Keys: keys}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Upsert(webpush.Subscription{Endpoint: sub2Endpoint, Keys: keys}); err != nil {
+		t.Fatal(err)
+	}
+
+	okReq := httptest.NewRequest(http.MethodPost, "/flightdeck/api/v1/push/test", nil)
+	okReq.Host = "127.0.0.1:19501"
+	okReq.Header.Set("Content-Type", "application/json")
+	okRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("POST /flightdeck/api/v1/push/test: status=%d body=%s", okRec.Code, okRec.Body.String())
+	}
+	var counts map[string]int
+	if err := json.Unmarshal(okRec.Body.Bytes(), &counts); err != nil {
+		t.Fatal(err)
+	}
+	if counts["sent"] != 1 || counts["failed"] != 1 || counts["pruned"] != 1 {
+		t.Fatalf("unexpected counts: %+v", counts)
+	}
+	if deliveredCount != 2 {
+		t.Fatalf("expected 2 push delivery attempts, got %d", deliveredCount)
+	}
+
+	// Verify expired 410 subscription was pruned from store.
+	remaining, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Endpoint != sub1Endpoint {
+		t.Fatalf("expected only %s remaining after prune, got %+v", sub1Endpoint, remaining)
 	}
 }

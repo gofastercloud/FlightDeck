@@ -927,3 +927,132 @@ func TestServerBasePathRouting(t *testing.T) {
 		t.Fatalf("root GET /sw.js: status=%d swa=%q", rootSWRec.Code, rootSWRec.Header().Get("Service-Worker-Allowed"))
 	}
 }
+
+func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
+	cases := []struct {
+		name    string
+		item    RexBlockedItem
+		excerpt string
+		action  string
+		choice  string
+		text    string
+		want    string
+	}{
+		{
+			name: "agy permission approve uses Ctrl-K",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "agy", StateSeq: "1",
+			},
+			excerpt: "Allow bash tool call?\nPress Ctrl+K to approve",
+			action:  "approve",
+			want:    "\x0b",
+		},
+		{
+			name: "agy permission deny uses Esc",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "agy", StateSeq: "2",
+			},
+			excerpt: "Allow bash tool call?",
+			action:  "deny",
+			want:    "\x1b",
+		},
+		{
+			name: "agy excerpt fallback without app uses Ctrl-K",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", StateSeq: "3",
+			},
+			excerpt: "Run command? (Ctrl+K to allow)",
+			action:  "approve",
+			want:    "\x0b",
+		},
+		{
+			name: "claude permission approve uses Enter",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "claude", StateSeq: "4",
+			},
+			excerpt: "Do you want to proceed?\n❯ 1. Yes\n  2. No",
+			action:  "approve",
+			want:    "\r",
+		},
+		{
+			name: "claude permission deny uses Esc",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "claude", StateSeq: "5",
+			},
+			excerpt: "Do you want to proceed?\n❯ 1. Yes\n  2. No",
+			action:  "deny",
+			want:    "\x1b",
+		},
+		{
+			name: "claude excerpt fallback without app uses Enter",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", StateSeq: "6",
+			},
+			excerpt: "❯ 1. Yes\n  2. Yes, and don't ask again",
+			action:  "approve",
+			want:    "\r",
+		},
+		{
+			name: "explicit y/n prompt keeps y+CR even for agy",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "agy", StateSeq: "7",
+			},
+			excerpt: "Continue? [y/n]",
+			action:  "approve",
+			want:    "y\r",
+		},
+		{
+			name: "choice and text actions pass through with CR",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "agy", StateSeq: "8",
+			},
+			action: "choice",
+			choice: "2",
+			want:   "2\r",
+		},
+		{
+			name: "question approve keeps y+CR",
+			item: RexBlockedItem{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "question", App: "agy", StateSeq: "9",
+			},
+			action: "approve",
+			want:   "y\r",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rex := &fakeRexSource{
+				items: []RexBlockedItem{tc.item},
+				capture: map[string]string{
+					tc.item.Host + ":" + tc.item.Session + ":" + tc.item.BlockID: tc.excerpt,
+				},
+			}
+			disp := &fakeDispatcher{}
+			eng := NewApprovalEngine(ApprovalEngineConfig{}, rex, nil, disp, nil, nil)
+			if err := eng.Poll(context.Background()); err != nil {
+				t.Fatalf("Poll: %v", err)
+			}
+			id := ApprovalID(tc.item.Host, tc.item.Session, tc.item.BlockID, tc.item.Kind, tc.item.StateSeq)
+			if _, err := eng.Resolve(context.Background(), id, ResolveRequest{
+				Action: tc.action,
+				Choice: tc.choice,
+				Text:   tc.text,
+			}); err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if len(disp.rexInputs) != 1 || disp.rexInputs[0] != tc.want {
+				t.Fatalf("dispatched rexInputs=%q, want %q", disp.rexInputs, []string{tc.want})
+			}
+		})
+	}
+}

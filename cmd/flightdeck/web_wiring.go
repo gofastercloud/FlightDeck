@@ -106,8 +106,9 @@ func (a *WebPushAdapter) DismissApproval(_ context.Context, _ web.PendingApprova
 	return nil
 }
 
-// RegisterPushRoutes registers the Web Push VAPID and subscription endpoints on mux.
-func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *webpush.Store) {
+// RegisterPushRoutes registers the Web Push VAPID, subscription, and test
+// endpoints on mux.
+func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *webpush.Store, sender *webpush.Sender, origin, basePath string) {
 	mux.HandleFunc("GET /api/v1/push/vapid-public-key", func(w http.ResponseWriter, r *http.Request) {
 		if vapid == nil || strings.TrimSpace(vapid.PublicKey) == "" {
 			writeWebErrorJSON(w, http.StatusServiceUnavailable, "VAPID public key unavailable")
@@ -164,6 +165,70 @@ func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *web
 		writeWebJSON(w, http.StatusOK, map[string]any{
 			"status":   "unsubscribed",
 			"endpoint": req.Endpoint,
+		})
+	})
+
+	mux.HandleFunc("/api/v1/push/test", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			writeWebErrorJSON(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if store == nil || sender == nil {
+			writeWebErrorJSON(w, http.StatusServiceUnavailable, "push sender unavailable")
+			return
+		}
+		subs, err := store.List()
+		if err != nil {
+			writeWebErrorJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if len(subs) == 0 {
+			writeWebErrorJSON(w, http.StatusBadRequest, "no push subscriptions registered")
+			return
+		}
+
+		navigate := formatPublicWebURL(origin, basePath)
+		if navigate == "" {
+			if basePath != "" && basePath != "/" {
+				navigate = basePath + "/"
+			} else {
+				navigate = "/"
+			}
+		}
+		payload, err := webpush.BuildDeclarativePayload(
+			"FlightDeck Push Test",
+			"Lock-screen notifications are working!",
+			navigate,
+			webpush.FlightDeckMeta{Kind: "test"},
+		)
+		if err != nil {
+			writeWebErrorJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+
+		results, err := sender.Broadcast(r.Context(), payload, webpush.SendOptions{
+			Urgency: "high",
+		})
+		if err != nil && len(results) == 0 {
+			writeWebErrorJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		var sent, failed, pruned int
+		for _, res := range results {
+			if res.Err == nil {
+				sent++
+			} else {
+				failed++
+			}
+			if res.Expired {
+				pruned++
+			}
+		}
+		writeWebJSON(w, http.StatusOK, map[string]int{
+			"sent":   sent,
+			"failed": failed,
+			"pruned": pruned,
 		})
 	})
 }
@@ -299,6 +364,7 @@ func (a *RexSourceAdapter) ListBlocked(ctx context.Context) ([]web.RexBlockedIte
 							ID        string `json:"id"`
 							State     string `json:"state"`
 							Kind      string `json:"kind"`
+							App       string `json:"app"`
 							Title     string `json:"title"`
 							Msg       string `json:"msg"`
 							UpdatedAt string `json:"updated_at"`
@@ -328,6 +394,7 @@ func (a *RexSourceAdapter) ListBlocked(ctx context.Context) ([]web.RexBlockedIte
 							Session:  t.rexSession,
 							BlockID:  blk.BlockID,
 							Kind:     rec.Kind,
+							App:      strings.TrimSpace(rec.App),
 							StateSeq: seq,
 							Title:    title,
 							Summary:  strings.TrimSpace(rec.Msg),
@@ -484,10 +551,27 @@ func (a *ActionDispatcherAdapter) rexBaseArgs(host string) []string {
 	return args
 }
 
-// SendRexInput injects terminal input into a Rex block followed by Enter.
+// SendRexInput injects terminal input or a special control key into a Rex block.
+// Special single-byte control inputs (\x0b = Ctrl-K, \x1b = Esc) and bare \r
+// are dispatched directly via `rex send-key` without appending an extra Enter.
 func (a *ActionDispatcherAdapter) SendRexInput(ctx context.Context, host, session, blockID, input string) error {
-	text := strings.TrimRight(input, "\r\n")
 	r := a.runner()
+	switch input {
+	case "\x0b":
+		keyArgs := append(a.rexBaseArgs(host), "send-key", "-s", session, "-b", blockID, "ctrl+k")
+		if out, err := r.Run(ctx, nil, "rex", keyArgs...); err != nil {
+			return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	case "\x1b":
+		keyArgs := append(a.rexBaseArgs(host), "send-key", "-s", session, "-b", blockID, "esc")
+		if out, err := r.Run(ctx, nil, "rex", keyArgs...); err != nil {
+			return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+
+	text := strings.TrimRight(input, "\r\n")
 	if text != "" {
 		sendArgs := append(a.rexBaseArgs(host), "send", "-s", session, "-b", blockID, "--", text)
 		if out, err := r.Run(ctx, nil, "rex", sendArgs...); err != nil {

@@ -767,4 +767,46 @@ func TestCheckTailscaleFunnel(t *testing.T) {
 			t.Fatalf("expected PASS for other port, got %+v", res)
 		}
 	})
+
+	t.Run("macOS tailnet-only serve config passes", func(t *testing.T) {
+		out := "https://daves-macbook-pro.tapir-draco.ts.net (tailnet only)\n|-- /flightdeck proxy http://127.0.0.1:19501\n"
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckPass {
+			t.Fatalf("expected PASS for tailnet-only serve config, got %+v", res)
+		}
+	})
+
+	t.Run("mixed multi-block tailnet-only on web port and funnel on other port passes", func(t *testing.T) {
+		out := strings.Join([]string{
+			"https://daves-macbook-pro.tapir-draco.ts.net (tailnet only)",
+			"|-- /flightdeck proxy http://127.0.0.1:19501",
+			"",
+			"https://daves-macbook-pro.tapir-draco.ts.net:8443 (Funnel on)",
+			"|-- / proxy http://127.0.0.1:8080",
+		}, "\n")
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckPass {
+			t.Fatalf("expected PASS when only tailnet-only block targets web port, got %+v", res)
+		}
+	})
+
+	t.Run("mixed multi-block tailnet-only on other port and funnel on web port fails", func(t *testing.T) {
+		out := strings.Join([]string{
+			"https://daves-macbook-pro.tapir-draco.ts.net (tailnet only)",
+			"|-- / proxy http://127.0.0.1:8080",
+			"",
+			"https://daves-macbook-pro.tapir-draco.ts.net:8443 (Funnel on)",
+			"|-- /flightdeck proxy http://127.0.0.1:19501",
+		}, "\n")
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckFail {
+			t.Fatalf("expected FAIL when a Funnel-on block targets web port, got %+v", res)
+		}
+	})
 }

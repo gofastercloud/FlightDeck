@@ -70,7 +70,7 @@ func TestPushRoutes(t *testing.T) {
 
 	srv := web.NewServer(web.Config{}, web.ServerDependencies{
 		ExtraRoutes: func(mux *http.ServeMux) {
-			RegisterPushRoutes(mux, vapid, store)
+			RegisterPushRoutes(mux, vapid, store, nil, "", "/")
 		},
 	})
 
@@ -218,7 +218,7 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 			case name == "rex" && strings.Contains(joined, "session.view"):
 				return []byte(`{"windows":[{"layers":[{"blocks":[{"block_id":"blk-1","label":"orchestrator"}]}]}]}`), nil
 			case name == "rex" && strings.Contains(joined, "block.method"):
-				return []byte(`{"records":[{"id":"perm-1","state":"blocked","kind":"permission","title":"Run tests","msg":"Allow go test?","updated_at":"seq-42"}]}`), nil
+				return []byte(`{"records":[{"id":"perm-1","state":"blocked","kind":"permission","app":"agy","title":"Run tests","msg":"Allow go test?","updated_at":"seq-42"}]}`), nil
 			case name == "rex" && strings.Contains(joined, "capture"):
 				return []byte("Allow go test? [y/n]"), nil
 			case name == "git" && strings.Contains(joined, "rev-parse HEAD"):
@@ -244,7 +244,7 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListBlocked: %v", err)
 	}
-	if len(items) != 1 || items[0].BlockID != "blk-1" || items[0].StateSeq != "seq-42" {
+	if len(items) != 1 || items[0].BlockID != "blk-1" || items[0].StateSeq != "seq-42" || items[0].App != "agy" {
 		t.Fatalf("unexpected blocked items: %+v", items)
 	}
 
@@ -272,6 +272,33 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	}
 	if len(dispRunner.calls) != 2 || dispRunner.calls[0].args[3] != "send" || dispRunner.calls[1].args[3] != "send-key" {
 		t.Fatalf("unexpected rex calls: %+v", dispRunner.calls)
+	}
+
+	// Ctrl-K (\x0b) sends `rex send-key ... ctrl+k` without trailing enter.
+	dispRunner.calls = nil
+	if err := disp.SendRexInput(context.Background(), "local", "FD-App", "blk-1", "\x0b"); err != nil {
+		t.Fatalf("SendRexInput Ctrl-K: %v", err)
+	}
+	if len(dispRunner.calls) != 1 || dispRunner.calls[0].args[3] != "send-key" || dispRunner.calls[0].args[len(dispRunner.calls[0].args)-1] != "ctrl+k" {
+		t.Fatalf("unexpected Ctrl-K rex calls: %+v", dispRunner.calls)
+	}
+
+	// Esc (\x1b) sends `rex send-key ... esc` without trailing enter.
+	dispRunner.calls = nil
+	if err := disp.SendRexInput(context.Background(), "local", "FD-App", "blk-1", "\x1b"); err != nil {
+		t.Fatalf("SendRexInput Esc: %v", err)
+	}
+	if len(dispRunner.calls) != 1 || dispRunner.calls[0].args[3] != "send-key" || dispRunner.calls[0].args[len(dispRunner.calls[0].args)-1] != "esc" {
+		t.Fatalf("unexpected Esc rex calls: %+v", dispRunner.calls)
+	}
+
+	// Bare CR (\r) sends `rex send-key ... enter` without `rex send`.
+	dispRunner.calls = nil
+	if err := disp.SendRexInput(context.Background(), "local", "FD-App", "blk-1", "\r"); err != nil {
+		t.Fatalf("SendRexInput CR: %v", err)
+	}
+	if len(dispRunner.calls) != 1 || dispRunner.calls[0].args[3] != "send-key" || dispRunner.calls[0].args[len(dispRunner.calls[0].args)-1] != "enter" {
+		t.Fatalf("unexpected CR rex calls: %+v", dispRunner.calls)
 	}
 
 	if err := disp.SendEscalationReply(context.Background(), web.PendingApproval{
