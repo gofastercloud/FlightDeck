@@ -276,3 +276,93 @@ func TestLoadAcornPublishingAndCodingStandards(t *testing.T) {
 		t.Fatalf("unexpected coding tier order: %+v", coding.Layers)
 	}
 }
+
+func TestWebAgencyAcornStandardsAndCredentialDenylist(t *testing.T) {
+	tmp := t.TempDir()
+	orgDir := filepath.Join(tmp, "org-pack")
+	repoDir := filepath.Join(tmp, "repo")
+	xdgDir := filepath.Join(tmp, "xdg")
+	homeDir := filepath.Join(tmp, "home")
+	for _, d := range []string{
+		orgDir,
+		filepath.Join(repoDir, ".bsq"),
+		filepath.Join(xdgDir, "bsq"),
+		filepath.Join(homeDir, ".ssh"),
+		filepath.Join(homeDir, ".aws"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(orgDir, "standards.md"), []byte("Org coding standard."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".bsq", "standards.md"), []byte("Repo coding standard."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orgDir, "publishing-standards.md"), []byte("Org publishing standard."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".bsq", "publishing-standards.md"), []byte("Repo publishing standard."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env := testEnvLookup(map[string]string{
+		"XDG_CONFIG_HOME": xdgDir,
+		"HOME":            homeDir,
+	})
+
+	webAcorn, err := acorn.Load("web-agency", acorn.LoadOptions{XDGConfigHome: xdgDir})
+	if err != nil {
+		t.Fatalf("Load(web-agency) error = %v", err)
+	}
+	if !webAcorn.Manifest.GrantDefaults.AllowWebResearch {
+		t.Fatalf("expected web-agency allow_web_research=true")
+	}
+
+	coding, err := LoadAcornCodingStandards(webAcorn, repoDir, orgDir, env)
+	if err != nil {
+		t.Fatalf("LoadAcornCodingStandards(web-agency) error = %v", err)
+	}
+	if coding.Kind != "coding" || len(coding.Layers) != 3 {
+		t.Fatalf("unexpected coding layers: kind=%q len=%d", coding.Kind, len(coding.Layers))
+	}
+	if coding.Layers[0].Tier != standards.TierOrg || coding.Layers[1].Tier != standards.TierRepo || coding.Layers[2].Tier != standards.TierBuiltin {
+		t.Fatalf("unexpected coding tier order: %+v", coding.Layers)
+	}
+
+	pub, err := LoadAcornPublishingStandards(webAcorn, repoDir, orgDir, env)
+	if err != nil {
+		t.Fatalf("LoadAcornPublishingStandards(web-agency) error = %v", err)
+	}
+	if pub.Kind != "publishing" || len(pub.Layers) != 3 {
+		t.Fatalf("unexpected publishing layers: kind=%q len=%d", pub.Kind, len(pub.Layers))
+	}
+	if pub.Layers[0].Tier != standards.TierOrg || pub.Layers[1].Tier != standards.TierRepo || pub.Layers[2].Tier != standards.TierBuiltin {
+		t.Fatalf("unexpected publishing tier order: %+v", pub.Layers)
+	}
+
+	// Unconditional credential denylist must remain enforced even when allow_web_research=true.
+	for _, credPath := range []string{
+		filepath.Join(homeDir, ".ssh", "id_rsa"),
+		filepath.Join(homeDir, ".aws", "credentials"),
+		filepath.Join(repoDir, ".env"),
+	} {
+		req := PolicyRequest{
+			Role:     RoleBuilder,
+			Cwd:      repoDir,
+			HomeDir:  homeDir,
+			ToolName: "read_file",
+			Args:     map[string]any{"Path": credPath},
+		}
+		ApplyAcornGrantDefaults(&req, webAcorn)
+		if !req.AcornAllowWebResearch {
+			t.Fatalf("expected AcornAllowWebResearch=true")
+		}
+		dec := EvaluatePolicy(req)
+		if dec.Allowed {
+			t.Fatalf("expected credential path %q to be denied even with allow_web_research=true", credPath)
+		}
+	}
+}
