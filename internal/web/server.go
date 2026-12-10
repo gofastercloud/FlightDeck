@@ -118,6 +118,7 @@ func (DefaultFleetProvider) Discover(_ context.Context, project string) flightde
 // ServerDependencies groups injectable subsystems for Server.
 type ServerDependencies struct {
 	Fleet         FleetProvider
+	Stats         StatsProvider
 	Approvals     *ApprovalEngine
 	Docs          DocBackend
 	Chat          *ChatBridge
@@ -133,6 +134,7 @@ type ServerDependencies struct {
 type Server struct {
 	cfg       Config
 	fleet     FleetProvider
+	stats     StatsProvider
 	approvals *ApprovalEngine
 	docs      DocBackend
 	chat      *ChatBridge
@@ -155,6 +157,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	fleet := deps.Fleet
 	if fleet == nil {
 		fleet = DefaultFleetProvider{}
+	}
+	stats := deps.Stats
+	if stats == nil {
+		stats = DefaultStatsProvider{}
 	}
 	approvals := deps.Approvals
 	if approvals == nil {
@@ -181,6 +187,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	s := &Server{
 		cfg:       cfg,
 		fleet:     fleet,
+		stats:     stats,
 		approvals: approvals,
 		docs:      deps.Docs,
 		chat:      chat,
@@ -193,6 +200,8 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/fleet", s.handleFleet)
+	mux.HandleFunc("GET /api/stats", s.handleStats)
+	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs", s.handleListDocs)
