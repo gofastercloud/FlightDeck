@@ -1,7 +1,7 @@
 /* FlightDeck Service Worker — static shell cache, Web Push & Badging. */
 'use strict';
 
-const CACHE_NAME = 'flightdeck-shell-v3';
+const CACHE_NAME = 'flightdeck-shell-v4';
 const API_SEGMENT = 'api/';
 const INDEX_PATH = './index.html';
 const DEFAULT_DEEP_LINK = './';
@@ -124,6 +124,9 @@ self.addEventListener('push', (event) => {
   event.waitUntil(Promise.all(tasks));
 });
 
+// Notification taps are navigation-only: they open/focus the PWA at a deep
+// link. They never issue approval requests; approving needs an explicit tap
+// on the in-app Approve button.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};

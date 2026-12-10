@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -42,6 +43,8 @@ type webRuntimeDeps struct {
 	HTTPClient        *http.Client
 	DaemonOpts     *DaemonOptions
 	DiscoverOrigin func() string
+	// GitEmail returns `git config --get user.email`; injectable for tests.
+	GitEmail func() string
 }
 
 func runWebCmd(args []string, stdout, stderr io.Writer) int {
@@ -108,6 +111,66 @@ func resolveOriginDiscoverer(deps webRuntimeDeps) func() string {
 	}
 }
 
+func resolveGitEmail(deps webRuntimeDeps) string {
+	if deps.GitEmail != nil {
+		return deps.GitEmail()
+	}
+	out, err := exec.Command("git", "config", "--get", "user.email").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// vapidMailtoFromEmail returns mailto:<email> when email has a real,
+// non-local domain; Apple APNs rejects localhost-style subjects.
+func vapidMailtoFromEmail(email string) string {
+	email = strings.TrimSpace(email)
+	if email == "" || strings.ContainsAny(email, " \t\r\n") || strings.Count(email, "@") != 1 {
+		return ""
+	}
+	at := strings.IndexByte(email, '@')
+	local, domain := email[:at], strings.ToLower(email[at+1:])
+	if local == "" || domain == "" || !strings.Contains(domain, ".") ||
+		strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") ||
+		strings.HasSuffix(domain, ".local") || strings.HasSuffix(domain, "localhost") {
+		return ""
+	}
+	return "mailto:" + email
+}
+
+// vapidHTTPSFromOrigin returns https://<host> for a public (non-IP,
+// non-localhost) HTTPS origin, or "".
+func vapidHTTPSFromOrigin(origin string) string {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil || u.Scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, "localhost") {
+		return ""
+	}
+	return "https://" + host
+}
+
+// resolveVAPIDSubject applies precedence: explicit -> git email -> https origin
+// -> localhost fallback. warn is non-empty only for the fallback.
+func resolveVAPIDSubject(explicit, gitEmail, origin string) (subject, warn string) {
+	if s := strings.TrimSpace(explicit); s != "" {
+		return s, ""
+	}
+	if s := vapidMailtoFromEmail(gitEmail); s != "" {
+		return s, ""
+	}
+	if s := vapidHTTPSFromOrigin(origin); s != "" {
+		return s, ""
+	}
+	return flightdeck.DefaultWebVAPIDSubject, "VAPID subject defaulted to " + flightdeck.DefaultWebVAPIDSubject +
+		"; Apple APNs will reject it. Set --vapid-subject, FLIGHTDECK_WEB_VAPID_SUBJECT, " +
+		"or git config user.email."
+}
+
 func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) int {
 	fs := flag.NewFlagSet("web serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -117,7 +180,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	pollFlag := fs.Duration("poll-interval", 0, "fleet and approval poll interval (default 2s)")
 	pushDelayFlag := fs.Duration("push-delay", 0, "anti-flap grace window before Web Push (default 1500ms)")
 	pushTTLFlag := fs.Duration("push-ttl", 0, "HTTP TTL for Web Push messages (default 1h)")
-	subjectFlag := fs.String("vapid-subject", "", "VAPID contact subject (default mailto:flightdeck@localhost)")
+	subjectFlag := fs.String("vapid-subject", "", "VAPID contact subject (default: mailto:<git user.email>, else https://<tailscale host>)")
 	biometricFlag := fs.String("biometric", "", "WebAuthn biometric gate mode: off|approvals|destructive (default off)")
 	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg --set-path <base-path> http://<listen> on startup")
 	projectFlag := fs.String("project", "", "optional project filter")
@@ -145,6 +208,13 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		return 1
 	}
 	cfg.BasePath = basePath
+
+	explicitSubject := flightdeck.ResolveStringConfig(*subjectFlag, *workdirFlag, flightdeck.EnvWebVAPIDSubject, "", getenv)
+	subject, warn := resolveVAPIDSubject(explicitSubject, resolveGitEmail(deps), cfg.PublicOrigin)
+	cfg.VAPIDSubject = subject
+	if warn != "" {
+		fmt.Fprintf(stderr, "flightdeck web serve: warning: %s\n", warn)
+	}
 
 	srv, approvals, sse, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
 	if err != nil {

@@ -497,3 +497,40 @@ func TestPushTestRoute(t *testing.T) {
 		t.Fatalf("expected only %s remaining after prune, got %+v", sub1Endpoint, remaining)
 	}
 }
+
+func TestResolveVAPIDSubjectPrecedence(t *testing.T) {
+	cases := []struct {
+		name, explicit, email, origin string
+		want                          string
+		wantWarn                      bool
+	}{
+		{"explicit wins", "mailto:ops@example.com", "me@example.org", "https://box.ts.net", "mailto:ops@example.com", false},
+		{"git email", "", "me@example.org", "https://box.ts.net", "mailto:me@example.org", false},
+		{"localhost email falls to origin", "", "me@localhost", "https://box.ts.net", "https://box.ts.net", false},
+		{".local email falls to origin", "", "me@mac.local", "https://box.ts.net:8443", "https://box.ts.net", false},
+		{"no-dot domain rejected", "", "me@corp", "https://box.ts.net", "https://box.ts.net", false},
+		{"whitespace email rejected", "", "me @example.org", "https://box.ts.net", "https://box.ts.net", false},
+		{"empty local rejected", "", "@example.org", "", flightdeck.DefaultWebVAPIDSubject, true},
+		{"IP origin rejected", "", "", "https://100.64.0.1", flightdeck.DefaultWebVAPIDSubject, true},
+		{"http origin rejected", "", "", "http://box.ts.net", flightdeck.DefaultWebVAPIDSubject, true},
+		{"fallback warns", "", "", "", flightdeck.DefaultWebVAPIDSubject, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, warn := resolveVAPIDSubject(tc.explicit, tc.email, tc.origin)
+			if got != tc.want {
+				t.Fatalf("subject = %q, want %q", got, tc.want)
+			}
+			if (warn != "") != tc.wantWarn {
+				t.Fatalf("warn = %q, wantWarn %v", warn, tc.wantWarn)
+			}
+		})
+	}
+}
+
+func TestResolveGitEmailInjectable(t *testing.T) {
+	got := resolveGitEmail(webRuntimeDeps{GitEmail: func() string { return "x@example.com" }})
+	if got != "x@example.com" {
+		t.Fatalf("got %q", got)
+	}
+}
