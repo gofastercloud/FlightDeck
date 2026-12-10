@@ -1,0 +1,49 @@
+{
+  "name": "software-architect",
+  "version": "0.1.0",
+  "description": "C4 architecture diagrams, TOGAF viewpoints and NFRs, SABSA trust boundaries, and MADR decision records with exact codebase anchors and a blind Architecture & Trade-Off Critic.",
+  "artifact_mode": "document",
+  "grant_defaults": {
+    "read_only_repo": true,
+    "allowed_write_globs": [
+      "architecture/**"
+    ],
+    "locked_globs": [
+      "architecture/principles.md",
+      "architecture/tech-radar.md"
+    ],
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "software-architect-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "software-architect",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "architecture/**"
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "mmdc"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "mmdc",
+        "required": false,
+        "install": "npm install -g @mermaid-js/mermaid-cli (optional Mermaid diagram renderer)"
+      }
+    ]
+  }
+}

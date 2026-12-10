@@ -204,6 +204,49 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		}
 	})
 
+	t.Run("software-architect pass", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+			t.Fatalf("write main.go: %v", err)
+		}
+		for _, sub := range []string{"architecture", "architecture/diagrams", "architecture/adrs"} {
+			if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+				t.Fatalf("mkdir %s: %v", sub, err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "architecture/README.md"), []byte("# Architecture\nSee `main.go:1-2`.\n"), 0o644); err != nil {
+			t.Fatalf("write README.md: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "architecture/diagrams/01-context.mmd"), []byte("flowchart LR\n  A --> B\n"), 0o644); err != nil {
+			t.Fatalf("write 01-context.mmd: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "architecture/adrs/ADR-001-init.md"), []byte("## Context\nC\n## Decision\nD\n## Consequences\nCo\n## Alternatives Considered\nA\n"), 0o644); err != nil {
+			t.Fatalf("write ADR-001-init.md: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "software-architect", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("software-architect fail json", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "architecture"), 0o755); err != nil {
+			t.Fatalf("mkdir architecture: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "software-architect", dir, "--json"}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), `"passed": false`) {
+			t.Fatalf("expected JSON passed=false, got:\n%s", out.String())
+		}
+	})
+
 	t.Run("studio-density pass", func(t *testing.T) {
 		dir := t.TempDir()
 		slidesDir := filepath.Join(dir, "slides")
