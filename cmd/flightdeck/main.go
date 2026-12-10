@@ -18,6 +18,7 @@
 //   flightdeck ls [--project <X>]             List active FD-* Rex sessions
 //   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
 //   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
+//   flightdeck upgrade [--check]              Upgrade flightdeck to the latest GitHub release
 //   flightdeck doctor [--backend agy|claude]  Verify local or remote FlightDeck environment & hooks
 //   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
 //   flightdeck version                        Print the flightdeck version
@@ -74,6 +75,7 @@ Subcommands:
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
   install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
+  upgrade  Upgrade flightdeck to the latest GitHub release (--check to check only)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
   retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude, --json, --jsonl)
   version  Print the flightdeck version (also --version, -v)`)
@@ -111,7 +113,7 @@ func main() {
 		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane FD-PM-<project> workspace, zero coding agents)")
 		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
-		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (auto-detected if unset)")
 		mergePolicyFlag := fs.String("merge-policy", os.Getenv("FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", os.Getenv("FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", os.Getenv("FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
@@ -121,10 +123,14 @@ func main() {
 		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
 		_ = fs.Parse(args)
 
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
-			os.Exit(1)
+		var backend flightdeck.Backend
+		if strings.TrimSpace(*backendFlag) != "" {
+			var err error
+			backend, err = flightdeck.ResolveBackend(*backendFlag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+				os.Exit(1)
+			}
 		}
 		mergePolicy, err := flightdeck.ResolveMergePolicy(*mergePolicyFlag)
 		if err != nil {
@@ -565,6 +571,29 @@ func main() {
 		}
 		if err := flightdeck.RunInstallBackend(*binPath, backend); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "upgrade":
+		fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+		checkFlag := fs.Bool("check", false, "check if a newer release is available without modifying the binary")
+		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend to refresh hooks for: agy or claude")
+		_ = fs.Parse(args)
+		var backend flightdeck.Backend
+		if strings.TrimSpace(*backendFlag) != "" {
+			b, err := flightdeck.ResolveBackend(*backendFlag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck upgrade: %v\n", err)
+				os.Exit(1)
+			}
+			backend = b
+		}
+		if err := flightdeck.RunUpgrade(flightdeck.UpgradeOptions{
+			CurrentVersion: Version,
+			CheckOnly:      *checkFlag,
+			Backend:        backend,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck upgrade: %v\n", err)
 			os.Exit(1)
 		}
 
