@@ -406,3 +406,78 @@ fi
 		t.Fatalf("up_next = %+v, want [#3]", report.UpNext)
 	}
 }
+
+func TestCollectSummary_MultiRepoIssueSovereigntyFormatting(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+
+	deps := SummaryDeps{
+		Now: func() time.Time { return now },
+		ResolveRepo: func(string) (string, error) {
+			return "", errors.New("no single master repo")
+		},
+		DiscoverFleet: func(opts FleetOptions) FleetReport {
+			return FleetReport{
+				Project: "alpha",
+				Sessions: []FleetSession{
+					{Host: "local", Session: "FD-api", Role: "orchestrator", State: "working", Project: "alpha", Repos: []string{"org/api"}},
+					{Host: "local", Session: "FD-web", Role: "orchestrator", State: "waiting", Project: "alpha", Repos: []string{"org/web"}},
+				},
+			}
+		},
+		FetchOpenPRs: func(_ context.Context, repo string) ([]PRItem, error) {
+			if repo == "org/api" {
+				return []PRItem{{Number: 15, Title: "API auth PR", State: "OPEN", HeadRefName: "feat/auth"}}, nil
+			}
+			return nil, nil
+		},
+		FetchMergedPRs: func(_ context.Context, repo string, _ int) ([]PRItem, error) {
+			if repo == "org/web" {
+				return []PRItem{{Number: 21, Title: "Web UI PR", State: "MERGED", MergedAt: now.Add(-1 * time.Hour)}}, nil
+			}
+			return nil, nil
+		},
+		FetchOpenIssues: func(_ context.Context, repo string) ([]SummaryIssue, error) {
+			if repo == "org/api" {
+				return []SummaryIssue{
+					{Number: 11, Title: "API dispatched", Labels: []IssueLabel{{Name: "dispatched"}}},
+					{Number: 12, Title: "API next", Labels: []IssueLabel{{Name: "P0"}, {Name: "ready"}}},
+				}, nil
+			}
+			return []SummaryIssue{
+				{Number: 22, Title: "Web blocked", Labels: []IssueLabel{{Name: "P1"}, {Name: "blocked"}}},
+			}, nil
+		},
+		FetchClosedIssues: func(_ context.Context, repo string, _ int) ([]SummaryIssue, error) {
+			if repo == "org/api" {
+				return []SummaryIssue{{Number: 10, Title: "API shipped issue", State: "CLOSED", ClosedAt: now.Add(-2 * time.Hour)}}, nil
+			}
+			return nil, nil
+		},
+		FetchReleases: func(context.Context, string, int) ([]SummaryRelease, error) { return nil, nil },
+		Getenv:        func(string) string { return "" },
+	}
+
+	report, err := CollectSummary(context.Background(), SummaryOptions{Project: "alpha", Workdir: dir, Limit: 5}, deps)
+	if err != nil {
+		t.Fatalf("CollectSummary: %v", err)
+	}
+	if len(report.Repos) != 2 || report.Repos[0] != "org/api" || report.Repos[1] != "org/web" {
+		t.Fatalf("Repos = %v, want [org/api org/web]", report.Repos)
+	}
+
+	text := FormatSummaryText(report)
+	for _, want := range []string{
+		"Summary: project alpha (2 repos)",
+		"[pr] web#21 Web UI PR",
+		"[issue] api#10 API shipped issue",
+		"[issue] api#11 API dispatched",
+		"[pr] api#15 API auth PR",
+		"[P0] api#12 API next",
+		"[P1] web#22 Web blocked",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("FormatSummaryText missing %q in:\n%s", want, text)
+		}
+	}
+}

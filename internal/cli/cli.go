@@ -322,7 +322,7 @@ func Main(argv []string, version string) int {
 		once := fs.Bool("once", false, "render once and exit")
 		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to FLIGHTDECK_ISSUES_POLL or 30s)")
 		limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to FLIGHTDECK_ISSUES_LIMIT or 50)")
-		projectFlag := fs.String("project", "", "project tag (defaults to Master/current repo; combine with --all-repos to aggregate)")
+		projectFlag := fs.String("project", "", "project tag (defaults to current repo; combine with --all-repos to aggregate)")
 		allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
 		var repoFlags stringSliceFlag
 		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
@@ -1261,8 +1261,15 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.Remo
 	skewFlag := fs.Duration("clock-skew-tolerance", 0, "allowable clock skew tolerance (0 resolves via FLIGHTDECK_CLOCK_SKEW_TOLERANCE)")
 	acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
 	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+	projectFlag := fs.String("project", "", "optional project tag to check multi-repo visibility and issue sovereignty")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+
+	project := strings.TrimSpace(*projectFlag)
+	if err := bsq.ValidateProjectName(project); err != nil {
+		fmt.Fprintf(stderr, "flightdeck doctor: %v\n", err)
+		return 1
 	}
 
 	backend, err := bsq.ResolveBackend(*backendFlag)
@@ -1300,6 +1307,7 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.Remo
 		BlinktAddr: os.Getenv("BLINKT_ADDR"),
 		Acorn:      strings.TrimSpace(*acornFlag),
 		OrgPackDir: strings.TrimSpace(*orgPackFlag),
+		Project:    project,
 	})
 	fmt.Fprint(stdout, bsq.RenderDoctor(results))
 	return bsq.DoctorExitCode(results)

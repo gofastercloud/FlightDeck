@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -295,7 +296,7 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if issuesBlk == nil || issuesBlk.Label != "issues" {
 			t.Fatalf("unexpected bottom-right right block: %+v", issuesBlk)
 		}
-		wantIssuesCmd := []string{"/usr/local/bin/flightdeck", "issues", "--project", "alpha", "--repo", "org/api", "--repo", "org/web"}
+		wantIssuesCmd := []string{"/usr/local/bin/flightdeck", "issues", "--project", "alpha", "--all-repos", "--repo", "org/api", "--repo", "org/web"}
 		if !slices.Equal(issuesBlk.Options.Command, wantIssuesCmd) {
 			t.Fatalf("issues cmd = %v, want %v", issuesBlk.Options.Command, wantIssuesCmd)
 		}
@@ -356,6 +357,9 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck fleet dash",
 		"flightdeck fleet send",
 		"GitHub Issues Roadmap & Backlog",
+		"Per-Repo Issue Sovereignty",
+		"gh issue ... -R <owner>/<repo>",
+		"NEVER** store private-repo roadmap items",
 		"Full issue-tracking autonomy (without asking)",
 		"gh issue",
 		"gh label",
@@ -387,6 +391,11 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 			t.Errorf("flightdeck-pm.md missing %q", needle)
 		}
 	}
+	for _, forbidden := range []string{"Master repo", "Master issue", "Master-repo"} {
+		if strings.Contains(agyText, forbidden) {
+			t.Errorf("flightdeck-pm.md must not contain %q", forbidden)
+		}
+	}
 
 	claudePath, err := EnsureClaudePMRules(home)
 	if err != nil {
@@ -408,6 +417,9 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck fleet dash",
 		"flightdeck fleet send",
 		"GitHub Issues Roadmap & Backlog",
+		"Per-Repo Issue Sovereignty",
+		"gh issue ... -R <owner>/<repo>",
+		"NEVER** store private-repo roadmap items",
 		"Full issue-tracking autonomy (without asking)",
 		"gh issue",
 		"gh label",
@@ -437,6 +449,11 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 	} {
 		if !strings.Contains(claudeText, needle) {
 			t.Errorf("claude flightdeck-pm.md missing %q", needle)
+		}
+	}
+	for _, forbidden := range []string{"Master repo", "Master issue", "Master-repo"} {
+		if strings.Contains(claudeText, forbidden) {
+			t.Errorf("claude flightdeck-pm.md must not contain %q", forbidden)
 		}
 	}
 }
@@ -480,7 +497,9 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"flightdeck fleet dash",
 		"flightdeck fleet send",
 		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
-		"Master-repo GitHub Issues",
+		"Per-Repo Issue Sovereignty",
+		"HARD PRIVACY GUARDRAIL",
+		"gh issue ... -R <owner>/<repo>",
 		"gh issue",
 		"roadmap",
 		"dispatched",
@@ -491,6 +510,9 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("session-start PM message missing %q in %q", needle, msg)
 		}
+	}
+	if strings.Contains(msg, "Master-repo") || strings.Contains(msg, "Master repo") || strings.Contains(msg, "Master issue") {
+		t.Errorf("did not expect Master-repo/Master issue reference in PM session-start: %q", msg)
 	}
 	if strings.Contains(msg, "YOLO MODE ACTIVE") {
 		t.Errorf("did not expect YOLO MODE ACTIVE in non-YOLO PM session-start: %q", msg)
@@ -723,5 +745,96 @@ func TestBuildPMSessionCreateRequest_PreservesRoleAndProjectEnv(t *testing.T) {
 		if blk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
 			t.Errorf("block %q FLIGHTDECK_PROJECT = %q, want alpha", name, blk.Options.Env["FLIGHTDECK_PROJECT"])
 		}
+	}
+}
+
+func TestCheckMixedRepoVisibility(t *testing.T) {
+	t.Run("mixed public and private triggers warning", func(t *testing.T) {
+		report := CheckMixedRepoVisibility(context.Background(), []string{"org/public-oss", "org/private-infra", "org/public-oss"}, func(_ context.Context, repo string) (bool, error) {
+			return repo == "org/private-infra", nil
+		})
+		if !report.Mixed {
+			t.Fatalf("expected Mixed=true, got %+v", report)
+		}
+		warn := FormatMixedVisibilityWarning("alpha", report)
+		for _, want := range []string{
+			"PRIVACY GUARDRAIL",
+			`project "alpha"`,
+			"public=[org/public-oss]",
+			"private=[org/private-infra]",
+			"Per-Repo Issue Sovereignty",
+		} {
+			if !strings.Contains(warn, want) {
+				t.Errorf("warning missing %q: %s", want, warn)
+			}
+		}
+	})
+
+	t.Run("all public does not warn", func(t *testing.T) {
+		report := CheckMixedRepoVisibility(context.Background(), []string{"org/a", "org/b"}, func(context.Context, string) (bool, error) {
+			return false, nil
+		})
+		if report.Mixed || FormatMixedVisibilityWarning("alpha", report) != "" {
+			t.Fatalf("expected no mixed warning for all-public, got %+v", report)
+		}
+	})
+
+	t.Run("all private does not warn", func(t *testing.T) {
+		report := CheckMixedRepoVisibility(context.Background(), []string{"org/a", "org/b"}, func(context.Context, string) (bool, error) {
+			return true, nil
+		})
+		if report.Mixed || FormatMixedVisibilityWarning("alpha", report) != "" {
+			t.Fatalf("expected no mixed warning for all-private, got %+v", report)
+		}
+	})
+
+	t.Run("offline errors degrade gracefully without warning", func(t *testing.T) {
+		report := CheckMixedRepoVisibility(context.Background(), []string{"org/a", "org/b"}, func(context.Context, string) (bool, error) {
+			return false, errors.New("gh: network unreachable")
+		})
+		if report.Mixed || len(report.UnknownRepos) != 2 || FormatMixedVisibilityWarning("alpha", report) != "" {
+			t.Fatalf("expected graceful offline degradation, got %+v", report)
+		}
+	})
+}
+
+func TestPMMixedVisibilityHookWarning(t *testing.T) {
+	env := func(string) string { return "" }
+
+	mixedDeps := hookDeps{
+		detectProjectRepos: func(string, []string, FleetOptions) []string {
+			return []string{"org/public-oss", "org/private-core"}
+		},
+		repoVisibilityFetcher: func(_ context.Context, repo string) (bool, error) {
+			return repo == "org/private-core", nil
+		},
+	}
+	warn := pmMixedVisibilityHookWarning("alpha", env, mixedDeps)
+	if !strings.Contains(warn, "PRIVACY GUARDRAIL") || !strings.Contains(warn, "org/private-core") {
+		t.Fatalf("expected mixed visibility warning in PM hook, got %q", warn)
+	}
+
+	uniformDeps := hookDeps{
+		detectProjectRepos: func(string, []string, FleetOptions) []string {
+			return []string{"org/a", "org/b"}
+		},
+		repoVisibilityFetcher: func(context.Context, string) (bool, error) {
+			return false, nil
+		},
+	}
+	if got := pmMixedVisibilityHookWarning("alpha", env, uniformDeps); got != "" {
+		t.Fatalf("expected empty warning for uniform visibility, got %q", got)
+	}
+
+	offlineDeps := hookDeps{
+		detectProjectRepos: func(string, []string, FleetOptions) []string {
+			return []string{"org/a", "org/b"}
+		},
+		repoVisibilityFetcher: func(context.Context, string) (bool, error) {
+			return false, errors.New("offline")
+		},
+	}
+	if got := pmMixedVisibilityHookWarning("alpha", env, offlineDeps); got != "" {
+		t.Fatalf("expected empty warning when offline, got %q", got)
 	}
 }

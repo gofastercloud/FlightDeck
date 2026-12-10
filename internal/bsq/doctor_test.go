@@ -1162,3 +1162,74 @@ func TestCheckGHApp(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckProjectVisibility_MixedUniformAndOffline(t *testing.T) {
+	detect := func(string, []string, FleetOptions) []string {
+		return []string{"org/public-oss", "org/private-infra"}
+	}
+
+	t.Run("mixed public and private emits CheckWarn without failing", func(t *testing.T) {
+		res := checkProjectVisibility(DoctorOptions{
+			Project:            "alpha",
+			DetectProjectRepos: detect,
+			RepoVisibilityFetcher: func(_ context.Context, repo string) (bool, error) {
+				return repo == "org/private-infra", nil
+			},
+		}, t.TempDir(), func(string) string { return "" })
+
+		if len(res) != 1 || res[0].Name != "project-visibility" || res[0].Status != CheckWarn {
+			t.Fatalf("unexpected check result: %+v", res)
+		}
+		if !strings.Contains(res[0].Detail, "PRIVACY GUARDRAIL") {
+			t.Fatalf("expected PRIVACY GUARDRAIL in detail: %s", res[0].Detail)
+		}
+		if DoctorExitCode(res) != 0 {
+			t.Fatalf("expected DoctorExitCode=0 for CheckWarn, got %d", DoctorExitCode(res))
+		}
+	})
+
+	t.Run("uniform public emits CheckPass", func(t *testing.T) {
+		res := checkProjectVisibility(DoctorOptions{
+			Project:            "alpha",
+			DetectProjectRepos: detect,
+			RepoVisibilityFetcher: func(context.Context, string) (bool, error) {
+				return false, nil
+			},
+		}, t.TempDir(), func(string) string { return "" })
+
+		if len(res) != 1 || res[0].Status != CheckPass {
+			t.Fatalf("expected CheckPass for uniform public, got %+v", res)
+		}
+	})
+
+	t.Run("uniform private emits CheckPass", func(t *testing.T) {
+		res := checkProjectVisibility(DoctorOptions{
+			Project:            "alpha",
+			DetectProjectRepos: detect,
+			RepoVisibilityFetcher: func(context.Context, string) (bool, error) {
+				return true, nil
+			},
+		}, t.TempDir(), func(string) string { return "" })
+
+		if len(res) != 1 || res[0].Status != CheckPass {
+			t.Fatalf("expected CheckPass for uniform private, got %+v", res)
+		}
+	})
+
+	t.Run("offline degrades gracefully with CheckPass", func(t *testing.T) {
+		res := checkProjectVisibility(DoctorOptions{
+			Project:            "alpha",
+			DetectProjectRepos: detect,
+			RepoVisibilityFetcher: func(context.Context, string) (bool, error) {
+				return false, errors.New("gh unavailable")
+			},
+		}, t.TempDir(), func(string) string { return "" })
+
+		if len(res) != 1 || res[0].Status != CheckPass || !strings.Contains(res[0].Detail, "offline") {
+			t.Fatalf("expected graceful CheckPass offline, got %+v", res)
+		}
+		if DoctorExitCode(res) != 0 {
+			t.Fatalf("expected DoctorExitCode=0 offline, got %d", DoctorExitCode(res))
+		}
+	})
+}
