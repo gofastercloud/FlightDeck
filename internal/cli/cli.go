@@ -8,6 +8,7 @@
 //   bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
 //   bsq summary [N] [flags]            Executive summary of Shipped, In Flight, and Up Next
+//   bsq stats [flags]                  Delivery, Critic quality, code quality, and token rollups
 //   bsq tests [WORKDIR]                Auto-updating project test dashboard
 //   bsq review [flags] [-- CMD...]     Toggle minimisable floating review layer
 //   bsq clip [flags]                   Save, copy, or open unwrapped command snippet drawer
@@ -64,6 +65,7 @@ Subcommands:
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
   summary  Show executive summary of Shipped, In Flight, and Up Next ([N], --project <X>, --repo, --json)
+  stats    Show delivery, Critic quality, code quality, and token rollups (--scope, --project, --repo, --since, --json)
   tests    Run the auto-updating project test dashboard
   lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
@@ -665,6 +667,9 @@ func Main(argv []string, version string) int {
 
 	case "summary":
 		return runSummaryCmd(args, os.Stdout, os.Stderr, nil)
+
+	case "stats":
+		return runStatsCmd(args, os.Stdout, os.Stderr, nil)
 
 	case "retro":
 		return runRetroCmd(args, os.Stdout, os.Stderr)
