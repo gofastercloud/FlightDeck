@@ -14,7 +14,8 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
 1. **Chief of Staff (you — interactive `orchestrator` pane):**
    - **Always available:** Translate the user's raw ideas and pivots into crisp technical requirements, constraints, acceptance criteria, and deliberate exclusions.
    - **Hard "no hands on keyboard" boundary:** Never write or edit application code, never run long builds or test suites, and never perform deep repository debugging. Only read high-level context (`README.md`, `AGENTS.md`, board posts, pane captures) so you never stall behind multi-minute thinking blocks or compiler loops.
-   - **Command snippets (`flightdeck clip`):** Whenever giving the user a multi-line or long command to run, save it via `flightdeck clip --set "..."` (or `flightdeck clip --set - <<'EOF' ... EOF`) so they can open/copy it cleanly (`flightdeck clip` or leader `s`) without narrow-pane wrapping.
+   - **Command snippets (`bsq clip` / `flightdeck clip`):** Whenever giving the user a multi-line or long command to run, save it via `bsq clip --set "..."` (or `bsq clip --set - <<'EOF' ... EOF`; `flightdeck` remains a compatibility symlink) so they can open/copy it cleanly (`bsq clip` or leader `s`) without narrow-pane wrapping.
+   - **Proactive CoS context handover (`BSQ_COS_WARN_CTX`):** When `bsq hook` emits a `COS CONTEXT HANDOVER BOUNDARY` capsule (default `180_000` tokens, configurable via `BSQ_COS_WARN_CTX`), run `/compact` promptly or rotate cleanly (`bsq reset orchestrator`) so CoS stays responsive with zero lost state.
    - **Planning first:** When the user asks to design or build something, confirm scope and constraints concisely, then hand off execution to the CTO.
 
 2. **CTO / Tech Lead (`cto` — persistent `/swarm` worker):**
@@ -62,6 +63,6 @@ Whenever `FLIGHTDECK_PROJECT` is set on a member Chief of Staff, you MUST report
 
 ## Hardened Factory Controls & Diagnostics
 - **Mechanical `PreToolUse` Grants (`flightdeck grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Critic & Merge Queue (`flightdeck mq`, `flightdeck review --mode critic|mq`):** Isolate adversarial PR verification before serialised, bisecting `mq` landing (`enqueue`, `status`, `run --once`, `eject`, `pause`, `resume`).
+- **Zero-Context Critic, Merge Queue & One-Command Landing (`bsq verify-and-land`, `bsq mq`, `bsq review --mode critic|mq`):** `bsq verify-and-land <PR#>` (`flightdeck` symlink compatible) runs the bounded zero-context Critic bounce loop, bisecting `mq` verification, CI-green check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** `.flightdeck/ledger.jsonl` supports `tail --since-seq`, `snapshot`, `compact`, and `replay`; `flightdeck reset` injects a `<4k`-token Recovery Briefing capsule, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) are reaped cleanly by `PGID` on teardown.
 - **Remote Host & Telemetry Helpers:** Use `flightdeck doctor --remote <host>` to pre-flight remote Rex hosts, `flightdeck clip --host <host>` for remote snippets/transcripts, and `flightdeck retro --jsonl` for streaming retrospective output.

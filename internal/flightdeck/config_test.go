@@ -804,3 +804,47 @@ func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
 		t.Fatalf("bsq ledger preferred: ResolveLedgerDir = %q, want %q", got, want)
 	}
 }
+
+func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_COS_WARN_CTX=160000\nFLIGHTDECK_VERIFY_LAND_MAX_BOUNCES=4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_COS_WARN_CTX=170000\nBSQ_VERIFY_LAND_MAX_BOUNCES=5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	nilEnv := func(string) string { return "" }
+	if got := ResolveCoSWarnCtx(0, t.TempDir(), nilEnv); got != DefaultCoSWarnCtx {
+		t.Fatalf("default ResolveCoSWarnCtx = %d, want %d", got, DefaultCoSWarnCtx)
+	}
+	if got := ResolveVerifyLandMaxBounces(0, t.TempDir(), nilEnv); got != DefaultVerifyLandMaxBounces {
+		t.Fatalf("default ResolveVerifyLandMaxBounces = %d, want %d", got, DefaultVerifyLandMaxBounces)
+	}
+
+	if got := ResolveCoSWarnCtx(0, dir, nilEnv); got != 170_000 {
+		t.Fatalf(".bsq.env ResolveCoSWarnCtx = %d, want 170000", got)
+	}
+	if got := ResolveVerifyLandMaxBounces(0, dir, nilEnv); got != 5 {
+		t.Fatalf(".bsq.env ResolveVerifyLandMaxBounces = %d, want 5", got)
+	}
+
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_COS_WARN_CTX":          "140000",
+		"BSQ_COS_WARN_CTX":                 "190000",
+		"FLIGHTDECK_VERIFY_LAND_MAX_BOUNCES": "2",
+		"BSQ_VERIFY_LAND_MAX_BOUNCES":        "6",
+	})
+	if got := ResolveCoSWarnCtx(0, dir, env); got != 190_000 {
+		t.Fatalf("BSQ_ env ResolveCoSWarnCtx = %d, want 190000", got)
+	}
+	if got := ResolveVerifyLandMaxBounces(0, dir, env); got != 6 {
+		t.Fatalf("BSQ_ env ResolveVerifyLandMaxBounces = %d, want 6", got)
+	}
+	if got := ResolveCoSWarnCtx(125_000, dir, env); got != 125_000 {
+		t.Fatalf("explicit ResolveCoSWarnCtx = %d, want 125000", got)
+	}
+	if got := ResolveVerifyLandMaxBounces(2, dir, env); got != 2 {
+		t.Fatalf("explicit ResolveVerifyLandMaxBounces = %d, want 2", got)
+	}
+}

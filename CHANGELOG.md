@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-10
+
+### Added
+- **BorderSquirrel CLI (`bsq`) & `flightdeck` symlink compatibility**:
+  - Shipped the primary `bsq` binary alongside a `flightdeck` symlink shim so existing workflows, hooks, and scripts continue working seamlessly.
+- **`BSQ_*` dual-read configuration & state migration**:
+  - Added 6-tier precedence (`explicit` → `BSQ_*` → `FLIGHTDECK_*` → `.bsq.env` → `.flightdeck.env` → compiled defaults) and automatic `.bsq/` state resolution with legacy `.flightdeck/` fallback.
+- **`BSQ-*` commit trailers**:
+  - Updated commit-message hooks and merge-queue trailer extraction to emit canonical `BSQ-*` trailers while preserving compatibility with legacy `FlightDeck-*` trailers.
+- **BorderSquirrel PWA `/bsq` + `/flightdeck` dual-prefix & Face ID origin preservation**:
+  - Served the mobile PWA and API cleanly under both `/bsq` and `/flightdeck`, preserving WebAuthn/Face ID origin bindings across the transition.
+- **`bordersquirrel.io` website & mascot refresh**:
+  - Refreshed the landing page, install script, and BorderSquirrel mascot branding.
+- **`bsq verify-and-land <PR#>` (#106)**:
+  - Added an automated zero-context Critic bounce loop (bounded by `BSQ_VERIFY_LAND_MAX_BOUNCES`, default `3`), bisecting Merge Queue verification, GitHub CI checks, `Approved by CTO` comment, and `--squash --match-head-commit` landing (strictly omitting `--delete-branch`), with `human-approval` 4-line Escalation Card support, `--dry-run`, and concise YAML/JSON receipts.
+- **Proactive CoS context handover boundary (`BSQ_COS_WARN_CTX`) (#106)**:
+  - Added a bounded `<2k`-token handover capsule in `bsq hook` when the Chief of Staff crosses `BSQ_COS_WARN_CTX` (default `180_000` tokens), summarising active workers/CTOs, Merge Queue state, and parked/escalated items with cooldown dedupe and `/compact` or `bsq reset orchestrator` guidance.
+
 ## [v0.6.2] - 2026-12-10
 
 ### Fixed
