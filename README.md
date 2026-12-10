@@ -47,6 +47,23 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
 - **Zero-Context Adversarial Critic (`bsq review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes.
 - **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
 - **Crash-Durable Run Ledger & Watchdog (`bsq ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `bsq reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
+- **Pluggable Linters (`bsq lint`):** Auto-detected adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`), and JS/TS (`biome`/`eslint`, `tsc --noEmit`) plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push`:
+  ```bash
+  bsq lint [--workdir .] [--org-pack /path/to/pack] [--changed-only] [--skip-builtin] [--json]
+  ```
+
+## Always-On Watch, Orders, GitHub App & Org Packs
+
+- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) are persisted in the ledger:
+  ```bash
+  bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--max-concurrent 2] [--once] [--dry-run] [--json]
+  bsq watch daemon install             # install launchd / systemd --user daemon (hobby-pi friendly)
+  bsq orders list                      # inspect built-in and .bsq/orders.json schedules
+  bsq orders run --due                 # execute due recurring orders now
+  bsq orders daemon install            # install launchd / systemd --user orders timer
+  ```
+- **Native GitHub App Auth (Optional, `gh` CLI Fallback):** For unattended daemons (`bsq watch`, `bsq prs`, `bsq issues`, `bsq mq`), place `github-app.env` and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR` / `$XDG_CONFIG_HOME/bsq`) with `chmod 0600` and verify with `bsq doctor`. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
+- **Monotonic Organisation Packs (`--org-pack` / `BSQ_ORG_PACK_DIR`):** Point `bsq up`, `bsq review`, or `bsq lint` at a read-only org-pack directory containing `policy.json` (`forbidden_globs`, `required_checks`), `critic-rubric.md`, `linters.json`, and `skills/<name>/SKILL.md` (symlinked cleanly into `.agents/skills/` and `.claude/skills/`). Repo configs may tighten or extend org packs, never weaken them.
 
 ## Tailscale Push Approval PWA (`bsq web`)
 
@@ -146,9 +163,14 @@ bsq retro [--last 2] [--json|--jsonl]
 bsq grant <init-key|issue|verify|show>
 bsq mq <enqueue|status|run|eject|pause|resume>
 bsq ledger <tail|snapshot|compact|replay>
+bsq lint [--workdir .] [--org-pack DIR] [--changed-only] [--skip-builtin] [--json]
 bsq review --mode <pr|git|retro|builder|critic|mq>
 bsq clip <--set|--copy|--last-response|--drawer|--close>
 bsq reset [orchestrator|agents|fleet|prs|issues|tests]
+
+# Always-On Daemon & Orders
+bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
+bsq orders <list|run --due|daemon install>
 ```
 
 ## Configuration Precedence (4-Tier)
@@ -160,7 +182,7 @@ All BorderSquirrel configuration resolves in one order:
 3. **Per-repo `.bsq.env` / `.flightdeck.env`** (key=value in the repository root)
 4. **Documented default** (defined in `internal/flightdeck/config.go`)
 
-Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 
