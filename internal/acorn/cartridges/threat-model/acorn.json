@@ -1,0 +1,65 @@
+{
+  "name": "threat-model",
+  "version": "0.9.0",
+  "description": "STRIDE, OWASP Agentic Top 10 2026 (ASI01-ASI10), and CSA MAESTRO threat modelling with Mermaid DFDs, SARIF 2.1.0 / NIST OSCAL v1.2.1 outputs, and blind Red-Team Critic.",
+  "artifact_mode": "document",
+  "grant_defaults": {
+    "read_only_repo": true,
+    "allowed_write_globs": [
+      "security/**"
+    ],
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "threat-model-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "threat-model",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "security/**"
+        ]
+      },
+      {
+        "name": "oscal-cli",
+        "command": "oscal-cli",
+        "args": [
+          "validate",
+          "security/oscal"
+        ],
+        "severity": "advisory",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": [
+          "security/oscal/**"
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "oscal-cli",
+      "mmdc"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "oscal-cli",
+        "required": false,
+        "install": "brew install oscal-cli (optional NIST OSCAL v1.2.1 validator)"
+      },
+      {
+        "name": "mmdc",
+        "required": false,
+        "install": "npm install -g @mermaid-js/mermaid-cli (optional Mermaid DFD renderer)"
+      }
+    ]
+  }
+}
