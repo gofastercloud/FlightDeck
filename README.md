@@ -49,8 +49,8 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 | `flightdeck fleet read [--project <X>] [--since <N>] [--unread] [--mark-read] [--json]` | Read board messages (full history, since sequence `N`, or unread only) with optional cursor advancement and JSON output. |
 | `flightdeck fleet board [--project <X>] [--drawer] [--close] [--limit N]` | Render the Fleet Board in the terminal or toggle/close its full-width floating Rex drawer. |
 | `flightdeck fleet send [--project <X>] [--host <H>] [--direct] [--wake\|--no-wake] <session> <message...>` | Post to the Fleet Board by default, auto-waking `idle`/`waiting` targets on `[dispatch]` (`--wake`/`--no-wake` to override, `--direct` for raw `rex send` delivery). |
-| `flightdeck fleet status [--project <X>] [--json] [--local-only]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts. |
-| `flightdeck fleet dash [--project <X>] [--backend <agy\|claude>] [--interval 5s] [--quota-interval 60s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard with consolidated worker totals, `agy` quota/burn-rate summary, and `<N> unread` Fleet Board badge. |
+| `flightdeck fleet status [--project <X>] [--json] [--local-only] [--verbose]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts (`--verbose` expands `TESTS` with failing package, age, and staleness). |
+| `flightdeck fleet dash [--project <X>] [--backend <agy\|claude>] [--interval 5s] [--quota-interval 60s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard with consolidated worker totals, `agy` quota/burn-rate summary, and `inbox: <N> unread` Fleet Board badge. |
 | `flightdeck fleet retro [--project <X>] [--last N] [--json] [--local-only]` | Generate a unified cross-project retrospective across local and remote sessions. |
 
 ### Master-Repo GitHub Issues Roadmap & CoS → PM Reporting
@@ -242,6 +242,7 @@ All FlightDeck configuration follows a single precedence order: `CLI flag → en
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `arm64`, `3m` elsewhere)
+- `FLIGHTDECK_TESTS_STALE_AFTER`: Age threshold after which a failing or timed-out test result is marked `stale` in `flightdeck fleet status --verbose` and `flightdeck fleet dash` (default: `30m`; also read from `.flightdeck.env`)
 - `FLIGHTDECK_NATIVE_OSC7501`: Set to `1` to skip emitting OSC 7501 from `flightdeck hook` when the runtime handles it natively
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
 - `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` (falls back to deprecated `AGY_REPOS`)

@@ -749,11 +749,11 @@ func TestRenderFleetDash_UnreadBadgeWidth80(t *testing.T) {
 
 	out := RenderFleetDash(report, 80)
 	plain := stripTerminalEscapesForTest(out)
-	if !strings.Contains(plain, "2 unread") {
-		t.Errorf("RenderFleetDash missing '2 unread' badge:\n%s", plain)
+	if !strings.Contains(plain, "inbox: 2 unread") {
+		t.Errorf("RenderFleetDash missing 'inbox: 2 unread' badge:\n%s", plain)
 	}
-	if !strings.Contains(plain, "3 unread") {
-		t.Errorf("RenderFleetDash missing '3 unread' badge:\n%s", plain)
+	if !strings.Contains(plain, "inbox: 3 unread") {
+		t.Errorf("RenderFleetDash missing 'inbox: 3 unread' badge:\n%s", plain)
 	}
 	for i, rawLine := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		linePlain := stripTerminalEscapesForTest(rawLine)
@@ -1356,4 +1356,200 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			t.Fatalf("board message should remain persisted on wake failure, got msgs=%+v err=%v", msgs, readErr)
 		}
 	})
+}
+
+func TestParseTestsProgramStatusInfo(t *testing.T) {
+	t.Run("structured_title", func(t *testing.T) {
+		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","title":"at=2026-12-10T01:35:00Z;fail=pkg/foo (+1)","msg":"--- FAIL: TestBar (0.01s)"}]}`)
+		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
+		if status != "FAIL" || detail != "pkg/foo (+1)" {
+			t.Fatalf("got status=%q detail=%q, want FAIL, pkg/foo (+1)", status, detail)
+		}
+		if lastRun == nil || lastRun.UTC().Format(time.RFC3339) != "2026-12-10T01:35:00Z" {
+			t.Fatalf("got lastRun=%v, want 2026-12-10T01:35:00Z", lastRun)
+		}
+	})
+
+	t.Run("legacy_msg_fail_pkg_and_updated_at", func(t *testing.T) {
+		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo","updated_at":"2026-12-10T01:20:00Z"}]}`)
+		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
+		if status != "FAIL" || detail != "pkg/foo" {
+			t.Fatalf("got status=%q detail=%q, want FAIL, pkg/foo", status, detail)
+		}
+		if lastRun == nil || lastRun.UTC().Format(time.RFC3339) != "2026-12-10T01:20:00Z" {
+			t.Fatalf("got lastRun=%v, want 2026-12-10T01:20:00Z", lastRun)
+		}
+	})
+
+	t.Run("legacy_msg_test_name_and_timestamp", func(t *testing.T) {
+		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"--- FAIL: TestFoo (0.01s)","timestamp":"2026-12-10T01:10:00Z"}]}`)
+		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
+		if status != "FAIL" || detail != "TestFoo" {
+			t.Fatalf("got status=%q detail=%q, want FAIL, TestFoo", status, detail)
+		}
+		if lastRun == nil || lastRun.UTC().Format(time.RFC3339) != "2026-12-10T01:10:00Z" {
+			t.Fatalf("got lastRun=%v, want 2026-12-10T01:10:00Z", lastRun)
+		}
+	})
+}
+
+func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	freshRun := now.Add(-12 * time.Minute)
+	staleRun := now.Add(-45 * time.Minute)
+	passRun := now.Add(-2 * time.Minute)
+
+	report := FleetReport{
+		Project:     "Alpha",
+		GeneratedAt: now,
+		Sessions: []FleetSession{
+			{
+				Host:           "local",
+				Session:        "FD-Fresh",
+				Project:        "Alpha",
+				Role:           "orchestrator",
+				State:          "working",
+				OpenPRs:        1,
+				TestsStatus:    "FAIL",
+				TestsDetail:    "pkg/foo",
+				TestsLastRun:   &freshRun,
+				UnreadMessages: 1,
+			},
+			{
+				Host:         "local",
+				Session:      "FD-Stale",
+				Project:      "Alpha",
+				Role:         "orchestrator",
+				State:        "idle",
+				OpenPRs:      0,
+				TestsStatus:  "FAIL",
+				TestsDetail:  "pkg/bar",
+				TestsLastRun: &staleRun,
+			},
+			{
+				Host:         "local",
+				Session:      "FD-Pass",
+				Project:      "Alpha",
+				Role:         "orchestrator",
+				State:        "waiting",
+				OpenPRs:      0,
+				TestsStatus:  "PASS",
+				TestsLastRun: &passRun,
+			},
+		},
+	}
+
+	compact := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{Verbose: false, Now: now})
+	if !strings.Contains(compact, "inbox: 1 unread") {
+		t.Errorf("compact output missing 'inbox: 1 unread':\n%s", compact)
+	}
+	if strings.Contains(compact, "pkg/foo") || strings.Contains(compact, "45m ago") {
+		t.Errorf("compact output should not include verbose test context:\n%s", compact)
+	}
+
+	verbose := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{Verbose: true, Now: now})
+	for _, want := range []string{
+		"FAIL (pkg/foo, 12m ago)",
+		"FAIL (pkg/bar, 45m ago, stale)",
+		"PASS (2m ago)",
+		"inbox: 1 unread",
+	} {
+		if !strings.Contains(verbose, want) {
+			t.Errorf("verbose output missing %q:\n%s", want, verbose)
+		}
+	}
+
+	// Precedence: .flightdeck.env overrides default (10m marks 12m failure stale),
+	// and env var overrides .flightdeck.env (1h keeps 45m failure fresh).
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TESTS_STALE_AFTER=10m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fromFile := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{
+		Verbose: true,
+		Now:     now,
+		Workdir: dir,
+		Getenv:  func(string) string { return "" },
+	})
+	if !strings.Contains(fromFile, "FAIL (pkg/foo, 12m ago, stale)") {
+		t.Errorf(".flightdeck.env 10m threshold should mark 12m failure stale:\n%s", fromFile)
+	}
+
+	fromEnv := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{
+		Verbose: true,
+		Now:     now,
+		Workdir: dir,
+		Getenv: func(k string) string {
+			if k == EnvTestsStaleAfter {
+				return "1h"
+			}
+			return ""
+		},
+	})
+	if strings.Contains(fromEnv, "stale") {
+		t.Errorf("env 1h threshold should override .flightdeck.env and keep 45m failure fresh:\n%s", fromEnv)
+	}
+}
+
+func TestRenderFleetDashWithOptions_TestsContextWideAndNarrow(t *testing.T) {
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	freshRun := now.Add(-12 * time.Minute)
+	staleRun := now.Add(-45 * time.Minute)
+
+	report := FleetReport{
+		Project:     "Alpha",
+		GeneratedAt: now,
+		Sessions: []FleetSession{
+			{
+				Host:         "local",
+				Session:      "FD-Fresh",
+				Role:         "orchestrator",
+				State:        "working",
+				OpenPRs:      1,
+				TestsStatus:  "FAIL",
+				TestsDetail:  "pkg/foo",
+				TestsLastRun: &freshRun,
+			},
+			{
+				Host:         "local",
+				Session:      "FD-Stale",
+				Role:         "orchestrator",
+				State:        "idle",
+				OpenPRs:      0,
+				TestsStatus:  "FAIL",
+				TestsDetail:  "pkg/bar",
+				TestsLastRun: &staleRun,
+			},
+		},
+	}
+
+	wide := RenderFleetDashWithOptions(report, FleetDashRenderOptions{Width: 130, Now: now})
+	widePlain := stripTerminalEscapesForTest(wide)
+	if !strings.Contains(widePlain, "FAIL (pkg/foo, 12m ago)") {
+		t.Errorf("wide dash missing inline fresh FAIL context:\n%s", widePlain)
+	}
+	if !strings.Contains(widePlain, "FAIL (pkg/bar, 45m ago, stale)") && !strings.Contains(widePlain, "FAIL (pkg/bar, 45m ago, s…") {
+		t.Errorf("wide dash missing inline stale FAIL context:\n%s", widePlain)
+	}
+	if !strings.Contains(wide, "\033[31mFAIL (pkg/foo, 12m ago)") {
+		t.Errorf("wide dash missing red colour for fresh FAIL:\n%q", wide)
+	}
+	if !strings.Contains(wide, "\033[2;31mFAIL (pkg/bar,") {
+		t.Errorf("wide dash missing dim-red colour for stale FAIL:\n%q", wide)
+	}
+
+	narrow := RenderFleetDashWithOptions(report, FleetDashRenderOptions{Width: 80, Now: now})
+	narrowPlain := stripTerminalEscapesForTest(narrow)
+	if !strings.Contains(narrowPlain, "FAIL*") {
+		t.Errorf("narrow dash should mark stale FAIL with FAIL*:\n%s", narrowPlain)
+	}
+	if !strings.Contains(narrowPlain, "FAIL (pkg/foo") {
+		t.Errorf("narrow dash should preserve FAIL detail in STATUS / ALERT:\n%s", narrowPlain)
+	}
+	for i, rawLine := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
+		linePlain := stripTerminalEscapesForTest(rawLine)
+		if w := utf8.RuneCountInString(linePlain); w > 80 {
+			t.Errorf("narrow line %d exceeds width 80 (got %d): %q", i+1, w, linePlain)
+		}
+	}
 }

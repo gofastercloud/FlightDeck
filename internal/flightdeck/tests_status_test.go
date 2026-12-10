@@ -242,3 +242,91 @@ func TestIsNoGoPackagesOutput(t *testing.T) {
 		t.Fatal("did not expect build failure to match no-packages check")
 	}
 }
+
+func decodeOSCField(t *testing.T, kv map[string]string, key string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(kv[key])
+	if err != nil {
+		t.Fatalf("decode %s %q: %v", key, kv[key], err)
+	}
+	return string(raw)
+}
+
+func TestFormatTestStatusOSC_TitleMetadata(t *testing.T) {
+	runAt := time.Date(2026, 12, 10, 1, 35, 0, 0, time.UTC)
+
+	t.Run("pass_with_lastrun", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status:   "PASS",
+			Duration: 1500 * time.Millisecond,
+			LastRun:  runAt,
+		})
+		kv := parseSingleOSC7501(t, seq)
+		title := decodeOSCField(t, kv, "title")
+		if title != "at=2026-12-10T01:35:00Z" {
+			t.Fatalf("title = %q, want at=2026-12-10T01:35:00Z", title)
+		}
+		if len(title) > 192 {
+			t.Fatalf("title length %d > 192", len(title))
+		}
+	})
+
+	t.Run("fail_single_pkg", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status:  "FAIL",
+			LastRun: runAt,
+			Output:  "--- FAIL: TestFoo (0.01s)\nFAIL\tgithub.com/org/repo/pkg/foo\t0.12s\n",
+		})
+		kv := parseSingleOSC7501(t, seq)
+		title := decodeOSCField(t, kv, "title")
+		want := "at=2026-12-10T01:35:00Z;fail=pkg/foo"
+		if title != want {
+			t.Fatalf("title = %q, want %q", title, want)
+		}
+	})
+
+	t.Run("fail_multi_pkg_dedup", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status:  "FAIL",
+			LastRun: runAt,
+			Output: strings.Join([]string{
+				"FAIL\tgithub.com/org/repo/pkg/foo\t0.12s",
+				"FAIL\tgithub.com/org/repo/pkg/foo [build failed]",
+				"FAIL\tgithub.com/org/repo/pkg/bar\t0.05s",
+				"FAIL\tgithub.com/org/repo/cmd/app\t0.08s",
+			}, "\n"),
+		})
+		kv := parseSingleOSC7501(t, seq)
+		title := decodeOSCField(t, kv, "title")
+		want := "at=2026-12-10T01:35:00Z;fail=pkg/foo (+2)"
+		if title != want {
+			t.Fatalf("title = %q, want %q", title, want)
+		}
+	})
+
+	t.Run("fail_fallback_to_test_name", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status: "FAIL",
+			Output: "=== RUN TestFoo\n--- FAIL: TestFoo (0.01s)\n    boom\n",
+		})
+		kv := parseSingleOSC7501(t, seq)
+		title := decodeOSCField(t, kv, "title")
+		if title != "fail=TestFoo" {
+			t.Fatalf("title = %q, want fail=TestFoo", title)
+		}
+	})
+
+	t.Run("fail_pytest_target", func(t *testing.T) {
+		seq := FormatTestStatusOSC(TestResult{
+			Status:  "FAIL",
+			LastRun: runAt,
+			Output:  "FAILED tests/test_auth.py::test_login - AssertionError\n",
+		})
+		kv := parseSingleOSC7501(t, seq)
+		title := decodeOSCField(t, kv, "title")
+		want := "at=2026-12-10T01:35:00Z;fail=tests/test_auth.py"
+		if title != want {
+			t.Fatalf("title = %q, want %q", title, want)
+		}
+	})
+}

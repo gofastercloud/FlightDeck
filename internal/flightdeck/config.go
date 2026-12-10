@@ -31,6 +31,13 @@ const (
 
 	// DefaultPMReportCooldown is the default cooldown between PM reporting reminders.
 	DefaultPMReportCooldown = 15 * time.Minute
+
+	// EnvTestsStaleAfter configures the age threshold after which a failing or timed-out
+	// test result is marked stale in `flightdeck fleet status` and `flightdeck fleet dash`.
+	EnvTestsStaleAfter = "FLIGHTDECK_TESTS_STALE_AFTER"
+
+	// DefaultTestsStaleAfter is the default staleness threshold for test results.
+	DefaultTestsStaleAfter = 30 * time.Minute
 )
 
 func resolveGetenv(getenv func(string) string) func(string) string {

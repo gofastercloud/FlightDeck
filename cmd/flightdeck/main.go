@@ -772,7 +772,7 @@ func fleetUsage() {
 	fmt.Fprintln(os.Stderr, `Usage: flightdeck fleet <subcommand> [flags]
 
 Subcommands:
-  status  Show cross-host fleet sessions (--project <X>, --json, --local-only)
+  status  Show cross-host fleet sessions (--project <X>, --json, --local-only, --verbose)
   dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 5s, --quota-interval 60s, --once, --local-only)
   send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
@@ -795,6 +795,7 @@ func runFleetCmd(args []string) {
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		jsonOut := fs.Bool("json", false, "output FleetReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
+		verbose := fs.Bool("verbose", false, "show test failure context and age in TESTS column")
 		_ = fs.Parse(rest)
 
 		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -815,7 +816,10 @@ func runFleetCmd(args []string) {
 			fmt.Println(string(data))
 			return
 		}
-		fmt.Print(flightdeck.RenderFleetStatus(report))
+		fmt.Print(flightdeck.RenderFleetStatusWithOptions(report, flightdeck.FleetStatusRenderOptions{
+			Verbose: *verbose,
+			Workdir: ".",
+		}))
 
 	case "retro":
 		fs := flag.NewFlagSet("fleet retro", flag.ExitOnError)
@@ -909,6 +913,7 @@ func runFleetCmd(args []string) {
 				Width:   w,
 				Backend: backend,
 				Quota:   quota,
+				Workdir: ".",
 			})
 			if !*once {
 				fmt.Print("\033[H\033[2J")
