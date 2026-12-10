@@ -113,6 +113,7 @@ func Main(argv []string, version string) int {
 		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
 		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (auto-detected if unset)")
+		runtimeFlag := fs.String("runtime", flightdeck.LookupEnvDual(nil, flightdeck.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
 		mergePolicyFlag := fs.String("merge-policy", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
 		cosModel := fs.String("cos-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
 		ctoModel := fs.String("cto-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
@@ -143,6 +144,10 @@ func Main(argv []string, version string) int {
 		if len(rest) > 0 {
 			workdir = rest[0]
 			repos = rest[1:]
+		}
+		if _, err := flightdeck.ResolveRuntime(*runtimeFlag, workdir, os.Getenv); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			return 1
 		}
 		project, err := flightdeck.ResolveProject(*projectFlag, workdir, os.Getenv)
 		if err != nil {

@@ -360,6 +360,13 @@ const (
 	EnvWebBiometric = "FLIGHTDECK_WEB_BIOMETRIC"
 	// DefaultWebBiometric is the default biometric gate mode.
 	DefaultWebBiometric = "off"
+
+	// --- RFC-003: Runtime Seam ---
+
+	// EnvRuntime configures the execution runtime driver ("rex" or "headless").
+	EnvRuntime = "FLIGHTDECK_RUNTIME"
+	// DefaultRuntime is the default execution runtime driver.
+	DefaultRuntime = "rex"
 )
 
 func stateRootForApp(getenv func(string) string, app string) string {
@@ -931,4 +938,17 @@ func ResolveCoSWarnCtx(explicit int64, workdir string, getenv func(string) strin
 // `bsq verify-and-land` using 6-tier precedence.
 func ResolveVerifyLandMaxBounces(explicit int64, workdir string, getenv func(string) string) int64 {
 	return ResolveInt64Config(explicit, workdir, EnvVerifyLandMaxBounces, DefaultVerifyLandMaxBounces, getenv)
+}
+
+// ResolveRuntime resolves and validates the execution runtime ("rex" or "headless")
+// using 6-tier precedence (explicit -> BSQ_RUNTIME -> FLIGHTDECK_RUNTIME ->
+// .bsq.env -> .flightdeck.env -> DefaultRuntime).
+func ResolveRuntime(explicit, workdir string, getenv func(string) string) (string, error) {
+	raw := strings.ToLower(strings.TrimSpace(ResolveStringConfig(explicit, workdir, EnvRuntime, DefaultRuntime, getenv)))
+	switch raw {
+	case "rex", "headless":
+		return raw, nil
+	default:
+		return "", fmt.Errorf("invalid %s %q: must be \"rex\" or \"headless\"", EnvRuntime, raw)
+	}
 }
