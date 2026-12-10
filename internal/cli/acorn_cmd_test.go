@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 )
 
 func setupTestAcornOrgPack(t *testing.T) string {
@@ -261,6 +263,66 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		}
 		if !strings.Contains(errBuf.String(), "loopback") {
 			t.Fatalf("expected loopback error on stderr, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("help exits 0 on acorn subcommands", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"--help"},
+			{"list", "--help"},
+			{"show", "--help"},
+			{"check", "--help"},
+		} {
+			var out, errBuf bytes.Buffer
+			code := runAcornCmd(args, &out, &errBuf)
+			if code != 0 {
+				t.Errorf("runAcornCmd(%v) = %d, want 0 (stderr: %s)", args, code, errBuf.String())
+			}
+		}
+	})
+
+	t.Run("hostmaster pass and advisory", func(t *testing.T) {
+		dir := t.TempDir()
+		postsDir := filepath.Join(dir, "posts")
+		if err := os.MkdirAll(postsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		post := "---\ntitle: \"Draft Post\"\ndate: 2026-12-10\ndraft: true\n---\n\n# Draft Post\n"
+		if err := os.WriteFile(filepath.Join(postsDir, "draft.md"), []byte(post), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "hostmaster", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "advisory: [draft-post]") {
+			t.Fatalf("expected advisory line on stdout, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("hostmaster fail and json", func(t *testing.T) {
+		dir := t.TempDir()
+		contentDir := filepath.Join(dir, "content")
+		if err := os.MkdirAll(contentDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(contentDir, "bad.md"), []byte("# Missing Frontmatter\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "hostmaster", "--json", dir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		var report acorn.HostmasterCheckReport
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+			t.Fatalf("unmarshal json: %v\n%s", err, out.String())
+		}
+		if report.Passed || report.FilesChecked != 1 || len(report.Findings) == 0 {
+			t.Fatalf("unexpected report: %+v", report)
 		}
 	})
 }
