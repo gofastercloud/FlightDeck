@@ -269,6 +269,9 @@ end
 
 local function discover_repos(scan_root)
   local root = expand_tilde(scan_root)
+  if root ~= "/" then
+    root = string.gsub(root, "/+$", "")
+  end
   local r = rex.exec({
     "find",
     root,
@@ -365,13 +368,14 @@ local function launch_workspace(yolo)
   local r, err = rex.exec(cmd, { timeout = 30 })
   if not r or not r.ok then
     local detail = format_exec_error(r, err)
+    local display_detail = string.gsub(detail, "[\r\n]+", " | ")
     local cmd_str = table.concat(cmd, " ")
     rex.ui.pick({
       title = "FlightDeck Launch Failed",
       items = {
         {
           id = "error",
-          title = detail,
+          title = display_detail,
           subtitle = cmd_str,
           icon = "terminal",
         },
