@@ -27,6 +27,7 @@ var (
 
 	backtickAnchorRe = regexp.MustCompile("`([^`\\s]+?):(\\d+)(?:-(\\d+))?`")
 	markdownAnchorRe = regexp.MustCompile(`\[[^\]]*\]\(([^()\s]+?)#L(\d+)(?:-L?(\d+))?\)`)
+	plainAnchorRe    = regexp.MustCompile(`([^\s` + "`" + `"'\(\)\[\],;<>]+?):(\d+)(?:-(\d+))?`)
 )
 
 var knownSourceExts = map[string]bool{
@@ -115,10 +116,10 @@ func CheckThreatModel(workdir string) ([]string, error) {
 
 		isSARIF := strings.HasSuffix(lowerName, ".sarif") || strings.HasSuffix(lowerName, ".sarif.json")
 		isMD := strings.HasSuffix(lowerName, ".md")
+		isYAML := strings.HasSuffix(lowerName, ".yaml") || strings.HasSuffix(lowerName, ".yml")
 		isMitreTarget := isMD || isSARIF ||
 			strings.HasSuffix(lowerName, ".json") ||
-			strings.HasSuffix(lowerName, ".yaml") ||
-			strings.HasSuffix(lowerName, ".yml")
+			isYAML
 
 		if !isSARIF && !isMD && !isMitreTarget {
 			return nil
@@ -130,13 +131,13 @@ func CheckThreatModel(workdir string) ([]string, error) {
 		}
 
 		if isSARIF {
-			diags = append(diags, validateSARIF(relSlash, data)...)
+			diags = append(diags, validateSARIF(relSlash, data, canonWorkdir, lineCountCache)...)
 		}
 		if isMitreTarget {
 			diags = append(diags, validateMitreIDs(relSlash, data)...)
 		}
-		if isMD {
-			diags = append(diags, validateCodeAnchors(relSlash, data, canonWorkdir, lineCountCache)...)
+		if isMD || isYAML {
+			diags = append(diags, validateCodeAnchors(relSlash, data, canonWorkdir, lineCountCache, isYAML)...)
 		}
 		return nil
 	})
@@ -158,7 +159,7 @@ func formatBlockingDiag(relFile string, line int, msg string) string {
 	return fmt.Sprintf("%s:%d:1: blocking: %s", relFile, line, msg)
 }
 
-func validateSARIF(relFile string, data []byte) []string {
+func validateSARIF(relFile string, data []byte, canonWorkdir string, lineCountCache map[string]int) []string {
 	var raw any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return []string{formatBlockingDiag(relFile, 1, fmt.Sprintf("invalid SARIF 2.1.0 JSON: %v", err))}
@@ -216,9 +217,100 @@ func validateSARIF(relFile string, data []byte) []string {
 			if strings.TrimSpace(msgText) == "" {
 				diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].message.text must be a non-empty string", i, j)))
 			}
+			diags = append(diags, validateSARIFLocations(relFile, i, j, resObj, canonWorkdir, lineCountCache)...)
 		}
 	}
 	return diags
+}
+
+func validateSARIFLocations(relFile string, runIdx, resIdx int, resObj map[string]any, canonWorkdir string, lineCountCache map[string]int) []string {
+	locsRaw, hasLocs := resObj["locations"]
+	if !hasLocs || locsRaw == nil {
+		return nil
+	}
+	locs, ok := locsRaw.([]any)
+	if !ok {
+		return []string{formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].locations must be an array", runIdx, resIdx))}
+	}
+
+	var diags []string
+	for k, locItem := range locs {
+		locObj, ok := locItem.(map[string]any)
+		if !ok {
+			diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].locations[%d] must be a JSON object", runIdx, resIdx, k)))
+			continue
+		}
+		physObj, ok := locObj["physicalLocation"].(map[string]any)
+		if !ok {
+			continue
+		}
+		artObj, ok := physObj["artifactLocation"].(map[string]any)
+		if !ok {
+			continue
+		}
+		uriRaw, _ := artObj["uri"].(string)
+		uri := strings.TrimSpace(uriRaw)
+		if uri == "" {
+			continue
+		}
+
+		regionObj, hasRegion := physObj["region"].(map[string]any)
+		if !hasRegion {
+			if _, msg := verifyAnchorFile(uri, canonWorkdir); msg != "" {
+				diags = append(diags, formatBlockingDiag(relFile, 1, msg))
+			}
+			continue
+		}
+
+		startVal, hasStart := regionObj["startLine"]
+		endVal, hasEnd := regionObj["endLine"]
+		if !hasStart && !hasEnd {
+			if _, msg := verifyAnchorFile(uri, canonWorkdir); msg != "" {
+				diags = append(diags, formatBlockingDiag(relFile, 1, msg))
+			}
+			continue
+		}
+
+		var start int
+		if hasStart {
+			var okInt bool
+			start, okInt = parseSARIFInt(startVal)
+			if !okInt {
+				diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].locations[%d].physicalLocation.region.startLine must be an integer", runIdx, resIdx, k)))
+				continue
+			}
+		} else {
+			diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].locations[%d].physicalLocation.region.endLine requires startLine", runIdx, resIdx, k)))
+			continue
+		}
+
+		var end int
+		if hasEnd {
+			var okInt bool
+			end, okInt = parseSARIFInt(endVal)
+			if !okInt {
+				diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("SARIF runs[%d].results[%d].locations[%d].physicalLocation.region.endLine must be an integer", runIdx, resIdx, k)))
+				continue
+			}
+			if end < 1 {
+				diags = append(diags, formatBlockingDiag(relFile, 1, fmt.Sprintf("code anchor %s:%d-%d has inverted line range", uri, start, end)))
+				continue
+			}
+		}
+
+		if msg := verifyAnchor(codeAnchor{path: uri, start: start, end: end}, canonWorkdir, lineCountCache); msg != "" {
+			diags = append(diags, formatBlockingDiag(relFile, 1, msg))
+		}
+	}
+	return diags
+}
+
+func parseSARIFInt(v any) (int, bool) {
+	f, ok := v.(float64)
+	if !ok || f != float64(int(f)) {
+		return 0, false
+	}
+	return int(f), true
 }
 
 func extractDriverName(runObj map[string]any) string {
@@ -283,12 +375,12 @@ type codeAnchor struct {
 	end   int
 }
 
-func validateCodeAnchors(relFile string, data []byte, canonWorkdir string, lineCountCache map[string]int) []string {
+func validateCodeAnchors(relFile string, data []byte, canonWorkdir string, lineCountCache map[string]int, includePlain bool) []string {
 	var diags []string
 	lines := strings.Split(string(data), "\n")
 	for idx, line := range lines {
 		lineNum := idx + 1
-		anchors := extractLineAnchors(line)
+		anchors := extractLineAnchors(line, includePlain)
 		for _, a := range anchors {
 			if msg := verifyAnchor(a, canonWorkdir, lineCountCache); msg != "" {
 				diags = append(diags, formatBlockingDiag(relFile, lineNum, msg))
@@ -298,16 +390,27 @@ func validateCodeAnchors(relFile string, data []byte, canonWorkdir string, lineC
 	return diags
 }
 
-func extractLineAnchors(line string) []codeAnchor {
+func extractLineAnchors(line string, includePlain bool) []codeAnchor {
 	var anchors []codeAnchor
-	for _, m := range backtickAnchorRe.FindAllStringSubmatch(line, -1) {
-		if a, ok := parseAnchorMatch(m[1], m[2], m[3]); ok {
-			anchors = append(anchors, a)
+	seen := make(map[codeAnchor]bool)
+	addAnchor := func(rawPath, startStr, endStr string) {
+		a, ok := parseAnchorMatch(rawPath, startStr, endStr)
+		if !ok || seen[a] {
+			return
 		}
+		seen[a] = true
+		anchors = append(anchors, a)
+	}
+
+	for _, m := range backtickAnchorRe.FindAllStringSubmatch(line, -1) {
+		addAnchor(m[1], m[2], m[3])
 	}
 	for _, m := range markdownAnchorRe.FindAllStringSubmatch(line, -1) {
-		if a, ok := parseAnchorMatch(m[1], m[2], m[3]); ok {
-			anchors = append(anchors, a)
+		addAnchor(m[1], m[2], m[3])
+	}
+	if includePlain {
+		for _, m := range plainAnchorRe.FindAllStringSubmatch(line, -1) {
+			addAnchor(m[1], m[2], m[3])
 		}
 	}
 	return anchors
@@ -346,39 +449,49 @@ func isPlausibleRepoPath(p string) bool {
 	return knownSourceExts[ext]
 }
 
-func verifyAnchor(a codeAnchor, canonWorkdir string, lineCountCache map[string]int) string {
-	if strings.HasPrefix(a.path, "/") || filepath.IsAbs(a.path) {
-		return fmt.Sprintf("code anchor %q must be a repo-relative path", a.path)
+// verifyAnchorFile checks that rawPath is a repo-relative path that resolves
+// to an existing regular file within canonWorkdir, returning its canonical path.
+func verifyAnchorFile(rawPath, canonWorkdir string) (string, string) {
+	if strings.HasPrefix(rawPath, "/") || filepath.IsAbs(rawPath) {
+		return "", fmt.Sprintf("code anchor %q must be a repo-relative path", rawPath)
 	}
-	cleanRel := filepath.Clean(filepath.FromSlash(a.path))
+	cleanRel := filepath.Clean(filepath.FromSlash(rawPath))
 	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
-		return fmt.Sprintf("code anchor %q escapes repository root", a.path)
+		return "", fmt.Sprintf("code anchor %q escapes repository root", rawPath)
 	}
 
 	target := filepath.Join(canonWorkdir, cleanRel)
 	info, err := os.Lstat(target)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Sprintf("code anchor %q references missing file", a.path)
+			return "", fmt.Sprintf("code anchor %q references missing file", rawPath)
 		}
-		return fmt.Sprintf("code anchor %q cannot be accessed: %v", a.path, err)
+		return "", fmt.Sprintf("code anchor %q cannot be accessed: %v", rawPath, err)
 	}
 
 	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
-		return fmt.Sprintf("code anchor %q symlink cannot be resolved: %v", a.path, err)
+		return "", fmt.Sprintf("code anchor %q symlink cannot be resolved: %v", rawPath, err)
 	}
 	if !pathWithinRoot(resolved, canonWorkdir) {
-		return fmt.Sprintf("code anchor %q escapes repository root via symlink", a.path)
+		return "", fmt.Sprintf("code anchor %q escapes repository root via symlink", rawPath)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		info, err = os.Stat(resolved)
 		if err != nil {
-			return fmt.Sprintf("code anchor %q cannot be stated: %v", a.path, err)
+			return "", fmt.Sprintf("code anchor %q cannot be stated: %v", rawPath, err)
 		}
 	}
 	if info.IsDir() {
-		return fmt.Sprintf("code anchor %q references a directory, not a file", a.path)
+		return "", fmt.Sprintf("code anchor %q references a directory, not a file", rawPath)
+	}
+	return resolved, ""
+}
+
+func verifyAnchor(a codeAnchor, canonWorkdir string, lineCountCache map[string]int) string {
+	resolved, msg := verifyAnchorFile(a.path, canonWorkdir)
+	if msg != "" {
+		return msg
 	}
 
 	lineCount, cached := lineCountCache[resolved]

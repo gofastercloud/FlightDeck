@@ -209,6 +209,155 @@ func TestCheckThreatModel_RejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
+func TestCheckThreatModel_YAMLAnchors(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "internal/auth/jwt.go"), "package auth\n\nfunc Verify() bool {\n\treturn true\n}\n")
+
+	// Valid YAML anchors (plain, quoted, backticked, parenthesised) and ignored non-repo tokens.
+	writeTestFile(t, filepath.Join(dir, "security/threats/valid.yaml"), `zone: auth
+threats:
+  - id: TM-AUTH-001
+    anchors:
+      - internal/auth/jwt.go:3
+      - "internal/auth/jwt.go:3-5"
+      - 'internal/auth/jwt.go:1-2'
+      - `+"`internal/auth/jwt.go:4`"+`
+    description: >
+      See (internal/auth/jwt.go:3-5) for token validation.
+      Ignore https://example.com:8443/docs, http://localhost:8080/health,
+      meeting at 12:34, and ISO timestamp 2026-12-10T20:34:53Z.
+`)
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error for valid YAML: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics for valid YAML, got: %v", diags)
+	}
+
+	// Broken YAML anchors: missing file, out-of-bounds line, inverted range, path traversal.
+	writeTestFile(t, filepath.Join(dir, "security/threats/broken.yml"), `zone: auth
+threats:
+  - id: TM-AUTH-002
+    anchors:
+      - internal/auth/missing.go:10
+      - "internal/auth/jwt.go:99"
+      - internal/auth/jwt.go:4-2
+      - ../outside.go:1
+`)
+
+	diags, err = CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error for broken YAML: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		`security/threats/broken.yml:5:1: blocking: code anchor "internal/auth/missing.go" references missing file`,
+		`security/threats/broken.yml:6:1: blocking: code anchor internal/auth/jwt.go:99 out of bounds`,
+		`security/threats/broken.yml:7:1: blocking: code anchor internal/auth/jwt.go:4-2 has inverted line range`,
+		`security/threats/broken.yml:8:1: blocking: code anchor "../outside.go" escapes repository root`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing diagnostic %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCheckThreatModel_SARIFPhysicalLocations(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "internal/auth/jwt.go"), "package auth\n\nfunc Verify() bool {\n\treturn true\n}\n")
+
+	// Valid SARIF locations: with region, with range, and without region.
+	writeTestFile(t, filepath.Join(dir, "security/sarif/valid.sarif.json"), `{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "threat-model" } },
+      "results": [
+        {
+          "ruleId": "TM-001",
+          "message": { "text": "Valid single line" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" }, "region": { "startLine": 3 } } }]
+        },
+        {
+          "ruleId": "TM-002",
+          "message": { "text": "Valid line range" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" }, "region": { "startLine": 3, "endLine": 5 } } }]
+        },
+        {
+          "ruleId": "TM-003",
+          "message": { "text": "Valid file-only location" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" } } }]
+        }
+      ]
+    }
+  ]
+}`)
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error for valid SARIF locations: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics for valid SARIF locations, got: %v", diags)
+	}
+
+	// Broken SARIF locations: missing URI, out-of-bounds startLine/endLine, inverted range, path traversal.
+	writeTestFile(t, filepath.Join(dir, "security/sarif/broken.sarif.json"), `{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "threat-model" } },
+      "results": [
+        {
+          "ruleId": "TM-001",
+          "message": { "text": "Missing file" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/missing.go" }, "region": { "startLine": 1 } } }]
+        },
+        {
+          "ruleId": "TM-002",
+          "message": { "text": "Out of bounds startLine" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" }, "region": { "startLine": 99 } } }]
+        },
+        {
+          "ruleId": "TM-003",
+          "message": { "text": "Out of bounds endLine" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" }, "region": { "startLine": 2, "endLine": 99 } } }]
+        },
+        {
+          "ruleId": "TM-004",
+          "message": { "text": "Inverted range" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/auth/jwt.go" }, "region": { "startLine": 4, "endLine": 2 } } }]
+        },
+        {
+          "ruleId": "TM-005",
+          "message": { "text": "Path traversal" },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "../outside.go" } } }]
+        }
+      ]
+    }
+  ]
+}`)
+
+	diags, err = CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error for broken SARIF locations: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		`security/sarif/broken.sarif.json:1:1: blocking: code anchor "internal/auth/missing.go" references missing file`,
+		`security/sarif/broken.sarif.json:1:1: blocking: code anchor internal/auth/jwt.go:99 out of bounds`,
+		`security/sarif/broken.sarif.json:1:1: blocking: code anchor internal/auth/jwt.go:2-99 out of bounds`,
+		`security/sarif/broken.sarif.json:1:1: blocking: code anchor internal/auth/jwt.go:4-2 has inverted line range`,
+		`security/sarif/broken.sarif.json:1:1: blocking: code anchor "../outside.go" escapes repository root`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing diagnostic %q in:\n%s", want, joined)
+		}
+	}
+}
+
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
