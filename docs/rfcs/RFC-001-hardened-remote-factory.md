@@ -24,12 +24,16 @@ FlightDeck currently coordinates multi-agent software engineering across `PM →
 This RFC specifies a cohesive, zero-external-dependency Go architecture that resolves all six gaps while preserving FlightDeck's core constraints:
 
 - **Zero external Go dependencies:** Pure Go `1.24` standard library (`CGO_ENABLED=0` across `darwin/arm64`, `linux/amd64`, `linux/arm64`).
-- **Unmodified binaries & strict ToS compliance:** Uses stock `rex 1.0.1+`, `agy`, `claude`, `git >= 2.38`, and `gh` only.
+- **Unmodified binaries & strict ToS compliance:** Uses stock `rex 1.0.1+`, `agy`, `claude`, `git >= 2.38`, and `gh` only — with zero OAuth/keyring scraping, zero model-API MITM proxies, and zero undocumented private quota endpoints.
 - **Zero buried magic numbers:** Every timeout, threshold, retry count, port range, and concurrency cap resolves through `internal/flightdeck/config.go` (`CLI flag → FLIGHTDECK_* env → .flightdeck.env → documented default`).
 - **Lean CI + local `pre-push` parity:** Heavy checks remain in `.githooks/pre-push`; GitHub Actions `.github/workflows/ci.yml` runs only `go vet ./...`, `go test -race -count=1 ./...` (covering ARM64 `VMA=39` hosts), and `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`.
 
 ### Explicit Non-Goals
 
+- Cloud VM provisioning (`flightdeck cloud`).
+- Unattended webhook/issue daemons (`flightdeck watch`).
+- Scheduled cron sweeps (`flightdeck orders`).
+- Mobile/chat push relays.
 - Replacing `rex` as the terminal multiplexer or introducing a custom daemon/gRPC control plane.
 - Adding third-party Go modules (`go.mod` remains stdlib-only).
 - Running full end-to-end multi-agent LLM integration suites inside GitHub Actions CI.
@@ -756,7 +760,7 @@ Assuming one `cto` (`gemini-4-neon-high`) with `EnvCTOWarnCtx = 150,000` and `En
 | **Peak CTO context (15 PRs)** | Hits `200k` at PR 8 & PR 15 (`20k` base) | `42.5k` (`21%` of rotation cap) | **No rotation** |
 | **Mandatory CTO rotations** | **2 rotations** (`cto -> cto-2 -> cto-3`) | **0 rotations** (cache hit rate stays `~90%+`) | **`-2` stalls** |
 | **CTO cumulative tokens** | `~4.53M` (`2.26M + 2.15M + 0.12M`) | `~0.93M` (`30` turns × `~31k` avg ctx) | **`-79.5%`** |
-| **Isolated Critic spend** | `0` | `~0.50M` (`18` runs @ `1.2` attempts × `~28k`) | `+$0.50M` |
+| **Isolated Critic spend** | `0` | `~0.50M` (`18` runs @ `1.2` attempts × `~28k`) | `+0.50M` |
 | **Total Wave Tokens** | **`~4.53M`** | **`~1.43M`** | **`-68.4%` net** |
 
 #### Builder ↔ Critic Retry State Machine (`K=3`) & Tool Integration
@@ -1012,7 +1016,7 @@ Triggered on worktree teardown (`WorktreeRemove`), `RunReset`, and `RunUp` recon
 
 ## 5. Phased Implementation & PR Breakdown
 
-All implementation PRs are structured into five dependency-ordered waves with **strictly non-overlapping file ownership within each parallel wave**. Every PR respects FlightDeck's `<~500`-line small-PR discipline where feasible, runs on `workspace: "share"` branches, and verifies with `go vet ./... && go test -race -count=1 ./...` (plus `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`).
+All implementation PRs are structured into six dependency-ordered waves with **strictly non-overlapping file ownership within each parallel wave**. Every PR respects FlightDeck's `<~500`-line small-PR discipline where feasible, runs on `workspace: "share"` branches, and verifies with `go vet ./... && go test -race -count=1 ./...` (plus `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`).
 
 ### Wave 0 — Foundation & CI Gate (3 Parallel PRs)
 
@@ -1040,15 +1044,20 @@ All implementation PRs are structured into five dependency-ordered waves with **
 | **`PR-2C`** | `internal/dash/scanner.go`, `claude_scanner.go`, `proc_linux.go`, `proc_darwin.go`, `proc_test.go` | `P3.2` incremental `TailCursor` byte-offset tracking, `config.go` thresholds, and build-exempt child process tree inspector. | `PR-0B` | `go test -race -count=1 ./internal/dash -run 'Test(Scan\|Proc)'` |
 | **`PR-2D`** | `internal/flightdeck/tests.go`, `tests_status_test.go`, `gh_app.go`, `gh_app_test.go` | Reusable `RunChecks` structured runner for Critic/MQ (`P1.1`/`P1.2`) + optional pure-stdlib GitHub App 1h token minter (`P0.2`). | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Tests\|GHApp)'` |
 
-### Wave 3 — Adversarial Critic, Merge Queue & Recovery Briefing (3 Parallel PRs)
+### Wave 3 — Adversarial Critic & Recovery Briefing (2 Parallel PRs)
 
 | PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
 | :--- | :--- | :--- | :--- | :--- |
 | **`PR-3A`** | `internal/flightdeck/critic.go`, `critic_antifalsify.go`, `critic_test.go` | `P1.1` contract/verdict schemas, zero-context `agy`/`claude` headless runner, Layer 1+2 anti-falsification + revert-check, `K=3` Escalation Card. | `PR-0C`, `PR-2D` | `go test -race -count=1 ./internal/flightdeck -run TestCritic` |
-| **`PR-3B`** | `internal/flightdeck/mq.go`, `mq_bisect.go`, `mq_test.go` | `P1.2` `git merge-tree --write-tree` pre-check, speculative ref, binary-bisect isolation, `human-approval` partitioning, squash trailer preservation. | `PR-0C`, `PR-2D`, `PR-3A` | `go test -race -count=1 ./internal/flightdeck -run TestMQ` |
 | **`PR-3C`** | `internal/flightdeck/briefing.go`, `briefing_test.go`, `reset.go`, `reset_test.go` | `P3.2` deterministic `<4k`-token (`<= 14,000` B) Recovery Briefing capsule + `P3.3` `PGID` reap on `RunReset`. | `PR-0C`, `PR-1D`, `PR-2A` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Briefing\|Reset)'` |
 
-### Wave 4 — TUI Surfaces, Watchdog, Retro & CLI Wiring (3 Parallel PRs)
+### Wave 4 — Serialised & Bisecting Merge Queue (1 PR)
+
+| PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
+| :--- | :--- | :--- | :--- | :--- |
+| **`PR-3B`** | `internal/flightdeck/mq.go`, `mq_bisect.go`, `mq_test.go` | `P1.2` `git merge-tree --write-tree` pre-check, speculative ref, binary-bisect isolation, `human-approval` partitioning, squash trailer preservation. | `PR-0C`, `PR-2D`, `PR-3A` | `go test -race -count=1 ./internal/flightdeck -run TestMQ` |
+
+### Wave 5 — TUI Surfaces, Watchdog, Retro & CLI Wiring (3 Parallel PRs)
 
 | PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
 | :--- | :--- | :--- | :--- | :--- |
