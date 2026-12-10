@@ -7,7 +7,12 @@ OUT_DIR="$REPO_ROOT/site/media"
 BIN_DIR="/tmp/bsq-demo-bin"
 HOME_DIR="/tmp/bsq-demo-home"
 FIXTURE_DIR="/tmp/bordersquirrel-demo"
-RECORD_PY="${DEMO_BUILDER_SCRIPT:-/Users/dave/.gemini/config/skills/demo-builder/scripts/record_demo.py}"
+RECORD_PY="${DEMO_BUILDER_SCRIPT:-$HOME/.gemini/config/skills/demo-builder/scripts/record_demo.py}"
+
+cleanup() {
+  rm -rf "$BIN_DIR" "$HOME_DIR" "$FIXTURE_DIR"
+}
+trap cleanup EXIT
 
 # 1. Build fresh local bsq binary outside the repository
 mkdir -p "$BIN_DIR" "$HOME_DIR/.gemini/config/rules" "$HOME_DIR/.local/state/bsq"
@@ -45,6 +50,8 @@ python3 "$RECORD_PY" \
 # 4. Move generated .tape and rename poster PNG to site/media/acorns-demo-poster.png
 if [ -f "$OUT_DIR/acorns-demo.tape" ]; then
   mv -f "$OUT_DIR/acorns-demo.tape" "$SCRIPT_DIR/acorns-demo.tape"
+  sed -i.bak 's|^Output .*|Output "acorns-demo.raw.mp4"|' "$SCRIPT_DIR/acorns-demo.tape"
+  rm -f "$SCRIPT_DIR/acorns-demo.tape.bak"
 fi
 if [ -f "$OUT_DIR/acorns-demo.png" ]; then
   mv -f "$OUT_DIR/acorns-demo.png" "$OUT_DIR/acorns-demo-poster.png"

@@ -1,4 +1,4 @@
-Output "/var/folders/5k/gdq0k2916ld83dy762zbg6700000gn/T/product-demo-21i57uqu/acorns-demo.raw.mp4"
+Output "acorns-demo.raw.mp4"
 Set Shell "bash"
 Set Width 1280
 Set Height 720
