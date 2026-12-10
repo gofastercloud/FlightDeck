@@ -285,6 +285,17 @@ flightdeck web status
 | `web_push_delay` | `FLIGHTDECK_WEB_PUSH_DELAY` | `--push-delay` | `1500ms` | Anti-flap grace window before emitting Web Push. |
 | `web_push_ttl` | `FLIGHTDECK_WEB_PUSH_TTL` | `--push-ttl` | `1h` | HTTP `TTL` for Web Push notifications. |
 | `web_vapid_subject` | `FLIGHTDECK_WEB_VAPID_SUBJECT` | `--vapid-subject` | `mailto:flightdeck@localhost` | VAPID contact subject (`mailto:` or `https://`). |
+| `web_biometric` | `FLIGHTDECK_WEB_BIOMETRIC` | `--biometric` | `off` | Opt-in Face ID / Touch ID WebAuthn gate (`off`, `approvals`, or `destructive`). |
+
+#### Opt-In Face ID / Touch ID Approval Gate (`--biometric`)
+
+FlightDeck supports zero-CBOR ES256 WebAuthn step-up verification without adding external dependencies:
+
+- `off` (default): WebAuthn step-up disabled.
+- `approvals`: Every approval resolution requires a platform passkey assertion.
+- `destructive`: `approve` and `choice` actions on `escalation`, `auth`, and `permission` items require a passkey assertion (`deny` and plain `text` replies do not).
+
+Open **Settings** in the web console to enrol a device passkey (`$XDG_STATE_HOME/flightdeck/webauthn-creds.json`, mode `0600`). Open approvals pre-attach a single-use HMAC-bound challenge so Safari Face ID triggers on frame 1 with 0-RTT.
 
 #### Always-On Daemon Setup (macOS & `hobby-pi`)
 

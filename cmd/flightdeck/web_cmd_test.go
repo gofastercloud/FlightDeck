@@ -258,3 +258,49 @@ func TestWebServeStaticHandlerWired(t *testing.T) {
 		t.Fatalf("Service-Worker-Allowed=%q, want /", got)
 	}
 }
+
+func TestWebServeBiometricFlagAndWiring(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := runWebCmdWithDeps([]string{"serve", "--biometric", "bogus"}, &stdout, &stderr, webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "creds.json"),
+		Getenv:            func(string) string { return "" },
+	})
+	if code != 1 {
+		t.Fatalf("expected exit code 1 on invalid --biometric, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), "FLIGHTDECK_WEB_BIOMETRIC") {
+		t.Fatalf("expected descriptive biometric error, got %q", stderr.String())
+	}
+
+	cfg := flightdeck.ResolveWebConfig(dir, flightdeck.WebConfig{
+		PublicOrigin: "https://box.tail123.ts.net",
+		Biometric:    "destructive",
+	}, func(string) string { return "" }, nil)
+	srv, _, sse, err := buildWebServeServer(cfg, "", webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "creds.json"),
+	}, &fakeWebRunner{})
+	if err != nil {
+		t.Fatalf("buildWebServeServer: %v", err)
+	}
+	defer sse.Close()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/webauthn/status", nil)
+	req.Host = "127.0.0.1:19501"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/webauthn/status status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var status map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("unmarshal status: %v", err)
+	}
+	if status["mode"] != "destructive" || status["rp_id"] != "box.tail123.ts.net" {
+		t.Fatalf("unexpected webauthn status: %+v", status)
+	}
+}

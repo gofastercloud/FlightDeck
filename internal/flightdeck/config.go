@@ -326,6 +326,12 @@ const (
 	EnvWebVAPIDSubject = "FLIGHTDECK_WEB_VAPID_SUBJECT"
 	// DefaultWebVAPIDSubject is the default VAPID contact subject.
 	DefaultWebVAPIDSubject = "mailto:flightdeck@localhost"
+
+	// EnvWebBiometric configures the opt-in WebAuthn biometric gate mode for `flightdeck web serve`.
+	// Valid values: "off", "approvals", "destructive".
+	EnvWebBiometric = "FLIGHTDECK_WEB_BIOMETRIC"
+	// DefaultWebBiometric is the default biometric gate mode.
+	DefaultWebBiometric = "off"
 )
 
 func flightdeckStatePath(getenv func(string) string, elem ...string) string {
@@ -573,6 +579,22 @@ type WebConfig struct {
 	PushDelay    time.Duration
 	PushTTL      time.Duration
 	VAPIDSubject string
+	Biometric    string
+}
+
+// ValidateWebBiometric normalises and validates the biometric gate mode.
+// Valid values are "off", "approvals", and "destructive".
+func ValidateWebBiometric(raw string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		return DefaultWebBiometric, nil
+	}
+	switch mode {
+	case "off", "approvals", "destructive":
+		return mode, nil
+	default:
+		return "", fmt.Errorf("invalid %s %q: must be one of off, approvals, destructive", EnvWebBiometric, raw)
+	}
 }
 
 // DiscoverTailscaleOrigin queries `tailscale status --json` and returns
@@ -631,5 +653,6 @@ func ResolveWebConfig(workdir string, explicit WebConfig, getenv func(string) st
 		PushDelay:    ResolveDurationConfig(delayPtr, workdir, EnvWebPushDelay, DefaultWebPushDelay, false, getenv),
 		PushTTL:      ResolveDurationConfig(ttlPtr, workdir, EnvWebPushTTL, DefaultWebPushTTL, false, getenv),
 		VAPIDSubject: ResolveStringConfig(explicit.VAPIDSubject, workdir, EnvWebVAPIDSubject, DefaultWebVAPIDSubject, getenv),
+		Biometric:    strings.ToLower(strings.TrimSpace(ResolveStringConfig(explicit.Biometric, workdir, EnvWebBiometric, DefaultWebBiometric, getenv))),
 	}
 }

@@ -64,8 +64,9 @@ type PendingApproval struct {
 	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
 	ResolvedVia string     `json:"resolved_via,omitempty"` // "" | "web" | "rex_terminal"
 	ResolvedBy  string     `json:"resolved_by,omitempty"`
-	Resolution  string     `json:"resolution,omitempty"`
-	Project     string     `json:"project,omitempty"`
+	Resolution  string              `json:"resolution,omitempty"`
+	Project     string              `json:"project,omitempty"`
+	Biometric   *BiometricChallenge `json:"biometric,omitempty"`
 }
 
 // ApprovalID returns the deterministic 16-hex-character identifier for an approval.
@@ -121,8 +122,9 @@ type ResolveRequest struct {
 	Action          string `json:"action"` // approve | deny | choice | text
 	Choice          string `json:"choice,omitempty"`
 	Text            string `json:"text,omitempty"`
-	ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
-	Actor           string `json:"actor,omitempty"`
+	ExpectedHeadSHA string             `json:"expected_head_sha,omitempty"`
+	Actor           string             `json:"actor,omitempty"`
+	WebAuthn        *WebAuthnAssertion `json:"webauthn,omitempty"`
 }
 
 // ActionDispatcher sends the resolution response to the underlying target.
@@ -671,6 +673,15 @@ func SanitiseExcerpt(raw string, maxLines int) string {
 // handleListApprovals serves GET /api/v1/approvals.
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	items := s.approvals.List()
+	if s.webauthn != nil {
+		for i := range items {
+			if items[i].ResolvedAt == nil && s.webauthn.RequiresBiometric(items[i].Kind, "approve") {
+				if ch, err := s.webauthn.IssueStepUpChallenge(items[i].ID, "approve", items[i].HeadSHA); err == nil {
+					items[i].Biometric = &ch
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"approvals": items,
 		"count":     len(items),
@@ -692,6 +703,15 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 	if req.Actor == "" {
 		if ident, ok := IdentityFromContext(r.Context()); ok {
 			req.Actor = ident.Login
+		}
+	}
+
+	if s.webauthn != nil {
+		if ap, ok := s.approvals.Get(id); ok && ap.ResolvedAt == nil && s.webauthn.RequiresBiometric(ap.Kind, req.Action) {
+			if err := s.webauthn.VerifyAssertion(ap.ID, req.Action, ap.HeadSHA, req.WebAuthn); err != nil {
+				writeErrorJSON(w, http.StatusUnauthorized, err.Error())
+				return
+			}
 		}
 	}
 

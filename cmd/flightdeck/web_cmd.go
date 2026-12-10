@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -35,9 +36,10 @@ type webRuntimeDeps struct {
 	Runner         WebCommandRunner
 	LookPath       func(string) (string, error)
 	Getenv         func(string) string
-	VAPIDPath      string
-	SubsPath       string
-	HTTPClient     *http.Client
+	VAPIDPath         string
+	SubsPath          string
+	WebAuthnCredsPath string
+	HTTPClient        *http.Client
 	DaemonOpts     *DaemonOptions
 	DiscoverOrigin func() string
 }
@@ -115,6 +117,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	pushDelayFlag := fs.Duration("push-delay", 0, "anti-flap grace window before Web Push (default 1500ms)")
 	pushTTLFlag := fs.Duration("push-ttl", 0, "HTTP TTL for Web Push messages (default 1h)")
 	subjectFlag := fs.String("vapid-subject", "", "VAPID contact subject (default mailto:flightdeck@localhost)")
+	biometricFlag := fs.String("biometric", "", "WebAuthn biometric gate mode: off|approvals|destructive (default off)")
 	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg http://<listen> on startup")
 	projectFlag := fs.String("project", "", "optional project filter")
 	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
@@ -131,6 +134,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		PushDelay:    *pushDelayFlag,
 		PushTTL:      *pushTTLFlag,
 		VAPIDSubject: *subjectFlag,
+		Biometric:    *biometricFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
 
 	srv, approvals, sse, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
@@ -171,9 +175,27 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 }
 
 func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRuntimeDeps, runner WebCommandRunner) (*web.Server, *web.ApprovalEngine, *web.SSEHub, error) {
+	biometricMode, err := flightdeck.ValidateWebBiometric(cfg.Biometric)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
 	vapid, err := webpush.LoadOrCreateVAPIDKeys(deps.VAPIDPath)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load VAPID keys: %w", err)
+	}
+	hmacSecret := make([]byte, 32)
+	vapid.PrivateKey.D.FillBytes(hmacSecret)
+
+	webauthnGate, err := web.NewWebAuthnGate(web.WebAuthnConfig{
+		Mode:       biometricMode,
+		RPID:       resolveWebAuthnRPID(cfg.PublicOrigin),
+		RPName:     "FlightDeck",
+		CredsPath:  deps.WebAuthnCredsPath,
+		HMACSecret: hmacSecret,
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("init webauthn gate: %w", err)
 	}
 	store := webpush.NewStore(deps.SubsPath)
 	sender := webpush.NewSender(vapid, store, cfg.VAPIDSubject)
@@ -209,12 +231,29 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 	}, web.ServerDependencies{
 		Approvals: approvals,
 		SSE:       sse,
+		WebAuthn:  webauthnGate,
 		ExtraRoutes: func(mux *http.ServeMux) {
 			RegisterPushRoutes(mux, vapid, store)
 		},
 		StaticHandler: web.NewStaticHandler(),
 	})
 	return srv, approvals, sse, nil
+}
+
+func resolveWebAuthnRPID(publicOrigin string) string {
+	trimmed := strings.TrimSpace(publicOrigin)
+	if trimmed == "" {
+		return "localhost"
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Hostname() == "" {
+		return "localhost"
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "127.0.0.1" || host == "::1" {
+		return "localhost"
+	}
+	return host
 }
 
 func runWebPollLoop(ctx context.Context, interval time.Duration, approvals *web.ApprovalEngine, sse *web.SSEHub, stderr io.Writer) {
