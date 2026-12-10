@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 func writeSwarmFixture(t *testing.T, brainDir, coordID, membersJSON, boardJSONL string, modTime time.Time) {
@@ -893,5 +895,88 @@ func TestIsCTONameAndNormaliseRetroRole(t *testing.T) {
 		if role, _ := normaliseClaudeRole(claudeTeamMember{Name: tc.name, AgentType: "general-purpose"}, false); role != tc.wantRole {
 			t.Errorf("normaliseClaudeRole(%q) = %q, want %q", tc.name, role, tc.wantRole)
 		}
+	}
+}
+
+func TestEstimateCostMicrosUSDAndRender(t *testing.T) {
+	// Claude Sonnet: $3/1M input, $0.30/1M cached, $15/1M output.
+	got := EstimateCostMicrosUSD("claude-sonnet-4-6", 1_000_000, 1_000_000, 100_000)
+	want := int64(3_000_000 + 300_000 + 1_500_000) // $4.80
+	if got != want {
+		t.Fatalf("EstimateCostMicrosUSD = %d, want %d", got, want)
+	}
+
+	if unknown := EstimateCostMicrosUSD("unknown-model", 1000, 0, 1000); unknown != 0 {
+		t.Fatalf("expected 0 for unknown model, got %d", unknown)
+	}
+
+	// RenderRetro includes estimated API-equivalent cost only when positive.
+	rendered := RenderRetro([]RetroSwarm{
+		{
+			CoordConvID:      "conv-cost-1",
+			Title:            "Cost Test",
+			EstCostMicrosUSD: want,
+			Agents: []RetroAgent{
+				{Name: "cto", Role: "cto", Model: "claude-sonnet-4-6", Turns: 1},
+			},
+		},
+	})
+	if !strings.Contains(rendered, "Estimated API-equivalent cost: $4.80") {
+		t.Fatalf("expected estimated cost line in rendered retro:\n%s", rendered)
+	}
+
+	renderedZero := RenderRetro([]RetroSwarm{
+		{
+			CoordConvID: "conv-cost-0",
+			Title:       "No Cost",
+			Agents: []RetroAgent{
+				{Name: "cto", Role: "cto", Turns: 1},
+			},
+		},
+	})
+	if strings.Contains(renderedZero, "Estimated API-equivalent cost") {
+		t.Fatalf("did not expect cost line when zero:\n%s", renderedZero)
+	}
+}
+
+func TestCollectLedgerUsageCostMicros(t *testing.T) {
+	workdir := t.TempDir()
+	stateDir := filepath.Join(workdir, ".flightdeck")
+	store, _, err := ledger.Open(ledger.Options{Dir: stateDir, Fsync: ledger.FsyncNever})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	// Explicit EstCostMicrosUSD event ($0.25 = 250_000 micros).
+	if _, err := store.Append(ledger.Envelope{
+		Type:    ledger.EventTurnCompleted,
+		Session: "FD-Cost",
+		Usage: &ledger.UsageAttribution{
+			Backend:          "claude",
+			Model:            "claude-sonnet-4-6",
+			InputTokens:      10_000,
+			OutputTokens:     1_000,
+			EstCostMicrosUSD: 250_000,
+		},
+	}); err != nil {
+		t.Fatalf("Append 1: %v", err)
+	}
+	// Token-only event: 1_000_000 input tokens on gemini-4-neon = $1.25 (1_250_000 micros).
+	if _, err := store.Append(ledger.Envelope{
+		Type:    ledger.EventTurnCompleted,
+		Session: "FD-Cost",
+		Usage: &ledger.UsageAttribution{
+			Backend:     "agy",
+			Model:       "gemini-4-neon-high",
+			InputTokens: 1_000_000,
+		},
+	}); err != nil {
+		t.Fatalf("Append 2: %v", err)
+	}
+	_ = store.Close()
+
+	got := CollectLedgerUsageCostMicros(workdir)
+	want := int64(250_000 + 1_250_000)
+	if got != want {
+		t.Fatalf("CollectLedgerUsageCostMicros = %d, want %d", got, want)
 	}
 }

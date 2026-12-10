@@ -221,3 +221,33 @@ func HardeningMiddleware(resolver IdentityResolver, next http.Handler) http.Hand
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// AuthMiddleware authenticates incoming requests using auth (defaulting to
+// NoopAuthenticator when nil) and attaches the resolved Principal to the request
+// context. Public health and non-API static endpoints remain reachable even
+// when a strict Authenticator returns an error.
+func AuthMiddleware(auth Authenticator, next http.Handler) http.Handler {
+	if auth == nil {
+		auth = NoopAuthenticator{}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := auth.Authenticate(r)
+		if err != nil {
+			if isPublicAuthExemptPath(r.URL.Path) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeErrorJSON(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		ctx := WithPrincipal(r.Context(), p)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func isPublicAuthExemptPath(path string) bool {
+	if path == "/api/v1/health" {
+		return true
+	}
+	return path != "/api" && !strings.HasPrefix(path, "/api/")
+}

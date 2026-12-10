@@ -123,6 +123,7 @@ type ServerDependencies struct {
 	Chat          *ChatBridge
 	SSE           *SSEHub
 	Identity      IdentityResolver
+	Authenticator Authenticator
 	WebAuthn      *WebAuthnGate
 	ExtraRoutes   func(mux *http.ServeMux)
 	StaticHandler http.Handler
@@ -137,6 +138,7 @@ type Server struct {
 	chat      *ChatBridge
 	sse       *SSEHub
 	identity  IdentityResolver
+	auth      Authenticator
 	webauthn  *WebAuthnGate
 	handler   http.Handler
 }
@@ -171,6 +173,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	if identity == nil {
 		identity = TailscaleHeaderIdentity{}
 	}
+	auth := deps.Authenticator
+	if auth == nil {
+		auth = NoopAuthenticator{}
+	}
 
 	s := &Server{
 		cfg:       cfg,
@@ -180,6 +186,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		chat:      chat,
 		sse:       sse,
 		identity:  identity,
+		auth:      auth,
 		webauthn:  deps.WebAuthn,
 	}
 
@@ -205,9 +212,9 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		mux.Handle("/", deps.StaticHandler)
 	}
 
-	var rootHandler http.Handler = mux
+	var rootHandler http.Handler = AuthMiddleware(auth, mux)
 	if cfg.BasePath != "/" {
-		rootHandler = basePathHandler(cfg.BasePath, mux)
+		rootHandler = basePathHandler(cfg.BasePath, rootHandler)
 	}
 
 	s.handler = HardeningMiddleware(identity, rootHandler)

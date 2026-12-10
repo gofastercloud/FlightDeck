@@ -41,18 +41,33 @@ const (
 	EventPaneReset         EventType = "PANE_RESET"
 	EventEscalationOpened  EventType = "ESCALATION_OPENED"
 	EventSnapshotCompacted EventType = "SNAPSHOT_COMPACTED"
+	EventTurnCompleted     EventType = "TURN_COMPLETED"
 )
+
+// UsageAttribution records token usage and estimated API-equivalent cost for
+// a ledger event across backends, providers, and credential modes.
+type UsageAttribution struct {
+	Backend          string `json:"backend"`                   // "agy" | "claude" | "acp"
+	Provider         string `json:"provider,omitempty"`        // "anthropic" | "vertex" | "google-ai" | "openrouter"
+	Model            string `json:"model"`
+	CredentialMode   string `json:"credential_mode,omitempty"` // "local_sub" | "byok" | "managed_router"
+	InputTokens      int64  `json:"input_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	EstCostMicrosUSD int64  `json:"est_cost_micros_usd,omitempty"`
+}
 
 // Envelope is the canonical JSONL record persisted in ledger.jsonl.
 type Envelope struct {
-	Seq     uint64          `json:"seq"`
-	TS      time.Time       `json:"ts"`
-	Type    EventType       `json:"type"`
-	Session string          `json:"session"`
-	Pane    string          `json:"pane,omitempty"`
-	TaskID  string          `json:"task_id,omitempty"`
-	CRC32   string          `json:"crc32"`
-	Payload json.RawMessage `json:"payload"`
+	Seq     uint64            `json:"seq"`
+	TS      time.Time         `json:"ts"`
+	Type    EventType         `json:"type"`
+	Session string            `json:"session"`
+	Pane    string            `json:"pane,omitempty"`
+	TaskID  string            `json:"task_id,omitempty"`
+	CRC32   string            `json:"crc32"`
+	Payload json.RawMessage   `json:"payload"`
+	Usage   *UsageAttribution `json:"usage,omitempty"`
 }
 
 // FsyncPolicy controls when Append calls f.Sync() on ledger.jsonl.
