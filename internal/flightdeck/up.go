@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/FlightDeck/internal/acorn"
 	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
@@ -170,6 +171,7 @@ type UpOptions struct {
 	SelfBin             string
 	MaxParallelBuilders int
 	OrgPackDir          string
+	Acorn               string
 	RunID               string
 	PortLease           *PortLease
 	ScratchRoot         string
@@ -183,6 +185,7 @@ type UpOptions struct {
 	Stdout              io.Writer
 	Stderr              io.Writer
 	InstallBackend      func(selfBin string, backend Backend) error
+	loadedAcorn         *acorn.Acorn
 }
 
 // BackendDetectOptions configures ResolveUpBackend for testable backend
@@ -557,6 +560,41 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 			testsEnv[k] = v
 		}
 	}
+	if acornName := ResolveAcorn(opts.Acorn, absDir, opts.Getenv); acornName != "" {
+		ac := opts.loadedAcorn
+		if ac == nil {
+			var xdgConfigHome string
+			if opts.Getenv != nil {
+				xdgConfigHome = opts.Getenv("XDG_CONFIG_HOME")
+			}
+			ac, _ = acorn.Load(acornName, acorn.LoadOptions{
+				OrgPackDir:    opts.OrgPackDir,
+				XDGConfigHome: xdgConfigHome,
+				HomeDir:       opts.HomeDir,
+				Getenv:        opts.Getenv,
+			})
+		}
+		orchEnv[EnvAcorn] = acornName
+		if agentsEnv == nil {
+			agentsEnv = map[string]string{}
+		}
+		agentsEnv[EnvAcorn] = acornName
+		if ac != nil {
+			if len(ac.Manifest.Runtime.WatchdogActiveProcs) > 0 {
+				baseProcs := ResolveStringConfig("", absDir, EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, opts.Getenv)
+				mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs)
+				if mergedProcs != "" {
+					orchEnv[EnvWatchdogActiveProcs] = mergedProcs
+					orchEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
+					agentsEnv[EnvWatchdogActiveProcs] = mergedProcs
+					agentsEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
+				}
+			}
+			if opts.PortLease != nil {
+				orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort + 0)
+			}
+		}
+	}
 
 	return RexSessionCreateRequest{
 		Label: session,
@@ -796,6 +834,33 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
+	home := strings.TrimSpace(opts.HomeDir)
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	xdgConfigHome := getenv("XDG_CONFIG_HOME")
+
+	opts.Acorn = ResolveAcorn(opts.Acorn, absDir, getenv)
+	if opts.Acorn != "" {
+		ac, err := acorn.Load(opts.Acorn, acorn.LoadOptions{
+			OrgPackDir:    opts.OrgPackDir,
+			XDGConfigHome: xdgConfigHome,
+			HomeDir:       home,
+			Getenv:        getenv,
+		})
+		if err != nil {
+			return fmt.Errorf("load acorn %q: %w", opts.Acorn, err)
+		}
+		cacheRoot := filepath.Join(stateDir, "acorns-cache")
+		if strings.TrimSpace(opts.StateDir) == "" {
+			cacheRoot = ResolveStateFile(getenv, "acorns-cache")
+		}
+		if _, err := acorn.SyncSkills(ac, absDir, cacheRoot); err != nil {
+			return fmt.Errorf("sync acorn skills %q: %w", opts.Acorn, err)
+		}
+		opts.loadedAcorn = ac
+	}
+
 	if !opts.PM {
 		if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
 			Session:     session,
@@ -812,12 +877,6 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	home := strings.TrimSpace(opts.HomeDir)
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-
-	xdgConfigHome := getenv("XDG_CONFIG_HOME")
 	if NeedsBackendInstall(home, xdgConfigHome, backend, nil, nil) {
 		if opts.InstallBackend != nil {
 			if err := opts.InstallBackend(selfBin, backend); err != nil {
@@ -1501,4 +1560,30 @@ func EnsureCosRules(home string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+// mergeWatchdogActiveProcs merges baseCSV and extra process names, trimming
+// whitespace and deduplicating case-insensitively while preserving order.
+func mergeWatchdogActiveProcs(baseCSV string, extra []string) string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 16)
+	appendUnique := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, trimmed)
+	}
+	for _, part := range strings.Split(baseCSV, ",") {
+		appendUnique(part)
+	}
+	for _, proc := range extra {
+		appendUnique(proc)
+	}
+	return strings.Join(out, ",")
 }

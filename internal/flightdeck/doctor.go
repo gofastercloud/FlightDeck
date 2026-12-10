@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/FlightDeck/internal/acorn"
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
@@ -44,6 +45,8 @@ type DoctorOptions struct {
 	WebListenAddr  string
 	WebAuthEnabled bool
 	RemoteHost     string
+	Acorn          string
+	OrgPackDir     string
 	RemoteRunner      RemoteDoctorRunner
 	Getenv            func(string) string
 	LookPath          func(string) (string, error)
@@ -186,6 +189,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkPortLeases(opts.StateDir, getenv))
 		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
+		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 		return results
 	}
 
@@ -205,6 +209,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, checkPortLeases(opts.StateDir, getenv))
 	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
+	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 	return results
 }
 
@@ -1204,4 +1209,61 @@ func DoctorExitCode(results []CheckResult) int {
 		}
 	}
 	return 0
+}
+
+func checkAcorn(opts DoctorOptions, workdir, home, xdgConfigHome string, getenv func(string) string, lookPath func(string) (string, error)) []CheckResult {
+	acornName := ResolveAcorn(opts.Acorn, workdir, getenv)
+	if acornName == "" {
+		return nil
+	}
+	orgPackDir := ResolveOrgPackDir(opts.OrgPackDir, workdir, getenv)
+	ac, err := acorn.Load(acornName, acorn.LoadOptions{
+		OrgPackDir:    orgPackDir,
+		XDGConfigHome: xdgConfigHome,
+		HomeDir:       home,
+		Getenv:        getenv,
+	})
+	if err != nil {
+		return []CheckResult{{
+			Name:   "acorn:" + acornName,
+			Status: CheckFail,
+			Detail: err.Error(),
+		}}
+	}
+
+	results := make([]CheckResult, 0, 1+len(ac.Manifest.Runtime.DoctorBinaries))
+	results = append(results, CheckResult{
+		Name:   "acorn:" + acornName,
+		Status: CheckPass,
+		Detail: fmt.Sprintf("source=%s artifact_mode=%s", ac.Source, ac.Manifest.ArtifactMode),
+	})
+	for _, bin := range ac.Manifest.Runtime.DoctorBinaries {
+		name := strings.TrimSpace(bin.Name)
+		if name == "" {
+			continue
+		}
+		path, err := lookPath(name)
+		if err == nil {
+			results = append(results, CheckResult{
+				Name:   "acorn-bin:" + name,
+				Status: CheckPass,
+				Detail: path,
+			})
+			continue
+		}
+		detail := "not found in PATH"
+		if hint := strings.TrimSpace(bin.Install); hint != "" {
+			detail = fmt.Sprintf("%s (install: %s)", detail, hint)
+		}
+		status := CheckWarn
+		if bin.Required {
+			status = CheckFail
+		}
+		results = append(results, CheckResult{
+			Name:   "acorn-bin:" + name,
+			Status: status,
+			Detail: detail,
+		})
+	}
+	return results
 }
