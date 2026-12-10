@@ -398,6 +398,23 @@ const (
 	// EnvACPThoughtLevel configures the ACP thought level (low|medium|high|xhigh)
 	// via BSQ_ACP_THOUGHT_LEVEL / FLIGHTDECK_ACP_THOUGHT_LEVEL.
 	EnvACPThoughtLevel = "FLIGHTDECK_ACP_THOUGHT_LEVEL"
+
+	// --- Native GitHub App Integration ---
+
+	// EnvGHAppID configures the GitHub App ID.
+	EnvGHAppID = "BSQ_GH_APP_ID"
+
+	// EnvGHAppInstallationID configures the GitHub App installation ID.
+	EnvGHAppInstallationID = "BSQ_GH_APP_INSTALLATION_ID"
+
+	// EnvGHAppPrivateKeyPath configures the host-scoped 0600 RSA private key PEM path.
+	EnvGHAppPrivateKeyPath = "BSQ_GH_APP_PRIVATE_KEY_PATH"
+
+	// EnvGHAppConfigDir configures the host-scoped GitHub App config directory (default ~/.config/bsq).
+	EnvGHAppConfigDir = "BSQ_GH_APP_CONFIG_DIR"
+
+	// EnvGHAppAPIBaseURL configures the GitHub REST API base URL (default https://api.github.com).
+	EnvGHAppAPIBaseURL = "BSQ_GH_APP_API_BASE_URL"
 )
 
 func stateRootForApp(getenv func(string) string, app string) string {

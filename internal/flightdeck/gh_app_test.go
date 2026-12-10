@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -307,6 +309,8 @@ func TestRolePermissions(t *testing.T) {
 		"critic":  {"contents": "read", "pull_requests": "read", "checks": "read"},
 		"pm":      {"issues": "write", "pull_requests": "read", "contents": "read"},
 		"cos":     {"pull_requests": "read", "contents": "read", "issues": "read"},
+		"watch":   {"contents": "read", "pull_requests": "write", "issues": "write", "checks": "read", "statuses": "read"},
+		"mq":      {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
 	}
 	for role, want := range cases {
 		if got := RolePermissions(role); !reflect.DeepEqual(got, want) {
@@ -318,5 +322,150 @@ func TestRolePermissions(t *testing.T) {
 	}
 	if got := RolePermissions("unknown"); got != nil {
 		t.Fatalf("RolePermissions(unknown) = %v, want nil", got)
+	}
+}
+
+func TestResolveGHAppConfig(t *testing.T) {
+	_, pkcs1, _ := generateTestRSAKeyPair(t)
+
+	t.Run("unconfigured_returns_false_nil", func(t *testing.T) {
+		home := t.TempDir()
+		cfg, ok, err := ResolveGHAppConfig("", func(k string) string {
+			if k == "HOME" {
+				return home
+			}
+			return ""
+		})
+		if err != nil || ok || cfg.AppID != "" {
+			t.Fatalf("got (%+v, %v, %v), want (zero, false, nil)", cfg, ok, err)
+		}
+	})
+
+	t.Run("env_and_sibling_pem_0600", func(t *testing.T) {
+		xdg := t.TempDir()
+		cfgDir := filepath.Join(xdg, "bsq")
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		envPath := filepath.Join(cfgDir, "github-app.env")
+		pemPath := filepath.Join(cfgDir, "github-app.pem")
+		if err := os.WriteFile(envPath, []byte("APP_ID=11111\nINSTALLATION_ID=22222\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pemPath, pkcs1, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, ok, err := ResolveGHAppConfig("", func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return xdg
+			}
+			return ""
+		})
+		if err != nil || !ok {
+			t.Fatalf("got (%+v, %v, %v), want ok=true", cfg, ok, err)
+		}
+		if cfg.AppID != "11111" || cfg.InstallationID != "22222" || cfg.PrivateKeyPath != pemPath || cfg.APIBaseURL != defaultGHAPIBaseURL {
+			t.Fatalf("unexpected cfg: %+v", cfg)
+		}
+	})
+
+	t.Run("rejects_permissive_env_and_pem_modes", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		envPath := filepath.Join(cfgDir, "github-app.env")
+		pemPath := filepath.Join(cfgDir, "github-app.pem")
+		if err := os.WriteFile(envPath, []byte("BSQ_GH_APP_ID=1\nBSQ_GH_APP_INSTALLATION_ID=2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pemPath, pkcs1, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		getenv := func(k string) string {
+			if k == EnvGHAppConfigDir {
+				return cfgDir
+			}
+			return ""
+		}
+		_, _, err := ResolveGHAppConfig("", getenv)
+		if err == nil || !strings.Contains(err.Error(), "chmod 0600") {
+			t.Fatalf("expected chmod 0600 error for env file, got %v", err)
+		}
+
+		if err := os.Chmod(envPath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(pemPath, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = ResolveGHAppConfig("", getenv)
+		if err == nil || !strings.Contains(err.Error(), "chmod 0600") {
+			t.Fatalf("expected chmod 0600 error for pem file, got %v", err)
+		}
+	})
+
+	t.Run("partial_config_returns_error", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		_, _, err := ResolveGHAppConfig("", func(k string) string {
+			switch k {
+			case EnvGHAppConfigDir:
+				return cfgDir
+			case EnvGHAppID:
+				return "123"
+			default:
+				return ""
+			}
+		})
+		if err == nil || !strings.Contains(err.Error(), "partially configured") {
+			t.Fatalf("expected partially configured error, got %v", err)
+		}
+	})
+}
+
+func TestGHAppTokenSource_CachingRefreshAndConcurrency(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	var mintCalls atomic.Int32
+
+	ts := NewGHAppTokenSource(GHAppConfig{
+		Now: func() time.Time { return now },
+	})
+	ts.mint = func(_ context.Context, _ GHAppConfig, req GHAppTokenRequest) (GHInstallationToken, error) {
+		n := mintCalls.Add(1)
+		return GHInstallationToken{
+			Token:     "ghs_tok_" + strings.Join(req.Repositories, "_") + "_" + string(rune('0'+n)),
+			ExpiresAt: now.Add(1 * time.Hour),
+		}, nil
+	}
+
+	// Concurrent calls for the same (role, repos) should share one cached token.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tok, err := ts.TokenFor(context.Background(), "mq", "FlightDeck")
+			if err != nil || !strings.HasPrefix(tok, "ghs_tok_FlightDeck_") {
+				t.Errorf("unexpected token %q err=%v", tok, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := mintCalls.Load(); got != 1 {
+		t.Fatalf("mintCalls = %d, want 1", got)
+	}
+
+	// Different role or repo mints a separate token.
+	if _, err := ts.TokenFor(context.Background(), "cos", "FlightDeck"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mintCalls.Load(); got != 2 {
+		t.Fatalf("mintCalls after cos = %d, want 2", got)
+	}
+
+	// Within 5m of expiry -> refreshes automatically.
+	now = now.Add(56 * time.Minute)
+	if _, err := ts.TokenFor(context.Background(), "mq", "FlightDeck"); err != nil {
+		t.Fatal(err)
+	}
+	if got := mintCalls.Load(); got != 3 {
+		t.Fatalf("mintCalls after refresh = %d, want 3", got)
 	}
 }

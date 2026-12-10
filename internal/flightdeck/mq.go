@@ -895,6 +895,134 @@ func (DefaultMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHM
 	return nil
 }
 
+// GHAppMQRunner implements MQGHRunner using the pure-stdlib GHClient and a GitHub App token source.
+type GHAppMQRunner struct {
+	Client *GHClient
+}
+
+// NewGHAppMQRunner constructs a GHAppMQRunner scoped to the "mq" role permissions.
+func NewGHAppMQRunner(cfg GHAppConfig, repoName string) *GHAppMQRunner {
+	ts := NewGHAppTokenSource(cfg)
+	var provider TokenProvider
+	if strings.TrimSpace(repoName) != "" {
+		provider = ts.For("mq", repoName)
+	} else {
+		provider = ts.For("mq")
+	}
+	return &GHAppMQRunner{
+		Client: NewGHClient(cfg.APIBaseURL, provider, cfg.HTTPClient),
+	}
+}
+
+// ResolveMQGHRunner returns a GHAppMQRunner when a GitHub App is configured,
+// or DefaultMQGHRunner (`gh` CLI fallback) when unconfigured.
+func ResolveMQGHRunner(workdir string, getenv func(string) string) (MQGHRunner, error) {
+	cfg, ok, err := ResolveGHAppConfig(workdir, getenv)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return DefaultMQGHRunner{}, nil
+	}
+	_, repo, _ := ResolveGitHubRepo(workdir)
+	return NewGHAppMQRunner(cfg, repo), nil
+}
+
+func (r *GHAppMQRunner) CommentPR(ctx context.Context, workdir string, prNumber int, body string) error {
+	owner, repo, err := ResolveGitHubRepo(workdir)
+	if err != nil {
+		return err
+	}
+	return r.Client.CommentPullRequest(ctx, owner, repo, prNumber, body)
+}
+
+func (r *GHAppMQRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
+	owner, repo, err := ResolveGitHubRepo(workdir)
+	if err != nil {
+		return MQGHChecksFailed, "", err
+	}
+	pr, err := r.Client.GetPullRequest(ctx, owner, repo, prNumber)
+	if err != nil {
+		return MQGHChecksFailed, "", err
+	}
+	runs, err := r.Client.ListCheckRunsForRef(ctx, owner, repo, pr.HeadSHA)
+	if err != nil {
+		return MQGHChecksFailed, "", err
+	}
+	return aggregateGHCheckRuns(runs), fmt.Sprintf("%d check run(s) inspected", len(runs)), nil
+}
+
+func aggregateGHCheckRuns(runs []GHCheckRun) MQGHChecksStatus {
+	hasPending := false
+	for _, run := range runs {
+		if !strings.EqualFold(strings.TrimSpace(run.Status), "completed") {
+			hasPending = true
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(run.Conclusion)) {
+		case "failure", "timed_out", "cancelled", "action_required", "startup_failure":
+			return MQGHChecksFailed
+		}
+	}
+	if hasPending {
+		return MQGHChecksPending
+	}
+	return MQGHChecksPassed
+}
+
+func (r *GHAppMQRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
+	owner, repo, err := ResolveGitHubRepo(workdir)
+	if err != nil {
+		return err
+	}
+	method := strings.ToLower(strings.TrimSpace(opts.Method))
+	switch method {
+	case "squash", "merge", "rebase":
+	default:
+		method = DefaultMQMergeMethod
+	}
+	body := opts.Body
+	if trailer := FormatApprovedByTrailer(opts.ApprovedBy); trailer != "" {
+		body = appendTrailerToBody(body, trailer)
+	}
+	return r.Client.MergePullRequest(ctx, owner, repo, opts.PRNumber, GHMergeRequest{
+		MergeMethod:   method,
+		SHA:           opts.HeadSHA,
+		CommitMessage: body,
+	})
+}
+
+// lazyMQGHRunner defers ResolveMQGHRunner until a GitHub operation is actually needed,
+// so paused or empty `mq run --once` invocations do not fail on GitHub App config.
+type lazyMQGHRunner struct {
+	workdir string
+	getenv  func(string) string
+}
+
+func (l lazyMQGHRunner) CommentPR(ctx context.Context, workdir string, prNumber int, body string) error {
+	r, err := ResolveMQGHRunner(l.workdir, l.getenv)
+	if err != nil {
+		return err
+	}
+	return r.CommentPR(ctx, workdir, prNumber, body)
+}
+
+func (l lazyMQGHRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
+	r, err := ResolveMQGHRunner(l.workdir, l.getenv)
+	if err != nil {
+		return MQGHChecksFailed, "", err
+	}
+	return r.CheckPR(ctx, workdir, prNumber)
+}
+
+func (l lazyMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
+	r, err := ResolveMQGHRunner(l.workdir, l.getenv)
+	if err != nil {
+		return err
+	}
+	return r.MergePR(ctx, workdir, opts)
+}
+
 // ExtractCommitTrailers extracts and sanitises BSQ-* and legacy FlightDeck-*
 // trailers from commit messages, emitting canonical BSQ-* trailers and falling
 // back to item metadata when any trailer is absent.
@@ -1047,7 +1175,7 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 	}
 	ghRunner := opts.GH
 	if ghRunner == nil {
-		ghRunner = DefaultMQGHRunner{}
+		ghRunner = lazyMQGHRunner{workdir: opts.Workdir, getenv: opts.Getenv}
 	}
 	checkRunner := opts.CheckRunner
 	if checkRunner == nil {

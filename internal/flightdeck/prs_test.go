@@ -3,6 +3,10 @@ package flightdeck
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +275,77 @@ func TestRenderPRBoardWithWidth_BadgesRespectWidth(t *testing.T) {
 				t.Errorf("width %d line %d exceeds limit (got %d): %q", w, i+1, rw, plain)
 			}
 		}
+	}
+}
+
+func TestDefaultPRFetcher_GHAppIntegration(t *testing.T) {
+	_, pkcs1, _ := generateTestRSAKeyPair(t)
+	cfgDir := t.TempDir()
+	pemPath := filepath.Join(cfgDir, "github-app.pem")
+	if err := os.WriteFile(pemPath, pkcs1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/88/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "ghs_prs_test",
+				"expires_at": now.Add(time.Hour),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls":
+			if r.URL.Query().Get("state") == "open" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{
+						"number":     5,
+						"title":      "Open via App",
+						"html_url":   "https://github.com/org/repo/pull/5",
+						"state":      "open",
+						"updated_at": now,
+						"head":       map[string]string{"ref": "feat/app", "sha": "sha5"},
+						"base":       map[string]string{"ref": "main"},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":     4,
+					"title":      "Merged via App",
+					"html_url":   "https://github.com/org/repo/pull/4",
+					"state":      "closed",
+					"updated_at": now.Add(-time.Minute),
+					"merged_at":  now.Add(-time.Minute),
+					"head":       map[string]string{"ref": "feat/old", "sha": "sha4"},
+					"base":       map[string]string{"ref": "main"},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/issues/4/comments":
+			_ = json.NewEncoder(w).Encode([]map[string]string{{"body": "Approved by CTO"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/4/reviews":
+			_ = json.NewEncoder(w).Encode([]map[string]string{})
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer srv.Close()
+
+	envContent := "BSQ_GH_APP_ID=77\nBSQ_GH_APP_INSTALLATION_ID=88\nBSQ_GH_APP_API_BASE_URL=" + srv.URL + "\n"
+	if err := os.WriteFile(filepath.Join(cfgDir, "github-app.env"), []byte(envContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvGHAppConfigDir, cfgDir)
+
+	prs, err := DefaultPRFetcher("org/repo")
+	if err != nil {
+		t.Fatalf("DefaultPRFetcher failed: %v", err)
+	}
+	if len(prs) != 2 || prs[0].Number != 5 || prs[1].Number != 4 {
+		t.Fatalf("unexpected PRs: %+v", prs)
+	}
+	if MergeApprovalLabel(prs[1]) != "Approved by CTO" {
+		t.Fatalf("MergeApprovalLabel = %q, want Approved by CTO", MergeApprovalLabel(prs[1]))
 	}
 }

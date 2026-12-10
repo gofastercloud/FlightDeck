@@ -16,7 +16,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -303,7 +306,325 @@ func RolePermissions(role string) map[string]string {
 			"contents":      "read",
 			"issues":        "read",
 		}
+	case "watch":
+		return map[string]string{
+			"contents":      "read",
+			"pull_requests": "write",
+			"issues":        "write",
+			"checks":        "read",
+			"statuses":      "read",
+		}
+	case "mq":
+		return map[string]string{
+			"contents":      "write",
+			"pull_requests": "write",
+			"checks":        "read",
+			"statuses":      "read",
+		}
 	default:
 		return nil
 	}
+}
+
+const ghAppTokenRefreshWindow = 5 * time.Minute
+
+// TokenProvider supplies a bearer token for GitHub REST API requests.
+type TokenProvider interface {
+	Token(ctx context.Context) (string, error)
+}
+
+// StaticTokenProvider is a fixed-token TokenProvider (primarily for tests).
+type StaticTokenProvider struct {
+	Bearer string
+}
+
+// Token returns the configured static bearer token.
+func (p StaticTokenProvider) Token(context.Context) (string, error) {
+	if strings.TrimSpace(p.Bearer) == "" {
+		return "", errors.New("static token is empty")
+	}
+	return p.Bearer, nil
+}
+
+// GHAppTokenSource caches minted 1-hour GitHub App installation tokens per
+// (role, repositories) and refreshes them automatically within 5 minutes of expiry.
+type GHAppTokenSource struct {
+	cfg   GHAppConfig
+	mu    sync.Mutex
+	cache map[string]GHInstallationToken
+	mint  func(ctx context.Context, cfg GHAppConfig, req GHAppTokenRequest) (GHInstallationToken, error)
+}
+
+// NewGHAppTokenSource constructs a thread-safe token source for cfg.
+func NewGHAppTokenSource(cfg GHAppConfig) *GHAppTokenSource {
+	return &GHAppTokenSource{
+		cfg:   cfg,
+		cache: make(map[string]GHInstallationToken),
+		mint:  MintGHInstallationToken,
+	}
+}
+
+// TokenFor returns a cached or freshly minted installation token scoped to role and repositories.
+func (s *GHAppTokenSource) TokenFor(ctx context.Context, role string, repositories ...string) (string, error) {
+	if s == nil {
+		return "", errors.New("GHAppTokenSource is nil")
+	}
+	normRole := strings.ToLower(strings.TrimSpace(role))
+	repos := normaliseRepoList(repositories)
+	key := normRole + "\x00" + strings.Join(repos, "\x00")
+
+	nowFn := s.cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.cache == nil {
+		s.cache = make(map[string]GHInstallationToken)
+	}
+	now := nowFn()
+	if cached, ok := s.cache[key]; ok && cached.Token != "" && cached.ExpiresAt.After(now.Add(ghAppTokenRefreshWindow)) {
+		return cached.Token, nil
+	}
+
+	mintFn := s.mint
+	if mintFn == nil {
+		mintFn = MintGHInstallationToken
+	}
+	tok, err := mintFn(ctx, s.cfg, GHAppTokenRequest{
+		Repositories: repos,
+		Permissions:  RolePermissions(normRole),
+	})
+	if err != nil {
+		return "", err
+	}
+	s.cache[key] = tok
+	return tok.Token, nil
+}
+
+// For returns a TokenProvider bound to role and repositories.
+func (s *GHAppTokenSource) For(role string, repositories ...string) TokenProvider {
+	repos := append([]string(nil), repositories...)
+	return scopedTokenProvider{
+		source: s,
+		role:   role,
+		repos:  repos,
+	}
+}
+
+type scopedTokenProvider struct {
+	source *GHAppTokenSource
+	role   string
+	repos  []string
+}
+
+func (p scopedTokenProvider) Token(ctx context.Context) (string, error) {
+	return p.source.TokenFor(ctx, p.role, p.repos...)
+}
+
+func normaliseRepoList(repositories []string) []string {
+	if len(repositories) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(repositories))
+	out := make([]string, 0, len(repositories))
+	for _, r := range repositories {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ResolveGHAppConfigDir returns the host-scoped directory containing github-app.env
+// and github-app.pem: BSQ_GH_APP_CONFIG_DIR > $XDG_CONFIG_HOME/bsq > ~/.config/bsq.
+func ResolveGHAppConfigDir(getenv func(string) string) string {
+	get := resolveGetenv(getenv)
+	if dir := strings.TrimSpace(LookupEnvDual(get, EnvGHAppConfigDir)); dir != "" {
+		return expandHomePrefix(dir, get)
+	}
+	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(expandHomePrefix(xdg, get), "bsq")
+	}
+	if home := strings.TrimSpace(get("HOME")); home != "" {
+		return filepath.Join(home, ".config", "bsq")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".config", "bsq")
+	}
+	return filepath.Join(".config", "bsq")
+}
+
+// ResolveGHAppConfig resolves host-scoped GitHub App configuration from environment
+// variables and <configDir>/github-app.env + <configDir>/github-app.pem.
+// It returns (cfg, true, nil) when configured, (zero, false, nil) when unconfigured
+// (allowing callers to fall back to the local gh CLI), or an error if partially
+// configured or if file permissions are wider than 0600.
+func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool, error) {
+	get := resolveGetenv(getenv)
+	configDir := ResolveGHAppConfigDir(get)
+
+	envMap, err := loadSecureGHAppEnvFile(filepath.Join(configDir, "github-app.env"))
+	if err != nil {
+		return GHAppConfig{}, false, err
+	}
+
+	appID := firstNonEmpty(
+		LookupEnvDual(get, EnvGHAppID),
+		envMap[EnvGHAppID],
+		envMap["GITHUB_APP_ID"],
+		envMap["APP_ID"],
+	)
+	instID := firstNonEmpty(
+		LookupEnvDual(get, EnvGHAppInstallationID),
+		envMap[EnvGHAppInstallationID],
+		envMap["GITHUB_APP_INSTALLATION_ID"],
+		envMap["INSTALLATION_ID"],
+	)
+	explicitKey := firstNonEmpty(
+		LookupEnvDual(get, EnvGHAppPrivateKeyPath),
+		envMap[EnvGHAppPrivateKeyPath],
+		envMap["GITHUB_APP_PRIVATE_KEY_PATH"],
+		envMap["PRIVATE_KEY_PATH"],
+	)
+	baseURL := firstNonEmpty(
+		LookupEnvDual(get, EnvGHAppAPIBaseURL),
+		envMap[EnvGHAppAPIBaseURL],
+		envMap["GITHUB_APP_API_BASE_URL"],
+		envMap["API_BASE_URL"],
+		defaultGHAPIBaseURL,
+	)
+
+	if appID == "" && instID == "" && explicitKey == "" {
+		return GHAppConfig{}, false, nil
+	}
+	if appID == "" {
+		return GHAppConfig{}, false, errors.New("GitHub App partially configured: missing App ID (set BSQ_GH_APP_ID or APP_ID in github-app.env)")
+	}
+	if instID == "" {
+		return GHAppConfig{}, false, errors.New("GitHub App partially configured: missing Installation ID (set BSQ_GH_APP_INSTALLATION_ID or INSTALLATION_ID in github-app.env)")
+	}
+
+	keyPath := explicitKey
+	if keyPath != "" {
+		keyPath = expandHomePrefix(keyPath, get)
+		if !filepath.IsAbs(keyPath) {
+			candidate := filepath.Join(configDir, keyPath)
+			if _, statErr := os.Stat(candidate); statErr == nil {
+				keyPath = candidate
+			}
+		}
+	} else {
+		sibling := filepath.Join(configDir, "github-app.pem")
+		if _, statErr := os.Stat(sibling); statErr == nil {
+			keyPath = sibling
+		}
+	}
+
+	if keyPath == "" {
+		return GHAppConfig{}, false, fmt.Errorf("GitHub App partially configured: missing private key (set %s or place 0600 github-app.pem in %s)", EnvGHAppPrivateKeyPath, configDir)
+	}
+	if err := verifyStrict0600File(keyPath, "private key"); err != nil {
+		return GHAppConfig{}, false, err
+	}
+
+	return GHAppConfig{
+		AppID:          appID,
+		InstallationID: instID,
+		PrivateKeyPath: keyPath,
+		APIBaseURL:     strings.TrimRight(baseURL, "/"),
+	}, true, nil
+}
+
+func verifyStrict0600File(path, label string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat GitHub App %s %s: %w", label, path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("GitHub App %s %s is a directory, expected a 0600 file", label, path)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return fmt.Errorf("GitHub App %s %s has overly permissive mode %04o; run: chmod 0600 %s", label, path, perm, path)
+	}
+	return nil
+}
+
+func loadSecureGHAppEnvFile(envPath string) (map[string]string, error) {
+	info, err := os.Stat(envPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("stat GitHub App env file %s: %w", envPath, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("GitHub App env file %s is a directory, expected a 0600 file", envPath)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("GitHub App env file %s has overly permissive mode %04o; run: chmod 0600 %s", envPath, perm, envPath)
+	}
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		return nil, fmt.Errorf("read GitHub App env file %s: %w", envPath, err)
+	}
+	out := make(map[string]string)
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
+		}
+		eqIdx := strings.IndexByte(line, '=')
+		if eqIdx <= 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:eqIdx])
+		v := strings.TrimSpace(line[eqIdx+1:])
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			v = v[1 : len(v)-1]
+		}
+		v = strings.TrimSpace(v)
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func expandHomePrefix(path string, get func(string) string) string {
+	path = strings.TrimSpace(path)
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home := strings.TrimSpace(get("HOME"))
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home != "" {
+			if path == "~" {
+				return home
+			}
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

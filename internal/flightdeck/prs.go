@@ -1,6 +1,7 @@
 package flightdeck
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -73,8 +74,15 @@ type RepoPRs struct {
 // PRFetcher retrieves open PRs for a repo (injectable for tests).
 type PRFetcher func(repo string) ([]PRItem, error)
 
-// DefaultPRFetcher invokes `gh pr list` to fetch open and recently merged pull requests.
+// DefaultPRFetcher fetches open and recently merged pull requests using the
+// configured GitHub App when present, falling back to `gh pr list` otherwise.
 func DefaultPRFetcher(repo string) ([]PRItem, error) {
+	if cfg, ok, err := ResolveGHAppConfig("", nil); err != nil {
+		return nil, err
+	} else if ok {
+		return fetchPRsViaGHApp(context.Background(), cfg, repo)
+	}
+
 	openPRs, err := fetchPRList(
 		"pr", "list", "-R", repo, "--state", "open",
 		"--json", "number,title,url,headRefName,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,files,reviewDecision,isDraft,state,updatedAt",
@@ -91,6 +99,29 @@ func DefaultPRFetcher(repo string) ([]PRItem, error) {
 		return openPRs, nil
 	}
 
+	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
+}
+
+func fetchPRsViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string) ([]PRItem, error) {
+	owner, repo, err := splitOwnerRepo(fullRepo)
+	if err != nil {
+		return nil, err
+	}
+	ts := NewGHAppTokenSource(cfg)
+	client := NewGHClient(cfg.APIBaseURL, ts.For("cos", repo), cfg.HTTPClient)
+
+	openPRs, err := client.ListPullRequests(ctx, owner, repo, "open", 30)
+	if err != nil {
+		return nil, err
+	}
+	mergedPRs, err := client.ListPullRequests(ctx, owner, repo, "merged", 10)
+	if err != nil {
+		return openPRs, nil
+	}
+	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
+}
+
+func mergeOpenAndMergedPRs(openPRs, mergedPRs []PRItem) []PRItem {
 	seen := make(map[int]struct{}, len(openPRs))
 	for _, pr := range openPRs {
 		seen[pr.Number] = struct{}{}
@@ -102,7 +133,15 @@ func DefaultPRFetcher(repo string) ([]PRItem, error) {
 		seen[pr.Number] = struct{}{}
 		openPRs = append(openPRs, pr)
 	}
-	return openPRs, nil
+	return openPRs
+}
+
+func splitOwnerRepo(fullRepo string) (string, string, error) {
+	parts := strings.Split(strings.TrimSpace(fullRepo), "/")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", fmt.Errorf("invalid GitHub repository %q (expected owner/repo)", fullRepo)
+	}
+	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
 }
 
 func fetchPRList(args ...string) ([]PRItem, error) {
@@ -424,6 +463,9 @@ func DetectRepos(args []string) []string {
 		if r := strings.TrimSpace(string(out)); r != "" {
 			return []string{r}
 		}
+	}
+	if owner, repo, err := ResolveGitHubRepo(""); err == nil {
+		return []string{owner + "/" + repo}
 	}
 	return nil
 }

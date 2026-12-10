@@ -1,6 +1,7 @@
 package flightdeck
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,18 +49,37 @@ type RepoIssues struct {
 // IssueFetcher retrieves open issues for a repo (injectable for tests).
 type IssueFetcher func(repo string) ([]IssueItem, error)
 
-// DefaultIssueFetcherWithLimit returns an IssueFetcher that invokes `gh issue list`
+// DefaultIssueFetcherWithLimit returns an IssueFetcher that uses the configured
+// GitHub App when present, falling back to `gh issue list` otherwise,
 // with the specified per-repo limit (resolving via config.go when limit <= 0).
 func DefaultIssueFetcherWithLimit(limit int64) IssueFetcher {
 	workdir, _ := os.Getwd()
 	resolvedLimit := ResolveInt64Config(limit, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
 	return func(repo string) ([]IssueItem, error) {
+		if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err != nil {
+			return nil, err
+		} else if ok {
+			return fetchIssuesViaGHApp(context.Background(), cfg, repo, int(resolvedLimit))
+		}
 		return fetchIssueList(
 			"issue", "list", "-R", repo, "--state", "open",
 			"--limit", strconv.FormatInt(resolvedLimit, 10),
 			"--json", "number,title,url,labels,milestone,state,updatedAt",
 		)
 	}
+}
+
+func fetchIssuesViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string, limit int) ([]IssueItem, error) {
+	owner, repo, err := splitOwnerRepo(fullRepo)
+	if err != nil {
+		return nil, err
+	}
+	ts := NewGHAppTokenSource(cfg)
+	client := NewGHClient(cfg.APIBaseURL, ts.For("cos", repo), cfg.HTTPClient)
+	return client.ListIssues(ctx, owner, repo, GHIssueListOpts{
+		State: "open",
+		Limit: limit,
+	})
 }
 
 // DefaultIssueFetcher invokes `gh issue list` using the configured issue limit.
