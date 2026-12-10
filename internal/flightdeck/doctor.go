@@ -84,6 +84,7 @@ type RemoteHostProbe struct {
 	RemoteUnixNano int64
 	LocalUnixNano  int64
 	RaceSupported  bool
+	RaceProbeError string
 	MaxOpenFiles   int
 	FSAvailable    bool
 }
@@ -267,7 +268,7 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 
 	// 4. flightdeck-remote
 	if strings.TrimSpace(probe.FlightDeckBin) == "" {
-		results = append(results, CheckResult{Name: "flightdeck-remote", Status: CheckFail, Detail: "flightdeck binary missing on remote host"})
+		results = append(results, CheckResult{Name: "flightdeck-remote", Status: CheckFail, Detail: "bsq/flightdeck binary missing on remote host"})
 	} else {
 		results = append(results, CheckResult{Name: "flightdeck-remote", Status: CheckPass, Detail: probe.FlightDeckBin})
 	}
@@ -311,10 +312,14 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 	} else if probe.RaceSupported {
 		results = append(results, CheckResult{Name: "go-race", Status: CheckPass, Detail: probe.GoVersion})
 	} else {
+		detail := fmt.Sprintf("%s: -race unsupported (e.g. VMA=39 ARM64); CI covers -race", probe.GoVersion)
+		if strings.TrimSpace(probe.RaceProbeError) != "" {
+			detail = fmt.Sprintf("%s: -race probe failed (%s); CI covers -race", probe.GoVersion, probe.RaceProbeError)
+		}
 		results = append(results, CheckResult{
 			Name:   "go-race",
 			Status: CheckWarn,
-			Detail: fmt.Sprintf("%s: -race unsupported (e.g. VMA=39 ARM64); CI covers -race", probe.GoVersion),
+			Detail: detail,
 		})
 	}
 
@@ -389,18 +394,20 @@ func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (R
 	if timeout <= 0 {
 		timeout = DefaultRexTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout*4)
-	defer cancel()
 
 	// 1. Verify reachability via `rex -S <host> ls --json`.
-	if _, err := r.client.runner.RunRex(ctx, []string{"-S", host, "ls", "--json"}); err != nil {
+	lsCtx, lsCancel := context.WithTimeout(context.Background(), timeout)
+	defer lsCancel()
+	if _, err := r.client.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"}); err != nil {
 		return RemoteHostProbe{}, fmt.Errorf("rex -S %s ls --json failed: %w", host, err)
 	}
 
 	probe := RemoteHostProbe{}
 
 	// 2. Query `rex -S <host> server status`.
-	if statusOut, err := r.client.runner.RunRex(ctx, []string{"-S", host, "server", "status"}); err == nil {
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), timeout)
+	defer statusCancel()
+	if statusOut, err := r.client.runner.RunRex(statusCtx, []string{"-S", host, "server", "status"}); err == nil {
 		if m := rexVersionLineRE.FindSubmatch(statusOut); len(m) == 2 {
 			probe.RexVersion = string(m[1])
 		}
@@ -409,12 +416,25 @@ func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (R
 		}
 	}
 
-	// 3. Single batched remote probe via RexRemoteClient.Run (also exercises rex cp FS block).
+	// Derive per-step RPC context budget from RunTimeout + CPTimeout + control-plane timeout
+	// so ProbeHost never truncates r.client.cfg.RunTimeout.
+	runTimeout := r.client.cfg.RunTimeout
+	if runTimeout <= 0 {
+		runTimeout = DefaultRexRunTimeout
+	}
+	cpTimeout := r.client.cfg.CPTimeout
+	if cpTimeout <= 0 {
+		cpTimeout = DefaultRexCPTimeout
+	}
+	probeTimeout := runTimeout + cpTimeout + timeout
+
+	// 3. Fast base probe via RexRemoteClient.Run (also exercises rex cp FS block).
 	agentBinName := "agy"
 	if r.backend == BackendClaude {
 		agentBinName = "claude"
 	}
-	script := fmt.Sprintf(`
+	baseScript := fmt.Sprintf(`
+export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
 os=$(uname -s 2>/dev/null || true)
 arch=$(uname -m 2>/dev/null || true)
 nproc=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
@@ -429,35 +449,71 @@ gh_v=$(gh --version 2>/dev/null | head -n1 || true)
 gh_auth=0
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then gh_auth=1; fi
 agent_bin=$(command -v %s 2>/dev/null || true)
-fd_bin=$(command -v flightdeck 2>/dev/null || true)
+fd_bin=$(command -v bsq 2>/dev/null || command -v flightdeck 2>/dev/null || true)
 ts_ns=$(date +%%s%%N 2>/dev/null || true)
 case "$ts_ns" in
   ""|*N*) ts_ns="$(date +%%s 2>/dev/null || echo 0)000000000" ;;
 esac
 nofile=$(ulimit -n 2>/dev/null || echo 0)
+printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%%s\nAGENT=%%s\nFD=%%s\nTS_NS=%%s\nNOFILE=%%s\n' \
+  "$os" "$arch" "$nproc" "$mem_mib" "$git_v" "$go_v" "$gh_v" "$gh_auth" "$agent_bin" "$fd_bin" "$ts_ns" "$nofile"
+`, agentBinName)
+
+	baseCtx, baseCancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer baseCancel()
+	res, runErr := r.client.Run(baseCtx, host, RemoteRunRequest{
+		Command:         baseScript,
+		CheckBlockChurn: true,
+	})
+	probe.LocalUnixNano = time.Now().UnixNano()
+	if runErr != nil {
+		return RemoteHostProbe{}, fmt.Errorf("remote probe on %s failed: %w", host, runErr)
+	}
+	probe.FSAvailable = true
+	parseRemoteProbeOutput(&probe, string(res.Stdout))
+
+	// 4. Separate bounded -race probe (only when Go is present) so a slow/cold
+	// compile never poisons or times out the base probe.
+	if strings.TrimSpace(probe.GoVersion) != "" {
+		raceCtx, raceCancel := context.WithTimeout(context.Background(), probeTimeout)
+		defer raceCancel()
+
+		raceSecs := max(int(runTimeout.Seconds()), 1)
+		raceScript := fmt.Sprintf(`
+export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
 race_ok=0
 if command -v go >/dev/null 2>&1; then
   tmpd=$(mktemp -d 2>/dev/null || true)
   if [ -n "$tmpd" ]; then
     printf 'package main\nfunc main(){}\n' > "$tmpd/main.go"
-    if go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi
+    if command -v timeout >/dev/null 2>&1; then
+      if timeout %d go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi
+    else
+      if go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi
+    fi
     rm -rf "$tmpd"
   fi
 fi
-printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%%s\nAGENT=%%s\nFD=%%s\nTS_NS=%%s\nNOFILE=%%s\nRACE=%%s\n' \
-  "$os" "$arch" "$nproc" "$mem_mib" "$git_v" "$go_v" "$gh_v" "$gh_auth" "$agent_bin" "$fd_bin" "$ts_ns" "$nofile" "$race_ok"
-`, agentBinName)
+printf 'RACE=%%s\n' "$race_ok"
+`, raceSecs)
 
-	res, runErr := r.client.Run(ctx, host, RemoteRunRequest{
-		Command:         script,
-		CheckBlockChurn: true,
-	})
-	probe.LocalUnixNano = time.Now().UnixNano()
-	if runErr != nil {
-		return probe, nil
+		raceRes, raceErr := r.client.Run(raceCtx, host, RemoteRunRequest{
+			Command:         raceScript,
+			CheckBlockChurn: true,
+		})
+		if raceErr != nil {
+			probe.RaceSupported = false
+			probe.RaceProbeError = raceErr.Error()
+		} else {
+			parseRemoteProbeOutput(&probe, string(raceRes.Stdout))
+		}
 	}
-	probe.FSAvailable = true
-	for _, line := range strings.Split(string(res.Stdout), "\n") {
+
+	return probe, nil
+}
+
+func parseRemoteProbeOutput(probe *RemoteHostProbe, stdout string) {
+	for _, line := range strings.Split(stdout, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
@@ -492,7 +548,6 @@ printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%
 			probe.RaceSupported = v == "1"
 		}
 	}
-	return probe, nil
 }
 
 func defaultCheckExecutable(binPath string) error {
