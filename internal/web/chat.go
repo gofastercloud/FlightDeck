@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
@@ -64,12 +65,24 @@ type ChatSender interface {
 	Send(ctx context.Context, host, session string, req ChatSendRequest) error
 }
 
-// DefaultChatSource merges flightdeck.ReadFleetMessages and
-// dash.ExtractLastAssistantResponse.
+// DefaultChatSource merges flightdeck.ReadFleetMessages and the recent
+// transcript turns from dash.ExtractRecentChatTurns.
 type DefaultChatSource struct {
 	Resolver SessionWorkspaceResolver
-	Now      func() time.Time
+	// BrainDir and ClaudeDir override the transcript roots (tests); empty
+	// means the dash package defaults.
+	BrainDir  string
+	ClaudeDir string
 }
+
+// chatTurnWindow is the number of recent transcript turns surfaced per session.
+const chatTurnWindow = 20
+
+// Message sources for transcript-derived turns.
+const (
+	sourceAssistant = "assistant_response"
+	sourceUserTurn  = "transcript_user"
+)
 
 // ListMessages implements ChatSource.
 func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, project string) ([]ChatMessage, error) {
@@ -108,35 +121,50 @@ func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, pro
 	if s.Resolver != nil {
 		workdir, _ = s.Resolver.ResolveWorkspace(ctx, host, session)
 	}
-	if resp, err := dash.ExtractLastAssistantResponse(dash.LastResponseOptions{
+	turns, err := dash.ExtractRecentChatTurns(dash.LastResponseOptions{
 		Session: session,
 		Workdir: workdir,
 		Backend: "auto",
-	}); err == nil && strings.TrimSpace(resp.Text) != "" {
-		nowFn := s.Now
-		if nowFn == nil {
-			nowFn = time.Now
+
+		BrainDir:  s.BrainDir,
+		ClaudeDir: s.ClaudeDir,
+	}, chatTurnWindow)
+	if err == nil {
+		for _, t := range turns {
+			if strings.TrimSpace(t.Text) == "" {
+				continue
+			}
+			m := ChatMessage{
+				ID:        fmt.Sprintf("%s-%s-%d", t.Role, t.ConversationID, t.Index),
+				Host:      host,
+				Session:   session,
+				Project:   project,
+				Text:      t.Text,
+				Timestamp: t.Timestamp,
+			}
+			if t.Role == "assistant" {
+				m.Source, m.From, m.To = sourceAssistant, session, "operator"
+			} else {
+				m.Source, m.From, m.To = sourceUserTurn, "operator", session
+			}
+			out = append(out, m)
 		}
-		out = append(out, ChatMessage{
-			ID:        "assistant-" + resp.ConversationID,
-			Source:    "assistant_response",
-			Host:      host,
-			Session:   session,
-			Project:   project,
-			From:      session,
-			To:        "operator",
-			Text:      resp.Text,
-			Timestamp: nowFn().UTC(),
-		})
 	}
 
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].Timestamp.Equal(out[j].Timestamp) {
-			return out[i].Timestamp.Before(out[j].Timestamp)
-		}
-		return out[i].Seq < out[j].Seq
-	})
+	sortChatMessages(out)
 	return out, nil
+}
+
+func sortChatMessages(msgs []ChatMessage) {
+	sort.SliceStable(msgs, func(i, j int) bool {
+		if !msgs[i].Timestamp.Equal(msgs[j].Timestamp) {
+			return msgs[i].Timestamp.Before(msgs[j].Timestamp)
+		}
+		if msgs[i].Seq != msgs[j].Seq {
+			return msgs[i].Seq < msgs[j].Seq
+		}
+		return msgs[i].ID < msgs[j].ID
+	})
 }
 
 // DefaultChatSender routes outbound messages to flightdeck.FleetSend when a
@@ -205,6 +233,8 @@ type ChatBridge struct {
 	cache   map[string]idempotencyEntry
 	order   []string
 	history map[string][]ChatMessage
+	watched map[string]*chatWatch
+	polling atomic.Bool
 }
 
 // NewChatBridge constructs a ChatBridge with bounded idempotency cache.
@@ -282,13 +312,186 @@ func (b *ChatBridge) ListMessages(ctx context.Context, host, session, project st
 		merged = append(merged, m)
 	}
 
-	sort.SliceStable(merged, func(i, j int) bool {
-		if !merged[i].Timestamp.Equal(merged[j].Timestamp) {
-			return merged[i].Timestamp.Before(merged[j].Timestamp)
-		}
-		return merged[i].Seq < merged[j].Seq
-	})
+	merged = dropTranscriptEchoes(merged)
+	sortChatMessages(merged)
+	b.noteAssistant(host, session, project, merged)
 	return merged, nil
+}
+
+const (
+	// transcriptEchoWindow bounds how far apart an outbound operator message and
+	// its echoed transcript user turn may be when deduplicating.
+	transcriptEchoWindow = 10 * time.Minute
+
+	// Watched sessions stop being polled for new assistant replies once nobody
+	// has fetched their chat for watchTTL; at most maxWatched are tracked.
+	watchTTL   = 15 * time.Minute
+	maxWatched = 32
+)
+
+func normaliseChatText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// dropTranscriptEchoes removes transcript user turns that merely echo an
+// outbound operator ("web") message. Each web message consumes at most one
+// transcript turn (the closest in time), so the web message (stable ID,
+// available before the transcript flushes) is kept and no bubble is duplicated.
+func dropTranscriptEchoes(msgs []ChatMessage) []ChatMessage {
+	drop := make(map[int]struct{})
+	for _, w := range msgs {
+		if w.Source != "web" {
+			continue
+		}
+		want := normaliseChatText(w.Text)
+		best, bestDiff := -1, transcriptEchoWindow+1
+		for ti, t := range msgs {
+			if t.Source != sourceUserTurn {
+				continue
+			}
+			if _, gone := drop[ti]; gone {
+				continue
+			}
+			if normaliseChatText(t.Text) != want {
+				continue
+			}
+			diff := t.Timestamp.Sub(w.Timestamp)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= transcriptEchoWindow && diff < bestDiff {
+				best, bestDiff = ti, diff
+			}
+		}
+		if best >= 0 {
+			drop[best] = struct{}{}
+		}
+	}
+	if len(drop) == 0 {
+		return msgs
+	}
+	kept := make([]ChatMessage, 0, len(msgs)-len(drop))
+	for i, m := range msgs {
+		if _, gone := drop[i]; !gone {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
+// latestAssistant returns the newest assistant_response message, if any.
+func latestAssistant(msgs []ChatMessage) (ChatMessage, bool) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Source == sourceAssistant {
+			return msgs[i], true
+		}
+	}
+	return ChatMessage{}, false
+}
+
+type chatWatch struct {
+	host, session, project string
+	lastAssistantID        string
+	touched                time.Time
+}
+
+// noteAssistant records (host, session) as watched and remembers its latest
+// assistant reply so PollAssistantUpdates only announces genuinely new ones.
+func (b *ChatBridge) noteAssistant(host, session, project string, msgs []ChatMessage) {
+	last, _ := latestAssistant(msgs)
+	key := host + "\x00" + session
+	now := b.now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.watched == nil {
+		b.watched = make(map[string]*chatWatch)
+	}
+	w, ok := b.watched[key]
+	if !ok {
+		if len(b.watched) >= maxWatched {
+			var oldestKey string
+			var oldest time.Time
+			for k, v := range b.watched {
+				if oldestKey == "" || v.touched.Before(oldest) {
+					oldestKey, oldest = k, v.touched
+				}
+			}
+			delete(b.watched, oldestKey)
+		}
+		w = &chatWatch{host: host, session: session}
+		b.watched[key] = w
+	}
+	w.project = project
+	w.touched = now
+	w.lastAssistantID = last.ID
+}
+
+// PollAssistantUpdates re-reads each recently watched session and broadcasts a
+// chat.message SSE event for every new assistant reply. It is safe to call
+// concurrently and does nothing when no session is watched.
+func (b *ChatBridge) PollAssistantUpdates(ctx context.Context) {
+	if b.source == nil || b.sse == nil {
+		return
+	}
+	now := b.now()
+	b.mu.Lock()
+	var targets []chatWatch
+	for k, w := range b.watched {
+		if now.Sub(w.touched) > watchTTL {
+			delete(b.watched, k)
+			continue
+		}
+		targets = append(targets, *w)
+	}
+	b.mu.Unlock()
+
+	for _, t := range targets {
+		if ctx.Err() != nil {
+			return
+		}
+		msgs, err := b.source.ListMessages(ctx, t.host, t.session, t.project)
+		if err != nil {
+			continue
+		}
+		last, ok := latestAssistant(msgs)
+		if !ok || last.ID == t.lastAssistantID {
+			continue
+		}
+		b.mu.Lock()
+		w := b.watched[t.host+"\x00"+t.session]
+		changed := w != nil && w.lastAssistantID != last.ID
+		if changed {
+			w.lastAssistantID = last.ID
+		}
+		b.mu.Unlock()
+		if !changed {
+			continue
+		}
+		b.sse.Broadcast(SSEEvent{
+			Type: EventChatMessage,
+			Data: map[string]any{
+				"host":      t.host,
+				"session":   t.session,
+				"id":        last.ID,
+				"source":    last.Source,
+				"timestamp": last.Timestamp,
+			},
+		})
+	}
+}
+
+// TriggerAssistantPoll runs PollAssistantUpdates in the background unless a
+// poll is already in flight (single-flight, bounded by a timeout).
+func (b *ChatBridge) TriggerAssistantPoll() {
+	if !b.polling.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer b.polling.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		b.PollAssistantUpdates(ctx)
+	}()
 }
 
 func matchesFleetBoardMessage(outbound ChatMessage, sourceMsgs []ChatMessage) bool {

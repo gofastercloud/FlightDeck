@@ -27,6 +27,9 @@ type LastResponseResult struct {
 	Backend        string
 	ConversationID string
 	TranscriptPath string
+	// Timestamp is the transcript entry's own timestamp (falling back to the
+	// transcript file's modification time only when the entry has none).
+	Timestamp time.Time
 }
 
 type lastResponseCandidate struct {
@@ -141,7 +144,7 @@ func extractAgyLastResponse(opts LastResponseOptions) (lastResponseCandidate, er
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for agy conversation %s", chief.ID)
 	}
 
-	text, err := readLastAgyAssistantText(trPath)
+	text, entryTS, err := readLastAgyAssistantText(trPath)
 	if err != nil {
 		return lastResponseCandidate{}, err
 	}
@@ -155,6 +158,7 @@ func extractAgyLastResponse(opts LastResponseOptions) (lastResponseCandidate, er
 			Backend:        "agy",
 			ConversationID: chief.ID,
 			TranscriptPath: trPath,
+			Timestamp:      transcriptTimestamp(entryTS, trPath),
 		},
 		lastActivity: chief.LastActivity,
 		sessionMatch: sessionMatched,
@@ -174,10 +178,10 @@ func resolveAgyTranscriptPath(brainDir, convID string) string {
 	return ""
 }
 
-func readLastAgyAssistantText(path string) (string, error) {
+func readLastAgyAssistantText(path string) (string, time.Time, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("open agy transcript %s: %w", path, err)
+		return "", time.Time{}, fmt.Errorf("open agy transcript %s: %w", path, err)
 	}
 	defer f.Close()
 
@@ -185,6 +189,7 @@ func readLastAgyAssistantText(path string) (string, error) {
 	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 
 	var lastText string
+	var lastTS time.Time
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -196,12 +201,13 @@ func readLastAgyAssistantText(path string) (string, error) {
 		}
 		if entry.Source == "MODEL" && entry.Type == "PLANNER_RESPONSE" && strings.TrimSpace(entry.Content) != "" {
 			lastText = entry.Content
+			lastTS = parseEntryTime(entry.CreatedAt)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("read agy transcript %s: %w", path, err)
+		return "", time.Time{}, fmt.Errorf("read agy transcript %s: %w", path, err)
 	}
-	return lastText, nil
+	return lastText, lastTS, nil
 }
 
 func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate, error) {
@@ -234,7 +240,7 @@ func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate,
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for claude session %s", chief.ID)
 	}
 
-	text, err := readLastClaudeAssistantText(trPath)
+	text, entryTS, err := readLastClaudeAssistantText(trPath)
 	if err != nil {
 		return lastResponseCandidate{}, err
 	}
@@ -248,6 +254,7 @@ func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate,
 			Backend:        "claude",
 			ConversationID: chief.ID,
 			TranscriptPath: trPath,
+			Timestamp:      transcriptTimestamp(entryTS, trPath),
 		},
 		lastActivity: chief.LastActivity,
 	}, nil
@@ -294,10 +301,10 @@ func claudeTranscriptSessionID(path string) string {
 	return ""
 }
 
-func readLastClaudeAssistantText(path string) (string, error) {
+func readLastClaudeAssistantText(path string) (string, time.Time, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("open claude transcript %s: %w", path, err)
+		return "", time.Time{}, fmt.Errorf("open claude transcript %s: %w", path, err)
 	}
 	defer f.Close()
 
@@ -306,6 +313,7 @@ func readLastClaudeAssistantText(path string) (string, error) {
 
 	var lastMsgID string
 	var lastText string
+	var lastTS time.Time
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -331,11 +339,12 @@ func readLastClaudeAssistantText(path string) (string, error) {
 			lastMsgID = e.Message.ID
 			lastText = text
 		}
+		lastTS = parseEntryTime(e.Timestamp)
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("read claude transcript %s: %w", path, err)
+		return "", time.Time{}, fmt.Errorf("read claude transcript %s: %w", path, err)
 	}
-	return lastText, nil
+	return lastText, lastTS, nil
 }
 
 func extractClaudeAssistantText(raw json.RawMessage) string {
@@ -357,4 +366,186 @@ func extractClaudeAssistantText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func parseEntryTime(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t.UTC()
+	}
+	return time.Time{}
+}
+
+// transcriptTimestamp prefers the transcript entry's real timestamp and falls
+// back to the file modification time; it never uses the wall clock.
+func transcriptTimestamp(entryTS time.Time, path string) time.Time {
+	if !entryTS.IsZero() {
+		return entryTS
+	}
+	if info, err := os.Stat(path); err == nil {
+		return info.ModTime().UTC()
+	}
+	return time.Time{}
+}
+
+// ChatTurn is one user or assistant turn from a chief transcript.
+type ChatTurn struct {
+	Role           string // "user" or "assistant"
+	Text           string
+	Timestamp      time.Time
+	ConversationID string
+	Backend        string
+	Index          int // zero-based transcript line index
+}
+
+// ExtractRecentChatTurns returns the last limit non-empty user and assistant
+// turns (chronological order) from the chief conversation that
+// ExtractLastAssistantResponse would select. Tool-only and system turns are
+// skipped and timestamps come from the transcript entries themselves.
+func ExtractRecentChatTurns(opts LastResponseOptions, limit int) ([]ChatTurn, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	res, err := ExtractLastAssistantResponse(opts)
+	if err != nil {
+		return nil, err
+	}
+	var turns []ChatTurn
+	switch res.Backend {
+	case "claude":
+		turns, err = readClaudeChatTurns(res.TranscriptPath)
+	default:
+		turns, err = readAgyChatTurns(res.TranscriptPath)
+	}
+	if err != nil {
+		return nil, err
+	}
+	fallback := transcriptTimestamp(time.Time{}, res.TranscriptPath)
+	for i := range turns {
+		turns[i].ConversationID = res.ConversationID
+		turns[i].Backend = res.Backend
+		if turns[i].Timestamp.IsZero() {
+			turns[i].Timestamp = fallback
+		}
+	}
+	if len(turns) > limit {
+		turns = turns[len(turns)-limit:]
+	}
+	return turns, nil
+}
+
+func isSystemUserText(text string) bool {
+	t := strings.TrimSpace(text)
+	for _, p := range []string{"<SYSTEM_MESSAGE", "<system-reminder", "<command-", "<local-command", "<user-prompt-submit-hook", "Caveat: The messages below"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func readAgyChatTurns(path string) ([]ChatTurn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open agy transcript %s: %w", path, err)
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	var turns []ChatTurn
+	idx := -1
+	for scanner.Scan() {
+		idx++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e transcriptEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+		if strings.TrimSpace(e.Content) == "" {
+			continue
+		}
+		var role string
+		switch {
+		case e.Type == "USER_INPUT":
+			role = "user"
+			if isSystemUserText(e.Content) {
+				continue
+			}
+		case e.Source == "MODEL" && e.Type == "PLANNER_RESPONSE":
+			role = "assistant"
+		default:
+			continue
+		}
+		turns = append(turns, ChatTurn{Role: role, Text: e.Content, Timestamp: parseEntryTime(e.CreatedAt), Index: idx})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read agy transcript %s: %w", path, err)
+	}
+	return turns, nil
+}
+
+func readClaudeChatTurns(path string) ([]ChatTurn, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open claude transcript %s: %w", path, err)
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	var turns []ChatTurn
+	var lastMsgID string
+	idx := -1
+	for scanner.Scan() {
+		idx++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e claudeJournalEntry
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+		if e.IsAPIErrorMessage || e.Message == nil {
+			continue
+		}
+		text := extractClaudeAssistantText(e.Message.Content)
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		switch e.Type {
+		case "assistant":
+			if e.Message.Role != "" && e.Message.Role != "assistant" {
+				continue
+			}
+			n := len(turns)
+			if e.Message.ID != "" && e.Message.ID == lastMsgID && n > 0 && turns[n-1].Role == "assistant" {
+				turns[n-1].Text += "\n\n" + text
+				if ts := parseEntryTime(e.Timestamp); !ts.IsZero() {
+					turns[n-1].Timestamp = ts
+				}
+				continue
+			}
+			lastMsgID = e.Message.ID
+			turns = append(turns, ChatTurn{Role: "assistant", Text: text, Timestamp: parseEntryTime(e.Timestamp), Index: idx})
+		case "user":
+			if e.Message.Role != "" && e.Message.Role != "user" {
+				continue
+			}
+			if isSystemUserText(text) {
+				continue
+			}
+			lastMsgID = ""
+			turns = append(turns, ChatTurn{Role: "user", Text: text, Timestamp: parseEntryTime(e.Timestamp), Index: idx})
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read claude transcript %s: %w", path, err)
+	}
+	return turns, nil
 }

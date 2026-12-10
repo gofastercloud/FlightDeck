@@ -165,6 +165,8 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	if chat == nil {
 		chat = NewChatBridge(&DefaultChatSource{}, DefaultChatSender{}, sse, cfg.ChatIdempotencyTTL, cfg.ChatIdempotencyMax, nil)
 	}
+	// Detect new assistant replies on every fleet tick and push chat.message.
+	sse.SetTickHook(chat.TriggerAssistantPoll)
 	identity := deps.Identity
 	if identity == nil {
 		identity = TailscaleHeaderIdentity{}

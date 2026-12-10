@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.2] - 2026-12-10
+
+### Fixed
+- **PWA chat ordering (#103)**: assistant replies are no longer stamped with the time of the request. Chat now shows the last 20 user and assistant turns with their real transcript timestamps and stable IDs, so the order is always older reply, your message, newest reply.
+- **No duplicate operator bubbles (#103)**: a message you send is matched against its echo in the transcript and shown once, and it stays visible until the transcript catches up.
+
+### Added
+- **Live assistant replies (#103)**: the Chat tab updates without a manual reload. The server announces new assistant replies over SSE (`chat.message`), and the PWA also refreshes when the session finishes working and when the app returns to the foreground. After you send a message it polls briefly (about 75 seconds at most) for clients where iOS suspends SSE. The feed only auto-scrolls if you are already near the bottom.
+- `dash.ExtractRecentChatTurns` and a `Timestamp` on `LastResponseResult`; `flightdeck clip --last-response` behaves as before.
+- Bumped the service worker cache to `flightdeck-shell-v5` so installed Home Screen apps update immediately.
+
 ## [v0.6.1] - 2026-12-10
 
 ### Added

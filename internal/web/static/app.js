@@ -6,6 +6,8 @@
   const HTTP_OK_MIN = 200;
   const HTTP_OK_MAX = 299;
   const SSE_RECONNECT_DELAY_MS = 3000;
+  const CHAT_POLL_INTERVAL_MS = 2500;
+  const CHAT_POLL_MAX_MS = 75000;
   const TOAST_DURATION_MS = 4000;
   const EXCERPT_PREVIEW_LINES = 4;
   const MAX_RESOLVED_HISTORY = 20;
@@ -822,6 +824,7 @@
       dom.sessionSelect.value = key;
     }
     state.activeDoc = null;
+    stopChatPoll();
     loadSessionDetail();
   }
 
@@ -1142,16 +1145,94 @@
         return;
       }
       state.chatMessages = data.messages || [];
+      state.lastAssistantId = latestAssistantId(state.chatMessages);
       state.seenChatIds = new Set(state.chatMessages.map((m) => m.id).filter(Boolean));
       for (const m of state.chatMessages) {
         if (m.id && state.optimisticChatById.has(m.id)) {
           state.optimisticChatById.delete(m.id);
         }
       }
-      renderChatFeed();
+      renderChatFeed(state.chatRenderedKey !== reqKey);
+      state.chatRenderedKey = reqKey;
     } catch (err) {
       clearNode(dom.chatFeed);
       dom.chatFeed.appendChild(el('div', 'empty-state', `Unable to load chat: ${err.message}`));
+    }
+  }
+
+  function latestAssistantId(messages) {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].source === 'assistant_response') {
+        return messages[i].id || '';
+      }
+    }
+    return '';
+  }
+
+  function isChatActive() {
+    return state.activeTab === 'chat' && state.detailMode === 'chat'
+      && !!state.selectedHost && !!state.selectedSession;
+  }
+
+  function stopChatPoll() {
+    if (state.chatPollTimer) {
+      window.clearTimeout(state.chatPollTimer);
+      state.chatPollTimer = null;
+    }
+    state.chatPollKey = '';
+  }
+
+  // Bounded fallback after POST /chat for clients where SSE is suspended
+  // (iOS Home Screen PWAs). Stops on a new assistant reply, session switch,
+  // leaving the chat view, or after CHAT_POLL_MAX_MS.
+  function startChatPoll() {
+    stopChatPoll();
+    const key = `${state.selectedHost}\u0000${state.selectedSession}`;
+    const startedAt = Date.now();
+    const baseline = state.lastAssistantId || '';
+    state.chatPollKey = key;
+    const tick = async () => {
+      if (state.chatPollKey !== key || !isChatActive()
+        || `${state.selectedHost}\u0000${state.selectedSession}` !== key
+        || Date.now() - startedAt > CHAT_POLL_MAX_MS) {
+        stopChatPoll();
+        return;
+      }
+      if (document.visibilityState === 'visible') {
+        await loadChatHistory();
+        if (state.chatPollKey === key && (state.lastAssistantId || '') !== baseline) {
+          stopChatPoll();
+          return;
+        }
+      }
+      if (state.chatPollKey === key) {
+        state.chatPollTimer = window.setTimeout(tick, CHAT_POLL_INTERVAL_MS);
+      }
+    };
+    state.chatPollTimer = window.setTimeout(tick, CHAT_POLL_INTERVAL_MS);
+  }
+
+  function chatNearBottom() {
+    const feed = dom.chatFeed;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+  }
+
+  // Re-fetch chat when the active session leaves "working" (reply likely landed).
+  function noteFleetTransitions(prevFleet, nextFleet) {
+    if (!isChatActive()) {
+      return;
+    }
+    const find = (fleet) => ((fleet && fleet.sessions) || []).find((x) =>
+      (x.host || 'local') === state.selectedHost && x.session === state.selectedSession);
+    const before = find(prevFleet);
+    const after = find(nextFleet);
+    if (!before || !after) {
+      return;
+    }
+    const wasWorking = before.state === 'working';
+    const nowDone = after.state === 'waiting' || after.state === 'idle';
+    if ((wasWorking && nowDone) || (before.last_activity !== after.last_activity && after.last_activity)) {
+      loadChatHistory();
     }
   }
 
@@ -1162,7 +1243,9 @@
     return '';
   }
 
-  function renderChatFeed() {
+  function renderChatFeed(forceScroll) {
+    const stick = forceScroll === true || chatNearBottom();
+    const prevTop = dom.chatFeed.scrollTop;
     clearNode(dom.chatFeed);
     const combined = [...state.chatMessages];
     for (const opt of state.optimisticChatById.values()) {
@@ -1180,13 +1263,13 @@
       return;
     }
     for (const msg of combined) {
-      const isWeb = msg.source === 'web';
+      const isWeb = msg.source === 'web' || msg.source === 'transcript_user';
       const box = el('article', isWeb ? 'chat-msg chat-msg-web' : 'chat-msg');
       const head = el('div', 'chat-msg-head');
       head.appendChild(el('span', null, `${msg.from || msg.source || 'agent'}`));
       const metaRight = el('span', 'chat-msg-meta-right');
       if (isWeb) {
-        const statusText = renderChatStatusLabel(msg.status || 'sent');
+        const statusText = msg.source === 'web' ? renderChatStatusLabel(msg.status || 'sent') : '';
         if (statusText) {
           const statusClass = msg.status === 'failed'
             ? 'chat-status chat-status-failed'
@@ -1202,11 +1285,14 @@
       box.appendChild(body);
       dom.chatFeed.appendChild(box);
     }
-    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    dom.chatFeed.scrollTop = stick ? dom.chatFeed.scrollHeight : prevTop;
   }
 
   function setActiveTab(tab) {
     state.activeTab = tab;
+    if (tab !== 'chat') {
+      stopChatPoll();
+    }
     dom.shell.dataset.activeTab = tab;
     for (const btn of dom.navButtons) {
       btn.classList.toggle('is-active', btn.dataset.tab === tab);
@@ -1220,6 +1306,9 @@
 
   function setDetailMode(mode) {
     state.detailMode = mode;
+    if (mode !== 'chat') {
+      stopChatPoll();
+    }
     const isBrowse = mode === 'browse';
     dom.detailBrowseBtn.classList.toggle('is-active', isBrowse);
     dom.detailBrowseBtn.setAttribute('aria-selected', String(isBrowse));
@@ -1256,7 +1345,9 @@
   async function fetchFleet() {
     try {
       const report = await apiGet('./api/v1/fleet');
+      const prevFleet = state.fleet;
       state.fleet = report || { sessions: [], unreachable_hosts: [] };
+      noteFleetTransitions(prevFleet, state.fleet);
       renderFleet();
       syncSessionPicker();
     } catch (err) {
@@ -1283,7 +1374,9 @@
       try {
         const data = JSON.parse(ev.data);
         if (data && Array.isArray(data.sessions)) {
+          const prevFleet = state.fleet;
           state.fleet = data;
+          noteFleetTransitions(prevFleet, data);
           renderFleet();
           syncSessionPicker();
         }
@@ -1310,6 +1403,12 @@
       try {
         const msg = JSON.parse(ev.data);
         if (msg.host === state.selectedHost && msg.session === state.selectedSession) {
+          if (msg.source === 'assistant_response') {
+            // Live assistant reply: refetch the authoritative ordered feed.
+            stopChatPoll();
+            loadChatHistory();
+            return;
+          }
           if (msg.id && state.optimisticChatById.has(msg.id)) {
             state.optimisticChatById.delete(msg.id);
           }
@@ -1552,7 +1651,7 @@
       };
       state.optimisticChatById.set(msgID, optimistic);
       dom.chatInput.value = '';
-      renderChatFeed();
+      renderChatFeed(true);
 
       dom.chatSendBtn.disabled = true;
       try {
@@ -1566,8 +1665,9 @@
         if (res && res.sent_at) {
           optimistic.timestamp = res.sent_at;
         }
-        renderChatFeed();
+        renderChatFeed(true);
         await loadChatHistory();
+        startChatPoll();
       } catch (err) {
         optimistic.status = 'failed';
         renderChatFeed();
@@ -1588,6 +1688,9 @@
       if (document.visibilityState === 'visible') {
         fetchApprovals();
         fetchFleet();
+        if (isChatActive()) {
+          loadChatHistory();
+        }
       }
     });
 

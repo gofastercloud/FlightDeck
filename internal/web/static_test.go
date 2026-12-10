@@ -361,7 +361,36 @@ func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
 			t.Errorf("formatDocSize missing %q", want)
 		}
 	}
-	if !strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v4") {
-		t.Error("service worker cache must be flightdeck-shell-v4")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v5") {
+		t.Error("service worker cache must be flightdeck-shell-v5")
+	}
+}
+
+func TestStaticChatLiveUpdateWiring(t *testing.T) {
+	t.Parallel()
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{
+		"visibilitychange",
+		"addEventListener('chat.message'",
+		"msg.source === 'assistant_response'",
+		"startChatPoll",
+		"stopChatPoll",
+		"CHAT_POLL_MAX_MS",
+		"noteFleetTransitions",
+		"chatNearBottom",
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing live chat wiring %q", want)
+		}
+	}
+	vis := app[strings.Index(app, "'visibilitychange'"):]
+	if end := strings.Index(vis, "});"); end > 0 {
+		vis = vis[:end]
+	}
+	if !strings.Contains(vis, "loadChatHistory") {
+		t.Error("visibilitychange handler must refetch chat when visible")
+	}
+	if strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v4") {
+		t.Error("service worker still references flightdeck-shell-v4")
 	}
 }
