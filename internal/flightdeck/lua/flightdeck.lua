@@ -70,24 +70,43 @@ function M.set_bin(bin)
   end
 end
 
-local function find_block_by_label(view, label)
-  if not view or not view.windows then
+local function active_window(view)
+  if not view or not view.windows or #view.windows == 0 then
     return nil
   end
-  for _, win in ipairs(view.windows) do
-    if win.layers then
-      for _, layer in ipairs(win.layers) do
-        if layer.blocks then
-          for _, blk in ipairs(layer.blocks) do
-            if blk.label == label then
-              return blk.block_id, win.window_id, layer.layer_id
-            end
-          end
+  local wid = view.active_window_id
+  if wid ~= nil and wid ~= "" then
+    for _, win in ipairs(view.windows) do
+      if win.window_id == wid then
+        return win
+      end
+    end
+  end
+  return view.windows[1]
+end
+
+local function find_block_by_label_in_window(win, label)
+  if not win or not win.layers then
+    return nil
+  end
+  for _, layer in ipairs(win.layers) do
+    if layer.blocks then
+      for _, blk in ipairs(layer.blocks) do
+        if blk.label == label then
+          return blk.block_id, win.window_id, layer.layer_id
         end
       end
     end
   end
   return nil
+end
+
+local function find_block_by_label(view, label)
+  local win = active_window(view)
+  if not win then
+    return nil
+  end
+  return find_block_by_label_in_window(win, label)
 end
 
 local function find_review_layer(view)
@@ -469,6 +488,7 @@ register_action({
   category = "FlightDeck",
   run = function()
     local target_sid = nil
+    local target_wid = nil
     local view = rex.session.view{}
     local agents_id = find_block_by_label(view, "agents")
     local orch_id = find_block_by_label(view, "orchestrator")
@@ -481,12 +501,20 @@ register_action({
           local lbl = s.label or ""
           if string.sub(lbl, 1, 3) == "FD-" then
             local sview = rex.call("session.view", { session_id = s.session_id })
-            local said = find_block_by_label(sview, "agents")
-            local cand = find_escalation_record(read_program_status(s.session_id, said))
-            if cand then
-              esc = cand
-              target_sid = s.session_id
-              orch_id = find_block_by_label(sview, "orchestrator")
+            if sview and sview.windows then
+              for _, win in ipairs(sview.windows) do
+                local said = find_block_by_label_in_window(win, "agents")
+                local cand = find_escalation_record(read_program_status(s.session_id, said))
+                if cand then
+                  esc = cand
+                  target_sid = s.session_id
+                  target_wid = win.window_id
+                  orch_id = find_block_by_label_in_window(win, "orchestrator")
+                  break
+                end
+              end
+            end
+            if esc then
               break
             end
           end
@@ -550,6 +578,9 @@ register_action({
     elseif choice == "jump" then
       if target_sid and target_sid ~= "" then
         rex.client.queue("session.select", { session_id = target_sid })
+        if target_wid and target_wid ~= "" then
+          rex.call("session.focus_window", { session_id = target_sid, window_id = target_wid })
+        end
       end
     end
   end,
@@ -776,12 +807,21 @@ register_action({
     if not remote_host and (not session_label or session_label == "") then
       session_label = os.getenv("FLIGHTDECK_SESSION")
     end
+    local active_win = active_window(view)
+    local snippet_session = session_label
+    if active_win and active_win.label and active_win.label ~= "" and active_win.label ~= session_label then
+      if string.sub(active_win.label, 1, 3) == "FD-" then
+        snippet_session = active_win.label
+      else
+        snippet_session = "FD-" .. active_win.label
+      end
+    end
 
     local label = "clip"
     local cmd = { flightdeck_bin, "clip", "--view" }
-    if session_label and session_label ~= "" then
-      label = "clip:" .. session_label
-      cmd = { flightdeck_bin, "clip", "--view", "--session", session_label }
+    if snippet_session and snippet_session ~= "" then
+      label = "clip:" .. snippet_session
+      cmd = { flightdeck_bin, "clip", "--view", "--session", snippet_session }
     end
 
     local opts = {
@@ -903,8 +943,72 @@ register_action({
       table.insert(inner_cmd, "--session")
       table.insert(inner_cmd, session_label)
     end
+    local active_win = active_window(view)
+    if active_win and active_win.window_id and active_win.window_id ~= "" then
+      table.insert(inner_cmd, "--window")
+      table.insert(inner_cmd, active_win.window_id)
+    end
     table.insert(inner_cmd, "orchestrator")
     rex.exec(build_rex_cmd(remote_host, session_label, inner_cmd), { timeout = 15 })
+  end,
+})
+
+register_action({
+  name = "flightdeck_promote_project",
+  title = "FlightDeck: Convert Session to Project…",
+  category = "FlightDeck",
+  run = function(ctx)
+    local project = trim_string(rex.ui.input({
+      title = "Convert Session to Project",
+      placeholder = "Project name (e.g. my-project)",
+      confirm = "Promote",
+    }))
+    if project == "" then
+      return
+    end
+
+    local view = rex.session.view{}
+    local remote_host = resolve_remote_host(view, ctx)
+    local session_label = (view and view.session_label) or (view and view.label)
+    if not remote_host and (not session_label or session_label == "") then
+      session_label = os.getenv("FLIGHTDECK_SESSION")
+    end
+
+    local inner_cmd = { flightdeck_bin, "promote", "--project", project }
+    if session_label and session_label ~= "" then
+      table.insert(inner_cmd, "--session")
+      table.insert(inner_cmd, session_label)
+    end
+    local cmd = build_rex_cmd(remote_host, session_label, inner_cmd)
+    local r, err = rex.exec(cmd, { timeout = 30 })
+    if not r or not r.ok then
+      local detail = format_exec_error(r, err)
+      local display_detail = string.gsub(detail, "[\r\n]+", " | ")
+      local cmd_str = table.concat(cmd, " ")
+      rex.ui.pick({
+        title = "FlightDeck Promote Failed",
+        items = {
+          {
+            id = "error",
+            title = display_detail,
+            subtitle = cmd_str,
+            icon = "terminal",
+          },
+        },
+      })
+      error("flightdeck_promote_project failed (" .. cmd_str .. "): " .. detail)
+    end
+
+    local updated = rex.call("session.list", {})
+    if updated and updated.sessions then
+      local pm_label = "FD-PM-" .. project
+      for _, s in ipairs(updated.sessions) do
+        if (s.label or "") == pm_label then
+          rex.client.queue("session.select", { session_id = s.session_id })
+          return
+        end
+      end
+    end
   end,
 })
 

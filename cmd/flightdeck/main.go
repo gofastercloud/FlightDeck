@@ -2,7 +2,8 @@
 // FlightDeck Rex + Chief of Staff workspace (Google Antigravity `agy` default
 // or Claude Code Agent Teams via `--backend claude`):
 //
-//   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace
+//   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace (or tab in live FD-PM-<project>)
+//   flightdeck promote --project <X>          Convert live FD-<repo> session into a tab in FD-PM-<project>
 //   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
 //   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   flightdeck issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
@@ -55,7 +56,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: flightdeck <subcommand> [flags]
 
 Subcommands:
-  up       Launch the 4-pane FD-<repo> Rex workspace (or 3-pane FD-PM-<project> with --pm --project <X>)
+  up       Launch the 4-pane FD-<repo> Rex workspace (or add tab to live FD-PM-<project>; 4-pane FD-PM-<project> with --pm)
+  promote  Convert a live FD-<repo> session into a tab inside FD-PM-<project> (--project <X>, --session <S>, --yolo)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
@@ -104,7 +106,8 @@ func main() {
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
 		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (3-pane FD-PM-<project> workspace, zero coding agents)")
+		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane FD-PM-<project> workspace, zero coding agents)")
+		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
 		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		mergePolicyFlag := fs.String("merge-policy", os.Getenv("FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
@@ -144,6 +147,7 @@ func main() {
 			Project:     project,
 			Role:        os.Getenv("FLIGHTDECK_ROLE"),
 			PM:          *pmFlag,
+			Standalone:  *standaloneFlag,
 			Force:       *forceFlag,
 			Workdir:     workdir,
 			Repos:       repos,
@@ -400,6 +404,7 @@ func main() {
 	case "clip":
 		fs := flag.NewFlagSet("clip", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
+		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
 		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
 		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
@@ -456,6 +461,7 @@ func main() {
 
 		msg, err := flightdeck.RunClip(flightdeck.ClipOptions{
 			Session:  *session,
+			Window:   strings.TrimSpace(*windowFlag),
 			Host:     strings.TrimSpace(*hostFlag),
 			Action:   action,
 			SetValue: *setVal,
@@ -491,22 +497,44 @@ func main() {
 	case "reset":
 		fs := flag.NewFlagSet("reset", flag.ExitOnError)
 		sessionFlag := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to FLIGHTDECK_SESSION)")
+		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		_ = fs.Parse(args)
 		block := "orchestrator"
 		if fs.NArg() > 0 {
 			block = fs.Arg(0)
 		}
 		if fs.NArg() > 1 {
-			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [orchestrator|agents|fleet|prs|issues|tests]")
+			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [--window <W>] [orchestrator|agents|fleet|prs|issues|tests]")
 			os.Exit(2)
 		}
 		if err := flightdeck.RunReset(flightdeck.ResetOptions{
 			Session: strings.TrimSpace(*sessionFlag),
+			Window:  strings.TrimSpace(*windowFlag),
 			Block:   block,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck reset: %v\n", err)
 			os.Exit(1)
 		}
+
+	case "promote":
+		fs := flag.NewFlagSet("promote", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "target project name (required)")
+		sessionFlag := fs.String("session", "", "source FD-<repo> Rex session name (defaults to FLIGHTDECK_SESSION or current repo)")
+		workdirFlag := fs.String("workdir", "", "repository working directory for .flightdeck.env (defaults to session workspace or current directory)")
+		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching FD-PM-<project> (auto-inherited from source session if active)")
+		_ = fs.Parse(args)
+
+		msg, err := flightdeck.RunPromote(flightdeck.PromoteOptions{
+			Project: strings.TrimSpace(*projectFlag),
+			Session: strings.TrimSpace(*sessionFlag),
+			Workdir: strings.TrimSpace(*workdirFlag),
+			YOLO:    *yoloFlag,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck promote: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(msg)
 
 	case "ls":
 		fs := flag.NewFlagSet("ls", flag.ExitOnError)

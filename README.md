@@ -33,6 +33,8 @@ For multi-repository projects, FlightDeck provides a **Pure PM** coordinator (`F
 - **4-Pane Workspace:** Launches `orchestrator` (Pure PM), `fleet` (`flightdeck fleet dash --project <X>`), and a 50/50 bottom-right split of `prs` (`flightdeck prs --project <X>`) | `issues` (`flightdeck issues --project <X>`).
 - **Zero-Code / Zero-`/swarm` Coordination Boundary:** A Pure PM is strictly forbidden from editing repository files, running builds or tests, or spawning `cto`, builders, `qa-builder`, or any `/swarm` workers. It coordinates exclusively across project sessions via `flightdeck fleet` and tracks dependencies in the Master repo's GitHub Issues.
 - **Single-PM Guardrail:** Enforces at most one active `FD-PM-<project>` session per `--project <X>` across local and remote Rex hosts. Fails safe if remote hosts are unreachable unless `--force` is passed (and never overrides a live PM session).
+- **Multi-Tab Project Sessions:** When `flightdeck up --project <X>` runs on the same Rex host where `FD-PM-<X>` is already live, it adds the repository's 4-pane workspace (`orchestrator | agents / prs / tests`) as a named `<repo>` tab inside `FD-PM-<X>` (idempotently focusing the existing tab if already present). Pass `--standalone` (or set `FLIGHTDECK_STANDALONE=1`) to force a separate `FD-<repo>` session, or run on a remote host without a local `FD-PM-<X>` to fall back to standalone mode.
+- **Convert Session to Project (`flightdeck promote`):** Run `flightdeck promote --project <X> [--session <FD-repo>] [--yolo]` (or use the Rex Command Palette action `"FlightDeck: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `<repo>/.flightdeck.env`, launch `FD-PM-<X>` if not already running (automatically inheriting `--yolo` from the source session), and move the live `FD-<repo>` window into `FD-PM-<X>` as a `<repo>` tab via `session.transfer_window` with zero restart of running agents.
 
 ### Hidden Fleet Board Architecture
 
@@ -93,7 +95,7 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
 - **Atomic `session.create`, In-Place Pane Reset, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck reset`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck reset [orchestrator|agents|fleet|prs|tests]` cleanly replaces a single crashed or stale pane in-place without disturbing sibling panes, `flightdeck review` opens, toggles, or closes a floating review layer (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close, `--host <H>` for remote Rex hosts) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 14 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, `flightdeck_reset_orchestrator`, and `flightdeck_shortcuts`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 16 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, `flightdeck_reset_orchestrator`, `flightdeck_promote_project` `"FlightDeck: Convert Session to Project…"`, and `flightdeck_shortcuts`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
 
   | Leader Sequence | Command Palette Action | Description |
   | :--- | :--- | :--- |
@@ -187,8 +189,13 @@ flightdeck up --backend claude --yolo
 
 # Tag a workspace with a project and launch Pure PM Mode (4-pane FD-PM-<project>)
 flightdeck up --project myproj
+flightdeck up --project myproj --standalone
 flightdeck up --pm --project myproj
 flightdeck up --pm --project myproj --backend claude
+
+# Promote a live standalone FD-<repo> session into FD-PM-<project> as a <repo> tab
+flightdeck promote --project myproj --session FD-myrepo
+flightdeck promote --project myproj --yolo
 
 # Inspect, coordinate, and message your cross-host fleet & Fleet Board
 flightdeck ls --project myproj

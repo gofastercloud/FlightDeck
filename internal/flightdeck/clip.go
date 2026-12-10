@@ -37,6 +37,7 @@ const (
 // ClipOptions configures `flightdeck clip` operations.
 type ClipOptions struct {
 	Session      string
+	Window       string
 	Host         string
 	Action       ClipAction
 	SetValue     string
@@ -48,6 +49,7 @@ type ClipOptions struct {
 	View         bool
 	SelfBin      string
 	StateDir     string
+	MetaDir      string
 	Bounds       [4]float64
 	Getenv       func(string) string
 	GOOS         string
@@ -557,7 +559,32 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		runner = defaultRexAPIRunner
 	}
 
-	viewRaw, err := runner(session, "session.view", []byte("{}"))
+	metaDir := strings.TrimSpace(opts.MetaDir)
+	if metaDir == "" {
+		metaDir = SessionMetaDir()
+	}
+	rexSession := session
+	targetWindow := strings.TrimSpace(opts.Window)
+	metaMap := ReadSessionMetaDir(metaDir)
+	if meta, ok := metaMap[session]; ok && strings.TrimSpace(meta.ParentSession) != "" {
+		rexSession = meta.ParentSession
+		if targetWindow == "" {
+			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
+				targetWindow = wid
+			} else {
+				targetWindow = strings.TrimSpace(meta.WindowName)
+			}
+		}
+	} else if targetWindow != "" {
+		for _, cand := range metaMap {
+			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
+				session = cand.Session
+				break
+			}
+		}
+	}
+
+	viewRaw, err := runner(rexSession, "session.view", []byte("{}"))
 	if err != nil {
 		return "", err
 	}
@@ -568,9 +595,9 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 
 	sid := view.SessionID
 	if sid == "" {
-		sid = session
+		sid = rexSession
 	}
-	windowID, existing := findClipTarget(view)
+	windowID, existing := findClipTarget(view, targetWindow)
 	if windowID == "" {
 		return "", errors.New("no active window found in Rex session")
 	}
@@ -579,7 +606,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		if existing == nil {
 			return "No floating clip drawer open.", nil
 		}
-		if err := callCloseLayer(runner, session, sid, existing.LayerID); err != nil {
+		if err := callCloseLayer(runner, rexSession, sid, existing.LayerID); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Closed floating clip drawer %s.", existing.LayerID), nil
@@ -588,12 +615,12 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	if existing != nil {
 		if existing.State == "minimized" {
 			focus := true
-			if err := callSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
+			if err := callSetLayerState(runner, rexSession, sid, existing.LayerID, "normal", &focus); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Restored floating clip drawer %s.", existing.LayerID), nil
 		}
-		if err := callSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
+		if err := callSetLayerState(runner, rexSession, sid, existing.LayerID, "minimized", nil); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Minimised floating clip drawer %s.", existing.LayerID), nil
@@ -645,7 +672,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("marshal session.new_layer request: %w", err)
 	}
-	rawResp, err := runner(session, "session.new_layer", payload)
+	rawResp, err := runner(rexSession, "session.new_layer", payload)
 	if err != nil {
 		return "", err
 	}
@@ -656,8 +683,19 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	return fmt.Sprintf("Opened floating clip drawer %s (%s).", resp.LayerID, label), nil
 }
 
-func findClipTarget(view rexViewResponse) (string, *rexReviewLayer) {
-	windowID := view.ActiveWindowID
+func findClipTarget(view rexViewResponse, targetWindow string) (string, *rexReviewLayer) {
+	windowID := ""
+	if targetWindow != "" {
+		for _, w := range view.Windows {
+			if w.WindowID == targetWindow || (w.Label != "" && w.Label == targetWindow) {
+				windowID = w.WindowID
+				break
+			}
+		}
+	}
+	if windowID == "" {
+		windowID = view.ActiveWindowID
+	}
 	if windowID == "" && len(view.Windows) > 0 {
 		windowID = view.Windows[0].WindowID
 	}

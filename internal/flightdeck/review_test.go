@@ -445,8 +445,10 @@ func TestFindReviewTarget_MatchesCriticAndMQ(t *testing.T) {
 		view := rexViewResponse{
 			ActiveWindowID: "win-1",
 			Windows: []struct {
-				WindowID string `json:"window_id"`
-				Layers   []struct {
+				WindowID       string `json:"window_id"`
+				Label          string `json:"label"`
+				FocusedBlockID string `json:"focused_block_id"`
+				Layers         []struct {
 					LayerID string     `json:"layer_id"`
 					Kind    string     `json:"kind"`
 					State   string     `json:"state"`
