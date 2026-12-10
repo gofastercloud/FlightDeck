@@ -2,13 +2,44 @@ package flightdeck
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func setupValidDoctorHome(t *testing.T, symlinkSkill bool) string {
+func writeFakeFlightDeckBin(t *testing.T, dir string, denyOutput string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "flightdeck")
+	script := fmt.Sprintf("#!/bin/sh\necho '%s'\n", denyOutput)
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func setupDoctorExtras(t *testing.T, stateDir, workdir string) string {
+	t.Helper()
+	keyPath := filepath.Join(stateDir, "grant.key")
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("secret-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(workdir, ".git", "hooks", "prepare-commit-msg")
+	if err := os.MkdirAll(filepath.Dir(hookPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return hookPath
+}
+
+func setupValidDoctorHome(t *testing.T, symlinkSkill bool) (string, string) {
 	t.Helper()
 	home := t.TempDir()
 	cfgDir := filepath.Join(home, ".gemini", "config")
@@ -19,13 +50,15 @@ func setupValidDoctorHome(t *testing.T, symlinkSkill bool) string {
 		t.Fatal(err)
 	}
 
-	hooks := `{
+	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"decision":"deny","reason":"[FlightDeck] orchestrator cannot edit"}`)
+	hooks := fmt.Sprintf(`{
   "rex-osc7501": {
-    "SessionStart": [{"type": "command", "command": "flightdeck hook session-start"}],
-    "PreInvocation": [{"type": "command", "command": "flightdeck hook working"}],
-    "Stop": [{"type": "command", "command": "flightdeck hook stop"}]
+    "SessionStart": [{"type": "command", "command": "%s hook session-start", "timeout": 10}],
+    "PreInvocation": [{"type": "command", "command": "%s hook working", "timeout": 10}],
+    "PreToolUse": [{"type": "command", "command": "%s hook pre-tool-use", "timeout": 5}],
+    "Stop": [{"type": "command", "command": "%s hook stop", "timeout": 10}]
   }
-}`
+}`, bin, bin, bin, bin)
 	if err := os.WriteFile(filepath.Join(cfgDir, "hooks.json"), []byte(hooks), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -56,18 +89,33 @@ func setupValidDoctorHome(t *testing.T, symlinkSkill bool) string {
 	if _, err := InstallRexLuaModule(home, ""); err != nil {
 		t.Fatal(err)
 	}
-	return home
+	return home, bin
 }
 
 func TestRunDoctorAllPass(t *testing.T) {
-	home := setupValidDoctorHome(t, true)
+	home, _ := setupValidDoctorHome(t, true)
+	stateDir := t.TempDir()
+	workdir := t.TempDir()
+	hookPath := setupDoctorExtras(t, stateDir, workdir)
+
 	results := RunDoctor(DoctorOptions{
 		Home:       home,
+		Workdir:    workdir,
+		StateDir:   stateDir,
 		BlinktAddr: "127.0.0.1:8789",
+		Getenv: func(k string) string {
+			if k == EnvGrantKeyPath {
+				return filepath.Join(stateDir, "grant.key")
+			}
+			return ""
+		},
 		LookPath: func(name string) (string, error) {
 			return "/usr/local/bin/" + name, nil
 		},
 		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "git" {
+				return []byte(hookPath + "\n"), nil
+			}
 			return []byte("Logged in to github.com"), nil
 		},
 		ProbeHTTP: func(addr string) bool {
@@ -75,8 +123,8 @@ func TestRunDoctorAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 8 {
-		t.Fatalf("expected 8 check results, got %d", len(results))
+	if len(results) != 12 {
+		t.Fatalf("expected 12 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -88,18 +136,18 @@ func TestRunDoctorAllPass(t *testing.T) {
 	}
 
 	// Symlink target should be noted in rex skill detail.
-	if !strings.Contains(results[5].Detail, "->") {
-		t.Errorf("expected symlink target in rex skill detail, got %q", results[5].Detail)
+	if !strings.Contains(results[6].Detail, "->") {
+		t.Errorf("expected symlink target in rex skill detail, got %q", results[6].Detail)
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "8 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "12 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
 
 func TestRunDoctorOptionalWarnings(t *testing.T) {
-	home := setupValidDoctorHome(t, false)
+	home, _ := setupValidDoctorHome(t, false)
 	// Remove rex skill and rex lua module to trigger WARN.
 	if err := os.RemoveAll(filepath.Join(home, ".gemini", "config", "skills", "rex")); err != nil {
 		t.Fatal(err)
@@ -107,13 +155,26 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	if err := os.Remove(filepath.Join(home, ".config", "rex", "flightdeck.lua")); err != nil {
 		t.Fatal(err)
 	}
+	stateDir := t.TempDir()
+	workdir := t.TempDir()
 
 	results := RunDoctor(DoctorOptions{
-		Home: home,
+		Home:     home,
+		Workdir:  workdir,
+		StateDir: stateDir,
+		Getenv: func(k string) string {
+			if k == EnvGrantKeyPath {
+				return filepath.Join(stateDir, "missing-grant.key")
+			}
+			return ""
+		},
 		LookPath: func(name string) (string, error) {
 			return "/usr/local/bin/" + name, nil
 		},
 		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "git" {
+				return []byte("fatal: not a git repository"), errors.New("exit 128")
+			}
 			return []byte("ok"), nil
 		},
 		ProbeHTTP: func(addr string) bool {
@@ -124,12 +185,18 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0 on warnings only, got %d", code)
 	}
-	if results[5].Status != CheckWarn || results[6].Status != CheckWarn || results[7].Status != CheckWarn {
-		t.Fatalf("expected rex skill, rex lua module, and blinkt to WARN, got %+v, %+v, and %+v", results[5], results[6], results[7])
+	byName := map[string]CheckResult{}
+	for _, r := range results {
+		byName[r.Name] = r
+	}
+	for _, warnName := range []string{"rex skill", "rex lua module", "grant-key", "git-hooks", "blinkt"} {
+		if byName[warnName].Status != CheckWarn {
+			t.Errorf("expected %s to WARN, got %+v", warnName, byName[warnName])
+		}
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "5 passed, 3 warnings, 0 failed") {
+	if !strings.Contains(rendered, "7 passed, 5 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -195,15 +262,22 @@ func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
 		t.Fatal(err)
 	}
 
-	settings := `{
+	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[FlightDeck] orchestrator cannot edit"}}`)
+	settings := fmt.Sprintf(`{
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
   },
   "hooks": {
-    "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command", "command": "flightdeck hook working"}]}],
-    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "flightdeck hook stop"}]}]
+    "SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook session-start"}]}],
+    "PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook pre-tool-use"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "%s hook working"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "%s hook stop"}]}],
+    "StopFailure": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook stop-failure"}]}],
+    "TeammateIdle": [{"hooks": [{"type": "command", "command": "%s hook teammate-idle"}]}],
+    "CwdChanged": [{"hooks": [{"type": "command", "command": "%s hook env-sync"}]}],
+    "SubagentStart": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook subagent-start"}]}]
   }
-}`
+}`, bin, bin, bin, bin, bin, bin, bin, bin)
 	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settings), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -239,16 +313,31 @@ func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
 
 func TestRunDoctorClaudeAllPass(t *testing.T) {
 	home := setupValidClaudeDoctorHome(t, true)
+	stateDir := t.TempDir()
+	workdir := t.TempDir()
+	hookPath := setupDoctorExtras(t, stateDir, workdir)
+
 	results := RunDoctor(DoctorOptions{
 		Home:       home,
+		Workdir:    workdir,
+		StateDir:   stateDir,
 		Backend:    BackendClaude,
 		BlinktAddr: "127.0.0.1:8789",
+		Getenv: func(k string) string {
+			if k == EnvGrantKeyPath {
+				return filepath.Join(stateDir, "grant.key")
+			}
+			return ""
+		},
 		LookPath: func(name string) (string, error) {
 			return "/usr/local/bin/" + name, nil
 		},
 		RunCmd: func(name string, args ...string) ([]byte, error) {
 			if name == "claude" && len(args) > 0 && args[0] == "--help" {
 				return []byte("Usage: claude [options]\n  --teammate-mode <mode>\n"), nil
+			}
+			if name == "git" {
+				return []byte(hookPath + "\n"), nil
 			}
 			return []byte("Logged in to github.com"), nil
 		},
@@ -257,8 +346,8 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 9 {
-		t.Fatalf("expected 9 check results, got %d", len(results))
+	if len(results) != 13 {
+		t.Fatalf("expected 13 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -269,12 +358,12 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(results[6].Detail, "->") {
-		t.Errorf("expected symlink target in rex skill detail, got %q", results[6].Detail)
+	if !strings.Contains(results[7].Detail, "->") {
+		t.Errorf("expected symlink target in rex skill detail, got %q", results[7].Detail)
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "9 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "13 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -416,4 +505,208 @@ func TestRunDoctorClaudeSettingsMissingEnvOrHooks(t *testing.T) {
 	if !strings.Contains(settingsRes.Detail, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") || !strings.Contains(settingsRes.Detail, "hooks.Stop") {
 		t.Errorf("expected settings.json detail to mention missing env and Stop hook, got %q", settingsRes.Detail)
 	}
+}
+
+type fakeRemoteDoctorRunner struct {
+	probe RemoteHostProbe
+	err   error
+}
+
+func (f fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (RemoteHostProbe, error) {
+	return f.probe, f.err
+}
+
+func TestRunRemoteDoctorAllPass(t *testing.T) {
+	now := time.Now().UnixNano()
+	results := RunDoctor(DoctorOptions{
+		RemoteHost: "hobby-pi",
+		Backend:    BackendAgy,
+		RemoteRunner: fakeRemoteDoctorRunner{
+			probe: RemoteHostProbe{
+				RexVersion:     "1.0.1",
+				RexAPIRecv:     31,
+				OS:             "Linux",
+				Arch:           "aarch64",
+				NProc:          4,
+				MemAvailMiB:    2048,
+				GitVersion:     "git version 2.43.0",
+				GoVersion:      "go version go1.24.0 linux/arm64",
+				GHVersion:      "gh version 2.50.0",
+				GHAuthed:       true,
+				AgentBin:       "/usr/local/bin/agy",
+				FlightDeckBin:  "/usr/local/bin/flightdeck",
+				RemoteUnixNano: now + int64(250*time.Millisecond),
+				LocalUnixNano:  now,
+				RaceSupported:  true,
+				MaxOpenFiles:   8192,
+				FSAvailable:    true,
+			},
+		},
+	})
+	if len(results) != 10 {
+		t.Fatalf("expected 10 remote checks, got %d", len(results))
+	}
+	if DoctorExitCode(results) != 0 {
+		t.Fatalf("expected exit code 0, got 1: %+v", results)
+	}
+	for _, r := range results {
+		if r.Status != CheckPass {
+			t.Errorf("check %s = %s (%s), want PASS", r.Name, r.Status, r.Detail)
+		}
+	}
+}
+
+func TestRunRemoteDoctorWarningsAndFailures(t *testing.T) {
+	now := time.Now().UnixNano()
+	results := RunRemoteDoctor(RemoteDoctorOptions{
+		Host:               "hobby-pi",
+		Backend:            BackendClaude,
+		ClockSkewTolerance: 2 * time.Second,
+		Runner: fakeRemoteDoctorRunner{
+			probe: RemoteHostProbe{
+				RexVersion:     "0.9.0",
+				RexAPIRecv:     29,
+				OS:             "Linux",
+				Arch:           "aarch64",
+				NProc:          4,
+				MemAvailMiB:    512,
+				GitVersion:     "git version 2.30.0",
+				GoVersion:      "go version go1.24.0 linux/arm64",
+				GHAuthed:       false,
+				AgentBin:       "",
+				FlightDeckBin:  "",
+				RemoteUnixNano: now + int64(10*time.Second),
+				LocalUnixNano:  now,
+				RaceSupported:  false,
+				MaxOpenFiles:   1024,
+				FSAvailable:    false,
+			},
+		},
+	})
+	if DoctorExitCode(results) != 1 {
+		t.Fatalf("expected exit code 1")
+	}
+	byName := map[string]CheckResult{}
+	for _, r := range results {
+		byName[r.Name] = r
+	}
+	for _, failName := range []string{"rex-api-version", "rex-fs-block", "flightdeck-remote", "agent-backend", "git-merge-tree"} {
+		if byName[failName].Status != CheckFail {
+			t.Errorf("expected %s FAIL, got %+v", failName, byName[failName])
+		}
+	}
+	for _, warnName := range []string{"gh-auth", "go-race", "clock-skew", "host-headroom"} {
+		if byName[warnName].Status != CheckWarn {
+			t.Errorf("expected %s WARN, got %+v", warnName, byName[warnName])
+		}
+	}
+}
+
+func TestRunRemoteDoctorUnreachableAndMissingGo(t *testing.T) {
+	unreach := RunRemoteDoctor(RemoteDoctorOptions{
+		Host:   "bad-host",
+		Runner: fakeRemoteDoctorRunner{err: errors.New("connection refused")},
+	})
+	if len(unreach) != 1 || unreach[0].Name != "rex-reachability" || unreach[0].Status != CheckFail {
+		t.Fatalf("unexpected unreachable result: %+v", unreach)
+	}
+
+	noGo := RunRemoteDoctor(RemoteDoctorOptions{
+		Host: "pi",
+		Runner: fakeRemoteDoctorRunner{
+			probe: RemoteHostProbe{RexAPIRecv: 31, GoVersion: ""},
+		},
+	})
+	for _, r := range noGo {
+		if r.Name == "go-race" && r.Status != CheckFail {
+			t.Fatalf("expected go-race FAIL when GoVersion empty, got %+v", r)
+		}
+	}
+}
+
+func TestDoctorHardenedChecks(t *testing.T) {
+	t.Run("hooks.json rejects tilde and bare binary", func(t *testing.T) {
+		for _, cmd := range []string{"~/bin/flightdeck hook stop", "flightdeck hook stop"} {
+			home := t.TempDir()
+			cfgDir := filepath.Join(home, ".gemini", "config")
+			if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			hooks := fmt.Sprintf(`{
+  "SessionStart": [{"type": "command", "command": "%s"}],
+  "PreInvocation": [{"type": "command", "command": "%s"}],
+  "PreToolUse": [{"type": "command", "command": "%s"}],
+  "Stop": [{"type": "command", "command": "%s"}]
+}`, cmd, cmd, cmd, cmd)
+			if err := os.WriteFile(filepath.Join(cfgDir, "hooks.json"), []byte(hooks), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res, _ := checkHooksJSON(home, defaultCheckExecutable)
+			if res.Status != CheckFail {
+				t.Fatalf("cmd=%q: expected FAIL, got %+v", cmd, res)
+			}
+		}
+	})
+
+	t.Run("settings.json rejects matcher on non-matcher events", func(t *testing.T) {
+		home := setupValidClaudeDoctorHome(t, false)
+		bin := writeFakeFlightDeckBin(t, t.TempDir(), `{}`)
+		bad := fmt.Sprintf(`{
+  "env": {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"},
+  "hooks": {
+    "SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook session-start"}]}],
+    "PreToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook pre-tool-use"}]}],
+    "UserPromptSubmit": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook working"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "%s hook stop"}]}],
+    "StopFailure": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook stop-failure"}]}],
+    "TeammateIdle": [{"hooks": [{"type": "command", "command": "%s hook teammate-idle"}]}],
+    "CwdChanged": [{"hooks": [{"type": "command", "command": "%s hook env-sync"}]}],
+    "SubagentStart": [{"matcher": "", "hooks": [{"type": "command", "command": "%s hook subagent-start"}]}]
+  }
+}`, bin, bin, bin, bin, bin, bin, bin, bin)
+		if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, _ := checkClaudeSettingsJSON(home, defaultCheckExecutable)
+		if res.Status != CheckFail || !strings.Contains(res.Detail, "matcher") {
+			t.Fatalf("expected matcher hygiene FAIL, got %+v", res)
+		}
+	})
+
+	t.Run("pre-tool-use dry-run fails when allow returned", func(t *testing.T) {
+		res := checkPreToolUseDryRun("/usr/local/bin/flightdeck", BackendAgy, func(string, Backend) ([]byte, error) {
+			return []byte("{}\n"), nil
+		})
+		if res.Status != CheckFail {
+			t.Fatalf("expected pre-tool-use FAIL on allow, got %+v", res)
+		}
+	})
+
+	t.Run("grant-key permissive mode fails", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "grant.key")
+		if err := os.WriteFile(keyPath, []byte("k"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := checkGrantKey(dir, func(k string) string {
+			if k == EnvGrantKeyPath {
+				return keyPath
+			}
+			return ""
+		})
+		if res.Status != CheckFail {
+			t.Fatalf("expected grant-key FAIL on 0644, got %+v", res)
+		}
+	})
+
+	t.Run("port-leases corrupted JSON fails", func(t *testing.T) {
+		stateDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(stateDir, portLeasesFileName), []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := checkPortLeases(stateDir, nil)
+		if res.Status != CheckFail {
+			t.Fatalf("expected port-leases FAIL on corrupt JSON, got %+v", res)
+		}
+	})
 }
