@@ -1130,3 +1130,45 @@ func TestResolveOrdersFile(t *testing.T) {
 		t.Fatalf("explicit ResolveOrdersFile = %q, want %q", got, want)
 	}
 }
+
+func TestResolveAcorn(t *testing.T) {
+	dir := t.TempDir()
+	nilEnv := func(string) string { return "" }
+
+	if got := ResolveAcorn("", t.TempDir(), nilEnv); got != "" {
+		t.Fatalf("expected empty default, got %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_ACORN=from-fd-file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAcorn("", dir, nilEnv); got != "from-fd-file" {
+		t.Fatalf("expected .flightdeck.env precedence, got %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ACORN=from-bsq-file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAcorn("", dir, nilEnv); got != "from-bsq-file" {
+		t.Fatalf("expected .bsq.env precedence, got %q", got)
+	}
+
+	fdEnv := testEnvMap(map[string]string{
+		"FLIGHTDECK_ACORN": "from-fd-env",
+	})
+	if got := ResolveAcorn("", dir, fdEnv); got != "from-fd-env" {
+		t.Fatalf("expected FLIGHTDECK_ACORN env precedence, got %q", got)
+	}
+
+	bsqEnv := testEnvMap(map[string]string{
+		"FLIGHTDECK_ACORN": "from-fd-env",
+		"BSQ_ACORN":        "from-bsq-env",
+	})
+	if got := ResolveAcorn("", dir, bsqEnv); got != "from-bsq-env" {
+		t.Fatalf("expected BSQ_ACORN env precedence, got %q", got)
+	}
+
+	if got := ResolveAcorn("from-explicit", dir, bsqEnv); got != "from-explicit" {
+		t.Fatalf("expected explicit precedence, got %q", got)
+	}
+}
