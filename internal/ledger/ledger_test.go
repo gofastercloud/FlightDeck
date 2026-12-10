@@ -57,6 +57,10 @@ func TestAppendCRC32AndAllEventTypes(t *testing.T) {
 		{EventPaneReset, "builder-1", "", `{"attempt":1}`},
 		{EventEscalationOpened, "cto", "esc-1", `{"id":"esc-1","reason":"test"}`},
 		{EventSnapshotCompacted, "", "", `{"compacted_up_to_seq":9}`},
+		{EventWatchEvent, "watch", "ev-1", `{"event_key":"issue_ready:o/r:1:2026","kind":"issue_ready","repo":"o/r","number":1,"outcome":"seen"}`},
+		{EventWatchDispatched, "watch", "ev-1", `{"event_key":"issue_ready:o/r:1:2026","kind":"issue_ready","repo":"o/r","number":1,"outcome":"dispatched","pr_number":42}`},
+		{EventOrderTriggered, "orders", "ord-1", `{"order_name":"dep-vuln-sweep","kind":"dep-vuln-sweep","repo":"o/r","status":"running"}`},
+		{EventOrderCompleted, "orders", "ord-1", `{"order_name":"dep-vuln-sweep","kind":"dep-vuln-sweep","repo":"o/r","status":"ok","summary":"clean","duration_ms":125}`},
 	}
 
 	for i, tc := range allTypes {
