@@ -274,16 +274,33 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 			t.Fatalf("unexpected fleet env: %+v", fleetBlk.Options.Env)
 		}
 
-		prsBlk := right.After.Block
+		bottomRight := right.After.Split
+		if bottomRight == nil || bottomRight.Direction != "horizontal" || bottomRight.Ratio != 0.50 {
+			t.Fatalf("unexpected bottom-right split: %+v", bottomRight)
+		}
+
+		prsBlk := bottomRight.Before.Block
 		if prsBlk == nil || prsBlk.Label != "prs" {
-			t.Fatalf("unexpected bottom-right block: %+v", prsBlk)
+			t.Fatalf("unexpected bottom-right left block: %+v", prsBlk)
 		}
 		wantPRsCmd := []string{"/usr/local/bin/flightdeck", "prs", "--project", "alpha", "--repo", "org/api", "--repo", "org/web"}
 		if !slices.Equal(prsBlk.Options.Command, wantPRsCmd) {
 			t.Fatalf("prs cmd = %v, want %v", prsBlk.Options.Command, wantPRsCmd)
 		}
-		if prsBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || prsBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
+		if prsBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || prsBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || prsBlk.Options.Env["FLIGHTDECK_YOLO"] != "1" {
 			t.Fatalf("unexpected prs env: %+v", prsBlk.Options.Env)
+		}
+
+		issuesBlk := bottomRight.After.Block
+		if issuesBlk == nil || issuesBlk.Label != "issues" {
+			t.Fatalf("unexpected bottom-right right block: %+v", issuesBlk)
+		}
+		wantIssuesCmd := []string{"/usr/local/bin/flightdeck", "issues", "--project", "alpha", "--repo", "org/api", "--repo", "org/web"}
+		if !slices.Equal(issuesBlk.Options.Command, wantIssuesCmd) {
+			t.Fatalf("issues cmd = %v, want %v", issuesBlk.Options.Command, wantIssuesCmd)
+		}
+		if issuesBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || issuesBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || issuesBlk.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+			t.Fatalf("unexpected issues env: %+v", issuesBlk.Options.Env)
 		}
 	})
 
@@ -687,7 +704,7 @@ func TestBuildPMSessionCreateRequest_PreservesRoleAndProjectEnv(t *testing.T) {
 	}
 	walk(&req.InitialWindows[0].Layout)
 
-	for _, name := range []string{"orchestrator", "fleet", "prs"} {
+	for _, name := range []string{"orchestrator", "fleet", "prs", "issues"} {
 		blk, ok := blocks[name]
 		if !ok {
 			t.Fatalf("missing %q block in PM layout", name)

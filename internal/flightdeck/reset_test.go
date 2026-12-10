@@ -221,6 +221,7 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 	}{
 		{name: "agents", role: "orchestrator", block: "agents", wantFirst: []string{"/bin/fd", "dash", "--session", "FD-Util"}},
 		{name: "prs", role: "orchestrator", block: "prs", wantFirst: []string{"/bin/fd", "prs", "--repo", "org/a"}},
+		{name: "issues", role: "pm", block: "issues", wantFirst: []string{"/bin/fd", "issues", "--project", "Proj", "--repo", "org/a"}},
 		{name: "tests", role: "orchestrator", block: "tests", wantFirst: []string{"/bin/fd", "tests"}},
 		{name: "fleet", role: "pm", block: "fleet", wantFirst: []string{"/bin/fd", "fleet", "dash", "--project", "Proj"}},
 	}

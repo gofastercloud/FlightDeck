@@ -30,6 +30,13 @@ func BuildPRsResumeArgv(bin string, interval time.Duration, repos []string) []st
 	return []string{"flightdeck", "prs"}
 }
 
+// BuildIssuesResumeArgv constructs the OSC 7577 resume argv for `flightdeck issues`.
+// Rex merges `--poll`, `--limit`, `--project`, `--repo`, and `--all-repos` flags
+// from the live launch command line via `resume.trust.flightdeck`.
+func BuildIssuesResumeArgv(bin string, poll time.Duration, project string, repos []string, allRepos bool) []string {
+	return []string{"flightdeck", "issues"}
+}
+
 // BuildTestsResumeArgv constructs the OSC 7577 resume argv for `flightdeck tests`.
 // Rex merges `--workdir`, `--cmd`, `--poll`, and `--timeout` flags from the live
 // launch command line via `resume.trust.flightdeck`.

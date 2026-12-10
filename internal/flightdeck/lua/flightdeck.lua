@@ -14,7 +14,7 @@ local current_resume_dir = nil
 
 local function apply_resume_trust(dir)
   local cfg = {
-    command = { "flightdeck", { "dash", "fleet", "prs", "tests" } },
+    command = { "flightdeck", { "dash", "fleet", "issues", "prs", "tests" } },
     flags = {
       ["--session"] = { "keep", values = 1 },
       ["--project"] = { "keep", values = 1 },
@@ -30,6 +30,8 @@ local function apply_resume_trust(dir)
       ["--quota-interval"] = { "keep", values = 1 },
       ["--yolo"] = { "keep", values = "optional" },
       ["--repo"] = { "keep", values = 1 },
+      ["--all-repos"] = { "keep", values = "optional" },
+      ["--limit"] = { "keep", values = 1 },
       ["--cmd"] = { "keep", values = 1 },
       ["--poll"] = { "keep", values = 1 },
       ["--timeout"] = { "keep", values = 1 },
@@ -631,12 +633,22 @@ register_action({
 })
 
 register_action({
+  name = "flightdeck_refresh_issues",
+  title = "FlightDeck: Refresh Issues Pane",
+  category = "FlightDeck",
+  run = function()
+    refresh_pane("issues")
+  end,
+})
+
+register_action({
   name = "flightdeck_refresh_all",
-  title = "FlightDeck: Refresh Tests & PRs",
+  title = "FlightDeck: Refresh Tests, PRs & Issues",
   category = "FlightDeck",
   run = function()
     refresh_pane("tests")
     refresh_pane("prs")
+    refresh_pane("issues")
   end,
 })
 
@@ -902,7 +914,8 @@ local shortcuts = {
   { key = "y", action = "flightdeck_launch_yolo", desc = "Launch YOLO workspace", icon = "plus" },
   { key = "t", action = "flightdeck_refresh_tests", desc = "Refresh tests pane", icon = "code" },
   { key = "p", action = "flightdeck_refresh_prs", desc = "Refresh PRs pane", icon = "branch" },
-  { key = "r", action = "flightdeck_refresh_all", desc = "Refresh tests and PRs", icon = "clock" },
+  { key = "i", action = "flightdeck_refresh_issues", desc = "Refresh issues pane", icon = "tag" },
+  { key = "r", action = "flightdeck_refresh_all", desc = "Refresh tests, PRs, and issues", icon = "clock" },
   { key = "d", action = "flightdeck_review_toggle", desc = "Toggle floating review drawer", icon = "document" },
   { key = "x", action = "flightdeck_review_close", desc = "Close floating review drawer", icon = "tag" },
   { key = "c", action = "flightdeck_rotate_cto", desc = "Rotate CTO worker", icon = "person" },
@@ -948,6 +961,7 @@ rex.bind("flightdeck/w", "flightdeck_workspaces")
 rex.bind("flightdeck/y", "flightdeck_launch_yolo")
 rex.bind("flightdeck/t", "flightdeck_refresh_tests")
 rex.bind("flightdeck/p", "flightdeck_refresh_prs")
+rex.bind("flightdeck/i", "flightdeck_refresh_issues")
 rex.bind("flightdeck/r", "flightdeck_refresh_all")
 rex.bind("flightdeck/d", "flightdeck_review_toggle")
 rex.bind("flightdeck/x", "flightdeck_review_close")

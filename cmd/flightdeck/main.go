@@ -5,6 +5,7 @@
 //   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace
 //   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
 //   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
+//   flightdeck issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
 //   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
 //   flightdeck clip [flags]                   Save, copy, or open unwrapped command snippet drawer
@@ -57,9 +58,10 @@ Subcommands:
   up       Launch the 4-pane FD-<repo> Rex workspace (or 3-pane FD-PM-<project> with --pm --project <X>)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
+  issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
-  reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|tests)
+  reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|issues|tests)
   clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
   mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
@@ -249,6 +251,56 @@ func main() {
 		} else {
 			detect := func() []string { return flightdeck.DetectRepos(explicit) }
 			flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+		}
+		clearResumeOnInterrupt(sigCh, resumeToken)
+
+	case "issues":
+		fs := flag.NewFlagSet("issues", flag.ExitOnError)
+		once := fs.Bool("once", false, "render once and exit")
+		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to FLIGHTDECK_ISSUES_POLL or 30s)")
+		limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to FLIGHTDECK_ISSUES_LIMIT or 50)")
+		projectFlag := fs.String("project", "", "project tag (defaults to Master/current repo; combine with --all-repos to aggregate)")
+		allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
+		var repoFlags stringSliceFlag
+		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
+		_ = fs.Parse(args)
+
+		project := strings.TrimSpace(*projectFlag)
+		if err := flightdeck.ValidateProjectName(project); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck issues: %v\n", err)
+			os.Exit(1)
+		}
+
+		explicit := append([]string(nil), repoFlags...)
+		explicit = append(explicit, fs.Args()...)
+
+		workdir := absWorkingDir("")
+		var explicitPoll *time.Duration
+		if *poll > 0 {
+			explicitPoll = poll
+		}
+		resolvedPoll := flightdeck.ResolveDurationConfig(explicitPoll, workdir, flightdeck.EnvIssuesPoll, flightdeck.DefaultIssuesPoll, false, os.Getenv)
+		resolvedLimit := flightdeck.ResolveInt64Config(*limit, workdir, flightdeck.EnvIssuesLimit, flightdeck.DefaultIssuesLimit, os.Getenv)
+
+		var resumeToken string
+		var sigCh <-chan os.Signal
+		if !*once {
+			resumeToken = rexosc.ConsumeResumeToken()
+			argv := flightdeck.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
+			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, workdir)
+			var stop func()
+			sigCh, stop = watchExitSignals()
+			defer stop()
+		}
+
+		detect := func() []string {
+			return flightdeck.ResolveIssuesRepos(project, explicit, *allRepos, flightdeck.FleetOptions{})
+		}
+		fetcher := flightdeck.DefaultIssueFetcherWithLimit(resolvedLimit)
+		if len(explicit) > 0 && !*allRepos {
+			flightdeck.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
+		} else {
+			flightdeck.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
@@ -445,7 +497,7 @@ func main() {
 			block = fs.Arg(0)
 		}
 		if fs.NArg() > 1 {
-			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [orchestrator|agents|fleet|prs|tests]")
+			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [orchestrator|agents|fleet|prs|issues|tests]")
 			os.Exit(2)
 		}
 		if err := flightdeck.RunReset(flightdeck.ResetOptions{
