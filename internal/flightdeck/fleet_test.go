@@ -760,3 +760,107 @@ func TestRenderFleetDash_UnreadBadgeWidth80(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	sharedWorkdir := "/repo/phasorlock"
+	now := time.Now().UTC()
+
+	for _, meta := range []SessionMeta{
+		{
+			Session:   "FD-PM-phasorlock",
+			Project:   "phasorlock",
+			Role:      "pm",
+			Workspace: sharedWorkdir,
+			UpdatedAt: now,
+		},
+		{
+			Session:   "FD-phasorlock",
+			Project:   "phasorlock",
+			Role:      "orchestrator",
+			Workspace: sharedWorkdir,
+			UpdatedAt: now,
+		},
+	} {
+		if err := writeSessionMetaToDir(stateDir, meta); err != nil {
+			t.Fatalf("writeSessionMetaToDir(%s): %v", meta.Session, err)
+		}
+	}
+
+	// Orchestrator FD-phasorlock has a waiting cto swarm worker in the shared workspace;
+	// FD-PM-phasorlock has no active conversation yet.
+	coordLogsDir := filepath.Join(brainDir, "coord-orch", ".system_generated", "logs")
+	if err := os.MkdirAll(coordLogsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	coordLines := strings.Join([]string{
+		`{"type":"SYSTEM_MESSAGE","created_at":"` + now.Add(-10*time.Minute).Format(time.RFC3339) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"` + now.Add(-5*time.Minute).Format(time.RFC3339) + `","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"` + sharedWorkdir + `/README.md"}}]}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(coordLogsDir, "transcript.jsonl"), []byte(coordLines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctoLogsDir := filepath.Join(brainDir, "cto-orch", ".system_generated", "logs")
+	if err := os.MkdirAll(ctoLogsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctoLines := `{"type":"PLANNER_RESPONSE","created_at":"` + now.Add(-2*time.Minute).Format(time.RFC3339) + `","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"` + sharedWorkdir + `/go.mod"}}]}` + "\n"
+	if err := os.WriteFile(filepath.Join(ctoLogsDir, "transcript.jsonl"), []byte(ctoLines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	swarmDir := filepath.Join(brainDir, "coord-orch", ".system_generated", "swarm")
+	if err := os.MkdirAll(swarmDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	membersJSON := `{"title":"Phasorlock Swarm","members":{"coordinator":{"conversation_id":"coord-orch","role":"coordinator","phase":"WAITING"},"cto":{"conversation_id":"cto-orch","role":"worker","phase":"WAITING","workspace":"` + sharedWorkdir + `"}}}`
+	if err := os.WriteFile(filepath.Join(swarmDir, "members.json"), []byte(membersJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "session:pm-1", Label: "FD-PM-phasorlock"},
+				{SessionID: "session:orch-1", Label: "FD-phasorlock"},
+			},
+		},
+	}
+
+	report := DiscoverFleet(FleetOptions{
+		Project:   "phasorlock",
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: t.TempDir(),
+	})
+	if len(report.Sessions) != 2 {
+		t.Fatalf("Sessions len = %d, want 2", len(report.Sessions))
+	}
+
+	bySession := make(map[string]FleetSession, len(report.Sessions))
+	for _, s := range report.Sessions {
+		bySession[s.Session] = s
+	}
+
+	pmSess := bySession["FD-PM-phasorlock"]
+	if pmSess.Role != "pm" {
+		t.Fatalf("PM Role = %q, want pm", pmSess.Role)
+	}
+	if pmSess.ActiveWorkers != 0 || pmSess.WaitingWorkers != 0 || pmSess.TotalWorkers != 0 {
+		t.Fatalf("PM session leaked orchestrator workers: active=%d waiting=%d total=%d",
+			pmSess.ActiveWorkers, pmSess.WaitingWorkers, pmSess.TotalWorkers)
+	}
+	if pmSess.State != "idle" {
+		t.Fatalf("PM State = %q, want idle", pmSess.State)
+	}
+
+	orchSess := bySession["FD-phasorlock"]
+	if orchSess.WaitingWorkers != 1 || orchSess.TotalWorkers != 1 {
+		t.Fatalf("Orchestrator workers = waiting=%d total=%d, want 1/1",
+			orchSess.WaitingWorkers, orchSess.TotalWorkers)
+	}
+}

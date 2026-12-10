@@ -104,6 +104,8 @@ type ScanOptions struct {
 	BrainDir      string
 	Session       string
 	Workdir       string
+	Role          string        // optional role filter (e.g. "pm", "orchestrator")
+	StrictSession bool          // when true and Session != "", never fall back to Workdir matching
 	Since         time.Time     // ignore conversations with no activity since this time
 	Now           time.Time     // reference clock (defaults to time.Now())
 	Buckets       int           // activity sparkline bucket count (default 20)
@@ -135,6 +137,7 @@ type parsedConv struct {
 	isSwarmCoord   bool
 	firstUser      string
 	sessionLabel   string
+	sessionRole    string
 	touchesWorkdir bool
 	swarmTitle     string
 	added          map[string]string
@@ -221,6 +224,7 @@ func ScanBrain(opts ScanOptions) Snapshot {
 			isSwarmCoord:   pc.isSwarmCoord,
 			firstUser:      pc.firstUser,
 			sessionLabel:   pc.sessionLabel,
+			sessionRole:    pc.sessionRole,
 			touchesWorkdir: pc.touchesWorkdir,
 			swarmTitle:     title,
 			added:          added,
@@ -233,10 +237,12 @@ func ScanBrain(opts ScanOptions) Snapshot {
 
 	var allEvents []EventEntry
 
-	if primary, ok := pickPrimarySwarm(swarms, parsedByID, opts.Since, opts.Session, opts.Workdir); ok {
+	sessionCache := make(map[string]sessionInfo)
+	if primary, ok := pickPrimarySwarm(swarms, parsedByID, sessionCache, opts); ok {
 		allEvents = populateSwarmSnapshot(&snap, primary, parsedByID, parsedOrder, subagentsByOwner)
 	} else {
-		allEvents = populateFallbackSnapshot(&snap, parsedByID, parsedOrder, subagentByConvID, opts.Session, opts.Workdir)
+		foreignConvIDs := collectForeignSwarmConvs(swarms, parsedByID, subagentsByOwner, sessionCache, opts)
+		allEvents = populateFallbackSnapshot(&snap, parsedByID, parsedOrder, subagentByConvID, foreignConvIDs, opts)
 	}
 
 	// Sort: Chief of Staff first, then CTO, then workers by state and recency.
@@ -271,14 +277,112 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	return snap
 }
 
-func pickPrimarySwarm(swarms []SwarmMeta, parsedByID map[string]parsedConv, since time.Time, session, workdir string) (SwarmMeta, bool) {
+type sessionInfo struct {
+	label string
+	role  string
+}
+
+func resolveSwarmSessionInfo(
+	sw SwarmMeta,
+	brainDir string,
+	parsedByID map[string]parsedConv,
+	cache map[string]sessionInfo,
+) (coordSession, coordRole string) {
+	if pc, ok := parsedByID[sw.CoordConvID]; ok {
+		return pc.sessionLabel, pc.sessionRole
+	}
+	if sw.CoordConvID == "" || brainDir == "" {
+		return "", ""
+	}
+	if cached, ok := cache[sw.CoordConvID]; ok {
+		return cached.label, cached.role
+	}
+	trPath := filepath.Join(brainDir, sw.CoordConvID, ".system_generated", "logs", "transcript.jsonl")
+	lbl, role := readTranscriptSessionInfo(trPath)
+	cache[sw.CoordConvID] = sessionInfo{label: lbl, role: role}
+	return lbl, role
+}
+
+func swarmMatchesScope(
+	sw SwarmMeta,
+	brainDir string,
+	parsedByID map[string]parsedConv,
+	cache map[string]sessionInfo,
+	session, role string,
+) (foreign bool, sessionMatch bool) {
+	coordSession, coordRole := resolveSwarmSessionInfo(sw, brainDir, parsedByID, cache)
+	if session != "" && coordSession != "" && coordSession != session {
+		return true, false
+	}
+	if role != "" && coordRole != "" && !strings.EqualFold(coordRole, role) {
+		return true, false
+	}
+	if session != "" || role != "" {
+		for _, m := range sw.MembersByName {
+			if mpc, ok := parsedByID[m.ConversationID]; ok {
+				if session != "" && mpc.sessionLabel != "" && mpc.sessionLabel != session {
+					return true, false
+				}
+				if role != "" && mpc.sessionRole != "" && !strings.EqualFold(mpc.sessionRole, role) {
+					return true, false
+				}
+			}
+		}
+	}
+	return false, session != "" && coordSession == session
+}
+
+func collectForeignSwarmConvs(
+	swarms []SwarmMeta,
+	parsedByID map[string]parsedConv,
+	subagentsByOwner map[string][]SubagentMeta,
+	cache map[string]sessionInfo,
+	opts ScanOptions,
+) map[string]bool {
+	foreign := make(map[string]bool)
+	if opts.Session == "" && opts.Role == "" {
+		return foreign
+	}
+	for _, sw := range swarms {
+		isForeign, _ := swarmMatchesScope(sw, opts.BrainDir, parsedByID, cache, opts.Session, opts.Role)
+		if !isForeign {
+			continue
+		}
+		if sw.CoordConvID != "" {
+			foreign[sw.CoordConvID] = true
+		}
+		for _, m := range sw.MembersByName {
+			if m.ConversationID != "" {
+				foreign[m.ConversationID] = true
+			}
+		}
+		for _, sub := range subagentsByOwner[sw.CoordConvID] {
+			if sub.ConversationID != "" {
+				foreign[sub.ConversationID] = true
+			}
+		}
+	}
+	return foreign
+}
+
+func pickPrimarySwarm(
+	swarms []SwarmMeta,
+	parsedByID map[string]parsedConv,
+	cache map[string]sessionInfo,
+	opts ScanOptions,
+) (SwarmMeta, bool) {
 	var best SwarmMeta
 	var bestSessionMatch bool
 	var bestActivity time.Time
 	var bestActiveWorkers int
 	found := false
 
-	scoped := session != "" || workdir != ""
+	session := opts.Session
+	workdir := opts.Workdir
+	since := opts.Since
+	strictSession := opts.StrictSession || strings.EqualFold(opts.Role, "pm")
+
+	scoped := session != "" || workdir != "" || opts.Role != ""
 	var cleanWorkdir string
 	if workdir != "" {
 		cleanWorkdir = filepath.Clean(workdir)
@@ -287,19 +391,17 @@ func pickPrimarySwarm(swarms []SwarmMeta, parsedByID map[string]parsedConv, sinc
 	for _, sw := range swarms {
 		sessionMatch := false
 		if scoped {
-			coordPC, hasCoord := parsedByID[sw.CoordConvID]
-			coordSession := ""
-			if hasCoord {
-				coordSession = coordPC.sessionLabel
-			}
-			// Never select a swarm whose coordinator belongs to a different named session.
-			if session != "" && coordSession != "" && coordSession != session {
+			foreign, sm := swarmMatchesScope(sw, opts.BrainDir, parsedByID, cache, session, opts.Role)
+			if foreign {
 				continue
 			}
-			sessionMatch = session != "" && coordSession == session
+			sessionMatch = sm
+			if strictSession && session != "" && !sessionMatch {
+				continue
+			}
 			workdirMatch := false
-			if cleanWorkdir != "" {
-				if hasCoord && coordPC.touchesWorkdir {
+			if !sessionMatch && cleanWorkdir != "" {
+				if coordPC, hasCoord := parsedByID[sw.CoordConvID]; hasCoord && coordPC.touchesWorkdir {
 					workdirMatch = true
 				}
 				if !workdirMatch {
@@ -500,21 +602,32 @@ func populateFallbackSnapshot(
 	parsedByID map[string]parsedConv,
 	parsedOrder []string,
 	subagentByConvID map[string]SubagentMeta,
-	session, workdir string,
+	foreignConvIDs map[string]bool,
+	opts ScanOptions,
 ) []EventEntry {
 	swarmNames := map[string]string{}
 	killedNames := map[string]bool{}
 	var allEvents []EventEntry
 
-	scoped := session != "" || workdir != ""
+	session := opts.Session
+	workdir := opts.Workdir
+	role := opts.Role
+	strictSession := opts.StrictSession || strings.EqualFold(role, "pm")
+
+	scoped := session != "" || workdir != "" || role != ""
 	filteredOrder := make([]string, 0, len(parsedOrder))
 	for _, convID := range parsedOrder {
 		pc := parsedByID[convID]
 		if scoped {
 			matched := false
-			if pc.sessionLabel != "" {
+			switch {
+			case foreignConvIDs[convID]:
+				matched = false
+			case role != "" && pc.sessionRole != "" && !strings.EqualFold(pc.sessionRole, role):
+				matched = false
+			case pc.sessionLabel != "":
 				matched = session != "" && pc.sessionLabel == session
-			} else if workdir != "" {
+			case workdir != "" && !(strictSession && session != ""):
 				matched = pc.touchesWorkdir
 			}
 			if !matched {
@@ -675,6 +788,7 @@ type parsedResult struct {
 	isSwarmCoord   bool
 	firstUser      string
 	sessionLabel   string
+	sessionRole    string
 	touchesWorkdir bool
 }
 
@@ -834,8 +948,9 @@ func parseTranscript(
 		}
 
 		if e.Type == "SYSTEM_MESSAGE" {
-			if lbl := parseSessionLabel(e.Content); lbl != "" {
+			if lbl, role := parseSessionLabelAndRole(e.Content); lbl != "" {
 				res.sessionLabel = lbl
+				res.sessionRole = role
 			}
 			for id := range openBgTasks {
 				if strings.Contains(e.Content, id) {
@@ -1012,23 +1127,63 @@ func parseTranscript(
 }
 
 func parseSessionLabel(content string) string {
-	for _, marker := range []string{
-		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: ",
-		"FLIGHTDECK_ROLE=pm is ACTIVE (session: ",
-	} {
-		idx := strings.Index(content, marker)
+	lbl, _ := parseSessionLabelAndRole(content)
+	return lbl
+}
+
+func parseSessionLabelAndRole(content string) (string, string) {
+	markers := []struct {
+		prefix string
+		role   string
+	}{
+		{"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
+		{"FLIGHTDECK_ROLE=pm is ACTIVE (session: ", "pm"},
+	}
+	for _, m := range markers {
+		idx := strings.Index(content, m.prefix)
 		if idx < 0 {
 			continue
 		}
-		rest := content[idx+len(marker):]
+		rest := content[idx+len(m.prefix):]
 		if end := strings.IndexAny(rest, ",)\r\n"); end >= 0 {
 			rest = rest[:end]
 		}
 		if name := strings.TrimSpace(rest); name != "" {
-			return name
+			return name, m.role
 		}
 	}
-	return ""
+	return "", ""
+}
+
+func readTranscriptSessionInfo(path string) (string, string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
+	var label, role string
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e struct {
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+		if e.Type == "SYSTEM_MESSAGE" {
+			if lbl, r := parseSessionLabelAndRole(e.Content); lbl != "" {
+				label, role = lbl, r
+			}
+		}
+	}
+	return label, role
 }
 
 func pathTouchesWorkdir(rawPath, cleanWorkdir string) bool {
