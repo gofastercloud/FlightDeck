@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 // MQSchemaVersion is the current persisted merge-queue schema version.

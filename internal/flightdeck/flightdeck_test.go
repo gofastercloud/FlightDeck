@@ -113,12 +113,12 @@ func TestRenderPRBoard(t *testing.T) {
 	now := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
 	out := RenderPRBoard([]RepoPRs{
 		{
-			Repo: "gofastercloud/FlightDeck",
+			Repo: "gofastercloud/bordersquirrel",
 			PRs: []PRItem{
 				{
 					Number:      7,
 					Title:       "Go-native dashboard",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/7",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/7",
 					HeadRefName: "feat/go-dash",
 					UpdatedAt:   now.Add(-5 * time.Minute),
 				},
@@ -138,12 +138,12 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 	now := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
 	out := RenderPRBoard([]RepoPRs{
 		{
-			Repo: "gofastercloud/FlightDeck",
+			Repo: "gofastercloud/bordersquirrel",
 			PRs: []PRItem{
 				{
 					Number:      11,
 					Title:       "Active feature",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/11",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/11",
 					HeadRefName: "feat/active",
 					State:       "OPEN",
 					UpdatedAt:   now.Add(-2 * time.Minute),
@@ -151,7 +151,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 				{
 					Number:      10,
 					Title:       "CTO merged feature",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/10",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/10",
 					HeadRefName: "feat/cto-merged",
 					State:       "MERGED",
 					MergedAt:    now.Add(-2 * time.Minute),
@@ -160,7 +160,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 				{
 					Number:      9,
 					Title:       "Owner merged hotfix",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/9",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/9",
 					HeadRefName: "fix/owner",
 					State:       "MERGED",
 					MergedAt:    now.Add(-4 * time.Minute),
@@ -168,7 +168,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 				{
 					Number:      8,
 					Title:       "Expired merged PR",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/8",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/8",
 					HeadRefName: "feat/old",
 					State:       "MERGED",
 					MergedAt:    now.Add(-6 * time.Minute),

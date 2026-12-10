@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/gofastercloud/FlightDeck/internal/cli"
+	"github.com/gofastercloud/bordersquirrel/internal/cli"
 )
 
 // Version is injected at build time via -ldflags="-X main.Version=...".

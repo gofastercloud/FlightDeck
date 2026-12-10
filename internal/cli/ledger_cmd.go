@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 func ledgerUsage(w io.Writer) {

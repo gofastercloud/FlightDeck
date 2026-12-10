@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 )
 
 // StatusEmitter emits diff-based Rex OSC 7501 hierarchical status records

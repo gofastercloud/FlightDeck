@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
-	"github.com/gofastercloud/FlightDeck/internal/web"
-	"github.com/gofastercloud/FlightDeck/internal/webpush"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/web"
+	"github.com/gofastercloud/bordersquirrel/internal/webpush"
 )
 
 func TestWebInitCmd(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 type mockForwarder struct {

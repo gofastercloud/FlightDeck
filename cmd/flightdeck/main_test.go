@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/gofastercloud/FlightDeck/internal/cli"
+	"github.com/gofastercloud/bordersquirrel/internal/cli"
 )
 
 func TestVersionDefault(t *testing.T) {

@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 // --- Fakes for ApprovalEngine tests ---

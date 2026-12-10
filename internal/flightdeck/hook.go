@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/acorn"
-	"github.com/gofastercloud/FlightDeck/internal/dash"
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 type hookPayload struct {

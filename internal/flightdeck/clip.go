@@ -15,7 +15,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 // DefaultClipBounds is the default normalised [x, y, w, h] geometry for the

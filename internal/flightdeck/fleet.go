@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 var validProjectRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)

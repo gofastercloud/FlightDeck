@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
-	"github.com/gofastercloud/FlightDeck/internal/runtime"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
 
 type mockHeadlessDriver struct {

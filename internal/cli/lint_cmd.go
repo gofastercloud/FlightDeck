@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 type linterSuiteRunner func(context.Context, flightdeck.LinterRunOptions) (flightdeck.LinterSuiteResult, error)

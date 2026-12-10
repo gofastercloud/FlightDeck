@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/acorn"
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 // CheckStatus represents the outcome of a single doctor diagnostic check.

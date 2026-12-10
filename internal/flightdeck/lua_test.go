@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/FlightDeck/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 )
 
 func TestRexLuaModuleContents(t *testing.T) {

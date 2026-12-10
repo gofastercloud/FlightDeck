@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 func runWorkingHookForTest(t *testing.T, payload string, env map[string]string, deps hookDeps) map[string]string {

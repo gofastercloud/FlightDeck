@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gofastercloud/FlightDeck/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 )
 
 // DetectTestCommand picks the right test command for workdir.

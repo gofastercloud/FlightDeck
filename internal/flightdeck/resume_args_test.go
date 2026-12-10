@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 )
 
 func TestBuildDashResumeArgv(t *testing.T) {

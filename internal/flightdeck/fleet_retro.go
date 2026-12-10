@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 // FleetRetroRunner abstracts remote `flightdeck retro` invocation over Rex.

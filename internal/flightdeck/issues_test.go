@@ -46,7 +46,7 @@ func TestIssueLabelParsingAndJSON(t *testing.T) {
 		{
 			"number": 12,
 			"title": "Build issues pane",
-			"url": "https://github.com/gofastercloud/FlightDeck/issues/12",
+			"url": "https://github.com/gofastercloud/bordersquirrel/issues/12",
 			"labels": [{"name": "p0"}, {"name": "Dispatched"}, {"name": "mod:FlightDeck"}],
 			"milestone": {"title": "v0.5.0"},
 			"state": "OPEN",
@@ -55,7 +55,7 @@ func TestIssueLabelParsingAndJSON(t *testing.T) {
 		{
 			"number": 13,
 			"title": "No milestone or labels",
-			"url": "https://github.com/gofastercloud/FlightDeck/issues/13",
+			"url": "https://github.com/gofastercloud/bordersquirrel/issues/13",
 			"labels": [],
 			"milestone": null,
 			"state": "OPEN",
@@ -90,33 +90,33 @@ func TestRenderIssuesBoardWithWidth_ANSIClippingAndOSC8(t *testing.T) {
 	now := time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)
 	results := []RepoIssues{
 		{
-			Repo: "gofastercloud/FlightDeck-VeryLongRepositoryName-ForTestingWidthConstraints",
+			Repo: "gofastercloud/bordersquirrel-VeryLongRepositoryName-ForTestingWidthConstraints",
 			Issues: []IssueItem{
 				{
 					Number:    101,
 					Title:     "Very long P0 blocked issue title that must truncate cleanly without wrapping across terminal columns",
-					URL:       "https://github.com/gofastercloud/FlightDeck/issues/101",
+					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/101",
 					Labels:    []IssueLabel{{Name: "P0"}, {Name: "blocked"}},
 					UpdatedAt: now.Add(-5 * time.Minute),
 				},
 				{
 					Number:    102,
 					Title:     "P1 dispatched issue with moderate title",
-					URL:       "https://github.com/gofastercloud/FlightDeck/issues/102",
+					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/102",
 					Labels:    []IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
 					UpdatedAt: now.Add(-2 * time.Hour),
 				},
 				{
 					Number:    103,
 					Title:     "P2 ready issue",
-					URL:       "https://github.com/gofastercloud/FlightDeck/issues/103",
+					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/103",
 					Labels:    []IssueLabel{{Name: "P2"}, {Name: "ready"}},
 					UpdatedAt: now.Add(-48 * time.Hour),
 				},
 				{
 					Number:    104,
 					Title:     "Unlabelled backlog item",
-					URL:       "https://github.com/gofastercloud/FlightDeck/issues/104",
+					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/104",
 					UpdatedAt: now.Add(-10 * time.Second),
 				},
 			},
@@ -131,7 +131,7 @@ func TestRenderIssuesBoardWithWidth_ANSIClippingAndOSC8(t *testing.T) {
 				t.Errorf("width=%d line %d exceeds width (got %d): %q", width, i+1, w, plain)
 			}
 		}
-		if !strings.Contains(out, "\033]8;;https://github.com/gofastercloud/FlightDeck/issues/101\033\\#101\033]8;;\033\\") {
+		if !strings.Contains(out, "\033]8;;https://github.com/gofastercloud/bordersquirrel/issues/101\033\\#101\033]8;;\033\\") {
 			t.Errorf("width=%d missing OSC 8 hyperlink for #101", width)
 		}
 		if !strings.Contains(out, "OPEN ISSUES (4)") {
@@ -166,7 +166,7 @@ func TestRunIssuesBoard_OnceAndGreenfieldReprobe(t *testing.T) {
 	t.Run("once renders single pass without alt screen", func(t *testing.T) {
 		var buf bytes.Buffer
 		RunIssuesBoard(
-			[]string{"gofastercloud/FlightDeck"},
+			[]string{"gofastercloud/bordersquirrel"},
 			nil,
 			time.Second,
 			true,
@@ -176,7 +176,7 @@ func TestRunIssuesBoard_OnceAndGreenfieldReprobe(t *testing.T) {
 					{
 						Number:    7,
 						Title:     "Single pass issue",
-						URL:       "https://github.com/gofastercloud/FlightDeck/issues/7",
+						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/7",
 						Labels:    []IssueLabel{{Name: "P0"}, {Name: "ready"}},
 						UpdatedAt: now,
 					},
