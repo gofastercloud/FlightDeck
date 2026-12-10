@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 func TestVerifyAndLandCmd_FlagsAndFormats(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 // ChatMessage represents a unified chronological message in the CoS/PM chat bridge.

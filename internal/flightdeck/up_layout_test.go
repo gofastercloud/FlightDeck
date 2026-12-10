@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 func TestBuildSessionCreateRequestAgy(t *testing.T) {

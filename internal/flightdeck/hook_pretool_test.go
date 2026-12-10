@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 func testEnvLookup(m map[string]string) func(string) string {
@@ -550,7 +550,7 @@ func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
 	for _, cmd := range []string{
 		`gh issue create --title "Wave 2"`,
 		`gh label create mod:cli`,
-		`gh api repos/gofastercloud/FlightDeck/milestones -X POST -f title="v0.5.0"`,
+		`gh api repos/gofastercloud/bordersquirrel/milestones -X POST -f title="v0.5.0"`,
 		`flightdeck fleet status --project Alpha`,
 	} {
 		var out bytes.Buffer

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 func TestCoSHandoverHook_ThresholdCooldownAndCapsule(t *testing.T) {

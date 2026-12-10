@@ -403,3 +403,10 @@ func TestRunUpgrade_ChecksumFailuresLeaveBinaryUntouched(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultReleaseAPIURL(t *testing.T) {
+	const want = "https://api.github.com/repos/gofastercloud/bordersquirrel/releases/latest"
+	if DefaultReleaseAPIURL != want {
+		t.Fatalf("DefaultReleaseAPIURL = %q, want %q", DefaultReleaseAPIURL, want)
+	}
+}

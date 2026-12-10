@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 )
 
 const (

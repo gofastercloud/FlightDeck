@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// DefaultReleaseAPIURL is the canonical GitHub Releases API endpoint for FlightDeck.
-	DefaultReleaseAPIURL = "https://api.github.com/repos/gofastercloud/FlightDeck/releases/latest"
+	// DefaultReleaseAPIURL is the canonical GitHub Releases API endpoint for BorderSquirrel.
+	DefaultReleaseAPIURL = "https://api.github.com/repos/gofastercloud/bordersquirrel/releases/latest"
 
 	// EnvReleaseAPIURL overrides DefaultReleaseAPIURL (useful for mirrors and offline tests).
 	EnvReleaseAPIURL = "FLIGHTDECK_RELEASE_API_URL"

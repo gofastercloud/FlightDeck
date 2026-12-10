@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 // SubscriptionKeys holds the client-supplied Web Push encryption keys.

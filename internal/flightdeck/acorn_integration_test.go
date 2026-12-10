@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/FlightDeck/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 )
 
 func writeTestAcornCartridge(t *testing.T, baseDir, name, manifestJSON string, personas map[string]string, rubric string) string {

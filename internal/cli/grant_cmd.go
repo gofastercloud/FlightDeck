@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 const defaultGrantTTL = 4 * time.Hour

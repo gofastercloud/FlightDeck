@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 func testEnvMap(vals map[string]string) func(string) string {

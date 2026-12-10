@@ -18,12 +18,12 @@ func TestParseGitHubRemoteURL(t *testing.T) {
 		wantRepo  string
 		wantErr   bool
 	}{
-		{raw: "https://github.com/gofastercloud/FlightDeck.git", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
-		{raw: "https://github.com/gofastercloud/FlightDeck", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
-		{raw: "https://x-access-token:tok@github.com/gofastercloud/FlightDeck.git/", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
-		{raw: "git@github.com:gofastercloud/FlightDeck.git", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
-		{raw: "git@github.com:gofastercloud/FlightDeck", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
-		{raw: "ssh://git@github.com/gofastercloud/FlightDeck.git", wantOwner: "gofastercloud", wantRepo: "FlightDeck"},
+		{raw: "https://github.com/gofastercloud/bordersquirrel.git", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
+		{raw: "https://github.com/gofastercloud/bordersquirrel", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
+		{raw: "https://x-access-token:tok@github.com/gofastercloud/bordersquirrel.git/", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
+		{raw: "git@github.com:gofastercloud/bordersquirrel.git", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
+		{raw: "git@github.com:gofastercloud/bordersquirrel", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
+		{raw: "ssh://git@github.com/gofastercloud/bordersquirrel.git", wantOwner: "gofastercloud", wantRepo: "bordersquirrel"},
 		{raw: "", wantErr: true},
 		{raw: "not-a-url", wantErr: true},
 		{raw: "https://github.com/only-owner", wantErr: true},

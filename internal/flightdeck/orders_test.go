@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 func TestLoadOrdersDefaultsAndLegacyFallback(t *testing.T) {

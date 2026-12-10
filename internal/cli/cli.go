@@ -38,10 +38,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
-	"github.com/gofastercloud/FlightDeck/internal/rexosc"
-	"github.com/gofastercloud/FlightDeck/internal/runtime"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
 
 func formatVersion(v string) string {

@@ -17,12 +17,12 @@ func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
 	now := time.Date(2026, 12, 9, 23, 30, 0, 0, time.UTC)
 	results := []RepoPRs{
 		{
-			Repo: "gofastercloud/FlightDeck-VeryLongRepositoryName-ForTestingWidthConstraints",
+			Repo: "gofastercloud/bordersquirrel-VeryLongRepositoryName-ForTestingWidthConstraints",
 			PRs: []PRItem{
 				{
 					Number:      123,
 					Title:       "Implement comprehensive width-aware rendering across fleet dash and PR board",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/123",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/123",
 					HeadRefName: "fix/v0.3.0-dash-fleet-prs-tests-very-long-branch-name",
 					State:       "MERGED",
 					MergedAt:    now.Add(-2 * time.Minute),
@@ -31,7 +31,7 @@ func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
 				{
 					Number:      124,
 					Title:       "Another long merged pull request approved by owner directly on GitHub",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/124",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/124",
 					HeadRefName: "feat/super-long-owner-merged-branch-name",
 					State:       "MERGED",
 					MergedAt:    now.Add(-4 * time.Minute),
@@ -39,7 +39,7 @@ func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
 				{
 					Number:         125,
 					Title:          "Open pull request with changes requested and a very long title that must truncate cleanly",
-					URL:            "https://github.com/gofastercloud/FlightDeck/pull/125",
+					URL:            "https://github.com/gofastercloud/bordersquirrel/pull/125",
 					HeadRefName:    "feat/open-pr-long-branch-name",
 					State:          "OPEN",
 					ReviewDecision: "CHANGES_REQUESTED",
@@ -73,7 +73,7 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 	now := time.Now().UTC()
 	var buf bytes.Buffer
 	RunPRBoard(
-		[]string{"gofastercloud/FlightDeck"},
+		[]string{"gofastercloud/bordersquirrel"},
 		nil,
 		time.Second,
 		true,
@@ -83,7 +83,7 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 				{
 					Number:      42,
 					Title:       "Very long PR title that would wrap if terminal width were not respected",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/42",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/42",
 					HeadRefName: "fix/very-long-branch-name-that-would-wrap",
 					State:       "MERGED",
 					MergedAt:    now.Add(-1 * time.Minute),
@@ -246,12 +246,12 @@ func TestRenderPRBoardWithWidth_BadgesRespectWidth(t *testing.T) {
 	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
 	results := []RepoPRs{
 		{
-			Repo: "gofastercloud/FlightDeck",
+			Repo: "gofastercloud/bordersquirrel",
 			PRs: []PRItem{
 				{
 					Number:      201,
 					Title:       "Implement adversarial critic & merge queue telemetry badges cleanly",
-					URL:         "https://github.com/gofastercloud/FlightDeck/pull/201",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/201",
 					HeadRefName: "feat/wave5-pr4b-prs-review-retro",
 					State:       "OPEN",
 					UpdatedAt:   now.Add(-5 * time.Minute),

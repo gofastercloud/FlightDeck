@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/acp"
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
-	"github.com/gofastercloud/FlightDeck/internal/runtime"
+	"github.com/gofastercloud/bordersquirrel/internal/acp"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
 
 type headlessACPOptions struct {

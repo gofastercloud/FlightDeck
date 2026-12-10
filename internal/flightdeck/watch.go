@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 // WatchEventKind identifies the three proactive GitHub event classes watched by `bsq watch`.

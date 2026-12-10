@@ -1,3 +1,3 @@
-module github.com/gofastercloud/FlightDeck
+module github.com/gofastercloud/bordersquirrel
 
 go 1.24

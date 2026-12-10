@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
 func mqUsage(w io.Writer) {

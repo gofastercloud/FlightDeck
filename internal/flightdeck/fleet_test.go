@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
 func TestResolveProject(t *testing.T) {
@@ -80,7 +80,7 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 		Project:     "FlightDeck",
 		Role:        "orchestrator",
 		Workspace:   "/tmp/FlightDeck",
-		Repos:       []string{"gofastercloud/FlightDeck"},
+		Repos:       []string{"gofastercloud/bordersquirrel"},
 		Backend:     "agy",
 		Yolo:        true,
 		CosModel:    "gemini-4-neon-high",

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/gofastercloud/FlightDeck/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 )
 
 // AcornRubricHeading is the section heading inserted for an Acorn cartridge's
