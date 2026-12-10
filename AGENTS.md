@@ -65,6 +65,7 @@ Whenever `FLIGHTDECK_PROJECT` is set on a member Chief of Staff, you MUST report
 - **Mechanical `PreToolUse` Grants (`flightdeck grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
 - **Zero-Context Critic, Merge Queue & One-Command Landing (`bsq verify-and-land`, `bsq mq`, `bsq review --mode critic|mq`):** `bsq verify-and-land <PR#>` (`flightdeck` symlink compatible) runs the bounded zero-context Critic bounce loop, bisecting `mq` verification, CI-green check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** `.flightdeck/ledger.jsonl` supports `tail --since-seq`, `snapshot`, `compact`, and `replay`; `flightdeck reset` injects a `<4k`-token Recovery Briefing capsule, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) are reaped cleanly by `PGID` on teardown.
+- **Synchronous `run_command` Only:** Never background `run_command` calls (`IsDaemon: true` / `&`) inside `agy` sessions; run `bsq` port-leased harnesses synchronously so commands exit cleanly without triggering `agy` background-task bugs.
 - **Remote Host & Telemetry Helpers:** Use `flightdeck doctor --remote <host>` to pre-flight remote Rex hosts, `flightdeck clip --host <host>` for remote snippets/transcripts, and `flightdeck retro --jsonl` for streaming retrospective output.
 
 ## YOLO Mode (`BSQ_YOLO=1` / `FLIGHTDECK_YOLO=1`)

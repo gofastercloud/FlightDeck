@@ -32,6 +32,9 @@ const (
 	defaultStderrMaxBytes = 32 * 1024
 	defaultCloseGrace     = 2 * time.Second
 	readBufferSize        = 64 * 1024
+
+	// AuthMethodGeminiAPIKey is the ACP authenticate methodId for Gemini API-key auth.
+	AuthMethodGeminiAPIKey = "gemini-api-key"
 )
 
 // ClientInfo identifies the ACP client during initialize.
@@ -50,7 +53,7 @@ type ClientCapabilities struct {
 type InitializeParams struct {
 	ProtocolVersion    int                `json:"protocolVersion"`
 	ClientInfo         ClientInfo         `json:"clientInfo"`
-	ClientCapabilities ClientCapabilities `json:"clientCapabilities,omitempty"`
+	ClientCapabilities ClientCapabilities `json:"clientCapabilities"`
 }
 
 // AuthMethod describes an authentication method advertised by an ACP agent.
@@ -99,10 +102,41 @@ type NewSessionParams struct {
 	Model      string      `json:"model,omitempty"`
 }
 
+// ConfigOptionChoice describes an allowed value for an ACP session config option.
+type ConfigOptionChoice struct {
+	Value       string `json:"value"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ConfigOption describes a configurable session option returned by `session/new`
+// or `session/set_config_option`.
+type ConfigOption struct {
+	ID           string               `json:"id"`
+	Name         string               `json:"name,omitempty"`
+	Category     string               `json:"category,omitempty"`
+	Type         string               `json:"type,omitempty"`
+	CurrentValue string               `json:"currentValue,omitempty"`
+	Options      []ConfigOptionChoice `json:"options,omitempty"`
+}
+
+// SetConfigOptionParams holds parameters for the ACP `session/set_config_option` request.
+type SetConfigOptionParams struct {
+	SessionID string `json:"sessionId"`
+	ConfigID  string `json:"configId"`
+	Value     string `json:"value"`
+}
+
+// SetConfigOptionResult holds the response to `session/set_config_option`.
+type SetConfigOptionResult struct {
+	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+}
+
 // NewSessionResult holds the response to `session/new`.
 type NewSessionResult struct {
-	SessionID string         `json:"sessionId"`
-	Modes     map[string]any `json:"modes,omitempty"`
+	SessionID     string         `json:"sessionId"`
+	Modes         map[string]any `json:"modes,omitempty"`
+	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
 }
 
 // ContentBlock represents an ACP prompt or message content block.
@@ -125,10 +159,20 @@ type UsageStats struct {
 	TotalTokens  int64 `json:"totalTokens,omitempty"`
 }
 
+// PromptMeta captures optional `_meta` usage metadata returned by `session/prompt`.
+type PromptMeta struct {
+	Usage        *UsageStats `json:"usage,omitempty"`
+	InputTokens  int64       `json:"inputTokens,omitempty"`
+	OutputTokens int64       `json:"outputTokens,omitempty"`
+	CachedTokens int64       `json:"cachedTokens,omitempty"`
+	TotalTokens  int64       `json:"totalTokens,omitempty"`
+}
+
 // PromptResult holds the response to `session/prompt`.
 type PromptResult struct {
 	StopReason string      `json:"stopReason,omitempty"`
 	Usage      *UsageStats `json:"usage,omitempty"`
+	Meta       *PromptMeta `json:"_meta,omitempty"`
 	Text       string      `json:"-"`
 }
 
@@ -287,6 +331,8 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	argv := cfg.Argv
 	if len(argv) == 0 {
 		argv = flightdeck.BuildACPLaunchArgs(cfg.Workdir, cfg.Command)
+	} else if flightdeck.HasAgentFlag(argv) {
+		return nil, errors.New("acp: --agent flag is forbidden (triggers custom-agent quota multiplier)")
 	}
 	if len(argv) == 0 {
 		return nil, errors.New("acp: empty command argv")
@@ -384,6 +430,8 @@ func (c *Client) StderrTail() string {
 }
 
 // Initialize performs the ACP v1 `initialize` handshake.
+// ClientCapabilities is always sent as `{}` so the ACP server executes its
+// native tools, sandbox, and PreToolUse hooks in-process.
 func (c *Client) Initialize(ctx context.Context, params InitializeParams) (InitializeResult, error) {
 	if params.ProtocolVersion == 0 {
 		params.ProtocolVersion = ProtocolVersion
@@ -394,6 +442,7 @@ func (c *Client) Initialize(ctx context.Context, params InitializeParams) (Initi
 	if strings.TrimSpace(params.ClientInfo.Version) == "" {
 		params.ClientInfo.Version = defaultClientVersion
 	}
+	params.ClientCapabilities = ClientCapabilities{}
 	var res InitializeResult
 	if err := c.call(ctx, "initialize", params, &res); err != nil {
 		return InitializeResult{}, err
@@ -402,6 +451,23 @@ func (c *Client) Initialize(ctx context.Context, params InitializeParams) (Initi
 	c.authMethods = append([]AuthMethod(nil), res.AuthMethods...)
 	c.authMu.Unlock()
 	return res, nil
+}
+
+// HasAuthMethod reports whether the ACP agent advertised the given authMethod
+// ID during `initialize`.
+func (c *Client) HasAuthMethod(id string) bool {
+	id = strings.TrimSpace(id)
+	if c == nil || id == "" {
+		return false
+	}
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	for _, m := range c.authMethods {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Authenticate performs the ACP `authenticate` step when an explicit methodId
@@ -442,6 +508,115 @@ func (c *Client) SetModel(ctx context.Context, sessionID, modelID string) error 
 	return nil
 }
 
+// SetConfigOption calls `session/set_config_option` for an active ACP session
+// and returns the refreshed configOptions slice.
+func (c *Client) SetConfigOption(ctx context.Context, sessionID, configID, value string) (SetConfigOptionResult, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	configID = strings.TrimSpace(configID)
+	value = strings.TrimSpace(value)
+	if sessionID == "" || configID == "" || value == "" {
+		return SetConfigOptionResult{}, errors.New("acp: sessionId, configId, and value are required")
+	}
+	var res SetConfigOptionResult
+	if err := c.call(ctx, "session/set_config_option", SetConfigOptionParams{
+		SessionID: sessionID,
+		ConfigID:  configID,
+		Value:     value,
+	}, &res); err != nil {
+		return SetConfigOptionResult{}, err
+	}
+	return res, nil
+}
+
+// SplitModelAndThoughtLevel splits a combined model specification such as
+// "gemini-4-hydrogen-medium" or "gemini-4-neon-xhigh" into the base model ID
+// and thought level ("low", "medium", "high", or "xhigh").
+func SplitModelAndThoughtLevel(raw string) (model, thoughtLevel string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	lower := strings.ToLower(trimmed)
+	for _, level := range []string{"xhigh", "medium", "high", "low"} {
+		suffix := "-" + level
+		if strings.HasSuffix(lower, suffix) && len(trimmed) > len(suffix) {
+			return trimmed[:len(trimmed)-len(suffix)], level
+		}
+	}
+	return trimmed, ""
+}
+
+func findConfigOption(options []ConfigOption, id string) (ConfigOption, bool) {
+	for _, opt := range options {
+		if opt.ID == id {
+			return opt, true
+		}
+	}
+	return ConfigOption{}, false
+}
+
+func validateConfigOptionChoice(opt ConfigOption, value string) error {
+	if len(opt.Options) == 0 {
+		return nil
+	}
+	allowed := make([]string, 0, len(opt.Options))
+	for _, choice := range opt.Options {
+		if choice.Value == value {
+			return nil
+		}
+		allowed = append(allowed, choice.Value)
+	}
+	return fmt.Errorf("acp: invalid %s %q (allowed: %s)", opt.ID, value, strings.Join(allowed, ", "))
+}
+
+// ConfigureModelAndThoughtLevel configures the session model and thought level
+// using two-step `session/set_config_option` when `session/new` returned a
+// `model` configOption (falling back to `session/set_model` for agents such as
+// `opencode acp` that do not expose `configOptions`).
+func (c *Client) ConfigureModelAndThoughtLevel(ctx context.Context, sessionID, modelSpec, explicitThoughtLevel string, initialOptions []ConfigOption) ([]ConfigOption, error) {
+	model, parsedThought := SplitModelAndThoughtLevel(modelSpec)
+	thought := strings.ToLower(strings.TrimSpace(explicitThoughtLevel))
+	if thought == "" {
+		thought = parsedThought
+	}
+
+	if _, hasModelOption := findConfigOption(initialOptions, "model"); !hasModelOption {
+		if strings.TrimSpace(modelSpec) != "" {
+			if err := c.SetModel(ctx, sessionID, modelSpec); err != nil {
+				return initialOptions, err
+			}
+		}
+		return initialOptions, nil
+	}
+
+	opts := initialOptions
+	if model != "" {
+		res, err := c.SetConfigOption(ctx, sessionID, "model", model)
+		if err != nil {
+			return opts, err
+		}
+		if len(res.ConfigOptions) > 0 {
+			opts = res.ConfigOptions
+		}
+	}
+
+	if thought != "" {
+		if thoughtOpt, ok := findConfigOption(opts, "thought_level"); ok {
+			if err := validateConfigOptionChoice(thoughtOpt, thought); err != nil {
+				return opts, err
+			}
+			res, err := c.SetConfigOption(ctx, sessionID, "thought_level", thought)
+			if err != nil {
+				return opts, err
+			}
+			if len(res.ConfigOptions) > 0 {
+				opts = res.ConfigOptions
+			}
+		}
+	}
+	return opts, nil
+}
+
 // NewSession creates a new ACP session via `session/new`, ensuring mcpServers
 // always marshals as `[]` rather than `null`.
 func (c *Client) NewSession(ctx context.Context, params NewSessionParams) (NewSessionResult, error) {
@@ -479,6 +654,9 @@ func (c *Client) Prompt(ctx context.Context, params PromptParams) (PromptResult,
 	var res PromptResult
 	if err := c.call(ctx, "session/prompt", params, &res); err != nil {
 		return PromptResult{}, err
+	}
+	if res.Usage == nil {
+		res.Usage = extractUsageFromMeta(res.Meta)
 	}
 	if strings.TrimSpace(res.Text) == "" {
 		c.promptMu.Lock()
@@ -522,25 +700,21 @@ func (c *Client) Close() error {
 func NewGrantPolicyPermissionHandler(cfg PolicyBridgeConfig) PermissionHandler {
 	return func(ctx context.Context, req PermissionRequest) (PermissionResponse, error) {
 		toolName, args := mapACPRequestToTool(req.ToolCall)
-		decision := flightdeck.EvaluatePolicy(flightdeck.PolicyRequest{
-			Role:              cfg.Role,
-			Grant:             cfg.Grant,
-			FailClosed:        cfg.FailClosed,
-			DenyReason:        cfg.DenyReason,
-			Cwd:               cfg.Cwd,
-			ToolName:          toolName,
-			Args:              args,
-			MergePolicy:       cfg.MergePolicy,
-			AllowWildcardBind: cfg.AllowWildcardBind,
-			ScratchDir:        cfg.ScratchDir,
-			ArtifactDir:       cfg.ArtifactDir,
-			GrantKeyPath:      cfg.GrantKeyPath,
-			HomeDir:           cfg.HomeDir,
-			XDGStateHome:      cfg.XDGStateHome,
-		})
-
+		decision := evaluateACPPolicy(cfg, toolName, args)
 		if !decision.Allowed {
 			return rejectPermissionResponse(req.Options), nil
+		}
+		if len(req.ToolCall.Locations) > 1 {
+			for _, loc := range req.ToolCall.Locations {
+				locPath := strings.TrimSpace(loc.Path)
+				if locPath == "" {
+					continue
+				}
+				locArgs := cloneArgsWithFilePath(args, locPath)
+				if !evaluateACPPolicy(cfg, toolName, locArgs).Allowed {
+					return rejectPermissionResponse(req.Options), nil
+				}
+			}
 		}
 
 		if cfg.AutoApproveInScope {
@@ -603,6 +777,39 @@ func mapACPRequestToTool(tc ToolCallInfo) (string, map[string]any) {
 		}
 		return tc.Kind, args
 	}
+}
+
+func evaluateACPPolicy(cfg PolicyBridgeConfig, toolName string, args map[string]any) flightdeck.PolicyDecision {
+	return flightdeck.EvaluatePolicy(flightdeck.PolicyRequest{
+		Role:              cfg.Role,
+		Grant:             cfg.Grant,
+		FailClosed:        cfg.FailClosed,
+		DenyReason:        cfg.DenyReason,
+		Cwd:               cfg.Cwd,
+		ToolName:          toolName,
+		Args:              args,
+		MergePolicy:       cfg.MergePolicy,
+		AllowWildcardBind: cfg.AllowWildcardBind,
+		ScratchDir:        cfg.ScratchDir,
+		ArtifactDir:       cfg.ArtifactDir,
+		GrantKeyPath:      cfg.GrantKeyPath,
+		HomeDir:           cfg.HomeDir,
+		XDGStateHome:      cfg.XDGStateHome,
+	})
+}
+
+func cloneArgsWithFilePath(args map[string]any, filePath string) map[string]any {
+	cloned := make(map[string]any, len(args)+1)
+	for k, v := range args {
+		switch k {
+		case "Path", "file_path", "path", "target_file", "notebook_path":
+			continue
+		default:
+			cloned[k] = v
+		}
+	}
+	cloned["file_path"] = filePath
+	return cloned
 }
 
 func formatToolExcerpt(tc ToolCallInfo) string {
@@ -870,6 +1077,24 @@ func (c *Client) handleServerRequest(id json.RawMessage, method string, params j
 	}
 }
 
+func extractUsageFromMeta(meta *PromptMeta) *UsageStats {
+	if meta == nil {
+		return nil
+	}
+	if meta.Usage != nil {
+		return meta.Usage
+	}
+	if meta.InputTokens > 0 || meta.OutputTokens > 0 || meta.CachedTokens > 0 || meta.TotalTokens > 0 {
+		return &UsageStats{
+			InputTokens:  meta.InputTokens,
+			OutputTokens: meta.OutputTokens,
+			CachedTokens: meta.CachedTokens,
+			TotalTokens:  meta.TotalTokens,
+		}
+	}
+	return nil
+}
+
 func parseSessionUpdate(raw json.RawMessage) (SessionUpdate, bool) {
 	if len(raw) == 0 {
 		return SessionUpdate{}, false
@@ -886,15 +1111,23 @@ func parseSessionUpdate(raw json.RawMessage) (SessionUpdate, bool) {
 			RawInput      map[string]any     `json:"rawInput,omitempty"`
 			Locations     []ToolCallLocation `json:"locations,omitempty"`
 			Usage         *UsageStats        `json:"usage,omitempty"`
+			Meta          *PromptMeta        `json:"_meta,omitempty"`
 		} `json:"update"`
 		Usage *UsageStats `json:"usage,omitempty"`
+		Meta  *PromptMeta `json:"_meta,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return SessionUpdate{}, false
 	}
 	usage := envelope.Update.Usage
 	if usage == nil {
+		usage = extractUsageFromMeta(envelope.Update.Meta)
+	}
+	if usage == nil {
 		usage = envelope.Usage
+	}
+	if usage == nil {
+		usage = extractUsageFromMeta(envelope.Meta)
 	}
 	return SessionUpdate{
 		SessionID:     envelope.SessionID,

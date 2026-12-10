@@ -961,3 +961,32 @@ func TestResolveRoleModelConfig(t *testing.T) {
 		t.Fatalf("env BSQ_* endpoint/cmd/timeout = %+v", cfg)
 	}
 }
+
+func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
+	xdg := t.TempDir()
+	got := StateWorktreesDir(testEnvMap(map[string]string{"XDG_STATE_HOME": xdg}))
+	want := filepath.Join(xdg, "bsq", "worktrees")
+	if got != want {
+		t.Fatalf("StateWorktreesDir(XDG) = %q, want %q", got, want)
+	}
+
+	home := t.TempDir()
+	gotHome := StateWorktreesDir(testEnvMap(map[string]string{"HOME": home}))
+	wantHome := filepath.Join(home, ".local", "state", "bsq", "worktrees")
+	if gotHome != wantHome {
+		t.Fatalf("StateWorktreesDir(HOME) = %q, want %q", gotHome, wantHome)
+	}
+
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_ACP_AUTH_METHOD":   "oauth-personal",
+		"BSQ_ACP_AUTH_METHOD":          "gemini-api-key",
+		"FLIGHTDECK_ACP_THOUGHT_LEVEL": "low",
+		"BSQ_ACP_THOUGHT_LEVEL":        "xhigh",
+	})
+	if gotAuth := ResolveStringConfig("", t.TempDir(), EnvACPAuthMethod, "", env); gotAuth != "gemini-api-key" {
+		t.Fatalf("EnvACPAuthMethod = %q, want gemini-api-key", gotAuth)
+	}
+	if gotThought := ResolveStringConfig("", t.TempDir(), EnvACPThoughtLevel, "", env); gotThought != "xhigh" {
+		t.Fatalf("EnvACPThoughtLevel = %q, want xhigh", gotThought)
+	}
+}

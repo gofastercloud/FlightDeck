@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -14,23 +14,27 @@ import (
 
 	"github.com/gofastercloud/FlightDeck/internal/acp"
 	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 	"github.com/gofastercloud/FlightDeck/internal/runtime"
 )
 
 type headlessACPOptions struct {
-	Session          string
-	Workdir          string
-	Model            string
-	Prompt           string
-	ACPCommand       string
-	EnvFile          string
-	Timeout          time.Duration
-	AutoApprove      bool
-	AuthMethodID     string
-	UseHeadlessPTY   bool
-	Getenv           func(string) string
-	ACPArgv          []string
-	NewRuntimeDriver func(runtime.DriverOptions) (runtime.Driver, error)
+	Session             string
+	Workdir             string
+	Model               string
+	ThoughtLevel        string
+	Prompt              string
+	ACPCommand          string
+	EnvFile             string
+	GrantPath           string
+	MaxParallelBuilders int
+	Timeout             time.Duration
+	AutoApprove         bool
+	AuthMethodID        string
+	UseHeadlessPTY      bool
+	Getenv              func(string) string
+	ACPArgv             []string
+	NewRuntimeDriver    func(runtime.DriverOptions) (runtime.Driver, error)
 }
 
 func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
@@ -39,9 +43,13 @@ func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
 	session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "session label for policy/approval context")
 	workdir := fs.String("workdir", ".", "working directory for the ACP session")
 	model := fs.String("model", "", "model override (defaults to BSQ_MODEL_COS / backend default)")
+	thoughtLevel := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
 	prompt := fs.String("prompt", "", "prompt text to execute via ACP session/prompt")
 	acpCmd := fs.String("acp-cmd", "", "ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
 	envFile := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
+	authMethod := fs.String("auth-method", "", "explicit ACP authenticate methodId (defaults to BSQ_ACP_AUTH_METHOD or auto gemini-api-key)")
+	grantPath := fs.String("grant", "", "optional path to signed worktree-grant.json (defaults to .bsq/worktree-grant.json in workdir)")
+	maxParallelBuilders := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 	timeout := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 	autoApprove := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
 	runtimeFlag := fs.String("runtime", flightdeck.LookupEnvDual(nil, flightdeck.EnvRuntime), "runtime driver: rex or headless")
@@ -56,16 +64,20 @@ func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	return runHeadlessACP(context.Background(), headlessACPOptions{
-		Session:        *session,
-		Workdir:        *workdir,
-		Model:          *model,
-		Prompt:         *prompt,
-		ACPCommand:     *acpCmd,
-		EnvFile:        *envFile,
-		Timeout:        *timeout,
-		AutoApprove:    *autoApprove,
-		UseHeadlessPTY: rt == runtime.RuntimeHeadless,
-		Getenv:         os.Getenv,
+		Session:             *session,
+		Workdir:             *workdir,
+		Model:               *model,
+		ThoughtLevel:        *thoughtLevel,
+		Prompt:              *prompt,
+		ACPCommand:          *acpCmd,
+		EnvFile:             *envFile,
+		GrantPath:           *grantPath,
+		MaxParallelBuilders: *maxParallelBuilders,
+		AuthMethodID:        *authMethod,
+		Timeout:             *timeout,
+		AutoApprove:         *autoApprove,
+		UseHeadlessPTY:      rt == runtime.RuntimeHeadless,
+		Getenv:              os.Getenv,
 	}, stdout, stderr)
 }
 
@@ -169,11 +181,12 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 			grantKey = b
 		}
 	}
-	roleRes := flightdeck.ResolveEffectiveRole(workdir, []string{workdir}, getenv, grantKey, time.Now().UTC())
+	roleRes := resolveHeadlessACPGrantRole(opts.GrantPath, workdir, getenv, grantKey, time.Now().UTC())
 
 	var outMu sync.Mutex
 	var streamedAny bool
 	var lastEndedWithNewline bool
+	var lastStreamUsage *acp.UsageStats
 
 	client, err := acp.NewClient(ctx, acp.Config{
 		Workdir: workdir,
@@ -181,13 +194,16 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 		Argv:    opts.ACPArgv,
 		Env:     extraEnv,
 		OnUpdate: func(u acp.SessionUpdate) {
+			outMu.Lock()
+			if u.Usage != nil {
+				lastStreamUsage = u.Usage
+			}
 			if u.SessionUpdate == "agent_message_chunk" && u.Content != nil && u.Content.Text != "" {
-				outMu.Lock()
 				_, _ = io.WriteString(stdout, u.Content.Text)
 				streamedAny = true
 				lastEndedWithNewline = strings.HasSuffix(u.Content.Text, "\n")
-				outMu.Unlock()
 			}
+			outMu.Unlock()
 		},
 		OnPermission: acp.NewGrantPolicyPermissionHandler(acp.PolicyBridgeConfig{
 			Role:               roleRes.Role,
@@ -211,12 +227,22 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 		fmt.Fprintf(stderr, "bsq acp: initialize: %v\n", err)
 		return 1
 	}
-	if authMethodID := strings.TrimSpace(opts.AuthMethodID); authMethodID != "" {
+
+	hasGeminiKey := strings.TrimSpace(getenv("GEMINI_API_KEY")) != "" || envSliceHasKey(extraEnv, "GEMINI_API_KEY")
+	authMethodID := strings.TrimSpace(opts.AuthMethodID)
+	if authMethodID == "" {
+		authMethodID = flightdeck.ResolveStringConfig("", workdir, flightdeck.EnvACPAuthMethod, "", getenv)
+	}
+	if authMethodID == "" && client.HasAuthMethod(acp.AuthMethodGeminiAPIKey) && hasGeminiKey {
+		authMethodID = acp.AuthMethodGeminiAPIKey
+	}
+	if authMethodID != "" {
 		if _, err := client.Authenticate(ctx, acp.AuthenticateParams{MethodID: authMethodID}); err != nil {
 			fmt.Fprintf(stderr, "bsq acp: authenticate: %v\n", err)
 			return 1
 		}
 	}
+
 	sessRes, err := client.NewSession(ctx, acp.NewSessionParams{
 		Cwd:   workdir,
 		Model: model,
@@ -225,17 +251,18 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 		fmt.Fprintf(stderr, "bsq acp: session/new: %v\n", err)
 		return 1
 	}
-	if strings.TrimSpace(opts.Model) != "" {
-		if err := client.SetModel(ctx, sessRes.SessionID, model); err != nil {
-			var rpcErr *acp.RPCError
-			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-				fmt.Fprintf(stderr, "bsq acp: warning: session/set_model unsupported: %v\n", err)
-			} else {
-				fmt.Fprintf(stderr, "bsq acp: session/set_model: %v\n", err)
-				return 1
-			}
+
+	thoughtLevel := strings.TrimSpace(opts.ThoughtLevel)
+	if thoughtLevel == "" {
+		thoughtLevel = flightdeck.ResolveStringConfig("", workdir, flightdeck.EnvACPThoughtLevel, "", getenv)
+	}
+	if strings.TrimSpace(opts.Model) != "" || thoughtLevel != "" {
+		if _, err := client.ConfigureModelAndThoughtLevel(ctx, sessRes.SessionID, model, thoughtLevel, sessRes.ConfigOptions); err != nil {
+			fmt.Fprintf(stderr, "bsq acp: configure model/thought_level: %v\n", err)
+			return 1
 		}
 	}
+
 	promptRes, err := client.Prompt(ctx, acp.PromptParams{
 		SessionID: sessRes.SessionID,
 		Prompt:    []acp.ContentBlock{{Type: "text", Text: opts.Prompt}},
@@ -254,9 +281,128 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 	if streamedAny && !lastEndedWithNewline {
 		_, _ = io.WriteString(stdout, "\n")
 	}
+	usage := promptRes.Usage
+	if usage == nil {
+		usage = lastStreamUsage
+	}
 	outMu.Unlock()
 
+	recordACPLedgerUsage(workdir, session, model, authMethodID, hasGeminiKey, usage, stderr)
+
 	return 0
+}
+
+func envSliceHasKey(env []string, key string) bool {
+	prefix := key + "="
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) && strings.TrimSpace(strings.TrimPrefix(entry, prefix)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveHeadlessACPGrantRole(explicitGrantPath, workdir string, getenv func(string) string, grantKey []byte, now time.Time) flightdeck.RoleResolution {
+	gp := strings.TrimSpace(explicitGrantPath)
+	if gp == "" {
+		return flightdeck.ResolveEffectiveRole(workdir, []string{workdir}, getenv, grantKey, now)
+	}
+	data, err := os.ReadFile(gp)
+	if err != nil {
+		return flightdeck.RoleResolution{
+			GrantPath:  gp,
+			FailClosed: true,
+			DenyReason: fmt.Sprintf("read worktree grant %s: %v", gp, err),
+		}
+	}
+	var grant flightdeck.WorktreeGrant
+	if err := json.Unmarshal(data, &grant); err != nil {
+		return flightdeck.RoleResolution{
+			GrantPath:  gp,
+			FailClosed: true,
+			DenyReason: fmt.Sprintf("parse worktree grant %s: %v", gp, err),
+		}
+	}
+	if len(grantKey) == 0 {
+		return flightdeck.RoleResolution{
+			GrantPath:  gp,
+			FailClosed: true,
+			DenyReason: "worktree grant present but signing key is unavailable",
+		}
+	}
+	canonicalCwd := workdir
+	if resolved, err := filepath.EvalSymlinks(workdir); err == nil {
+		canonicalCwd = resolved
+	}
+	if err := flightdeck.VerifyWorktreeGrant(grant, canonicalCwd, grantKey, now); err != nil {
+		return flightdeck.RoleResolution{
+			GrantPath:  gp,
+			FailClosed: true,
+			DenyReason: err.Error(),
+		}
+	}
+	return flightdeck.RoleResolution{
+		Role:      grant.Role,
+		Grant:     &grant,
+		GrantPath: gp,
+	}
+}
+
+func recordACPLedgerUsage(workdir, session, model, authMethodID string, hasGeminiKey bool, usage *acp.UsageStats, stderr io.Writer) {
+	if strings.TrimSpace(workdir) == "" {
+		return
+	}
+	info, err := os.Stat(workdir)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	ledgerDir := flightdeck.ResolveLedgerDir(workdir)
+	store, _, err := ledger.Open(ledger.Options{
+		Dir:   ledgerDir,
+		Fsync: ledger.FsyncCritical,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acp: warning: open ledger %s: %v\n", ledgerDir, err)
+		return
+	}
+	defer func() {
+		_ = store.Close()
+	}()
+
+	var inTok, cachedTok, outTok int64
+	if usage != nil {
+		inTok = usage.InputTokens
+		cachedTok = usage.CachedTokens
+		outTok = usage.OutputTokens
+	}
+	provider := "acp"
+	if hasGeminiKey || authMethodID == acp.AuthMethodGeminiAPIKey || strings.Contains(strings.ToLower(model), "gemini") {
+		provider = "google-ai"
+	}
+	credMode := "local_sub"
+	if hasGeminiKey || authMethodID == acp.AuthMethodGeminiAPIKey {
+		credMode = "byok"
+	}
+	estCost := flightdeck.EstimateCostMicrosUSD(model, inTok, cachedTok, outTok)
+	payload, _ := json.Marshal(map[string]any{"model": model})
+	if _, err := store.Append(ledger.Envelope{
+		Type:    ledger.EventTurnCompleted,
+		Session: session,
+		Pane:    "acp",
+		Payload: payload,
+		Usage: &ledger.UsageAttribution{
+			Backend:          "acp",
+			Provider:         provider,
+			Model:            model,
+			CredentialMode:   credMode,
+			InputTokens:      inTok,
+			CachedTokens:     cachedTok,
+			OutputTokens:     outTok,
+			EstCostMicrosUSD: estCost,
+		},
+	}); err != nil {
+		fmt.Fprintf(stderr, "bsq acp: warning: append ledger usage: %v\n", err)
+	}
 }
 
 // injectGeminiEnvAlias ensures GOOGLE_GENERATIVE_AI_API_KEY is populated in

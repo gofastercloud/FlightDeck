@@ -388,6 +388,12 @@ const (
 	EnvACPTimeout = "FLIGHTDECK_ACP_TIMEOUT"
 	// DefaultACPTimeout is the default ACP invocation timeout.
 	DefaultACPTimeout = 5 * time.Minute
+	// EnvACPAuthMethod configures the explicit ACP authentication method ID
+	// (e.g. "gemini-api-key") via BSQ_ACP_AUTH_METHOD / FLIGHTDECK_ACP_AUTH_METHOD.
+	EnvACPAuthMethod = "FLIGHTDECK_ACP_AUTH_METHOD"
+	// EnvACPThoughtLevel configures the ACP thought level (low|medium|high|xhigh)
+	// via BSQ_ACP_THOUGHT_LEVEL / FLIGHTDECK_ACP_THOUGHT_LEVEL.
+	EnvACPThoughtLevel = "FLIGHTDECK_ACP_THOUGHT_LEVEL"
 )
 
 func stateRootForApp(getenv func(string) string, app string) string {
@@ -486,6 +492,12 @@ func StateScratchDir(getenv func(string) string) string {
 // DefaultScratchRoot returns StateScratchDir(getenv).
 func DefaultScratchRoot(getenv func(string) string) string {
 	return StateScratchDir(getenv)
+}
+
+// StateWorktreesDir returns the host-scoped root directory for detached worktrees
+// ($XDG_STATE_HOME/bsq/worktrees or ~/.local/state/bsq/worktrees).
+func StateWorktreesDir(getenv func(string) string) string {
+	return filepath.Join(StateRootDir(getenv), "worktrees")
 }
 
 func resolveGetenv(getenv func(string) string) func(string) string {

@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 	"github.com/gofastercloud/FlightDeck/internal/runtime"
 )
 
@@ -226,6 +228,220 @@ func TestHelperCLIACPServer(t *testing.T) {
 				"id":      req.ID,
 				"result":  map[string]any{"stopReason": "end_turn"},
 			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		}
+	}
+}
+
+func TestRunHeadlessACP_AgyProtocolAndLedgerUsage(t *testing.T) {
+	workdir := t.TempDir()
+	secret := "sk-agy-headless-test"
+	envPath := filepath.Join(t.TempDir(), "gemini.env")
+	if err := os.WriteFile(envPath, []byte("GEMINI_API_KEY="+secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runHeadlessACP(context.Background(), headlessACPOptions{
+		Session:      "FD-agy-test",
+		Workdir:      workdir,
+		Model:        "gemini-4-hydrogen-medium",
+		ThoughtLevel: "high",
+		Prompt:       "hello agy",
+		EnvFile:      envPath,
+		ACPArgv:      []string{os.Args[0], "-test.run=TestHelperAgyACPServer"},
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("runHeadlessACP = %d, stderr:\n%s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "AGY_ACP_OK" {
+		t.Fatalf("stdout = %q, want AGY_ACP_OK", stdout.String())
+	}
+	if strings.Contains(stdout.String(), secret) || strings.Contains(stderr.String(), secret) {
+		t.Fatal("secret leaked in stdout or stderr")
+	}
+
+	// Verify EventTurnCompleted with UsageAttribution was written to <workdir>/.bsq/ledger.jsonl.
+	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(workdir, ".bsq")})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	defer store.Close()
+
+	tailRes, err := store.Tail(0, 10)
+	if err != nil {
+		t.Fatalf("store.Tail: %v", err)
+	}
+	if len(tailRes.Events) != 1 {
+		t.Fatalf("expected 1 ledger event, got %d", len(tailRes.Events))
+	}
+	ev := tailRes.Events[0]
+	if ev.Type != ledger.EventTurnCompleted || ev.Usage == nil {
+		t.Fatalf("unexpected ledger event: %+v", ev)
+	}
+	if ev.Usage.Backend != "acp" || ev.Usage.Provider != "google-ai" || ev.Usage.CredentialMode != "byok" {
+		t.Fatalf("unexpected UsageAttribution metadata: %+v", ev.Usage)
+	}
+	if ev.Usage.InputTokens != 1000 || ev.Usage.CachedTokens != 250 || ev.Usage.OutputTokens != 200 {
+		t.Fatalf("unexpected token counts: %+v", ev.Usage)
+	}
+}
+
+func TestResolveHeadlessACPGrantRole(t *testing.T) {
+	root := t.TempDir()
+	key := []byte("0123456789abcdef0123456789abcdef")
+	grant, err := flightdeck.SignWorktreeGrant(flightdeck.WorktreeGrant{
+		Version:      1,
+		RunID:        "run-cli",
+		Session:      "FD-cli",
+		Role:         "builder",
+		TaskID:       "t-cli",
+		AgentID:      "b-cli",
+		WorktreeRoot: root,
+		AllowedGlobs: []string{"internal/cli/**"},
+		IssuedAt:     time.Now().UTC().Add(-time.Minute).Format(time.RFC3339),
+		ExpiresAt:    time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+	}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantPath := filepath.Join(t.TempDir(), "custom-grant.json")
+	raw, _ := json.Marshal(grant)
+	if err := os.WriteFile(grantPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := resolveHeadlessACPGrantRole(grantPath, root, func(string) string { return "" }, key, time.Now().UTC())
+	if res.FailClosed || res.Role != "builder" || res.Grant == nil {
+		t.Fatalf("expected valid builder grant resolution, got %+v", res)
+	}
+
+	badRes := resolveHeadlessACPGrantRole(filepath.Join(t.TempDir(), "missing.json"), root, func(string) string { return "" }, key, time.Now().UTC())
+	if !badRes.FailClosed {
+		t.Fatalf("expected missing explicit --grant to fail closed, got %+v", badRes)
+	}
+}
+
+// TestHelperAgyACPServer simulates live agy acp v1.5.27 protocol rules.
+func TestHelperAgyACPServer(t *testing.T) {
+	if os.Getenv("GEMINI_API_KEY") != "sk-agy-headless-test" {
+		return
+	}
+	var authenticated bool
+	var configSteps []string
+	br := bufio.NewReader(os.Stdin)
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			os.Exit(0)
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(line, &req); err != nil {
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			var rawParams map[string]json.RawMessage
+			_ = json.Unmarshal(req.Params, &rawParams)
+			if strings.TrimSpace(string(rawParams["clientCapabilities"])) != "{}" {
+				os.Exit(3)
+			}
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"protocolVersion": 1,
+					"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.27"},
+					"authMethods": []map[string]any{
+						{"id": "oauth-personal"},
+						{"id": "gemini-api-key"},
+					},
+				},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "authenticate":
+			var p struct {
+				MethodID string `json:"methodId"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			if p.MethodID != "gemini-api-key" {
+				os.Exit(4)
+			}
+			authenticated = true
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result":  map[string]any{},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "session/new":
+			if !authenticated {
+				os.Exit(5)
+			}
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"sessionId": "agy-sess-1",
+					"configOptions": []map[string]any{
+						{"id": "model", "currentValue": "gemini-3.1-pro", "options": []map[string]any{{"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "currentValue": "low", "options": []map[string]any{{"value": "low"}, {"value": "high"}}},
+					},
+				},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "session/set_config_option":
+			var p struct {
+				ConfigID string `json:"configId"`
+				Value    string `json:"value"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			configSteps = append(configSteps, p.ConfigID+"="+p.Value)
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"configOptions": []map[string]any{
+						{"id": "model", "currentValue": "gemini-4-hydrogen", "options": []map[string]any{{"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "currentValue": "high", "options": []map[string]any{{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}}},
+					},
+				},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "session/prompt":
+			if len(configSteps) != 2 || configSteps[0] != "model=gemini-4-hydrogen" || configSteps[1] != "thought_level=high" {
+				os.Exit(6)
+			}
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"stopReason": "end_turn",
+					"_meta": map[string]any{
+						"usage": map[string]any{
+							"inputTokens":  1000,
+							"cachedTokens": 250,
+							"outputTokens": 200,
+						},
+					},
+				},
+			})
+			upd, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params": map[string]any{
+					"sessionId": "agy-sess-1",
+					"update": map[string]any{
+						"sessionUpdate": "agent_message_chunk",
+						"content":       map[string]any{"type": "text", "text": "AGY_ACP_OK"},
+					},
+				},
+			})
+			fmt.Fprintln(os.Stdout, string(upd))
 			fmt.Fprintln(os.Stdout, string(resp))
 		}
 	}

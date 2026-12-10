@@ -1107,3 +1107,76 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 		}
 	})
 }
+
+func TestRunCriticDetachedWorktreeUnderStateDir(t *testing.T) {
+	repo, baseSHA := initTestGitRepo(t, map[string]string{
+		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
+	})
+	headSHA := commitFiles(t, repo, "implement widget", map[string]string{
+		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+	})
+	stateRoot := t.TempDir()
+	contract := sampleAcceptanceContract()
+	contract.TaskID = "t-state-wt"
+	contract.BaseRef = baseSHA
+	revertOff := false
+
+	var seenWorktree string
+	res, err := RunCritic(context.Background(), CriticRunOptions{
+		Workdir:  repo,
+		TaskID:   contract.TaskID,
+		BaseRef:  baseSHA,
+		HeadRef:  headSHA,
+		StateDir: stateRoot,
+		Contract: &contract,
+		Config:   CriticConfig{RevertCheck: &revertOff},
+		CheckRunner: func(_ context.Context, workdir, _ string, _ []string) ([]byte, int, error) {
+			seenWorktree = workdir
+			return []byte("ok\n"), 0, nil
+		},
+		LLMRunner: func(_ context.Context, _ CriticLLMRequest) (CriticVerdict, error) {
+			return CriticVerdict{Verdict: VerdictPass, CriticModel: "gemini-4-neon-high"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunCritic: %v", err)
+	}
+	if res.Verdict.Verdict != VerdictPass {
+		t.Fatalf("expected PASS, got %+v", res.Verdict)
+	}
+	wantPrefix := filepath.Join(stateRoot, "worktrees") + string(filepath.Separator)
+	if !strings.HasPrefix(seenWorktree, wantPrefix) {
+		t.Fatalf("detached critic worktree = %q, want prefix %q (must NOT use os.TempDir)", seenWorktree, wantPrefix)
+	}
+}
+
+func TestBuildAgyCriticCommand_IsolatedGeminiSettings(t *testing.T) {
+	xdg := t.TempDir()
+	personalHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	t.Setenv("HOME", personalHome)
+	t.Setenv("GEMINI_API_KEY", "sk-test-critic-key")
+
+	cmd := BuildAgyCriticCommand(context.Background(), t.TempDir(), "/tmp/schema.json", "review diff", CriticConfig{Model: "gemini-4-neon-high"})
+	var gotGeminiHome string
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "GEMINI_CLI_HOME=") {
+			gotGeminiHome = strings.TrimPrefix(entry, "GEMINI_CLI_HOME=")
+			break
+		}
+	}
+	wantHome := filepath.Join(xdg, "bsq", "agy-critic-home")
+	if gotGeminiHome != wantHome {
+		t.Fatalf("GEMINI_CLI_HOME = %q, want %q", gotGeminiHome, wantHome)
+	}
+	settingsData, err := os.ReadFile(filepath.Join(wantHome, ".gemini", "settings.json"))
+	if err != nil {
+		t.Fatalf("read isolated critic settings.json: %v", err)
+	}
+	if !strings.Contains(string(settingsData), `"modelProvider": "gemini"`) {
+		t.Fatalf("expected modelProvider=gemini in isolated settings, got:\n%s", string(settingsData))
+	}
+	if _, err := os.Stat(filepath.Join(personalHome, ".gemini", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("personal HOME/.gemini/settings.json must not be created or mutated")
+	}
+}

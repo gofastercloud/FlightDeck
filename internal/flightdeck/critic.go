@@ -644,7 +644,14 @@ func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt stri
 
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	cmd.Dir = workdir
-	cmd.Env = withEnvOverride(os.Environ(), "FLIGHTDECK_ROLE", "critic")
+	env := withEnvOverride(os.Environ(), "FLIGHTDECK_ROLE", "critic")
+	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+		isolatedHome := filepath.Join(StateRootDir(os.Getenv), "agy-critic-home")
+		if _, err := WriteAgyGeminiSettings(isolatedHome); err == nil {
+			env = withEnvOverride(env, "GEMINI_CLI_HOME", isolatedHome)
+		}
+	}
+	cmd.Env = env
 	return cmd
 }
 
@@ -754,6 +761,7 @@ type CriticRunOptions struct {
 	Session     string
 	Pane        string
 	Config      CriticConfig
+	StateDir    string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
 	Getenv      func(string) string
 	Now         func() time.Time
 	CheckRunner func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
@@ -854,8 +862,15 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		return CriticRunResult{}, err
 	}
 
+	worktreeRoot := StateWorktreesDir(opts.Getenv)
+	if strings.TrimSpace(opts.StateDir) != "" {
+		worktreeRoot = filepath.Join(strings.TrimSpace(opts.StateDir), "worktrees")
+	}
+	if err := os.MkdirAll(worktreeRoot, 0o755); err != nil {
+		return CriticRunResult{}, fmt.Errorf("create critic worktree root %s: %w", worktreeRoot, err)
+	}
 	tmpWorktree := filepath.Join(
-		os.TempDir(),
+		worktreeRoot,
 		fmt.Sprintf("flightdeck-critic-%s-attempt-%d-%d", sanitiseToken(contract.TaskID), attempt, time.Now().UnixNano()),
 	)
 	if err := addDetachedWorktree(ctx, opts.Workdir, tmpWorktree, headSHA); err != nil {
