@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
-type summaryCollector func(context.Context, flightdeck.SummaryOptions, flightdeck.SummaryDeps) (flightdeck.SummaryReport, error)
+type summaryCollector func(context.Context, bsq.SummaryOptions, bsq.SummaryDeps) (bsq.SummaryReport, error)
 
 func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCollector) int {
 	if stdout == nil {
@@ -24,12 +24,12 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		stderr = os.Stderr
 	}
 	if collector == nil {
-		collector = flightdeck.CollectSummary
+		collector = bsq.CollectSummary
 	}
 
 	fs := flag.NewFlagSet("summary", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	limitFlag := fs.Int("n", flightdeck.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
+	limitFlag := fs.Int("n", bsq.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT / FLIGHTDECK_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
 	workdirFlag := fs.String("workdir", ".", "working directory for repo and .bsq.env resolution")
@@ -76,7 +76,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		return 2
 	}
 
-	opts := flightdeck.SummaryOptions{
+	opts := bsq.SummaryOptions{
 		Limit:   limit,
 		Project: strings.TrimSpace(*projectFlag),
 		Repo:    strings.TrimSpace(*repoFlag),
@@ -84,7 +84,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		JSON:    *jsonFlag,
 	}
 
-	report, err := collector(context.Background(), opts, flightdeck.SummaryDeps{})
+	report, err := collector(context.Background(), opts, bsq.SummaryDeps{})
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq summary: %v\n", err)
 		return 1
@@ -100,6 +100,6 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		return 0
 	}
 
-	fmt.Fprint(stdout, flightdeck.FormatSummaryText(report))
+	fmt.Fprint(stdout, bsq.FormatSummaryText(report))
 	return 0
 }

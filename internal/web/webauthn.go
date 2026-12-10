@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // WebAuthn protocol and security constants.
@@ -163,7 +163,7 @@ type WebAuthnGate struct {
 // DefaultWebAuthnCredsPath returns $XDG_STATE_HOME/bsq/webauthn-creds.json,
 // falling back to existing legacy $XDG_STATE_HOME/flightdeck/webauthn-creds.json if present.
 func DefaultWebAuthnCredsPath() string {
-	return flightdeck.ResolveStateFile(nil, "webauthn-creds.json")
+	return bsq.ResolveStateFile(nil, "webauthn-creds.json")
 }
 
 // NewWebAuthnGate constructs a WebAuthnGate with validated defaults.

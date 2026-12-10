@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -259,12 +259,12 @@ type ApprovalForwarder interface {
 // PolicyBridgeConfig configures NewGrantPolicyPermissionHandler.
 type PolicyBridgeConfig struct {
 	Role               string
-	Grant              *flightdeck.WorktreeGrant
+	Grant              *bsq.WorktreeGrant
 	FailClosed         bool
 	DenyReason         string
 	Cwd                string
 	Session            string
-	MergePolicy        flightdeck.MergePolicy
+	MergePolicy        bsq.MergePolicy
 	AllowWildcardBind  bool
 	ScratchDir         string
 	ArtifactDir        string
@@ -330,8 +330,8 @@ type Client struct {
 func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	argv := cfg.Argv
 	if len(argv) == 0 {
-		argv = flightdeck.BuildACPLaunchArgs(cfg.Workdir, cfg.Command)
-	} else if flightdeck.HasAgentFlag(argv) {
+		argv = bsq.BuildACPLaunchArgs(cfg.Workdir, cfg.Command)
+	} else if bsq.HasAgentFlag(argv) {
 		return nil, errors.New("acp: --agent flag is forbidden (triggers custom-agent quota multiplier)")
 	}
 	if len(argv) == 0 {
@@ -695,7 +695,7 @@ func (c *Client) Close() error {
 }
 
 // NewGrantPolicyPermissionHandler builds a PermissionHandler wired directly
-// through flightdeck.EvaluatePolicy. Out-of-scope actions are auto-denied
+// through bsq.EvaluatePolicy. Out-of-scope actions are auto-denied
 // in-process without ever invoking ApprovalForwarder.
 func NewGrantPolicyPermissionHandler(cfg PolicyBridgeConfig) PermissionHandler {
 	return func(ctx context.Context, req PermissionRequest) (PermissionResponse, error) {
@@ -779,8 +779,8 @@ func mapACPRequestToTool(tc ToolCallInfo) (string, map[string]any) {
 	}
 }
 
-func evaluateACPPolicy(cfg PolicyBridgeConfig, toolName string, args map[string]any) flightdeck.PolicyDecision {
-	return flightdeck.EvaluatePolicy(flightdeck.PolicyRequest{
+func evaluateACPPolicy(cfg PolicyBridgeConfig, toolName string, args map[string]any) bsq.PolicyDecision {
+	return bsq.EvaluatePolicy(bsq.PolicyRequest{
 		Role:              cfg.Role,
 		Grant:             cfg.Grant,
 		FailClosed:        cfg.FailClosed,

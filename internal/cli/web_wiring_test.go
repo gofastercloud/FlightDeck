@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
@@ -230,9 +230,9 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	}
 
 	rexSrc := &RexSourceAdapter{
-		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
-			return flightdeck.FleetReport{
-				Sessions: []flightdeck.FleetSession{
+		Discover: func(bsq.FleetOptions) bsq.FleetReport {
+			return bsq.FleetReport{
+				Sessions: []bsq.FleetSession{
 					{Host: "local", Session: "FD-App", Workspace: "/tmp/app"},
 				},
 			}
@@ -259,10 +259,10 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	}
 
 	dispRunner := &fakeWebRunner{}
-	var fleetSent flightdeck.FleetSendOptions
+	var fleetSent bsq.FleetSendOptions
 	disp := &ActionDispatcherAdapter{
 		Runner: dispRunner,
-		SendFn: func(opts flightdeck.FleetSendOptions) error {
+		SendFn: func(opts bsq.FleetSendOptions) error {
 			fleetSent = opts
 			return nil
 		},
@@ -353,9 +353,9 @@ func TestEscalationSourceAdapter(t *testing.T) {
 	}
 
 	escSrc := &EscalationSourceAdapter{
-		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
-			return flightdeck.FleetReport{
-				Sessions: []flightdeck.FleetSession{
+		Discover: func(bsq.FleetOptions) bsq.FleetReport {
+			return bsq.FleetReport{
+				Sessions: []bsq.FleetSession{
 					{Host: "local", Session: "FD-App", Workspace: ws},
 				},
 			}
@@ -424,9 +424,9 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 	}
 
 	resolver := &FleetWorkspaceResolver{
-		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
-			return flightdeck.FleetReport{
-				Sessions: []flightdeck.FleetSession{
+		Discover: func(bsq.FleetOptions) bsq.FleetReport {
+			return bsq.FleetReport{
+				Sessions: []bsq.FleetSession{
 					{Host: "local", Session: "FD-FlightDeck", Workspace: ws},
 				},
 			}
@@ -485,7 +485,7 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 
 func TestBuildWebServeServerDocsNot501(t *testing.T) {
 	dir := t.TempDir()
-	srv, _, _, err := buildWebServeServer(flightdeck.WebConfig{
+	srv, _, _, err := buildWebServeServer(bsq.WebConfig{
 		ListenAddr: "127.0.0.1:0",
 		Biometric:  "off",
 	}, "", webRuntimeDeps{
@@ -532,7 +532,7 @@ func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
 		BiometricVerified: true,
 	})
 
-	store, _, err := ledger.Open(ledger.Options{Dir: flightdeck.ResolveLedgerDir(ws)})
+	store, _, err := ledger.Open(ledger.Options{Dir: bsq.ResolveLedgerDir(ws)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}

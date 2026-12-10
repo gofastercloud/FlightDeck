@@ -6,7 +6,7 @@ flowchart LR
 
   subgraph tb_local_host["Trust Boundary: Local / Hobby-Pi Host (BorderSquirrel Control Plane)"]
     proc_web("Web Console Server (internal/web)")
-    proc_fd("FlightDeck Orchestrator & Hooks (internal/flightdeck)")
+    proc_fd("FlightDeck Orchestrator & Hooks (internal/bsq)")
     proc_rt("Headless PTY / Rex Runtime (internal/runtime)")
     proc_acp("ACP Client & Policy Bridge (internal/acp)")
     db_ledger[("CRC32C Run Ledger (.flightdeck/ledger.jsonl)")]

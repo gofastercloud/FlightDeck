@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // Default tuneable values for Config.
@@ -102,15 +102,15 @@ func normalizeBasePath(raw string) string {
 
 // FleetProvider supplies live fleet discovery snapshots for GET /api/v1/fleet.
 type FleetProvider interface {
-	Discover(ctx context.Context, project string) flightdeck.FleetReport
+	Discover(ctx context.Context, project string) bsq.FleetReport
 }
 
-// DefaultFleetProvider delegates to flightdeck.DiscoverFleet.
+// DefaultFleetProvider delegates to bsq.DiscoverFleet.
 type DefaultFleetProvider struct{}
 
 // Discover implements FleetProvider.
-func (DefaultFleetProvider) Discover(_ context.Context, project string) flightdeck.FleetReport {
-	return flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+func (DefaultFleetProvider) Discover(_ context.Context, project string) bsq.FleetReport {
+	return bsq.DiscoverFleet(bsq.FleetOptions{
 		Project: project,
 	})
 }
@@ -261,9 +261,9 @@ func isLegacyStaticAssetPath(sub string) bool {
 
 func basePathHandler(basePath string, next http.Handler) http.Handler {
 	prefix := basePath + "/"
-	legacy := flightdeck.LegacyWebBasePath
+	legacy := bsq.LegacyWebBasePath
 	legacyPrefix := legacy + "/"
-	enableLegacyAlias := basePath == flightdeck.DefaultWebBasePath
+	enableLegacyAlias := basePath == bsq.DefaultWebBasePath
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path

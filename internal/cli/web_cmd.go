@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
 )
@@ -105,7 +105,7 @@ func resolveOriginDiscoverer(deps webRuntimeDeps) func() string {
 	}
 	runner := resolveWebRunner(deps)
 	return func() string {
-		return flightdeck.DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
+		return bsq.DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
 			return runner.Run(context.Background(), nil, name, args...)
 		})
 	}
@@ -166,7 +166,7 @@ func resolveVAPIDSubject(explicit, gitEmail, origin string) (subject, warn strin
 	if s := vapidHTTPSFromOrigin(origin); s != "" {
 		return s, ""
 	}
-	return flightdeck.DefaultWebVAPIDSubject, "VAPID subject defaulted to " + flightdeck.DefaultWebVAPIDSubject +
+	return bsq.DefaultWebVAPIDSubject, "VAPID subject defaulted to " + bsq.DefaultWebVAPIDSubject +
 		"; Apple APNs will reject it. Set --vapid-subject, FLIGHTDECK_WEB_VAPID_SUBJECT, " +
 		"or git config user.email."
 }
@@ -191,7 +191,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 
 	getenv := resolveWebGetenv(deps)
 	runner := resolveWebRunner(deps)
-	cfg := flightdeck.ResolveWebConfig(*workdirFlag, flightdeck.WebConfig{
+	cfg := bsq.ResolveWebConfig(*workdirFlag, bsq.WebConfig{
 		ListenAddr:   *listenFlag,
 		PublicOrigin: *originFlag,
 		BasePath:     *basePathFlag,
@@ -202,14 +202,14 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		Biometric:    *biometricFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
 
-	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+	basePath, err := bsq.NormalizeWebBasePath(cfg.BasePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
 		return 1
 	}
 	cfg.BasePath = basePath
 
-	explicitSubject := flightdeck.ResolveStringConfig(*subjectFlag, *workdirFlag, flightdeck.EnvWebVAPIDSubject, "", getenv)
+	explicitSubject := bsq.ResolveStringConfig(*subjectFlag, *workdirFlag, bsq.EnvWebVAPIDSubject, "", getenv)
 	subject, warn := resolveVAPIDSubject(explicitSubject, resolveGitEmail(deps), cfg.PublicOrigin)
 	cfg.VAPIDSubject = subject
 	if warn != "" {
@@ -236,10 +236,10 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 			fmt.Fprintf(stderr, "bsq web serve: tailscale serve --bg --set-path %s %s: %v (%s)\n", cfg.BasePath, target, err, strings.TrimSpace(string(out)))
 			return 1
 		}
-		if cfg.BasePath == flightdeck.DefaultWebBasePath {
-			legacyTarget := "http://" + cfg.ListenAddr + flightdeck.LegacyWebBasePath
-			if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", flightdeck.LegacyWebBasePath, legacyTarget); err != nil {
-				fmt.Fprintf(stderr, "bsq web serve: warning: tailscale serve --bg --set-path %s %s: %v (%s)\n", flightdeck.LegacyWebBasePath, legacyTarget, err, strings.TrimSpace(string(out)))
+		if cfg.BasePath == bsq.DefaultWebBasePath {
+			legacyTarget := "http://" + cfg.ListenAddr + bsq.LegacyWebBasePath
+			if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", bsq.LegacyWebBasePath, legacyTarget); err != nil {
+				fmt.Fprintf(stderr, "bsq web serve: warning: tailscale serve --bg --set-path %s %s: %v (%s)\n", bsq.LegacyWebBasePath, legacyTarget, err, strings.TrimSpace(string(out)))
 			}
 		}
 	}
@@ -266,12 +266,12 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	return 0
 }
 
-func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRuntimeDeps, runner WebCommandRunner) (*web.Server, *web.ApprovalEngine, *web.SSEHub, error) {
-	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps, runner WebCommandRunner) (*web.Server, *web.ApprovalEngine, *web.SSEHub, error) {
+	basePath, err := bsq.NormalizeWebBasePath(cfg.BasePath)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	biometricMode, err := flightdeck.ValidateWebBiometric(cfg.Biometric)
+	biometricMode, err := bsq.ValidateWebBiometric(cfg.Biometric)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -328,7 +328,7 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		},
 		Resolver: workspaceResolver,
 		Remote: web.RexRemoteAdapter{
-			Client: flightdeck.NewRexRemoteClient(flightdeck.RexRemoteOptions{}),
+			Client: bsq.NewRexRemoteClient(bsq.RexRemoteOptions{}),
 		},
 	}
 	chatBridge := web.NewChatBridge(
@@ -379,7 +379,7 @@ func resolveWebAuthnRPID(publicOrigin string) string {
 
 func runWebPollLoop(ctx context.Context, interval time.Duration, approvals *web.ApprovalEngine, sse *web.SSEHub, stderr io.Writer) {
 	if interval <= 0 {
-		interval = flightdeck.DefaultWebPollInterval
+		interval = bsq.DefaultWebPollInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -448,13 +448,13 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 
 	getenv := resolveWebGetenv(deps)
 	runner := resolveWebRunner(deps)
-	cfg := flightdeck.ResolveWebConfig(*workdirFlag, flightdeck.WebConfig{
+	cfg := bsq.ResolveWebConfig(*workdirFlag, bsq.WebConfig{
 		ListenAddr:   *listenFlag,
 		PublicOrigin: *originFlag,
 		BasePath:     *basePathFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
 
-	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+	basePath, err := bsq.NormalizeWebBasePath(cfg.BasePath)
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck web status: %v\n", err)
 		return 1
@@ -492,7 +492,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	if _, p, splitErr := net.SplitHostPort(cfg.ListenAddr); splitErr == nil && p != "" {
 		port = p
 	}
-	funnelRes := flightdeck.CheckTailscaleFunnel(port, false, deps.LookPath, func(name string, args ...string) ([]byte, error) {
+	funnelRes := bsq.CheckTailscaleFunnel(port, false, deps.LookPath, func(name string, args ...string) ([]byte, error) {
 		return runner.Run(context.Background(), nil, name, args...)
 	})
 

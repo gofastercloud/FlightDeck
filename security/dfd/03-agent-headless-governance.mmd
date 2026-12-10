@@ -8,7 +8,7 @@ flowchart LR
     proc_hook("bsq hook PreToolUse & EvaluatePolicy")
     proc_critic("RunCritic (agy -p / claude -p, --mode plan)")
     proc_mq("Merge Queue & VerifyAndLand (--match-head-commit)")
-    proc_orgpack("OrgPack Loader & Skill Sync (internal/flightdeck/org_pack.go)")
+    proc_orgpack("OrgPack Loader & Skill Sync (internal/bsq/org_pack.go)")
     proc_ghapp("GHAppTokenSource (RS256 JWT -> Scoped Token)")
   end
 

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const defaultGrantTTL = 4 * time.Hour
@@ -51,8 +51,8 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 
-		keyPath := flightdeck.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), strings.TrimSpace(*workdirFlag), os.Getenv)
-		if _, err := flightdeck.LoadOrCreateGrantKey(keyPath); err != nil {
+		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), strings.TrimSpace(*workdirFlag), os.Getenv)
+		if _, err := bsq.LoadOrCreateGrantKey(keyPath); err != nil {
 			fmt.Fprintf(stderr, "flightdeck grant init-key: %v\n", err)
 			return 1
 		}
@@ -67,7 +67,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		taskFlag := fs.String("task", "", "task ID (required)")
 		agentFlag := fs.String("agent", "", "agent ID (required)")
 		runFlag := fs.String("run", "", "run ID (defaults to FLIGHTDECK_RUN_ID or generated ID)")
-		sessionFlag := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "FlightDeck session name")
+		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session name")
 		criticFlag := fs.String("critic", "", "optional critic ID")
 		allowFlag := fs.String("allow", "", "comma-separated allowed file globs")
 		denyFlag := fs.String("deny", "", "comma-separated denied file globs")
@@ -86,7 +86,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch role {
-		case flightdeck.RoleBuilder, flightdeck.RoleCritic, flightdeck.RoleCTO:
+		case bsq.RoleBuilder, bsq.RoleCritic, bsq.RoleCTO:
 		default:
 			fmt.Fprintf(stderr, "flightdeck grant issue: invalid role %q (want builder, critic, or cto)\n", role)
 			return 2
@@ -99,7 +99,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		now := time.Now().UTC()
 		runID := strings.TrimSpace(*runFlag)
 		if runID == "" {
-			runID = flightdeck.LookupEnvDual(nil, "FLIGHTDECK_RUN_ID")
+			runID = bsq.LookupEnvDual(nil, "FLIGHTDECK_RUN_ID")
 		}
 		if runID == "" {
 			runID = "run-" + strconv.FormatInt(now.UnixNano(), 10)
@@ -109,14 +109,14 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			session = "default"
 		}
 
-		keyPath := flightdeck.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktree, os.Getenv)
-		key, err := flightdeck.LoadOrCreateGrantKey(keyPath)
+		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktree, os.Getenv)
+		key, err := bsq.LoadOrCreateGrantKey(keyPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck grant issue: %v\n", err)
 			return 1
 		}
 
-		grant := flightdeck.WorktreeGrant{
+		grant := bsq.WorktreeGrant{
 			Version:      1,
 			RunID:        runID,
 			Session:      session,
@@ -129,7 +129,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			IssuedAt:     now.Format(time.RFC3339),
 			ExpiresAt:    now.Add(*ttlFlag).Format(time.RFC3339),
 		}
-		grantPath, err := flightdeck.WriteWorktreeGrant(worktree, grant, key)
+		grantPath, err := bsq.WriteWorktreeGrant(worktree, grant, key)
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck grant issue: %v\n", err)
 			return 1
@@ -156,9 +156,9 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			searchDir = "."
 		}
 
-		grantPath, ok := flightdeck.FindWorktreeGrant(searchDir)
+		grantPath, ok := bsq.FindWorktreeGrant(searchDir)
 		if !ok {
-			return emitGrantVerifyResult(stdout, stderr, *jsonOut, "", nil, fmt.Errorf("no %s found from %q", flightdeck.WorktreeGrantRelPath, searchDir))
+			return emitGrantVerifyResult(stdout, stderr, *jsonOut, "", nil, fmt.Errorf("no %s found from %q", bsq.WorktreeGrantRelPath, searchDir))
 		}
 
 		grant, err := readGrantFile(grantPath)
@@ -167,7 +167,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		}
 
 		worktreeDir := filepath.Dir(filepath.Dir(grantPath))
-		keyPath := flightdeck.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktreeDir, os.Getenv)
+		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktreeDir, os.Getenv)
 		key, err := os.ReadFile(keyPath)
 		if err != nil {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, fmt.Errorf("read grant key %s: %w", keyPath, err))
@@ -178,7 +178,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, fmt.Errorf("canonicalise cwd %q: %w", searchDir, err))
 		}
 
-		if err := flightdeck.VerifyWorktreeGrant(grant, canonicalCwd, key, time.Now().UTC()); err != nil {
+		if err := bsq.VerifyWorktreeGrant(grant, canonicalCwd, key, time.Now().UTC()); err != nil {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, err)
 		}
 		return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, nil)
@@ -196,9 +196,9 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		if searchDir == "" {
 			searchDir = "."
 		}
-		grantPath, ok := flightdeck.FindWorktreeGrant(searchDir)
+		grantPath, ok := bsq.FindWorktreeGrant(searchDir)
 		if !ok {
-			fmt.Fprintf(stderr, "flightdeck grant show: no %s found from %q\n", flightdeck.WorktreeGrantRelPath, searchDir)
+			fmt.Fprintf(stderr, "flightdeck grant show: no %s found from %q\n", bsq.WorktreeGrantRelPath, searchDir)
 			return 1
 		}
 		grant, err := readGrantFile(grantPath)
@@ -232,14 +232,14 @@ func nonNilSlice(in []string) []string {
 	return in
 }
 
-func readGrantFile(path string) (flightdeck.WorktreeGrant, error) {
+func readGrantFile(path string) (bsq.WorktreeGrant, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return flightdeck.WorktreeGrant{}, fmt.Errorf("read grant %s: %w", path, err)
+		return bsq.WorktreeGrant{}, fmt.Errorf("read grant %s: %w", path, err)
 	}
-	var grant flightdeck.WorktreeGrant
+	var grant bsq.WorktreeGrant
 	if err := json.Unmarshal(raw, &grant); err != nil {
-		return flightdeck.WorktreeGrant{}, fmt.Errorf("parse grant %s: %w", path, err)
+		return bsq.WorktreeGrant{}, fmt.Errorf("parse grant %s: %w", path, err)
 	}
 	return grant, nil
 }
@@ -256,12 +256,12 @@ func canonicaliseGrantCwd(dir string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *flightdeck.WorktreeGrant, verifyErr error) int {
+func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *bsq.WorktreeGrant, verifyErr error) int {
 	if jsonOut {
 		payload := struct {
 			Valid     bool                      `json:"valid"`
 			GrantPath string                    `json:"grant_path,omitempty"`
-			Grant     *flightdeck.WorktreeGrant `json:"grant,omitempty"`
+			Grant     *bsq.WorktreeGrant `json:"grant,omitempty"`
 			Error     string                    `json:"error,omitempty"`
 		}{
 			Valid:     verifyErr == nil,

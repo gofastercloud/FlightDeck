@@ -41,7 +41,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
@@ -118,13 +118,13 @@ func Main(argv []string, version string) int {
 	switch sub {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
+		session := fs.String("session", bsq.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
 		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
 		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane FD-PM-<project> workspace, zero coding agents)")
 		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
-		runtimeFlag := fs.String("runtime", flightdeck.LookupEnvDual(nil, flightdeck.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
+		runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(nil, bsq.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
 		promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
 		acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
 		envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
@@ -134,27 +134,27 @@ func Main(argv []string, version string) int {
 		maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 		timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 		autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
-		mergePolicyFlag := fs.String("merge-policy", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
-		cosModel := fs.String("cos-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
-		ctoModel := fs.String("cto-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
-		workerModel := fs.String("worker-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
-		testCmd := fs.String("test-cmd", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
+		mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
+		cosModel := fs.String("cos-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
+		ctoModel := fs.String("cto-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
+		workerModel := fs.String("worker-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
+		testCmd := fs.String("test-cmd", bsq.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
-		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
+		yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
 		_ = fs.Parse(args)
 
-		var backend flightdeck.Backend
+		var backend bsq.Backend
 		if strings.TrimSpace(*backendFlag) != "" {
 			var err error
-			backend, err = flightdeck.ResolveBackend(*backendFlag)
+			backend, err = bsq.ResolveBackend(*backendFlag)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 				return 1
 			}
 		}
-		mergePolicy, err := flightdeck.ResolveMergePolicy(*mergePolicyFlag)
+		mergePolicy, err := bsq.ResolveMergePolicy(*mergePolicyFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
@@ -167,12 +167,12 @@ func Main(argv []string, version string) int {
 			workdir = rest[0]
 			repos = rest[1:]
 		}
-		runtimeName, err := flightdeck.ResolveRuntime(*runtimeFlag, workdir, os.Getenv)
+		runtimeName, err := bsq.ResolveRuntime(*runtimeFlag, workdir, os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
 		}
-		if backend == flightdeck.BackendACP || (runtimeName == runtime.RuntimeHeadless && strings.TrimSpace(*promptFlag) != "") {
+		if backend == bsq.BackendACP || (runtimeName == runtime.RuntimeHeadless && strings.TrimSpace(*promptFlag) != "") {
 			return runHeadlessACP(context.Background(), headlessACPOptions{
 				Session:             *session,
 				Workdir:             workdir,
@@ -190,15 +190,15 @@ func Main(argv []string, version string) int {
 				Getenv:              os.Getenv,
 			}, os.Stdout, os.Stderr)
 		}
-		project, err := flightdeck.ResolveProject(*projectFlag, workdir, os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, workdir, os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
 		}
-		if err := flightdeck.RunUp(flightdeck.UpOptions{
+		if err := bsq.RunUp(bsq.UpOptions{
 			Session:             *session,
 			Project:             project,
-			Role:                flightdeck.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
+			Role:                bsq.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
 			PM:                  *pmFlag,
 			Standalone:          *standaloneFlag,
 			Force:               *forceFlag,
@@ -225,9 +225,9 @@ func Main(argv []string, version string) int {
 
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
+		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
 		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 		workdir := fs.String("workdir", "", "working directory for Claude project lookup")
@@ -239,10 +239,10 @@ func Main(argv []string, version string) int {
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		jsonOut := fs.Bool("json", false, "output snapshot as JSON (implies --once)")
-		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
+		yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
 		_ = fs.Parse(args)
 
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck dash: %v\n", err)
 			return 1
@@ -252,7 +252,7 @@ func Main(argv []string, version string) int {
 		if resolvedWorkdir == "" {
 			resolvedWorkdir, _ = os.Getwd()
 		}
-		project, err := flightdeck.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck dash: %v\n", err)
 			return 1
@@ -261,7 +261,7 @@ func Main(argv []string, version string) int {
 		return runDash(dashOptions{
 			session:       *session,
 			project:       project,
-			role:          flightdeck.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
+			role:          bsq.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
 			backend:       backend,
 			brainDir:      *brainDir,
 			claudeDir:     *claudeDir,
@@ -287,7 +287,7 @@ func Main(argv []string, version string) int {
 		_ = fs.Parse(args)
 
 		project := strings.TrimSpace(*projectFlag)
-		if err := flightdeck.ValidateProjectName(project); err != nil {
+		if err := bsq.ValidateProjectName(project); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck prs: %v\n", err)
 			return 1
 		}
@@ -299,7 +299,7 @@ func Main(argv []string, version string) int {
 		var sigCh <-chan os.Signal
 		if !*once {
 			resumeToken = rexosc.ConsumeResumeToken()
-			argv := flightdeck.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
+			argv := bsq.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
 			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absWorkingDir(""))
 			var stop func()
 			sigCh, stop = watchExitSignals()
@@ -308,12 +308,12 @@ func Main(argv []string, version string) int {
 
 		if project != "" {
 			detect := func() []string {
-				return flightdeck.DetectProjectRepos(project, explicit, flightdeck.FleetOptions{})
+				return bsq.DetectProjectRepos(project, explicit, bsq.FleetOptions{})
 			}
-			flightdeck.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
+			bsq.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
 		} else {
-			detect := func() []string { return flightdeck.DetectRepos(explicit) }
-			flightdeck.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+			detect := func() []string { return bsq.DetectRepos(explicit) }
+			bsq.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
@@ -329,7 +329,7 @@ func Main(argv []string, version string) int {
 		_ = fs.Parse(args)
 
 		project := strings.TrimSpace(*projectFlag)
-		if err := flightdeck.ValidateProjectName(project); err != nil {
+		if err := bsq.ValidateProjectName(project); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck issues: %v\n", err)
 			return 1
 		}
@@ -342,14 +342,14 @@ func Main(argv []string, version string) int {
 		if *poll > 0 {
 			explicitPoll = poll
 		}
-		resolvedPoll := flightdeck.ResolveDurationConfig(explicitPoll, workdir, flightdeck.EnvIssuesPoll, flightdeck.DefaultIssuesPoll, false, os.Getenv)
-		resolvedLimit := flightdeck.ResolveInt64Config(*limit, workdir, flightdeck.EnvIssuesLimit, flightdeck.DefaultIssuesLimit, os.Getenv)
+		resolvedPoll := bsq.ResolveDurationConfig(explicitPoll, workdir, bsq.EnvIssuesPoll, bsq.DefaultIssuesPoll, false, os.Getenv)
+		resolvedLimit := bsq.ResolveInt64Config(*limit, workdir, bsq.EnvIssuesLimit, bsq.DefaultIssuesLimit, os.Getenv)
 
 		var resumeToken string
 		var sigCh <-chan os.Signal
 		if !*once {
 			resumeToken = rexosc.ConsumeResumeToken()
-			argv := flightdeck.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
+			argv := bsq.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
 			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, workdir)
 			var stop func()
 			sigCh, stop = watchExitSignals()
@@ -357,13 +357,13 @@ func Main(argv []string, version string) int {
 		}
 
 		detect := func() []string {
-			return flightdeck.ResolveIssuesRepos(project, explicit, *allRepos, flightdeck.FleetOptions{})
+			return bsq.ResolveIssuesRepos(project, explicit, *allRepos, bsq.FleetOptions{})
 		}
-		fetcher := flightdeck.DefaultIssueFetcherWithLimit(resolvedLimit)
+		fetcher := bsq.DefaultIssueFetcherWithLimit(resolvedLimit)
 		if len(explicit) > 0 && !*allRepos {
-			flightdeck.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
+			bsq.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
 		} else {
-			flightdeck.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
+			bsq.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
@@ -371,7 +371,7 @@ func Main(argv []string, version string) int {
 		fs := flag.NewFlagSet("tests", flag.ExitOnError)
 		once := fs.Bool("once", false, "run once and exit")
 		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
-		cmdOverride := fs.String("cmd", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
+		cmdOverride := fs.String("cmd", bsq.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
 		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via FLIGHTDECK_TEST_TIMEOUT, .flightdeck.env, or platform default)")
 		_ = fs.Parse(args)
@@ -387,7 +387,7 @@ func Main(argv []string, version string) int {
 
 		resolvedTimeout := *timeoutFlag
 		if resolvedTimeout <= 0 {
-			resolvedTimeout = flightdeck.DefaultTestTimeout(workdir)
+			resolvedTimeout = bsq.DefaultTestTimeout(workdir)
 		}
 
 		var resumeToken string
@@ -395,20 +395,20 @@ func Main(argv []string, version string) int {
 		if !*once {
 			resumeToken = rexosc.ConsumeResumeToken()
 			absDir := absWorkingDir(workdir)
-			argv := flightdeck.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
+			argv := bsq.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
 			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absDir)
 			var stop func()
 			sigCh, stop = watchExitSignals()
 			defer stop()
 		}
 
-		code := flightdeck.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
+		code := bsq.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
 		clearResumeOnInterrupt(sigCh, resumeToken)
 		return code
 
 	case "review":
 		fs := flag.NewFlagSet("review", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
+		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
 		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, critic, mq, or custom")
 		prNum := fs.Int("pr", 0, "PR number for pr mode")
 		builder := fs.String("builder", "", "builder name for builder mode")
@@ -418,27 +418,27 @@ func Main(argv []string, version string) int {
 		replace := fs.Bool("replace", false, "replace existing floating review layer")
 		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for retro mode: agy or claude")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for retro mode: agy or claude")
 		_ = fs.Parse(args)
 		if v := strings.TrimSpace(*orgPackFlag); v != "" {
-			_ = os.Setenv(flightdeck.EnvOrgPackDir, v)
+			_ = os.Setenv(bsq.EnvOrgPackDir, v)
 		}
 		if v := strings.TrimSpace(*acornFlag); v != "" {
-			_ = os.Setenv(flightdeck.EnvAcorn, v)
+			_ = os.Setenv(bsq.EnvAcorn, v)
 		}
 
 		actionCount := 0
-		action := flightdeck.ReviewToggle
+		action := bsq.ReviewToggle
 		if *minimize {
-			action = flightdeck.ReviewMinimize
+			action = bsq.ReviewMinimize
 			actionCount++
 		}
 		if *show {
-			action = flightdeck.ReviewShow
+			action = bsq.ReviewShow
 			actionCount++
 		}
 		if *closeLayer {
-			action = flightdeck.ReviewClose
+			action = bsq.ReviewClose
 			actionCount++
 		}
 		if actionCount > 1 {
@@ -446,16 +446,16 @@ func Main(argv []string, version string) int {
 			return 2
 		}
 
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
 			return 1
 		}
 
-		msg, err := flightdeck.RunReview(flightdeck.ReviewOptions{
+		msg, err := bsq.RunReview(bsq.ReviewOptions{
 			Session:   *session,
 			Backend:   backend,
-			Mode:      flightdeck.ReviewMode(*mode),
+			Mode:      bsq.ReviewMode(*mode),
 			PRNumber:  *prNum,
 			Builder:   *builder,
 			CustomCmd: fs.Args(),
@@ -471,14 +471,14 @@ func Main(argv []string, version string) int {
 
 	case "clip":
 		fs := flag.NewFlagSet("clip", flag.ExitOnError)
-		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
+		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
 		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
 		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
 		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
 		lastResponseFlag := fs.Bool("last-response", false, "copy the most recent orchestrator assistant response to clipboard")
 		workdirFlag := fs.String("workdir", "", "working directory for transcript discovery (defaults to current directory)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for --last-response: auto, agy, or claude")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for --last-response: auto, agy, or claude")
 		stdoutFlag := fs.Bool("stdout", false, "print --last-response text to stdout instead of copying to clipboard")
 		viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
 		drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
@@ -493,29 +493,29 @@ func Main(argv []string, version string) int {
 		})
 
 		actionCount := 0
-		action := flightdeck.ClipDrawer
+		action := bsq.ClipDrawer
 		if setProvided {
-			action = flightdeck.ClipSet
+			action = bsq.ClipSet
 			actionCount++
 		}
 		if *copyFlag {
-			action = flightdeck.ClipCopy
+			action = bsq.ClipCopy
 			actionCount++
 		}
 		if *lastResponseFlag {
-			action = flightdeck.ClipLastResponse
+			action = bsq.ClipLastResponse
 			actionCount++
 		}
 		if *viewFlag && !*lastResponseFlag {
-			action = flightdeck.ClipView
+			action = bsq.ClipView
 			actionCount++
 		}
 		if *drawerFlag {
-			action = flightdeck.ClipDrawer
+			action = bsq.ClipDrawer
 			actionCount++
 		}
 		if *closeFlag {
-			action = flightdeck.ClipClose
+			action = bsq.ClipClose
 			actionCount++
 		}
 		if actionCount > 1 {
@@ -527,7 +527,7 @@ func Main(argv []string, version string) int {
 			return 2
 		}
 
-		msg, err := flightdeck.RunClip(flightdeck.ClipOptions{
+		msg, err := bsq.RunClip(bsq.ClipOptions{
 			Session:  *session,
 			Window:   strings.TrimSpace(*windowFlag),
 			Host:     strings.TrimSpace(*hostFlag),
@@ -566,11 +566,11 @@ func Main(argv []string, version string) int {
 		if len(args) > 0 {
 			event = args[0]
 		}
-		flightdeck.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
+		bsq.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
 
 	case "reset":
 		fs := flag.NewFlagSet("reset", flag.ExitOnError)
-		sessionFlag := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to FLIGHTDECK_SESSION)")
+		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to FLIGHTDECK_SESSION)")
 		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		_ = fs.Parse(args)
 		block := "orchestrator"
@@ -581,7 +581,7 @@ func Main(argv []string, version string) int {
 			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [--window <W>] [orchestrator|agents|fleet|prs|issues|tests]")
 			return 2
 		}
-		if err := flightdeck.RunReset(flightdeck.ResetOptions{
+		if err := bsq.RunReset(bsq.ResetOptions{
 			Session: strings.TrimSpace(*sessionFlag),
 			Window:  strings.TrimSpace(*windowFlag),
 			Block:   block,
@@ -598,7 +598,7 @@ func Main(argv []string, version string) int {
 		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching FD-PM-<project> (auto-inherited from source session if active)")
 		_ = fs.Parse(args)
 
-		msg, err := flightdeck.RunPromote(flightdeck.PromoteOptions{
+		msg, err := bsq.RunPromote(bsq.PromoteOptions{
 			Project: strings.TrimSpace(*projectFlag),
 			Session: strings.TrimSpace(*sessionFlag),
 			Workdir: strings.TrimSpace(*workdirFlag),
@@ -614,7 +614,7 @@ func Main(argv []string, version string) int {
 		fs := flag.NewFlagSet("ls", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter sessions by project tag")
 		_ = fs.Parse(args)
-		if err := flightdeck.RunListWithOptions(flightdeck.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
+		if err := bsq.RunListWithOptions(bsq.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck ls: %v\n", err)
 			return 1
 		}
@@ -625,14 +625,14 @@ func Main(argv []string, version string) int {
 	case "install":
 		fs := flag.NewFlagSet("install", flag.ExitOnError)
 		binPath := fs.String("bin", "", "path to flightdeck binary (defaults to ~/.local/bin/flightdeck)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 		_ = fs.Parse(args)
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
 			return 1
 		}
-		if err := flightdeck.RunInstallBackend(*binPath, backend); err != nil {
+		if err := bsq.RunInstallBackend(*binPath, backend); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck install: %v\n", err)
 			return 1
 		}
@@ -640,18 +640,18 @@ func Main(argv []string, version string) int {
 	case "upgrade":
 		fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
 		checkFlag := fs.Bool("check", false, "check if a newer release is available without modifying the binary")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend to refresh hooks for: agy or claude")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend to refresh hooks for: agy or claude")
 		_ = fs.Parse(args)
-		var backend flightdeck.Backend
+		var backend bsq.Backend
 		if strings.TrimSpace(*backendFlag) != "" {
-			b, err := flightdeck.ResolveBackend(*backendFlag)
+			b, err := bsq.ResolveBackend(*backendFlag)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "flightdeck upgrade: %v\n", err)
 				return 1
 			}
 			backend = b
 		}
-		if err := flightdeck.RunUpgrade(flightdeck.UpgradeOptions{
+		if err := bsq.RunUpgrade(bsq.UpgradeOptions{
 			CurrentVersion: version,
 			CheckOnly:      *checkFlag,
 			Backend:        backend,
@@ -705,7 +705,7 @@ type dashOptions struct {
 	session       string
 	project       string
 	role          string
-	backend       flightdeck.Backend
+	backend       bsq.Backend
 	brainDir      string
 	claudeDir     string
 	workdir       string
@@ -728,7 +728,7 @@ func runDash(opts dashOptions) int {
 	defer cancel()
 
 	var quotaPoller *dash.QuotaPoller
-	if opts.backend != flightdeck.BackendClaude && opts.quotaInterval > 0 && !opts.json {
+	if opts.backend != bsq.BackendClaude && opts.quotaInterval > 0 && !opts.json {
 		quotaPoller = dash.NewQuotaPoller()
 		quotaPoller.Interval = opts.quotaInterval
 		if opts.once {
@@ -763,7 +763,7 @@ func runDash(opts dashOptions) int {
 	var resumeToken string
 	if !opts.once {
 		resumeToken = rexosc.ConsumeResumeToken()
-		argv := flightdeck.BuildDashResumeArgv(
+		argv := bsq.BuildDashResumeArgv(
 			rexosc.ResolveExecutable(), opts.session, opts.backend,
 			opts.brainDir, opts.claudeDir, opts.workdir,
 			opts.lookback, opts.sinceNow, opts.interval,
@@ -788,7 +788,7 @@ func runDash(opts dashOptions) int {
 			since = now.Add(-opts.lookback)
 		}
 		var snap dash.Snapshot
-		if opts.backend == flightdeck.BackendClaude {
+		if opts.backend == bsq.BackendClaude {
 			snap = dash.ScanClaude(dash.ClaudeScanOptions{
 				ClaudeDir: opts.claudeDir,
 				Workdir:   opts.workdir,
@@ -956,12 +956,12 @@ func runFleetCmd(args []string) int {
 		verbose := fs.Bool("verbose", false, "show test failure context and age in TESTS column")
 		_ = fs.Parse(rest)
 
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet status: %v\n", err)
 			return 1
 		}
-		report := flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+		report := bsq.DiscoverFleet(bsq.FleetOptions{
 			Project:   project,
 			LocalOnly: *localOnly,
 		})
@@ -974,7 +974,7 @@ func runFleetCmd(args []string) int {
 			fmt.Println(string(data))
 			return 0
 		}
-		fmt.Print(flightdeck.RenderFleetStatusWithOptions(report, flightdeck.FleetStatusRenderOptions{
+		fmt.Print(bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
 			Verbose: *verbose,
 			Workdir: ".",
 		}))
@@ -988,7 +988,7 @@ func runFleetCmd(args []string) int {
 		verbose := fs.Bool("verbose", false, "include informational sections (e.g. read-only inherited workers)")
 		_ = fs.Parse(rest)
 
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet retro: %v\n", err)
 			return 1
@@ -997,7 +997,7 @@ func runFleetCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "flightdeck fleet retro: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
 			return 1
 		}
-		report, err := flightdeck.CollectFleetRetro(flightdeck.FleetRetroOptions{
+		report, err := bsq.CollectFleetRetro(bsq.FleetRetroOptions{
 			Project:   project,
 			Last:      *lastFlag,
 			LocalOnly: *localOnly,
@@ -1015,7 +1015,7 @@ func runFleetCmd(args []string) int {
 			fmt.Println(string(data))
 			return 0
 		}
-		fmt.Print(flightdeck.RenderFleetRetroWithOptions(report, flightdeck.FleetRetroRenderOptions{Verbose: *verbose}))
+		fmt.Print(bsq.RenderFleetRetroWithOptions(report, bsq.FleetRetroRenderOptions{Verbose: *verbose}))
 
 	case "acp":
 		return runACPSubcommand(args, os.Stdout, os.Stderr)
@@ -1023,19 +1023,19 @@ func runFleetCmd(args []string) int {
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend (agy or claude)")
+		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend (agy or claude)")
 		interval := fs.Duration("interval", 5*time.Second, "refresh interval")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		_ = fs.Parse(rest)
 
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet dash: %v\n", err)
 			return 1
 		}
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
+		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet dash: %v\n", err)
 			return 1
@@ -1045,7 +1045,7 @@ func runFleetCmd(args []string) int {
 		defer cancel()
 
 		var quotaPoller *dash.QuotaPoller
-		if backend != flightdeck.BackendClaude && *quotaInterval > 0 {
+		if backend != bsq.BackendClaude && *quotaInterval > 0 {
 			quotaPoller = dash.NewQuotaPoller()
 			quotaPoller.Interval = *quotaInterval
 			if *once {
@@ -1061,7 +1061,7 @@ func runFleetCmd(args []string) int {
 		}
 
 		renderOnce := func() {
-			report := flightdeck.DiscoverFleet(flightdeck.FleetOptions{
+			report := bsq.DiscoverFleet(bsq.FleetOptions{
 				Project:   project,
 				LocalOnly: *localOnly,
 			})
@@ -1070,7 +1070,7 @@ func runFleetCmd(args []string) int {
 			if quotaPoller != nil {
 				quota = quotaPoller.Snapshot()
 			}
-			out := flightdeck.RenderFleetDashWithOptions(report, flightdeck.FleetDashRenderOptions{
+			out := bsq.RenderFleetDashWithOptions(report, bsq.FleetDashRenderOptions{
 				Width:   w,
 				Backend: backend,
 				Quota:   quota,
@@ -1131,14 +1131,14 @@ func runFleetCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
 			return 2
 		}
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet send: %v\n", err)
 			return 1
 		}
 		targetSession := pos[0]
 		message := strings.Join(pos[1:], " ")
-		if err := flightdeck.FleetSend(flightdeck.FleetSendOptions{
+		if err := bsq.FleetSend(bsq.FleetSendOptions{
 			Project:     project,
 			Host:        strings.TrimSpace(*hostFlag),
 			Session:     targetSession,
@@ -1163,7 +1163,7 @@ func runFleetCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: flightdeck fleet post [--project <X>] [--to <session|@all>] <message...>")
 			return 2
 		}
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet post: %v\n", err)
 			return 1
@@ -1172,12 +1172,12 @@ func runFleetCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "flightdeck fleet post: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
 			return 1
 		}
-		from := flightdeck.ResolveSessionEnv(os.Getenv)
+		from := bsq.ResolveSessionEnv(os.Getenv)
 		if from == "" {
 			from = "unknown"
 		}
 		message := strings.Join(pos, " ")
-		msg, err := flightdeck.AppendFleetMessage(project, from, *toFlag, message)
+		msg, err := bsq.AppendFleetMessage(project, from, *toFlag, message)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet post: %v\n", err)
 			return 1
@@ -1193,7 +1193,7 @@ func runFleetCmd(args []string) int {
 		jsonOut := fs.Bool("json", false, "output messages as JSON")
 		_ = fs.Parse(rest)
 
-		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet read: %v\n", err)
 			return 1
@@ -1202,16 +1202,16 @@ func runFleetCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "flightdeck fleet read: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
 			return 1
 		}
-		var msgs []flightdeck.FleetBoardMessage
+		var msgs []bsq.FleetBoardMessage
 		if *unreadFlag {
-			session := flightdeck.ResolveSessionEnv(os.Getenv)
+			session := bsq.ResolveSessionEnv(os.Getenv)
 			if session == "" {
 				fmt.Fprintln(os.Stderr, "flightdeck fleet read: --unread requires FLIGHTDECK_SESSION")
 				return 1
 			}
-			msgs, err = flightdeck.ReadUnreadFleetMessages(project, session, *markReadFlag)
+			msgs, err = bsq.ReadUnreadFleetMessages(project, session, *markReadFlag)
 		} else {
-			msgs, err = flightdeck.ReadFleetMessages(project, *sinceFlag, "")
+			msgs, err = bsq.ReadFleetMessages(project, *sinceFlag, "")
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck fleet read: %v\n", err)
@@ -1219,7 +1219,7 @@ func runFleetCmd(args []string) int {
 		}
 		if *jsonOut {
 			if msgs == nil {
-				msgs = []flightdeck.FleetBoardMessage{}
+				msgs = []bsq.FleetBoardMessage{}
 			}
 			data, err := json.MarshalIndent(msgs, "", "  ")
 			if err != nil {
@@ -1230,7 +1230,7 @@ func runFleetCmd(args []string) int {
 			return 0
 		}
 		w, _ := termSize()
-		fmt.Print(flightdeck.RenderFleetBoard(project, msgs, w))
+		fmt.Print(bsq.RenderFleetBoard(project, msgs, w))
 
 	case "board":
 		return runFleetBoardCmd(rest, os.Stdin, os.Stdout, os.Stderr)
@@ -1246,7 +1246,7 @@ func runFleetCmd(args []string) int {
 	return 0
 }
 
-func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightdeck.RemoteDoctorRunner) int {
+func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.RemoteDoctorRunner) int {
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -1255,7 +1255,7 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightde
 	}
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 	remoteFlag := fs.String("remote", "", "probe a remote Rex host instead of local environment")
 	timeoutFlag := fs.Duration("timeout", 0, "Rex remote probe timeout (0 resolves via FLIGHTDECK_REX_TIMEOUT)")
 	skewFlag := fs.Duration("clock-skew-tolerance", 0, "allowable clock skew tolerance (0 resolves via FLIGHTDECK_CLOCK_SKEW_TOLERANCE)")
@@ -1265,7 +1265,7 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightde
 		return 2
 	}
 
-	backend, err := flightdeck.ResolveBackend(*backendFlag)
+	backend, err := bsq.ResolveBackend(*backendFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck doctor: %v\n", err)
 		return 1
@@ -1282,27 +1282,27 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightde
 			d := *skewFlag
 			explicitSkew = &d
 		}
-		rexTimeout := flightdeck.ResolveDurationConfig(explicitTimeout, ".", flightdeck.EnvRexTimeout, flightdeck.DefaultRexTimeout, false, os.Getenv)
-		skewTol := flightdeck.ResolveDurationConfig(explicitSkew, ".", flightdeck.EnvClockSkewTolerance, flightdeck.DefaultClockSkewTolerance, true, os.Getenv)
-		results := flightdeck.RunRemoteDoctor(flightdeck.RemoteDoctorOptions{
+		rexTimeout := bsq.ResolveDurationConfig(explicitTimeout, ".", bsq.EnvRexTimeout, bsq.DefaultRexTimeout, false, os.Getenv)
+		skewTol := bsq.ResolveDurationConfig(explicitSkew, ".", bsq.EnvClockSkewTolerance, bsq.DefaultClockSkewTolerance, true, os.Getenv)
+		results := bsq.RunRemoteDoctor(bsq.RemoteDoctorOptions{
 			Host:               remote,
 			Backend:            backend,
 			RexTimeout:         rexTimeout,
 			ClockSkewTolerance: skewTol,
 			Runner:             remoteRunner,
 		})
-		fmt.Fprint(stdout, flightdeck.RenderDoctor(results))
-		return flightdeck.DoctorExitCode(results)
+		fmt.Fprint(stdout, bsq.RenderDoctor(results))
+		return bsq.DoctorExitCode(results)
 	}
 
-	results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
+	results := bsq.RunDoctor(bsq.DoctorOptions{
 		Backend:    backend,
 		BlinktAddr: os.Getenv("BLINKT_ADDR"),
 		Acorn:      strings.TrimSpace(*acornFlag),
 		OrgPackDir: strings.TrimSpace(*orgPackFlag),
 	})
-	fmt.Fprint(stdout, flightdeck.RenderDoctor(results))
-	return flightdeck.DoctorExitCode(results)
+	fmt.Fprint(stdout, bsq.RenderDoctor(results))
+	return bsq.DoctorExitCode(results)
 }
 
 func runRetroCmd(args []string, stdout, stderr io.Writer) int {
@@ -1314,7 +1314,7 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("retro", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
 	brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 	claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
 	last := fs.Int("last", 1, "number of recent swarms to include")
@@ -1332,21 +1332,21 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	backend, err := flightdeck.ResolveBackend(*backendFlag)
+	backend, err := bsq.ResolveBackend(*backendFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
 		return 1
 	}
-	retroOpts := flightdeck.RetroOptions{
+	retroOpts := bsq.RetroOptions{
 		Workdir: *cwd,
 		Last:    *last,
 		All:     *all,
 	}
-	var swarms []flightdeck.RetroSwarm
-	if backend == flightdeck.BackendClaude {
-		swarms, err = flightdeck.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
+	var swarms []bsq.RetroSwarm
+	if backend == bsq.BackendClaude {
+		swarms, err = bsq.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
 	} else {
-		swarms, err = flightdeck.CollectRetroWithOptions(*brainDir, retroOpts)
+		swarms, err = bsq.CollectRetroWithOptions(*brainDir, retroOpts)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
@@ -1355,20 +1355,20 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 
 	if *jsonOut || *jsonlOut {
 		if swarms == nil {
-			swarms = []flightdeck.RetroSwarm{}
+			swarms = []bsq.RetroSwarm{}
 		}
 		workdir := *cwd
 		if *all {
 			workdir = ""
 		}
-		report := flightdeck.RetroReport{
+		report := bsq.RetroReport{
 			GeneratedAt: time.Now().UTC(),
 			Backend:     string(backend),
 			Workdir:     workdir,
 			Swarms:      swarms,
 		}
 		if *jsonlOut {
-			if err := flightdeck.FormatRetroJSONL(report, stdout); err != nil {
+			if err := bsq.FormatRetroJSONL(report, stdout); err != nil {
 				fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
 				return 1
 			}
@@ -1383,7 +1383,7 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprint(stdout, flightdeck.RenderRetroWithOptions(swarms, flightdeck.RetroRenderOptions{Verbose: *verbose}))
+	fmt.Fprint(stdout, bsq.RenderRetroWithOptions(swarms, bsq.RetroRenderOptions{Verbose: *verbose}))
 	return 0
 }
 
@@ -1427,7 +1427,7 @@ func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 
 	w, _ := termSize()
-	if err := flightdeck.RunFleetBoard(flightdeck.FleetBoardOptions{
+	if err := bsq.RunFleetBoard(bsq.FleetBoardOptions{
 		Project:    *projectFlag,
 		Limit:      *limitFlag,
 		Width:      w,

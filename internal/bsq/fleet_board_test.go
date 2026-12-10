@@ -1,0 +1,439 @@
+package bsq
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestFleetBoardAppendAndRead(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+
+	if _, err := AppendFleetMessage("", "a", "b", "hi"); err == nil {
+		t.Fatal("expected error for empty project")
+	}
+	if _, err := AppendFleetMessage("bad/proj", "a", "b", "hi"); err == nil {
+		t.Fatal("expected error for invalid project")
+	}
+	if _, err := AppendFleetMessage("Alpha", "a", "b", "   "); err == nil {
+		t.Fatal("expected error for empty text")
+	}
+
+	// Empty board returns nil, nil.
+	msgs, err := ReadFleetMessages("Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("ReadFleetMessages on empty board: %v", err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("expected 0 messages, got %d", len(msgs))
+	}
+
+	m1, err := AppendFleetMessage("Alpha", "", "", "broadcast hello")
+	if err != nil {
+		t.Fatalf("AppendFleetMessage #1: %v", err)
+	}
+	if m1.Seq != 1 || m1.From != "unknown" || m1.To != "@all" || m1.Project != "Alpha" {
+		t.Fatalf("unexpected m1: %+v", m1)
+	}
+	if _, err := time.Parse(time.RFC3339, m1.TS); err != nil {
+		t.Fatalf("invalid RFC3339 timestamp %q: %v", m1.TS, err)
+	}
+
+	m2, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "implement PR 1")
+	if err != nil {
+		t.Fatalf("AppendFleetMessage #2: %v", err)
+	}
+	if m2.Seq != 2 {
+		t.Fatalf("expected seq 2, got %d", m2.Seq)
+	}
+
+	m3, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Web", "update UI")
+	if err != nil {
+		t.Fatalf("AppendFleetMessage #3: %v", err)
+	}
+	if m3.Seq != 3 {
+		t.Fatalf("expected seq 3, got %d", m3.Seq)
+	}
+
+	all, err := ReadFleetMessages("Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("ReadFleetMessages all: %v", err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(all))
+	}
+
+	forCore, err := ReadFleetMessages("Alpha", 0, "FD-Core")
+	if err != nil {
+		t.Fatalf("ReadFleetMessages FD-Core: %v", err)
+	}
+	if len(forCore) != 2 || forCore[0].Seq != 1 || forCore[1].Seq != 2 {
+		t.Fatalf("expected seqs [1, 2] for FD-Core, got %+v", forCore)
+	}
+
+	since1, err := ReadFleetMessages("Alpha", 1, "")
+	if err != nil {
+		t.Fatalf("ReadFleetMessages since 1: %v", err)
+	}
+	if len(since1) != 2 || since1[0].Seq != 2 || since1[1].Seq != 3 {
+		t.Fatalf("expected seqs [2, 3], got %+v", since1)
+	}
+}
+
+func TestFleetBoardConcurrentAppend(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	const workers = 12
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	errs := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			_, err := AppendFleetMessage("Alpha", fmt.Sprintf("FD-%d", i), "@all", fmt.Sprintf("msg-%d", i))
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent AppendFleetMessage error: %v", err)
+	}
+
+	msgs, err := ReadFleetMessages("Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("ReadFleetMessages: %v", err)
+	}
+	if len(msgs) != workers {
+		t.Fatalf("expected %d messages, got %d", workers, len(msgs))
+	}
+	for i, m := range msgs {
+		if m.Seq != int64(i+1) {
+			t.Fatalf("expected monotonic seq %d at index %d, got %d", i+1, i, m.Seq)
+		}
+	}
+}
+
+func TestFleetBoardUnreadAndCursor(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+
+	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "for core 1")
+	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Web", "for web 1")
+	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "@all", "for everyone")
+
+	// Peek without advancing cursor.
+	unread, err := ReadUnreadFleetMessages("Alpha", "FD-Core", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages markRead=false: %v", err)
+	}
+	if len(unread) != 2 || unread[0].Seq != 1 || unread[1].Seq != 3 {
+		t.Fatalf("expected seqs [1, 3], got %+v", unread)
+	}
+
+	// Still unread on second read with markRead=true.
+	unread, err = ReadUnreadFleetMessages("Alpha", "FD-Core", true)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages markRead=true: %v", err)
+	}
+	if len(unread) != 2 {
+		t.Fatalf("expected 2 unread messages, got %d", len(unread))
+	}
+
+	// Now FD-Core has 0 unread.
+	unread, err = ReadUnreadFleetMessages("Alpha", "FD-Core", true)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages after mark: %v", err)
+	}
+	if len(unread) != 0 {
+		t.Fatalf("expected 0 unread messages, got %d", len(unread))
+	}
+
+	// FD-Web has its own independent cursor and still sees seq 2 & 3.
+	webUnread, err := ReadUnreadFleetMessages("Alpha", "FD-Web", true)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages FD-Web: %v", err)
+	}
+	if len(webUnread) != 2 || webUnread[0].Seq != 2 || webUnread[1].Seq != 3 {
+		t.Fatalf("expected seqs [2, 3] for FD-Web, got %+v", webUnread)
+	}
+}
+
+func TestRenderFleetBoard_WidthAware(t *testing.T) {
+	empty := stripTerminalEscapesForTest(RenderFleetBoard("Alpha", nil, 80))
+	if !strings.Contains(empty, "FLEET BOARD — Alpha") || !strings.Contains(empty, "(no messages on board yet)") {
+		t.Fatalf("unexpected empty board output:\n%s", empty)
+	}
+
+	longText := "Please implement the shared project fleet board with file-locked atomic appends and hook-based delivery without clobbering the user prompt."
+	msgs := []FleetBoardMessage{
+		{
+			Seq:     1,
+			TS:      "2026-12-09T23:00:00Z",
+			Project: "Alpha",
+			From:    "FD-PM-Alpha",
+			To:      "FD-Core",
+			Text:    longText,
+		},
+	}
+
+	rendered := stripTerminalEscapesForTest(RenderFleetBoard("Alpha", msgs, 50))
+	for _, line := range strings.Split(strings.TrimRight(rendered, "\n"), "\n") {
+		if len([]rune(line)) > 50 {
+			t.Errorf("line exceeds width 50 (%d chars): %q", len([]rune(line)), line)
+		}
+	}
+	if !strings.Contains(rendered, "#1") || !strings.Contains(rendered, "FD-PM-Alpha") || !strings.Contains(rendered, "FD-Core") {
+		t.Fatalf("rendered board missing expected metadata:\n%s", rendered)
+	}
+}
+
+func TestRunFleetBoard_OneShotAndView(t *testing.T) {
+	stateDir := t.TempDir()
+	_, err := appendFleetMessageInDir(stateDir, "Alpha", "FD-PM-Alpha", "FD-Core", "hello board")
+	if err != nil {
+		t.Fatalf("appendFleetMessageInDir: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project:  "Alpha",
+		StateDir: stateDir,
+		Width:    80,
+		Out:      &out,
+	}); err != nil {
+		t.Fatalf("RunFleetBoard one-shot: %v", err)
+	}
+	plain := stripTerminalEscapesForTest(out.String())
+	if !strings.Contains(plain, "hello board") {
+		t.Fatalf("expected message in one-shot output:\n%s", plain)
+	}
+
+	// Interactive view: press 'r' to refresh then 'q' to quit.
+	out.Reset()
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project:  "Alpha",
+		StateDir: stateDir,
+		Width:    80,
+		View:     true,
+		In:       strings.NewReader("rq"),
+		Out:      &out,
+	}); err != nil {
+		t.Fatalf("RunFleetBoard view: %v", err)
+	}
+	viewPlain := stripTerminalEscapesForTest(out.String())
+	if !strings.Contains(viewPlain, "[r] refresh") || !strings.Contains(viewPlain, "Refreshed") {
+		t.Fatalf("expected interactive refresh status in view output:\n%s", viewPlain)
+	}
+}
+
+func TestRunFleetBoardDrawer(t *testing.T) {
+	var calls []string
+	var lastNewLayer rexNewLayerRequest
+	layerOpen := false
+	layerState := "normal"
+
+	runner := func(session, method string, payload []byte) ([]byte, error) {
+		calls = append(calls, method)
+		switch method {
+		case "session.view":
+			layers := []map[string]any{}
+			if layerOpen {
+				layers = append(layers, map[string]any{
+					"layer_id": "l:board",
+					"kind":     "floating",
+					"state":    layerState,
+					"blocks":   []map[string]any{{"label": "board:Alpha"}},
+				})
+			}
+			return json.Marshal(map[string]any{
+				"session_id":       "s:1",
+				"active_window_id": "w:1",
+				"windows": []map[string]any{
+					{
+						"window_id": "w:1",
+						"layers":    layers,
+					},
+				},
+			})
+		case "session.new_layer":
+			if err := json.Unmarshal(payload, &lastNewLayer); err != nil {
+				t.Fatalf("unmarshal new_layer: %v", err)
+			}
+			layerOpen = true
+			return []byte(`{"layer_id":"l:board"}`), nil
+		case "session.set_layer_state":
+			var req struct {
+				State string `json:"state"`
+			}
+			_ = json.Unmarshal(payload, &req)
+			layerState = req.State
+			return []byte(`{}`), nil
+		case "session.close_layer":
+			layerOpen = false
+			return []byte(`{}`), nil
+		default:
+			return nil, fmt.Errorf("unexpected method %s", method)
+		}
+	}
+
+	var out bytes.Buffer
+	// 1. Open drawer
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project: "Alpha",
+		Session: "FD-Core",
+		Drawer:  true,
+		SelfBin: "/usr/local/bin/flightdeck",
+		Runner:  runner,
+		Out:     &out,
+	}); err != nil {
+		t.Fatalf("open drawer: %v", err)
+	}
+	if !strings.Contains(out.String(), "Opened floating fleet board drawer l:board (board:Alpha)") {
+		t.Fatalf("unexpected open output: %s", out.String())
+	}
+	if lastNewLayer.Layout.Block == nil || lastNewLayer.Layout.Block.Label != "board:Alpha" {
+		t.Fatalf("unexpected block spec: %+v", lastNewLayer.Layout.Block)
+	}
+
+	// 2. Toggle -> minimise
+	out.Reset()
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project: "Alpha",
+		Session: "FD-Core",
+		Drawer:  true,
+		Runner:  runner,
+		Out:     &out,
+	}); err != nil {
+		t.Fatalf("minimise drawer: %v", err)
+	}
+	if !strings.Contains(out.String(), "Minimised floating fleet board drawer l:board") {
+		t.Fatalf("unexpected minimise output: %s", out.String())
+	}
+
+	// 3. Close
+	out.Reset()
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project: "Alpha",
+		Session: "FD-Core",
+		Close:   true,
+		Runner:  runner,
+		Out:     &out,
+	}); err != nil {
+		t.Fatalf("close drawer: %v", err)
+	}
+	if !strings.Contains(out.String(), "Closed floating fleet board drawer l:board") {
+		t.Fatalf("unexpected close output: %s", out.String())
+	}
+}
+
+func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
+	dir := t.TempDir()
+
+	// AppendFleetMessage generates a 16-byte hex MsgID (32 chars) and OriginHost "local".
+	m1, err := appendFleetMessageInDir(dir, "Alpha", "FD-PM-Alpha", "FD-Core", "first message")
+	if err != nil {
+		t.Fatalf("appendFleetMessageInDir: %v", err)
+	}
+	if len(m1.MsgID) != 32 {
+		t.Fatalf("expected 32-char hex MsgID, got %q (len=%d)", m1.MsgID, len(m1.MsgID))
+	}
+	if m1.OriginHost != "local" {
+		t.Fatalf("expected OriginHost=local, got %q", m1.OriginHost)
+	}
+
+	// Ingest a replicated message twice with the same MsgID.
+	replicated := FleetBoardMessage{
+		MsgID:      "deadbeef0123456789abcdef01234567",
+		OriginHost: "hobby-pi",
+		TS:         "2026-12-10T03:00:00Z",
+		Project:    "Alpha",
+		From:       "FD-Core",
+		To:         "FD-PM-Alpha",
+		Text:       "[done] PR #42 merged",
+	}
+	ack1, err := IngestFleetMessageInDir(dir, replicated)
+	if err != nil {
+		t.Fatalf("first IngestFleetMessageInDir: %v", err)
+	}
+	if ack1.AckedSeq != 2 || ack1.MsgID != replicated.MsgID || ack1.AckedAt == "" {
+		t.Fatalf("unexpected first ack: %+v", ack1)
+	}
+
+	ack2, err := IngestFleetMessageInDir(dir, replicated)
+	if err != nil {
+		t.Fatalf("duplicate IngestFleetMessageInDir: %v", err)
+	}
+	if ack2.AckedSeq != ack1.AckedSeq || ack2.MsgID != ack1.MsgID {
+		t.Fatalf("duplicate ingest must return same AckedSeq/MsgID: got %+v, want %+v", ack2, ack1)
+	}
+
+	msgs, err := readFleetMessagesInDir(dir, "Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir: %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 messages (no duplicate), got %d: %+v", len(msgs), msgs)
+	}
+
+	// Verify markFleetMessageAckedInDir persists AckedAt.
+	if err := markFleetMessageAckedInDir(dir, "Alpha", m1.MsgID, "2026-12-10T03:01:00Z"); err != nil {
+		t.Fatalf("markFleetMessageAckedInDir: %v", err)
+	}
+	msgs, err = readFleetMessagesInDir(dir, "Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir after ack update: %v", err)
+	}
+	if msgs[0].AckedAt != "2026-12-10T03:01:00Z" {
+		t.Fatalf("expected AckedAt persisted on seq 1, got %+v", msgs[0])
+	}
+}
+
+func TestRunFleetBoard_IngestJSON(t *testing.T) {
+	stateDir := t.TempDir()
+	payload := `{"msg_id":"00112233445566778899aabbccddeeff","origin_host":"mac-mini","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Worker","text":"[dispatch] wave 1"}`
+
+	var out bytes.Buffer
+	if err := RunFleetBoard(FleetBoardOptions{
+		IngestJSON: true,
+		StateDir:   stateDir,
+		In:         strings.NewReader(payload),
+		Out:        &out,
+	}); err != nil {
+		t.Fatalf("RunFleetBoard --ingest-json: %v", err)
+	}
+
+	var ack FleetBoardAck
+	if err := json.Unmarshal(out.Bytes(), &ack); err != nil {
+		t.Fatalf("unmarshal ack JSON %q: %v", out.String(), err)
+	}
+	if ack.AckedSeq != 1 || ack.MsgID != "00112233445566778899aabbccddeeff" {
+		t.Fatalf("unexpected ack: %+v", ack)
+	}
+
+	// Re-ingest same JSON -> idempotent seq 1.
+	out.Reset()
+	if err := RunFleetBoard(FleetBoardOptions{
+		IngestJSON: true,
+		StateDir:   stateDir,
+		In:         strings.NewReader(payload),
+		Out:        &out,
+	}); err != nil {
+		t.Fatalf("duplicate RunFleetBoard --ingest-json: %v", err)
+	}
+	var ackDup FleetBoardAck
+	if err := json.Unmarshal(out.Bytes(), &ackDup); err != nil {
+		t.Fatalf("unmarshal dup ack JSON: %v", err)
+	}
+	if ackDup.AckedSeq != 1 || ackDup.MsgID != ack.MsgID {
+		t.Fatalf("expected idempotent ack seq 1, got %+v", ackDup)
+	}
+}

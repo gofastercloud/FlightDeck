@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type mockForwarder struct {
@@ -220,9 +220,9 @@ func TestACPPermissionBridgeWithWorktreeGrant(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(worktree); err == nil {
 		worktree = resolved
 	}
-	grant := &flightdeck.WorktreeGrant{
-		Version:      flightdeck.WorktreeGrantVersion,
-		Role:         flightdeck.RoleBuilder,
+	grant := &bsq.WorktreeGrant{
+		Version:      bsq.WorktreeGrantVersion,
+		Role:         bsq.RoleBuilder,
 		WorktreeRoot: worktree,
 		AllowedGlobs: []string{"internal/acp/**"},
 		DeniedGlobs:  []string{"internal/web/**"},
@@ -894,7 +894,7 @@ func TestNewClientRejectsAgentFlag(t *testing.T) {
 func TestGrantPolicyChecksAllLocations(t *testing.T) {
 	root := t.TempDir()
 	key := []byte("0123456789abcdef0123456789abcdef")
-	grant, err := flightdeck.SignWorktreeGrant(flightdeck.WorktreeGrant{
+	grant, err := bsq.SignWorktreeGrant(bsq.WorktreeGrant{
 		Version:      1,
 		RunID:        "run-multi",
 		Session:      "FD-test",

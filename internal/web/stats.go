@@ -7,21 +7,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // StatsProvider supplies aggregated delivery, quality, and token metrics for
 // GET /api/stats and GET /api/v1/stats.
 type StatsProvider interface {
-	Collect(ctx context.Context, opts flightdeck.StatsOptions) (flightdeck.StatsReport, error)
+	Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error)
 }
 
-// DefaultStatsProvider delegates to flightdeck.CollectStats.
+// DefaultStatsProvider delegates to bsq.CollectStats.
 type DefaultStatsProvider struct{}
 
 // Collect implements StatsProvider.
-func (DefaultStatsProvider) Collect(ctx context.Context, opts flightdeck.StatsOptions) (flightdeck.StatsReport, error) {
-	return flightdeck.CollectStats(ctx, opts, nil)
+func (DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
+	return bsq.CollectStats(ctx, opts, nil)
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -29,9 +29,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	rawScope := strings.TrimSpace(q.Get("scope"))
 	if rawScope == "" {
-		rawScope = string(flightdeck.StatsScopeRepo)
+		rawScope = string(bsq.StatsScopeRepo)
 	}
-	scope, err := flightdeck.ParseStatsScope(rawScope)
+	scope, err := bsq.ParseStatsScope(rawScope)
 	if err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid scope: %v", err))
 		return
@@ -41,7 +41,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if rawSince == "" {
 		rawSince = "7d"
 	}
-	if _, _, err := flightdeck.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
+	if _, _, err := bsq.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid since: %v", err))
 		return
 	}
@@ -52,7 +52,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	repo := strings.TrimSpace(q.Get("repo"))
 
-	report, err := s.stats.Collect(r.Context(), flightdeck.StatsOptions{
+	report, err := s.stats.Collect(r.Context(), bsq.StatsOptions{
 		Scope:   scope,
 		Project: project,
 		Repo:    repo,

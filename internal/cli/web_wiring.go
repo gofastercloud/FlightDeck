@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
@@ -56,7 +56,7 @@ type WebPushAdapter struct {
 func BuildApprovalNavigateURL(origin, basePath, approvalID string) (deepLink, navigate string) {
 	prefix := ""
 	if trimmed := strings.TrimSpace(basePath); trimmed != "" && trimmed != "/" {
-		if norm, err := flightdeck.NormalizeWebBasePath(trimmed); err == nil && norm != "/" {
+		if norm, err := bsq.NormalizeWebBasePath(trimmed); err == nil && norm != "/" {
 			prefix = norm
 		}
 	}
@@ -243,8 +243,8 @@ func writeWebErrorJSON(w http.ResponseWriter, status int, msg string) {
 	writeWebJSON(w, status, map[string]string{"error": msg})
 }
 
-// FleetDiscoverFunc abstracts flightdeck.DiscoverFleet for testing.
-type FleetDiscoverFunc func(opts flightdeck.FleetOptions) flightdeck.FleetReport
+// FleetDiscoverFunc abstracts bsq.DiscoverFleet for testing.
+type FleetDiscoverFunc func(opts bsq.FleetOptions) bsq.FleetReport
 
 // RexSourceAdapter implements web.RexSource using DiscoverFleet and rex CLI calls.
 type RexSourceAdapter struct {
@@ -257,12 +257,12 @@ type RexSourceAdapter struct {
 	workspaces map[string]string // host\x00session -> workspace
 }
 
-func (a *RexSourceAdapter) discover() flightdeck.FleetReport {
+func (a *RexSourceAdapter) discover() bsq.FleetReport {
 	fn := a.Discover
 	if fn == nil {
-		fn = flightdeck.DiscoverFleet
+		fn = bsq.DiscoverFleet
 	}
-	return fn(flightdeck.FleetOptions{Project: a.Project})
+	return fn(bsq.FleetOptions{Project: a.Project})
 }
 
 func (a *RexSourceAdapter) runner() WebCommandRunner {
@@ -448,7 +448,7 @@ type EscalationSourceAdapter struct {
 func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.EscalationItem, error) {
 	discover := a.Discover
 	if discover == nil {
-		discover = flightdeck.DiscoverFleet
+		discover = bsq.DiscoverFleet
 	}
 	runner := a.Runner
 	if runner == nil {
@@ -460,7 +460,7 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 	}
 	now := nowFn()
 
-	report := discover(flightdeck.FleetOptions{Project: a.Project})
+	report := discover(bsq.FleetOptions{Project: a.Project})
 	var out []web.EscalationItem
 	for _, fs := range report.Sessions {
 		host := fs.Host
@@ -480,7 +480,7 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 			})
 			posts = snap.BoardPosts
 
-			ledgerDir := flightdeck.ResolveLedgerDir(fs.Workspace)
+			ledgerDir := bsq.ResolveLedgerDir(fs.Workspace)
 			if _, statErr := os.Stat(filepath.Join(ledgerDir, "ledger.jsonl")); statErr == nil {
 				if st, _, openErr := ledger.Open(ledger.Options{
 					Dir:                ledgerDir,
@@ -521,11 +521,11 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 }
 
 // ActionDispatcherAdapter implements web.ActionDispatcher using `rex send` /
-// `rex send-key` and `flightdeck.FleetSend`.
+// `rex send-key` and `bsq.FleetSend`.
 type ActionDispatcherAdapter struct {
 	Runner  WebCommandRunner
 	Timeout time.Duration
-	SendFn  func(opts flightdeck.FleetSendOptions) error
+	SendFn  func(opts bsq.FleetSendOptions) error
 }
 
 func (a *ActionDispatcherAdapter) runner() WebCommandRunner {
@@ -612,16 +612,16 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	}
 	if req.Approver != nil && strings.HasPrefix(msg, "[approved]") {
 		if trailer := req.Approver.ApprovedByTrailer(); trailer != "" {
-			msg = fmt.Sprintf("%s | %s", msg, flightdeck.FormatApprovedByTrailer(trailer))
+			msg = fmt.Sprintf("%s | %s", msg, bsq.FormatApprovedByTrailer(trailer))
 		}
 	}
 
 	if strings.TrimSpace(approval.Project) != "" {
 		sendFn := a.SendFn
 		if sendFn == nil {
-			sendFn = flightdeck.FleetSend
+			sendFn = bsq.FleetSend
 		}
-		if err := sendFn(flightdeck.FleetSendOptions{
+		if err := sendFn(bsq.FleetSendOptions{
 			Project: approval.Project,
 			Host:    approval.Host,
 			Session: approval.Session,
@@ -664,9 +664,9 @@ func (r *FleetWorkspaceResolver) ResolveWorkspace(_ context.Context, host, sessi
 
 	discover := r.Discover
 	if discover == nil {
-		discover = flightdeck.DiscoverFleet
+		discover = bsq.DiscoverFleet
 	}
-	report := discover(flightdeck.FleetOptions{Project: r.Project})
+	report := discover(bsq.FleetOptions{Project: r.Project})
 	for _, s := range report.Sessions {
 		sHost := strings.TrimSpace(s.Host)
 		if sHost == "" {
@@ -699,7 +699,7 @@ func NewApprovalLedgerSink(resolver web.SessionWorkspaceResolver, fallbackWorkdi
 		if workdir == "" {
 			return
 		}
-		ledgerDir := flightdeck.ResolveLedgerDir(workdir)
+		ledgerDir := bsq.ResolveLedgerDir(workdir)
 		if strings.TrimSpace(ledgerDir) == "" {
 			return
 		}

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // ChatMessage represents a unified chronological message in the CoS/PM chat bridge.
@@ -65,7 +65,7 @@ type ChatSender interface {
 	Send(ctx context.Context, host, session string, req ChatSendRequest) error
 }
 
-// DefaultChatSource merges flightdeck.ReadFleetMessages and the recent
+// DefaultChatSource merges bsq.ReadFleetMessages and the recent
 // transcript turns from dash.ExtractRecentChatTurns.
 type DefaultChatSource struct {
 	Resolver SessionWorkspaceResolver
@@ -89,7 +89,7 @@ func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, pro
 	var out []ChatMessage
 
 	if strings.TrimSpace(project) != "" {
-		boardMsgs, err := flightdeck.ReadFleetMessages(project, 0, "")
+		boardMsgs, err := bsq.ReadFleetMessages(project, 0, "")
 		if err == nil {
 			for _, m := range boardMsgs {
 				if m.To != session && m.From != session && m.To != "@all" {
@@ -167,14 +167,14 @@ func sortChatMessages(msgs []ChatMessage) {
 	})
 }
 
-// DefaultChatSender routes outbound messages to flightdeck.FleetSend when a
+// DefaultChatSender routes outbound messages to bsq.FleetSend when a
 // project is specified, or directly to a Rex block via `rex send` + `rex send-key`.
 type DefaultChatSender struct{}
 
 // Send implements ChatSender.
 func (DefaultChatSender) Send(ctx context.Context, host, session string, req ChatSendRequest) error {
 	if strings.TrimSpace(req.Project) != "" && strings.TrimSpace(req.TargetBlock) == "" {
-		return flightdeck.FleetSend(flightdeck.FleetSendOptions{
+		return bsq.FleetSend(bsq.FleetSendOptions{
 			Project: req.Project,
 			Host:    host,
 			Session: session,

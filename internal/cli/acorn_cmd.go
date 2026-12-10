@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const acornInstallTimeout = 2 * time.Minute
@@ -108,7 +108,7 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	orgPackDir := flightdeck.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
+	orgPackDir := bsq.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
 	summaries, err := acorn.List(acorn.LoadOptions{
 		OrgPackDir: orgPackDir,
 		Getenv:     os.Getenv,
@@ -192,7 +192,7 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	name := strings.TrimSpace(fs.Arg(0))
 
-	orgPackDir := flightdeck.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
+	orgPackDir := bsq.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
 	ac, err := acorn.Load(name, acorn.LoadOptions{
 		OrgPackDir: orgPackDir,
 		Getenv:     os.Getenv,
@@ -624,7 +624,7 @@ func runAcornVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	if isVerifyPathTarget(target) {
 		report, err = acorn.VerifyPath(expandLeadingTilde(target))
 	} else {
-		orgPackDir := flightdeck.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
+		orgPackDir := bsq.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
 		report, err = acorn.VerifyInstalled(target, acorn.LoadOptions{
 			OrgPackDir: orgPackDir,
 			Getenv:     os.Getenv,
