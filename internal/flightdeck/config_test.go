@@ -590,8 +590,11 @@ func TestNormalizeWebBasePath(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"", "/flightdeck"},
+		{"", "/bsq"},
 		{"/", "/"},
+		{"bsq", "/bsq"},
+		{"/bsq", "/bsq"},
+		{"/bsq/", "/bsq"},
 		{"flightdeck", "/flightdeck"},
 		{"/flightdeck", "/flightdeck"},
 		{"/flightdeck/", "/flightdeck"},

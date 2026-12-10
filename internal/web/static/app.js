@@ -1,4 +1,4 @@
-/* FlightDeck Console — embedded vanilla PWA client. */
+/* BorderSquirrel Console — embedded vanilla PWA client. */
 'use strict';
 
 (() => {
@@ -651,7 +651,7 @@
 
     clearNode(dom.fleetHosts);
     if (hostsMap.size === 0) {
-      dom.fleetHosts.appendChild(el('div', 'empty-state', 'No active FlightDeck sessions discovered.'));
+      dom.fleetHosts.appendChild(el('div', 'empty-state', 'No active BorderSquirrel sessions discovered.'));
       return;
     }
 
@@ -1169,8 +1169,15 @@
     return '';
   }
 
+  function isDesktopLayout() {
+    return typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : window.innerWidth >= 1024;
+  }
+
   function isChatActive() {
-    return state.activeTab === 'chat' && state.detailMode === 'chat'
+    return state.detailMode === 'chat'
+      && (state.activeTab === 'chat' || isDesktopLayout())
       && !!state.selectedHost && !!state.selectedSession;
   }
 
@@ -1443,7 +1450,7 @@
       dom.iosBanner.hidden = false;
       dom.enablePushBtn.hidden = true;
       dom.disablePushBtn.hidden = true;
-      dom.pushStatusText.textContent = 'Add FlightDeck to your Home Screen to enable lock-screen push notifications.';
+      dom.pushStatusText.textContent = 'Add BorderSquirrel to your Home Screen to enable lock-screen push notifications.';
       return;
     }
 

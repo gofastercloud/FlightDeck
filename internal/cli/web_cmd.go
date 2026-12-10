@@ -176,13 +176,13 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	fs.SetOutput(stderr)
 	listenFlag := fs.String("listen", "", "loopback listen address (default 127.0.0.1:19501)")
 	originFlag := fs.String("origin", "", "public HTTPS origin URL (default auto-discovered via Tailscale)")
-	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /flightdeck)")
+	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /bsq)")
 	pollFlag := fs.Duration("poll-interval", 0, "fleet and approval poll interval (default 2s)")
 	pushDelayFlag := fs.Duration("push-delay", 0, "anti-flap grace window before Web Push (default 1500ms)")
 	pushTTLFlag := fs.Duration("push-ttl", 0, "HTTP TTL for Web Push messages (default 1h)")
 	subjectFlag := fs.String("vapid-subject", "", "VAPID contact subject (default: mailto:<git user.email>, else https://<tailscale host>)")
 	biometricFlag := fs.String("biometric", "", "WebAuthn biometric gate mode: off|approvals|destructive (default off)")
-	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg --set-path <base-path> http://<listen> on startup")
+	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg --set-path <base-path> http://<listen><base-path> on startup")
 	projectFlag := fs.String("project", "", "optional project filter")
 	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
 	if err := fs.Parse(args); err != nil {
@@ -229,9 +229,18 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 
 	if *tsServeFlag {
 		target := "http://" + cfg.ListenAddr
+		if cfg.BasePath != "/" {
+			target += cfg.BasePath
+		}
 		if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", cfg.BasePath, target); err != nil {
-			fmt.Fprintf(stderr, "flightdeck web serve: tailscale serve --bg --set-path %s %s: %v (%s)\n", cfg.BasePath, target, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(stderr, "bsq web serve: tailscale serve --bg --set-path %s %s: %v (%s)\n", cfg.BasePath, target, err, strings.TrimSpace(string(out)))
 			return 1
+		}
+		if cfg.BasePath == flightdeck.DefaultWebBasePath {
+			legacyTarget := "http://" + cfg.ListenAddr + flightdeck.LegacyWebBasePath
+			if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", flightdeck.LegacyWebBasePath, legacyTarget); err != nil {
+				fmt.Fprintf(stderr, "bsq web serve: warning: tailscale serve --bg --set-path %s %s: %v (%s)\n", flightdeck.LegacyWebBasePath, legacyTarget, err, strings.TrimSpace(string(out)))
+			}
 		}
 	}
 
@@ -277,7 +286,7 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 	webauthnGate, err := web.NewWebAuthnGate(web.WebAuthnConfig{
 		Mode:       biometricMode,
 		RPID:       resolveWebAuthnRPID(cfg.PublicOrigin),
-		RPName:     "FlightDeck",
+		RPName:     "BorderSquirrel",
 		CredsPath:  deps.WebAuthnCredsPath,
 		HMACSecret: hmacSecret,
 	})
@@ -430,7 +439,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	fs.SetOutput(stderr)
 	listenFlag := fs.String("listen", "", "loopback listen address to probe")
 	originFlag := fs.String("origin", "", "public HTTPS origin URL")
-	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /flightdeck)")
+	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /bsq)")
 	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
 	jsonFlag := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {

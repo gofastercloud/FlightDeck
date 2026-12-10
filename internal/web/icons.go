@@ -40,7 +40,7 @@ const (
 // the theme colours in static/manifest.webmanifest.
 var (
 	iconBackground = color.RGBA{R: 0x0b, G: 0x10, B: 0x16, A: 0xff}
-	iconAccent     = color.RGBA{R: 0x38, G: 0xbd, B: 0xf8, A: 0xff}
+	iconAccent     = color.RGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff}
 	iconArrow      = color.RGBA{R: 0xe6, G: 0xed, B: 0xf3, A: 0xff}
 )
 
@@ -64,8 +64,9 @@ func iconAssets() map[string][]byte {
 	return iconCache
 }
 
-// renderIcon draws the FlightDeck mark (accent ring around a navigation arrow
-// on the dark background) at size x size pixels and returns the PNG bytes.
+// renderIcon draws the BorderSquirrel mark (amber border ring around a
+// navigation chevron on the dark background) at size x size pixels and returns
+// the PNG bytes.
 func renderIcon(size int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	span := size * iconSupersample

@@ -126,7 +126,7 @@ const previewLines = document.getElementById("preview-lines");
 
 const POLICY_DATA = {
   auto: {
-    cmd: "flightdeck up --merge-policy auto",
+    cmd: "bsq up --merge-policy auto",
     desc: "Default mode. The CTO verifies diffs, Critic feedback, and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.",
     banner: "APPROVAL NEEDED: cto-2: PR #18 OAuth2 PKCE (security/secrets)",
     tag: "[approval]",
@@ -138,7 +138,7 @@ const POLICY_DATA = {
     ]
   },
   "ci-green": {
-    cmd: "flightdeck up --merge-policy ci-green",
+    cmd: "bsq up --merge-policy ci-green",
     desc: "The CTO runs local checks and waits for GitHub Actions (gh pr checks) to pass before merging routine PRs. Security, breaking API, and infra changes still escalate to you.",
     banner: "APPROVAL NEEDED: cto: PR #4 failover thresholds (CI green)",
     tag: "[approval]",
@@ -150,7 +150,7 @@ const POLICY_DATA = {
     ]
   },
   "human-approval": {
-    cmd: "flightdeck up --merge-policy human-approval",
+    cmd: "bsq up --merge-policy human-approval",
     desc: "Strict gate. Builders work in parallel and the CTO verifies every diff and test suite, but every PR pauses with a four-line Escalation Card until you explicitly approve merge.",
     banner: "APPROVAL NEEDED: cto: PR #7 ready for human merge sign-off",
     tag: "[approval]",
@@ -186,16 +186,16 @@ bindTabKeyboard(policyTabs, activatePolicyTab);
 const qsTabs = Array.from(document.querySelectorAll("[data-qs-backend]"));
 const QS_CONTENT = {
   agy: {
-    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/flightdeck</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>flightdeck upgrade</code> (<code>--check</code> supported).",
-    c1: "curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh",
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
+    c1: "curl -fsSL https://bordersquirrel.io/install.sh | sh",
     d2: "Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).",
-    c2: "flightdeck up"
+    c2: "bsq up"
   },
   claude: {
-    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/flightdeck</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>flightdeck upgrade</code> (<code>--check</code> supported).",
-    c1: "curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh",
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
+    c1: "curl -fsSL https://bordersquirrel.io/install.sh | sh",
     d2: "Configures <code>~/.claude/settings.json</code> with Agent Teams, writes CoS/PM rules, and launches a persistent <code>FD-&lt;repo&gt;</code> workspace driven by Claude Code Agent Teams.",
-    c2: "flightdeck up --backend claude"
+    c2: "bsq up --backend claude"
   }
 };
 

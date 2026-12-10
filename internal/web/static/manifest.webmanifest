@@ -1,7 +1,7 @@
 {
-  "name": "FlightDeck",
-  "short_name": "FlightDeck",
-  "description": "FlightDeck mobile-first operator console for Rex and swarm sessions",
+  "name": "BorderSquirrel",
+  "short_name": "BSQ",
+  "description": "BorderSquirrel mobile-first operator console for Rex and swarm sessions",
   "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",

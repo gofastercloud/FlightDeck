@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -94,7 +95,7 @@ func TestWebStatusCmd(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if !rep.Healthy || rep.SubscriptionCount != 1 || rep.FunnelStatus != "PASS" || rep.PublicOrigin != "https://box.ts.net" || rep.BasePath != "/flightdeck" || rep.PublicURL != "https://box.ts.net/flightdeck/" {
+	if !rep.Healthy || rep.SubscriptionCount != 1 || rep.FunnelStatus != "PASS" || rep.PublicOrigin != "https://box.ts.net" || rep.BasePath != "/bsq" || rep.PublicURL != "https://box.ts.net/bsq/" {
 		t.Fatalf("unexpected status report: %+v", rep)
 	}
 }
@@ -255,8 +256,8 @@ func TestWebServeStaticHandlerWired(t *testing.T) {
 	if swRec.Code != http.StatusOK {
 		t.Fatalf("GET /sw.js status=%d", swRec.Code)
 	}
-	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/flightdeck/" {
-		t.Fatalf("Service-Worker-Allowed=%q, want /flightdeck/", got)
+	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/bsq/" {
+		t.Fatalf("Service-Worker-Allowed=%q, want /bsq/", got)
 	}
 }
 
@@ -323,7 +324,7 @@ func TestWebStatusBasePathOutput(t *testing.T) {
 		},
 	}
 
-	// Default base-path (/flightdeck) -> Origin: https://box.ts.net/flightdeck/
+	// Default base-path (/bsq) -> Origin: https://box.ts.net/bsq/
 	var stdout, stderr bytes.Buffer
 	code := runWebCmdWithDeps([]string{"status", "--origin", "https://box.ts.net/"}, &stdout, &stderr, webRuntimeDeps{
 		SubsPath:   filepath.Join(dir, "subs.json"),
@@ -335,7 +336,7 @@ func TestWebStatusBasePathOutput(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Origin:        https://box.ts.net/flightdeck/\n") {
+	if !strings.Contains(stdout.String(), "Origin:        https://box.ts.net/bsq/\n") {
 		t.Fatalf("unexpected status output:\n%s", stdout.String())
 	}
 
@@ -380,9 +381,62 @@ func TestWebServeTailscaleSetPath(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("expected exit 1 from simulated tailscale error, got %d", code)
 	}
-	want := []string{"serve", "--bg", "--set-path", "/flightdeck", "http://127.0.0.1:19501"}
+	want := []string{"serve", "--bg", "--set-path", "/flightdeck", "http://127.0.0.1:19501/flightdeck"}
 	if gotName != "tailscale" || strings.Join(gotArgs, "|") != strings.Join(want, "|") {
 		t.Fatalf("tailscale call = %s %v, want tailscale %v", gotName, gotArgs, want)
+	}
+}
+
+func TestWebServeTailscaleDualMountBSQ(t *testing.T) {
+	dir := t.TempDir()
+	var calls [][]string
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string{name}, args...))
+			// Simulate legacy /flightdeck mount failing non-fatally; primary /bsq succeeds.
+			if len(args) >= 4 && args[3] == "/flightdeck" {
+				return []byte("legacy mount failed"), os.ErrPermission
+			}
+			return nil, nil
+		},
+	}
+
+	// Simulate Ctrl-C / immediate listen error by binding an already-closed or invalid address?
+	// Instead, use a valid ephemeral port and verify ValidateBindAddress / tailscale calls
+	// by making listen fail after tailscale serve runs (bind an existing listener).
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var stdout, stderr bytes.Buffer
+	code := runWebCmdWithDeps([]string{"serve", "--tailscale-serve", "--listen", ln.Addr().String()}, &stdout, &stderr, webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "creds.json"),
+		Runner:            runner,
+		Getenv:            func(string) string { return "" },
+		DiscoverOrigin:    func() string { return "https://box.ts.net" },
+		GitEmail:          func() string { return "dev@example.com" },
+	})
+	// Listen fails because port is already in use, after tailscale serve ran.
+	if code != 1 {
+		t.Fatalf("expected exit 1 from busy port, got %d", code)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 tailscale calls (/bsq + /flightdeck), got %d: %v", len(calls), calls)
+	}
+	wantPrimary := []string{"tailscale", "serve", "--bg", "--set-path", "/bsq", "http://" + ln.Addr().String() + "/bsq"}
+	wantLegacy := []string{"tailscale", "serve", "--bg", "--set-path", "/flightdeck", "http://" + ln.Addr().String() + "/flightdeck"}
+	if strings.Join(calls[0], "|") != strings.Join(wantPrimary, "|") {
+		t.Fatalf("primary tailscale call = %v, want %v", calls[0], wantPrimary)
+	}
+	if strings.Join(calls[1], "|") != strings.Join(wantLegacy, "|") {
+		t.Fatalf("legacy tailscale call = %v, want %v", calls[1], wantLegacy)
+	}
+	if !strings.Contains(stderr.String(), "warning: tailscale serve --bg --set-path /flightdeck") {
+		t.Fatalf("expected non-fatal warning for /flightdeck mount in stderr, got:\n%s", stderr.String())
 	}
 }
 

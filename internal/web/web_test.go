@@ -833,51 +833,80 @@ func TestServerBasePathRouting(t *testing.T) {
 	}
 	id := ApprovalID("local", "FD-App", "blk-1", "permission", "1")
 
-	srv := NewServer(Config{BasePath: "/flightdeck"}, ServerDependencies{
+	srv := NewServer(Config{BasePath: "/bsq"}, ServerDependencies{
 		Approvals:     eng,
-		StaticHandler: NewStaticHandlerWithBasePath("/flightdeck"),
+		StaticHandler: NewStaticHandlerWithBasePath("/bsq"),
 	})
 	defer srv.SSE().Close()
 
-	// 1. Direct /flightdeck redirects to /flightdeck/ preserving query.
-	redirReq := httptest.NewRequest(http.MethodGet, "/flightdeck?tab=inbox&approval=1", nil)
+	// 1. Direct /bsq redirects to /bsq/ preserving query.
+	redirReq := httptest.NewRequest(http.MethodGet, "/bsq?tab=inbox&approval=1", nil)
 	redirReq.Host = "127.0.0.1:19501"
 	redirRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(redirRec, redirReq)
 	if redirRec.Code != http.StatusMovedPermanently {
-		t.Fatalf("GET /flightdeck: status = %d, want 301", redirRec.Code)
+		t.Fatalf("GET /bsq: status = %d, want 301", redirRec.Code)
 	}
-	if loc := redirRec.Header().Get("Location"); loc != "/flightdeck/?tab=inbox&approval=1" {
-		t.Fatalf("GET /flightdeck: Location = %q, want /flightdeck/?tab=inbox&approval=1", loc)
+	if loc := redirRec.Header().Get("Location"); loc != "/bsq/?tab=inbox&approval=1" {
+		t.Fatalf("GET /bsq: Location = %q, want /bsq/?tab=inbox&approval=1", loc)
 	}
 
-	// 2. Direct /flightdeck/ serves index.html, /flightdeck/sw.js serves SW with Service-Worker-Allowed.
-	idxReq := httptest.NewRequest(http.MethodGet, "/flightdeck/", nil)
+	// 2. Direct /bsq/ serves index.html, /bsq/sw.js serves SW with Service-Worker-Allowed.
+	idxReq := httptest.NewRequest(http.MethodGet, "/bsq/", nil)
 	idxReq.Host = "127.0.0.1:19501"
 	idxRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(idxRec, idxReq)
 	if idxRec.Code != http.StatusOK || !strings.Contains(idxRec.Body.String(), `src="./app.js"`) {
-		t.Fatalf("GET /flightdeck/: status=%d body_has_app=%v", idxRec.Code, strings.Contains(idxRec.Body.String(), `src="./app.js"`))
+		t.Fatalf("GET /bsq/: status=%d body_has_app=%v", idxRec.Code, strings.Contains(idxRec.Body.String(), `src="./app.js"`))
 	}
 
-	swReq := httptest.NewRequest(http.MethodGet, "/flightdeck/sw.js", nil)
+	swReq := httptest.NewRequest(http.MethodGet, "/bsq/sw.js", nil)
 	swReq.Host = "127.0.0.1:19501"
 	swRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(swRec, swReq)
 	if swRec.Code != http.StatusOK {
-		t.Fatalf("GET /flightdeck/sw.js: status=%d", swRec.Code)
+		t.Fatalf("GET /bsq/sw.js: status=%d", swRec.Code)
 	}
-	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/flightdeck/" {
-		t.Fatalf("GET /flightdeck/sw.js: Service-Worker-Allowed = %q, want /flightdeck/", swa)
+	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/bsq/" {
+		t.Fatalf("GET /bsq/sw.js: Service-Worker-Allowed = %q, want /bsq/", swa)
 	}
 
-	// 3. Direct /flightdeck/api/v1/health and POST /flightdeck/api/v1/approvals/{id}/resolve work.
-	hReq := httptest.NewRequest(http.MethodGet, "/flightdeck/api/v1/health", nil)
-	hReq.Host = "127.0.0.1:19501"
-	hRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(hRec, hReq)
-	if hRec.Code != http.StatusOK {
-		t.Fatalf("GET /flightdeck/api/v1/health: status=%d", hRec.Code)
+	// 3. Legacy /flightdeck dual-prefix: navigation redirects cleanly to /bsq/, while API & SW alias directly.
+	for _, tc := range []struct {
+		path     string
+		wantCode int
+		wantLoc  string
+	}{
+		{"/flightdeck?tab=inbox&approval=1", http.StatusFound, "/bsq/?tab=inbox&approval=1"},
+		{"/flightdeck/?tab=inbox", http.StatusFound, "/bsq/?tab=inbox"},
+		{"/flightdeck/inbox?foo=bar", http.StatusFound, "/bsq/inbox?foo=bar"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Host = "127.0.0.1:19501"
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != tc.wantCode || rec.Header().Get("Location") != tc.wantLoc {
+			t.Fatalf("GET %s: status=%d loc=%q, want %d %q", tc.path, rec.Code, rec.Header().Get("Location"), tc.wantCode, tc.wantLoc)
+		}
+	}
+
+	legacySWReq := httptest.NewRequest(http.MethodGet, "/flightdeck/sw.js", nil)
+	legacySWReq.Host = "127.0.0.1:19501"
+	legacySWRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(legacySWRec, legacySWReq)
+	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v6") {
+		t.Fatalf("GET /flightdeck/sw.js: status=%d", legacySWRec.Code)
+	}
+
+	// 4. Direct /bsq/api/v1/health and legacy /flightdeck/api/v1/* work directly.
+	for _, hp := range []string{"/bsq/api/v1/health", "/flightdeck/api/v1/health"} {
+		hReq := httptest.NewRequest(http.MethodGet, hp, nil)
+		hReq.Host = "127.0.0.1:19501"
+		hRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(hRec, hReq)
+		if hRec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d", hp, hRec.Code)
+		}
 	}
 
 	postReq := httptest.NewRequest(http.MethodPost, "/flightdeck/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve"}`))
@@ -891,13 +920,13 @@ func TestServerBasePathRouting(t *testing.T) {
 		t.Fatalf("POST /flightdeck/api/v1/approvals/%s/resolve: status=%d body=%s", id, postRec.Code, postRec.Body.String())
 	}
 
-	// 4. Stripped requests (as forwarded by `tailscale serve --set-path /flightdeck`) also work.
+	// 5. Stripped requests (as forwarded by `tailscale serve --set-path /bsq`) also work.
 	for _, tc := range []struct {
 		path    string
 		wantSWA string
 	}{
 		{"/", ""},
-		{"/sw.js", "/flightdeck/"},
+		{"/sw.js", "/bsq/"},
 		{"/api/v1/health", ""},
 	} {
 		req := httptest.NewRequest(http.MethodGet, tc.path, nil)

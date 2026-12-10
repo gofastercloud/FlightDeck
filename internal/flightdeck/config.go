@@ -316,8 +316,10 @@ const (
 
 	// EnvWebBasePath configures the URL base path for `flightdeck web`.
 	EnvWebBasePath = "FLIGHTDECK_WEB_BASE_PATH"
-	// DefaultWebBasePath is the default URL base path for `flightdeck web`.
-	DefaultWebBasePath = "/flightdeck"
+	// DefaultWebBasePath is the default URL base path for `bsq web` / `flightdeck web`.
+	DefaultWebBasePath = "/bsq"
+	// LegacyWebBasePath is the legacy URL base path retained for seamless compatibility.
+	LegacyWebBasePath = "/flightdeck"
 
 	// EnvWebPollInterval configures the fleet and approval polling cadence for `flightdeck web serve`.
 	EnvWebPollInterval = "FLIGHTDECK_WEB_POLL_INTERVAL"
@@ -770,8 +772,8 @@ func ValidateWebBiometric(raw string) (string, error) {
 	}
 }
 
-// NormalizeWebBasePath normalises and validates the URL base path for `flightdeck web`.
-// Empty input returns DefaultWebBasePath ("/flightdeck"). "/" is preserved for
+// NormalizeWebBasePath normalises and validates the URL base path for `bsq web`.
+// Empty input returns DefaultWebBasePath ("/bsq"). "/" is preserved for
 // explicit root mounts; all other non-empty paths get a leading "/" and have
 // trailing "/" stripped. Path traversal (".."), whitespace, and query/fragment
 // characters are rejected.

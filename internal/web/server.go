@@ -214,8 +214,41 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	return s
 }
 
+func stripURLPrefix(r *http.Request, prefix string) *http.Request {
+	r2 := r.Clone(r.Context())
+	urlCopy := *r.URL
+	urlCopy.Path = strings.TrimPrefix(r.URL.Path, prefix)
+	if urlCopy.Path == "" {
+		urlCopy.Path = "/"
+	}
+	if r.URL.RawPath != "" && strings.HasPrefix(r.URL.RawPath, prefix) {
+		urlCopy.RawPath = strings.TrimPrefix(r.URL.RawPath, prefix)
+		if urlCopy.RawPath == "" {
+			urlCopy.RawPath = "/"
+		}
+	}
+	r2.URL = &urlCopy
+	return r2
+}
+
+func isLegacyStaticAssetPath(sub string) bool {
+	if strings.HasPrefix(sub, "/icons/") {
+		return true
+	}
+	switch sub {
+	case "/sw.js", "/manifest.webmanifest", "/app.js", "/styles.css", "/apple-touch-icon.png":
+		return true
+	default:
+		return false
+	}
+}
+
 func basePathHandler(basePath string, next http.Handler) http.Handler {
 	prefix := basePath + "/"
+	legacy := flightdeck.LegacyWebBasePath
+	legacyPrefix := legacy + "/"
+	enableLegacyAlias := basePath == flightdeck.DefaultWebBasePath
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == basePath {
@@ -232,21 +265,41 @@ func basePathHandler(basePath string, next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(p, prefix) {
-			r2 := r.Clone(r.Context())
-			urlCopy := *r.URL
-			urlCopy.Path = strings.TrimPrefix(p, basePath)
-			if urlCopy.Path == "" {
-				urlCopy.Path = "/"
-			}
-			if r.URL.RawPath != "" && strings.HasPrefix(r.URL.RawPath, basePath) {
-				urlCopy.RawPath = strings.TrimPrefix(r.URL.RawPath, basePath)
-				if urlCopy.RawPath == "" {
-					urlCopy.RawPath = "/"
-				}
-			}
-			r2.URL = &urlCopy
-			next.ServeHTTP(w, r2)
+			next.ServeHTTP(w, stripURLPrefix(r, basePath))
 			return
+		}
+		if enableLegacyAlias {
+			if p == legacy || p == legacyPrefix {
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					w.Header().Set("Allow", "GET, HEAD")
+					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+					return
+				}
+				target := prefix
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+				return
+			}
+			if strings.HasPrefix(p, legacyPrefix) {
+				sub := strings.TrimPrefix(p, legacy)
+				if sub == "/api" || strings.HasPrefix(sub, "/api/") || isLegacyStaticAssetPath(sub) {
+					next.ServeHTTP(w, stripURLPrefix(r, legacy))
+					return
+				}
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					w.Header().Set("Allow", "GET, HEAD")
+					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+					return
+				}
+				target := basePath + sub
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

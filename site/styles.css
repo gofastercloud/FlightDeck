@@ -226,6 +226,8 @@ code {
 
 .logo-mark {
   color: var(--accent);
+  border-radius: 6px;
+  object-fit: cover;
 }
 
 .site-nav {
@@ -1369,6 +1371,11 @@ code {
 
 .footer-links a:hover {
   color: var(--accent);
+}
+
+.hero-banner {
+  max-width: 920px;
+  margin: 0 auto 2rem;
 }
 
 /* Media frames & screenshots */
