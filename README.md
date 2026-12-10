@@ -37,14 +37,17 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
 
 - **Pure PM Mode (`bsq up --pm --project <X>`):** Launches a 4-pane `FD-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` via `bsq issues --project <X>`). Pure PM coordinates across project sessions via `bsq fleet` and tracks dependencies in Master-repo GitHub Issues — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
 - **Multi-Tab Project Sessions:** Running `bsq up --project <X>` on a Rex host where `FD-PM-<X>` is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `FD-PM-<X>` (pass `--standalone` or set `BSQ_STANDALONE=1` / `FLIGHTDECK_STANDALONE=1` for a separate `FD-<repo>` session).
-- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session FD-<repo>] [--yolo]` (or use the Rex Command Palette action `"FlightDeck: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `FD-PM-<X>` if needed, and move the live window into `FD-PM-<X>` as a `<repo>` tab with zero agent restarts.
+- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session FD-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `FD-PM-<X>` if needed, and move the live window into `FD-PM-<X>` as a `<repo>` tab with zero agent restarts.
 - **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` (falling back to legacy `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` if present) with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
 - **Cross-Project Retro (`bsq retro` / `bsq fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
+- **Executive Summary & Scoped Stats (`bsq summary` & `bsq stats`):**
+  - `bsq summary [N]` renders a concise **Shipped**, **In Flight**, and **Up Next** brief for a single repo or across all repos in a `--project <X>` fleet (`--repo`, `--workdir`, `--json`, `-n N`).
+  - `bsq stats` aggregates Delivery, Critic Quality & Rework, Layer-1 Automated Code Quality, and Tokens & Efficiency across `--scope repo|project|user|team` (`--project`, `--since 24h|7d|30d|all`, `--json`).
 
 ## Hardened Factory & Merge Queue
 
 - **Mechanical `PreToolUse` Grants (`bsq grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Adversarial Critic (`bsq review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes.
+- **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
 - **Crash-Durable Run Ledger & Watchdog (`bsq ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `bsq reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
 - **Pluggable Linters (`bsq lint`):** Auto-detected adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`), and JS/TS (`biome`/`eslint`, `tsc --noEmit`) plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push`:
@@ -70,7 +73,7 @@ bsq acorn check studio-density .      # run deterministic Layer-1 cartridge chec
 | `press` | Long-form books & technical monographs (`chapters/ch-XX.{qmd,typ}`) | Locked style bible & glossary | Blind Continuity & Copy Critic + optional `vale` / `typst` / `quarto` |
 | `studio` | Executive decks & visual explainers (`slides/NN-<section>.md`, `charts/*.svg`, `panels/level-N.js`) | Locked `theme/*` | Blind Pyramid Principle Exec Critic + `studio-density` (`<=5` bullets, `<=45` words/slide) + `studio-overflow` (`BSQ_PORT_HTTP`) |
 
-Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins.
+Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins. For reproducible local demo footage (`vhs` + `ffmpeg` via `demo-builder`), see [demos/acorns/README.md](demos/acorns/README.md).
 
 ## Always-On Watch, Orders, GitHub App & Org Packs
 
@@ -87,7 +90,7 @@ Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DI
 
 ## Tailscale Push Approval PWA (`bsq web`)
 
-`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment) with a dual-channel approval engine, pure-stdlib Web Push notifications, and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
+`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment) with a dual-channel approval engine, a live **Stats** view (`/api/stats` — Delivery, Critic Quality & Rework, Layer-1 Automated Code Quality, and Tokens & Efficiency), pure-stdlib Web Push notifications, and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
 
 ```bash
 bsq web init                       # Initialise VAPID keys and push store
@@ -100,25 +103,25 @@ bsq web daemon --install           # Install launchd (macOS) or systemd --user (
 
 - **Atomic Layout & In-Place Reset:** `bsq up` provisions panes atomically, `bsq reset [orchestrator|agents|fleet|prs|issues|tests]` replaces a single pane in-place, `bsq review` toggles floating review drawers (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or custom commands), and `bsq clip` opens an unwrapped command-snippet / last-response copy drawer (`--set`, `--copy`, `--last-response`, `--drawer`, `--host`).
 - **Rex Skill Bridge:** BorderSquirrel wraps routine `rex` calls for you, and `bsq install` automatically bridges Superlogical's `rex` skill if `rex skill setup` is installed.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `bsq install` writes `$XDG_CONFIG_HOME/rex/flightdeck.lua`. Add `require("flightdeck")` to `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, Command Palette actions, and the `ctrl+alt+d` leader key mode:
+- **Rex Lua Module (`bordersquirrel.lua`):** `bsq install` writes `$XDG_CONFIG_HOME/rex/bordersquirrel.lua` alongside a backwards-compatible `flightdeck.lua` shim. Add `require("bordersquirrel")` (or keep `require("flightdeck")`) in `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, `BorderSquirrel:` Command Palette actions, and the `ctrl+alt+d` leader key mode:
 
 | Leader Sequence | Command Palette Action | Description |
 | :--- | :--- | :--- |
-| `ctrl+alt+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
-| `ctrl+alt+d` then `w` | `flightdeck_workspaces` | Open workspace switcher / searchable repo picker |
-| `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new BorderSquirrel workspace (YOLO) |
-| `ctrl+alt+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
-| `ctrl+alt+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
-| `ctrl+alt+d` then `i` | `flightdeck_refresh_issues` | Refresh `issues` pane |
-| `ctrl+alt+d` then `r` | `flightdeck_refresh_all` | Refresh `tests`, `prs`, and `issues` panes |
-| `ctrl+alt+d` then `d` | `flightdeck_review_toggle` | Toggle floating review layer |
-| `ctrl+alt+d` then `x` | `flightdeck_review_close` | Close floating review layer |
-| `ctrl+alt+d` then `c` | `flightdeck_rotate_cto` | Rotate `cto` worker |
-| `ctrl+alt+d` then `s` | `flightdeck_clip_drawer` | Open Command Snippet / Copy Drawer |
-| `ctrl+alt+d` then `l` | `flightdeck_clip_last_response` | Copy last orchestrator response |
-| `ctrl+alt+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board drawer |
-| `ctrl+alt+d` then `o` | `flightdeck_reset_orchestrator` | Reset `orchestrator` pane in-place |
-| `ctrl+alt+d` then `h` | `flightdeck_shortcuts` | Open interactive keyboard shortcuts cheat sheet |
+| `ctrl+alt+d` then `a` | `bordersquirrel_escalations` | Jump to active escalations |
+| `ctrl+alt+d` then `w` | `bordersquirrel_workspaces` | Open workspace switcher / searchable repo picker |
+| `ctrl+alt+d` then `y` | `bordersquirrel_launch_yolo` | Launch new BorderSquirrel workspace (YOLO) |
+| `ctrl+alt+d` then `t` | `bordersquirrel_refresh_tests` | Refresh `tests` pane |
+| `ctrl+alt+d` then `p` | `bordersquirrel_refresh_prs` | Refresh `prs` pane |
+| `ctrl+alt+d` then `i` | `bordersquirrel_refresh_issues` | Refresh `issues` pane |
+| `ctrl+alt+d` then `r` | `bordersquirrel_refresh_all` | Refresh `tests`, `prs`, and `issues` panes |
+| `ctrl+alt+d` then `d` | `bordersquirrel_review_toggle` | Toggle floating review layer |
+| `ctrl+alt+d` then `x` | `bordersquirrel_review_close` | Close floating review layer |
+| `ctrl+alt+d` then `c` | `bordersquirrel_rotate_cto` | Rotate `cto` worker |
+| `ctrl+alt+d` then `s` | `bordersquirrel_clip_drawer` | Open Command Snippet / Copy Drawer |
+| `ctrl+alt+d` then `l` | `bordersquirrel_clip_last_response` | Copy last orchestrator response |
+| `ctrl+alt+d` then `b` | `bordersquirrel_fleet_board` | Open Hidden Fleet Board drawer |
+| `ctrl+alt+d` then `o` | `bordersquirrel_reset_orchestrator` | Reset `orchestrator` pane in-place |
+| `ctrl+alt+d` then `h` | `bordersquirrel_shortcuts` | Open interactive keyboard shortcuts cheat sheet |
 
 ## Quickstart & Installation
 
@@ -176,12 +179,15 @@ bsq issues [--project myproj] [--all-repos] [--once]
 bsq prs [--project myproj] [--once]
 bsq tests [--once .]
 bsq dash [--once] [--json]
-bsq doctor [--remote <host>] [--backend agy|claude]
+bsq doctor [--remote <host>] [--backend agy|claude] [--acorn <name>]
+bsq summary [N] [--project myproj] [--repo owner/repo] [--json]
+bsq stats [--scope repo|project|user|team] [--project myproj] [--since 24h|7d|30d|all] [--json]
 bsq retro [--last 2] [--json|--jsonl]
 
 # Hardened Controls, Review & Snippets
 bsq acorn <list|show|check>
 bsq grant <init-key|issue|verify|show>
+bsq verify-and-land <PR#> [--dry-run]
 bsq mq <enqueue|status|run|eject|pause|resume>
 bsq ledger <tail|snapshot|compact|replay>
 bsq lint [--workdir .] [--org-pack DIR] [--changed-only] [--skip-builtin] [--json]
