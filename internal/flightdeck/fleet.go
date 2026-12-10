@@ -62,13 +62,18 @@ func ResolveProject(explicit, workdir string, getenv func(string) string) (strin
 // SessionMeta stores local metadata for a FlightDeck Rex session so fleet
 // discovery and `flightdeck ls` can map sessions to projects, roles, and repos.
 type SessionMeta struct {
-	Session   string    `json:"session"`
-	Project   string    `json:"project,omitempty"`
-	Role      string    `json:"role,omitempty"` // "orchestrator" or "pm"
-	Workspace string    `json:"workspace,omitempty"`
-	Repos     []string  `json:"repos,omitempty"`
-	Backend   string    `json:"backend,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Session     string    `json:"session"`
+	Project     string    `json:"project,omitempty"`
+	Role        string    `json:"role,omitempty"` // "orchestrator" or "pm"
+	Workspace   string    `json:"workspace,omitempty"`
+	Repos       []string  `json:"repos,omitempty"`
+	Backend     string    `json:"backend,omitempty"`
+	Yolo        bool      `json:"yolo,omitempty"`
+	CosModel    string    `json:"cos_model,omitempty"`
+	CtoModel    string    `json:"cto_model,omitempty"`
+	WorkerModel string    `json:"worker_model,omitempty"`
+	MergePolicy string    `json:"merge_policy,omitempty"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // SessionMetaDir returns the directory where per-session metadata JSON files
@@ -352,6 +357,7 @@ type FleetSession struct {
 	TestsStatus    string   `json:"tests_status,omitempty"` // PASS | FAIL | TIMEOUT | RUNNING | NONE
 	Escalation     string   `json:"escalation,omitempty"`
 	LatestStatus   string   `json:"latest_status,omitempty"`
+	UnreadMessages int      `json:"unread_messages,omitempty"`
 }
 
 // UnreachableHost records a Rex host that failed to respond during discovery.
@@ -553,6 +559,11 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 
 		if host == "local" {
 			enrichLocalSession(&fs, backend, brainDir, claudeDir)
+			if fs.Project != "" {
+				if unread, err := ReadUnreadFleetMessages(fs.Project, fs.Session, false); err == nil {
+					fs.UnreadMessages = len(unread)
+				}
+			}
 		} else if agentsID := blocks["agents"]; agentsID != "" {
 			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
 				applyAgentsProgramStatus(&fs, raw)
@@ -970,6 +981,8 @@ func RenderFleetDash(report FleetReport, width int) string {
 			detail := truncateFleetCol(formatStatusOrAlert(s), cols.status)
 			if s.State == "approval_needed" {
 				detail = "\033[33m" + detail + "\033[0m"
+			} else if s.UnreadMessages > 0 {
+				detail = "\033[36m" + detail + "\033[0m"
 			}
 			fmt.Fprintf(&b, dataFmt,
 				truncateFleetCol(s.Host, cols.host),
@@ -1073,16 +1086,27 @@ func formatAgentsSummary(s FleetSession) string {
 }
 
 func formatStatusOrAlert(s FleetSession) string {
+	var base string
 	if s.State == "approval_needed" {
 		if s.Escalation != "" {
-			return "▲ APPROVAL NEEDED: " + s.Escalation
+			base = "▲ APPROVAL NEEDED: " + s.Escalation
+		} else {
+			base = "▲ APPROVAL NEEDED"
 		}
-		return "▲ APPROVAL NEEDED"
+	} else if s.LatestStatus != "" {
+		base = singleLineSummary(s.LatestStatus, 60)
 	}
-	if s.LatestStatus != "" {
-		return singleLineSummary(s.LatestStatus, 60)
+	if s.UnreadMessages > 0 {
+		badge := fmt.Sprintf("%d unread", s.UnreadMessages)
+		if base == "" {
+			return badge
+		}
+		return badge + " · " + base
 	}
-	return "-"
+	if base == "" {
+		return "-"
+	}
+	return base
 }
 
 func formatANSIState(state string, width int) string {

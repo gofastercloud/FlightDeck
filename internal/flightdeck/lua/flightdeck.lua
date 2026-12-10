@@ -650,6 +650,23 @@ rex.action({
   end,
 })
 
+rex.action({
+  name = "flightdeck_reset_orchestrator",
+  title = "FlightDeck: Reset Orchestrator Pane",
+  category = "FlightDeck",
+  run = function()
+    local view = rex.session.view{}
+    local cmd = { flightdeck_bin, "reset" }
+    local session_label = (view and view.session_label) or (view and view.label) or os.getenv("FLIGHTDECK_SESSION")
+    if session_label and session_label ~= "" then
+      table.insert(cmd, "--session")
+      table.insert(cmd, session_label)
+    end
+    table.insert(cmd, "orchestrator")
+    rex.exec(cmd, { timeout = 15 })
+  end,
+})
+
 -- Exclusive leader key mode for FlightDeck actions.
 rex.mode("flightdeck", { exclusive = true })
 rex.bind(current_leader, "client.mode.enter", { name = "flightdeck", once = true })
@@ -665,6 +682,7 @@ rex.bind("flightdeck/c", "flightdeck_rotate_cto")
 rex.bind("flightdeck/s", "flightdeck_clip_drawer")
 rex.bind("flightdeck/l", "flightdeck_clip_last_response")
 rex.bind("flightdeck/b", "flightdeck_fleet_board")
+rex.bind("flightdeck/o", "flightdeck_reset_orchestrator")
 rex.bind("flightdeck/enter", "client.mode.exit")
 rex.bind("flightdeck/escape", "client.mode.exit")
 

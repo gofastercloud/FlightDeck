@@ -504,13 +504,18 @@ func RunUp(opts UpOptions) error {
 		role = "orchestrator"
 	}
 	_ = WriteSessionMeta(SessionMeta{
-		Session:   session,
-		Project:   opts.Project,
-		Role:      role,
-		Workspace: absDir,
-		Repos:     repos,
-		Backend:   string(backend),
-		UpdatedAt: time.Now().UTC(),
+		Session:     session,
+		Project:     opts.Project,
+		Role:        role,
+		Workspace:   absDir,
+		Repos:       repos,
+		Backend:     string(backend),
+		Yolo:        opts.YOLO,
+		CosModel:    cosModel,
+		CtoModel:    ctoModel,
+		WorkerModel: workerModel,
+		MergePolicy: string(mergePolicy),
+		UpdatedAt:   time.Now().UTC(),
 	})
 
 	if opts.PM {
