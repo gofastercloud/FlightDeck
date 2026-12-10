@@ -1,0 +1,73 @@
+{
+  "name": "studio",
+  "version": "0.9.0",
+  "description": "Executive deck & visual explainer factory with locked theme, sharded slides/charts/panels, deterministic density budget, BSQ_PORT_HTTP preview, and Pyramid Principle Critic",
+  "artifact_mode": "document",
+  "grant_defaults": {
+    "read_only_repo": false,
+    "locked_globs": [
+      "theme/*"
+    ]
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "studio-density",
+        "command": "bsq",
+        "args": ["acorn", "check", "studio-density", "."],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": ["slides/**/*.md"]
+      },
+      {
+        "name": "marp",
+        "command": "marp",
+        "args": ["--no-config-file", "slides"],
+        "severity": "advisory",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": ["slides/**/*.md"]
+      },
+      {
+        "name": "slidev",
+        "command": "slidev",
+        "args": ["build"],
+        "severity": "advisory",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": ["slides/**/*.md"]
+      },
+      {
+        "name": "studio-overflow",
+        "command": "bsq",
+        "args": ["acorn", "check", "studio-overflow", "."],
+        "severity": "advisory",
+        "optional": true,
+        "format": "line",
+        "patterns": ["slides/**/*.md"]
+      }
+    ]
+  },
+  "runtime": {
+    "preview_port": true,
+    "watchdog_active_procs": ["marp", "slidev", "node", "vite", "chromium", "chrome"],
+    "doctor_binaries": [
+      {
+        "name": "marp",
+        "required": false,
+        "install": "npm install -g @marp-team/marp-cli (Markdown slide builder)"
+      },
+      {
+        "name": "slidev",
+        "required": false,
+        "install": "npm install -g @slidev/cli (interactive slide deck runner)"
+      },
+      {
+        "name": "chromium",
+        "required": false,
+        "install": "brew install --cask chromium (headless overflow verification on BSQ_PORT_HTTP)"
+      }
+    ]
+  }
+}
