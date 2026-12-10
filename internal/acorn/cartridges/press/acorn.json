@@ -1,0 +1,67 @@
+{
+  "name": "press",
+  "version": "0.9.0",
+  "description": "Technical publishing & whitepaper factory with locked style bible/glossary, sharded chapters, Vale/Typst/Quarto verification, and blind Continuity & Copy Critic",
+  "artifact_mode": "document",
+  "grant_defaults": {
+    "read_only_repo": false,
+    "locked_globs": [
+      "bible/style-sheet.md",
+      "bible/glossary.yaml",
+      ".vale.ini",
+      "styles/*.yml"
+    ]
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "vale",
+        "command": "vale",
+        "args": ["chapters"],
+        "severity": "blocking",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": ["chapters/**/*.qmd", "chapters/**/*.md"]
+      },
+      {
+        "name": "typst",
+        "command": "typst",
+        "args": ["compile", "main.typ"],
+        "severity": "blocking",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": ["**/*.typ"]
+      },
+      {
+        "name": "quarto",
+        "command": "quarto",
+        "args": ["render", "--execute"],
+        "severity": "blocking",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": ["**/*.qmd"]
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": ["vale", "typst", "quarto", "pandoc"],
+    "doctor_binaries": [
+      {
+        "name": "vale",
+        "required": false,
+        "install": "brew install vale (prose style linter)"
+      },
+      {
+        "name": "typst",
+        "required": false,
+        "install": "brew install typst (typesetting compiler)"
+      },
+      {
+        "name": "quarto",
+        "required": false,
+        "install": "brew install --cask quarto (computational publishing)"
+      }
+    ]
+  }
+}
