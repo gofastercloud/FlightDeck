@@ -62,10 +62,11 @@ type PendingApproval struct {
 	OpenedAt    time.Time  `json:"opened_at"`
 	GraceUntil  time.Time  `json:"grace_until"`
 	PushSent    bool       `json:"push_sent"`
-	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
-	ResolvedVia string     `json:"resolved_via,omitempty"` // "" | "web" | "rex_terminal"
-	ResolvedBy  string     `json:"resolved_by,omitempty"`
-	Resolution  string              `json:"resolution,omitempty"`
+	ResolvedAt        *time.Time          `json:"resolved_at,omitempty"`
+	ResolvedVia       string              `json:"resolved_via,omitempty"` // "" | "web" | "rex_terminal"
+	ResolvedBy        string              `json:"resolved_by,omitempty"`
+	ResolvedPrincipal *Principal          `json:"resolved_principal,omitempty"`
+	Resolution        string              `json:"resolution,omitempty"`
 	Project     string              `json:"project,omitempty"`
 	Biometric   *BiometricChallenge `json:"biometric,omitempty"`
 }
@@ -124,9 +125,11 @@ type ResolveRequest struct {
 	Action          string `json:"action"` // approve | deny | choice | text
 	Choice          string `json:"choice,omitempty"`
 	Text            string `json:"text,omitempty"`
-	ExpectedHeadSHA string             `json:"expected_head_sha,omitempty"`
-	Actor           string             `json:"actor,omitempty"`
-	WebAuthn        *WebAuthnAssertion `json:"webauthn,omitempty"`
+	ExpectedHeadSHA   string             `json:"expected_head_sha,omitempty"`
+	Actor             string             `json:"actor,omitempty"`
+	WebAuthn          *WebAuthnAssertion `json:"webauthn,omitempty"`
+	Approver          *Principal         `json:"-"`
+	BiometricVerified bool               `json:"-"`
 }
 
 // ActionDispatcher sends the resolution response to the underlying target.
@@ -140,6 +143,7 @@ type ApprovalEngineConfig struct {
 	ApprovalGrace time.Duration
 	CaptureLines  int
 	Now           func() time.Time
+	OnResolved    func(ctx context.Context, approval PendingApproval, req ResolveRequest)
 }
 
 // ApprovalEngine polls Rex OSC 7501 and Escalation sources, enforces the
@@ -530,6 +534,10 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 	ap.ResolvedAt = &now
 	ap.ResolvedVia = ResolvedViaWeb
 	ap.ResolvedBy = actor
+	if req.Approver != nil {
+		pCopy := *req.Approver
+		ap.ResolvedPrincipal = &pCopy
+	}
 	ap.Resolution = summariseResolution(req)
 	out := *ap
 	e.mu.Unlock()
@@ -539,6 +547,9 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 	}
 	if e.sse != nil {
 		e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: out})
+	}
+	if e.cfg.OnResolved != nil {
+		e.cfg.OnResolved(ctx, out, req)
 	}
 	return out, nil
 }
@@ -796,11 +807,18 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		writeErrorJSON(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	if req.Actor == "" {
+	if p, ok := PrincipalFromContext(r.Context()); ok {
+		pCopy := p
+		req.Approver = &pCopy
+		if req.Actor == "" {
+			req.Actor = p.UserID
+		}
+	} else if req.Actor == "" {
 		if ident, ok := IdentityFromContext(r.Context()); ok {
 			req.Actor = ident.Login
 		}
 	}
+	req.BiometricVerified = false
 
 	if s.webauthn != nil {
 		if ap, ok := s.approvals.Get(id); ok && ap.ResolvedAt == nil && s.webauthn.RequiresBiometric(ap.Kind, req.Action) {
@@ -808,6 +826,7 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 				writeErrorJSON(w, http.StatusUnauthorized, err.Error())
 				return
 			}
+			req.BiometricVerified = true
 		}
 	}
 

@@ -148,6 +148,10 @@ const (
 	// DefaultStrictPolicy is the default strict policy enforcement behaviour.
 	DefaultStrictPolicy = true
 
+	// EnvOrgPackDir configures an optional read-only organisation pack directory
+	// providing monotonic policy, critic rubric, linters, and skills.
+	EnvOrgPackDir = "BSQ_ORG_PACK_DIR"
+
 	// --- P1.1: Zero-Context Adversarial Critic ---
 
 	// EnvCriticEnabled controls whether the zero-context adversarial critic pass is enabled.
@@ -971,6 +975,13 @@ func ResolveCoSWarnCtx(explicit int64, workdir string, getenv func(string) strin
 // `bsq verify-and-land` using 6-tier precedence.
 func ResolveVerifyLandMaxBounces(explicit int64, workdir string, getenv func(string) string) int64 {
 	return ResolveInt64Config(explicit, workdir, EnvVerifyLandMaxBounces, DefaultVerifyLandMaxBounces, getenv)
+}
+
+// ResolveOrgPackDir resolves the optional organisation pack directory using
+// 6-tier precedence (explicit -> BSQ_ORG_PACK_DIR -> FLIGHTDECK_ORG_PACK_DIR ->
+// .bsq.env -> .flightdeck.env -> "").
+func ResolveOrgPackDir(explicit, workdir string, getenv func(string) string) string {
+	return ResolveStringConfig(explicit, workdir, EnvOrgPackDir, "", getenv)
 }
 
 // ResolveRuntime resolves and validates the execution runtime ("rex" or "headless")

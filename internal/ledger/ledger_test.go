@@ -138,6 +138,9 @@ func TestFsyncPolicies(t *testing.T) {
 	if !IsCriticalEvent(EventPRMerged) {
 		t.Fatalf("EventPRMerged should be critical")
 	}
+	if !IsCriticalEvent(EventApprovalResolved) {
+		t.Fatalf("EventApprovalResolved should be critical")
+	}
 
 	for _, policy := range []FsyncPolicy{FsyncAlways, FsyncCritical, FsyncNever} {
 		dir := filepath.Join(t.TempDir(), string(policy))

@@ -314,14 +314,14 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 	dispatcher := &ActionDispatcherAdapter{
 		Runner: runner,
 	}
-	approvals := web.NewApprovalEngine(web.ApprovalEngineConfig{
-		ApprovalGrace: cfg.PushDelay,
-		CaptureLines:  web.DefaultCaptureLines,
-	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
-
 	workspaceResolver := &FleetWorkspaceResolver{
 		Project: project,
 	}
+	approvals := web.NewApprovalEngine(web.ApprovalEngineConfig{
+		ApprovalGrace: cfg.PushDelay,
+		CaptureLines:  web.DefaultCaptureLines,
+		OnResolved:    NewApprovalLedgerSink(workspaceResolver, ""),
+	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
 	docsBackend := &web.RemoteDocBackend{
 		Local: &web.LocalDocBackend{
 			Resolver: workspaceResolver,

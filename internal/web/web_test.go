@@ -1148,3 +1148,52 @@ func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
 		}
 	})
 }
+
+func TestServerResolveApprovalStampsPrincipalAndTriggersOnResolved(t *testing.T) {
+	esc := &fakeEscalationSource{items: []EscalationItem{{
+		Key:     "esc:42",
+		Host:    "local",
+		Session: "FD-App",
+		Seq:     "42",
+		Agent:   "cto",
+		Tag:     "[approval]",
+		Reason:  "Merge PR #7",
+		HeadSHA: "abc1234",
+	}}}
+	disp := &fakeDispatcher{}
+	var callbackAP PendingApproval
+	var callbackReq ResolveRequest
+	eng := NewApprovalEngine(ApprovalEngineConfig{
+		OnResolved: func(_ context.Context, ap PendingApproval, req ResolveRequest) {
+			callbackAP = ap
+			callbackReq = req
+		},
+	}, nil, esc, disp, nil, nil)
+	if err := eng.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	id := ApprovalID("local", "FD-App", "", "escalation", "42")
+
+	srv := NewServer(Config{}, ServerDependencies{
+		Approvals: eng,
+		Authenticator: TailscaleWhoIsAuth{
+			TenantID: "acme",
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve","actor":"spoofed-actor"}`))
+	req.Host = "127.0.0.1:19501"
+	req.Header.Set("Origin", "http://127.0.0.1:19501")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Tailscale-User-Login", "alice@acme.io")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resolve status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if callbackAP.ResolvedPrincipal == nil || callbackAP.ResolvedPrincipal.OrgID != "acme" || callbackAP.ResolvedPrincipal.UserID != "alice@acme.io" {
+		t.Fatalf("expected authenticated Principal stamped on ResolvedPrincipal, got %+v", callbackAP.ResolvedPrincipal)
+	}
+	if callbackReq.Approver == nil || callbackReq.Approver.Email != "alice@acme.io" {
+		t.Fatalf("expected Approver in OnResolved callback, got %+v", callbackReq.Approver)
+	}
+}

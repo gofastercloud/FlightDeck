@@ -710,10 +710,11 @@ type MQGitRunner interface {
 
 // MQGHMergeOptions configures MQGHRunner.MergePR.
 type MQGHMergeOptions struct {
-	PRNumber int
-	Method   string
-	HeadSHA  string
-	Body     string
+	PRNumber   int
+	Method     string
+	HeadSHA    string
+	Body       string
+	ApprovedBy string
 }
 
 // MQGHChecksStatus represents the aggregate state of `gh pr checks`.
@@ -835,6 +836,31 @@ func (DefaultMQGHRunner) CheckPR(ctx context.Context, workdir string, prNumber i
 	return MQGHChecksFailed, outStr, nil
 }
 
+// FormatApprovedByTrailer sanitises approvedBy against CR/LF/control-character
+// injection and formats a `BSQ-Approved-By: <value>` git commit trailer.
+// Returns "" when approvedBy is empty after sanitisation.
+func FormatApprovedByTrailer(approvedBy string) string {
+	val := SanitiseTrailerValue(approvedBy)
+	if val == "" {
+		return ""
+	}
+	return "BSQ-Approved-By: " + val
+}
+
+func appendTrailerToBody(body, trailer string) string {
+	if strings.TrimSpace(trailer) == "" {
+		return body
+	}
+	trimmed := strings.TrimRight(body, "\r\n")
+	if trimmed == "" {
+		return trailer
+	}
+	if strings.Contains(trimmed, "\n\n") {
+		return trimmed + "\n" + trailer
+	}
+	return trimmed + "\n\n" + trailer
+}
+
 // BuildGHMergeArgs constructs the exact `gh pr merge` arguments enforcing Amendment 1.2
 // (--match-head-commit, --<method>, --body with trailers on squash/merge, and NEVER --delete-branch).
 func BuildGHMergeArgs(opts MQGHMergeOptions) []string {
@@ -849,8 +875,12 @@ func BuildGHMergeArgs(opts MQGHMergeOptions) []string {
 		"--" + method,
 		"--match-head-commit", opts.HeadSHA,
 	}
-	if (method == "squash" || method == "merge") && strings.TrimSpace(opts.Body) != "" {
-		args = append(args, "--body", opts.Body)
+	body := opts.Body
+	if trailer := FormatApprovedByTrailer(opts.ApprovedBy); trailer != "" {
+		body = appendTrailerToBody(body, trailer)
+	}
+	if (method == "squash" || method == "merge") && strings.TrimSpace(body) != "" {
+		args = append(args, "--body", body)
 	}
 	return args
 }
@@ -973,6 +1003,7 @@ type MQRunOptions struct {
 	YOLO            bool
 	VerifyCommands  []string
 	Session         string
+	ApprovedBy      string
 	Git             MQGitRunner
 	GH              MQGHRunner
 	CheckRunner     func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
@@ -1359,10 +1390,11 @@ func landBatch(
 		body := ExtractCommitTrailers(logText, item)
 
 		if err := ghRunner.MergePR(ctx, opts.Workdir, MQGHMergeOptions{
-			PRNumber: item.PRNumber,
-			Method:   cfg.MergeMethod,
-			HeadSHA:  item.HeadSHA,
-			Body:     body,
+			PRNumber:   item.PRNumber,
+			Method:     cfg.MergeMethod,
+			HeadSHA:    item.HeadSHA,
+			Body:       body,
+			ApprovedBy: opts.ApprovedBy,
 		}); err != nil {
 			ejectLandingFailure(ctx, opts, item, result, err)
 			return curBase, err

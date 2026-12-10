@@ -131,6 +131,7 @@ func Main(argv []string, version string) int {
 		workerModel := fs.String("worker-model", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
 		testCmd := fs.String("test-cmd", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
 		_ = fs.Parse(args)
 
@@ -202,6 +203,7 @@ func Main(argv []string, version string) int {
 			WorkerModel: *workerModel,
 			TestCmd:     *testCmd,
 			BlinktAddr:  *blinktAddr,
+			OrgPackDir:  strings.TrimSpace(*orgPackFlag),
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
@@ -403,8 +405,12 @@ func Main(argv []string, version string) int {
 		show := fs.Bool("show", false, "restore or open floating review layer")
 		closeLayer := fs.Bool("close", false, "close existing floating review layer")
 		replace := fs.Bool("replace", false, "replace existing floating review layer")
+		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for retro mode: agy or claude")
 		_ = fs.Parse(args)
+		if v := strings.TrimSpace(*orgPackFlag); v != "" {
+			_ = os.Setenv(flightdeck.EnvOrgPackDir, v)
+		}
 
 		actionCount := 0
 		action := flightdeck.ReviewToggle

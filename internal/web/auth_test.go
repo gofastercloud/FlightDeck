@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -79,7 +80,7 @@ func TestPrincipalContextRoundTrip(t *testing.T) {
 	want := Principal{TenantID: "t1", UserID: "u1"}
 	ctx := WithPrincipal(context.Background(), want)
 	got, ok := PrincipalFromContext(ctx)
-	if !ok || got != want {
+	if !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got (%+v, %v), want (%+v, true)", got, ok, want)
 	}
 }
@@ -155,7 +156,42 @@ func TestServerDefaultAndStrictAuthMiddleware(t *testing.T) {
 	if err := json.NewDecoder(authRec.Body).Decode(&body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body != observedPrincipal {
+	if !reflect.DeepEqual(body, observedPrincipal) {
 		t.Fatalf("body = %+v, want %+v", body, observedPrincipal)
+	}
+}
+
+func TestPrincipalOrgFieldsAndApprovedByTrailer(t *testing.T) {
+	noopP, err := (NoopAuthenticator{}).Authenticate(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil))
+	if err != nil {
+		t.Fatalf("NoopAuthenticator: %v", err)
+	}
+	if noopP.OrgID != "local" || noopP.EffectiveOrgID() != "local" || noopP.UserID != "local-operator" {
+		t.Fatalf("unexpected NoopAuthenticator principal: %+v", noopP)
+	}
+	if got := noopP.ApprovedByTrailer(); got != "local-operator (org=local)" {
+		t.Fatalf("NoopAuthenticator.ApprovedByTrailer() = %q", got)
+	}
+
+	// TailscaleWhoIsAuth populates OrgID and Email when login contains '@'.
+	tsReq := httptest.NewRequest(http.MethodGet, "http://node.ts.net/", nil)
+	tsReq.Header.Set("Tailscale-User-Login", "dave@example.com")
+	tsP, err := (TailscaleWhoIsAuth{TenantID: "acme"}).Authenticate(tsReq)
+	if err != nil {
+		t.Fatalf("TailscaleWhoIsAuth: %v", err)
+	}
+	if tsP.OrgID != "acme" || tsP.Email != "dave@example.com" {
+		t.Fatalf("unexpected Tailscale principal: %+v", tsP)
+	}
+
+	// Sanitise CR/LF injection in ApprovedByTrailer.
+	injected := Principal{
+		OrgID:  "acme\r\nEvil: 1",
+		UserID: "alice\nBSQ-Role: admin",
+		Email:  "alice@example.com\r",
+	}
+	trailer := injected.ApprovedByTrailer()
+	if trailer != "aliceBSQ-Role: admin <alice@example.com>" {
+		t.Fatalf("unexpected sanitised trailer: %q", trailer)
 	}
 }

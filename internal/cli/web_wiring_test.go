@@ -506,3 +506,50 @@ func TestBuildWebServeServerDocsNot501(t *testing.T) {
 		t.Fatalf("GET docs for unknown session: got %d, want 404 (%s)", rec.Code, rec.Body.String())
 	}
 }
+
+func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
+	ws := t.TempDir()
+	sink := NewApprovalLedgerSink(nil, ws)
+	ap := web.PendingApproval{
+		ID:          "ap-99",
+		Channel:     web.ChannelEscalation,
+		Host:        "local",
+		Session:     "FD-App",
+		BlockID:     "orchestrator",
+		ResolvedVia: web.ResolvedViaWeb,
+		Resolution:  "approved",
+		HeadSHA:     "deadbeef",
+		ResolvedPrincipal: &web.Principal{
+			OrgID:  "acme",
+			UserID: "alice",
+			Email:  "alice@acme.io",
+			Roles:  []string{"owner"},
+			Groups: []string{"platform"},
+		},
+	}
+	sink(context.Background(), ap, web.ResolveRequest{
+		Action:            "approve",
+		BiometricVerified: true,
+	})
+
+	store, _, err := ledger.Open(ledger.Options{Dir: flightdeck.ResolveLedgerDir(ws)})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	envs, _, err := store.ReadAll()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if len(envs) != 1 || envs[0].Type != ledger.EventApprovalResolved {
+		t.Fatalf("expected 1 EventApprovalResolved, got %+v", envs)
+	}
+	var payload ledger.ApprovalResolvedPayload
+	if err := json.Unmarshal(envs[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if payload.OrgID != "acme" || payload.UserID != "alice" || !payload.BiometricVerified {
+		t.Fatalf("unexpected ApprovalResolvedPayload: %+v", payload)
+	}
+}

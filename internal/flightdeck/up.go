@@ -169,6 +169,7 @@ type UpOptions struct {
 	BlinktAddr          string
 	SelfBin             string
 	MaxParallelBuilders int
+	OrgPackDir          string
 	RunID               string
 	PortLease           *PortLease
 	ScratchRoot         string
@@ -484,6 +485,9 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	if opts.RunID != "" {
 		orchEnv["FLIGHTDECK_RUN_ID"] = opts.RunID
 	}
+	if orgPackDir := strings.TrimSpace(opts.OrgPackDir); orgPackDir != "" {
+		orchEnv[EnvOrgPackDir] = orgPackDir
+	}
 	var orchCmd []string
 	if backend == BackendClaude {
 		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
@@ -784,6 +788,13 @@ func RunUp(opts UpOptions) error {
 
 	maxParallelBuilders := int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, getenv))
 	opts.MaxParallelBuilders = maxParallelBuilders
+
+	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
+	if opts.OrgPackDir != "" {
+		if _, err := SyncOrgPackSkills(opts.OrgPackDir, absDir); err != nil {
+			return err
+		}
+	}
 
 	if !opts.PM {
 		if recRes, recErr := ReconcileStartup(StartupReconcileOptions{

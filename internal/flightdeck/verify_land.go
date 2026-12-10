@@ -43,6 +43,7 @@ type VerifyAndLandOptions struct {
 	DryRun         bool
 	YOLO           bool
 	Session        string
+	ApprovedBy     string
 	Contract       *AcceptanceContract
 	VerifyCommands []string
 	Getenv         func(string) string
@@ -353,6 +354,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		YOLO:            yolo,
 		VerifyCommands:  opts.VerifyCommands,
 		Session:         opts.Session,
+		ApprovedBy:      opts.ApprovedBy,
 		Git:             opts.Git,
 		GH:              effectiveGH,
 		CheckRunner:     opts.CheckRunner,

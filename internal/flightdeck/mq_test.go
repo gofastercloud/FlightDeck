@@ -1091,3 +1091,30 @@ func TestRunMQ_YOLOSuppressesHumanApprovalAndEscalation(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildGHMergeArgs_ApprovedByTrailer(t *testing.T) {
+	// Empty ApprovedBy preserves exact existing behaviour.
+	baseArgs := BuildGHMergeArgs(MQGHMergeOptions{
+		PRNumber: 12,
+		Method:   "squash",
+		HeadSHA:  "abc123",
+	})
+	for _, a := range baseArgs {
+		if a == "--body" {
+			t.Fatalf("expected no --body when Body and ApprovedBy are empty, got %v", baseArgs)
+		}
+	}
+
+	// Non-empty ApprovedBy sanitises CR/LF and appends BSQ-Approved-By trailer.
+	withAppr := BuildGHMergeArgs(MQGHMergeOptions{
+		PRNumber:   12,
+		Method:     "squash",
+		HeadSHA:    "abc123",
+		Body:       "Merged PR #12 (feat/x)\n\nBSQ-Role: builder",
+		ApprovedBy: "Alice <alice@acme.io>\r\nEvil: injected",
+	})
+	joined := strings.Join(withAppr, " ")
+	if !strings.Contains(joined, "--body Merged PR #12 (feat/x)\n\nBSQ-Role: builder\nBSQ-Approved-By: Alice <alice@acme.io>Evil: injected") {
+		t.Fatalf("unexpected args with ApprovedBy: %v", withAppr)
+	}
+}

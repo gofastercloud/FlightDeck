@@ -889,6 +889,16 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			now = deps.now()
 		}
 		res = ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
+		var orgForbiddenGlobs []string
+		if orgPackDir := ResolveOrgPackDir("", workdir, env); orgPackDir != "" {
+			pack, orgErr := LoadOrgPack(orgPackDir)
+			if orgErr != nil {
+				res.FailClosed = true
+				res.DenyReason = fmt.Sprintf("org-pack load failed: %v", orgErr)
+			} else if pack != nil {
+				orgForbiddenGlobs = pack.Policy.ForbiddenGlobs
+			}
+		}
 		artifactDir := strings.TrimSpace(p.ArtifactDirectoryPath)
 		if artifactDir == "" {
 			artifactDir = strings.TrimSpace(p.ArtifactDirectorySnake)
@@ -908,6 +918,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			GrantKeyPath:      keyPath,
 			HomeDir:           strings.TrimSpace(env("HOME")),
 			XDGStateHome:      strings.TrimSpace(env("XDG_STATE_HOME")),
+			OrgForbiddenGlobs: orgForbiddenGlobs,
 		})
 	}
 
