@@ -1017,3 +1017,25 @@ func TestResolveOrgPackDir(t *testing.T) {
 		t.Fatalf("expected explicit flag precedence, got %q", got)
 	}
 }
+
+func TestEnvGHAppConstantsAndDualKeys(t *testing.T) {
+	cases := []struct {
+		got  string
+		want string
+	}{
+		{EnvGHAppID, "BSQ_GH_APP_ID"},
+		{EnvGHAppInstallationID, "BSQ_GH_APP_INSTALLATION_ID"},
+		{EnvGHAppPrivateKeyPath, "BSQ_GH_APP_PRIVATE_KEY_PATH"},
+		{EnvGHAppConfigDir, "BSQ_GH_APP_CONFIG_DIR"},
+		{EnvGHAppAPIBaseURL, "BSQ_GH_APP_API_BASE_URL"},
+	}
+	for _, tc := range cases {
+		if tc.got != tc.want {
+			t.Fatalf("constant = %q, want %q", tc.got, tc.want)
+		}
+		bsqKey, legacyKey := DualEnvKeys(tc.got)
+		if bsqKey != tc.want || legacyKey == "" {
+			t.Fatalf("DualEnvKeys(%q) = (%q, %q)", tc.got, bsqKey, legacyKey)
+		}
+	}
+}

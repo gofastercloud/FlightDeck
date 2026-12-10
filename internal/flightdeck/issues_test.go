@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -261,4 +265,58 @@ func TestResolveIssuesRepos(t *testing.T) {
 			t.Fatalf("got %v, want all project repos from env", got)
 		}
 	})
+}
+
+func TestDefaultIssueFetcher_GHAppIntegration(t *testing.T) {
+	_, pkcs1, _ := generateTestRSAKeyPair(t)
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfgDir, "github-app.pem"), pkcs1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/88/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "ghs_issues_test",
+				"expires_at": now.Add(time.Hour),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/issues":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":     92,
+					"title":      "Issue via App",
+					"html_url":   "https://github.com/org/repo/issues/92",
+					"state":      "open",
+					"updated_at": now,
+				},
+				{
+					"number":       93,
+					"title":        "PR filtered out",
+					"html_url":     "https://github.com/org/repo/pull/93",
+					"state":        "open",
+					"pull_request": map[string]string{"url": "https://api.github.com/repos/org/repo/pulls/93"},
+				},
+			})
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer srv.Close()
+
+	envContent := "BSQ_GH_APP_ID=77\nBSQ_GH_APP_INSTALLATION_ID=88\nBSQ_GH_APP_API_BASE_URL=" + srv.URL + "\n"
+	if err := os.WriteFile(filepath.Join(cfgDir, "github-app.env"), []byte(envContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvGHAppConfigDir, cfgDir)
+
+	items, err := DefaultIssueFetcher("org/repo")
+	if err != nil {
+		t.Fatalf("DefaultIssueFetcher failed: %v", err)
+	}
+	if len(items) != 1 || items[0].Number != 92 || items[0].Title != "Issue via App" {
+		t.Fatalf("unexpected issues: %+v", items)
+	}
 }

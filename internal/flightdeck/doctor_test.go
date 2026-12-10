@@ -2,8 +2,11 @@ package flightdeck
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,8 +128,8 @@ func TestRunDoctorAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 13 {
-		t.Fatalf("expected 13 check results, got %d", len(results))
+	if len(results) != 14 {
+		t.Fatalf("expected 14 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -138,12 +141,12 @@ func TestRunDoctorAllPass(t *testing.T) {
 	}
 
 	// Symlink target should be noted in rex skill detail.
-	if !strings.Contains(results[6].Detail, "->") {
-		t.Errorf("expected symlink target in rex skill detail, got %q", results[6].Detail)
+	if !strings.Contains(results[7].Detail, "->") {
+		t.Errorf("expected symlink target in rex skill detail, got %q", results[7].Detail)
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "13 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "14 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -198,7 +201,7 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "8 passed, 5 warnings, 0 failed") {
+	if !strings.Contains(rendered, "9 passed, 5 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -348,8 +351,8 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 14 {
-		t.Fatalf("expected 14 check results, got %d", len(results))
+	if len(results) != 15 {
+		t.Fatalf("expected 15 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -360,12 +363,12 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(results[7].Detail, "->") {
-		t.Errorf("expected symlink target in rex skill detail, got %q", results[7].Detail)
+	if !strings.Contains(results[8].Detail, "->") {
+		t.Errorf("expected symlink target in rex skill detail, got %q", results[8].Detail)
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "14 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "15 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -1084,6 +1087,78 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+}
+
+func TestCheckGHApp(t *testing.T) {
+	_, pkcs1, _ := generateTestRSAKeyPair(t)
+
+	t.Run("unconfigured_passes_with_cli_fallback_message", func(t *testing.T) {
+		home := t.TempDir()
+		res := checkGHApp(home, "", func(string) string { return "" })
+		if res.Name != "github-app" || res.Status != CheckPass || !strings.Contains(res.Detail, "gh CLI fallback") {
+			t.Fatalf("unexpected check result: %+v", res)
+		}
+	})
+
+	t.Run("permissive_key_fails_without_leaking_pem", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		pemPath := filepath.Join(cfgDir, "github-app.pem")
+		if err := os.WriteFile(pemPath, pkcs1, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		envPath := filepath.Join(cfgDir, "github-app.env")
+		if err := os.WriteFile(envPath, []byte("APP_ID=1\nINSTALLATION_ID=2\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := checkGHApp("", "", func(k string) string {
+			if k == EnvGHAppConfigDir {
+				return cfgDir
+			}
+			return ""
+		})
+		if res.Status != CheckFail || !strings.Contains(res.Detail, "chmod 0600") {
+			t.Fatalf("unexpected check result: %+v", res)
+		}
+		if strings.Contains(res.Detail, "RSA PRIVATE KEY") {
+			t.Fatalf("detail leaked PEM material: %s", res.Detail)
+		}
+	})
+
+	t.Run("configured_0600_verifies_installation", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(cfgDir, "github-app.pem"), pkcs1, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/app/installations/55/access_tokens":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"token":      "ghs_doctor_ok",
+					"expires_at": time.Now().Add(time.Hour),
+				})
+			case r.Method == http.MethodGet && r.URL.Path == "/installation/repositories":
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1})
+			default:
+				t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+			}
+		}))
+		defer srv.Close()
+
+		envData := "APP_ID=44\nINSTALLATION_ID=55\nAPI_BASE_URL=" + srv.URL + "\n"
+		if err := os.WriteFile(filepath.Join(cfgDir, "github-app.env"), []byte(envData), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := checkGHApp("", "", func(k string) string {
+			if k == EnvGHAppConfigDir {
+				return cfgDir
+			}
+			return ""
+		})
+		if res.Status != CheckPass || !strings.Contains(res.Detail, "app 44, installation 55") {
+			t.Fatalf("unexpected check result: %+v", res)
 		}
 	})
 }

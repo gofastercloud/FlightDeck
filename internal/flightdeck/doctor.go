@@ -169,11 +169,12 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	webPort := webPortFromAddr(webAddr)
 
 	if backend == BackendClaude {
-		results := make([]CheckResult, 0, 14)
+		results := make([]CheckResult, 0, 15)
 		results = append(results, checkBinary("rex", lookPath))
 		results = append(results, checkBinary("claude", lookPath))
 		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
 		results = append(results, checkGHAuth(lookPath, runCmd))
+		results = append(results, checkGHApp(home, xdgConfigHome, getenv))
 		settingsRes, hookBin := checkClaudeSettingsJSON(home, checkExec)
 		results = append(results, settingsRes)
 		results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
@@ -188,10 +189,11 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		return results
 	}
 
-	results := make([]CheckResult, 0, 13)
+	results := make([]CheckResult, 0, 14)
 	results = append(results, checkBinary("rex", lookPath))
 	results = append(results, checkBinary("agy", lookPath))
 	results = append(results, checkGHAuth(lookPath, runCmd))
+	results = append(results, checkGHApp(home, xdgConfigHome, getenv))
 	hooksRes, hookBin := checkHooksJSON(home, checkExec)
 	results = append(results, hooksRes)
 	results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
@@ -648,6 +650,70 @@ func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...s
 		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: detail}
 	}
 	return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated"}
+}
+
+func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckResult {
+	get := resolveGetenv(getenv)
+	docGetenv := func(k string) string {
+		if v := strings.TrimSpace(get(k)); v != "" {
+			return v
+		}
+		if k == "XDG_CONFIG_HOME" && strings.TrimSpace(xdgConfigHome) != "" {
+			return xdgConfigHome
+		}
+		if k == "HOME" && strings.TrimSpace(home) != "" {
+			return home
+		}
+		return ""
+	}
+	// When opts.Home is explicitly provided in DoctorOptions, isolate HOME/XDG_CONFIG_HOME
+	// from the host environment unless explicitly overridden via getenv.
+	if strings.TrimSpace(home) != "" {
+		docGetenv = func(k string) string {
+			if k == "HOME" {
+				return home
+			}
+			if k == "XDG_CONFIG_HOME" {
+				if v := strings.TrimSpace(get("XDG_CONFIG_HOME")); v != "" {
+					return v
+				}
+				return xdgConfigHome
+			}
+			return get(k)
+		}
+	}
+
+	cfg, ok, err := ResolveGHAppConfig("", docGetenv)
+	if err != nil {
+		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
+	}
+	if !ok {
+		return CheckResult{Name: "github-app", Status: CheckPass, Detail: "GitHub App not configured; using local gh CLI fallback"}
+	}
+
+	pemBytes, err := loadGHAppPrivateKeyPEM(cfg)
+	if err != nil {
+		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
+	}
+	if _, err := ParseRSAPrivateKeyPEM(pemBytes); err != nil {
+		return CheckResult{Name: "github-app", Status: CheckFail, Detail: fmt.Sprintf("invalid GitHub App RSA private key %s: %v", cfg.PrivateKeyPath, err)}
+	}
+
+	if strings.TrimSpace(docGetenv("BSQ_GH_APP_OFFLINE")) != "1" {
+		ts := NewGHAppTokenSource(cfg)
+		client := NewGHClient(cfg.APIBaseURL, ts.For("cos"), cfg.HTTPClient)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.VerifyInstallation(ctx); err != nil {
+			return CheckResult{Name: "github-app", Status: CheckFail, Detail: fmt.Sprintf("GitHub App verification failed: %v", err)}
+		}
+	}
+
+	return CheckResult{
+		Name:   "github-app",
+		Status: CheckPass,
+		Detail: fmt.Sprintf("configured (app %s, installation %s)", cfg.AppID, cfg.InstallationID),
+	}
 }
 
 func checkHooksJSON(home string, checkExec func(string) error) (CheckResult, string) {

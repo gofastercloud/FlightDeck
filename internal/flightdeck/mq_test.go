@@ -3,6 +3,9 @@ package flightdeck
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1116,5 +1119,96 @@ func TestBuildGHMergeArgs_ApprovedByTrailer(t *testing.T) {
 	joined := strings.Join(withAppr, " ")
 	if !strings.Contains(joined, "--body Merged PR #12 (feat/x)\n\nBSQ-Role: builder\nBSQ-Approved-By: Alice <alice@acme.io>Evil: injected") {
 		t.Fatalf("unexpected args with ApprovedBy: %v", withAppr)
+	}
+}
+
+func TestResolveMQGHRunner_AndGHAppMQRunner(t *testing.T) {
+	home := t.TempDir()
+	runner, err := ResolveMQGHRunner("", func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("ResolveMQGHRunner unconfigured error: %v", err)
+	}
+	if _, ok := runner.(DefaultMQGHRunner); !ok {
+		t.Fatalf("expected DefaultMQGHRunner fallback, got %T", runner)
+	}
+
+	// Set up a git repo with an origin remote and a mock GitHub REST server.
+	repoDir := t.TempDir()
+	runGitTestCmd(t, repoDir, "init")
+	runGitTestCmd(t, repoDir, "remote", "add", "origin", "git@github.com:org/repo.git")
+
+	var gotComment string
+	var gotMerge GHMergeRequest
+	checkConclusion := "success"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/issues/15/comments":
+			b, _ := io.ReadAll(r.Body)
+			var payload map[string]string
+			_ = json.Unmarshal(b, &payload)
+			gotComment = payload["body"]
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/15":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number": 15,
+				"head":   map[string]string{"ref": "feat/15", "sha": "head15"},
+				"base":   map[string]string{"ref": "main"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/commits/head15/check-runs":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"check_runs": []map[string]any{
+					{"id": 1, "name": "ci", "status": "completed", "conclusion": checkConclusion},
+				},
+			})
+		case r.Method == http.MethodPut && r.URL.Path == "/repos/org/repo/pulls/15/merge":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &gotMerge)
+			_ = json.NewEncoder(w).Encode(map[string]any{"merged": true})
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer srv.Close()
+
+	mqRunner := &GHAppMQRunner{
+		Client: NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client()),
+	}
+	ctx := context.Background()
+	if err := mqRunner.CommentPR(ctx, repoDir, 15, "Approved by CTO"); err != nil {
+		t.Fatalf("CommentPR failed: %v", err)
+	}
+	if gotComment != "Approved by CTO" {
+		t.Fatalf("gotComment = %q", gotComment)
+	}
+
+	status, _, err := mqRunner.CheckPR(ctx, repoDir, 15)
+	if err != nil || status != MQGHChecksPassed {
+		t.Fatalf("CheckPR = (%s, %v), want PASSED", status, err)
+	}
+
+	checkConclusion = "failure"
+	status, _, err = mqRunner.CheckPR(ctx, repoDir, 15)
+	if err != nil || status != MQGHChecksFailed {
+		t.Fatalf("CheckPR = (%s, %v), want FAILED", status, err)
+	}
+
+	if err := mqRunner.MergePR(ctx, repoDir, MQGHMergeOptions{
+		PRNumber:   15,
+		Method:     "squash",
+		HeadSHA:    "head15",
+		Body:       "Merged PR #15\n\nBSQ-Task: t15",
+		ApprovedBy: "dave",
+	}); err != nil {
+		t.Fatalf("MergePR failed: %v", err)
+	}
+	if gotMerge.SHA != "head15" || gotMerge.MergeMethod != "squash" || !strings.Contains(gotMerge.CommitMessage, "BSQ-Approved-By: dave") {
+		t.Fatalf("unexpected merge payload: %+v", gotMerge)
 	}
 }
