@@ -99,8 +99,8 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if manifest["scope"] != "./" {
 		t.Errorf("manifest scope = %v, want ./", manifest["scope"])
 	}
-	if !strings.Contains(swRec.Body.String(), "bsq-shell-v7") {
-		t.Errorf("GET /sw.js: expected bsq-shell-v7 cache key")
+	if !strings.Contains(swRec.Body.String(), "bsq-shell-v8") {
+		t.Errorf("GET /sw.js: expected bsq-shell-v8 cache key")
 	}
 }
 
@@ -378,8 +378,8 @@ func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
 			t.Errorf("formatDocSize missing %q", want)
 		}
 	}
-	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v7") {
-		t.Error("service worker cache must be bsq-shell-v7")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v8") {
+		t.Error("service worker cache must be bsq-shell-v8")
 	}
 }
 

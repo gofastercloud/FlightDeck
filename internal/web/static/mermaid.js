@@ -3,6 +3,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  let renderSeq = 0;
 
   function svgEl(tag, attrs, text) {
     const node = document.createElementNS(SVG_NS, tag);
@@ -484,9 +485,10 @@
     });
 
     // Arrowhead markers
+    const arrowId = `mmd-arrow-${++renderSeq}`;
     const defs = svgEl('defs');
     const marker = svgEl('marker', {
-      id: 'mmd-arrow',
+      id: arrowId,
       viewBox: '0 0 10 10',
       refX: '9',
       refY: '5',
@@ -542,7 +544,7 @@
         edgeGroup.appendChild(svgEl('path', {
           d: pathD,
           class: `mmd-edge-path mmd-edge-${e.style}`,
-          'marker-end': 'url(#mmd-arrow)',
+          'marker-end': `url(#${arrowId})`,
         }));
         return;
       }
@@ -594,7 +596,7 @@
       edgeGroup.appendChild(svgEl('path', {
         d: pathD,
         class: `mmd-edge-path mmd-edge-${e.style}`,
-        'marker-end': 'url(#mmd-arrow)',
+        'marker-end': `url(#${arrowId})`,
       }));
 
       if (e.label) {
@@ -816,9 +818,10 @@
       'aria-label': 'Mermaid sequence diagram',
     });
 
+    const seqArrowId = `mmd-seq-arrow-${++renderSeq}`;
     const defs = svgEl('defs');
     const marker = svgEl('marker', {
-      id: 'mmd-seq-arrow',
+      id: seqArrowId,
       viewBox: '0 0 10 10',
       refX: '9',
       refY: '5',
@@ -912,7 +915,7 @@
         msgGroup.appendChild(svgEl('path', {
           d: loopD,
           class: `mmd-edge-path ${item.dashed ? 'mmd-edge-dashed' : 'mmd-edge-solid'}`,
-          'marker-end': 'url(#mmd-seq-arrow)',
+          'marker-end': `url(#${seqArrowId})`,
         }));
         renderWrappedText(msgGroup, item.lines, fp.cx + 22, item.y + 8, 15, 'mmd-edge-label');
       } else {
@@ -924,7 +927,7 @@
           x2,
           y2: lineY,
           class: `mmd-edge-path ${item.dashed ? 'mmd-edge-dashed' : 'mmd-edge-solid'}`,
-          'marker-end': 'url(#mmd-seq-arrow)',
+          'marker-end': `url(#${seqArrowId})`,
         }));
         renderWrappedText(msgGroup, item.lines, (x1 + x2) / 2, item.y + 8, 15, 'mmd-edge-label');
       }
