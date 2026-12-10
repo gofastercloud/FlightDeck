@@ -752,7 +752,7 @@ func (DefaultMQGitRunner) MergeTree(ctx context.Context, workdir, baseOID, branc
 }
 
 func (DefaultMQGitRunner) CommitTree(ctx context.Context, workdir, treeOID string, parents []string, message string) (string, error) {
-	args := []string{"-C", workdir, "commit-tree", treeOID}
+	args := []string{"-C", workdir, "-c", "user.name=FlightDeck MQ", "-c", "user.email=mq@flightdeck.local", "commit-tree", treeOID}
 	for _, p := range parents {
 		args = append(args, "-p", p)
 	}
@@ -978,6 +978,7 @@ type MQRunResult struct {
 	Parked      []ParkedMQItem
 	Gated       []MQItem
 	FlakyPasses int
+	BisectCount int
 	BatchesRun  int
 	Paused      bool
 }
@@ -1055,7 +1056,7 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 			return result, fmt.Errorf("mq run: resolve base %s: %w", cfg.BaseBranch, err)
 		}
 
-		batch, nextBaseOID, err := assembleSpeculativeBatch(ctx, opts, cfg, gitRunner, baseOID, part.Runnable, &result)
+		batch, nextBaseOID, err := assembleSpeculativeBatch(ctx, opts, cfg, gitRunner, baseOID, part.Runnable, &result, nowFn)
 		if err != nil {
 			return result, err
 		}
@@ -1081,7 +1082,7 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 				return verifyBatchCandidate(vCtx, opts, cfg, gitRunner, checkRunner, curBase, sub, nowFn)
 			},
 			Land: func(lCtx context.Context, curBase string, sub []MQItem) (string, error) {
-				return landBatch(lCtx, opts, cfg, gitRunner, ghRunner, curBase, sub, nowFn)
+				return landBatch(lCtx, opts, cfg, gitRunner, ghRunner, curBase, sub, &result, nowFn)
 			},
 			Eject: func(eCtx context.Context, item MQItem, reason string) error {
 				ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, reason, item.ConflictFiles)
@@ -1095,16 +1096,17 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 			Requeue: func(rCtx context.Context, items []MQItem) error {
 				return setBatchState(opts.Workdir, items, MQStateQueued, "", nowFn)
 			},
+			OnBisect: func(bCtx context.Context, sub []MQItem) error {
+				return setBatchState(opts.Workdir, sub, MQStateBisecting, batchID, nowFn)
+			},
 		})
+		_ = clearActiveBatchID(opts.Workdir, nowFn)
 		if err != nil {
 			return result, err
 		}
 		result.Merged = append(result.Merged, bisectRes.Merged...)
 		result.FlakyPasses += bisectRes.FlakyPasses
-
-		if err := clearActiveBatchID(opts.Workdir, nowFn); err != nil {
-			return result, err
-		}
+		result.BisectCount += bisectRes.BisectCount
 		if opts.Once {
 			return result, nil
 		}
@@ -1119,6 +1121,7 @@ func assembleSpeculativeBatch(
 	baseOID string,
 	candidates []MQItem,
 	result *MQRunResult,
+	nowFn func() time.Time,
 ) ([]MQItem, string, error) {
 	batch := make([]MQItem, 0, cfg.BatchSize)
 	curOID := baseOID
@@ -1127,8 +1130,12 @@ func assembleSpeculativeBatch(
 		if len(batch) >= cfg.BatchSize {
 			break
 		}
+		if err := setBatchState(opts.Workdir, []MQItem{item}, MQStatePrecheck, "", nowFn); err != nil {
+			return nil, baseOID, err
+		}
 		baseCheck, err := gitRunner.MergeTree(ctx, opts.Workdir, baseOID, item.HeadSHA)
 		if err != nil {
+			_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
 			return nil, baseOID, err
 		}
 		if !baseCheck.Clean {
@@ -1149,10 +1156,14 @@ func assembleSpeculativeBatch(
 		} else {
 			batchCheck, err := gitRunner.MergeTree(ctx, opts.Workdir, curOID, item.HeadSHA)
 			if err != nil {
+				_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
 				return nil, baseOID, err
 			}
 			if !batchCheck.Clean {
 				// Conflicts only with an earlier PR in this batch; hold in QUEUED for next batch.
+				if err := setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn); err != nil {
+					return nil, baseOID, err
+				}
 				continue
 			}
 			stepTreeOID = batchCheck.TreeOID
@@ -1161,6 +1172,7 @@ func assembleSpeculativeBatch(
 
 		commitOID, err := gitRunner.CommitTree(ctx, opts.Workdir, stepTreeOID, parents, fmt.Sprintf("flightdeck mq speculative fold PR #%d", item.PRNumber))
 		if err != nil {
+			_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
 			return nil, baseOID, err
 		}
 		curOID = commitOID
@@ -1235,6 +1247,18 @@ func verifyBatchCandidate(
 	return false, "verification failed", nil
 }
 
+func ejectLandingFailure(ctx context.Context, opts MQRunOptions, item MQItem, result *MQRunResult, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, err.Error(), item.ConflictFiles); eErr == nil {
+		if result != nil {
+			result.Ejected = append(result.Ejected, ejected)
+		}
+		notifyEjection(opts, ejected, err.Error())
+	}
+}
+
 func landBatch(
 	ctx context.Context,
 	opts MQRunOptions,
@@ -1243,6 +1267,7 @@ func landBatch(
 	ghRunner MQGHRunner,
 	baseOID string,
 	batch []MQItem,
+	result *MQRunResult,
 	nowFn func() time.Time,
 ) (string, error) {
 	curBase := baseOID
@@ -1254,33 +1279,51 @@ func landBatch(
 		if !opts.SkipCriticCheck && item.TaskID != "" {
 			verdict, err := LoadLatestCriticVerdict(opts.Workdir, item.TaskID)
 			if err != nil {
-				return curBase, fmt.Errorf("mq land PR #%d: %w", item.PRNumber, err)
+				landErr := fmt.Errorf("mq land PR #%d: %w", item.PRNumber, err)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
 			}
 			if verdict.Verdict != VerdictPass {
-				return curBase, fmt.Errorf("mq land PR #%d: critic verdict is %s", item.PRNumber, verdict.Verdict)
+				landErr := fmt.Errorf("mq land PR #%d: critic verdict is %s", item.PRNumber, verdict.Verdict)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
+			}
+			if verdict.HeadSHA != "" && verdict.HeadSHA != item.HeadSHA {
+				landErr := fmt.Errorf("%s: PR #%d head_sha %s != verdict %s", FindingStaleVerdict, item.PRNumber, item.HeadSHA, verdict.HeadSHA)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
 			}
 			if item.DiffSHA != "" && item.DiffSHA != verdict.DiffSHA {
-				return curBase, fmt.Errorf("%s: PR #%d diff_sha %s != verdict %s", FindingStaleVerdict, item.PRNumber, item.DiffSHA, verdict.DiffSHA)
+				landErr := fmt.Errorf("%s: PR #%d diff_sha %s != verdict %s", FindingStaleVerdict, item.PRNumber, item.DiffSHA, verdict.DiffSHA)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
 			}
-			if currentDiff, err := gitRunner.DiffSHA(ctx, opts.Workdir, baseOID, item.HeadSHA); err == nil {
-				if currentDiff != verdict.DiffSHA {
-					return curBase, fmt.Errorf("%s: PR #%d diff_sha %s != current diff %s", FindingStaleVerdict, item.PRNumber, verdict.DiffSHA, currentDiff)
-				}
+			diffBase := verdict.BaseSHA
+			if diffBase == "" {
+				diffBase = baseOID
+			}
+			currentDiff, err := gitRunner.DiffSHA(ctx, opts.Workdir, diffBase, item.HeadSHA)
+			if err != nil {
+				landErr := fmt.Errorf("mq land PR #%d: compute diff_sha: %w", item.PRNumber, err)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
+			}
+			if currentDiff != verdict.DiffSHA {
+				landErr := fmt.Errorf("%s: PR #%d diff_sha %s != current diff %s", FindingStaleVerdict, item.PRNumber, verdict.DiffSHA, currentDiff)
+				ejectLandingFailure(ctx, opts, item, result, landErr)
+				return curBase, landErr
 			}
 		}
 
 		if cfg.MergePolicy == MergePolicyCIGreen {
 			if err := waitForCIGreen(ctx, opts.Workdir, ghRunner, item.PRNumber, cfg.CheckInterval); err != nil {
-				if ctx.Err() == nil {
-					if ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, err.Error(), nil); eErr == nil {
-						notifyEjection(opts, ejected, err.Error())
-					}
-				}
+				ejectLandingFailure(ctx, opts, item, result, err)
 				return curBase, err
 			}
 		}
 
 		if err := ghRunner.CommentPR(ctx, opts.Workdir, item.PRNumber, "Approved by CTO"); err != nil {
+			ejectLandingFailure(ctx, opts, item, result, err)
 			return curBase, err
 		}
 
@@ -1293,6 +1336,7 @@ func landBatch(
 			HeadSHA:  item.HeadSHA,
 			Body:     body,
 		}); err != nil {
+			ejectLandingFailure(ctx, opts, item, result, err)
 			return curBase, err
 		}
 

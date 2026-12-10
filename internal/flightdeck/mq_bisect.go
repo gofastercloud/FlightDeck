@@ -25,6 +25,7 @@ type BisectOptions struct {
 	Land         BisectLandFunc
 	Eject        BisectEjectFunc
 	Requeue      BisectRequeueFunc
+	OnBisect     func(ctx context.Context, batch []MQItem) error
 }
 
 // BisectResult summarises the outcome of BisectBatch.
@@ -34,6 +35,7 @@ type BisectResult struct {
 	Ejected     []MQItem
 	Requeued    []MQItem
 	FlakyPasses int
+	BisectCount int
 }
 
 // BisectBatch implements RFC-001 Section 3.4 flaky-guarded binary-bisect isolation.
@@ -116,6 +118,13 @@ func bisectFailed(ctx context.Context, batch []MQItem, failureSummary string, op
 		}
 		res.Ejected = append(res.Ejected, batch[0])
 		return nil
+	}
+
+	res.BisectCount++
+	if opts.OnBisect != nil {
+		if err := opts.OnBisect(ctx, batch); err != nil {
+			return err
+		}
 	}
 
 	mid := len(batch) / 2

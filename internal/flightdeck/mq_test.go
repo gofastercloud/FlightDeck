@@ -902,3 +902,135 @@ func TestMQJSONTagsMatchRFC001(t *testing.T) {
 		}
 	}
 }
+
+func TestMQCommitTreeWithoutGitAuthorIdentity(t *testing.T) {
+	dir := initTempGitRepo(t)
+	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+
+	runGitTestCmd(t, dir, "checkout", "-b", "feat/no-author", baseOID)
+	if err := os.WriteFile(filepath.Join(dir, "x.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, dir, "add", "x.txt")
+	runGitTestCmd(t, dir, "commit", "-m", "add x")
+	branchOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+	runGitTestCmd(t, dir, "checkout", "main")
+
+	mt, err := MergeTreeCheck(context.Background(), dir, baseOID, branchOID)
+	if err != nil || !mt.Clean {
+		t.Fatalf("MergeTreeCheck = (%+v, %v)", mt, err)
+	}
+
+	commitOID, err := (DefaultMQGitRunner{}).CommitTree(context.Background(), dir, mt.TreeOID, []string{baseOID, branchOID}, "ephemeral mq fold")
+	if err != nil || commitOID == "" {
+		t.Fatalf("CommitTree without git user.name/email failed: (%q, %v)", commitOID, err)
+	}
+}
+
+func TestMQLandBatchRaceLostEjectionAndClearsActiveBatchID(t *testing.T) {
+	dir := initTempGitRepo(t)
+	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+
+	runGitTestCmd(t, dir, "checkout", "-b", "feat/race", baseOID)
+	_ = os.WriteFile(filepath.Join(dir, "race.txt"), []byte("race\n"), 0o644)
+	runGitTestCmd(t, dir, "add", "race.txt")
+	runGitTestCmd(t, dir, "commit", "-m", "race commit")
+	headSHA := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+	runGitTestCmd(t, dir, "checkout", "main")
+
+	_ = SaveMQStore(dir, MQStore{
+		SchemaVersion: MQSchemaVersion,
+		BaseBranch:    "main",
+		Items: []MQItem{
+			{PRNumber: 88, TaskID: "t88", Branch: "feat/race", BuilderName: "b-88", HeadSHA: headSHA, Priority: 0, State: MQStateQueued, EnqueuedAt: time.Now().UTC()},
+		},
+	})
+
+	gh := &fakeGHRunner{
+		mergeErr: os.ErrPermission,
+	}
+	var notices []string
+	res, err := RunMQ(context.Background(), MQRunOptions{
+		Workdir:         dir,
+		Once:            true,
+		SkipCriticCheck: true,
+		GH:              gh,
+		IsBuilderAlive:  func(string) bool { return true },
+		Notify:          func(msg string) { notices = append(notices, msg) },
+		CheckRunner:     func(context.Context, []string, CheckRunOptions) ([]CheckRunResult, bool) { return nil, true },
+	})
+	if err == nil {
+		t.Fatal("expected error when MergePR fails")
+	}
+	if len(res.Ejected) != 1 || res.Ejected[0].PRNumber != 88 {
+		t.Fatalf("expected PR #88 in res.Ejected, got %+v", res.Ejected)
+	}
+	if len(notices) == 0 || !strings.Contains(notices[0], "@b-88 [mq:ejected]") {
+		t.Fatalf("expected ejection notification, got %v", notices)
+	}
+
+	st, loadErr := LoadMQStore(dir)
+	if loadErr != nil {
+		t.Fatalf("LoadMQStore: %v", loadErr)
+	}
+	if st.ActiveBatchID != "" {
+		t.Fatalf("expected ActiveBatchID cleared on error, got %q", st.ActiveBatchID)
+	}
+	if st.Items[0].State != MQStateEjected {
+		t.Fatalf("expected PR #88 state EJECTED, got %s", st.Items[0].State)
+	}
+}
+
+func TestMQBisectCountAndOnBisect(t *testing.T) {
+	dir := initTempGitRepo(t)
+	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+
+	makeBranch := func(name, file string) string {
+		runGitTestCmd(t, dir, "checkout", "-b", name, baseOID)
+		_ = os.WriteFile(filepath.Join(dir, file), []byte(name+"\n"), 0o644)
+		runGitTestCmd(t, dir, "add", file)
+		runGitTestCmd(t, dir, "commit", "-m", name)
+		sha := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+		runGitTestCmd(t, dir, "checkout", "main")
+		return sha
+	}
+
+	sha1 := makeBranch("feat/ok", "ok.txt")
+	sha2 := makeBranch("feat/bad", "bad.txt")
+
+	_ = SaveMQStore(dir, MQStore{
+		SchemaVersion: MQSchemaVersion,
+		BaseBranch:    "main",
+		Items: []MQItem{
+			{PRNumber: 1, TaskID: "t1", Branch: "feat/ok", HeadSHA: sha1, Priority: 0, State: MQStateQueued, EnqueuedAt: time.Now().UTC()},
+			{PRNumber: 2, TaskID: "t2", Branch: "feat/bad", HeadSHA: sha2, Priority: 1, State: MQStateQueued, EnqueuedAt: time.Now().UTC().Add(time.Second)},
+		},
+	})
+
+	gh := &fakeGHRunner{}
+	res, err := RunMQ(context.Background(), MQRunOptions{
+		Workdir:         dir,
+		Config:          MQConfig{FlakyRetries: 0},
+		Once:            true,
+		SkipCriticCheck: true,
+		GH:              gh,
+		CheckRunner: func(_ context.Context, _ []string, opts CheckRunOptions) ([]CheckRunResult, bool) {
+			if _, statErr := os.Stat(filepath.Join(opts.Workdir, "bad.txt")); statErr == nil {
+				return []CheckRunResult{{Command: "test", Passed: false, Output: "--- FAIL: TestBad"}}, false
+			}
+			return []CheckRunResult{{Command: "test", Passed: true}}, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunMQ bisect: %v", err)
+	}
+	if res.BisectCount != 1 {
+		t.Fatalf("expected BisectCount=1, got %d", res.BisectCount)
+	}
+	if len(res.Merged) != 1 || res.Merged[0].PRNumber != 1 {
+		t.Fatalf("expected PR #1 merged, got %+v", res.Merged)
+	}
+	if len(res.Ejected) != 1 || res.Ejected[0].PRNumber != 2 {
+		t.Fatalf("expected PR #2 ejected, got %+v", res.Ejected)
+	}
+}
