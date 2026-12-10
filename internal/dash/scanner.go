@@ -24,6 +24,10 @@ const (
 	StateIdle    AgentState = "idle"
 	StateKilled  AgentState = "killed"
 	StateError   AgentState = "error"
+	StateSuspect AgentState = "suspect"
+	StateStalled AgentState = "stalled"
+	StateBackoff AgentState = "backoff"
+	StateBlocked AgentState = "blocked"
 )
 
 // AgentSummary captures live metrics for one Antigravity conversation (Chief of Staff or worker).
@@ -54,6 +58,7 @@ type AgentSummary struct {
 	TranscriptPath  string
 	ByteOffset      int64
 	LastGrowthAt    time.Time
+	WatchdogState   WatchdogState
 }
 
 // EventEntry is a single recent tool or swarm lifecycle event for the feed.
@@ -61,6 +66,38 @@ type EventEntry struct {
 	Time    time.Time
 	Agent   string
 	Summary string
+}
+
+// CriticStats summarises repo-local .flightdeck/verdicts/*.json telemetry.
+type CriticStats struct {
+	Total        int    `json:"total"`
+	Passed       int    `json:"passed"`
+	Failed       int    `json:"failed"`
+	LatestTaskID string `json:"latest_task_id,omitempty"`
+	LatestResult string `json:"latest_result,omitempty"`
+}
+
+// MergeQueueItem summarises a single PR entry in .flightdeck/mq/queue.json.
+type MergeQueueItem struct {
+	PRNumber    int    `json:"pr_number"`
+	TaskID      string `json:"task_id,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	State       string `json:"state"`
+	BatchID     string `json:"batch_id,omitempty"`
+	EjectReason string `json:"eject_reason,omitempty"`
+}
+
+// MergeQueueSummary summarises repo-local .flightdeck/mq/queue.json telemetry.
+type MergeQueueSummary struct {
+	BaseBranch    string           `json:"base_branch,omitempty"`
+	Paused        bool             `json:"paused"`
+	ActiveBatchID string           `json:"active_batch_id,omitempty"`
+	Total         int              `json:"total"`
+	Queued        int              `json:"queued"`
+	Verifying     int              `json:"verifying"`
+	Merged        int              `json:"merged"`
+	Ejected       int              `json:"ejected"`
+	Items         []MergeQueueItem `json:"items,omitempty"`
 }
 
 // Snapshot is the aggregated view across all active/recent conversations.
@@ -85,6 +122,9 @@ type Snapshot struct {
 	ActivityBuckets  []int // newest bucket last
 	RecentEvents     []EventEntry
 	Quota            *QuotaSnapshot
+	CriticStats      *CriticStats
+	MergeQueue       *MergeQueueSummary
+	Watchdog         *WatchdogSummary
 }
 
 type transcriptEntry struct {
@@ -185,6 +225,8 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	snap := Snapshot{
 		GeneratedAt:     now,
 		ActivityBuckets: make([]int, buckets),
+		CriticStats:     loadCriticStats(opts.Workdir),
+		MergeQueue:      loadMergeQueueSummary(opts.Workdir),
 	}
 
 	if opts.BrainDir == "" {
@@ -509,6 +551,7 @@ func populateSwarmSnapshot(
 	sort.Strings(memberNames)
 
 	var allEvents []EventEntry
+	allEvents = append(allEvents, primary.BoardEvents...)
 	seenConvIDs := make(map[string]bool, len(memberNames))
 
 	for _, name := range memberNames {
@@ -1912,4 +1955,101 @@ func findDescendantsFromList(rootPID int, all []ProcessInfo) []ProcessInfo {
 		}
 	}
 	return descendants
+}
+
+
+type criticVerdictFile struct {
+	TaskID    string    `json:"task_id"`
+	Verdict   string    `json:"verdict"`
+	Attempt   int       `json:"attempt"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func loadCriticStats(workdir string) *CriticStats {
+	if strings.TrimSpace(workdir) == "" {
+		return nil
+	}
+	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	entries, err := os.ReadDir(verdictsDir)
+	if err != nil {
+		return nil
+	}
+
+	var stats CriticStats
+	var latestTS time.Time
+	var latestName string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(verdictsDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var vf criticVerdictFile
+		if err := json.Unmarshal(raw, &vf); err != nil {
+			continue
+		}
+		verdict := strings.ToUpper(strings.TrimSpace(vf.Verdict))
+		if verdict != "PASS" && verdict != "FAIL" {
+			continue
+		}
+		stats.Total++
+		if verdict == "PASS" {
+			stats.Passed++
+		} else {
+			stats.Failed++
+		}
+		if stats.Total == 1 || (!vf.CreatedAt.IsZero() && vf.CreatedAt.After(latestTS)) || (vf.CreatedAt.IsZero() && latestTS.IsZero() && e.Name() > latestName) {
+			latestTS = vf.CreatedAt
+			latestName = e.Name()
+			stats.LatestTaskID = vf.TaskID
+			stats.LatestResult = verdict
+		}
+	}
+	if stats.Total == 0 {
+		return nil
+	}
+	return &stats
+}
+
+type mqStoreFile struct {
+	BaseBranch    string           `json:"base_branch"`
+	Paused        bool             `json:"paused"`
+	ActiveBatchID string           `json:"active_batch_id"`
+	Items         []MergeQueueItem `json:"items"`
+}
+
+func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
+	if strings.TrimSpace(workdir) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(workdir, ".flightdeck", "mq", "queue.json"))
+	if err != nil {
+		return nil
+	}
+	var store mqStoreFile
+	if err := json.Unmarshal(raw, &store); err != nil {
+		return nil
+	}
+	summary := &MergeQueueSummary{
+		BaseBranch:    store.BaseBranch,
+		Paused:        store.Paused,
+		ActiveBatchID: store.ActiveBatchID,
+		Total:         len(store.Items),
+		Items:         store.Items,
+	}
+	for _, it := range store.Items {
+		switch strings.ToUpper(strings.TrimSpace(it.State)) {
+		case "QUEUED", "PRECHECK":
+			summary.Queued++
+		case "BATCH_VERIFY", "BISECTING", "LANDING":
+			summary.Verifying++
+		case "MERGED":
+			summary.Merged++
+		case "EJECTED":
+			summary.Ejected++
+		}
+	}
+	return summary
 }

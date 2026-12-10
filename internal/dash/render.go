@@ -29,11 +29,25 @@ var sparkBlocks = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 
 // RenderOptions configures terminal layout for Render.
 type RenderOptions struct {
-	Session      string
-	Width        int
-	Height       int
-	BlinktActive bool
-	YOLO         bool
+	Session           string
+	Width             int
+	Height            int
+	BlinktActive      bool
+	YOLO              bool
+	ContextWarnTokens int64
+	ContextCritTokens int64
+}
+
+func resolveContextThresholds(opts RenderOptions) (warn, crit int64) {
+	warn = opts.ContextWarnTokens
+	if warn <= 0 {
+		warn = highContextWarnTokens
+	}
+	crit = opts.ContextCritTokens
+	if crit <= 0 {
+		crit = highContextCritTokens
+	}
+	return warn, crit
 }
 
 // Render formats a Snapshot as a clean ANSI dashboard string.
@@ -170,13 +184,17 @@ func selectVisibleAgents(agents []AgentSummary, maxKilled int) (visible []AgentS
 }
 
 func contextWarningColor(a AgentSummary) string {
+	return contextWarningColorWithThresholds(a, highContextWarnTokens, highContextCritTokens)
+}
+
+func contextWarningColorWithThresholds(a AgentSummary, warn, crit int64) string {
 	if a.State == StateKilled {
 		return ""
 	}
-	if a.LastContextTokens >= highContextCritTokens {
+	if a.LastContextTokens >= crit {
 		return ansiRed
 	}
-	if a.LastContextTokens >= highContextWarnTokens {
+	if a.LastContextTokens >= warn {
 		return ansiYellow
 	}
 	return ""
@@ -194,8 +212,13 @@ func formatContextTokens(n int64) string {
 }
 
 func renderAgentTokens(a AgentSummary, width int) string {
+	return renderAgentTokensWithOpts(a, width, RenderOptions{})
+}
+
+func renderAgentTokensWithOpts(a AgentSummary, width int, opts RenderOptions) string {
+	warn, crit := resolveContextThresholds(opts)
 	tok := fmt.Sprintf("%*s", width, formatTokens(TotalTokens(a.InputTokens, a.CacheReadTokens, a.OutputTokens)))
-	if col := contextWarningColor(a); col != "" {
+	if col := contextWarningColorWithThresholds(a, warn, crit); col != "" {
 		return col + tok + ansiReset
 	}
 	return tok
@@ -303,10 +326,18 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 		clipVisible(actLine, leftW),
 		clipVisible(cacheLine, leftW),
 	)
+	if s.CriticStats != nil && s.CriticStats.Total > 0 {
+		left = append(left, renderCriticIndicator(s.CriticStats, leftW))
+	}
 
 	if s.Quota != nil {
 		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
 		left = append(left, renderQuotaLinesCompact(s.Quota, leftW)...)
+	}
+
+	if s.MergeQueue != nil && s.MergeQueue.Total > 0 {
+		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
+		left = append(left, renderMergeQueueStrip(s.MergeQueue, leftW)...)
 	}
 
 	esc := activeEscalation(s)
@@ -500,6 +531,14 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 		ansiDim, ansiReset, cacheBar, cachePct,
 	)
 	b.WriteString(clipVisible(actLine, w) + "\n")
+	if s.CriticStats != nil && s.CriticStats.Total > 0 {
+		b.WriteString(renderCriticIndicator(s.CriticStats, w) + "\n")
+	}
+	if s.MergeQueue != nil && s.MergeQueue.Total > 0 {
+		for _, mqLine := range renderMergeQueueStrip(s.MergeQueue, w) {
+			b.WriteString(mqLine + "\n")
+		}
+	}
 	if s.Quota != nil {
 		renderQuotaBlock(&b, s.Quota)
 	}
@@ -674,6 +713,14 @@ func renderStateBadge(s AgentState) string {
 		return ansiCyan + ansiBold + "◔ BG-CMD  " + ansiReset
 	case StateWaiting:
 		return ansiYellow + ansiBold + "◐ WAITING " + ansiReset
+	case StateSuspect:
+		return ansiYellow + ansiBold + "? SUSPECT " + ansiReset
+	case StateStalled:
+		return ansiRed + ansiBold + "! STALLED " + ansiReset
+	case StateBackoff:
+		return ansiMagenta + ansiBold + "◷ BACKOFF " + ansiReset
+	case StateBlocked:
+		return ansiRed + ansiBold + "✕ BLOCKED " + ansiReset
 	case StateKilled:
 		return ansiGrey + "✕ KILLED  " + ansiReset
 	case StateError:
@@ -681,6 +728,54 @@ func renderStateBadge(s AgentState) string {
 	default:
 		return ansiGreen + "✓ IDLE    " + ansiReset
 	}
+}
+
+func renderCriticIndicator(cs *CriticStats, maxW int) string {
+	if cs == nil || cs.Total == 0 {
+		return ""
+	}
+	latest := ""
+	if cs.LatestTaskID != "" && cs.LatestResult != "" {
+		col := ansiGreen
+		if cs.LatestResult == "FAIL" {
+			col = ansiRed
+		}
+		latest = fmt.Sprintf("  %slast:%s %s%s%s", ansiDim, cs.LatestTaskID, col, cs.LatestResult, ansiReset)
+	}
+	line := fmt.Sprintf("%sCritic:%s %s%d pass%s / %s%d fail%s%s",
+		ansiDim, ansiReset,
+		ansiGreen, cs.Passed, ansiReset,
+		ansiRed, cs.Failed, ansiReset,
+		latest,
+	)
+	return clipVisible(line, maxW)
+}
+
+func renderMergeQueueStrip(mq *MergeQueueSummary, maxW int) []string {
+	if mq == nil || mq.Total == 0 {
+		return nil
+	}
+	pausedTag := ""
+	if mq.Paused {
+		pausedTag = " " + ansiYellow + ansiBold + "[PAUSED]" + ansiReset
+	}
+	line1 := fmt.Sprintf("%sMERGE QUEUE%s%s  %s%d queued%s · %s%d verify%s · %s%d merged%s · %s%d eject%s",
+		ansiDim, ansiReset, pausedTag,
+		ansiCyan, mq.Queued, ansiReset,
+		ansiYellow, mq.Verifying, ansiReset,
+		ansiGreen, mq.Merged, ansiReset,
+		ansiRed, mq.Ejected, ansiReset,
+	)
+	var parts []string
+	for i, it := range mq.Items {
+		if i >= 4 {
+			parts = append(parts, fmt.Sprintf("+%d more", len(mq.Items)-4))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("#%d(%s)", it.PRNumber, strings.ToLower(it.State)))
+	}
+	line2 := "  " + ansiDim + strings.Join(parts, " ") + ansiReset
+	return []string{clipVisible(line1, maxW), clipVisible(line2, maxW)}
 }
 
 func renderSparkline(buckets []int) string {

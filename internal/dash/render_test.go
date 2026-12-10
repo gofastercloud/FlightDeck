@@ -1,0 +1,76 @@
+package dash
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRenderStateBadge_WatchdogStates(t *testing.T) {
+	cases := []struct {
+		state AgentState
+		want  string
+	}{
+		{StateSuspect, "SUSPECT"},
+		{StateStalled, "STALLED"},
+		{StateBackoff, "BACKOFF"},
+		{StateBlocked, "BLOCKED"},
+	}
+	for _, tc := range cases {
+		got := renderStateBadge(tc.state)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("renderStateBadge(%q) = %q, want substring %q", tc.state, got, tc.want)
+		}
+	}
+}
+
+func TestRender_CriticAndMergeQueueStrip(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt: now,
+		Agents: []AgentSummary{
+			{ID: "b1", Name: "b1", Role: "worker", State: StateSuspect, LastActivity: now},
+		},
+		CriticStats: &CriticStats{
+			Total:        3,
+			Passed:       2,
+			Failed:       1,
+			LatestTaskID: "task-3",
+			LatestResult: "PASS",
+		},
+		MergeQueue: &MergeQueueSummary{
+			BaseBranch: "main",
+			Total:      2,
+			Queued:     1,
+			Verifying:  1,
+			Items: []MergeQueueItem{
+				{PRNumber: 41, State: "BATCH_VERIFY"},
+				{PRNumber: 42, State: "QUEUED"},
+			},
+		},
+	}
+
+	for _, width := range []int{120, 86} {
+		out := Render(snap, RenderOptions{Session: "FD-Test", Width: width})
+		if !strings.Contains(out, "Critic:") || !strings.Contains(out, "2 pass") || !strings.Contains(out, "1 fail") {
+			t.Fatalf("width=%d missing Critic indicator in:\n%s", width, out)
+		}
+		if !strings.Contains(out, "MERGE QUEUE") || !strings.Contains(out, "#41(batch_verify)") || !strings.Contains(out, "#42(queued)") {
+			t.Fatalf("width=%d missing MERGE QUEUE strip in:\n%s", width, out)
+		}
+		if !strings.Contains(out, "SUSPECT") {
+			t.Fatalf("width=%d missing SUSPECT badge in:\n%s", width, out)
+		}
+	}
+}
+
+func TestResolveContextThresholds(t *testing.T) {
+	w, c := resolveContextThresholds(RenderOptions{})
+	if w != 150_000 || c != 200_000 {
+		t.Fatalf("default thresholds = (%d, %d), want (150000, 200000)", w, c)
+	}
+	w2, c2 := resolveContextThresholds(RenderOptions{ContextWarnTokens: 100_000, ContextCritTokens: 180_000})
+	if w2 != 100_000 || c2 != 180_000 {
+		t.Fatalf("custom thresholds = (%d, %d), want (100000, 180000)", w2, c2)
+	}
+}

@@ -1,12 +1,12 @@
 package dash
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,11 +56,12 @@ type SwarmPlan struct {
 
 // BoardPost represents a single parsed post from swarm/board.jsonl.
 type BoardPost struct {
-	Seq     int
-	Time    time.Time
-	Agent   string
-	Kind    string
-	Summary string
+	Seq      int
+	Time     time.Time
+	Agent    string
+	Kind     string
+	EventTag string // e.g. "critic:pass", "critic:fail", "mq:batch", "mq:ejected"
+	Summary  string
 }
 
 // EscalationAlert represents an active, unresolved escalation post on the swarm
@@ -84,6 +85,7 @@ type SwarmMeta struct {
 	MembersByConvID  map[string]SwarmMember
 	BoardHead        int
 	BoardPosts       []BoardPost
+	BoardEvents      []EventEntry
 	LastPostByAgent  map[string]string
 	ActiveEscalation *EscalationAlert
 	LatestStatus     string
@@ -170,7 +172,16 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		}
 	}
 
-	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation, meta.LatestStatus = loadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts)
+	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation, meta.LatestStatus = loadSwarmBoardWithCache(filepath.Join(swarmDir, "board.jsonl"), maxPosts, defaultBoardTailCache)
+	for _, p := range meta.BoardPosts {
+		if p.EventTag != "" {
+			meta.BoardEvents = append(meta.BoardEvents, EventEntry{
+				Time:    p.Time,
+				Agent:   p.Agent,
+				Summary: p.Summary,
+			})
+		}
+	}
 	return meta, true
 }
 
@@ -186,44 +197,104 @@ func loadSwarmPlan(path string) (SwarmPlan, bool) {
 	return plan, true
 }
 
+// BoardTailCache caches incremental byte-offset cursors and parsed posts for swarm/board.jsonl.
+type BoardTailCache struct {
+	mu      sync.Mutex
+	entries map[string]*boardTailEntry
+}
+
+type boardTailEntry struct {
+	inode        uint64
+	offset       int64
+	head         int
+	posts        []BoardPost
+	rawTextBySeq map[int]string
+}
+
+// NewBoardTailCache creates an empty BoardTailCache.
+func NewBoardTailCache() *BoardTailCache {
+	return &BoardTailCache{
+		entries: make(map[string]*boardTailEntry),
+	}
+}
+
+var defaultBoardTailCache = NewBoardTailCache()
+
 func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
+	return loadSwarmBoardWithCache(path, maxPosts, nil)
+}
+
+func loadSwarmBoardWithCache(path string, maxPosts int, cache *BoardTailCache) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
 	if maxPosts <= 0 {
 		maxPosts = 3
 	}
-	f, err := os.Open(path)
-	if err != nil {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
 		return 0, nil, nil, nil, ""
 	}
-	defer f.Close()
+	inode := fileInode(info)
+	size := info.Size()
 
-	var head int
-	var posts []BoardPost
-	rawTextBySeq := make(map[int]string)
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	var entry *boardTailEntry
+	cleanPath := filepath.Clean(path)
+	if cache != nil {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if cached, ok := cache.entries[cleanPath]; ok {
+			if cached.inode == inode && size >= cached.offset {
+				entry = cached
+			} else {
+				delete(cache.entries, cleanPath)
+			}
 		}
-		var bl boardLineJSON
-		if err := json.Unmarshal([]byte(line), &bl); err != nil {
-			continue
+	}
+	if entry == nil {
+		entry = &boardTailEntry{
+			inode:        inode,
+			rawTextBySeq: make(map[int]string),
 		}
-		if bl.Seq > head {
-			head = bl.Seq
-		}
-		rawTextBySeq[bl.Seq] = bl.Text
-		posts = append(posts, BoardPost{
-			Seq:     bl.Seq,
-			Time:    parseBoardTime(bl.Time),
-			Agent:   strings.TrimSpace(bl.Agent),
-			Kind:    strings.TrimSpace(bl.Kind),
-			Summary: firstLineSummary(bl.Text),
-		})
 	}
 
+	if size > entry.offset {
+		f, err := os.Open(path)
+		if err != nil {
+			return 0, nil, nil, nil, ""
+		}
+		if entry.offset > 0 {
+			if _, err := f.Seek(entry.offset, 0); err != nil {
+				_ = f.Close()
+				return 0, nil, nil, nil, ""
+			}
+		}
+		entry.offset = readCompleteLines(f, entry.offset, func(line string) {
+			var bl boardLineJSON
+			if err := json.Unmarshal([]byte(line), &bl); err != nil {
+				return
+			}
+			if bl.Seq > entry.head {
+				entry.head = bl.Seq
+			}
+			entry.rawTextBySeq[bl.Seq] = bl.Text
+			summary := firstLineSummary(bl.Text)
+			eventTag, _, _ := parseBoardEventTag(summary)
+			entry.posts = append(entry.posts, BoardPost{
+				Seq:      bl.Seq,
+				Time:     parseBoardTime(bl.Time),
+				Agent:    strings.TrimSpace(bl.Agent),
+				Kind:     strings.TrimSpace(bl.Kind),
+				EventTag: eventTag,
+				Summary:  summary,
+			})
+		})
+		_ = f.Close()
+	}
+
+	if cache != nil {
+		cache.entries[cleanPath] = entry
+	}
+
+	posts := make([]BoardPost, len(entry.posts))
+	copy(posts, entry.posts)
 	sort.Slice(posts, func(i, j int) bool {
 		return posts[i].Seq > posts[j].Seq
 	})
@@ -237,10 +308,10 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 			}
 		}
 		if !statusSettled {
-			if tag, _, ok := parseEscalationTag(rawTextBySeq[p.Seq]); ok && tag == "done" {
+			if tag, _, ok := parseEscalationTag(entry.rawTextBySeq[p.Seq]); ok && tag == "done" {
 				latestStatus = ""
 				statusSettled = true
-			} else if statusBody, ok := parseStatusPost(rawTextBySeq[p.Seq]); ok {
+			} else if statusBody, ok := parseStatusPost(entry.rawTextBySeq[p.Seq]); ok {
 				latestStatus = statusBody
 				statusSettled = true
 			}
@@ -250,7 +321,34 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
 	}
-	return head, posts, lastPostByAgent, activeEsc, latestStatus
+	return entry.head, posts, lastPostByAgent, activeEsc, latestStatus
+}
+
+// parseBoardEventTag recognises structured Critic & Merge Queue board tags
+// ([critic:pass], [critic:fail], [mq:batch], [mq:ejected]) after optional @mentions.
+func parseBoardEventTag(summary string) (tag string, detail string, ok bool) {
+	s := strings.TrimSpace(summary)
+	for s != "" {
+		s = strings.TrimLeft(s, "*_ \t\r\n")
+		if strings.HasPrefix(s, "@") {
+			idx := strings.IndexAny(s, " \t\r\n")
+			if idx < 0 {
+				return "", "", false
+			}
+			s = strings.TrimSpace(s[idx+1:])
+			continue
+		}
+		break
+	}
+	lower := strings.ToLower(s)
+	for _, candidate := range []string{"critic:pass", "critic:fail", "mq:batch", "mq:ejected"} {
+		prefix := "[" + candidate + "]"
+		if strings.HasPrefix(lower, prefix) {
+			rest := strings.TrimLeft(s[len(prefix):], " \t\r\n:-—*_")
+			return candidate, strings.Join(strings.Fields(rest), " "), true
+		}
+	}
+	return "", "", false
 }
 
 func parseStatusPost(text string) (string, bool) {
