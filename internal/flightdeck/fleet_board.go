@@ -2,6 +2,8 @@ package flightdeck
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -22,34 +25,57 @@ var DefaultBoardBounds = [4]float64{0.02, 0.15, 0.96, 0.70}
 // FleetBoardMessage represents a single append-only message on a project's
 // shared Fleet Board.
 type FleetBoardMessage struct {
-	Seq     int64  `json:"seq"`
-	TS      string `json:"ts"`
-	Project string `json:"project"`
-	From    string `json:"from"`
-	To      string `json:"to"`
-	Text    string `json:"text"`
+	Seq        int64  `json:"seq"`
+	MsgID      string `json:"msg_id,omitempty"`      // 16-byte crypto/rand hex ID for deduplication
+	OriginHost string `json:"origin_host,omitempty"` // "local" or Rex host label
+	AckedAt    string `json:"acked_at,omitempty"`    // RFC3339 timestamp when remote target persisted
+	TS         string `json:"ts"`
+	Project    string `json:"project"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Text       string `json:"text"`
+}
+
+// FleetBoardAck is returned when a FleetBoardMessage is idempotently persisted.
+type FleetBoardAck struct {
+	AckedSeq int64  `json:"acked_seq"`
+	MsgID    string `json:"msg_id"`
+	AckedAt  string `json:"acked_at,omitempty"`
 }
 
 // FleetBoardOptions configures `flightdeck fleet board` operations.
 type FleetBoardOptions struct {
-	Project  string
-	Session  string
-	Limit    int
-	Width    int
-	Drawer   bool
-	Close    bool
-	View     bool
-	Workdir  string
-	SelfBin  string
-	StateDir string
-	Bounds   [4]float64
-	Getenv   func(string) string
-	Runner   RexAPIRunner
-	In       io.Reader
-	Out      io.Writer
+	Project    string
+	Session    string
+	Limit      int
+	Width      int
+	Drawer     bool
+	Close      bool
+	View       bool
+	IngestJSON bool
+	Workdir    string
+	SelfBin    string
+	StateDir   string
+	Bounds     [4]float64
+	Getenv     func(string) string
+	Runner     RexAPIRunner
+	In         io.Reader
+	Out        io.Writer
 }
 
-var fleetBoardMu sync.Mutex
+var (
+	fleetBoardMu    sync.Mutex
+	fleetMsgIDFallback atomic.Uint64
+)
+
+func generateFleetMsgID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	seq := fleetMsgIDFallback.Add(1)
+	return fmt.Sprintf("%016x%016x", time.Now().UnixNano(), seq)
+}
 
 // FleetBoardDir returns the directory where project Fleet Boards and cursors
 // are stored ($XDG_STATE_HOME/flightdeck/boards or
@@ -95,27 +121,66 @@ func AppendFleetMessage(project, from, to, text string) (FleetBoardMessage, erro
 }
 
 func appendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBoardMessage, error) {
-	project = strings.TrimSpace(project)
+	msg, _, err := ingestFleetMessageInDir(boardsDir, FleetBoardMessage{
+		MsgID:      generateFleetMsgID(),
+		OriginHost: "local",
+		TS:         time.Now().UTC().Format(time.RFC3339),
+		Project:    project,
+		From:       from,
+		To:         to,
+		Text:       text,
+	})
+	return msg, err
+}
+
+// IngestFleetMessage idempotently persists msg to the project's Fleet Board,
+// deduplicating by MsgID and returning a persistence acknowledgement.
+func IngestFleetMessage(msg FleetBoardMessage) (FleetBoardAck, error) {
+	dir, err := FleetBoardDir(os.Getenv)
+	if err != nil {
+		return FleetBoardAck{}, err
+	}
+	return IngestFleetMessageInDir(dir, msg)
+}
+
+// IngestFleetMessageInDir idempotently persists msg under boardsDir,
+// deduplicating by MsgID and returning a persistence acknowledgement.
+func IngestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardAck, error) {
+	_, ack, err := ingestFleetMessageInDir(boardsDir, msg)
+	return ack, err
+}
+
+func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
+	project := strings.TrimSpace(msg.Project)
 	if project == "" {
-		return FleetBoardMessage{}, errors.New("fleet board requires a non-empty project")
+		return FleetBoardMessage{}, FleetBoardAck{}, errors.New("fleet board requires a non-empty project")
 	}
 	if err := ValidateProjectName(project); err != nil {
-		return FleetBoardMessage{}, err
+		return FleetBoardMessage{}, FleetBoardAck{}, err
 	}
-	if strings.TrimSpace(text) == "" {
-		return FleetBoardMessage{}, errors.New("fleet board message cannot be empty")
+	if strings.TrimSpace(msg.Text) == "" {
+		return FleetBoardMessage{}, FleetBoardAck{}, errors.New("fleet board message cannot be empty")
 	}
-	from = strings.TrimSpace(from)
+	from := strings.TrimSpace(msg.From)
 	if from == "" {
 		from = "unknown"
 	}
-	to = strings.TrimSpace(to)
+	to := strings.TrimSpace(msg.To)
 	if to == "" {
 		to = "@all"
 	}
+	msgID := strings.TrimSpace(msg.MsgID)
+	if msgID == "" {
+		msgID = generateFleetMsgID()
+	}
+	ts := strings.TrimSpace(msg.TS)
+	if ts == "" {
+		ts = time.Now().UTC().Format(time.RFC3339)
+	}
+	originHost := strings.TrimSpace(msg.OriginHost)
 
 	if err := os.MkdirAll(boardsDir, 0o755); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("create fleet board directory: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("create fleet board directory: %w", err)
 	}
 	boardPath := FleetBoardPath(boardsDir, project)
 
@@ -124,12 +189,12 @@ func appendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBo
 
 	f, err := os.OpenFile(boardPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("open fleet board: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("open fleet board: %w", err)
 	}
 	defer f.Close()
 
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("lock fleet board: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("lock fleet board: %w", err)
 	}
 	defer func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
@@ -144,38 +209,129 @@ func appendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBo
 			continue
 		}
 		var existing FleetBoardMessage
-		if err := json.Unmarshal([]byte(line), &existing); err == nil && existing.Seq > maxSeq {
-			maxSeq = existing.Seq
+		if err := json.Unmarshal([]byte(line), &existing); err == nil {
+			if existing.Seq > maxSeq {
+				maxSeq = existing.Seq
+			}
+			if existing.MsgID != "" && existing.MsgID == msgID {
+				ackedAt := existing.AckedAt
+				if ackedAt == "" {
+					ackedAt = time.Now().UTC().Format(time.RFC3339)
+				}
+				return existing, FleetBoardAck{
+					AckedSeq: existing.Seq,
+					MsgID:    existing.MsgID,
+					AckedAt:  ackedAt,
+				}, nil
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("scan fleet board: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("scan fleet board: %w", err)
 	}
 
 	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("seek fleet board end: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("seek fleet board end: %w", err)
 	}
 
-	msg := FleetBoardMessage{
-		Seq:     maxSeq + 1,
-		TS:      time.Now().UTC().Format(time.RFC3339),
-		Project: project,
-		From:    from,
-		To:      to,
-		Text:    text,
+	persisted := FleetBoardMessage{
+		Seq:        maxSeq + 1,
+		MsgID:      msgID,
+		OriginHost: originHost,
+		AckedAt:    strings.TrimSpace(msg.AckedAt),
+		TS:         ts,
+		Project:    project,
+		From:       from,
+		To:         to,
+		Text:       msg.Text,
 	}
-	raw, err := json.Marshal(msg)
+	raw, err := json.Marshal(persisted)
 	if err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("marshal fleet board message: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("marshal fleet board message: %w", err)
 	}
 	raw = append(raw, '\n')
 	if _, err := f.Write(raw); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("write fleet board message: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("write fleet board message: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		return FleetBoardMessage{}, fmt.Errorf("sync fleet board: %w", err)
+		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("sync fleet board: %w", err)
 	}
-	return msg, nil
+	ackedAt := persisted.AckedAt
+	if ackedAt == "" {
+		ackedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	return persisted, FleetBoardAck{
+		AckedSeq: persisted.Seq,
+		MsgID:    persisted.MsgID,
+		AckedAt:  ackedAt,
+	}, nil
+}
+
+func markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error {
+	project = strings.TrimSpace(project)
+	msgID = strings.TrimSpace(msgID)
+	ackedAt = strings.TrimSpace(ackedAt)
+	if project == "" || msgID == "" || ackedAt == "" {
+		return nil
+	}
+	boardPath := FleetBoardPath(boardsDir, project)
+
+	fleetBoardMu.Lock()
+	defer fleetBoardMu.Unlock()
+
+	f, err := os.OpenFile(boardPath, os.O_RDWR, 0o644)
+	if err != nil {
+		return fmt.Errorf("open fleet board for ack update: %w", err)
+	}
+	defer f.Close()
+
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock fleet board for ack update: %w", err)
+	}
+	defer func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}()
+
+	var lines [][]byte
+	updated := false
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var m FleetBoardMessage
+		if err := json.Unmarshal([]byte(line), &m); err == nil && m.MsgID == msgID {
+			m.AckedAt = ackedAt
+			raw, err := json.Marshal(m)
+			if err != nil {
+				return fmt.Errorf("marshal acked fleet board message: %w", err)
+			}
+			lines = append(lines, raw)
+			updated = true
+			continue
+		}
+		lines = append(lines, []byte(line))
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("scan fleet board for ack update: %w", err)
+	}
+	if !updated {
+		return nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("seek fleet board start: %w", err)
+	}
+	if err := f.Truncate(0); err != nil {
+		return fmt.Errorf("truncate fleet board: %w", err)
+	}
+	for _, l := range lines {
+		if _, err := f.Write(append(l, '\n')); err != nil {
+			return fmt.Errorf("rewrite fleet board: %w", err)
+		}
+	}
+	return f.Sync()
 }
 
 // ReadFleetMessages reads messages with seq > sinceSeq from project's Fleet
@@ -464,6 +620,43 @@ func RunFleetBoard(opts FleetBoardOptions) error {
 	if out == nil {
 		out = os.Stdout
 	}
+
+	if opts.IngestJSON {
+		in := opts.In
+		if in == nil {
+			in = os.Stdin
+		}
+		raw, err := io.ReadAll(io.LimitReader(in, 4*1024*1024))
+		if err != nil {
+			return fmt.Errorf("read ingest json: %w", err)
+		}
+		var msg FleetBoardMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return fmt.Errorf("parse ingest json: %w", err)
+		}
+		if strings.TrimSpace(msg.Project) == "" {
+			project, err := ResolveProject(opts.Project, opts.Workdir, getenv)
+			if err != nil {
+				return err
+			}
+			msg.Project = project
+		}
+		dir, err := resolveFleetBoardDir(opts)
+		if err != nil {
+			return err
+		}
+		ack, err := IngestFleetMessageInDir(dir, msg)
+		if err != nil {
+			return err
+		}
+		ackBytes, err := json.Marshal(ack)
+		if err != nil {
+			return fmt.Errorf("marshal fleet board ack: %w", err)
+		}
+		_, err = out.Write(append(ackBytes, '\n'))
+		return err
+	}
+
 	project, err := ResolveProject(opts.Project, opts.Workdir, getenv)
 	if err != nil {
 		return err

@@ -334,3 +334,106 @@ func TestRunFleetBoardDrawer(t *testing.T) {
 		t.Fatalf("unexpected close output: %s", out.String())
 	}
 }
+
+func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
+	dir := t.TempDir()
+
+	// AppendFleetMessage generates a 16-byte hex MsgID (32 chars) and OriginHost "local".
+	m1, err := appendFleetMessageInDir(dir, "Alpha", "FD-PM-Alpha", "FD-Core", "first message")
+	if err != nil {
+		t.Fatalf("appendFleetMessageInDir: %v", err)
+	}
+	if len(m1.MsgID) != 32 {
+		t.Fatalf("expected 32-char hex MsgID, got %q (len=%d)", m1.MsgID, len(m1.MsgID))
+	}
+	if m1.OriginHost != "local" {
+		t.Fatalf("expected OriginHost=local, got %q", m1.OriginHost)
+	}
+
+	// Ingest a replicated message twice with the same MsgID.
+	replicated := FleetBoardMessage{
+		MsgID:      "deadbeef0123456789abcdef01234567",
+		OriginHost: "hobby-pi",
+		TS:         "2026-12-10T03:00:00Z",
+		Project:    "Alpha",
+		From:       "FD-Core",
+		To:         "FD-PM-Alpha",
+		Text:       "[done] PR #42 merged",
+	}
+	ack1, err := IngestFleetMessageInDir(dir, replicated)
+	if err != nil {
+		t.Fatalf("first IngestFleetMessageInDir: %v", err)
+	}
+	if ack1.AckedSeq != 2 || ack1.MsgID != replicated.MsgID || ack1.AckedAt == "" {
+		t.Fatalf("unexpected first ack: %+v", ack1)
+	}
+
+	ack2, err := IngestFleetMessageInDir(dir, replicated)
+	if err != nil {
+		t.Fatalf("duplicate IngestFleetMessageInDir: %v", err)
+	}
+	if ack2.AckedSeq != ack1.AckedSeq || ack2.MsgID != ack1.MsgID {
+		t.Fatalf("duplicate ingest must return same AckedSeq/MsgID: got %+v, want %+v", ack2, ack1)
+	}
+
+	msgs, err := readFleetMessagesInDir(dir, "Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir: %v", err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 messages (no duplicate), got %d: %+v", len(msgs), msgs)
+	}
+
+	// Verify markFleetMessageAckedInDir persists AckedAt.
+	if err := markFleetMessageAckedInDir(dir, "Alpha", m1.MsgID, "2026-12-10T03:01:00Z"); err != nil {
+		t.Fatalf("markFleetMessageAckedInDir: %v", err)
+	}
+	msgs, err = readFleetMessagesInDir(dir, "Alpha", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir after ack update: %v", err)
+	}
+	if msgs[0].AckedAt != "2026-12-10T03:01:00Z" {
+		t.Fatalf("expected AckedAt persisted on seq 1, got %+v", msgs[0])
+	}
+}
+
+func TestRunFleetBoard_IngestJSON(t *testing.T) {
+	stateDir := t.TempDir()
+	payload := `{"msg_id":"00112233445566778899aabbccddeeff","origin_host":"mac-mini","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Worker","text":"[dispatch] wave 1"}`
+
+	var out bytes.Buffer
+	if err := RunFleetBoard(FleetBoardOptions{
+		IngestJSON: true,
+		StateDir:   stateDir,
+		In:         strings.NewReader(payload),
+		Out:        &out,
+	}); err != nil {
+		t.Fatalf("RunFleetBoard --ingest-json: %v", err)
+	}
+
+	var ack FleetBoardAck
+	if err := json.Unmarshal(out.Bytes(), &ack); err != nil {
+		t.Fatalf("unmarshal ack JSON %q: %v", out.String(), err)
+	}
+	if ack.AckedSeq != 1 || ack.MsgID != "00112233445566778899aabbccddeeff" {
+		t.Fatalf("unexpected ack: %+v", ack)
+	}
+
+	// Re-ingest same JSON -> idempotent seq 1.
+	out.Reset()
+	if err := RunFleetBoard(FleetBoardOptions{
+		IngestJSON: true,
+		StateDir:   stateDir,
+		In:         strings.NewReader(payload),
+		Out:        &out,
+	}); err != nil {
+		t.Fatalf("duplicate RunFleetBoard --ingest-json: %v", err)
+	}
+	var ackDup FleetBoardAck
+	if err := json.Unmarshal(out.Bytes(), &ackDup); err != nil {
+		t.Fatalf("unmarshal dup ack JSON: %v", err)
+	}
+	if ackDup.AckedSeq != 1 || ackDup.MsgID != ack.MsgID {
+		t.Fatalf("expected idempotent ack seq 1, got %+v", ackDup)
+	}
+}

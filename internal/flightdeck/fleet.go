@@ -1,7 +1,9 @@
 package flightdeck
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,18 +64,19 @@ func ResolveProject(explicit, workdir string, getenv func(string) string) (strin
 // SessionMeta stores local metadata for a FlightDeck Rex session so fleet
 // discovery and `flightdeck ls` can map sessions to projects, roles, and repos.
 type SessionMeta struct {
-	Session     string    `json:"session"`
-	Project     string    `json:"project,omitempty"`
-	Role        string    `json:"role,omitempty"` // "orchestrator" or "pm"
-	Workspace   string    `json:"workspace,omitempty"`
-	Repos       []string  `json:"repos,omitempty"`
-	Backend     string    `json:"backend,omitempty"`
-	Yolo        bool      `json:"yolo,omitempty"`
-	CosModel    string    `json:"cos_model,omitempty"`
-	CtoModel    string    `json:"cto_model,omitempty"`
-	WorkerModel string    `json:"worker_model,omitempty"`
-	MergePolicy string    `json:"merge_policy,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Session             string    `json:"session"`
+	Project             string    `json:"project,omitempty"`
+	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
+	Workspace           string    `json:"workspace,omitempty"`
+	Repos               []string  `json:"repos,omitempty"`
+	Backend             string    `json:"backend,omitempty"`
+	Yolo                bool      `json:"yolo,omitempty"`
+	CosModel            string    `json:"cos_model,omitempty"`
+	CtoModel            string    `json:"cto_model,omitempty"`
+	WorkerModel         string    `json:"worker_model,omitempty"`
+	MergePolicy         string    `json:"merge_policy,omitempty"`
+	MaxParallelBuilders int       `json:"max_parallel_builders,omitempty"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 // SessionMetaDir returns the directory where per-session metadata JSON files
@@ -171,7 +174,37 @@ type FleetRunner interface {
 	SendToBlock(host, session, blockLabel, message string) error
 }
 
-type rexFleetRunner struct{}
+// RemoteHostDiscovery holds session metadata and per-session unread Fleet Board
+// counts fetched from a remote host in a single RPC.
+type RemoteHostDiscovery struct {
+	Meta   map[string]SessionMeta `json:"meta,omitempty"`
+	Unread map[string]int         `json:"unread,omitempty"`
+}
+
+// RemoteDiscoveryProber is an optional interface implemented by FleetRunner
+// implementations that can probe remote session metadata and unread Fleet Board
+// counts in a single RPC.
+type RemoteDiscoveryProber interface {
+	ProbeRemoteHost(host string, sessions []RexSessionInfo) (RemoteHostDiscovery, error)
+}
+
+// RemoteBoardIngester is an optional interface implemented by FleetRunner
+// implementations that can replicate a FleetBoardMessage to a remote host
+// and return its persistence acknowledgement.
+type RemoteBoardIngester interface {
+	IngestRemoteBoardMessage(host, session string, msg FleetBoardMessage) (FleetBoardAck, error)
+}
+
+type rexFleetRunner struct {
+	remoteClient *RexRemoteClient
+}
+
+func (r *rexFleetRunner) remote() *RexRemoteClient {
+	if r != nil && r.remoteClient != nil {
+		return r.remoteClient
+	}
+	return NewRexRemoteClient(RexRemoteOptions{})
+}
 
 func (r *rexFleetRunner) baseArgs(host string) []string {
 	var args []string
@@ -297,42 +330,227 @@ func (r *rexFleetRunner) CapturePane(host, session, blockLabel string) (string, 
 }
 
 func (r *rexFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, error) {
-	tmpDir, err := os.MkdirTemp("", "flightdeck-fleet-meta-*")
+	disc, err := r.ProbeRemoteHost(host, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmpDir)
+	return disc.Meta, nil
+}
 
-	timeout := ResolveDurationConfig(nil, "", EnvRexTimeout, DefaultRexTimeout, false, nil)
-	cmd := exec.Command("rex", "-S", host, "--timeout", timeout.String(), "cp", ":~/.local/state/flightdeck/sessions/*.json", tmpDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, formatRexCmdErr(err, out)
+const remoteHostProbeScript = `state_root="${XDG_STATE_HOME:-$HOME/.local/state}/flightdeck"
+if [ -d "$state_root/sessions" ]; then
+  for f in "$state_root/sessions"/*.json; do
+    [ -f "$f" ] || continue
+    printf '===FD_META:%s===\n' "$(basename "$f")"
+    cat "$f"
+    printf '\n'
+  done
+fi
+if [ -d "$state_root/boards" ]; then
+  for f in "$state_root/boards"/*.jsonl; do
+    [ -f "$f" ] || continue
+    printf '===FD_BOARD:%s===\n' "$(basename "$f")"
+    cat "$f"
+    printf '\n'
+  done
+  for d in "$state_root/boards"/*.cursors; do
+    [ -d "$d" ] || continue
+    bname="$(basename "$d")"
+    for cf in "$d"/*.seq; do
+      [ -f "$cf" ] || continue
+      printf '===FD_CURSOR:%s:%s===\n' "$bname" "$(basename "$cf")"
+      cat "$cf"
+      printf '\n'
+    done
+  done
+fi`
+
+func (r *rexFleetRunner) ProbeRemoteHost(host string, sessions []RexSessionInfo) (RemoteHostDiscovery, error) {
+	session := ""
+	for _, s := range sessions {
+		if label := strings.TrimSpace(s.Label); label != "" {
+			session = label
+			break
+		}
 	}
-	return ReadSessionMetaDir(tmpDir), nil
+	res, err := r.remote().Run(context.Background(), host, RemoteRunRequest{
+		Session: session,
+		Command: remoteHostProbeScript,
+	})
+	if err != nil {
+		return RemoteHostDiscovery{}, err
+	}
+	return parseRemoteHostDiscovery(res.Stdout), nil
+}
+
+func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
+	disc := RemoteHostDiscovery{
+		Meta:   make(map[string]SessionMeta),
+		Unread: make(map[string]int),
+	}
+	boards := make(map[string][]FleetBoardMessage)
+	cursors := make(map[string]map[string]int64)
+
+	const (
+		secNone = iota
+		secMeta
+		secBoard
+		secCursor
+	)
+	sectionKind := secNone
+	var sectionKey, sectionSub string
+	var buf bytes.Buffer
+
+	flush := func() {
+		content := strings.TrimSpace(buf.String())
+		buf.Reset()
+		if content == "" {
+			return
+		}
+		switch sectionKind {
+		case secMeta:
+			var meta SessionMeta
+			if err := json.Unmarshal([]byte(content), &meta); err != nil {
+				return
+			}
+			key := strings.TrimSpace(meta.Session)
+			if key == "" {
+				key = strings.TrimSuffix(sectionKey, ".json")
+				meta.Session = key
+			}
+			if key != "" {
+				disc.Meta[key] = meta
+			}
+		case secBoard:
+			projKey := strings.TrimSuffix(sectionKey, ".jsonl")
+			sc := bufio.NewScanner(strings.NewReader(content))
+			sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+			for sc.Scan() {
+				line := strings.TrimSpace(sc.Text())
+				if line == "" {
+					continue
+				}
+				var m FleetBoardMessage
+				if err := json.Unmarshal([]byte(line), &m); err == nil {
+					boards[projKey] = append(boards[projKey], m)
+				}
+			}
+		case secCursor:
+			projKey := strings.TrimSuffix(sectionKey, ".cursors")
+			sessKey := strings.TrimSuffix(sectionSub, ".seq")
+			if seq, err := strconv.ParseInt(content, 10, 64); err == nil && seq > 0 {
+				if cursors[projKey] == nil {
+					cursors[projKey] = make(map[string]int64)
+				}
+				cursors[projKey][sessKey] = seq
+			}
+		}
+	}
+
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "===FD_META:") && strings.HasSuffix(line, "===") {
+			flush()
+			sectionKind = secMeta
+			sectionKey = strings.TrimSuffix(strings.TrimPrefix(line, "===FD_META:"), "===")
+			sectionSub = ""
+			continue
+		}
+		if strings.HasPrefix(line, "===FD_BOARD:") && strings.HasSuffix(line, "===") {
+			flush()
+			sectionKind = secBoard
+			sectionKey = strings.TrimSuffix(strings.TrimPrefix(line, "===FD_BOARD:"), "===")
+			sectionSub = ""
+			continue
+		}
+		if strings.HasPrefix(line, "===FD_CURSOR:") && strings.HasSuffix(line, "===") {
+			flush()
+			sectionKind = secCursor
+			rest := strings.TrimSuffix(strings.TrimPrefix(line, "===FD_CURSOR:"), "===")
+			sectionKey, sectionSub, _ = strings.Cut(rest, ":")
+			continue
+		}
+		if sectionKind != secNone {
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
+	}
+	flush()
+
+	for sessName, meta := range disc.Meta {
+		if strings.TrimSpace(meta.Project) == "" {
+			continue
+		}
+		projKey := SanitiseSessionName(meta.Project)
+		sessKey := SanitiseSessionName(sessName)
+		cursor := cursors[projKey][sessKey]
+		unread := 0
+		for _, m := range boards[projKey] {
+			if m.Seq <= cursor {
+				continue
+			}
+			if m.To == sessName || m.To == "@all" {
+				unread++
+			}
+		}
+		disc.Unread[sessName] = unread
+	}
+	return disc
+}
+
+func (r *rexFleetRunner) IngestRemoteBoardMessage(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return FleetBoardAck{}, fmt.Errorf("marshal fleet board message: %w", err)
+	}
+	res, err := r.remote().Run(context.Background(), host, RemoteRunRequest{
+		Session: session,
+		Command: `PATH="$HOME/.local/bin:$PATH" flightdeck fleet board --ingest-json -`,
+		Stdin:   payload,
+	})
+	if err != nil {
+		return FleetBoardAck{}, err
+	}
+	var ack FleetBoardAck
+	if err := json.Unmarshal(bytes.TrimSpace(res.Stdout), &ack); err != nil {
+		return FleetBoardAck{}, fmt.Errorf("parse remote fleet board ack: %w", err)
+	}
+	if ack.AckedSeq <= 0 {
+		return FleetBoardAck{}, fmt.Errorf("invalid remote fleet board ack: seq=%d", ack.AckedSeq)
+	}
+	if msg.MsgID != "" && ack.MsgID != "" && ack.MsgID != msg.MsgID {
+		return FleetBoardAck{}, fmt.Errorf("mismatched fleet board ack msg_id: got %q, want %q", ack.MsgID, msg.MsgID)
+	}
+	return ack, nil
 }
 
 func (r *rexFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
-	var sendArgs []string
-	if host != "" && host != "local" {
-		sendArgs = append(sendArgs, "--server", host)
-	}
-	sendArgs = append(sendArgs, "--autostart=false", "send", "-s", session, "-b", blockLabel, "--", message)
-	cmd := exec.Command("rex", sendArgs...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return formatRexCmdErr(err, out)
+	remote := r.remote()
+	timeout := remote.cfg.Timeout
+	if timeout <= 0 {
+		timeout = ResolveDurationConfig(nil, "", EnvRexTimeout, DefaultRexTimeout, false, nil)
 	}
 
-	var keyArgs []string
-	if host != "" && host != "local" {
-		keyArgs = append(keyArgs, "--server", host)
+	runRex := func(args []string) error {
+		_, err := remote.runWithReconnect(context.Background(), timeout, func(attemptCtx context.Context) ([]byte, error) {
+			rawOut, runErr := remote.runner.RunRex(attemptCtx, args)
+			if runErr != nil {
+				return rawOut, wrapRexRunnerErr(runErr, rawOut)
+			}
+			return rawOut, nil
+		})
+		return err
 	}
-	keyArgs = append(keyArgs, "--autostart=false", "send-key", "-s", session, "-b", blockLabel, "enter")
-	keyCmd := exec.Command("rex", keyArgs...)
-	if out, err := keyCmd.CombinedOutput(); err != nil {
-		return formatRexCmdErr(err, out)
+
+	sendArgs := append(r.baseArgs(host), "send", "-s", session, "-b", blockLabel, "--", message)
+	if err := runRex(sendArgs); err != nil {
+		return err
 	}
-	return nil
+
+	keyArgs := append(r.baseArgs(host), "send-key", "-s", session, "-b", blockLabel, "enter")
+	return runRex(keyArgs)
 }
 
 func formatRexCmdErr(err error, out []byte) error {
@@ -345,25 +563,26 @@ func formatRexCmdErr(err error, out []byte) error {
 
 // FleetSession describes one FlightDeck session discovered on a local or remote Rex host.
 type FleetSession struct {
-	Host           string   `json:"host"` // "local" or Rex host label
-	Session        string   `json:"session"`
-	SessionID      string   `json:"session_id,omitempty"`
-	Project        string   `json:"project,omitempty"`
-	Role           string   `json:"role"` // "orchestrator" or "pm"
-	Backend        string   `json:"backend,omitempty"`
-	Workspace      string   `json:"workspace,omitempty"`
-	Repos          []string `json:"repos,omitempty"`
-	State          string   `json:"state"` // approval_needed | error | working | bg-cmd | waiting | idle
-	ActiveWorkers  int      `json:"active_workers"`
-	WaitingWorkers int      `json:"waiting_workers"`
-	TotalWorkers   int      `json:"total_workers"`
-	OpenPRs        int      `json:"open_prs"`               // -1 if unknown
-	TestsStatus    string     `json:"tests_status,omitempty"`   // PASS | FAIL | TIMEOUT | RUNNING | NONE
-	TestsDetail    string     `json:"tests_detail,omitempty"`   // failing package/count hint (e.g. "pkg/foo (+1)")
-	TestsLastRun   *time.Time `json:"tests_last_run,omitempty"` // timestamp of last test run, if known
-	Escalation     string     `json:"escalation,omitempty"`
-	LatestStatus   string   `json:"latest_status,omitempty"`
-	UnreadMessages int      `json:"unread_messages,omitempty"`
+	Host                string     `json:"host"` // "local" or Rex host label
+	Session             string     `json:"session"`
+	SessionID           string     `json:"session_id,omitempty"`
+	Project             string     `json:"project,omitempty"`
+	Role                string     `json:"role"` // "orchestrator" or "pm"
+	Backend             string     `json:"backend,omitempty"`
+	Workspace           string     `json:"workspace,omitempty"`
+	Repos               []string   `json:"repos,omitempty"`
+	MaxParallelBuilders int        `json:"max_parallel_builders,omitempty"`
+	State               string     `json:"state"` // approval_needed | error | working | bg-cmd | waiting | idle
+	ActiveWorkers       int        `json:"active_workers"`
+	WaitingWorkers      int        `json:"waiting_workers"`
+	TotalWorkers        int        `json:"total_workers"`
+	OpenPRs             int        `json:"open_prs"`                 // -1 if unknown
+	TestsStatus         string     `json:"tests_status,omitempty"`   // PASS | FAIL | TIMEOUT | RUNNING | NONE
+	TestsDetail         string     `json:"tests_detail,omitempty"`   // failing package/count hint (e.g. "pkg/foo (+1)")
+	TestsLastRun        *time.Time `json:"tests_last_run,omitempty"` // timestamp of last test run, if known
+	Escalation          string     `json:"escalation,omitempty"`
+	LatestStatus        string     `json:"latest_status,omitempty"`
+	UnreadMessages      int        `json:"unread_messages,omitempty"`
 }
 
 // UnreachableHost records a Rex host that failed to respond during discovery.
@@ -378,6 +597,7 @@ type FleetReport struct {
 	GeneratedAt      time.Time         `json:"generated_at"`
 	Sessions         []FleetSession    `json:"sessions"`
 	UnreachableHosts []UnreachableHost `json:"unreachable_hosts,omitempty"`
+	Warnings         []string          `json:"warnings,omitempty"`
 }
 
 // FleetOptions configures DiscoverFleet.
@@ -435,6 +655,7 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 
 	type hostResult struct {
 		sessions    []FleetSession
+		warnings    []string
 		unreachable *UnreachableHost
 	}
 
@@ -448,14 +669,14 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			sessions, err := discoverHostSessions(h, runner, stateDir, brainDir, claudeDir)
+			sessions, warnings, err := discoverHostSessions(h, runner, stateDir, brainDir, claudeDir)
 			if err != nil {
 				results[i] = hostResult{
 					unreachable: &UnreachableHost{Host: h, Error: err.Error()},
 				}
 				return
 			}
-			results[i] = hostResult{sessions: sessions}
+			results[i] = hostResult{sessions: sessions, warnings: warnings}
 		}(idx, host)
 	}
 	wg.Wait()
@@ -464,12 +685,18 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 		if res.unreachable != nil {
 			report.UnreachableHosts = append(report.UnreachableHosts, *res.unreachable)
 		}
+		if len(res.warnings) > 0 {
+			report.Warnings = append(report.Warnings, res.warnings...)
+		}
 		for _, s := range res.sessions {
 			if report.Project != "" && s.Project != report.Project {
 				continue
 			}
 			report.Sessions = append(report.Sessions, s)
 		}
+	}
+	if len(report.Warnings) > 1 {
+		sort.Strings(report.Warnings)
 	}
 
 	sort.Slice(report.Sessions, func(i, j int) bool {
@@ -496,10 +723,10 @@ func isFlightDeckSessionLabel(label string) bool {
 	return strings.HasPrefix(label, "FD-") || label == "builder"
 }
 
-func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, claudeDir string) ([]FleetSession, error) {
+func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, claudeDir string) ([]FleetSession, []string, error) {
 	rawSessions, err := runner.ListSessions(host)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var fdSessions []RexSessionInfo
@@ -509,16 +736,28 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 		}
 	}
 	if len(fdSessions) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	var metaMap map[string]SessionMeta
+	var remoteUnread map[string]int
+	var warnings []string
 	if host == "local" {
 		metaMap = ReadSessionMetaDir(stateDir)
+	} else if prober, ok := runner.(RemoteDiscoveryProber); ok {
+		disc, err := prober.ProbeRemoteHost(host, fdSessions)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("host %s: remote metadata probe failed: %v", host, err))
+			metaMap = map[string]SessionMeta{}
+		} else {
+			metaMap = disc.Meta
+			remoteUnread = disc.Unread
+		}
 	} else {
 		if m, err := runner.FetchRemoteMeta(host); err == nil {
 			metaMap = m
 		} else {
+			warnings = append(warnings, fmt.Sprintf("host %s: remote metadata probe failed: %v", host, err))
 			metaMap = map[string]SessionMeta{}
 		}
 	}
@@ -542,6 +781,7 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 			fs.Workspace = meta.Workspace
 			fs.Repos = append([]string(nil), meta.Repos...)
 			fs.Backend = meta.Backend
+			fs.MaxParallelBuilders = meta.MaxParallelBuilders
 			backend = meta.Backend
 		}
 
@@ -558,10 +798,12 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 			}
 		}
 
-		// Fallback metadata from program_resume_records on the agents block.
-		if agentsID := blocks["agents"]; agentsID != "" {
-			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_resume_records"); err == nil {
-				applyResumeRecords(&fs, &backend, raw)
+		// Fallback metadata from program_resume_records on agents and fleet blocks.
+		for _, blkName := range []string{"agents", "fleet"} {
+			if blkID := blocks[blkName]; blkID != "" {
+				if raw, err := runner.BlockMethod(host, rs.Label, blkID, "program_resume_records"); err == nil {
+					applyResumeRecords(&fs, &backend, raw)
+				}
 			}
 		}
 		if fs.Backend == "" && backend != "" {
@@ -575,9 +817,18 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 					fs.UnreadMessages = len(unread)
 				}
 			}
-		} else if agentsID := blocks["agents"]; agentsID != "" {
-			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
-				applyAgentsProgramStatus(&fs, raw)
+		} else {
+			if n, ok := remoteUnread[fs.Session]; ok {
+				fs.UnreadMessages = n
+			}
+			if agentsID := blocks["agents"]; agentsID != "" {
+				if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
+					applyAgentsProgramStatus(&fs, raw)
+				}
+			} else if fleetID := blocks["fleet"]; fleetID != "" {
+				if raw, err := runner.BlockMethod(host, rs.Label, fleetID, "program_status"); err == nil {
+					applyAgentsProgramStatus(&fs, raw)
+				}
 			}
 		}
 
@@ -612,7 +863,7 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 		}
 		out = append(out, fs)
 	}
-	return out, nil
+	return out, warnings, nil
 }
 
 func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
@@ -698,9 +949,26 @@ func deriveFleetSessionState(snap dash.Snapshot) string {
 }
 
 type programResumeRecord struct {
-	Cwd     string   `json:"cwd"`
-	Chosen  bool     `json:"chosen"`
-	Command []string `json:"command"`
+	Cwd     string            `json:"cwd"`
+	Chosen  bool              `json:"chosen"`
+	Command []string          `json:"command"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+func isFleetDashCommand(cmd []string) bool {
+	if len(cmd) < 3 {
+		return false
+	}
+	base := filepath.Base(strings.TrimSpace(cmd[0]))
+	if !strings.Contains(base, "flightdeck") {
+		return false
+	}
+	for i := 1; i+1 < len(cmd); i++ {
+		if cmd[i] == "fleet" && cmd[i+1] == "dash" {
+			return true
+		}
+	}
+	return false
 }
 
 func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
@@ -719,6 +987,20 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 	}
 	if fs.Workspace == "" && strings.TrimSpace(rec.Cwd) != "" {
 		fs.Workspace = strings.TrimSpace(rec.Cwd)
+	}
+	if len(rec.Env) > 0 {
+		if role := strings.TrimSpace(rec.Env["FLIGHTDECK_ROLE"]); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
+			fs.Role = role
+		}
+		if proj := strings.TrimSpace(rec.Env["FLIGHTDECK_PROJECT"]); proj != "" && fs.Project == "" {
+			fs.Project = proj
+		}
+		if be := strings.TrimSpace(rec.Env["FLIGHTDECK_BACKEND"]); be != "" && *backend == "" {
+			*backend = be
+		}
+	}
+	if isFleetDashCommand(rec.Command) && (fs.Role == "" || fs.Role == "orchestrator") {
+		fs.Role = "pm"
 	}
 	for i := 0; i < len(rec.Command); i++ {
 		arg := rec.Command[i]
@@ -742,6 +1024,19 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 		}
 		if strings.HasPrefix(arg, "--backend=") && *backend == "" {
 			*backend = strings.TrimSpace(strings.TrimPrefix(arg, "--backend="))
+			continue
+		}
+		if arg == "--role" && i+1 < len(rec.Command) {
+			if role := strings.TrimSpace(rec.Command[i+1]); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
+				fs.Role = role
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--role=") {
+			if role := strings.TrimSpace(strings.TrimPrefix(arg, "--role=")); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
+				fs.Role = role
+			}
 		}
 	}
 }
@@ -939,14 +1234,15 @@ func parseOpenPRCount(capture string) int {
 
 // FleetStatusRenderOptions configures RenderFleetStatusWithOptions.
 type FleetStatusRenderOptions struct {
-	Verbose    bool
-	Now        time.Time     // defaults to report.GeneratedAt or time.Now()
-	StaleAfter time.Duration // <=0 resolves via ResolveDurationConfig(nil, Workdir, EnvTestsStaleAfter, DefaultTestsStaleAfter, false, Getenv)
-	Workdir    string
-	Getenv     func(string) string
+	Verbose            bool
+	Now                time.Time     // defaults to report.GeneratedAt or time.Now()
+	StaleAfter         time.Duration // <=0 resolves via ResolveDurationConfig(nil, Workdir, EnvTestsStaleAfter, DefaultTestsStaleAfter, false, Getenv)
+	ClockSkewTolerance time.Duration // <=0 resolves via ResolveDurationConfig(nil, Workdir, EnvClockSkewTolerance, DefaultClockSkewTolerance, true, Getenv)
+	Workdir            string
+	Getenv             func(string) string
 }
 
-func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter time.Duration, workdir string, getenv func(string) string) (time.Time, time.Duration) {
+func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter, clockSkewTolerance time.Duration, workdir string, getenv func(string) string) (time.Time, time.Duration, time.Duration) {
 	if now.IsZero() {
 		if !report.GeneratedAt.IsZero() {
 			now = report.GeneratedAt
@@ -957,7 +1253,10 @@ func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter time
 	if staleAfter <= 0 {
 		staleAfter = ResolveDurationConfig(nil, workdir, EnvTestsStaleAfter, DefaultTestsStaleAfter, false, getenv)
 	}
-	return now, staleAfter
+	if clockSkewTolerance <= 0 {
+		clockSkewTolerance = ResolveDurationConfig(nil, workdir, EnvClockSkewTolerance, DefaultClockSkewTolerance, true, getenv)
+	}
+	return now, staleAfter, clockSkewTolerance
 }
 
 func formatRelativeAge(now, then time.Time) string {
@@ -974,7 +1273,7 @@ func formatRelativeAge(now, then time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
 }
 
-func formatTestsContext(s FleetSession, now time.Time, staleAfter time.Duration) (text string, stale bool) {
+func formatTestsContext(s FleetSession, now time.Time, staleAfter, clockSkewTolerance time.Duration) (text string, stale bool) {
 	if s.TestsStatus == "" {
 		return "-", false
 	}
@@ -987,11 +1286,14 @@ func formatTestsContext(s FleetSession, now time.Time, staleAfter time.Duration)
 			parts = append(parts, d)
 		}
 	}
-	if s.TestsLastRun != nil && !now.Before(*s.TestsLastRun) {
-		parts = append(parts, formatRelativeAge(now, *s.TestsLastRun))
-		if staleAfter > 0 && now.Sub(*s.TestsLastRun) >= staleAfter {
-			stale = true
-			parts = append(parts, "stale")
+	if s.TestsLastRun != nil {
+		skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance)
+		if !now.Before(skew.AdjustedTS) {
+			parts = append(parts, formatRelativeAge(now, skew.AdjustedTS))
+			if staleAfter > 0 && now.Sub(skew.AdjustedTS) >= staleAfter {
+				stale = true
+				parts = append(parts, "stale")
+			}
 		}
 	}
 	if len(parts) == 0 {
@@ -1016,10 +1318,11 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 			b.WriteString("No active FlightDeck sessions.\n")
 		}
 		writeUnreachablePlain(&b, report.UnreachableHosts)
+		writeWarningsPlain(&b, report.Warnings)
 		return b.String()
 	}
 
-	now, staleAfter := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.Workdir, opts.Getenv)
+	now, staleAfter, clockSkewTolerance := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.ClockSkewTolerance, opts.Workdir, opts.Getenv)
 	testsTexts := make([]string, len(report.Sessions))
 	testsColW := 8
 	for i, s := range report.Sessions {
@@ -1028,10 +1331,13 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 			tests = "-"
 		}
 		if opts.Verbose {
-			if s.TestsStatus == "PASS" && s.TestsLastRun != nil && !now.Before(*s.TestsLastRun) {
-				tests = fmt.Sprintf("PASS (%s)", formatRelativeAge(now, *s.TestsLastRun))
+			if s.TestsStatus == "PASS" && s.TestsLastRun != nil {
+				skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance)
+				if !now.Before(skew.AdjustedTS) {
+					tests = fmt.Sprintf("PASS (%s)", formatRelativeAge(now, skew.AdjustedTS))
+				}
 			} else {
-				tests, _ = formatTestsContext(s, now, staleAfter)
+				tests, _ = formatTestsContext(s, now, staleAfter, clockSkewTolerance)
 			}
 			if w := len([]rune(tests)); w > testsColW {
 				testsColW = w
@@ -1067,6 +1373,7 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 		)
 	}
 	writeUnreachablePlain(&b, report.UnreachableHosts)
+	writeWarningsPlain(&b, report.Warnings)
 	return b.String()
 }
 
@@ -1097,13 +1404,14 @@ func AggregateFleetWorkers(report FleetReport) FleetWorkerSummary {
 
 // FleetDashRenderOptions configures RenderFleetDashWithOptions.
 type FleetDashRenderOptions struct {
-	Width      int
-	Backend    Backend
-	Quota      *dash.QuotaSnapshot
-	Now        time.Time
-	StaleAfter time.Duration
-	Workdir    string
-	Getenv     func(string) string
+	Width              int
+	Backend            Backend
+	Quota              *dash.QuotaSnapshot
+	Now                time.Time
+	StaleAfter         time.Duration
+	ClockSkewTolerance time.Duration
+	Workdir            string
+	Getenv             func(string) string
 }
 
 // RenderFleetDash renders a 1-row-per-session ANSI dashboard for `flightdeck fleet dash`.
@@ -1119,12 +1427,12 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		width = 100
 	}
 	cols := computeFleetCols(width)
-	now, staleAfter := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.Workdir, opts.Getenv)
+	now, staleAfter, clockSkewTolerance := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.ClockSkewTolerance, opts.Workdir, opts.Getenv)
 	testsTexts := make([]string, len(report.Sessions))
 	testsStale := make([]bool, len(report.Sessions))
 	maxTestsLen := 0
 	for i, s := range report.Sessions {
-		txt, stale := formatTestsContext(s, now, staleAfter)
+		txt, stale := formatTestsContext(s, now, staleAfter, clockSkewTolerance)
 		testsTexts[i] = txt
 		testsStale[i] = stale
 		if s.TestsStatus == "FAIL" || s.TestsStatus == "TIMEOUT" {
@@ -1275,6 +1583,10 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		offlineLine := truncateFleetCol(fmt.Sprintf("Offline (%d): %s", len(names), strings.Join(names, ", ")), width)
 		b.WriteString("\n" + dash.ClipVisible("\033[2m"+offlineLine+"\033[0m", width) + "\n")
 	}
+	for _, w := range report.Warnings {
+		warnLine := truncateFleetCol("Warning: "+w, width)
+		b.WriteString(dash.ClipVisible("\033[33m"+warnLine+"\033[0m", width) + "\n")
+	}
 	return b.String()
 }
 
@@ -1359,6 +1671,12 @@ func writeUnreachablePlain(b *strings.Builder, hosts []UnreachableHost) {
 		return
 	}
 	fmt.Fprintf(b, "\nOffline (%d): %s\n", len(names), strings.Join(names, ", "))
+}
+
+func writeWarningsPlain(b *strings.Builder, warnings []string) {
+	for _, w := range warnings {
+		fmt.Fprintf(b, "Warning: %s\n", w)
+	}
 }
 
 func sortedOfflineHostNames(hosts []UnreachableHost) []string {
@@ -1486,19 +1804,20 @@ func IsDispatchMessage(text string) bool {
 
 // FleetSendOptions configures FleetSend.
 type FleetSendOptions struct {
-	Project     string
-	Host        string
-	Session     string
-	From        string
-	Message     string
-	Direct      bool
-	ForceWake   bool   // --wake: post to board AND force wake-up injection even if working or non-dispatch
-	DisableWake bool   // --no-wake: post to board only, never auto-wake
-	Workdir     string // directory used for .flightdeck.env lookup (defaults to target.Workspace or ".")
-	Runner      FleetRunner
-	StateDir    string
-	BoardDir    string
-	Getenv      func(string) string
+	Project      string
+	Host         string
+	Session      string
+	From         string
+	Message      string
+	Direct       bool
+	ForceWake    bool   // --wake: post to board AND force wake-up injection even if working or non-dispatch
+	DisableWake  bool   // --no-wake: post to board only, never auto-wake
+	Workdir      string // directory used for .flightdeck.env lookup (defaults to target.Workspace for local targets, or ".")
+	Runner       FleetRunner
+	RemoteClient *RexRemoteClient // optional; used for remote board replication when Runner does not implement RemoteBoardIngester
+	StateDir     string
+	BoardDir     string
+	Getenv       func(string) string
 }
 
 // FleetSend delivers a message to a live FlightDeck session, strictly enforcing
@@ -1593,17 +1912,56 @@ func FleetSend(opts FleetSendOptions) error {
 			}
 		}
 	}
-	posted, err := appendFleetMessageInDir(boardDir, project, from, target.Session, opts.Message)
+	posted, _, err := ingestFleetMessageInDir(boardDir, FleetBoardMessage{
+		MsgID:      generateFleetMsgID(),
+		OriginHost: "local",
+		TS:         time.Now().UTC().Format(time.RFC3339),
+		Project:    project,
+		From:       from,
+		To:         target.Session,
+		Text:       opts.Message,
+	})
 	if err != nil {
 		return err
 	}
 
 	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
+	if workdir == "" && target.Host == "local" {
 		workdir = strings.TrimSpace(target.Workspace)
 	}
 	if workdir == "" {
 		workdir = "."
+	}
+
+	if target.Host != "local" {
+		maxRetries := int(ResolveInt64Config(0, workdir, EnvBoardMaxRetries, DefaultBoardMaxRetries, getenv))
+		if maxRetries < 0 {
+			maxRetries = 0
+		}
+		var ingester RemoteBoardIngester
+		if rbi, ok := runner.(RemoteBoardIngester); ok {
+			ingester = rbi
+		} else {
+			ingester = &rexFleetRunner{remoteClient: opts.RemoteClient}
+		}
+		var ack FleetBoardAck
+		var repErr error
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			ack, repErr = ingester.IngestRemoteBoardMessage(target.Host, target.Session, posted)
+			if repErr == nil {
+				break
+			}
+		}
+		if repErr != nil {
+			return fmt.Errorf("replicate #%d to %s: %w", posted.Seq, target.Host, repErr)
+		}
+		ackedAt := strings.TrimSpace(ack.AckedAt)
+		if ackedAt == "" {
+			ackedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		if err := markFleetMessageAckedInDir(boardDir, project, posted.MsgID, ackedAt); err != nil {
+			return err
+		}
 	}
 
 	var shouldWake bool

@@ -1,8 +1,10 @@
 package flightdeck
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -126,6 +128,9 @@ type fakeFleetRunner struct {
 	captures    map[string]string
 	remoteMeta  map[string]map[string]SessionMeta
 	sent        []fakeSentMessage
+	ingested    []FleetBoardMessage
+	ingestErr   error
+	ingestFn    func(host, session string, msg FleetBoardMessage) (FleetBoardAck, error)
 }
 
 type fakeSentMessage struct {
@@ -184,6 +189,21 @@ func (f *fakeFleetRunner) SendToBlock(host, session, blockLabel, message string)
 		message: message,
 	})
 	return nil
+}
+
+func (f *fakeFleetRunner) IngestRemoteBoardMessage(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
+	f.ingested = append(f.ingested, msg)
+	if f.ingestFn != nil {
+		return f.ingestFn(host, session, msg)
+	}
+	if f.ingestErr != nil {
+		return FleetBoardAck{}, f.ingestErr
+	}
+	return FleetBoardAck{
+		AckedSeq: msg.Seq,
+		MsgID:    msg.MsgID,
+		AckedAt:  "2026-12-10T00:00:00Z",
+	}, nil
 }
 
 func makeTestView(sessionID string, labels map[string]string) rexViewResponse {
@@ -1552,4 +1572,343 @@ func TestRenderFleetDashWithOptions_TestsContextWideAndNarrow(t *testing.T) {
 			t.Errorf("narrow line %d exceeds width 80 (got %d): %q", i+1, w, linePlain)
 		}
 	}
+}
+
+type fakeRexCommandRunner struct {
+	fn func(ctx context.Context, args []string) ([]byte, error)
+}
+
+func (f *fakeRexCommandRunner) RunRex(ctx context.Context, args []string) ([]byte, error) {
+	return f.fn(ctx, args)
+}
+
+func TestRexFleetRunner_ProbeRemoteHost_SingleRPC(t *testing.T) {
+	probePayload := strings.Join([]string{
+		"===FD_META:FD-Api.json===",
+		`{"session":"FD-Api","project":"Alpha","role":"orchestrator","max_parallel_builders":2,"workspace":"/home/pi/api"}`,
+		"===FD_BOARD:Alpha.jsonl===",
+		`{"seq":1,"msg_id":"m1","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Api","text":"old"}`,
+		`{"seq":2,"msg_id":"m2","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Api","text":"new1"}`,
+		`{"seq":3,"msg_id":"m3","project":"Alpha","from":"FD-PM-Alpha","to":"@all","text":"new2"}`,
+		`{"seq":4,"msg_id":"m4","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Other","text":"other"}`,
+		"===FD_CURSOR:Alpha.cursors:FD-Api.seq===",
+		"1",
+	}, "\n")
+
+	var rpcCalls int
+	hasArg := func(args []string, want string) bool {
+		for _, a := range args {
+			if a == want {
+				return true
+			}
+		}
+		return false
+	}
+	cmdRunner := &fakeRexCommandRunner{
+		fn: func(ctx context.Context, args []string) ([]byte, error) {
+			if hasArg(args, "run") && !hasArg(args, "rm -f /tmp/fd-rpc-probe1.out /tmp/fd-rpc-probe1.out.tmp /tmp/fd-rpc-probe1.err /tmp/fd-rpc-probe1.in") {
+				rpcCalls++
+				// Verify single-RPC probe resolves XDG_STATE_HOME dynamically.
+				script := args[len(args)-1]
+				if !strings.Contains(script, "XDG_STATE_HOME") {
+					t.Fatalf("probe script must resolve XDG_STATE_HOME, got:\n%s", script)
+				}
+				return []byte("blk:probe\n"), nil
+			}
+			if hasArg(args, "cp") {
+				// CopyFrom(":/tmp/fd-rpc-...out", localPath)
+				localPath := args[len(args)-1]
+				if err := os.WriteFile(localPath, []byte(probePayload), 0o644); err != nil {
+					return nil, err
+				}
+				return nil, nil
+			}
+			return nil, nil
+		},
+	}
+
+	r := &rexFleetRunner{
+		remoteClient: NewRexRemoteClient(RexRemoteOptions{
+			Runner: cmdRunner,
+			Sleep:  func(context.Context, time.Duration) error { return nil },
+			IDGen:  func() string { return "probe1" },
+		}),
+	}
+
+	disc, err := r.ProbeRemoteHost("hobby-pi", []RexSessionInfo{{SessionID: "s1", Label: "FD-Api"}})
+	if err != nil {
+		t.Fatalf("ProbeRemoteHost: %v", err)
+	}
+	if rpcCalls < 1 {
+		t.Fatalf("expected RPC run call, got %d", rpcCalls)
+	}
+	meta, ok := disc.Meta["FD-Api"]
+	if !ok {
+		t.Fatalf("missing FD-Api in Meta: %+v", disc.Meta)
+	}
+	if meta.MaxParallelBuilders != 2 || meta.Project != "Alpha" {
+		t.Fatalf("unexpected meta: %+v", meta)
+	}
+	if disc.Unread["FD-Api"] != 2 {
+		t.Fatalf("expected 2 unread messages (seq 2 + seq 3), got %d", disc.Unread["FD-Api"])
+	}
+}
+
+func TestDiscoverFleet_SurfacesProbeErrorAndMaxParallelBuilders(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"hobby-pi", "mac-studio"},
+		sessions: map[string][]RexSessionInfo{
+			"local":      {},
+			"hobby-pi":   {{SessionID: "r1", Label: "FD-Pi"}},
+			"mac-studio": {{SessionID: "r2", Label: "FD-Mac"}},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"mac-studio": {
+				"FD-Mac": {
+					Session:             "FD-Mac",
+					Project:             "Alpha",
+					Role:                "orchestrator",
+					MaxParallelBuilders: 4,
+				},
+			},
+			// hobby-pi omitted -> FetchRemoteMeta returns error
+		},
+		views: map[string]rexViewResponse{
+			"hobby-pi/FD-Pi": makeTestView("r1", map[string]string{"agents": "blk:agents"}),
+		},
+		blockMethod: map[string][]byte{
+			"hobby-pi/FD-Pi/blk:agents/program_resume_records": []byte(`{"records":[{"chosen":true,"command":["flightdeck","dash","--project","Alpha"]}]}`),
+		},
+	}
+
+	report := DiscoverFleet(FleetOptions{
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+
+	if len(report.Warnings) != 1 || !strings.Contains(report.Warnings[0], "hobby-pi") {
+		t.Fatalf("expected probe error surfaced in report.Warnings, got %+v", report.Warnings)
+	}
+	if len(report.Sessions) != 2 {
+		t.Fatalf("expected fallback discovery to still return both sessions, got %+v", report.Sessions)
+	}
+	for _, s := range report.Sessions {
+		if s.Session == "FD-Mac" && s.MaxParallelBuilders != 4 {
+			t.Fatalf("expected MaxParallelBuilders=4 on FD-Mac, got %d", s.MaxParallelBuilders)
+		}
+		if s.Session == "FD-Pi" && s.Project != "Alpha" {
+			t.Fatalf("expected fallback project Alpha on FD-Pi, got %q", s.Project)
+		}
+	}
+}
+
+func TestRexFleetRunner_SendToBlock_TimeoutAndReconnect(t *testing.T) {
+	t.Setenv(EnvRexTimeout, "7s")
+	t.Setenv(EnvRexReconnectInterval, "1ms")
+	t.Setenv(EnvRexReconnectTimeout, "50ms")
+
+	var attempts int
+	var seenArgs [][]string
+	cmdRunner := &fakeRexCommandRunner{
+		fn: func(ctx context.Context, args []string) ([]byte, error) {
+			attempts++
+			seenArgs = append(seenArgs, append([]string(nil), args...))
+			if attempts == 1 {
+				return []byte("connection refused"), errors.New("exit status 1")
+			}
+			return nil, nil
+		},
+	}
+
+	r := &rexFleetRunner{
+		remoteClient: NewRexRemoteClient(RexRemoteOptions{
+			Config: ResolveRexRemoteConfig("", RexRemoteConfig{}, os.Getenv),
+			Runner: cmdRunner,
+			Sleep:  func(context.Context, time.Duration) error { return nil },
+		}),
+	}
+
+	if err := r.SendToBlock("hobby-pi", "FD-Api", "orchestrator", "hello"); err != nil {
+		t.Fatalf("SendToBlock: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("expected 3 attempts (1 transient failure + retry send + send-key), got %d", attempts)
+	}
+	for i, args := range seenArgs {
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--timeout 7s") {
+			t.Fatalf("call %d missing --timeout 7s: %v", i, args)
+		}
+	}
+}
+
+func TestApplyResumeRecords_RoleEnvAndFleetDash(t *testing.T) {
+	t.Run("parses --role flag", func(t *testing.T) {
+		fs := FleetSession{Role: "orchestrator"}
+		backend := ""
+		applyResumeRecords(&fs, &backend, []byte(`{"records":[{"chosen":true,"command":["flightdeck","dash","--role","pm","--project","Alpha"]}]}`))
+		if fs.Role != "pm" || fs.Project != "Alpha" {
+			t.Fatalf("unexpected session: %+v", fs)
+		}
+	})
+
+	t.Run("parses Env fields", func(t *testing.T) {
+		fs := FleetSession{Role: "orchestrator"}
+		backend := ""
+		applyResumeRecords(&fs, &backend, []byte(`{"records":[{"chosen":true,"command":["zsh"],"env":{"FLIGHTDECK_ROLE":"pm","FLIGHTDECK_PROJECT":"Beta","FLIGHTDECK_BACKEND":"claude"}}]}`))
+		if fs.Role != "pm" || fs.Project != "Beta" || backend != "claude" {
+			t.Fatalf("unexpected session=%+v backend=%q", fs, backend)
+		}
+	})
+
+	t.Run("recognises flightdeck fleet dash as pm", func(t *testing.T) {
+		fs := FleetSession{Role: "orchestrator"}
+		backend := ""
+		applyResumeRecords(&fs, &backend, []byte(`{"records":[{"chosen":true,"command":["/usr/local/bin/flightdeck","fleet","dash","--project","Gamma"]}]}`))
+		if fs.Role != "pm" || fs.Project != "Gamma" {
+			t.Fatalf("unexpected session: %+v", fs)
+		}
+	})
+}
+
+func TestFormatTestsContext_ClockSkewTolerance(t *testing.T) {
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+
+	// Ahead by 3s (<= 5s default tolerance): clamped to <1m ago.
+	aheadWithin := now.Add(3 * time.Second)
+	txt, stale := formatTestsContext(FleetSession{
+		TestsStatus:  "FAIL",
+		TestsDetail:  "pkg/foo",
+		TestsLastRun: &aheadWithin,
+	}, now, 30*time.Minute, DefaultClockSkewTolerance)
+	if stale || txt != "FAIL (pkg/foo, <1m ago)" {
+		t.Fatalf("within tolerance: got (%q, %v), want (%q, false)", txt, stale, "FAIL (pkg/foo, <1m ago)")
+	}
+
+	// Ahead by 10s (> 5s tolerance): timestamp discarded.
+	aheadBeyond := now.Add(10 * time.Second)
+	txt2, stale2 := formatTestsContext(FleetSession{
+		TestsStatus:  "FAIL",
+		TestsDetail:  "pkg/foo",
+		TestsLastRun: &aheadBeyond,
+	}, now, 30*time.Minute, DefaultClockSkewTolerance)
+	if stale2 || txt2 != "FAIL (pkg/foo)" {
+		t.Fatalf("beyond tolerance: got (%q, %v), want (%q, false)", txt2, stale2, "FAIL (pkg/foo)")
+	}
+}
+
+func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
+	t.Run("retries replication up to EnvBoardMaxRetries, records AckedAt, then wakes", func(t *testing.T) {
+		stateDir := t.TempDir()
+		attempts := 0
+		runner := &fakeFleetRunner{
+			hosts: []string{"hobby-pi"},
+			sessions: map[string][]RexSessionInfo{
+				"hobby-pi": {{SessionID: "s1", Label: "FD-Pi"}},
+			},
+			remoteMeta: map[string]map[string]SessionMeta{
+				"hobby-pi": {
+					"FD-Pi": {
+						Session:   "FD-Pi",
+						Project:   "Alpha",
+						Workspace: "/remote/only/nonexistent/path",
+					},
+				},
+			},
+			ingestFn: func(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
+				attempts++
+				if attempts < 3 {
+					return FleetBoardAck{}, fmt.Errorf("transient rpc error %d", attempts)
+				}
+				return FleetBoardAck{
+					AckedSeq: 9,
+					MsgID:    msg.MsgID,
+					AckedAt:  "2026-12-10T03:30:00Z",
+				}, nil
+			},
+		}
+
+		err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Pi",
+			From:     "FD-PM-Alpha",
+			Message:  "[dispatch] build remote",
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv: func(k string) string {
+				if k == EnvBoardMaxRetries {
+					return "3"
+				}
+				return ""
+			},
+		})
+		if err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if attempts != 3 {
+			t.Fatalf("expected 3 replication attempts, got %d", attempts)
+		}
+		if len(runner.sent) != 1 {
+			t.Fatalf("expected wake after ACK, got %+v", runner.sent)
+		}
+
+		boardDir := filepath.Join(stateDir, "boards")
+		msgs, err := readFleetMessagesInDir(boardDir, "Alpha", 0, "")
+		if err != nil {
+			t.Fatalf("readFleetMessagesInDir: %v", err)
+		}
+		if len(msgs) != 1 || msgs[0].AckedAt != "2026-12-10T03:30:00Z" || msgs[0].OriginHost != "local" || len(msgs[0].MsgID) != 32 {
+			t.Fatalf("unexpected local persisted message: %+v", msgs)
+		}
+	})
+
+	t.Run("does not wake target if replication fails after retries", func(t *testing.T) {
+		stateDir := t.TempDir()
+		attempts := 0
+		runner := &fakeFleetRunner{
+			hosts: []string{"hobby-pi"},
+			sessions: map[string][]RexSessionInfo{
+				"hobby-pi": {{SessionID: "s1", Label: "FD-Pi"}},
+			},
+			remoteMeta: map[string]map[string]SessionMeta{
+				"hobby-pi": {
+					"FD-Pi": {Session: "FD-Pi", Project: "Alpha"},
+				},
+			},
+			ingestFn: func(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
+				attempts++
+				return FleetBoardAck{}, errors.New("remote unreachable")
+			},
+		}
+
+		err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Pi",
+			From:     "FD-PM-Alpha",
+			Message:  "[dispatch] should not wake",
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv: func(k string) string {
+				if k == EnvBoardMaxRetries {
+					return "2"
+				}
+				return ""
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "replicate #1 to hobby-pi") {
+			t.Fatalf("expected replication error, got %v", err)
+		}
+		if attempts != 3 {
+			t.Fatalf("expected 1 initial + 2 retries = 3 attempts, got %d", attempts)
+		}
+		if len(runner.sent) != 0 {
+			t.Fatalf("must NOT wake target pane when replication fails, got %+v", runner.sent)
+		}
+	})
 }
