@@ -547,8 +547,7 @@ func normaliseRetroRole(name, rawRole string) (role, displayName string) {
 	if name == "coordinator" || strings.EqualFold(rawRole, "coordinator") {
 		return "chief", "Chief of Staff"
 	}
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "cto" || strings.HasPrefix(lower, "cto-") || strings.HasPrefix(lower, "cto_") || strings.EqualFold(rawRole, "cto") {
+	if isCTOName(name) || strings.EqualFold(rawRole, "cto") {
 		return "cto", name
 	}
 	return "worker", name
@@ -1219,8 +1218,7 @@ func normaliseClaudeRole(m claudeTeamMember, isLead bool) (role, displayName str
 	if isLead {
 		return "chief", "Chief of Staff"
 	}
-	lower := strings.ToLower(strings.TrimSpace(m.Name))
-	if lower == "cto" || strings.HasPrefix(lower, "cto-") || strings.HasPrefix(lower, "cto_") || strings.EqualFold(m.AgentType, "cto") {
+	if isCTOName(m.Name) || strings.EqualFold(m.AgentType, "cto") {
 		return "cto", m.Name
 	}
 	return "worker", m.Name

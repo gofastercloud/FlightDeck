@@ -221,10 +221,10 @@ func evalSwarmSpawn(req PolicyRequest, act ToolAction) PolicyDecision {
 	case RolePM, RoleCritic, RoleBuilder:
 		return denyDecision(fmt.Sprintf("role %q is not permitted to spawn swarm workers", req.Role))
 	case RoleCoS:
-		if name == "cto" || strings.HasPrefix(name, "cto-") {
+		if isCTOName(name) {
 			return allowDecision()
 		}
-		return denyDecision(fmt.Sprintf("role %q may only spawn cto or cto-* (got %q)", req.Role, name))
+		return denyDecision(fmt.Sprintf("role %q may only spawn cto or cto-<n> (got %q)", req.Role, name))
 	case RoleCTO:
 		if strings.HasPrefix(name, "builder-") || strings.HasSuffix(name, "-builder") ||
 			strings.HasPrefix(name, "critic-") || name == "qa-builder" {

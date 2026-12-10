@@ -865,3 +865,33 @@ func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
 		}
 	}
 }
+
+func TestIsCTONameAndNormaliseRetroRole(t *testing.T) {
+	cases := []struct {
+		name     string
+		wantCTO  bool
+		wantRole string
+	}{
+		{"cto", true, "cto"},
+		{"CTO", true, "cto"},
+		{"cto-2", true, "cto"},
+		{"cto-15", true, "cto"},
+		{"cto-rotation-builder", false, "worker"},
+		{"cto-helper", false, "worker"},
+		{"cto-", false, "worker"},
+		{"cto-2-fix", false, "worker"},
+		{"cto_1", false, "worker"},
+		{"builder-1", false, "worker"},
+	}
+	for _, tc := range cases {
+		if got := isCTOName(tc.name); got != tc.wantCTO {
+			t.Errorf("isCTOName(%q) = %v, want %v", tc.name, got, tc.wantCTO)
+		}
+		if role, _ := normaliseRetroRole(tc.name, "worker"); role != tc.wantRole {
+			t.Errorf("normaliseRetroRole(%q, worker) = %q, want %q", tc.name, role, tc.wantRole)
+		}
+		if role, _ := normaliseClaudeRole(claudeTeamMember{Name: tc.name, AgentType: "general-purpose"}, false); role != tc.wantRole {
+			t.Errorf("normaliseClaudeRole(%q) = %q, want %q", tc.name, role, tc.wantRole)
+		}
+	}
+}

@@ -433,6 +433,11 @@ func TestEnsureCosRules(t *testing.T) {
 		"[blocked]",
 		"Never finish a PM-dispatched task silently",
 		".githooks/pre-push",
+		"Lean-CTO & Adversarial Reviewer (Critic)",
+		"architecture, worker recruitment/briefing, and final approval/merge ONLY",
+		"zero-context Critics",
+		`workspace: "inherit"`,
+		"gh pr diff",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
