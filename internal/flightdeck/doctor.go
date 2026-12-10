@@ -947,24 +947,26 @@ func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string
 		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
 	}
 
-	funnelActive := strings.Contains(lower, "(funnel on)") || (strings.Contains(lower, "https://") && strings.Contains(lower, "proxy"))
-	if !funnelActive {
+	publicBlocks := publicTailscaleFunnelBlocks(text)
+	if len(publicBlocks) == 0 {
 		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
 	}
 
 	portRe := regexp.MustCompile(`:` + regexp.QuoteMeta(webPort) + `(?:\b|$|/)`)
-	if portRe.MatchString(text) {
-		if !authEnabled {
+	for _, block := range publicBlocks {
+		if portRe.MatchString(block) {
+			if !authEnabled {
+				return CheckResult{
+					Name:   "tailscale-funnel",
+					Status: CheckFail,
+					Detail: fmt.Sprintf("public Tailscale Funnel targets port %s with auth disabled (run: tailscale funnel off)", webPort),
+				}
+			}
 			return CheckResult{
 				Name:   "tailscale-funnel",
-				Status: CheckFail,
-				Detail: fmt.Sprintf("public Tailscale Funnel targets port %s with auth disabled (run: tailscale funnel off)", webPort),
+				Status: CheckPass,
+				Detail: fmt.Sprintf("Tailscale Funnel targets port %s (auth enabled)", webPort),
 			}
-		}
-		return CheckResult{
-			Name:   "tailscale-funnel",
-			Status: CheckPass,
-			Detail: fmt.Sprintf("Tailscale Funnel targets port %s (auth enabled)", webPort),
 		}
 	}
 
@@ -973,6 +975,48 @@ func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string
 		Status: CheckPass,
 		Detail: fmt.Sprintf("Funnel is off for port %s", webPort),
 	}
+}
+
+// publicTailscaleFunnelBlocks splits `tailscale funnel status` output into
+// per-endpoint blocks and returns only blocks that expose a public Funnel.
+// Blocks marked "(tailnet only)" are private to the tailnet and excluded.
+func publicTailscaleFunnelBlocks(text string) []string {
+	type block struct {
+		header string
+		lines  []string
+	}
+	var blocks []block
+	var cur *block
+
+	for _, rawLine := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "tcp://") {
+			blocks = append(blocks, block{header: trimmed, lines: []string{trimmed}})
+			cur = &blocks[len(blocks)-1]
+			continue
+		}
+		if cur != nil {
+			cur.lines = append(cur.lines, trimmed)
+		}
+	}
+
+	var public []string
+	for _, b := range blocks {
+		headerLower := strings.ToLower(b.header)
+		if strings.Contains(headerLower, "(tailnet only)") {
+			continue
+		}
+		body := strings.Join(b.lines, "\n")
+		bodyLower := strings.ToLower(body)
+		if strings.Contains(headerLower, "(funnel on)") || (strings.HasPrefix(headerLower, "https://") && strings.Contains(bodyLower, "proxy")) {
+			public = append(public, body)
+		}
+	}
+	return public
 }
 
 // RenderDoctor formats the diagnostic checklist and summary line.
