@@ -170,7 +170,11 @@ func resolveUserTierBase(opts LoadOptions) string {
 		}
 		cfgDir = filepath.Join(home, ".config")
 	}
-	return filepath.Join(cfgDir, "bsq", "acorns")
+	joined := filepath.Join(cfgDir, "bsq", "acorns")
+	if abs, err := filepath.Abs(joined); err == nil {
+		return abs
+	}
+	return joined
 }
 
 func loadFromFSDir(tierBase, name string, source SourceKind) (*Acorn, bool, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 )
+
+const maxCheckFileBytes = 2 * 1024 * 1024
 
 var (
 	mitreAttackRefRe = regexp.MustCompile(`(?i)\b(?:MITRE\s+)?ATT&CK["']?\s*:\s*["']?([^\s,;\)\]` + "`" + `"']+)`)
@@ -121,7 +124,7 @@ func CheckThreatModel(workdir string) ([]string, error) {
 			return nil
 		}
 
-		data, err := os.ReadFile(p)
+		data, err := readBoundedCheckFile(p, maxCheckFileBytes)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", relSlash, err)
 		}
@@ -361,15 +364,14 @@ func verifyAnchor(a codeAnchor, canonWorkdir string, lineCountCache map[string]i
 		return fmt.Sprintf("code anchor %q cannot be accessed: %v", a.path, err)
 	}
 
-	resolved := target
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return fmt.Sprintf("code anchor %q symlink cannot be resolved: %v", a.path, err)
+	}
+	if !pathWithinRoot(resolved, canonWorkdir) {
+		return fmt.Sprintf("code anchor %q escapes repository root via symlink", a.path)
+	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		resolved, err = filepath.EvalSymlinks(target)
-		if err != nil {
-			return fmt.Sprintf("code anchor %q symlink cannot be resolved: %v", a.path, err)
-		}
-		if !pathWithinRoot(resolved, canonWorkdir) {
-			return fmt.Sprintf("code anchor %q escapes repository root via symlink", a.path)
-		}
 		info, err = os.Stat(resolved)
 		if err != nil {
 			return fmt.Sprintf("code anchor %q cannot be stated: %v", a.path, err)
@@ -381,7 +383,7 @@ func verifyAnchor(a codeAnchor, canonWorkdir string, lineCountCache map[string]i
 
 	lineCount, cached := lineCountCache[resolved]
 	if !cached {
-		raw, err := os.ReadFile(resolved)
+		raw, err := readBoundedCheckFile(resolved, maxCheckFileBytes)
 		if err != nil {
 			return fmt.Sprintf("code anchor %q cannot be read: %v", a.path, err)
 		}
@@ -412,4 +414,31 @@ func countFileLines(data []byte) int {
 		count++
 	}
 	return count
+}
+
+func readBoundedCheckFile(filePath string, maxBytes int) ([]byte, error) {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%q is a directory", filePath)
+	}
+	if info.Size() > int64(maxBytes) {
+		return nil, fmt.Errorf("file %q exceeds max size of %d bytes", filePath, maxBytes)
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("file %q exceeds max size of %d bytes", filePath, maxBytes)
+	}
+	return data, nil
 }

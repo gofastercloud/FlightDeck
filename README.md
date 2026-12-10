@@ -52,6 +52,26 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
   bsq lint [--workdir .] [--org-pack /path/to/pack] [--changed-only] [--skip-builtin] [--json]
   ```
 
+## Acorns Cartridge Engine (`--acorn`)
+
+BorderSquirrel supports optional declarative domain cartridges (`--acorn <name>` / `BSQ_ACORN=<name>`) that adapt role personas, skills, `WorktreeGrant` globs, Layer-1 checks, and runtime ports for specialised workflows. Omitting `--acorn` guarantees zero-pollution behaviour: the pure software factory runs completely untouched.
+
+```bash
+bsq acorn list                        # list available built-in, user, and org cartridges
+bsq acorn show threat-model           # inspect persona overlays, grants, and Layer-1 checks
+bsq doctor --acorn threat-model       # verify optional/required binaries for a cartridge
+bsq up --acorn threat-model           # launch a 4-pane workspace with the cartridge active
+bsq acorn check studio-density .      # run deterministic Layer-1 cartridge checks directly
+```
+
+| Cartridge | Purpose | Writes / Locks | Critic & Deterministic Checks |
+| :--- | :--- | :--- | :--- |
+| `threat-model` | STRIDE, OWASP Agentic Top 10 (`ASI01`–`ASI10`), CSA MAESTRO, Mermaid DFDs, SARIF 2.1.0 | Read-only repo; writes restricted to `security/**` | Blind Red-Team Critic + `threat-model` SARIF / MITRE / `file:line` anchor verifier |
+| `press` | Long-form books & technical monographs (`chapters/ch-XX.{qmd,typ}`) | Locked style bible & glossary | Blind Continuity & Copy Critic + optional `vale` / `typst` / `quarto` |
+| `studio` | Executive decks & visual explainers (`slides/NN-<section>.md`, `charts/*.svg`, `panels/level-N.js`) | Locked `theme/*` | Blind Pyramid Principle Exec Critic + `studio-density` (`<=5` bullets, `<=45` words/slide) + `studio-overflow` (`BSQ_PORT_HTTP`) |
+
+Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins.
+
 ## Always-On Watch, Orders, GitHub App & Org Packs
 
 - **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) are persisted in the ledger:
@@ -160,6 +180,7 @@ bsq doctor [--remote <host>] [--backend agy|claude]
 bsq retro [--last 2] [--json|--jsonl]
 
 # Hardened Controls, Review & Snippets
+bsq acorn <list|show|check>
 bsq grant <init-key|issue|verify|show>
 bsq mq <enqueue|status|run|eject|pause|resume>
 bsq ledger <tail|snapshot|compact|replay>

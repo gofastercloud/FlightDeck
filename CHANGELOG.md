@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-10
+
+### Added
+- **Acorns Cartridge Engine Core (`#127`)**:
+  - Zero-pollution declarative cartridge loader (`internal/acorn/`) with 3-tier resolution (`$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins).
+  - Four-layer hookup: role persona overlays and isolated `SKILL.md` symlinking into `.agents/skills/` and `.claude/skills/`, mechanical `WorktreeGrant` defaults preserving unconditional credential denylists and monotonic org-pack `ForbiddenGlobs`, `artifact_mode` + `verify.revert_check` toggle + Layer-1 commands via `CustomLinterAdapter`, and watchdog active procs + `BSQ_PORT_HTTP` preview port + opt-in `bsq doctor --acorn` binary checks.
+  - `BSQ_ACORN` / `FLIGHTDECK_ACORN` 6-tier configuration, `--acorn` flags on `bsq up`, `bsq doctor`, `bsq review`, `bsq critic`, and `bsq lint`, plus `bsq acorn list|show|check`.
+- **First-Party Acorn Cartridges — Wave 1 (`#128`)**:
+  - Built-in `--acorn threat-model`: read-only repository with writes restricted to `security/**`, Mermaid DFDs, STRIDE + OWASP Agentic Top 10 2026 (`ASI01`–`ASI10`) + CSA MAESTRO, deterministic SARIF 2.1.0 / MITRE ATT&CK & ATLAS / `file:line` anchor verifier (`bsq acorn check threat-model`), optional `oscal-cli`, and a blind Red-Team Critic.
+  - Built-in `--acorn press`: locked style bible/glossary, sharded `chapters/ch-XX.{qmd,typ}`, optional `vale`/`typst`/`quarto`, and a blind Continuity & Copy Critic.
+  - Built-in `--acorn studio`: locked `theme/*`, sharded `slides/NN-<section>.md` / `charts/*.svg` / `panels/level-N.js`, deterministic `<=5` bullets / `<=45` words/slide verifier (`bsq acorn check studio-density`), `BSQ_PORT_HTTP` preview + optional `marp`/`slidev`/`chromium` overflow check (`bsq acorn check studio-overflow`), and a blind Pyramid Principle Exec Critic.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added
