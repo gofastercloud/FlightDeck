@@ -56,6 +56,7 @@ type ReviewOptions struct {
 	Action    ReviewAction
 	Bounds    [4]float64
 	Replace   bool
+	Acorn     string
 	Runner    RexAPIRunner
 	LookPath  func(string) (string, error)
 }
@@ -260,6 +261,11 @@ func RunReview(opts ReviewOptions) (string, error) {
 		}
 	}
 
+	var reviewEnv map[string]string
+	if acornName := ResolveAcorn(opts.Acorn, workdir, nil); acornName != "" {
+		reviewEnv = map[string]string{EnvAcorn: acornName}
+	}
+
 	req := rexNewLayerRequest{
 		SessionID: sid,
 		WindowID:  windowID,
@@ -272,6 +278,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 				Options: RexTerminalOptions{
 					Cwd:     workdir,
 					Command: command,
+					Env:     reviewEnv,
 					Exit:    &RexExitOptions{OnCompletion: false},
 				},
 			},

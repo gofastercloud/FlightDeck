@@ -74,6 +74,7 @@ Subcommands:
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
   orders   List or run declarative recurring maintenance orders (list, run, daemon)
+  acorn    List or inspect Acorn domain cartridges (list, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
@@ -135,6 +136,7 @@ func Main(argv []string, version string) int {
 		testCmd := fs.String("test-cmd", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
 		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
 		yoloFlag := fs.Bool("yolo", flightdeck.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
 		_ = fs.Parse(args)
 
@@ -207,6 +209,7 @@ func Main(argv []string, version string) int {
 			TestCmd:     *testCmd,
 			BlinktAddr:  *blinktAddr,
 			OrgPackDir:  strings.TrimSpace(*orgPackFlag),
+			Acorn:       strings.TrimSpace(*acornFlag),
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
 			return 1
@@ -409,10 +412,14 @@ func Main(argv []string, version string) int {
 		closeLayer := fs.Bool("close", false, "close existing floating review layer")
 		replace := fs.Bool("replace", false, "replace existing floating review layer")
 		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
 		backendFlag := fs.String("backend", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend for retro mode: agy or claude")
 		_ = fs.Parse(args)
 		if v := strings.TrimSpace(*orgPackFlag); v != "" {
 			_ = os.Setenv(flightdeck.EnvOrgPackDir, v)
+		}
+		if v := strings.TrimSpace(*acornFlag); v != "" {
+			_ = os.Setenv(flightdeck.EnvAcorn, v)
 		}
 
 		actionCount := 0
@@ -449,6 +456,7 @@ func Main(argv []string, version string) int {
 			CustomCmd: fs.Args(),
 			Action:    action,
 			Replace:   *replace,
+			Acorn:     strings.TrimSpace(*acornFlag),
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck review: %v\n", err)
@@ -661,6 +669,9 @@ func Main(argv []string, version string) int {
 
 	case "orders":
 		return runOrdersCmd(args, os.Stdout, os.Stderr)
+
+	case "acorn":
+		return runAcornCmd(args, os.Stdout, os.Stderr)
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(version))
@@ -1234,6 +1245,8 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightde
 	remoteFlag := fs.String("remote", "", "probe a remote Rex host instead of local environment")
 	timeoutFlag := fs.Duration("timeout", 0, "Rex remote probe timeout (0 resolves via FLIGHTDECK_REX_TIMEOUT)")
 	skewFlag := fs.Duration("clock-skew-tolerance", 0, "allowable clock skew tolerance (0 resolves via FLIGHTDECK_CLOCK_SKEW_TOLERANCE)")
+	acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
+	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1271,6 +1284,8 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightde
 	results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
 		Backend:    backend,
 		BlinktAddr: os.Getenv("BLINKT_ADDR"),
+		Acorn:      strings.TrimSpace(*acornFlag),
+		OrgPackDir: strings.TrimSpace(*orgPackFlag),
 	})
 	fmt.Fprint(stdout, flightdeck.RenderDoctor(results))
 	return flightdeck.DoctorExitCode(results)
