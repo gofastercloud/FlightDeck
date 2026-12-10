@@ -638,3 +638,362 @@ func TestACPAuthenticateSkipAndExplicitMethodAndPromptTextAndSetModel(t *testing
 		t.Fatalf("streamed OnUpdate text = %q, want STAGE_A_OK", streamed.String())
 	}
 }
+
+func TestInitializeWireClientCapabilitiesEmptyAndAuthMethods(t *testing.T) {
+	clientR, serverW := io.Pipe()
+	serverR, clientW := io.Pipe()
+	defer clientR.Close()
+	defer serverW.Close()
+	defer serverR.Close()
+	defer clientW.Close()
+
+	var seenRawCaps string
+	var authSent string
+
+	serverDone := make(chan struct{})
+	go func() {
+		defer close(serverDone)
+		br := bufio.NewReader(serverR)
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req rpcMessage
+			if err := json.Unmarshal(line, &req); err != nil {
+				continue
+			}
+			switch req.Method {
+			case "initialize":
+				var rawParams map[string]json.RawMessage
+				_ = json.Unmarshal(req.Params, &rawParams)
+				seenRawCaps = strings.TrimSpace(string(rawParams["clientCapabilities"]))
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result": map[string]any{
+						"protocolVersion": 1,
+						"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.27"},
+						"authMethods": []map[string]any{
+							{"id": "oauth-personal"},
+							{"id": "gemini-api-key"},
+						},
+					},
+				})
+				_, _ = serverW.Write(append(resp, '\n'))
+			case "authenticate":
+				var p AuthenticateParams
+				_ = json.Unmarshal(req.Params, &p)
+				authSent = p.MethodID
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result":  map[string]any{},
+				})
+				_, _ = serverW.Write(append(resp, '\n'))
+			}
+		}
+	}()
+
+	client := NewClientFromStreams(clientR, clientW, ClientOptions{})
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Even if caller passes non-empty capabilities, Initialize must force {}.
+	_, err := client.Initialize(ctx, InitializeParams{
+		ClientCapabilities: ClientCapabilities{
+			FS:       map[string]any{"readTextFile": true},
+			Terminal: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Initialize failed: %v", err)
+	}
+	if seenRawCaps != "{}" {
+		t.Fatalf("initialize clientCapabilities wire JSON = %q, want {}", seenRawCaps)
+	}
+	if !client.HasAuthMethod(AuthMethodGeminiAPIKey) {
+		t.Fatalf("expected HasAuthMethod(%q) = true", AuthMethodGeminiAPIKey)
+	}
+	if client.HasAuthMethod("nonexistent") {
+		t.Fatalf("expected HasAuthMethod(nonexistent) = false")
+	}
+	if _, err := client.Authenticate(ctx, AuthenticateParams{MethodID: AuthMethodGeminiAPIKey}); err != nil {
+		t.Fatalf("Authenticate(gemini-api-key) failed: %v", err)
+	}
+	if authSent != AuthMethodGeminiAPIKey {
+		t.Fatalf("authenticate methodId = %q, want %q", authSent, AuthMethodGeminiAPIKey)
+	}
+}
+
+func TestSplitModelAndThoughtLevel(t *testing.T) {
+	cases := []struct {
+		raw       string
+		wantModel string
+		wantLevel string
+	}{
+		{"gemini-4-hydrogen-medium", "gemini-4-hydrogen", "medium"},
+		{"gemini-4-neon-xhigh", "gemini-4-neon", "xhigh"},
+		{"gemini-4-neon-HIGH", "gemini-4-neon", "high"},
+		{"gemini-4-argon-low", "gemini-4-argon", "low"},
+		{"gemini-4-hydrogen", "gemini-4-hydrogen", ""},
+		{"google/gemini-2.5-flash", "google/gemini-2.5-flash", ""},
+		{"", "", ""},
+	}
+	for _, tc := range cases {
+		m, l := SplitModelAndThoughtLevel(tc.raw)
+		if m != tc.wantModel || l != tc.wantLevel {
+			t.Errorf("SplitModelAndThoughtLevel(%q) = (%q, %q), want (%q, %q)", tc.raw, m, l, tc.wantModel, tc.wantLevel)
+		}
+	}
+}
+
+func TestConfigureModelAndThoughtLevelTwoStepAndFallback(t *testing.T) {
+	t.Run("two-step session/set_config_option refreshes thought_level options", func(t *testing.T) {
+		clientR, serverW := io.Pipe()
+		serverR, clientW := io.Pipe()
+		defer clientR.Close()
+		defer serverW.Close()
+		defer serverR.Close()
+		defer clientW.Close()
+
+		var steps []string
+		go func() {
+			br := bufio.NewReader(serverR)
+			for {
+				line, err := br.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req rpcMessage
+				if err := json.Unmarshal(line, &req); err != nil {
+					continue
+				}
+				switch req.Method {
+				case "session/new":
+					resp, _ := json.Marshal(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      json.RawMessage(req.ID),
+						"result": map[string]any{
+							"sessionId": "s-agy-1",
+							"configOptions": []map[string]any{
+								{"id": "model", "currentValue": "gemini-3.1-pro", "options": []map[string]any{{"value": "gemini-4-hydrogen"}, {"value": "gemini-3.1-pro"}}},
+								{"id": "thought_level", "currentValue": "low", "options": []map[string]any{{"value": "low"}, {"value": "high"}}},
+							},
+						},
+					})
+					_, _ = serverW.Write(append(resp, '\n'))
+				case "session/set_config_option":
+					var p SetConfigOptionParams
+					_ = json.Unmarshal(req.Params, &p)
+					steps = append(steps, p.ConfigID+"="+p.Value)
+					opts := []map[string]any{
+						{"id": "model", "currentValue": "gemini-4-hydrogen", "options": []map[string]any{{"value": "gemini-4-hydrogen"}}},
+						{"id": "thought_level", "currentValue": "low", "options": []map[string]any{{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}}},
+					}
+					if p.ConfigID == "thought_level" {
+						opts[1]["currentValue"] = p.Value
+					}
+					resp, _ := json.Marshal(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      json.RawMessage(req.ID),
+						"result":  map[string]any{"configOptions": opts},
+					})
+					_, _ = serverW.Write(append(resp, '\n'))
+				}
+			}
+		}()
+
+		client := NewClientFromStreams(clientR, clientW, ClientOptions{})
+		defer client.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		sess, err := client.NewSession(ctx, NewSessionParams{Cwd: "/repo"})
+		if err != nil {
+			t.Fatalf("NewSession failed: %v", err)
+		}
+		// Notice initialOptions only had low/high, but setting model refreshes thought_level to include medium/xhigh!
+		opts, err := client.ConfigureModelAndThoughtLevel(ctx, sess.SessionID, "gemini-4-hydrogen-medium", "", sess.ConfigOptions)
+		if err != nil {
+			t.Fatalf("ConfigureModelAndThoughtLevel failed: %v", err)
+		}
+		if len(steps) != 2 || steps[0] != "model=gemini-4-hydrogen" || steps[1] != "thought_level=medium" {
+			t.Fatalf("steps = %v, want [model=gemini-4-hydrogen thought_level=medium]", steps)
+		}
+		if tl, ok := findConfigOption(opts, "thought_level"); !ok || tl.CurrentValue != "medium" {
+			t.Fatalf("refreshed thought_level = %+v, want CurrentValue=medium", tl)
+		}
+
+		// Invalid thought_level must fail validation against refreshed options.
+		if _, err := client.ConfigureModelAndThoughtLevel(ctx, sess.SessionID, "gemini-4-hydrogen", "ultra", opts); err == nil {
+			t.Fatal("expected error for invalid thought_level 'ultra'")
+		}
+	})
+
+	t.Run("falls back to session/set_model when configOptions absent", func(t *testing.T) {
+		clientR, serverW := io.Pipe()
+		serverR, clientW := io.Pipe()
+		defer clientR.Close()
+		defer serverW.Close()
+		defer serverR.Close()
+		defer clientW.Close()
+
+		var gotModel string
+		go func() {
+			br := bufio.NewReader(serverR)
+			for {
+				line, err := br.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req rpcMessage
+				if err := json.Unmarshal(line, &req); err != nil {
+					continue
+				}
+				if req.Method == "session/set_model" {
+					var p SetModelParams
+					_ = json.Unmarshal(req.Params, &p)
+					gotModel = p.ModelID
+					resp, _ := json.Marshal(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      json.RawMessage(req.ID),
+						"result":  map[string]any{},
+					})
+					_, _ = serverW.Write(append(resp, '\n'))
+				}
+			}
+		}()
+
+		client := NewClientFromStreams(clientR, clientW, ClientOptions{})
+		defer client.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if _, err := client.ConfigureModelAndThoughtLevel(ctx, "s-opencode", "google/gemini-2.5-pro", "high", nil); err != nil {
+			t.Fatalf("ConfigureModelAndThoughtLevel fallback failed: %v", err)
+		}
+		if gotModel != "google/gemini-2.5-pro" {
+			t.Fatalf("SetModel modelId = %q, want google/gemini-2.5-pro", gotModel)
+		}
+	})
+}
+
+func TestNewClientRejectsAgentFlag(t *testing.T) {
+	_, err := NewClient(context.Background(), Config{
+		Workdir: t.TempDir(),
+		Argv:    []string{"agy", "acp", "--agent", "custom"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "--agent") {
+		t.Fatalf("expected error rejecting --agent flag, got: %v", err)
+	}
+}
+
+func TestGrantPolicyChecksAllLocations(t *testing.T) {
+	root := t.TempDir()
+	key := []byte("0123456789abcdef0123456789abcdef")
+	grant, err := flightdeck.SignWorktreeGrant(flightdeck.WorktreeGrant{
+		Version:      1,
+		RunID:        "run-multi",
+		Session:      "FD-test",
+		Role:         "builder",
+		TaskID:       "t-multi",
+		AgentID:      "b-test",
+		WorktreeRoot: root,
+		AllowedGlobs: []string{"internal/acp/**"},
+		IssuedAt:     time.Now().UTC().Add(-time.Minute).Format(time.RFC3339),
+		ExpiresAt:    time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+	}, key)
+	if err != nil {
+		t.Fatalf("SignWorktreeGrant: %v", err)
+	}
+
+	fwd := &mockForwarder{decision: ApprovalDecision{Approved: true}}
+	handler := NewGrantPolicyPermissionHandler(PolicyBridgeConfig{
+		Role:               "builder",
+		Grant:              &grant,
+		Cwd:                root,
+		AutoApproveInScope: true,
+		Forwarder:          fwd,
+	})
+
+	resp, err := handler(context.Background(), PermissionRequest{
+		SessionID: "s1",
+		ToolCall: ToolCallInfo{
+			Kind:  "edit",
+			Title: "Edit multiple files",
+			Locations: []ToolCallLocation{
+				{Path: filepath.Join(root, "internal/acp/client.go")},
+				{Path: filepath.Join(root, "internal/other/secret.go")},
+			},
+		},
+		Options: []PermissionOption{
+			{OptionID: "allow", Kind: "allow_once"},
+			{OptionID: "reject", Kind: "reject_once"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("handler returned error: %v", err)
+	}
+	if resp.Outcome.OptionID != "reject" {
+		t.Fatalf("expected multi-location out-of-scope edit to be rejected, got %+v", resp)
+	}
+	if fwd.count() != 0 {
+		t.Fatalf("expected Forwarder not to be called on out-of-scope rejection, got %d calls", fwd.count())
+	}
+}
+
+func TestPromptMetaUsageExtraction(t *testing.T) {
+	clientR, serverW := io.Pipe()
+	serverR, clientW := io.Pipe()
+	defer clientR.Close()
+	defer serverW.Close()
+	defer serverR.Close()
+	defer clientW.Close()
+
+	go func() {
+		br := bufio.NewReader(serverR)
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req rpcMessage
+			if err := json.Unmarshal(line, &req); err != nil {
+				continue
+			}
+			if req.Method == "session/prompt" {
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result": map[string]any{
+						"stopReason": "end_turn",
+						"_meta": map[string]any{
+							"usage": map[string]any{
+								"inputTokens":  120,
+								"cachedTokens": 30,
+								"outputTokens": 45,
+							},
+						},
+					},
+				})
+				_, _ = serverW.Write(append(resp, '\n'))
+			}
+		}
+	}()
+
+	client := NewClientFromStreams(clientR, clientW, ClientOptions{})
+	defer client.Close()
+	res, err := client.Prompt(context.Background(), PromptParams{
+		SessionID: "s1",
+		Prompt:    []ContentBlock{{Type: "text", Text: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Prompt failed: %v", err)
+	}
+	if res.Usage == nil || res.Usage.InputTokens != 120 || res.Usage.CachedTokens != 30 || res.Usage.OutputTokens != 45 {
+		t.Fatalf("PromptResult.Usage = %+v, want input=120 cached=30 output=45", res.Usage)
+	}
+}

@@ -119,6 +119,10 @@ func Main(argv []string, version string) int {
 		promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
 		acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
 		envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
+		authMethodFlag := fs.String("auth-method", "", "explicit ACP authenticate methodId (defaults to BSQ_ACP_AUTH_METHOD or auto gemini-api-key)")
+		thoughtLevelFlag := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
+		grantFlag := fs.String("grant", "", "optional path to signed worktree-grant.json for headless ACP")
+		maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 		timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 		autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
 		mergePolicyFlag := fs.String("merge-policy", flightdeck.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval (default auto)")
@@ -159,16 +163,20 @@ func Main(argv []string, version string) int {
 		}
 		if backend == flightdeck.BackendACP || (runtimeName == runtime.RuntimeHeadless && strings.TrimSpace(*promptFlag) != "") {
 			return runHeadlessACP(context.Background(), headlessACPOptions{
-				Session:        *session,
-				Workdir:        workdir,
-				Model:          *cosModel,
-				Prompt:         *promptFlag,
-				ACPCommand:     *acpCmdFlag,
-				EnvFile:        *envFileFlag,
-				Timeout:        *timeoutFlag,
-				AutoApprove:    *autoApproveFlag || *yoloFlag,
-				UseHeadlessPTY: runtimeName == runtime.RuntimeHeadless,
-				Getenv:         os.Getenv,
+				Session:             *session,
+				Workdir:             workdir,
+				Model:               *cosModel,
+				ThoughtLevel:        *thoughtLevelFlag,
+				Prompt:              *promptFlag,
+				ACPCommand:          *acpCmdFlag,
+				EnvFile:             *envFileFlag,
+				GrantPath:           *grantFlag,
+				MaxParallelBuilders: *maxParallelBuildersFlag,
+				AuthMethodID:        *authMethodFlag,
+				Timeout:             *timeoutFlag,
+				AutoApprove:         *autoApproveFlag || *yoloFlag,
+				UseHeadlessPTY:      runtimeName == runtime.RuntimeHeadless,
+				Getenv:              os.Getenv,
 			}, os.Stdout, os.Stderr)
 		}
 		project, err := flightdeck.ResolveProject(*projectFlag, workdir, os.Getenv)
@@ -177,17 +185,18 @@ func Main(argv []string, version string) int {
 			return 1
 		}
 		if err := flightdeck.RunUp(flightdeck.UpOptions{
-			Session:     *session,
-			Project:     project,
-			Role:        flightdeck.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
-			PM:          *pmFlag,
-			Standalone:  *standaloneFlag,
-			Force:       *forceFlag,
-			Workdir:     workdir,
-			Repos:       repos,
-			Backend:     backend,
-			MergePolicy: mergePolicy,
-			YOLO:        *yoloFlag,
+			Session:             *session,
+			Project:             project,
+			Role:                flightdeck.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
+			PM:                  *pmFlag,
+			Standalone:          *standaloneFlag,
+			Force:               *forceFlag,
+			Workdir:             workdir,
+			Repos:               repos,
+			Backend:             backend,
+			MergePolicy:         mergePolicy,
+			MaxParallelBuilders: *maxParallelBuildersFlag,
+			YOLO:                *yoloFlag,
 			CosModel:    *cosModel,
 			CtoModel:    *ctoModel,
 			WorkerModel: *workerModel,

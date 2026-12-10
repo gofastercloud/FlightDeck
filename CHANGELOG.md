@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Remote Doctor Probe (`#108`)**:
   - Fixed `bsq doctor --remote <host>` probe handling for remote Rex hosts.
+- **Live `agy acp` v1.5.27 Protocol & Critic Worktree Hardening (`#120`)**:
+  - Hardened `internal/acp` (`clientCapabilities: {}` wire guarantee, explicit `gemini-api-key` handshake when advertised + `GEMINI_API_KEY` present while keeping `opencode acp` env-auth skip, two-step `session/set_config_option` for `model` + `thought_level` with `session/set_model` fallback, `_meta` usage parsing, and multi-location `WorktreeGrant` checks).
+  - Hardened `BuildACPLaunchArgs` / `BuildAgyACPLaunchArgs` to enforce `--sandbox --disable-telemetry` and strip/reject `--agent` flags, added isolated `WriteAgyGeminiSettings` for headless `agy -p` Critic API-key mode, and moved detached Critic worktrees out of `/tmp` under `$XDG_STATE_HOME/bsq/worktrees/`.
+  - Wired `--thought-level`, `--auth-method`, `--grant`, `--max-parallel-builders`, and `EventTurnCompleted` `UsageAttribution` ledger recording in `bsq acp` / `bsq up`.
 - **BorderSquirrel Mascot PWA/Dock Icons, Mobile Approval Hardening & YOLO Prompt Reduction (`#115`)**:
   - Replaced procedural PWA icons with crisp embedded BorderSquirrel mascot PNGs (`32x32`, `180x180`, `192x192`, `512x512`) and bumped the service worker cache (`bsq-shell-v7`).
   - Hardened mobile approval resolution across Rex OSC 7501 and CTO Escalation Cards with stale-state auto-dismissal, SSE reconnect re-sync, and 404/409 toast + refresh handling.

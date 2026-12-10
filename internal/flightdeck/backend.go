@@ -55,31 +55,129 @@ func DefaultModelsForBackend(b Backend) (cos, cto, worker string) {
 	}
 }
 
+// BuildAgyACPLaunchArgs returns the hardened command and arguments to spawn
+// `agy acp` in sandboxed, telemetry-disabled mode without any `--agent` flag.
+func BuildAgyACPLaunchArgs() []string {
+	return []string{"agy", "acp", "--sandbox", "--disable-telemetry"}
+}
+
+// HasAgentFlag reports whether args contains a `--agent` or `--agent=<value>` flag.
+func HasAgentFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--agent" || strings.HasPrefix(a, "--agent=") {
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeACPLaunchArgs strips any `--agent <value>` or `--agent=<value>` flags
+// from args so custom-agent quota multipliers are never triggered.
+func SanitizeACPLaunchArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--agent" {
+			if i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "--agent=") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func isAgyACPCommand(args []string) bool {
+	return len(args) >= 2 && filepath.Base(args[0]) == "agy" && args[1] == "acp"
+}
+
+func hasFlag(args []string, flagName string) bool {
+	for _, a := range args {
+		if a == flagName || strings.HasPrefix(a, flagName+"=") {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildACPLaunchArgs returns the command and arguments to spawn an ACP v1
 // agent subprocess for the given working directory. When customCmd is empty,
-// it defaults to `opencode acp --cwd <workdir>`.
+// it defaults to `opencode acp --cwd <workdir>`. Any `--agent` flags are
+// stripped, and `agy acp` launches always include `--sandbox --disable-telemetry`
+// without appending `--cwd`.
 func BuildACPLaunchArgs(workdir, customCmd string) []string {
 	var args []string
 	if fields := strings.Fields(strings.TrimSpace(customCmd)); len(fields) > 0 {
-		args = append(args, fields...)
-	} else {
+		args = SanitizeACPLaunchArgs(fields)
+	}
+	if len(args) == 0 {
 		args = []string{"opencode", "acp"}
+	}
+	if isAgyACPCommand(args) {
+		if !hasFlag(args, "--sandbox") {
+			args = append(args, "--sandbox")
+		}
+		if !hasFlag(args, "--disable-telemetry") {
+			args = append(args, "--disable-telemetry")
+		}
+		return args
 	}
 	wd := strings.TrimSpace(workdir)
 	if wd == "" {
 		return args
 	}
-	hasCwd := false
-	for _, a := range args {
-		if a == "--cwd" || strings.HasPrefix(a, "--cwd=") {
-			hasCwd = true
-			break
-		}
-	}
-	if !hasCwd {
+	if !hasFlag(args, "--cwd") {
 		args = append(args, "--cwd", wd)
 	}
 	return args
+}
+
+// WriteAgyGeminiSettings writes `"modelProvider": "gemini"` into an isolated
+// `<isolatedHome>/.gemini/settings.json` (0600) for headless `agy -p` Critic
+// calls in API-key credential mode without mutating the user's personal OAuth
+// `~/.gemini/settings.json`.
+func WriteAgyGeminiSettings(isolatedHome string) (string, error) {
+	home := strings.TrimSpace(isolatedHome)
+	if home == "" {
+		return "", errors.New("isolated home directory must not be empty")
+	}
+	geminiDir := filepath.Join(home, ".gemini")
+	if err := os.MkdirAll(geminiDir, 0o700); err != nil {
+		return "", fmt.Errorf("create isolated .gemini dir: %w", err)
+	}
+	settingsPath := filepath.Join(geminiDir, "settings.json")
+	root := map[string]any{}
+	if existing, err := os.ReadFile(settingsPath); err == nil && len(strings.TrimSpace(string(existing))) > 0 {
+		if err := json.Unmarshal(existing, &root); err != nil {
+			return "", fmt.Errorf("existing isolated settings.json is not valid JSON: %w", err)
+		}
+		if root == nil {
+			root = map[string]any{}
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	root["modelProvider"] = "gemini"
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	encoded = append(encoded, '\n')
+	tmp := settingsPath + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, settingsPath); err != nil {
+		return "", err
+	}
+	return settingsPath, nil
 }
 
 // CheckClaudeAgentTeams verifies that the claude CLI is installed and supports

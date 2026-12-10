@@ -580,4 +580,50 @@ func TestResolveBackendACPAndLaunchArgs(t *testing.T) {
 	if !reflect.DeepEqual(explicitCwdArgs, wantExplicitCwd) {
 		t.Fatalf("BuildACPLaunchArgs explicit --cwd = %v, want %v", explicitCwdArgs, wantExplicitCwd)
 	}
+
+	agyArgs := BuildAgyACPLaunchArgs()
+	wantAgy := []string{"agy", "acp", "--sandbox", "--disable-telemetry"}
+	if !reflect.DeepEqual(agyArgs, wantAgy) {
+		t.Fatalf("BuildAgyACPLaunchArgs = %v, want %v", agyArgs, wantAgy)
+	}
+
+	agyCustom := BuildACPLaunchArgs("/repo/wt", "agy acp --agent custom-agent --agent=other")
+	if !reflect.DeepEqual(agyCustom, wantAgy) {
+		t.Fatalf("BuildACPLaunchArgs(agy acp --agent ...) = %v, want %v", agyCustom, wantAgy)
+	}
+	if HasAgentFlag(agyCustom) {
+		t.Fatalf("HasAgentFlag(%v) = true, want false", agyCustom)
+	}
+	if !HasAgentFlag([]string{"agy", "acp", "--agent=foo"}) {
+		t.Fatal("HasAgentFlag(--agent=foo) = false, want true")
+	}
+}
+
+func TestWriteAgyGeminiSettingsIsolated(t *testing.T) {
+	personalHome := t.TempDir()
+	isolatedHome := t.TempDir()
+	t.Setenv("HOME", personalHome)
+
+	settingsPath, err := WriteAgyGeminiSettings(isolatedHome)
+	if err != nil {
+		t.Fatalf("WriteAgyGeminiSettings: %v", err)
+	}
+	wantPath := filepath.Join(isolatedHome, ".gemini", "settings.json")
+	if settingsPath != wantPath {
+		t.Fatalf("settingsPath = %q, want %q", settingsPath, wantPath)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("read isolated settings: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal isolated settings: %v", err)
+	}
+	if parsed["modelProvider"] != "gemini" {
+		t.Fatalf("modelProvider = %v, want gemini", parsed["modelProvider"])
+	}
+	if _, err := os.Stat(filepath.Join(personalHome, ".gemini", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("personal HOME/.gemini/settings.json must not be created or mutated")
+	}
 }
