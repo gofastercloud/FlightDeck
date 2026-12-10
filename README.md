@@ -71,10 +71,16 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
 
 ## Key Features
 
-- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `reset`, `clip`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
+- **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `reset`, `clip`, `mq`, `ledger`, `grant`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
 - **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, scopes cleanly to the active session and working directory (`--session`, `--workdir`), tracks `bg-cmd` (background command) state, supports `--once --json` structured output, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
 - **Structured Escalation Cards & Live Approval Banner:** When `cto` escalates a PR or decision to `@coordinator`, it uses a mandatory **4-line Escalation Card** (`1. Why this needs your approval`, `2. Blast radius`, `3. Verification status`, `4. Decision needed & CTO recommendation`) prefixed with `[escalate]` or `[approval]` (cleared by `[resolved]`, `[approved]`, or `[done]`). `flightdeck dash` renders a live amber/red `▲ APPROVAL NEEDED:` banner directly above `SWARM BOARD` across `wide`, `medium`, and `compact` layouts for both `agy` `/swarm` and `claude` Agent Teams.
-- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, `--all`, `--last N`, `--json` for `RetroReport`) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. Across multi-repo projects, `flightdeck fleet retro` aggregates local and remote `RetroReport` data alongside Fleet Board telemetry. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
+- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt! (use `doctor --remote <host>` to pre-flight remote Rex hosts), while `flightdeck retro` scopes to the current workspace by default (`--cwd`, `--all`, `--last N`, `--json`, `--jsonl`) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. Across multi-repo projects, `flightdeck fleet retro` aggregates local and remote `RetroReport` data alongside Fleet Board telemetry. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
+- **Hardened Remote Factory Capabilities:**
+  - **Mechanical `PreToolUse` Grants (`flightdeck grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
+  - **Zero-Context Adversarial Critic (`review --mode critic`):** Runs isolated headless checks with deterministic anti-falsification and revert-check verification before PRs enter the merge queue.
+  - **Serialised & Bisecting Merge Queue (`flightdeck mq`, `review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing.
+  - **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `FD-PM` `tail` sync, and `<4k`-token Recovery Briefings on `flightdeck reset`.
+  - **Per-Worktree Ephemeral Port Isolation:** Contiguous `FLIGHTDECK_PORT_*` slot leases under `Flock` with loopback-only enforcement and portable `PGID` orphan reaping on teardown or reset.
 - **Greenfield-Ready `tests` & `prs` Panes:**
   - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, renders an amber `TIMEOUT` badge when runs exceed `--timeout`, and defaults to `5m` on `arm64` (`3m` elsewhere).
   - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, supports `--project <X>` to aggregate PRs across all repositories in a project, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
@@ -86,7 +92,7 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
 
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
-- **Atomic `session.create`, In-Place Pane Reset, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck reset`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck reset [orchestrator|agents|fleet|prs|tests]` cleanly replaces a single crashed or stale pane in-place without disturbing sibling panes, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
+- **Atomic `session.create`, In-Place Pane Reset, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck reset`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck reset [orchestrator|agents|fleet|prs|tests]` cleanly replaces a single crashed or stale pane in-place without disturbing sibling panes, `flightdeck review` opens, toggles, or closes a floating review layer (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close, `--host <H>` for remote Rex hosts) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
 - **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 14 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, `flightdeck_reset_orchestrator`, and `flightdeck_shortcuts`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
 
   | Leader Sequence | Command Palette Action | Description |
@@ -195,19 +201,36 @@ flightdeck fleet send --project myproj FD-myrepo "Check PR #12"
 flightdeck fleet send --project myproj --direct FD-myrepo "Urgent ping"
 flightdeck prs --project myproj --once
 
-# Verify environment & inspect post-run telemetry
+# Verify local or remote environment & inspect post-run telemetry
 flightdeck --version
 flightdeck doctor
+flightdeck doctor --remote hobby-pi
 flightdeck retro --last 2
 flightdeck retro --last 2 --json
+flightdeck retro --last 2 --jsonl
 flightdeck retro --all --last 2
 flightdeck fleet retro --project myproj --last 2
 flightdeck fleet retro --project myproj --json --local-only
+
+# Manage the serialised merge queue, run ledger, and worktree grants
+flightdeck mq enqueue --pr 42 --branch feat/my-pr --task task-42 --priority 1
+flightdeck mq status --json
+flightdeck mq run --once
+flightdeck ledger tail --since-seq 0 --limit 50 --json
+flightdeck ledger snapshot --json
+flightdeck grant init-key
+flightdeck grant issue --worktree /path/to/wt --role builder --task task-42 --agent b1 --allow "cmd/**"
+flightdeck grant verify --worktree /path/to/wt --json
+
+# Open floating review layers (including Critic verdicts and Merge Queue)
+flightdeck review --mode critic
+flightdeck review --mode mq
 
 # Store, copy, or open unwrapped command snippets in the floating Rex drawer
 flightdeck clip --set "go test -race -count=1 ./..."
 printf '%s\n' "line 1" "line 2" | flightdeck clip --set -
 flightdeck clip --copy
+flightdeck clip --host hobby-pi --last-response --stdout
 flightdeck clip --last-response
 flightdeck clip --last-response --stdout
 flightdeck clip --drawer

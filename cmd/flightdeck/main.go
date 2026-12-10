@@ -8,11 +8,14 @@
 //   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
 //   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
 //   flightdeck clip [flags]                   Save, copy, or open unwrapped command snippet drawer
+//   flightdeck mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
+//   flightdeck ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
+//   flightdeck grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
 //   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls [--project <X>]             List active FD-* Rex sessions
 //   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
 //   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
-//   flightdeck doctor [--backend agy|claude]  Verify local FlightDeck environment & hooks
+//   flightdeck doctor [--backend agy|claude]  Verify local or remote FlightDeck environment & hooks
 //   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
 //   flightdeck version                        Print the flightdeck version
 package main
@@ -22,6 +25,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -54,15 +58,18 @@ Subcommands:
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   tests    Run the auto-updating project test dashboard
-  review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
+  review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
   reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|tests)
-  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close)
+  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
+  mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
+  ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
+  grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
   install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
-  doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude)
-  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude)
+  doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
+  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude, --json, --jsonl)
   version  Print the flightdeck version (also --version, -v)`)
 }
 
@@ -287,7 +294,7 @@ func main() {
 	case "review":
 		fs := flag.NewFlagSet("review", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
-		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, or custom")
+		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, critic, mq, or custom")
 		prNum := fs.Int("pr", 0, "PR number for pr mode")
 		builder := fs.String("builder", "", "builder name for builder mode")
 		minimize := fs.Bool("minimize", false, "minimise existing floating review layer")
@@ -341,6 +348,7 @@ func main() {
 	case "clip":
 		fs := flag.NewFlagSet("clip", flag.ExitOnError)
 		session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target session name (defaults to FLIGHTDECK_SESSION or \"default\")")
+		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
 		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
 		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
 		lastResponseFlag := fs.Bool("last-response", false, "copy the most recent orchestrator assistant response to clipboard")
@@ -396,6 +404,7 @@ func main() {
 
 		msg, err := flightdeck.RunClip(flightdeck.ClipOptions{
 			Session:  *session,
+			Host:     strings.TrimSpace(*hostFlag),
 			Action:   action,
 			SetValue: *setVal,
 			Workdir:  *workdirFlag,
@@ -410,6 +419,15 @@ func main() {
 		if msg != "" {
 			fmt.Println(msg)
 		}
+
+	case "mq":
+		os.Exit(runMQCmd(args, os.Stdout, os.Stderr))
+
+	case "ledger":
+		os.Exit(runLedgerCmd(args, os.Stdout, os.Stderr))
+
+	case "grant":
+		os.Exit(runGrantCmd(args, os.Stdout, os.Stderr))
 
 	case "hook":
 		event := "working"
@@ -466,76 +484,10 @@ func main() {
 		}
 
 	case "doctor":
-		fs := flag.NewFlagSet("doctor", flag.ExitOnError)
-		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
-		_ = fs.Parse(args)
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck doctor: %v\n", err)
-			os.Exit(1)
-		}
-		results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
-			Backend:    backend,
-			BlinktAddr: os.Getenv("BLINKT_ADDR"),
-		})
-		fmt.Print(flightdeck.RenderDoctor(results))
-		os.Exit(flightdeck.DoctorExitCode(results))
+		os.Exit(runDoctorCmd(args, os.Stdout, os.Stderr, nil))
 
 	case "retro":
-		fs := flag.NewFlagSet("retro", flag.ExitOnError)
-		backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
-		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
-		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
-		last := fs.Int("last", 1, "number of recent swarms to include")
-		defaultCwd, _ := os.Getwd()
-		cwd := fs.String("cwd", defaultCwd, "scope retro to swarms touching this working directory")
-		all := fs.Bool("all", false, "include swarms across all workspaces (disables --cwd scoping)")
-		jsonOut := fs.Bool("json", false, "output RetroReport as JSON")
-		verbose := fs.Bool("verbose", false, "include informational flags (e.g. inherit(ro))")
-		_ = fs.Parse(args)
-		backend, err := flightdeck.ResolveBackend(*backendFlag)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
-			os.Exit(1)
-		}
-		retroOpts := flightdeck.RetroOptions{
-			Workdir: *cwd,
-			Last:    *last,
-			All:     *all,
-		}
-		var swarms []flightdeck.RetroSwarm
-		if backend == flightdeck.BackendClaude {
-			swarms, err = flightdeck.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
-		} else {
-			swarms, err = flightdeck.CollectRetroWithOptions(*brainDir, retroOpts)
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
-			os.Exit(1)
-		}
-		if *jsonOut {
-			if swarms == nil {
-				swarms = []flightdeck.RetroSwarm{}
-			}
-			workdir := *cwd
-			if *all {
-				workdir = ""
-			}
-			report := flightdeck.RetroReport{
-				GeneratedAt: time.Now().UTC(),
-				Backend:     string(backend),
-				Workdir:     workdir,
-				Swarms:      swarms,
-			}
-			data, err := json.MarshalIndent(report, "", "  ")
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
-				os.Exit(1)
-			}
-			fmt.Println(string(data))
-			return
-		}
-		fmt.Print(flightdeck.RenderRetroWithOptions(swarms, flightdeck.RetroRenderOptions{Verbose: *verbose}))
+		os.Exit(runRetroCmd(args, os.Stdout, os.Stderr))
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(Version))
@@ -777,7 +729,7 @@ Subcommands:
   send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
-  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)
+  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view, --ingest-json <path|->)
   retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)`)
 }
 
@@ -1072,26 +1024,7 @@ func runFleetCmd(args []string) {
 		fmt.Print(flightdeck.RenderFleetBoard(project, msgs, w))
 
 	case "board":
-		fs := flag.NewFlagSet("fleet board", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		drawerFlag := fs.Bool("drawer", false, "open or toggle the floating Rex Fleet Board drawer")
-		closeFlag := fs.Bool("close", false, "close the floating Rex Fleet Board drawer")
-		limitFlag := fs.Int("limit", 50, "maximum number of recent messages to display")
-		viewFlag := fs.Bool("view", false, "run the interactive Fleet Board viewer")
-		_ = fs.Parse(rest)
-
-		w, _ := termSize()
-		if err := flightdeck.RunFleetBoard(flightdeck.FleetBoardOptions{
-			Project: *projectFlag,
-			Limit:   *limitFlag,
-			Width:   w,
-			Drawer:  *drawerFlag,
-			Close:   *closeFlag,
-			View:    *viewFlag,
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck fleet board: %v\n", err)
-			os.Exit(1)
-		}
+		os.Exit(runFleetBoardCmd(rest, os.Stdin, os.Stdout, os.Stderr))
 
 	case "-h", "--help", "help":
 		fleetUsage()
@@ -1101,4 +1034,198 @@ func runFleetCmd(args []string) {
 		fleetUsage()
 		os.Exit(2)
 	}
+}
+
+func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner flightdeck.RemoteDoctorRunner) int {
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	remoteFlag := fs.String("remote", "", "probe a remote Rex host instead of local environment")
+	timeoutFlag := fs.Duration("timeout", 0, "Rex remote probe timeout (0 resolves via FLIGHTDECK_REX_TIMEOUT)")
+	skewFlag := fs.Duration("clock-skew-tolerance", 0, "allowable clock skew tolerance (0 resolves via FLIGHTDECK_CLOCK_SKEW_TOLERANCE)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	backend, err := flightdeck.ResolveBackend(*backendFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "flightdeck doctor: %v\n", err)
+		return 1
+	}
+
+	if remote := strings.TrimSpace(*remoteFlag); remote != "" {
+		var explicitTimeout *time.Duration
+		if *timeoutFlag > 0 {
+			d := *timeoutFlag
+			explicitTimeout = &d
+		}
+		var explicitSkew *time.Duration
+		if *skewFlag > 0 {
+			d := *skewFlag
+			explicitSkew = &d
+		}
+		rexTimeout := flightdeck.ResolveDurationConfig(explicitTimeout, ".", flightdeck.EnvRexTimeout, flightdeck.DefaultRexTimeout, false, os.Getenv)
+		skewTol := flightdeck.ResolveDurationConfig(explicitSkew, ".", flightdeck.EnvClockSkewTolerance, flightdeck.DefaultClockSkewTolerance, true, os.Getenv)
+		results := flightdeck.RunRemoteDoctor(flightdeck.RemoteDoctorOptions{
+			Host:               remote,
+			Backend:            backend,
+			RexTimeout:         rexTimeout,
+			ClockSkewTolerance: skewTol,
+			Runner:             remoteRunner,
+		})
+		fmt.Fprint(stdout, flightdeck.RenderDoctor(results))
+		return flightdeck.DoctorExitCode(results)
+	}
+
+	results := flightdeck.RunDoctor(flightdeck.DoctorOptions{
+		Backend:    backend,
+		BlinktAddr: os.Getenv("BLINKT_ADDR"),
+	})
+	fmt.Fprint(stdout, flightdeck.RenderDoctor(results))
+	return flightdeck.DoctorExitCode(results)
+}
+
+func runRetroCmd(args []string, stdout, stderr io.Writer) int {
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	fs := flag.NewFlagSet("retro", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	backendFlag := fs.String("backend", os.Getenv("FLIGHTDECK_BACKEND"), "agent backend: agy or claude (default agy)")
+	brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+	claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
+	last := fs.Int("last", 1, "number of recent swarms to include")
+	defaultCwd, _ := os.Getwd()
+	cwd := fs.String("cwd", defaultCwd, "scope retro to swarms touching this working directory")
+	all := fs.Bool("all", false, "include swarms across all workspaces (disables --cwd scoping)")
+	jsonOut := fs.Bool("json", false, "output RetroReport as JSON")
+	jsonlOut := fs.Bool("jsonl", false, "output RetroReport as streaming JSON Lines")
+	verbose := fs.Bool("verbose", false, "include informational flags (e.g. inherit(ro))")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *jsonOut && *jsonlOut {
+		fmt.Fprintln(stderr, "flightdeck retro: --json and --jsonl are mutually exclusive")
+		return 2
+	}
+
+	backend, err := flightdeck.ResolveBackend(*backendFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
+		return 1
+	}
+	retroOpts := flightdeck.RetroOptions{
+		Workdir: *cwd,
+		Last:    *last,
+		All:     *all,
+	}
+	var swarms []flightdeck.RetroSwarm
+	if backend == flightdeck.BackendClaude {
+		swarms, err = flightdeck.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
+	} else {
+		swarms, err = flightdeck.CollectRetroWithOptions(*brainDir, retroOpts)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
+		return 1
+	}
+
+	if *jsonOut || *jsonlOut {
+		if swarms == nil {
+			swarms = []flightdeck.RetroSwarm{}
+		}
+		workdir := *cwd
+		if *all {
+			workdir = ""
+		}
+		report := flightdeck.RetroReport{
+			GeneratedAt: time.Now().UTC(),
+			Backend:     string(backend),
+			Workdir:     workdir,
+			Swarms:      swarms,
+		}
+		if *jsonlOut {
+			if err := flightdeck.FormatRetroJSONL(report, stdout); err != nil {
+				fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "flightdeck retro: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(data))
+		return 0
+	}
+
+	fmt.Fprint(stdout, flightdeck.RenderRetroWithOptions(swarms, flightdeck.RetroRenderOptions{Verbose: *verbose}))
+	return 0
+}
+
+func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	fs := flag.NewFlagSet("fleet board", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+	drawerFlag := fs.Bool("drawer", false, "open or toggle the floating Rex Fleet Board drawer")
+	closeFlag := fs.Bool("close", false, "close the floating Rex Fleet Board drawer")
+	limitFlag := fs.Int("limit", 50, "maximum number of recent messages to display")
+	viewFlag := fs.Bool("view", false, "run the interactive Fleet Board viewer")
+	ingestJSONFlag := fs.String("ingest-json", "", "ingest a FleetBoardMessage JSON payload from <path> or '-' for stdin")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	var in io.Reader
+	ingestJSON := false
+	if ingestPath := strings.TrimSpace(*ingestJSONFlag); ingestPath != "" {
+		ingestJSON = true
+		if ingestPath == "-" {
+			in = stdin
+		} else {
+			f, err := os.Open(ingestPath)
+			if err != nil {
+				fmt.Fprintf(stderr, "flightdeck fleet board: open %s: %v\n", ingestPath, err)
+				return 1
+			}
+			defer f.Close()
+			in = f
+		}
+	}
+
+	w, _ := termSize()
+	if err := flightdeck.RunFleetBoard(flightdeck.FleetBoardOptions{
+		Project:    *projectFlag,
+		Limit:      *limitFlag,
+		Width:      w,
+		Drawer:     *drawerFlag,
+		Close:      *closeFlag,
+		View:       *viewFlag,
+		IngestJSON: ingestJSON,
+		In:         in,
+		Out:        stdout,
+	}); err != nil {
+		fmt.Fprintf(stderr, "flightdeck fleet board: %v\n", err)
+		return 1
+	}
+	return 0
 }
