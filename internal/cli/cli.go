@@ -63,6 +63,7 @@ Subcommands:
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
   tests    Run the auto-updating project test dashboard
+  lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
   reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|issues|tests)
   clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
@@ -646,6 +647,9 @@ func Main(argv []string, version string) int {
 
 	case "doctor":
 		return runDoctorCmd(args, os.Stdout, os.Stderr, nil)
+
+	case "lint":
+		return runLintCmd(args, os.Stdout, os.Stderr, nil)
 
 	case "retro":
 		return runRetroCmd(args, os.Stdout, os.Stderr)

@@ -55,6 +55,7 @@ const (
 const (
 	FindingOwnershipViolation = "OWNERSHIP_VIOLATION"
 	FindingCheckFailed        = "CHECK_FAILED"
+	FindingLinterFailed       = "LINTER_FAILED"
 	FindingTautologyTest      = "TAUTOLOGY_TEST"
 	FindingRevertCheckFailed  = "REVERT_CHECK_FAILED"
 	FindingAssertionUnmet     = "ASSERTION_UNMET"
@@ -742,11 +743,14 @@ type CriticRunOptions struct {
 	Pane        string
 	Config      CriticConfig
 	OrgPackDir  string
-	StateDir    string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
-	Getenv      func(string) string
-	Now         func() time.Time
-	CheckRunner func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
-	LLMRunner   func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
+	StateDir       string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
+	SkipLinters    bool
+	Getenv         func(string) string
+	Now            func() time.Time
+	CheckRunner    func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
+	LinterLookPath func(string) (string, error)
+	LinterRunner   func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
+	LLMRunner      func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
 }
 
 // CriticRunResult captures the persisted verdict and escalation metadata from RunCritic.
@@ -919,11 +923,39 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}
 	evidenceCmds = append(evidenceCmds, revertEvidence...)
 
-	layer1Findings := make([]BlockingFinding, 0, len(ownershipFindings)+len(staticFindings)+len(revertFindings)+len(checkFindings))
+	var linterBlocking []BlockingFinding
+	var layer1Advisory []AdvisoryFinding
+	if !opts.SkipLinters {
+		linterOpts := LinterRunOptions{
+			Workdir:     tmpWorktree,
+			OrgPackDir:  opts.OrgPackDir,
+			Files:       changedFiles,
+			ChangedOnly: len(changedFiles) > 0,
+			Timeout:     cfg.Timeout,
+			Getenv:      opts.Getenv,
+			LookPath:    opts.LinterLookPath,
+		}
+		var linterRes LinterSuiteResult
+		var linterErr error
+		if opts.LinterRunner != nil {
+			linterRes, linterErr = opts.LinterRunner(ctx, linterOpts)
+		} else {
+			linterRes, linterErr = RunLinters(ctx, linterOpts)
+		}
+		if linterErr != nil {
+			return CriticRunResult{}, fmt.Errorf("layer 1 linters failed: %w", linterErr)
+		}
+		evidenceCmds = append(evidenceCmds, linterRes.Evidence...)
+		linterBlocking = linterRes.BlockingFindings
+		layer1Advisory = linterRes.AdvisoryFindings
+	}
+
+	layer1Findings := make([]BlockingFinding, 0, len(ownershipFindings)+len(staticFindings)+len(revertFindings)+len(checkFindings)+len(linterBlocking))
 	layer1Findings = append(layer1Findings, ownershipFindings...)
 	layer1Findings = append(layer1Findings, staticFindings...)
 	layer1Findings = append(layer1Findings, revertFindings...)
 	layer1Findings = append(layer1Findings, checkFindings...)
+	layer1Findings = append(layer1Findings, linterBlocking...)
 
 	antiFalsify := AntiFalsificationSummary{
 		StaticViolations:    len(staticFindings),
@@ -951,6 +983,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 			CriticModel:      modelName,
 			EvidenceCommands: evidenceCmds,
 			BlockingFindings: layer1Findings,
+			AdvisoryFindings: layer1Advisory,
 		}
 	} else {
 		schemaJSON := CriticVerdictJSONSchema()
@@ -995,6 +1028,9 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 			return CriticRunResult{}, fmt.Errorf("layer 2 critic failed: %w", llmErr)
 		}
 		verdict = normalizeVerdictFindings(verdict)
+		if len(layer1Advisory) > 0 {
+			verdict.AdvisoryFindings = append(append([]AdvisoryFinding(nil), layer1Advisory...), verdict.AdvisoryFindings...)
+		}
 		verdict.EvidenceCommands = mergeEvidenceCommands(evidenceCmds, verdict.EvidenceCommands)
 	}
 

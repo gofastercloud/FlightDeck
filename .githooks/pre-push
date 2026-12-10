@@ -8,6 +8,11 @@ cd "$repo_root"
 echo "pre-push: running go vet ./..."
 go vet ./...
 
+if command -v bsq >/dev/null 2>&1 && bsq lint --help >/dev/null 2>&1; then
+  echo "pre-push: running bsq lint --changed-only..."
+  bsq lint --changed-only
+fi
+
 os="$(uname -s)"
 arch="$(uname -m)"
 

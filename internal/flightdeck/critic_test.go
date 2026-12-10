@@ -1251,3 +1251,122 @@ func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
 		t.Fatalf("expected OrgRubricHeading before RepoRubricHeading in prompt (org=%d, repo=%d)", orgIdx, repoIdx)
 	}
 }
+
+func TestRunCritic_Layer1LinterIntegration(t *testing.T) {
+	t.Run("blocking linter failure fast-fails Layer 1 with LINTER_FAILED", func(t *testing.T) {
+		repo, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
+		})
+		headSHA := commitFiles(t, repo, "implement widget", map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+		})
+		contract := sampleAcceptanceContract()
+		contract.TaskID = "t-lint-block"
+		contract.BaseRef = baseSHA
+		revertOff := false
+
+		llmCalled := false
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir:  repo,
+			TaskID:   contract.TaskID,
+			BaseRef:  baseSHA,
+			HeadRef:  headSHA,
+			StateDir: t.TempDir(),
+			Contract: &contract,
+			Config:   CriticConfig{RevertCheck: &revertOff},
+			CheckRunner: func(_ context.Context, _, _ string, _ []string) ([]byte, int, error) {
+				return []byte("ok\n"), 0, nil
+			},
+			LinterRunner: func(_ context.Context, _ LinterRunOptions) (LinterSuiteResult, error) {
+				return LinterSuiteResult{
+					Passed: false,
+					BlockingFindings: []BlockingFinding{{
+						Code:        FindingLinterFailed,
+						Severity:    SeverityBlocking,
+						File:        "internal/widget/widget.go",
+						Line:        2,
+						Message:     "[go-vet] unreachable code",
+						Remediation: "fix diagnostics reported by go-vet",
+					}},
+					Evidence: []EvidenceCommand{{
+						Command:  "go vet ./...",
+						ExitCode: 1,
+						Summary:  "1 diagnostic(s): unreachable code",
+					}},
+				}, nil
+			},
+			LLMRunner: func(_ context.Context, _ CriticLLMRequest) (CriticVerdict, error) {
+				llmCalled = true
+				return CriticVerdict{Verdict: VerdictPass}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if llmCalled {
+			t.Fatal("expected Layer 1 blocking linter to skip Layer 2 LLM")
+		}
+		if res.Verdict.Verdict != VerdictFail || len(res.Verdict.BlockingFindings) != 1 {
+			t.Fatalf("expected FAIL with 1 blocking finding, got %+v", res.Verdict)
+		}
+		if res.Verdict.BlockingFindings[0].Code != FindingLinterFailed {
+			t.Fatalf("expected code %s, got %+v", FindingLinterFailed, res.Verdict.BlockingFindings[0])
+		}
+	})
+
+	t.Run("advisory linter finding passes Layer 1 and persists in AdvisoryFindings", func(t *testing.T) {
+		repo, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
+		})
+		headSHA := commitFiles(t, repo, "implement widget", map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+		})
+		contract := sampleAcceptanceContract()
+		contract.TaskID = "t-lint-adv"
+		contract.BaseRef = baseSHA
+		revertOff := false
+
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir:  repo,
+			TaskID:   contract.TaskID,
+			BaseRef:  baseSHA,
+			HeadRef:  headSHA,
+			StateDir: t.TempDir(),
+			Contract: &contract,
+			Config:   CriticConfig{RevertCheck: &revertOff},
+			CheckRunner: func(_ context.Context, _, _ string, _ []string) ([]byte, int, error) {
+				return []byte("ok\n"), 0, nil
+			},
+			LinterRunner: func(_ context.Context, _ LinterRunOptions) (LinterSuiteResult, error) {
+				return LinterSuiteResult{
+					Passed: true,
+					AdvisoryFindings: []AdvisoryFinding{{
+						Code:        FindingLinterFailed,
+						Severity:    SeverityAdvisory,
+						File:        "internal/widget/widget.go",
+						Line:        1,
+						Message:     "[gofmt] file is not gofmt-formatted",
+						Remediation: "fix diagnostics reported by gofmt",
+					}},
+					Evidence: []EvidenceCommand{{
+						Command:  "gofmt -l",
+						ExitCode: 0,
+						Summary:  "1 unformatted Go file(s)",
+					}},
+				}, nil
+			},
+			LLMRunner: func(_ context.Context, _ CriticLLMRequest) (CriticVerdict, error) {
+				return CriticVerdict{Verdict: VerdictPass, CriticModel: "gemini-4-neon-high"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if res.Verdict.Verdict != VerdictPass {
+			t.Fatalf("expected PASS with advisory linter, got %+v", res.Verdict)
+		}
+		if len(res.Verdict.AdvisoryFindings) != 1 || res.Verdict.AdvisoryFindings[0].Code != FindingLinterFailed {
+			t.Fatalf("expected 1 advisory linter finding, got %+v", res.Verdict.AdvisoryFindings)
+		}
+	})
+}

@@ -27,10 +27,16 @@ type OrgPackPolicy struct {
 
 // OrgPackLinter defines a linter check entry loaded from linters.json.
 type OrgPackLinter struct {
-	Name     string   `json:"name"`
-	Command  string   `json:"command"`
-	Severity string   `json:"severity,omitempty"` // "blocking" | "advisory"
-	Patterns []string `json:"patterns,omitempty"`
+	Name           string   `json:"name"`
+	Command        string   `json:"command"`
+	Args           []string `json:"args,omitempty"`
+	Severity       string   `json:"severity,omitempty"` // "blocking" | "advisory"
+	Languages      []string `json:"languages,omitempty"`
+	Patterns       []string `json:"patterns,omitempty"`
+	Optional       bool     `json:"optional,omitempty"`
+	SkipIfMissing  bool     `json:"skip_if_missing,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Format         string   `json:"format,omitempty"` // "line" | "json" | "auto"
 }
 
 // OrgPack holds the validated, read-only organisation pack contents.
@@ -197,6 +203,16 @@ func loadOrgPackLinters(packRoot string) ([]OrgPackLinter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read org-pack linters.json: %w", err)
 	}
+	linters, err := parseLintersJSON(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse org-pack linters.json: %w", err)
+	}
+	return linters, nil
+}
+
+// parseLintersJSON parses linters.json supporting both JSON array [...] and
+// object {"linters": [...]} shapes, normalising each entry.
+func parseLintersJSON(raw []byte) ([]OrgPackLinter, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
@@ -209,7 +225,7 @@ func loadOrgPackLinters(packRoot string) ([]OrgPackLinter, error) {
 		Linters []OrgPackLinter `json:"linters"`
 	}
 	if err := json.Unmarshal(raw, &wrapper); err != nil {
-		return nil, fmt.Errorf("parse org-pack linters.json: %w", err)
+		return nil, err
 	}
 	return normaliseLinters(wrapper.Linters), nil
 }
