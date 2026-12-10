@@ -25,6 +25,7 @@
     activeTab: 'inbox',
     detailMode: 'browse',
     approvals: [],
+    approvalsRevision: 0,
     expandedApprovals: new Set(),
     optimisticPending: new Set(),
     highlightedApprovalId: null,
@@ -354,12 +355,33 @@
     if (!ap || !ap.id) {
       return;
     }
+    if (typeof ap.revision === 'number' && ap.revision > 0) {
+      if (ap.revision < state.approvalsRevision) {
+        return;
+      }
+      state.approvalsRevision = ap.revision;
+    }
     const idx = state.approvals.findIndex((a) => a.id === ap.id);
     if (idx >= 0) {
       state.approvals[idx] = ap;
     } else {
       state.approvals.unshift(ap);
     }
+  }
+
+  function applyApprovalsSnapshot(data) {
+    if (!data) {
+      return;
+    }
+    const rev = typeof data.revision === 'number' ? data.revision : 0;
+    if (rev > 0 && rev < state.approvalsRevision) {
+      return;
+    }
+    if (rev > state.approvalsRevision) {
+      state.approvalsRevision = rev;
+    }
+    state.approvals = Array.isArray(data.approvals) ? data.approvals : [];
+    renderInbox();
   }
 
   function updateAppBadge(pendingCount) {
@@ -1362,8 +1384,7 @@
   async function fetchApprovals() {
     try {
       const data = await apiGet('./api/v1/approvals');
-      state.approvals = (data && data.approvals) ? data.approvals : [];
-      renderInbox();
+      applyApprovalsSnapshot(data);
     } catch (err) {
       showToast(`Approvals fetch failed: ${err.message}`, true);
     }
@@ -1656,6 +1677,12 @@
           renderFleet();
           syncSessionPicker();
         }
+      } catch (_err) {}
+    });
+
+    es.addEventListener('approvals.snapshot', (ev) => {
+      try {
+        applyApprovalsSnapshot(JSON.parse(ev.data));
       } catch (_err) {}
     });
 
@@ -1989,6 +2016,16 @@
           loadChatHistory();
         }
       }
+    });
+
+    window.addEventListener('pageshow', () => {
+      fetchApprovals();
+      fetchFleet();
+    });
+
+    window.addEventListener('online', () => {
+      fetchApprovals();
+      fetchFleet();
     });
 
     if ('serviceWorker' in navigator) {

@@ -237,11 +237,12 @@ type PermissionHandler func(ctx context.Context, req PermissionRequest) (Permiss
 // ApprovalRequest mirrors web.PendingApproval fields so in-scope ACP
 // permissions can be forwarded to an approval UI without importing internal/web.
 type ApprovalRequest struct {
-	Session string
-	Kind    string
-	Title   string
-	Summary string
-	Excerpt string
+	Session   string
+	RequestID string
+	Kind      string
+	Title     string
+	Summary   string
+	Excerpt   string
 }
 
 // ApprovalDecision is the operator's decision for a forwarded approval request.
@@ -273,6 +274,65 @@ type PolicyBridgeConfig struct {
 	XDGStateHome       string
 	AutoApproveInScope bool
 	Forwarder          ApprovalForwarder
+	ApprovalIPC        *bsq.ApprovalIPCStore
+	ApprovalTimeout    time.Duration
+}
+
+// IPCApprovalForwarder forwards ACP permission requests onto a durable
+// bsq.ApprovalIPCStore and awaits direct IPC resolution without Rex PTY I/O.
+type IPCApprovalForwarder struct {
+	Store   *bsq.ApprovalIPCStore
+	Host    string
+	Pane    string
+	Timeout time.Duration
+}
+
+// NewIPCApprovalForwarder constructs an ApprovalForwarder backed by store.
+func NewIPCApprovalForwarder(store *bsq.ApprovalIPCStore, host, pane string, timeout time.Duration) *IPCApprovalForwarder {
+	return &IPCApprovalForwarder{
+		Store:   store,
+		Host:    host,
+		Pane:    pane,
+		Timeout: timeout,
+	}
+}
+
+// RequestApproval opens a durable IPC approval and blocks until resolved.
+func (f *IPCApprovalForwarder) RequestApproval(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error) {
+	if f == nil || f.Store == nil {
+		return ApprovalDecision{Approved: false, Reason: "approval ipc store not configured"}, nil
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = "permission"
+	}
+	rec, _, err := f.Store.OpenApproval(bsq.ApprovalIPCRequest{
+		Source:    "acp",
+		Host:      f.Host,
+		Session:   req.Session,
+		Pane:      f.Pane,
+		Kind:      kind,
+		RequestID: req.RequestID,
+		Title:     req.Title,
+		Summary:   req.Summary,
+		Excerpt:   req.Excerpt,
+	})
+	if err != nil {
+		return ApprovalDecision{}, err
+	}
+	timeout := f.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	res, err := f.Store.WaitResolution(ctx, rec.ID, timeout)
+	if err != nil {
+		return ApprovalDecision{Approved: false, Reason: err.Error()}, err
+	}
+	reason := res.Note
+	if reason == "" {
+		reason = res.Decision
+	}
+	return ApprovalDecision{Approved: res.Approved, Reason: reason}, nil
 }
 
 // Config configures NewClient when launching an ACP subprocess.
@@ -281,14 +341,18 @@ type Config struct {
 	Command      string   // optional override (e.g. from BSQ_ACP_COMMAND)
 	Argv         []string // explicit argv override; takes precedence over Command
 	Env          []string // injected ONLY into cmd.Env at execve time; never logged
-	OnUpdate     func(SessionUpdate)
-	OnPermission PermissionHandler
+	OnUpdate        func(SessionUpdate)
+	OnPermission    PermissionHandler
+	ApprovalIPC     *bsq.ApprovalIPCStore
+	ApprovalTimeout time.Duration
 }
 
 // ClientOptions configures NewClientFromStreams for custom transports or tests.
 type ClientOptions struct {
-	OnUpdate     func(SessionUpdate)
-	OnPermission PermissionHandler
+	OnUpdate        func(SessionUpdate)
+	OnPermission    PermissionHandler
+	ApprovalIPC     *bsq.ApprovalIPCStore
+	ApprovalTimeout time.Duration
 	WaitExit     func() error
 	KillProc     func() error
 }
@@ -371,8 +435,10 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	}()
 
 	c := newClient(stdout, stdin, stderrBuf, ClientOptions{
-		OnUpdate:     cfg.OnUpdate,
-		OnPermission: cfg.OnPermission,
+		OnUpdate:        cfg.OnUpdate,
+		OnPermission:    cfg.OnPermission,
+		ApprovalIPC:     cfg.ApprovalIPC,
+		ApprovalTimeout: cfg.ApprovalTimeout,
 		WaitExit: func() error {
 			return <-waitCh
 		},
@@ -405,10 +471,32 @@ func NewClientFromStreams(r io.Reader, w io.WriteCloser, opts ClientOptions) *Cl
 
 func newClient(r io.Reader, w io.WriteCloser, stderrBuf *boundedBuffer, opts ClientOptions) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
+	onPerm := opts.OnPermission
+	if onPerm == nil && opts.ApprovalIPC != nil {
+		fwd := NewIPCApprovalForwarder(opts.ApprovalIPC, "", "", opts.ApprovalTimeout)
+		onPerm = func(ctx context.Context, req PermissionRequest) (PermissionResponse, error) {
+			title := strings.TrimSpace(req.ToolCall.Title)
+			if title == "" {
+				title = strings.TrimSpace(req.ToolCall.Kind)
+			}
+			ap, err := fwd.RequestApproval(ctx, ApprovalRequest{
+				Session:   req.SessionID,
+				RequestID: req.ToolCall.ToolCallID,
+				Kind:      "permission",
+				Title:     title,
+				Summary:   fmt.Sprintf("ACP %s", strings.TrimSpace(req.ToolCall.Kind)),
+				Excerpt:   formatToolExcerpt(req.ToolCall),
+			})
+			if err != nil || !ap.Approved {
+				return rejectPermissionResponse(req.Options), nil
+			}
+			return allowPermissionResponse(req.Options), nil
+		}
+	}
 	c := &Client{
 		writer:       w,
 		onUpdate:     opts.OnUpdate,
-		onPermission: opts.OnPermission,
+		onPermission: onPerm,
 		ctx:          ctx,
 		cancel:       cancel,
 		pending:      make(map[string]chan rpcResponse),
@@ -721,7 +809,11 @@ func NewGrantPolicyPermissionHandler(cfg PolicyBridgeConfig) PermissionHandler {
 			return allowPermissionResponse(req.Options), nil
 		}
 
-		if cfg.Forwarder == nil {
+		fwd := cfg.Forwarder
+		if fwd == nil && cfg.ApprovalIPC != nil {
+			fwd = NewIPCApprovalForwarder(cfg.ApprovalIPC, "", "", cfg.ApprovalTimeout)
+		}
+		if fwd == nil {
 			return rejectPermissionResponse(req.Options), nil
 		}
 
@@ -733,12 +825,13 @@ func NewGrantPolicyPermissionHandler(cfg PolicyBridgeConfig) PermissionHandler {
 		if title == "" {
 			title = toolName
 		}
-		approval, err := cfg.Forwarder.RequestApproval(ctx, ApprovalRequest{
-			Session: session,
-			Kind:    "permission",
-			Title:   title,
-			Summary: fmt.Sprintf("ACP %s (%s)", toolName, strings.TrimSpace(req.ToolCall.Kind)),
-			Excerpt: formatToolExcerpt(req.ToolCall),
+		approval, err := fwd.RequestApproval(ctx, ApprovalRequest{
+			Session:   session,
+			RequestID: req.ToolCall.ToolCallID,
+			Kind:      "permission",
+			Title:     title,
+			Summary:   fmt.Sprintf("ACP %s (%s)", toolName, strings.TrimSpace(req.ToolCall.Kind)),
+			Excerpt:   formatToolExcerpt(req.ToolCall),
 		})
 		if err != nil || !approval.Approved {
 			return rejectPermissionResponse(req.Options), nil

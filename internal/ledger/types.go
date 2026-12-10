@@ -40,6 +40,7 @@ const (
 	EventPRMerged          EventType = "PR_MERGED"
 	EventPaneReset         EventType = "PANE_RESET"
 	EventEscalationOpened  EventType = "ESCALATION_OPENED"
+	EventApprovalOpened    EventType = "APPROVAL_OPENED"
 	EventApprovalResolved  EventType = "APPROVAL_RESOLVED"
 	EventSnapshotCompacted EventType = "SNAPSHOT_COMPACTED"
 	EventTurnCompleted     EventType = "TURN_COMPLETED"
@@ -192,6 +193,23 @@ type OrderRunPayload struct {
 	Error      string `json:"error,omitempty"`
 }
 
+// ApprovalInfo records a durable approval request opened via IPC, hook, ACP,
+// or escalation.
+type ApprovalInfo struct {
+	ID       string    `json:"id"`
+	DedupKey string    `json:"dedup_key,omitempty"`
+	Channel  string    `json:"channel,omitempty"`
+	Host     string    `json:"host,omitempty"`
+	Session  string    `json:"session,omitempty"`
+	Pane     string    `json:"pane,omitempty"`
+	Kind     string    `json:"kind,omitempty"`
+	Title    string    `json:"title,omitempty"`
+	Summary  string    `json:"summary,omitempty"`
+	HeadSHA  string    `json:"head_sha,omitempty"`
+	OpenedAt time.Time `json:"opened_at,omitempty"`
+	Revision uint64    `json:"revision,omitempty"`
+}
+
 // ApprovalResolvedPayload records an approval resolution stamped with the
 // approving human's Principal and biometric verification state.
 type ApprovalResolvedPayload struct {
@@ -221,8 +239,11 @@ type SnapshotState struct {
 	LastVerdicts    map[string]json.RawMessage `json:"last_verdicts,omitempty"`
 	MQEnqueued      map[int]MQEntry            `json:"mq_enqueued,omitempty"`
 	MergedPRs       map[int]MergedPRInfo       `json:"merged_prs,omitempty"`
-	OpenEscalations map[string]EscalationInfo  `json:"open_escalations,omitempty"`
-	PaneResets      map[string]int             `json:"pane_resets,omitempty"`
+	OpenEscalations   map[string]EscalationInfo          `json:"open_escalations,omitempty"`
+	OpenApprovals     map[string]ApprovalInfo            `json:"open_approvals,omitempty"`
+	ResolvedApprovals map[string]ApprovalResolvedPayload `json:"resolved_approvals,omitempty"`
+	ApprovalRevision  uint64                             `json:"approval_revision,omitempty"`
+	PaneResets        map[string]int                     `json:"pane_resets,omitempty"`
 	ExpectedPanes   map[string]bool            `json:"expected_panes,omitempty"`
 	RecentEvents    []Envelope                 `json:"recent_events,omitempty"`
 }

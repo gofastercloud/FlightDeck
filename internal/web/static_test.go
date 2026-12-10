@@ -493,3 +493,30 @@ func TestStaticStatsTabWiring(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticApprovalResyncAndSWTag(t *testing.T) {
+	t.Parallel()
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{
+		`approvalsRevision`,
+		`approvals.snapshot`,
+		`function applyApprovalsSnapshot(`,
+		`visibilitychange`,
+		`pageshow`,
+		`online`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+
+	sw := fetchStatic(t, "/sw.js")
+	for _, want := range []string{
+		`tag: data.approval_id`,
+		`renotify: false`,
+	} {
+		if !strings.Contains(sw, want) {
+			t.Errorf("sw.js missing %q", want)
+		}
+	}
+}

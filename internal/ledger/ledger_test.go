@@ -683,3 +683,94 @@ func TestUsageAttributionRoundTripAndCRC32(t *testing.T) {
 		t.Fatalf("expected 1 valid event and 1 CRC diagnostic after Usage tamper, got %d events, %d diags", len(validEvents), len(tamperDiags))
 	}
 }
+
+func TestApprovalLifecycleAndRevision(t *testing.T) {
+	dir := t.TempDir()
+	store, _, err := Open(Options{Dir: dir, Fsync: FsyncNever})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if !IsCriticalEvent(EventApprovalOpened) || !IsCriticalEvent(EventApprovalResolved) {
+		t.Fatal("approval events must be critical")
+	}
+
+	openPayload, _ := json.Marshal(ApprovalInfo{
+		ID:       "apr-1",
+		DedupKey: "dedup-1",
+		Channel:  "ipc",
+		Session:  "FD-test",
+		Kind:     "permission",
+		Title:    "Write foo.go",
+	})
+	if _, err := store.Append(Envelope{
+		Type:    EventApprovalOpened,
+		Session: "FD-test",
+		TaskID:  "apr-1",
+		Payload: openPayload,
+	}); err != nil {
+		t.Fatalf("Append open: %v", err)
+	}
+
+	state, _, _, err := store.Replay()
+	if err != nil {
+		t.Fatalf("Replay after open: %v", err)
+	}
+	if state.ApprovalRevision != 1 {
+		t.Fatalf("ApprovalRevision = %d, want 1", state.ApprovalRevision)
+	}
+	if _, ok := state.OpenApprovals["apr-1"]; !ok {
+		t.Fatalf("expected apr-1 in OpenApprovals")
+	}
+	rep := Reconcile(state, ObservedRuntime{})
+	if len(rep.PendingApprovals) != 1 || rep.PendingApprovals[0] != "apr-1" {
+		t.Fatalf("PendingApprovals = %v, want [apr-1]", rep.PendingApprovals)
+	}
+
+	resPayload, _ := json.Marshal(ApprovalResolvedPayload{
+		ApprovalID: "apr-1",
+		Channel:    "ipc",
+		Action:     "approve",
+		Resolution: "approve",
+	})
+	if _, err := store.Append(Envelope{
+		Type:    EventApprovalResolved,
+		Session: "FD-test",
+		TaskID:  "apr-1",
+		Payload: resPayload,
+	}); err != nil {
+		t.Fatalf("Append resolve: %v", err)
+	}
+
+	state, _, _, err = store.Replay()
+	if err != nil {
+		t.Fatalf("Replay after resolve: %v", err)
+	}
+	if state.ApprovalRevision != 2 {
+		t.Fatalf("ApprovalRevision = %d, want 2", state.ApprovalRevision)
+	}
+	if len(state.OpenApprovals) != 0 {
+		t.Fatalf("expected 0 OpenApprovals, got %d", len(state.OpenApprovals))
+	}
+	if _, ok := state.ResolvedApprovals["apr-1"]; !ok {
+		t.Fatalf("expected apr-1 in ResolvedApprovals")
+	}
+
+	// Replaying an identical APPROVAL_OPENED for an already-resolved ID must not re-open it.
+	if _, err := store.Append(Envelope{
+		Type:    EventApprovalOpened,
+		Session: "FD-test",
+		TaskID:  "apr-1",
+		Payload: openPayload,
+	}); err != nil {
+		t.Fatalf("Append duplicate open: %v", err)
+	}
+	state, _, _, err = store.Replay()
+	if err != nil {
+		t.Fatalf("Replay after duplicate open: %v", err)
+	}
+	if len(state.OpenApprovals) != 0 {
+		t.Fatalf("resolved approval apr-1 must not be re-opened, got %+v", state.OpenApprovals)
+	}
+}
