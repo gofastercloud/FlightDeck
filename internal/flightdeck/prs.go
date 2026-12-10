@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,20 +24,43 @@ type PRTextEntry struct {
 	State string `json:"state,omitempty"`
 }
 
+// PRStatusCheck represents an entry in GitHub's `statusCheckRollup` field.
+type PRStatusCheck struct {
+	Name       string `json:"name,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Conclusion string `json:"conclusion,omitempty"`
+	Context    string `json:"context,omitempty"`
+	State      string `json:"state,omitempty"`
+}
+
+// PRFile represents a changed file entry returned by `gh pr list --json files`.
+type PRFile struct {
+	Path      string `json:"path"`
+	Additions int    `json:"additions,omitempty"`
+	Deletions int    `json:"deletions,omitempty"`
+}
+
 // PRItem represents one GitHub pull request returned by `gh pr list --json`.
 type PRItem struct {
-	Number         int           `json:"number"`
-	Title          string        `json:"title"`
-	URL            string        `json:"url"`
-	HeadRefName    string        `json:"headRefName"`
-	ReviewDecision string        `json:"reviewDecision"`
-	IsDraft        bool          `json:"isDraft"`
-	State          string        `json:"state"`
-	UpdatedAt      time.Time     `json:"updatedAt"`
-	MergedAt       time.Time     `json:"mergedAt"`
-	Body           string        `json:"body"`
-	Comments       []PRTextEntry `json:"comments"`
-	Reviews        []PRTextEntry `json:"reviews"`
+	Number            int             `json:"number"`
+	Title             string          `json:"title"`
+	URL               string          `json:"url"`
+	HeadRefName       string          `json:"headRefName"`
+	HeadRefOid        string          `json:"headRefOid,omitempty"`
+	BaseRefName       string          `json:"baseRefName,omitempty"`
+	MergeStateStatus  string          `json:"mergeStateStatus,omitempty"`
+	StatusCheckRollup []PRStatusCheck `json:"statusCheckRollup,omitempty"`
+	Files             []PRFile        `json:"files,omitempty"`
+	ReviewDecision    string          `json:"reviewDecision"`
+	IsDraft           bool            `json:"isDraft"`
+	State             string          `json:"state"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
+	MergedAt          time.Time       `json:"mergedAt"`
+	Body              string          `json:"body"`
+	Comments          []PRTextEntry   `json:"comments"`
+	Reviews           []PRTextEntry   `json:"reviews"`
+	CriticBadge       string          `json:"critic_badge,omitempty"`
+	MQBadge           string          `json:"mq_badge,omitempty"`
 }
 
 // RepoPRs holds the fetched PRs (or error) for a single owner/repo.
@@ -52,7 +77,7 @@ type PRFetcher func(repo string) ([]PRItem, error)
 func DefaultPRFetcher(repo string) ([]PRItem, error) {
 	openPRs, err := fetchPRList(
 		"pr", "list", "-R", repo, "--state", "open",
-		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt",
+		"--json", "number,title,url,headRefName,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,files,reviewDecision,isDraft,state,updatedAt",
 	)
 	if err != nil {
 		return nil, err
@@ -121,6 +146,263 @@ func MergeApprovalLabel(pr PRItem) string {
 		return "Approved by CTO"
 	}
 	return "Approved by Owner"
+}
+
+var flightDeckTaskTrailerRe = regexp.MustCompile(`(?m)^FlightDeck-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
+
+// EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
+// repo-local .flightdeck/verdicts/*.json and .flightdeck/mq/queue.json.
+func EnrichPRsWithTelemetry(workdir string, prs []PRItem) []PRItem {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" || len(prs) == 0 {
+		return prs
+	}
+
+	mqByPR, mqByBranch := loadMQTelemetryMaps(workdir)
+	verdictsByTask, verdictsBySHA := loadCriticTelemetryMaps(workdir)
+	if len(mqByPR) == 0 && len(mqByBranch) == 0 && len(verdictsByTask) == 0 && len(verdictsBySHA) == 0 {
+		return prs
+	}
+
+	out := make([]PRItem, len(prs))
+	copy(out, prs)
+	for i := range out {
+		pr := &out[i]
+		var taskID string
+
+		if item, ok := matchPRToMQItem(*pr, mqByPR, mqByBranch); ok {
+			if badge := formatMQBadge(item.State); badge != "" {
+				pr.MQBadge = badge
+			}
+			if item.TaskID != "" {
+				taskID = item.TaskID
+			}
+		}
+
+		if taskID == "" {
+			taskID = extractPRTaskTrailer(pr.Body)
+		}
+
+		if verdict, ok := matchPRToCriticVerdict(*pr, taskID, verdictsByTask, verdictsBySHA); ok {
+			pr.CriticBadge = formatCriticBadge(verdict, pr.HeadRefOid)
+		}
+	}
+	return out
+}
+
+func loadMQTelemetryMaps(workdir string) (map[int]MQItem, map[string]MQItem) {
+	byPR := make(map[int]MQItem)
+	byBranch := make(map[string]MQItem)
+	if _, err := os.Stat(MQStorePath(workdir)); err != nil {
+		return byPR, byBranch
+	}
+	store, err := LoadMQStore(workdir)
+	if err != nil {
+		return byPR, byBranch
+	}
+	for _, item := range store.Items {
+		if item.PRNumber > 0 {
+			if prev, exists := byPR[item.PRNumber]; !exists || item.UpdatedAt.After(prev.UpdatedAt) {
+				byPR[item.PRNumber] = item
+			}
+		}
+		if b := strings.TrimSpace(item.Branch); b != "" {
+			if prev, exists := byBranch[b]; !exists || item.UpdatedAt.After(prev.UpdatedAt) {
+				byBranch[b] = item
+			}
+		}
+	}
+	return byPR, byBranch
+}
+
+func loadCriticTelemetryMaps(workdir string) (map[string]CriticVerdict, map[string]CriticVerdict) {
+	byTask := make(map[string]CriticVerdict)
+	bySHA := make(map[string]CriticVerdict)
+	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	entries, err := os.ReadDir(verdictsDir)
+	if err != nil {
+		return byTask, bySHA
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(verdictsDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var v CriticVerdict
+		if err := json.Unmarshal(raw, &v); err != nil {
+			continue
+		}
+		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
+			continue
+		}
+		if prev, exists := byTask[v.TaskID]; !exists || isNewerCriticVerdict(v, prev) {
+			byTask[v.TaskID] = v
+		}
+		if sha := strings.ToLower(strings.TrimSpace(v.HeadSHA)); sha != "" {
+			if prev, exists := bySHA[sha]; !exists || isNewerCriticVerdict(v, prev) {
+				bySHA[sha] = v
+			}
+		}
+	}
+	return byTask, bySHA
+}
+
+func isNewerCriticVerdict(candidate, current CriticVerdict) bool {
+	if candidate.Attempt != current.Attempt {
+		return candidate.Attempt > current.Attempt
+	}
+	return candidate.CreatedAt.After(current.CreatedAt)
+}
+
+func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem) (MQItem, bool) {
+	if pr.Number > 0 {
+		if item, ok := byPR[pr.Number]; ok {
+			return item, true
+		}
+	}
+	if b := strings.TrimSpace(pr.HeadRefName); b != "" {
+		if item, ok := byBranch[b]; ok {
+			return item, true
+		}
+	}
+	return MQItem{}, false
+}
+
+func extractPRTaskTrailer(body string) string {
+	m := flightDeckTaskTrailerRe.FindStringSubmatch(body)
+	if len(m) == 2 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+func matchPRToCriticVerdict(pr PRItem, taskID string, byTask, bySHA map[string]CriticVerdict) (CriticVerdict, bool) {
+	if taskID != "" {
+		if v, ok := byTask[taskID]; ok {
+			return v, true
+		}
+	}
+	if sha := strings.ToLower(strings.TrimSpace(pr.HeadRefOid)); sha != "" {
+		if v, ok := bySHA[sha]; ok {
+			return v, true
+		}
+	}
+	if pr.Number > 0 {
+		if v, ok := byTask[fmt.Sprintf("pr-%d", pr.Number)]; ok {
+			return v, true
+		}
+	}
+	if b := strings.TrimSpace(pr.HeadRefName); b != "" {
+		if v, ok := byTask[b]; ok {
+			return v, true
+		}
+		if v, ok := byTask[sanitiseToken(b)]; ok {
+			return v, true
+		}
+	}
+	return CriticVerdict{}, false
+}
+
+func formatCriticBadge(v CriticVerdict, headRefOid string) string {
+	prSHA := strings.TrimSpace(headRefOid)
+	vSHA := strings.TrimSpace(v.HeadSHA)
+	if prSHA != "" && vSHA != "" && !strings.EqualFold(prSHA, vSHA) {
+		return "CRITIC:STALE"
+	}
+	switch v.Verdict {
+	case VerdictPass:
+		return "CRITIC:PASS"
+	case VerdictFail:
+		return "CRITIC:FAIL"
+	default:
+		return ""
+	}
+}
+
+func formatMQBadge(state MQState) string {
+	switch state {
+	case MQStateQueued:
+		return "MQ:QUEUED"
+	case MQStatePrecheck:
+		return "MQ:PRECHECK"
+	case MQStateBatchVerify:
+		return "MQ:BATCH"
+	case MQStateBisecting:
+		return "MQ:BISECT"
+	case MQStateLanding:
+		return "MQ:LANDING"
+	case MQStateEjected:
+		return "MQ:EJECTED"
+	case MQStateMerged:
+		return "MQ:MERGED"
+	default:
+		return ""
+	}
+}
+
+func formatPRBadgesForWidth(pr PRItem, availForTitleBranchAndBadges int) (badgePlain, badgeANSI string) {
+	var parts []string
+	var ansiParts []string
+	if pr.CriticBadge != "" {
+		parts = append(parts, pr.CriticBadge)
+		ansiParts = append(ansiParts, colourBadge(pr.CriticBadge, pr.CriticBadge))
+	}
+	if pr.MQBadge != "" {
+		parts = append(parts, pr.MQBadge)
+		ansiParts = append(ansiParts, colourBadge(pr.MQBadge, pr.MQBadge))
+	}
+	if len(parts) == 0 {
+		return "", ""
+	}
+
+	fullPlain := strings.Join(parts, " ")
+	if availForTitleBranchAndBadges-(2+len([]rune(fullPlain))) >= 16 {
+		return fullPlain, strings.Join(ansiParts, " ")
+	}
+
+	var compactParts []string
+	var compactANSI []string
+	for _, p := range parts {
+		cp := compactBadgeLabel(p)
+		compactParts = append(compactParts, cp)
+		compactANSI = append(compactANSI, colourBadge(p, cp))
+	}
+	compactPlain := strings.Join(compactParts, " ")
+	if availForTitleBranchAndBadges-(2+len([]rune(compactPlain))) >= 12 {
+		return compactPlain, strings.Join(compactANSI, " ")
+	}
+	return "", ""
+}
+
+func compactBadgeLabel(badge string) string {
+	switch {
+	case strings.HasPrefix(badge, "CRITIC:"):
+		return "C:" + strings.TrimPrefix(badge, "CRITIC:")
+	case strings.HasPrefix(badge, "MQ:"):
+		return "M:" + strings.TrimPrefix(badge, "MQ:")
+	default:
+		return badge
+	}
+}
+
+func colourBadge(badge, text string) string {
+	switch badge {
+	case "CRITIC:PASS":
+		return "\033[32m" + text + "\033[0m"
+	case "CRITIC:FAIL", "MQ:EJECTED":
+		return "\033[31m" + text + "\033[0m"
+	case "CRITIC:STALE", "MQ:BISECT":
+		return "\033[33m" + text + "\033[0m"
+	case "MQ:MERGED":
+		return "\033[35m" + text + "\033[0m"
+	case "MQ:QUEUED", "MQ:PRECHECK", "MQ:BATCH", "MQ:LANDING":
+		return "\033[36m" + text + "\033[0m"
+	default:
+		return text
+	}
 }
 
 func isRecentlyMerged(pr PRItem, now time.Time) bool {
@@ -278,15 +560,31 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 			status = trunc(status, 10)
 			ago := shortAgo(now, pr.UpdatedAt)
 			fixed := 2 + idWidth + 2 + 2 + 2 + 10 + 2 + len([]rune(ago))
+			badgePlain, badgeANSI := formatPRBadgesForWidth(pr, width-fixed)
+			if badgePlain != "" {
+				fixed += 2 + len([]rune(badgePlain))
+			}
 			titleW, branchW := fitPRTitleAndBranch(width - fixed)
-			rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW)
-			fmt.Fprintf(&b, rowFmt,
-				idCell,
-				trunc(pr.Title, titleW),
-				trunc(pr.HeadRefName, branchW),
-				status,
-				ago,
-			)
+			if badgeANSI != "" {
+				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s  %%s\n", titleW, branchW)
+				fmt.Fprintf(&b, rowFmt,
+					idCell,
+					trunc(pr.Title, titleW),
+					trunc(pr.HeadRefName, branchW),
+					status,
+					badgeANSI,
+					ago,
+				)
+			} else {
+				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW)
+				fmt.Fprintf(&b, rowFmt,
+					idCell,
+					trunc(pr.Title, titleW),
+					trunc(pr.HeadRefName, branchW),
+					status,
+					ago,
+				)
+			}
 		}
 	}
 	return b.String()
@@ -354,9 +652,13 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 		if len(currentRepos) == 0 && detectRepos != nil {
 			currentRepos = detectRepos()
 		}
+		workdir, _ := os.Getwd()
 		var results []RepoPRs
 		for _, repo := range currentRepos {
 			prs, err := fetcher(repo)
+			if err == nil {
+				prs = EnrichPRsWithTelemetry(workdir, prs)
+			}
 			res := RepoPRs{Repo: repo, PRs: prs}
 			if err != nil {
 				res.Err = err.Error()

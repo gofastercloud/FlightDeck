@@ -46,13 +46,39 @@ type RetroAgent struct {
 	InfoFlags       []string `json:"info_flags,omitempty"`
 }
 
+// RetroCriticSummary aggregates adversarial Critic verdict metrics for a retro report.
+type RetroCriticSummary struct {
+	Runs                int     `json:"runs"`
+	PassCount           int     `json:"pass_count"`
+	FailCount           int     `json:"fail_count"`
+	FirstPassRatePct    float64 `json:"first_pass_rate_pct"`
+	StaticViolations    int     `json:"static_violations"`
+	OwnershipViolations int     `json:"ownership_violations"`
+	RevertCheckFailures int     `json:"revert_check_failures"`
+	TotalDurationMs     int64   `json:"total_duration_ms"`
+}
+
+// RetroMQSummary aggregates merge-queue telemetry for a retro report.
+type RetroMQSummary struct {
+	TotalItems   int `json:"total_items"`
+	MergedCount  int `json:"merged_count"`
+	EjectedCount int `json:"ejected_count"`
+	QueuedCount  int `json:"queued_count"`
+	ActiveBatch  int `json:"active_batch_size"`
+	MaxBatchSize int `json:"max_batch_size"`
+	BisectCount  int `json:"bisect_count"`
+	FlakyRetries int `json:"flaky_retries"`
+}
+
 // RetroSwarm summarises one historical or active /swarm run.
 type RetroSwarm struct {
-	CoordConvID string       `json:"coord_conv_id"`
-	Title       string       `json:"title,omitempty"`
-	UpdatedAt   time.Time    `json:"updated_at"`
-	BoardHead   int          `json:"board_head"`
-	Agents      []RetroAgent `json:"agents"`
+	CoordConvID   string              `json:"coord_conv_id"`
+	Title         string              `json:"title,omitempty"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+	BoardHead     int                 `json:"board_head"`
+	Agents        []RetroAgent        `json:"agents"`
+	CriticSummary *RetroCriticSummary `json:"critic_summary,omitempty"`
+	MQSummary     *RetroMQSummary     `json:"mq_summary,omitempty"`
 }
 
 // RetroReport is the structured JSON payload emitted by `flightdeck retro --json`.
@@ -155,6 +181,7 @@ func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, 
 	if len(swarms) > last {
 		swarms = swarms[:last]
 	}
+	attachRepoRetroTelemetry(swarms, opts.Workdir)
 	return swarms, nil
 }
 
@@ -623,8 +650,227 @@ func RenderRetroWithOptions(swarms []RetroSwarm, opts RetroRenderOptions) string
 		}
 
 		renderPerCTOBreakdown(&b, s.Agents)
+		renderCriticSummary(&b, s.CriticSummary)
+		renderMQSummary(&b, s.MQSummary)
 	}
 	return b.String()
+}
+
+func renderCriticSummary(b *strings.Builder, cs *RetroCriticSummary) {
+	if cs == nil {
+		return
+	}
+	b.WriteString("\n### Critic Summary\n\n")
+	b.WriteString("| Runs | Pass | Fail | First-Pass Rate | Static Catches | Ownership Catches | Revert Failures | Duration |\n")
+	b.WriteString("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	fmt.Fprintf(b, "| %d | %d | %d | %.1f%% | %d | %d | %d | %dms |\n",
+		cs.Runs,
+		cs.PassCount,
+		cs.FailCount,
+		cs.FirstPassRatePct,
+		cs.StaticViolations,
+		cs.OwnershipViolations,
+		cs.RevertCheckFailures,
+		cs.TotalDurationMs,
+	)
+}
+
+func renderMQSummary(b *strings.Builder, mq *RetroMQSummary) {
+	if mq == nil {
+		return
+	}
+	b.WriteString("\n### Merge Queue Summary\n\n")
+	b.WriteString("| Total | Merged | Ejected | Queued | Active Batch | Max Batch | Bisects | Flaky Retries |\n")
+	b.WriteString("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+	fmt.Fprintf(b, "| %d | %d | %d | %d | %d | %d | %d | %d |\n",
+		mq.TotalItems,
+		mq.MergedCount,
+		mq.EjectedCount,
+		mq.QueuedCount,
+		mq.ActiveBatch,
+		mq.MaxBatchSize,
+		mq.BisectCount,
+		mq.FlakyRetries,
+	)
+}
+
+func attachRepoRetroTelemetry(swarms []RetroSwarm, workdir string) {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" || len(swarms) == 0 {
+		return
+	}
+	cs := CollectCriticSummary(workdir)
+	mq := CollectMQSummary(workdir)
+	if cs == nil && mq == nil {
+		return
+	}
+	for i := range swarms {
+		swarms[i].CriticSummary = cs
+		swarms[i].MQSummary = mq
+	}
+}
+
+// CollectCriticSummary aggregates Critic verdict receipts under
+// <workdir>/.flightdeck/verdicts/*.json. It returns nil if no verdicts exist.
+func CollectCriticSummary(workdir string) *RetroCriticSummary {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
+		return nil
+	}
+	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	entries, err := os.ReadDir(verdictsDir)
+	if err != nil {
+		return nil
+	}
+
+	var sum RetroCriticSummary
+	firstAttemptByTask := make(map[string]CriticVerdict)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(verdictsDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var v CriticVerdict
+		if err := json.Unmarshal(raw, &v); err != nil {
+			continue
+		}
+		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
+			continue
+		}
+		sum.Runs++
+		if v.Verdict == VerdictPass {
+			sum.PassCount++
+		} else {
+			sum.FailCount++
+		}
+		sum.TotalDurationMs += v.DurationMs
+		if v.AntiFalsification != nil {
+			sum.StaticViolations += v.AntiFalsification.StaticViolations
+			sum.OwnershipViolations += v.AntiFalsification.OwnershipViolations
+			if (v.AntiFalsification.RevertCheckRan && !v.AntiFalsification.RevertCheckPassed) ||
+				v.AntiFalsification.RevertCheckOutcome == RevertOutcomeFail {
+				sum.RevertCheckFailures++
+			}
+		}
+		prev, exists := firstAttemptByTask[v.TaskID]
+		if !exists || (v.Attempt > 0 && (prev.Attempt == 0 || v.Attempt < prev.Attempt)) {
+			firstAttemptByTask[v.TaskID] = v
+		}
+	}
+	if sum.Runs == 0 {
+		return nil
+	}
+	if len(firstAttemptByTask) > 0 {
+		firstPasses := 0
+		for _, v := range firstAttemptByTask {
+			if v.Attempt <= 1 && v.Verdict == VerdictPass {
+				firstPasses++
+			}
+		}
+		sum.FirstPassRatePct = float64(firstPasses) * 100 / float64(len(firstAttemptByTask))
+	}
+	return &sum
+}
+
+// CollectMQSummary aggregates merge-queue telemetry from
+// <workdir>/.flightdeck/mq/queue.json and <workdir>/.flightdeck/ledger.jsonl.
+// It returns nil if no MQ artefacts exist.
+func CollectMQSummary(workdir string) *RetroMQSummary {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
+		return nil
+	}
+
+	var sum RetroMQSummary
+	hasArt := false
+
+	if _, err := os.Stat(MQStorePath(workdir)); err == nil {
+		if store, err := LoadMQStore(workdir); err == nil {
+			hasArt = true
+			mqSum := SummariseMQStore(store)
+			sum.TotalItems = mqSum.Total
+			sum.MergedCount = mqSum.Merged
+			sum.EjectedCount = mqSum.Ejected
+			sum.QueuedCount = mqSum.Queued
+			sum.BisectCount = mqSum.Bisecting
+
+			batchSizes := make(map[string]int)
+			for _, item := range store.Items {
+				if item.BatchID != "" {
+					batchSizes[item.BatchID]++
+				}
+				if item.State == MQStateEjected && strings.Contains(strings.ToLower(item.EjectReason), "bisect") {
+					sum.BisectCount++
+				}
+			}
+			for _, sz := range batchSizes {
+				if sz > sum.MaxBatchSize {
+					sum.MaxBatchSize = sz
+				}
+			}
+			if store.ActiveBatchID != "" {
+				sum.ActiveBatch = batchSizes[store.ActiveBatchID]
+			} else {
+				sum.ActiveBatch = mqSum.BatchVerify
+			}
+			if sum.ActiveBatch > sum.MaxBatchSize {
+				sum.MaxBatchSize = sum.ActiveBatch
+			}
+		}
+	}
+
+	ledgerPath := filepath.Join(workdir, ".flightdeck", "ledger.jsonl")
+	if f, err := os.Open(ledgerPath); err == nil {
+		defer f.Close()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
+		ledgerEnqueued := 0
+		ledgerMerged := 0
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var ev struct {
+				Type    string          `json:"type"`
+				Payload json.RawMessage `json:"payload"`
+			}
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				continue
+			}
+			lowerType := strings.ToLower(ev.Type)
+			lowerPayload := strings.ToLower(string(ev.Payload))
+			switch ev.Type {
+			case "MQ_ENQUEUED":
+				hasArt = true
+				ledgerEnqueued++
+			case "PR_MERGED":
+				ledgerMerged++
+			}
+			if strings.Contains(lowerType, "bisect") || strings.Contains(lowerPayload, `"bisect"`) {
+				hasArt = true
+				sum.BisectCount++
+			}
+			if strings.Contains(lowerType, "flaky") || strings.Contains(lowerPayload, "flaky_retr") {
+				hasArt = true
+				sum.FlakyRetries++
+			}
+		}
+		if sum.TotalItems == 0 && ledgerEnqueued > 0 {
+			sum.TotalItems = ledgerEnqueued
+		}
+		if sum.MergedCount == 0 && ledgerMerged > 0 && hasArt {
+			sum.MergedCount = ledgerMerged
+		}
+	}
+
+	if !hasArt {
+		return nil
+	}
+	return &sum
 }
 
 func renderPerCTOBreakdown(b *strings.Builder, agents []RetroAgent) {
@@ -843,6 +1089,7 @@ func CollectRetroClaudeWithOptions(claudeDir string, opts RetroOptions) ([]Retro
 	if len(swarms) > last {
 		swarms = swarms[:last]
 	}
+	attachRepoRetroTelemetry(swarms, opts.Workdir)
 	return swarms, nil
 }
 

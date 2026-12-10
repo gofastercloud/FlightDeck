@@ -30,6 +30,8 @@ const (
 	ReviewModeGit     ReviewMode = "git"
 	ReviewModeRetro   ReviewMode = "retro"
 	ReviewModeBuilder ReviewMode = "builder"
+	ReviewModeCritic  ReviewMode = "critic"
+	ReviewModeMQ      ReviewMode = "mq"
 	ReviewModeCustom  ReviewMode = "custom"
 )
 
@@ -379,22 +381,36 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 		if err != nil {
 			return "", nil, err
 		}
-		selfBin := opts.SelfBin
-		if selfBin == "" {
-			if exe, err := os.Executable(); err == nil {
-				selfBin = exe
-			} else {
-				selfBin = "flightdeck"
-			}
-		}
-		return "review:retro", []string{selfBin, "retro", "--backend", string(backend)}, nil
+		return "review:retro", []string{resolveSelfBin(opts.SelfBin), "retro", "--backend", string(backend)}, nil
 
 	case ReviewModeBuilder:
 		builder := strings.TrimSpace(opts.Builder)
 		if builder == "" {
 			return "", nil, errors.New("builder mode requires --builder <name>")
 		}
-		return "review:builder-" + builder, []string{"sh", "-c", "git status && git diff --stat"}, nil
+		cmdStr := "git status && git diff --stat"
+		if wd := resolveReviewWorkdir(opts.Workdir); wd != "" {
+			if v, err := LoadLatestCriticVerdict(wd, builder); err == nil {
+				summary := FormatCriticVerdictReceipt(v)
+				cmdStr = fmt.Sprintf("%s && printf '\\n--- Critic Verdict ---\\n%%s\\n' %s", cmdStr, shellSingleQuote(summary))
+			}
+		}
+		return "review:builder-" + builder, []string{"sh", "-c", cmdStr}, nil
+
+	case ReviewModeCritic:
+		wd := resolveReviewWorkdir(opts.Workdir)
+		_, verdict, err := FindLatestCriticVerdictFile(wd)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return "review:critic", []string{"sh", "-c", "printf 'No critic verdicts found in .flightdeck/verdicts/\\n'"}, nil
+			}
+			return "", nil, err
+		}
+		receipt := FormatCriticVerdictReceipt(verdict)
+		return "review:critic", []string{"sh", "-c", "printf '%s\\n' " + shellSingleQuote(receipt)}, nil
+
+	case ReviewModeMQ:
+		return "review:mq", []string{resolveSelfBin(opts.SelfBin), "mq", "status"}, nil
 
 	case ReviewModeCustom:
 		if len(opts.CustomCmd) == 0 {
@@ -403,6 +419,117 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 		return "review:custom", opts.CustomCmd, nil
 
 	default:
-		return "", nil, fmt.Errorf("invalid review mode %q: must be pr, git, retro, builder, or custom", mode)
+		return "", nil, fmt.Errorf("invalid review mode %q: must be pr, git, retro, builder, critic, mq, or custom", mode)
 	}
+}
+
+func resolveSelfBin(explicit string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return explicit
+	}
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return "flightdeck"
+}
+
+func resolveReviewWorkdir(explicit string) string {
+	wd := strings.TrimSpace(explicit)
+	if wd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			return cwd
+		}
+		return ""
+	}
+	if abs, err := filepath.Abs(wd); err == nil {
+		return abs
+	}
+	return wd
+}
+
+// FindLatestCriticVerdictFile locates and loads the most recent CriticVerdict
+// JSON file under <workdir>/.flightdeck/verdicts/.
+func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) {
+	if strings.TrimSpace(workdir) == "" {
+		return "", CriticVerdict{}, os.ErrNotExist
+	}
+	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	entries, err := os.ReadDir(verdictsDir)
+	if err != nil {
+		return "", CriticVerdict{}, err
+	}
+
+	var bestPath string
+	var bestVerdict CriticVerdict
+	found := false
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		fullPath := filepath.Join(verdictsDir, entry.Name())
+		raw, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		var v CriticVerdict
+		if err := json.Unmarshal(raw, &v); err != nil {
+			continue
+		}
+		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
+			continue
+		}
+		if !found || isNewerVerdictReceipt(v, fullPath, bestVerdict, bestPath) {
+			bestPath = fullPath
+			bestVerdict = v
+			found = true
+		}
+	}
+	if !found {
+		return "", CriticVerdict{}, os.ErrNotExist
+	}
+	return bestPath, bestVerdict, nil
+}
+
+func isNewerVerdictReceipt(cand CriticVerdict, candPath string, curr CriticVerdict, currPath string) bool {
+	if !cand.CreatedAt.Equal(curr.CreatedAt) {
+		return cand.CreatedAt.After(curr.CreatedAt)
+	}
+	if cand.Attempt != curr.Attempt {
+		return cand.Attempt > curr.Attempt
+	}
+	return candPath > currPath
+}
+
+// FormatCriticVerdictReceipt renders a human-readable summary of a CriticVerdict
+// suitable for display inside a floating review pane.
+func FormatCriticVerdictReceipt(v CriticVerdict) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "CRITIC VERDICT: %s (task=%s attempt=%d)\n", v.Verdict, v.TaskID, v.Attempt)
+	if v.CriticModel != "" || v.DurationMs > 0 {
+		fmt.Fprintf(&b, "Model: %s  Duration: %dms\n", v.CriticModel, v.DurationMs)
+	}
+	if v.HeadSHA != "" || v.DiffSHA != "" {
+		fmt.Fprintf(&b, "HeadSHA: %s  DiffSHA: %s\n", v.HeadSHA, v.DiffSHA)
+	}
+	if v.AntiFalsification != nil {
+		af := v.AntiFalsification
+		fmt.Fprintf(&b, "Anti-Falsification: static=%d ownership=%d revert=%s\n",
+			af.StaticViolations, af.OwnershipViolations, af.RevertCheckOutcome)
+	}
+	if len(v.EvidenceCommands) > 0 {
+		b.WriteString("\nEvidence Commands:\n")
+		for _, ec := range v.EvidenceCommands {
+			fmt.Fprintf(&b, "  [exit %d] %s (%dms) — %s\n", ec.ExitCode, ec.Command, ec.DurationMs, ec.Summary)
+		}
+	}
+	if len(v.BlockingFindings) > 0 {
+		b.WriteString("\nBlocking Findings:\n")
+		for _, bf := range v.BlockingFindings {
+			fmt.Fprintf(&b, "  [%s] %s:%d: %s\n", bf.Code, bf.File, bf.Line, bf.Message)
+			if bf.Remediation != "" {
+				fmt.Fprintf(&b, "    Fix: %s\n", bf.Remediation)
+			}
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
