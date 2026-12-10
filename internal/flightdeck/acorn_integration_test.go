@@ -1,0 +1,203 @@
+package flightdeck
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gofastercloud/FlightDeck/internal/acorn"
+)
+
+func writeTestAcornCartridge(t *testing.T, baseDir, name, manifestJSON string, personas map[string]string, rubric string) string {
+	t.Helper()
+	dir := filepath.Join(baseDir, "acorns", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "acorn.json"), []byte(manifestJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if len(personas) > 0 {
+		pDir := filepath.Join(dir, "personas")
+		if err := os.MkdirAll(pDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for role, content := range personas {
+			if err := os.WriteFile(filepath.Join(pDir, role+".md"), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if rubric != "" {
+		if err := os.WriteFile(filepath.Join(dir, "critic-rubric.md"), []byte(rubric), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestLoadActiveAcorn_UnsetAndOrgTierAndMissing(t *testing.T) {
+	tmp := t.TempDir()
+	envEmpty := testEnvLookup(nil)
+
+	got, err := LoadActiveAcorn("", tmp, "", envEmpty)
+	if err != nil || got != nil {
+		t.Fatalf("expected (nil, nil) when unset, got (%v, %v)", got, err)
+	}
+
+	orgDir := filepath.Join(tmp, "org-pack")
+	writeTestAcornCartridge(t, orgDir, "sec-audit", `{
+		"name": "sec-audit",
+		"version": "1.0.0",
+		"artifact_mode": "document",
+		"grant_defaults": {
+			"read_only_repo": true,
+			"allowed_write_globs": ["security/**"],
+			"locked_globs": ["security/POLICY.md"]
+		}
+	}`, map[string]string{
+		"critic": "Verify threat model completeness.",
+	}, "Check OWASP Top 10.")
+
+	envSet := testEnvLookup(map[string]string{
+		EnvAcorn:      "sec-audit",
+		EnvOrgPackDir: orgDir,
+	})
+	loaded, err := LoadActiveAcorn("", tmp, "", envSet)
+	if err != nil {
+		t.Fatalf("LoadActiveAcorn error: %v", err)
+	}
+	if loaded == nil || loaded.Manifest.Name != "sec-audit" || loaded.Source != acorn.SourceOrg {
+		t.Fatalf("unexpected loaded acorn: %+v", loaded)
+	}
+
+	if _, err := LoadActiveAcorn("does-not-exist", tmp, orgDir, envEmpty); err == nil {
+		t.Fatal("expected error for missing acorn cartridge")
+	}
+}
+
+func TestApplyAcornGrantDefaults_PreservesOrgAndGrant(t *testing.T) {
+	req := PolicyRequest{
+		OrgForbiddenGlobs: []string{".github/**"},
+		Grant: &WorktreeGrant{
+			DeniedGlobs: []string{"secrets/**"},
+		},
+	}
+	a := &acorn.Acorn{
+		Manifest: acorn.Manifest{
+			Name: "test-acorn",
+			GrantDefaults: acorn.GrantDefaults{
+				ReadOnlyRepo:      true,
+				AllowedWriteGlobs: []string{"**"},
+				LockedGlobs:       []string{"go.mod"},
+				AllowWebResearch:  true,
+			},
+		},
+	}
+	ApplyAcornGrantDefaults(&req, a)
+	if !req.AcornReadOnlyRepo || !req.AcornAllowWebResearch {
+		t.Fatalf("expected AcornReadOnlyRepo and AcornAllowWebResearch true, got %+v", req)
+	}
+	if len(req.AcornAllowedWriteGlobs) != 1 || req.AcornAllowedWriteGlobs[0] != "**" {
+		t.Fatalf("unexpected AcornAllowedWriteGlobs: %v", req.AcornAllowedWriteGlobs)
+	}
+	if len(req.AcornLockedGlobs) != 1 || req.AcornLockedGlobs[0] != "go.mod" {
+		t.Fatalf("unexpected AcornLockedGlobs: %v", req.AcornLockedGlobs)
+	}
+	if len(req.OrgForbiddenGlobs) != 1 || req.OrgForbiddenGlobs[0] != ".github/**" {
+		t.Fatalf("OrgForbiddenGlobs was weakened: %v", req.OrgForbiddenGlobs)
+	}
+	if len(req.Grant.DeniedGlobs) != 1 || req.Grant.DeniedGlobs[0] != "secrets/**" {
+		t.Fatalf("Grant.DeniedGlobs was weakened: %v", req.Grant.DeniedGlobs)
+	}
+
+	// Nil safety.
+	ApplyAcornGrantDefaults(nil, a)
+	ApplyAcornGrantDefaults(&req, nil)
+}
+
+func TestMapRoleToAcornPersonaAndFormatOverlay(t *testing.T) {
+	cases := map[string]string{
+		RoleCoS:        "cos",
+		"orchestrator": "cos",
+		"ORCHESTRATOR": "cos",
+		RoleCTO:        "cto",
+		RoleBuilder:    "builder",
+		RoleCritic:     "critic",
+		RolePM:         "",
+		"unknown":      "",
+	}
+	for role, want := range cases {
+		if got := MapRoleToAcornPersona(role); got != want {
+			t.Errorf("MapRoleToAcornPersona(%q) = %q, want %q", role, got, want)
+		}
+	}
+
+	a := &acorn.Acorn{
+		Manifest: acorn.Manifest{
+			Name:         "audit-docs",
+			ArtifactMode: acorn.ArtifactModeDocument,
+		},
+		Personas: map[string]string{
+			"cos": "Act as lead auditor.",
+		},
+	}
+	if got := FormatAcornPersonaOverlay(nil, RoleCoS); got != "" {
+		t.Fatalf("expected empty overlay for nil acorn, got %q", got)
+	}
+	if got := FormatAcornPersonaOverlay(a, RolePM); got != "" {
+		t.Fatalf("expected empty overlay for unmapped RolePM, got %q", got)
+	}
+	if got := FormatAcornPersonaOverlay(a, RoleBuilder); got != "" {
+		t.Fatalf("expected empty overlay for missing builder persona, got %q", got)
+	}
+	got := FormatAcornPersonaOverlay(a, "orchestrator")
+	if !strings.Contains(got, `Acorn cartridge "audit-docs" (document) persona overlay:`) ||
+		!strings.Contains(got, "Act as lead auditor.") {
+		t.Fatalf("unexpected formatted overlay: %q", got)
+	}
+}
+
+func TestAcornLayer1LintersAndMergeRubric(t *testing.T) {
+	if got := AcornLayer1Linters(nil); got != nil {
+		t.Fatalf("expected nil for nil acorn, got %v", got)
+	}
+	a := &acorn.Acorn{
+		Manifest: acorn.Manifest{
+			Name: "doc-check",
+			Verify: acorn.VerifyConfig{
+				Layer1Commands: []acorn.Layer1Command{
+					{
+						Name:           "markdownlint",
+						Command:        "markdownlint",
+						Args:           []string{"--config", ".mdlrc"},
+						Severity:       "blocking",
+						Patterns:       []string{"*.md"},
+						Optional:       false,
+						SkipIfMissing:  true,
+						TimeoutSeconds: 15,
+						Format:         "line",
+					},
+				},
+			},
+		},
+	}
+	linters := AcornLayer1Linters(a)
+	if len(linters) != 1 || linters[0].Name != "markdownlint" || !linters[0].SkipIfMissing || linters[0].TimeoutSeconds != 15 {
+		t.Fatalf("unexpected converted linters: %+v", linters)
+	}
+
+	// Empty acorn rubric must match MergeCriticRubric identically.
+	if got, want := MergeAcornCriticRubric("Org rule", "", "Repo rule"), MergeCriticRubric("Org rule", "Repo rule"); got != want {
+		t.Fatalf("empty acorn rubric mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+
+	merged := MergeAcornCriticRubric("Org rule", "Acorn rule", "Repo rule")
+	orgIdx := strings.Index(merged, OrgRubricHeading)
+	acornIdx := strings.Index(merged, AcornRubricHeading)
+	repoIdx := strings.Index(merged, RepoRubricHeading)
+	if orgIdx == -1 || acornIdx == -1 || repoIdx == -1 || !(orgIdx < acornIdx && acornIdx < repoIdx) {
+		t.Fatalf("expected strict org > acorn > repo order, got:\n%s", merged)
+	}
+}
