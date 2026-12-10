@@ -1,0 +1,532 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/FlightDeck/internal/web"
+	"github.com/gofastercloud/FlightDeck/internal/webpush"
+)
+
+const (
+	defaultWebCommandTimeout = 5 * time.Second
+	maxLedgerEscalationAge   = 24 * time.Hour
+	defaultGitHost           = "local"
+)
+
+// WebCommandRunner abstracts subprocess execution for web adapters and CLI helpers.
+type WebCommandRunner interface {
+	Run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
+}
+
+type execWebCommandRunner struct{}
+
+func (execWebCommandRunner) Run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if len(stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	return cmd.CombinedOutput()
+}
+
+// WebPushAdapter bridges web.PushSender to internal/webpush.Sender.
+type WebPushAdapter struct {
+	Sender *webpush.Sender
+	TTL    time.Duration
+	Origin string
+}
+
+// NotifyApproval formats a Declarative Web Push notification for ap and
+// broadcasts it to all stored subscriptions.
+func (a *WebPushAdapter) NotifyApproval(ctx context.Context, ap web.PendingApproval) error {
+	if a == nil || a.Sender == nil {
+		return nil
+	}
+	title := ap.Title
+	if strings.TrimSpace(ap.Session) != "" {
+		title = fmt.Sprintf("[%s] %s", ap.Session, ap.Title)
+	}
+	body := strings.TrimSpace(ap.Summary)
+	if body == "" {
+		body = strings.TrimSpace(ap.Excerpt)
+	}
+	deepLink := "/?approval=" + url.QueryEscape(ap.ID)
+	navigate := strings.TrimRight(strings.TrimSpace(a.Origin), "/") + deepLink
+
+	payload, err := webpush.BuildDeclarativePayload(title, body, navigate, webpush.FlightDeckMeta{
+		ApprovalID: ap.ID,
+		Session:    ap.Session,
+		Host:       ap.Host,
+		Kind:       ap.Kind,
+		DeepLink:   deepLink,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = a.Sender.Broadcast(ctx, payload, webpush.SendOptions{
+		TTL:   a.TTL,
+		Topic: webpush.TopicForApproval(ap.ID),
+	})
+	return err
+}
+
+// DismissApproval is a silent collapse no-op for resolved approvals.
+func (a *WebPushAdapter) DismissApproval(_ context.Context, _ web.PendingApproval) error {
+	return nil
+}
+
+// RegisterPushRoutes registers the Web Push VAPID and subscription endpoints on mux.
+func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *webpush.Store) {
+	mux.HandleFunc("GET /api/v1/push/vapid-public-key", func(w http.ResponseWriter, r *http.Request) {
+		if vapid == nil || strings.TrimSpace(vapid.PublicKey) == "" {
+			writeWebErrorJSON(w, http.StatusServiceUnavailable, "VAPID public key unavailable")
+			return
+		}
+		writeWebJSON(w, http.StatusOK, map[string]string{
+			"public_key": vapid.PublicKey,
+		})
+	})
+
+	mux.HandleFunc("POST /api/v1/push/subscribe", func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			writeWebErrorJSON(w, http.StatusServiceUnavailable, "push subscription store unavailable")
+			return
+		}
+		var sub webpush.Subscription
+		if err := json.NewDecoder(r.Body).Decode(&sub); err != nil {
+			writeWebErrorJSON(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+		if sub.UserAgent == "" {
+			sub.UserAgent = strings.TrimSpace(r.UserAgent())
+		}
+		if err := store.Upsert(sub); err != nil {
+			writeWebErrorJSON(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeWebJSON(w, http.StatusOK, map[string]any{
+			"status":   "subscribed",
+			"endpoint": sub.Endpoint,
+		})
+	})
+
+	mux.HandleFunc("POST /api/v1/push/unsubscribe", func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			writeWebErrorJSON(w, http.StatusServiceUnavailable, "push subscription store unavailable")
+			return
+		}
+		var req struct {
+			Endpoint string `json:"endpoint"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeWebErrorJSON(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+		if strings.TrimSpace(req.Endpoint) == "" {
+			writeWebErrorJSON(w, http.StatusBadRequest, "endpoint is required")
+			return
+		}
+		if err := store.Delete(req.Endpoint); err != nil {
+			writeWebErrorJSON(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeWebJSON(w, http.StatusOK, map[string]any{
+			"status":   "unsubscribed",
+			"endpoint": req.Endpoint,
+		})
+	})
+}
+
+func writeWebJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeWebErrorJSON(w http.ResponseWriter, status int, msg string) {
+	writeWebJSON(w, status, map[string]string{"error": msg})
+}
+
+// FleetDiscoverFunc abstracts flightdeck.DiscoverFleet for testing.
+type FleetDiscoverFunc func(opts flightdeck.FleetOptions) flightdeck.FleetReport
+
+// RexSourceAdapter implements web.RexSource using DiscoverFleet and rex CLI calls.
+type RexSourceAdapter struct {
+	Project  string
+	Discover FleetDiscoverFunc
+	Runner   WebCommandRunner
+	Timeout  time.Duration
+
+	mu         sync.RWMutex
+	workspaces map[string]string // host\x00session -> workspace
+}
+
+func (a *RexSourceAdapter) discover() flightdeck.FleetReport {
+	fn := a.Discover
+	if fn == nil {
+		fn = flightdeck.DiscoverFleet
+	}
+	return fn(flightdeck.FleetOptions{Project: a.Project})
+}
+
+func (a *RexSourceAdapter) runner() WebCommandRunner {
+	if a.Runner != nil {
+		return a.Runner
+	}
+	return execWebCommandRunner{}
+}
+
+func (a *RexSourceAdapter) timeout() time.Duration {
+	if a.Timeout > 0 {
+		return a.Timeout
+	}
+	return defaultWebCommandTimeout
+}
+
+func (a *RexSourceAdapter) rexBaseArgs(host string) []string {
+	var args []string
+	if host != "" && host != defaultGitHost {
+		args = append(args, "--server", host)
+	}
+	args = append(args, "--timeout", a.timeout().String(), "--autostart=false")
+	return args
+}
+
+// ListBlocked discovers live Rex OSC 7501 state=blocked blocks across the fleet.
+func (a *RexSourceAdapter) ListBlocked(ctx context.Context) ([]web.RexBlockedItem, error) {
+	report := a.discover()
+	type hostSess struct {
+		host       string
+		rexSession string
+		session    string
+	}
+	seen := make(map[string]struct{})
+	var targets []hostSess
+
+	a.mu.Lock()
+	if a.workspaces == nil {
+		a.workspaces = make(map[string]string)
+	}
+	for _, s := range report.Sessions {
+		host := s.Host
+		if host == "" {
+			host = defaultGitHost
+		}
+		rexSess := s.RexSession()
+		if s.Workspace != "" {
+			a.workspaces[host+"\x00"+rexSess] = s.Workspace
+			a.workspaces[host+"\x00"+s.Session] = s.Workspace
+		}
+		key := host + "\x00" + rexSess
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, hostSess{host: host, rexSession: rexSess, session: s.Session})
+	}
+	a.mu.Unlock()
+
+	var items []web.RexBlockedItem
+	r := a.runner()
+	for _, t := range targets {
+		viewArgs := append(a.rexBaseArgs(t.host), "-s", t.rexSession, "api", "call", "session.view", "{}")
+		out, err := r.Run(ctx, nil, "rex", viewArgs...)
+		if err != nil {
+			continue
+		}
+		var view struct {
+			Windows []struct {
+				Layers []struct {
+					Blocks []struct {
+						BlockID string `json:"block_id"`
+						Label   string `json:"label"`
+					} `json:"blocks"`
+				} `json:"layers"`
+			} `json:"windows"`
+		}
+		if err := json.Unmarshal(out, &view); err != nil {
+			continue
+		}
+		for _, w := range view.Windows {
+			for _, l := range w.Layers {
+				for _, blk := range l.Blocks {
+					if blk.BlockID == "" {
+						continue
+					}
+					payload, _ := json.Marshal(map[string]any{
+						"block_id": blk.BlockID,
+						"method":   "program_status",
+						"args":     map[string]any{},
+					})
+					bmArgs := append(a.rexBaseArgs(t.host), "-s", t.rexSession, "api", "call", "block.method", "-")
+					raw, err := r.Run(ctx, payload, "rex", bmArgs...)
+					if err != nil {
+						continue
+					}
+					var resp struct {
+						Records []struct {
+							ID        string `json:"id"`
+							State     string `json:"state"`
+							Kind      string `json:"kind"`
+							Title     string `json:"title"`
+							Msg       string `json:"msg"`
+							UpdatedAt string `json:"updated_at"`
+							Timestamp string `json:"timestamp"`
+						} `json:"records"`
+					}
+					if err := json.Unmarshal(raw, &resp); err != nil {
+						continue
+					}
+					for _, rec := range resp.Records {
+						if !strings.EqualFold(strings.TrimSpace(rec.State), "blocked") {
+							continue
+						}
+						seq := strings.TrimSpace(rec.UpdatedAt)
+						if seq == "" {
+							seq = strings.TrimSpace(rec.Timestamp)
+						}
+						if seq == "" {
+							seq = rec.ID + ":" + rec.Msg
+						}
+						title := strings.TrimSpace(rec.Title)
+						if title == "" {
+							title = fmt.Sprintf("Blocked in %s", t.rexSession)
+						}
+						items = append(items, web.RexBlockedItem{
+							Host:     t.host,
+							Session:  t.rexSession,
+							BlockID:  blk.BlockID,
+							Kind:     rec.Kind,
+							StateSeq: seq,
+							Title:    title,
+							Summary:  strings.TrimSpace(rec.Msg),
+						})
+					}
+				}
+			}
+		}
+	}
+	return items, nil
+}
+
+// CaptureBlock captures the terminal output of a Rex block using `rex capture --trim`.
+func (a *RexSourceAdapter) CaptureBlock(ctx context.Context, host, session, blockID string, _ int) (string, error) {
+	args := append(a.rexBaseArgs(host), "capture", "-s", session, "-b", blockID, "--trim")
+	out, err := a.runner().Run(ctx, nil, "rex", args...)
+	if err != nil {
+		return "", fmt.Errorf("rex capture: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// CurrentHeadSHA returns the current git HEAD SHA for a local session workspace.
+func (a *RexSourceAdapter) CurrentHeadSHA(ctx context.Context, host, session string) (string, error) {
+	if host != "" && host != defaultGitHost {
+		return "", nil
+	}
+	a.mu.RLock()
+	workdir := a.workspaces[defaultGitHost+"\x00"+session]
+	a.mu.RUnlock()
+	if strings.TrimSpace(workdir) == "" {
+		return "", nil
+	}
+	out, err := a.runner().Run(ctx, nil, "git", "-C", workdir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", nil
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// EscalationSourceAdapter implements web.EscalationSource using DiscoverFleet,
+// dash.ScanBrain, and run ledger ESCALATION_OPENED records.
+type EscalationSourceAdapter struct {
+	Project  string
+	Discover FleetDiscoverFunc
+	Runner   WebCommandRunner
+	Now      func() time.Time
+}
+
+// ListEscalations aggregates active escalations from swarm boards and run ledgers.
+func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.EscalationItem, error) {
+	discover := a.Discover
+	if discover == nil {
+		discover = flightdeck.DiscoverFleet
+	}
+	runner := a.Runner
+	if runner == nil {
+		runner = execWebCommandRunner{}
+	}
+	nowFn := a.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+
+	report := discover(flightdeck.FleetOptions{Project: a.Project})
+	var out []web.EscalationItem
+	for _, fs := range report.Sessions {
+		host := fs.Host
+		if host == "" {
+			host = defaultGitHost
+		}
+		var posts []dash.BoardPost
+		var envelopes []ledger.Envelope
+		var headSHA string
+
+		if host == defaultGitHost && strings.TrimSpace(fs.Workspace) != "" {
+			snap := dash.ScanBrain(dash.ScanOptions{
+				Session: fs.Session,
+				Workdir: fs.Workspace,
+				Role:    fs.Role,
+				Now:     now,
+			})
+			posts = snap.BoardPosts
+
+			ledgerDir := filepath.Join(fs.Workspace, ".flightdeck")
+			if _, statErr := os.Stat(filepath.Join(ledgerDir, "ledger.jsonl")); statErr == nil {
+				if st, _, openErr := ledger.Open(ledger.Options{
+					Dir:                ledgerDir,
+					DisableAutoCompact: true,
+				}); openErr == nil {
+					all, _, _ := st.ReadAll()
+					_ = st.Close()
+					for _, env := range all {
+						if env.Type == ledger.EventEscalationOpened && now.Sub(env.TS) <= maxLedgerEscalationAge {
+							envelopes = append(envelopes, env)
+						}
+					}
+				}
+			}
+
+			if shaOut, shaErr := runner.Run(ctx, nil, "git", "-C", fs.Workspace, "rev-parse", "HEAD"); shaErr == nil {
+				headSHA = strings.TrimSpace(string(shaOut))
+			}
+		}
+
+		merged := web.MergeEscalationSources(host, fs.Session, fs.Project, posts, envelopes, headSHA)
+		if len(merged) == 0 && strings.TrimSpace(fs.Escalation) != "" {
+			merged = append(merged, web.EscalationItem{
+				Key:     fmt.Sprintf("fleet:%s:%s", host, fs.Session),
+				Host:    host,
+				Session: fs.Session,
+				Project: fs.Project,
+				Agent:   fs.Session,
+				Tag:     "escalate",
+				Reason:  strings.TrimSpace(fs.Escalation),
+				HeadSHA: headSHA,
+				Time:    now,
+			})
+		}
+		out = append(out, merged...)
+	}
+	return out, nil
+}
+
+// ActionDispatcherAdapter implements web.ActionDispatcher using `rex send` /
+// `rex send-key` and `flightdeck.FleetSend`.
+type ActionDispatcherAdapter struct {
+	Runner  WebCommandRunner
+	Timeout time.Duration
+	SendFn  func(opts flightdeck.FleetSendOptions) error
+}
+
+func (a *ActionDispatcherAdapter) runner() WebCommandRunner {
+	if a.Runner != nil {
+		return a.Runner
+	}
+	return execWebCommandRunner{}
+}
+
+func (a *ActionDispatcherAdapter) timeout() time.Duration {
+	if a.Timeout > 0 {
+		return a.Timeout
+	}
+	return defaultWebCommandTimeout
+}
+
+func (a *ActionDispatcherAdapter) rexBaseArgs(host string) []string {
+	var args []string
+	if host != "" && host != defaultGitHost {
+		args = append(args, "--server", host)
+	}
+	args = append(args, "--timeout", a.timeout().String(), "--autostart=false")
+	return args
+}
+
+// SendRexInput injects terminal input into a Rex block followed by Enter.
+func (a *ActionDispatcherAdapter) SendRexInput(ctx context.Context, host, session, blockID, input string) error {
+	text := strings.TrimRight(input, "\r\n")
+	r := a.runner()
+	if text != "" {
+		sendArgs := append(a.rexBaseArgs(host), "send", "-s", session, "-b", blockID, "--", text)
+		if out, err := r.Run(ctx, nil, "rex", sendArgs...); err != nil {
+			return fmt.Errorf("rex send: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	keyArgs := append(a.rexBaseArgs(host), "send-key", "-s", session, "-b", blockID, "enter")
+	if out, err := r.Run(ctx, nil, "rex", keyArgs...); err != nil {
+		return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// SendEscalationReply resolves an escalation by posting to the orchestrator
+// block (and Fleet Board when Project is set).
+func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, approval web.PendingApproval, req web.ResolveRequest) error {
+	var msg string
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "approve", "yes", "y":
+		msg = "[approved]"
+	case "deny", "no", "n":
+		msg = "[resolved] denied"
+	case "choice":
+		msg = "[resolved] " + strings.TrimSpace(req.Choice)
+	case "text":
+		msg = "[resolved] " + strings.TrimSpace(req.Text)
+	default:
+		return fmt.Errorf("unsupported escalation action %q", req.Action)
+	}
+	if actor := strings.TrimSpace(req.Actor); actor != "" {
+		msg = fmt.Sprintf("%s (by %s)", msg, actor)
+	}
+
+	if strings.TrimSpace(approval.Project) != "" {
+		sendFn := a.SendFn
+		if sendFn == nil {
+			sendFn = flightdeck.FleetSend
+		}
+		if err := sendFn(flightdeck.FleetSendOptions{
+			Project: approval.Project,
+			Host:    approval.Host,
+			Session: approval.Session,
+			From:    req.Actor,
+			Message: msg,
+			Direct:  true,
+		}); err == nil {
+			return nil
+		}
+	}
+
+	block := strings.TrimSpace(approval.BlockID)
+	if block == "" {
+		block = "orchestrator"
+	}
+	if strings.TrimSpace(approval.Session) == "" {
+		return errors.New("cannot dispatch escalation reply: missing session")
+	}
+	return a.SendRexInput(ctx, approval.Host, approval.Session, block, msg+"\r")
+}

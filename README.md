@@ -257,6 +257,54 @@ flightdeck issues --once gofastercloud/FlightDeck
 flightdeck tests --once .
 ```
 
+### Tailscale Web Console (`flightdeck web`)
+
+`flightdeck web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console with a dual-channel approval engine and pure-stdlib Web Push notifications. Remote access across your tailnet is provided exclusively via `tailscale serve` (never Tailscale Funnel — `flightdeck doctor` fails if a public Funnel targets the web port while authentication is disabled).
+
+```bash
+# Initialise VAPID keys and subscription store
+flightdeck web init
+
+# Run in the foreground (with opt-in tailscale serve --bg)
+flightdeck web serve --tailscale-serve
+
+# Or configure Tailscale Serve manually
+tailscale serve --bg http://127.0.0.1:19501
+
+# Check health, Tailscale origin, push subscriptions, and Funnel state
+flightdeck web status
+```
+
+#### Web Console Configuration Keys
+
+| Config Key | Env Var (`FLIGHTDECK_*`) | CLI Flag | Default | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `web_listen_addr` | `FLIGHTDECK_WEB_LISTEN` | `--listen` | `127.0.0.1:19501` | Loopback HTTP bind address. |
+| `web_public_origin` | `FLIGHTDECK_WEB_ORIGIN` | `--origin` | `""` (auto-discovered) | Public HTTPS origin (`https://` + `tailscale status --json` `CertDomains[0]`). |
+| `web_poll_interval` | `FLIGHTDECK_WEB_POLL_INTERVAL` | `--poll-interval` | `2s` | Fleet & approval polling cadence. |
+| `web_push_delay` | `FLIGHTDECK_WEB_PUSH_DELAY` | `--push-delay` | `1500ms` | Anti-flap grace window before emitting Web Push. |
+| `web_push_ttl` | `FLIGHTDECK_WEB_PUSH_TTL` | `--push-ttl` | `1h` | HTTP `TTL` for Web Push notifications. |
+| `web_vapid_subject` | `FLIGHTDECK_WEB_VAPID_SUBJECT` | `--vapid-subject` | `mailto:flightdeck@localhost` | VAPID contact subject (`mailto:` or `https://`). |
+
+#### Always-On Daemon Setup (macOS & `hobby-pi`)
+
+```bash
+# Preview the generated launchd plist (macOS) or systemd --user unit (Linux)
+flightdeck web daemon --print
+
+# Install and start the background service
+flightdeck web daemon --install
+
+# Stop and remove the service unit (preserves VAPID keys and subscriptions)
+flightdeck web daemon --uninstall
+```
+
+- **macOS (`launchd`):** Writes `~/Library/LaunchAgents/dev.flightdeck.web.plist` (`Label: dev.flightdeck.web`, `RunAtLoad`, `KeepAlive`) logging to `$XDG_STATE_HOME/flightdeck/web.log` and loads it with `launchctl bootstrap`.
+- **Linux / `hobby-pi` (`systemd --user`):** Writes `~/.config/systemd/user/flightdeck-web.service` (`Restart=always`, `RestartSec=3`, `WantedBy=default.target`) and enables it with `systemctl --user enable --now`. To keep the service running after SSH logout on `hobby-pi`, enable lingering:
+  ```bash
+  sudo loginctl enable-linger "$USER"
+  ```
+
 ### Environment Variables
 
 All FlightDeck configuration follows a single precedence order: `CLI flag → environment variable (FLIGHTDECK_*) → per-repo .flightdeck.env → documented default`.

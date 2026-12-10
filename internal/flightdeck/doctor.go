@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,9 +39,11 @@ type DoctorOptions struct {
 	XDGConfigHome     string
 	Workdir           string
 	StateDir          string
-	Backend           Backend
-	BlinktAddr        string
-	RemoteHost        string
+	Backend        Backend
+	BlinktAddr     string
+	WebListenAddr  string
+	WebAuthEnabled bool
+	RemoteHost     string
 	RemoteRunner      RemoteDoctorRunner
 	Getenv            func(string) string
 	LookPath          func(string) (string, error)
@@ -161,8 +164,11 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		runDryRun = defaultRunPreToolUseDryRun
 	}
 
+	webAddr := ResolveStringConfig(opts.WebListenAddr, workdir, EnvWebListenAddr, DefaultWebListenAddr, getenv)
+	webPort := webPortFromAddr(webAddr)
+
 	if backend == BackendClaude {
-		results := make([]CheckResult, 0, 13)
+		results := make([]CheckResult, 0, 14)
 		results = append(results, checkBinary("rex", lookPath))
 		results = append(results, checkBinary("claude", lookPath))
 		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
@@ -177,10 +183,11 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkGitHooks(workdir, runCmd))
 		results = append(results, checkPortLeases(opts.StateDir, getenv))
 		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
+		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 		return results
 	}
 
-	results := make([]CheckResult, 0, 12)
+	results := make([]CheckResult, 0, 13)
 	results = append(results, checkBinary("rex", lookPath))
 	results = append(results, checkBinary("agy", lookPath))
 	results = append(results, checkGHAuth(lookPath, runCmd))
@@ -194,6 +201,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, checkGitHooks(workdir, runCmd))
 	results = append(results, checkPortLeases(opts.StateDir, getenv))
 	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
+	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 	return results
 }
 
@@ -884,6 +892,87 @@ func checkBlinkt(addr string, probeHTTP func(string) bool) CheckResult {
 		return CheckResult{Name: "blinkt", Status: CheckPass, Detail: detail}
 	}
 	return CheckResult{Name: "blinkt", Status: CheckWarn, Detail: "not reachable (optional)"}
+}
+
+const defaultWebPort = "19501"
+
+func webPortFromAddr(addr string) string {
+	if _, port, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil && port != "" {
+		return port
+	}
+	return defaultWebPort
+}
+
+// CheckTailscaleFunnel verifies that no public Tailscale Funnel exposes the
+// FlightDeck web console port while authentication is disabled.
+func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error)) CheckResult {
+	if strings.TrimSpace(webPort) == "" {
+		webPort = defaultWebPort
+	}
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if runCmd == nil {
+		runCmd = func(name string, args ...string) ([]byte, error) {
+			return exec.Command(name, args...).CombinedOutput()
+		}
+	}
+	if _, err := lookPath("tailscale"); err != nil {
+		return CheckResult{
+			Name:   "tailscale-funnel",
+			Status: CheckWarn,
+			Detail: "tailscale not found in PATH (skipping Funnel check)",
+		}
+	}
+
+	out, err := runCmd("tailscale", "funnel", "status")
+	text := strings.TrimSpace(string(out))
+	lower := strings.ToLower(text)
+	if err != nil {
+		if strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off") {
+			return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
+		}
+		detail := text
+		if detail == "" {
+			detail = err.Error()
+		}
+		return CheckResult{
+			Name:   "tailscale-funnel",
+			Status: CheckWarn,
+			Detail: fmt.Sprintf("unable to query tailscale funnel status: %s", detail),
+		}
+	}
+
+	if text == "" || strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off") {
+		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
+	}
+
+	funnelActive := strings.Contains(lower, "(funnel on)") || (strings.Contains(lower, "https://") && strings.Contains(lower, "proxy"))
+	if !funnelActive {
+		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
+	}
+
+	portRe := regexp.MustCompile(`:` + regexp.QuoteMeta(webPort) + `(?:\b|$|/)`)
+	if portRe.MatchString(text) {
+		if !authEnabled {
+			return CheckResult{
+				Name:   "tailscale-funnel",
+				Status: CheckFail,
+				Detail: fmt.Sprintf("public Tailscale Funnel targets port %s with auth disabled (run: tailscale funnel off)", webPort),
+			}
+		}
+		return CheckResult{
+			Name:   "tailscale-funnel",
+			Status: CheckPass,
+			Detail: fmt.Sprintf("Tailscale Funnel targets port %s (auth enabled)", webPort),
+		}
+	}
+
+	return CheckResult{
+		Name:   "tailscale-funnel",
+		Status: CheckPass,
+		Detail: fmt.Sprintf("Funnel is off for port %s", webPort),
+	}
 }
 
 // RenderDoctor formats the diagnostic checklist and summary line.

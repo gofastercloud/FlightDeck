@@ -1,9 +1,11 @@
 package flightdeck
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -292,6 +294,38 @@ const (
 	EnvUpStandalone = "FLIGHTDECK_STANDALONE"
 	// DefaultUpStandalone is the default standalone opt-out behaviour for `flightdeck up`.
 	DefaultUpStandalone = false
+
+	// --- RFC-002: Tailscale Web Console ---
+
+	// EnvWebListenAddr configures the loopback HTTP listen address for `flightdeck web serve`.
+	EnvWebListenAddr = "FLIGHTDECK_WEB_LISTEN"
+	// DefaultWebListenAddr is the default loopback listen address for `flightdeck web serve`.
+	DefaultWebListenAddr = "127.0.0.1:19501"
+
+	// EnvWebPublicOrigin configures the public HTTPS origin URL for `flightdeck web`.
+	EnvWebPublicOrigin = "FLIGHTDECK_WEB_ORIGIN"
+	// DefaultWebPublicOrigin is empty, triggering Tailscale CertDomains auto-discovery when available.
+	DefaultWebPublicOrigin = ""
+
+	// EnvWebPollInterval configures the fleet and approval polling cadence for `flightdeck web serve`.
+	EnvWebPollInterval = "FLIGHTDECK_WEB_POLL_INTERVAL"
+	// DefaultWebPollInterval is the default polling cadence for `flightdeck web serve`.
+	DefaultWebPollInterval = 2 * time.Second
+
+	// EnvWebPushDelay configures the anti-flap grace window before emitting Web Push notifications.
+	EnvWebPushDelay = "FLIGHTDECK_WEB_PUSH_DELAY"
+	// DefaultWebPushDelay is the default anti-flap grace window (maps to web.Config.ApprovalGrace).
+	DefaultWebPushDelay = 1500 * time.Millisecond
+
+	// EnvWebPushTTL configures the HTTP TTL for Web Push messages.
+	EnvWebPushTTL = "FLIGHTDECK_WEB_PUSH_TTL"
+	// DefaultWebPushTTL is the default Web Push message TTL.
+	DefaultWebPushTTL = 1 * time.Hour
+
+	// EnvWebVAPIDSubject configures the VAPID contact subject (mailto: or https://) for Web Push.
+	EnvWebVAPIDSubject = "FLIGHTDECK_WEB_VAPID_SUBJECT"
+	// DefaultWebVAPIDSubject is the default VAPID contact subject.
+	DefaultWebVAPIDSubject = "mailto:flightdeck@localhost"
 )
 
 func flightdeckStatePath(getenv func(string) string, elem ...string) string {
@@ -529,4 +563,73 @@ func ResolveDurationConfig(explicit *time.Duration, workdir, key string, fallbac
 		return d
 	}
 	return fallback
+}
+
+// WebConfig holds the resolved configuration for `flightdeck web`.
+type WebConfig struct {
+	ListenAddr   string
+	PublicOrigin string
+	PollInterval time.Duration
+	PushDelay    time.Duration
+	PushTTL      time.Duration
+	VAPIDSubject string
+}
+
+// DiscoverTailscaleOrigin queries `tailscale status --json` and returns
+// "https://" + CertDomains[0] when available, or "" on error/absence.
+func DiscoverTailscaleOrigin(runCmd func(string, ...string) ([]byte, error)) string {
+	if runCmd == nil {
+		runCmd = func(name string, args ...string) ([]byte, error) {
+			return exec.Command(name, args...).Output()
+		}
+	}
+	out, err := runCmd("tailscale", "status", "--json")
+	if err != nil {
+		return ""
+	}
+	var st struct {
+		CertDomains []string `json:"CertDomains"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil || len(st.CertDomains) == 0 {
+		return ""
+	}
+	domain := strings.TrimSpace(strings.TrimSuffix(st.CertDomains[0], "."))
+	if domain == "" {
+		return ""
+	}
+	return "https://" + domain
+}
+
+// ResolveWebConfig resolves all web console tuneables with 4-tier precedence:
+// explicit -> getenv(FLIGHTDECK_WEB_*) -> per-repo .flightdeck.env -> default.
+// When PublicOrigin resolves to empty and discoverOrigin is non-nil,
+// discoverOrigin is consulted to auto-discover the Tailscale HTTPS origin.
+func ResolveWebConfig(workdir string, explicit WebConfig, getenv func(string) string, discoverOrigin func() string) WebConfig {
+	var pollPtr, delayPtr, ttlPtr *time.Duration
+	if explicit.PollInterval > 0 {
+		d := explicit.PollInterval
+		pollPtr = &d
+	}
+	if explicit.PushDelay > 0 {
+		d := explicit.PushDelay
+		delayPtr = &d
+	}
+	if explicit.PushTTL > 0 {
+		d := explicit.PushTTL
+		ttlPtr = &d
+	}
+
+	origin := ResolveStringConfig(explicit.PublicOrigin, workdir, EnvWebPublicOrigin, DefaultWebPublicOrigin, getenv)
+	if origin == "" && discoverOrigin != nil {
+		origin = strings.TrimSpace(discoverOrigin())
+	}
+
+	return WebConfig{
+		ListenAddr:   ResolveStringConfig(explicit.ListenAddr, workdir, EnvWebListenAddr, DefaultWebListenAddr, getenv),
+		PublicOrigin: origin,
+		PollInterval: ResolveDurationConfig(pollPtr, workdir, EnvWebPollInterval, DefaultWebPollInterval, false, getenv),
+		PushDelay:    ResolveDurationConfig(delayPtr, workdir, EnvWebPushDelay, DefaultWebPushDelay, false, getenv),
+		PushTTL:      ResolveDurationConfig(ttlPtr, workdir, EnvWebPushTTL, DefaultWebPushTTL, false, getenv),
+		VAPIDSubject: ResolveStringConfig(explicit.VAPIDSubject, workdir, EnvWebVAPIDSubject, DefaultWebVAPIDSubject, getenv),
+	}
 }

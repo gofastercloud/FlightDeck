@@ -419,3 +419,137 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 		}
 	})
 }
+
+func TestWebConfigKeys(t *testing.T) {
+	t.Run("durations_precedence_and_invalid", func(t *testing.T) {
+		cases := []struct {
+			key      string
+			def      time.Duration
+			envVal   string
+			envDur   time.Duration
+			fileVal  string
+			fileDur  time.Duration
+			explicit time.Duration
+		}{
+			{EnvWebPollInterval, DefaultWebPollInterval, "5s", 5 * time.Second, "3s", 3 * time.Second, 1 * time.Second},
+			{EnvWebPushDelay, DefaultWebPushDelay, "2500ms", 2500 * time.Millisecond, "1800ms", 1800 * time.Millisecond, 500 * time.Millisecond},
+			{EnvWebPushTTL, DefaultWebPushTTL, "2h", 2 * time.Hour, "30m", 30 * time.Minute, 10 * time.Minute},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: tc.envVal}
+			getenv := func(k string) string { return env[k] }
+
+			if got := ResolveDurationConfig(&tc.explicit, dir, tc.key, tc.def, false, getenv); got != tc.explicit {
+				t.Errorf("%s explicit: got %s, want %s", tc.key, got, tc.explicit)
+			}
+			if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.envDur {
+				t.Errorf("%s env: got %s, want %s", tc.key, got, tc.envDur)
+			}
+			for _, bad := range []string{"not-a-duration", "0s", "-5s"} {
+				env[tc.key] = bad
+				if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.fileDur {
+					t.Errorf("%s invalid env %q: got %s, want file %s", tc.key, bad, got, tc.fileDur)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"=0s\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.def {
+				t.Errorf("%s invalid env+file: got %s, want default %s", tc.key, got, tc.def)
+			}
+		}
+	})
+
+	t.Run("strings_precedence", func(t *testing.T) {
+		cases := []struct {
+			key      string
+			def      string
+			envVal   string
+			fileVal  string
+			explicit string
+		}{
+			{EnvWebListenAddr, DefaultWebListenAddr, "127.0.0.1:19510", "127.0.0.1:19520", "127.0.0.1:19530"},
+			{EnvWebPublicOrigin, DefaultWebPublicOrigin, "https://env.ts.net", "https://file.ts.net", "https://flag.ts.net"},
+			{EnvWebVAPIDSubject, DefaultWebVAPIDSubject, "mailto:env@example.com", "mailto:file@example.com", "https://example.com"},
+		}
+		for _, tc := range cases {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{tc.key: tc.envVal}
+			getenv := func(k string) string { return env[k] }
+
+			if got := ResolveStringConfig(tc.explicit, dir, tc.key, tc.def, getenv); got != tc.explicit {
+				t.Errorf("%s explicit: got %q, want %q", tc.key, got, tc.explicit)
+			}
+			if got := ResolveStringConfig("", dir, tc.key, tc.def, getenv); got != tc.envVal {
+				t.Errorf("%s env: got %q, want %q", tc.key, got, tc.envVal)
+			}
+			env[tc.key] = "   "
+			if got := ResolveStringConfig("", dir, tc.key, tc.def, getenv); got != tc.fileVal {
+				t.Errorf("%s blank env fallthrough: got %q, want %q", tc.key, got, tc.fileVal)
+			}
+			if got := ResolveStringConfig("", t.TempDir(), tc.key, tc.def, getenv); got != tc.def {
+				t.Errorf("%s default: got %q, want %q", tc.key, got, tc.def)
+			}
+		}
+	})
+
+	t.Run("resolve_web_config_origin_autodiscovery", func(t *testing.T) {
+		dir := t.TempDir()
+		emptyEnv := func(string) string { return "" }
+
+		discovered := ResolveWebConfig(dir, WebConfig{}, emptyEnv, func() string {
+			return "https://box.tail123.ts.net"
+		})
+		if discovered.PublicOrigin != "https://box.tail123.ts.net" {
+			t.Fatalf("autodiscovered origin: got %q, want https://box.tail123.ts.net", discovered.PublicOrigin)
+		}
+		if discovered.ListenAddr != DefaultWebListenAddr ||
+			discovered.PollInterval != DefaultWebPollInterval ||
+			discovered.PushDelay != DefaultWebPushDelay ||
+			discovered.PushTTL != DefaultWebPushTTL ||
+			discovered.VAPIDSubject != DefaultWebVAPIDSubject {
+			t.Fatalf("unexpected defaults: %+v", discovered)
+		}
+
+		// Explicit/env origin skips discovery.
+		called := false
+		explicit := ResolveWebConfig(dir, WebConfig{PublicOrigin: "https://custom.ts.net"}, emptyEnv, func() string {
+			called = true
+			return "https://should-not-use.ts.net"
+		})
+		if called || explicit.PublicOrigin != "https://custom.ts.net" {
+			t.Fatalf("expected explicit origin without discovery, got %q (called=%v)", explicit.PublicOrigin, called)
+		}
+	})
+}
+
+func TestDiscoverTailscaleOrigin(t *testing.T) {
+	got := DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
+		if name != "tailscale" || len(args) != 2 || args[0] != "status" || args[1] != "--json" {
+			t.Fatalf("unexpected command: %s %v", name, args)
+		}
+		return []byte(`{"CertDomains":["pi.tailnet-abc.ts.net."]}`), nil
+	})
+	if got != "https://pi.tailnet-abc.ts.net" {
+		t.Fatalf("got %q, want https://pi.tailnet-abc.ts.net", got)
+	}
+
+	if empty := DiscoverTailscaleOrigin(func(string, ...string) ([]byte, error) {
+		return nil, os.ErrNotExist
+	}); empty != "" {
+		t.Fatalf("expected empty on error, got %q", empty)
+	}
+
+	if noDomain := DiscoverTailscaleOrigin(func(string, ...string) ([]byte, error) {
+		return []byte(`{"CertDomains":[]}`), nil
+	}); noDomain != "" {
+		t.Fatalf("expected empty on empty CertDomains, got %q", noDomain)
+	}
+}
