@@ -40,7 +40,7 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 
 - **Append-Only JSONL Board:** `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` (defaulting to `~/.local/state/flightdeck/boards/<project>.jsonl` when `XDG_STATE_HOME` is unset).
 - **Per-Session Read Cursors:** `$XDG_STATE_HOME/flightdeck/boards/<project>.cursors/<session>.seq` tracks the highest sequence number read by each session.
-- **Zero-Clobber `flightdeck fleet send`:** `flightdeck fleet send` is board-backed by default so it never interrupts or clobbers typed input in a target pane. Pass `--direct` as an escape hatch when you explicitly need direct `rex send` delivery to the target `orchestrator` pane.
+- **Zero-Clobber `flightdeck fleet send`:** `flightdeck fleet send` is board-backed by default so it never interrupts or clobbers typed input in a target pane. When sending a `[dispatch]` message to an `idle` or `waiting` session, it automatically sends a lightweight wake-up prompt (overridable via `--wake`, `--no-wake`, or `FLIGHTDECK_FLEET_AUTO_WAKE`). Pass `--direct` as an escape hatch when you explicitly need raw `rex send` delivery to the target `orchestrator` pane.
 - **Hook-Based Non-Intrusive Delivery:** `SessionStart` and `PreInvocation` hooks inspect unread Fleet Board messages addressed to the active session (or `@all`) and inject them cleanly via `systemMessage`, advancing the session's cursor without disturbing terminal input.
 
 | Command | Purpose |
@@ -48,7 +48,7 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 | `flightdeck fleet post [--project <X>] [--to <session\|@all>] <message...>` | Append a message to the project's Fleet Board. |
 | `flightdeck fleet read [--project <X>] [--since <N>] [--unread] [--mark-read] [--json]` | Read board messages (full history, since sequence `N`, or unread only) with optional cursor advancement and JSON output. |
 | `flightdeck fleet board [--project <X>] [--drawer] [--close] [--limit N]` | Render the Fleet Board in the terminal or toggle/close its full-width floating Rex drawer. |
-| `flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>` | Post to the Fleet Board by default (`--direct` for raw `rex send` delivery). |
+| `flightdeck fleet send [--project <X>] [--host <H>] [--direct] [--wake\|--no-wake] <session> <message...>` | Post to the Fleet Board by default, auto-waking `idle`/`waiting` targets on `[dispatch]` (`--wake`/`--no-wake` to override, `--direct` for raw `rex send` delivery). |
 | `flightdeck fleet status [--project <X>] [--json] [--local-only]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts. |
 | `flightdeck fleet dash [--project <X>] [--backend <agy\|claude>] [--interval 5s] [--quota-interval 60s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard with consolidated worker totals, `agy` quota/burn-rate summary, and `<N> unread` Fleet Board badge. |
 | `flightdeck fleet retro [--project <X>] [--last N] [--json] [--local-only]` | Generate a unified cross-project retrospective across local and remote sessions. |
@@ -226,12 +226,15 @@ flightdeck tests --once .
 
 ### Environment Variables
 
+All FlightDeck configuration follows a single precedence order: `CLI flag → environment variable (FLIGHTDECK_*) → per-repo .flightdeck.env → documented default`.
+
 - `FLIGHTDECK_BACKEND`: Agent backend (`agy` or `claude`, default: `agy`)
 - `FLIGHTDECK_MERGE_POLICY`: CTO PR merge guardrail (`auto`, `ci-green`, or `human-approval`, default: `auto`)
 - `FLIGHTDECK_YOLO`: Set to `1` to enable YOLO mode (`--yolo`, `--dangerously-skip-permissions`, immediate YOLO merge with zero escalations)
 - `FLIGHTDECK_SESSION`: Override Rex session name (default: `FD-<repo>`, or `FD-PM-<project>` with `--pm`; falls back to deprecated `BUILDER_SESSION`)
 - `FLIGHTDECK_ROLE`: Workspace role (`orchestrator` or `pm`, set automatically by `flightdeck up` / `flightdeck up --pm`)
 - `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
+- `FLIGHTDECK_FLEET_AUTO_WAKE`: Auto-wake `idle`/`waiting` target sessions on `[dispatch]` messages via `flightdeck fleet send` (default: `true`, overridable with `--wake` / `--no-wake`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)

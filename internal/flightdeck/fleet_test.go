@@ -1060,3 +1060,300 @@ func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
 		}
 	})
 }
+
+
+func TestIsDispatchMessage(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"[dispatch] implement PR 1", true},
+		{"[DISPATCH] urgent task", true},
+		{"hello [DiSpAtCh] world", true},
+		{"[status] on track", false},
+		{"plain message", false},
+	}
+	for _, tc := range cases {
+		if got := IsDispatchMessage(tc.text); got != tc.want {
+			t.Errorf("IsDispatchMessage(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
+type failingSendFleetRunner struct {
+	*fakeFleetRunner
+	sendErr error
+}
+
+func (f *failingSendFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
+	if f.sendErr != nil {
+		return f.sendErr
+	}
+	return f.fakeFleetRunner.SendToBlock(host, session, blockLabel, message)
+}
+
+func TestFleetSend_AutoWake(t *testing.T) {
+	newRunnerWithState := func(state string) (*fakeFleetRunner, string) {
+		stateDir := t.TempDir()
+		runner := &fakeFleetRunner{
+			hosts: []string{"proxmox"},
+			sessions: map[string][]RexSessionInfo{
+				"proxmox": {{SessionID: "s:1", Label: "FD-Alpha"}},
+			},
+			remoteMeta: map[string]map[string]SessionMeta{
+				"proxmox": {
+					"FD-Alpha": {Session: "FD-Alpha", Project: "Alpha"},
+				},
+			},
+			views: map[string]rexViewResponse{
+				"proxmox/FD-Alpha": makeTestView("s:1", map[string]string{
+					"orchestrator": "blk:orch",
+					"agents":       "blk:agents",
+				}),
+			},
+			blockMethod: map[string][]byte{
+				"proxmox/FD-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"` + state + `","msg":"status"}]}`),
+			},
+		}
+		return runner, stateDir
+	}
+
+	t.Run("idle session auto-wakes on [dispatch] with lightweight prompt", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("idle")
+		body := "[dispatch] build feature X with lots of details that should not be duplicated"
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  body,
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv:   func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if len(runner.sent) != 1 {
+			t.Fatalf("expected 1 wake injection, got %d (%+v)", len(runner.sent), runner.sent)
+		}
+		got := runner.sent[0]
+		wantPrompt := "New Fleet Board dispatch (#1) from FD-PM-Alpha — read and action it now."
+		if got.block != "orchestrator" || got.message != wantPrompt {
+			t.Fatalf("unexpected wake prompt: %+v, want %q", got, wantPrompt)
+		}
+		if strings.Contains(got.message, "lots of details") {
+			t.Fatalf("wake prompt must not duplicate full body: %q", got.message)
+		}
+	})
+
+	t.Run("waiting session auto-wakes on case-insensitive [DISPATCH]", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("waiting")
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  "[DISPATCH] next wave",
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv:   func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if len(runner.sent) != 1 {
+			t.Fatalf("expected 1 wake injection for waiting session, got %d", len(runner.sent))
+		}
+	})
+
+	t.Run("non-dispatch message does not auto-wake idle session", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  "[status] FYI update",
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv:   func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if len(runner.sent) != 0 {
+			t.Fatalf("expected zero wake injections for non-dispatch, got %+v", runner.sent)
+		}
+	})
+
+	for _, tc := range []struct {
+		label      string
+		progStatus string
+	}{
+		{"working", "working"},
+		{"bg-cmd", "bg-cmd"},
+		{"approval_needed", "blocked"},
+		{"error", "error"},
+	} {
+		t.Run("active session ("+tc.label+") zero-clobber on [dispatch]", func(t *testing.T) {
+			runner, stateDir := newRunnerWithState(tc.progStatus)
+			if err := FleetSend(FleetSendOptions{
+				Project:  "Alpha",
+				Session:  "FD-Alpha",
+				From:     "FD-PM-Alpha",
+				Message:  "[dispatch] queued work",
+				Runner:   runner,
+				StateDir: stateDir,
+				Getenv:   func(string) string { return "" },
+			}); err != nil {
+				t.Fatalf("FleetSend: %v", err)
+			}
+			if len(runner.sent) != 0 {
+				t.Fatalf("active %s session must not be woken, got %+v", tc.label, runner.sent)
+			}
+			msgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-Alpha")
+			if err != nil || len(msgs) != 1 {
+				t.Fatalf("expected persisted board message, got msgs=%+v err=%v", msgs, err)
+			}
+		})
+	}
+
+	t.Run("--wake forces wake even on working and non-dispatch", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("working")
+		if err := FleetSend(FleetSendOptions{
+			Project:   "Alpha",
+			Session:   "FD-Alpha",
+			From:      "FD-PM-Alpha",
+			Message:   "urgent ping without dispatch tag",
+			ForceWake: true,
+			Runner:    runner,
+			StateDir:  stateDir,
+			Getenv:    func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend --wake: %v", err)
+		}
+		if len(runner.sent) != 1 {
+			t.Fatalf("expected forced wake injection, got %d", len(runner.sent))
+		}
+	})
+
+	t.Run("--no-wake suppresses auto-wake on idle [dispatch]", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:     "Alpha",
+			Session:     "FD-Alpha",
+			From:        "FD-PM-Alpha",
+			Message:     "[dispatch] silent post",
+			DisableWake: true,
+			Runner:      runner,
+			StateDir:    stateDir,
+			Getenv:      func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend --no-wake: %v", err)
+		}
+		if len(runner.sent) != 0 {
+			t.Fatalf("expected zero wake injections with --no-wake, got %+v", runner.sent)
+		}
+	})
+
+	t.Run("FLIGHTDECK_FLEET_AUTO_WAKE env and .flightdeck.env precedence", func(t *testing.T) {
+		workdir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("FLIGHTDECK_FLEET_AUTO_WAKE=false\n"), 0o644); err != nil {
+			t.Fatalf("write .flightdeck.env: %v", err)
+		}
+
+		// .flightdeck.env disables auto-wake.
+		runner, stateDir := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  "[dispatch] from file",
+			Workdir:  workdir,
+			Runner:   runner,
+			StateDir: stateDir,
+			Getenv:   func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if len(runner.sent) != 0 {
+			t.Fatalf("expected .flightdeck.env=false to suppress wake, got %+v", runner.sent)
+		}
+
+		// Env var overrides .flightdeck.env back to true.
+		runner2, stateDir2 := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  "[dispatch] from env",
+			Workdir:  workdir,
+			Runner:   runner2,
+			StateDir: stateDir2,
+			Getenv: func(k string) string {
+				if k == EnvFleetAutoWake {
+					return "true"
+				}
+				return ""
+			},
+		}); err != nil {
+			t.Fatalf("FleetSend: %v", err)
+		}
+		if len(runner2.sent) != 1 {
+			t.Fatalf("expected env=true to override .flightdeck.env=false, got %d", len(runner2.sent))
+		}
+	})
+
+	t.Run("mutual exclusion and wake failure error wrapping", func(t *testing.T) {
+		runner, stateDir := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:     "Alpha",
+			Session:     "FD-Alpha",
+			Message:     "[dispatch] conflict",
+			ForceWake:   true,
+			DisableWake: true,
+			Runner:      runner,
+			StateDir:    stateDir,
+		}); err == nil {
+			t.Fatal("expected error for --wake with --no-wake")
+		}
+		if err := FleetSend(FleetSendOptions{
+			Project:   "Alpha",
+			Session:   "FD-Alpha",
+			Message:   "[dispatch] conflict",
+			Direct:    true,
+			ForceWake: true,
+			Runner:    runner,
+			StateDir:  stateDir,
+		}); err == nil {
+			t.Fatal("expected error for --direct with --wake")
+		}
+		if err := FleetSend(FleetSendOptions{
+			Project:     "Alpha",
+			Session:     "FD-Alpha",
+			Message:     "[dispatch] conflict",
+			Direct:      true,
+			DisableWake: true,
+			Runner:      runner,
+			StateDir:    stateDir,
+		}); err == nil {
+			t.Fatal("expected error for --direct with --no-wake")
+		}
+
+		failRunner := &failingSendFleetRunner{
+			fakeFleetRunner: runner,
+			sendErr:         errors.New("rex unreachable"),
+		}
+		err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "FD-Alpha",
+			From:     "FD-PM-Alpha",
+			Message:  "[dispatch] wake fail",
+			Runner:   failRunner,
+			StateDir: stateDir,
+			Getenv:   func(string) string { return "" },
+		})
+		if err == nil || !strings.Contains(err.Error(), "posted #1 to Fleet Board, but wake failed") {
+			t.Fatalf("expected wrapped wake failure error, got %v", err)
+		}
+		msgs, readErr := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-Alpha")
+		if readErr != nil || len(msgs) != 1 {
+			t.Fatalf("board message should remain persisted on wake failure, got msgs=%+v err=%v", msgs, readErr)
+		}
+	})
+}
