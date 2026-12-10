@@ -260,8 +260,8 @@ func TestBuildSessionCreateRequestYOLO(t *testing.T) {
 		)
 		outer := req.InitialWindows[0].Layout.Split
 		orch := outer.Before.Block
-		if orch.Options.Env["FLIGHTDECK_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in orchEnv, got %v", backend, orch.Options.Env)
+		if orch.Options.Env["FLIGHTDECK_YOLO"] != "1" || orch.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in orchEnv, got %v", backend, orch.Options.Env)
 		}
 		if !containsArg(orch.Options.Command, "--dangerously-skip-permissions") {
 			t.Fatalf("%s: expected --dangerously-skip-permissions in orchCmd %v", backend, orch.Options.Command)
@@ -274,18 +274,18 @@ func TestBuildSessionCreateRequestYOLO(t *testing.T) {
 		if !containsArg(agents.Options.Command, "--yolo") {
 			t.Fatalf("%s: expected --yolo in agentsCmd %v", backend, agents.Options.Command)
 		}
-		if agents.Options.Env["FLIGHTDECK_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in agents Env, got %v", backend, agents.Options.Env)
+		if agents.Options.Env["FLIGHTDECK_YOLO"] != "1" || agents.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in agents Env, got %v", backend, agents.Options.Env)
 		}
 
 		prs := outer.After.Split.After.Split.Before.Block
-		if prs.Options.Env["FLIGHTDECK_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in prs Env, got %v", backend, prs.Options.Env)
+		if prs.Options.Env["FLIGHTDECK_YOLO"] != "1" || prs.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in prs Env, got %v", backend, prs.Options.Env)
 		}
 
 		tests := outer.After.Split.After.Split.After.Block
-		if tests.Options.Env["FLIGHTDECK_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 in tests Env, got %v", backend, tests.Options.Env)
+		if tests.Options.Env["FLIGHTDECK_YOLO"] != "1" || tests.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in tests Env, got %v", backend, tests.Options.Env)
 		}
 	}
 }
@@ -307,6 +307,7 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 		"Approved by CTO",
 		"git push --force",
 		"git reset --hard",
+		"Prefix-matchable commands",
 		"Pass verbatim",
 		"bsq clip --set",
 		"bsq verify-and-land",

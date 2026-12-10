@@ -443,6 +443,7 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 			}
 		}
 		if matched == nil {
+			e.dismissStaleApproval(ctx, id, "dismissed_in_terminal")
 			return PendingApproval{}, fmt.Errorf("%w: rex block %s is no longer blocked", ErrConflict, snapshot.BlockID)
 		}
 		if matched.StateSeq != snapshot.StateSeq {
@@ -459,8 +460,37 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 		if req.ExpectedHeadSHA != "" && liveSHA != "" && req.ExpectedHeadSHA != liveSHA {
 			return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match live %s", ErrConflict, req.ExpectedHeadSHA, liveSHA)
 		}
-	} else if req.ExpectedHeadSHA != "" && snapshot.HeadSHA != "" && req.ExpectedHeadSHA != snapshot.HeadSHA {
-		return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match pinned %s", ErrConflict, req.ExpectedHeadSHA, snapshot.HeadSHA)
+	} else {
+		if snapshot.Channel == ChannelEscalation && e.esc != nil {
+			liveEscs, err := e.esc.ListEscalations(ctx)
+			if err != nil {
+				return PendingApproval{}, fmt.Errorf("verify live escalation state: %w", err)
+			}
+			stillLive := false
+			for _, item := range liveEscs {
+				seq := item.Seq
+				if seq == "" && item.Key != "" {
+					seq = item.Key
+				}
+				candID := ApprovalID(item.Host, item.Session, item.BlockID, "escalation", seq)
+				e.mu.RLock()
+				if mappedID, ok := e.escKeys[item.Key]; ok && item.Key != "" {
+					candID = mappedID
+				}
+				e.mu.RUnlock()
+				if candID == id {
+					stillLive = true
+					break
+				}
+			}
+			if !stillLive {
+				e.dismissStaleApproval(ctx, id, "cleared")
+				return PendingApproval{}, fmt.Errorf("%w: escalation %s is already cleared", ErrConflict, id)
+			}
+		}
+		if req.ExpectedHeadSHA != "" && snapshot.HeadSHA != "" && req.ExpectedHeadSHA != snapshot.HeadSHA {
+			return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match pinned %s", ErrConflict, req.ExpectedHeadSHA, snapshot.HeadSHA)
+		}
 	}
 
 	// Build and dispatch action.
@@ -511,6 +541,28 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 		e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: out})
 	}
 	return out, nil
+}
+
+func (e *ApprovalEngine) dismissStaleApproval(ctx context.Context, id, resolution string) {
+	now := e.cfg.Now()
+	e.mu.Lock()
+	ap, ok := e.approvals[id]
+	if !ok || ap.ResolvedAt != nil {
+		e.mu.Unlock()
+		return
+	}
+	ap.ResolvedAt = &now
+	ap.ResolvedVia = ResolvedViaRexTerminal
+	ap.Resolution = resolution
+	out := *ap
+	e.mu.Unlock()
+
+	if e.push != nil && out.PushSent {
+		_ = e.push.DismissApproval(ctx, out)
+	}
+	if e.sse != nil {
+		e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: out})
+	}
 }
 
 func formatRexResolutionInput(ap PendingApproval, req ResolveRequest) (string, error) {

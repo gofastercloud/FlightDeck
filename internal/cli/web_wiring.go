@@ -555,6 +555,12 @@ func (a *ActionDispatcherAdapter) rexBaseArgs(host string) []string {
 // Special single-byte control inputs (\x0b = Ctrl-K, \x1b = Esc) and bare \r
 // are dispatched directly via `rex send-key` without appending an extra Enter.
 func (a *ActionDispatcherAdapter) SendRexInput(ctx context.Context, host, session, blockID, input string) error {
+	if strings.TrimSpace(session) == "" {
+		return errors.New("cannot dispatch rex input: missing session")
+	}
+	if strings.TrimSpace(blockID) == "" {
+		return errors.New("cannot dispatch rex input: missing block_id")
+	}
 	r := a.runner()
 	switch input {
 	case "\x0b":

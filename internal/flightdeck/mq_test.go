@@ -1034,3 +1034,60 @@ func TestMQBisectCountAndOnBisect(t *testing.T) {
 		t.Fatalf("expected PR #2 ejected, got %+v", res.Ejected)
 	}
 }
+
+func TestRunMQ_YOLOSuppressesHumanApprovalAndEscalation(t *testing.T) {
+	dir := initTempGitRepo(t)
+	runGitTestCmd(t, dir, "checkout", "-b", "feat/gated")
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, dir, "add", "a.go")
+	runGitTestCmd(t, dir, "commit", "-m", "gated")
+	sha1 := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+	runGitTestCmd(t, dir, "checkout", "main")
+
+	runGitTestCmd(t, dir, "checkout", "-b", "feat/parked")
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTestCmd(t, dir, "add", "b.go")
+	runGitTestCmd(t, dir, "commit", "-m", "parked")
+	sha2 := runGitTestCmd(t, dir, "rev-parse", "HEAD")
+	runGitTestCmd(t, dir, "checkout", "main")
+
+	_ = SaveMQStore(dir, MQStore{
+		SchemaVersion: MQSchemaVersion,
+		BaseBranch:    "main",
+		Items: []MQItem{
+			{PRNumber: 1, TaskID: "t1", Branch: "feat/gated", HeadSHA: sha1, State: MQStateQueued, NeedsHumanAppr: true, ConflictFiles: []string{"a.go"}, EnqueuedAt: time.Now().UTC()},
+			{PRNumber: 2, TaskID: "t2", Branch: "feat/parked", HeadSHA: sha2, State: MQStateQueued, ConflictFiles: []string{"a.go"}, EnqueuedAt: time.Now().UTC().Add(time.Second)},
+		},
+	})
+
+	var notes []string
+	res, err := RunMQ(context.Background(), MQRunOptions{
+		Workdir:         dir,
+		Config:          MQConfig{MergePolicy: MergePolicyHumanApproval},
+		Once:            true,
+		SkipCriticCheck: true,
+		YOLO:            true,
+		GH:              &fakeGHRunner{},
+		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
+			return []CheckRunResult{{Command: "test", Passed: true}}, true
+		},
+		Notify: func(msg string) {
+			notes = append(notes, msg)
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunMQ YOLO: %v", err)
+	}
+	if len(res.Gated) != 0 {
+		t.Fatalf("expected YOLO to suppress human-approval gating, got %+v", res.Gated)
+	}
+	for _, n := range notes {
+		if strings.Contains(n, "[escalate]") {
+			t.Fatalf("expected no [escalate] notification in YOLO mode, got %q", n)
+		}
+	}
+}

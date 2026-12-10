@@ -301,6 +301,18 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 		t.Fatalf("unexpected CR rex calls: %+v", dispRunner.calls)
 	}
 
+	// Missing session or block_id fails fast before invoking rex.
+	dispRunner.calls = nil
+	if err := disp.SendRexInput(context.Background(), "local", "", "blk-1", "\x0b"); err == nil {
+		t.Fatal("expected error for missing session")
+	}
+	if err := disp.SendRexInput(context.Background(), "local", "FD-App", "", "\x0b"); err == nil {
+		t.Fatal("expected error for missing block_id")
+	}
+	if len(dispRunner.calls) != 0 {
+		t.Fatalf("expected 0 rex calls on validation failure, got %+v", dispRunner.calls)
+	}
+
 	if err := disp.SendEscalationReply(context.Background(), web.PendingApproval{
 		Host:    "local",
 		Session: "FD-App",

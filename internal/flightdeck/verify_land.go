@@ -41,6 +41,7 @@ type VerifyAndLandOptions struct {
 	MergePolicy    MergePolicy
 	Format         string // "yaml" (default) or "json"
 	DryRun         bool
+	YOLO           bool
 	Session        string
 	Contract       *AcceptanceContract
 	VerifyCommands []string
@@ -150,6 +151,11 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if err != nil {
 		receipt.Error = err.Error()
 		return receipt, err
+	}
+	yolo := opts.YOLO || ResolveYOLOEnv(getenv)
+	if yolo {
+		// Suppress non-safety-floor human-approval escalations in YOLO mode.
+		mergePolicy = MergePolicyAuto
 	}
 
 	viewPR := opts.ViewPR
@@ -344,6 +350,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		},
 		Once:            true,
 		SkipCriticCheck: true,
+		YOLO:            yolo,
 		VerifyCommands:  opts.VerifyCommands,
 		Session:         opts.Session,
 		Git:             opts.Git,
