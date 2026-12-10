@@ -2,10 +2,16 @@ package flightdeck
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 func TestBuildSessionCreateRequestAgy(t *testing.T) {
@@ -424,5 +430,232 @@ func TestResolveUpSessionEnv(t *testing.T) {
 				t.Fatalf("ResolveUpSessionEnv() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBuildSessionCreateRequestPortLeaseAndMaxParallel(t *testing.T) {
+	lease := PortLease{
+		Slot:     2,
+		BasePort: 20020,
+		Stride:   10,
+		Session:  "FD-Demo",
+	}
+	req := BuildSessionCreateRequest(
+		UpOptions{
+			MaxParallelBuilders: 4,
+			RunID:               "run-123",
+			PortLease:           &lease,
+			ScratchRoot:         "/tmp/fd-scratch",
+		},
+		"FD-Demo",
+		"/tmp/work/Demo",
+		"/usr/local/bin/flightdeck",
+		"cos-model",
+		"cto-model",
+		"worker-model",
+		"",
+		BackendAgy,
+		MergePolicyAuto,
+	)
+
+	outer := req.InitialWindows[0].Layout.Split
+	orch := outer.Before.Block
+	tests := outer.After.Split.After.Split.After.Block
+
+	if got := orch.Options.Env["FLIGHTDECK_MAX_PARALLEL_BUILDERS"]; got != "4" {
+		t.Fatalf("orch FLIGHTDECK_MAX_PARALLEL_BUILDERS = %q, want 4", got)
+	}
+	if got := orch.Options.Env["FLIGHTDECK_RUN_ID"]; got != "run-123" {
+		t.Fatalf("orch FLIGHTDECK_RUN_ID = %q, want run-123", got)
+	}
+	for k, want := range map[string]string{
+		"FLIGHTDECK_WORKTREE_SLOT": "2",
+		"FLIGHTDECK_PORT_BASE":     "20020",
+		"FLIGHTDECK_PORT_HTTP":     "20020",
+		"FLIGHTDECK_PORT_MCP":      "20021",
+		"FLIGHTDECK_PORT_METRICS":  "20022",
+		"FLIGHTDECK_SCRATCH_DIR":   "/tmp/fd-scratch/FD-Demo/2",
+	} {
+		if got := orch.Options.Env[k]; got != want {
+			t.Errorf("orch env[%s] = %q, want %q", k, got, want)
+		}
+		if got := tests.Options.Env[k]; got != want {
+			t.Errorf("tests env[%s] = %q, want %q", k, got, want)
+		}
+	}
+}
+
+func TestReconcileStartup(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	workdir := t.TempDir()
+	stateDir := t.TempDir()
+	scratchRoot := t.TempDir()
+
+	// Initialise a real git repo so EnsureGitInfoExclude is exercised.
+	if out, err := exec.Command("git", "init", workdir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, string(out))
+	}
+
+	// Pre-populate ledger with an active wave, expected pane, worktree, and enqueued PR.
+	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	store, _, err := ledger.Open(ledger.Options{Dir: ledgerDir})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	wavePayload, _ := json.Marshal(map[string]any{"wave": "w1", "panes": []string{"orchestrator", "agents"}})
+	if _, err := store.Append(ledger.Envelope{Type: ledger.EventWaveDispatched, Session: "FD-Test", Payload: wavePayload}); err != nil {
+		t.Fatal(err)
+	}
+	wtPayload, _ := json.Marshal(map[string]any{"path": "/missing/wt", "branch": "feat/x"})
+	if _, err := store.Append(ledger.Envelope{Type: ledger.EventWorktreeCreated, Session: "FD-Test", Payload: wtPayload}); err != nil {
+		t.Fatal(err)
+	}
+	mqPayload, _ := json.Marshal(map[string]any{"pr": 42})
+	if _, err := store.Append(ledger.Envelope{Type: ledger.EventMQEnqueued, Session: "FD-Test", Payload: mqPayload}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+
+	// Seed stale lease (missing worktree) and protected-PGID lease (must not be reaped).
+	stalePath := filepath.Join(stateDir, portLeasesFileName)
+	seedLeases := []PortLease{
+		{Slot: 0, BasePort: 25000, Stride: 10, Session: "FD-Old", WorktreePath: "/nonexistent/wt", PID: 99999, PGID: 0},
+		{Slot: 1, BasePort: 25010, Stride: 10, Session: "FD-Keep", WorktreePath: workdir, PID: 1234, PGID: 7777},
+	}
+	rawLeases, _ := json.Marshal(seedLeases)
+	if err := os.WriteFile(stalePath, rawLeases, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ReconcileStartup(StartupReconcileOptions{
+		Session:        "FD-Test",
+		Workdir:        workdir,
+		StateDir:       stateDir,
+		ScratchRoot:    scratchRoot,
+		ProtectedPGIDs: []int{7777},
+		ListRexPanes: func(string) ([]string, error) {
+			return []string{"orchestrator"}, nil // "agents" missing
+		},
+		ListWorktrees: func(string) ([]string, error) {
+			return []string{workdir}, nil // "/missing/wt" missing, workdir orphan
+		},
+		ListOpenPRs: func(string, time.Duration) ([]int, error) {
+			return []int{}, nil // PR 42 no longer open -> out-of-band merged
+		},
+		PortOptions: &PortLeaseOptions{
+			RangeStart: 25000,
+			Stride:     10,
+			MaxSlots:   10,
+			ProbePort:  func(int) error { return nil },
+			PGIDAlive:  func(pgid int) bool { return pgid == 7777 },
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileStartup: %v", err)
+	}
+
+	if !res.Report.HasActiveWave {
+		t.Errorf("expected HasActiveWave=true")
+	}
+	if !reflect.DeepEqual(res.Report.MissingPanes, []string{"agents"}) {
+		t.Errorf("MissingPanes = %v, want [agents]", res.Report.MissingPanes)
+	}
+	if !reflect.DeepEqual(res.Report.MissingWorktrees, []string{"/missing/wt"}) {
+		t.Errorf("MissingWorktrees = %v, want [/missing/wt]", res.Report.MissingWorktrees)
+	}
+	if !reflect.DeepEqual(res.Report.OutOfBandMergedPRs, []int{42}) {
+		t.Errorf("OutOfBandMergedPRs = %v, want [42]", res.Report.OutOfBandMergedPRs)
+	}
+	if !reflect.DeepEqual(res.ReapedSlots, []int{0}) {
+		t.Errorf("ReapedSlots = %v, want [0] (slot 1 protected)", res.ReapedSlots)
+	}
+	if !res.LeaseOK || res.Lease.Slot != 0 {
+		t.Fatalf("expected fresh lease on reaped slot 0, got %+v (ok=%v)", res.Lease, res.LeaseOK)
+	}
+	if res.EnvFilePath == "" {
+		t.Fatalf("expected .env.flightdeck to be written")
+	}
+	envData, err := os.ReadFile(res.EnvFilePath)
+	if err != nil {
+		t.Fatalf("read .env.flightdeck: %v", err)
+	}
+	if !strings.Contains(string(envData), "export FLIGHTDECK_PORT_BASE='25000'") {
+		t.Errorf("unexpected .env.flightdeck content:\n%s", string(envData))
+	}
+
+	// Offline gh pr list must skip cleanly without false out-of-band merges.
+	resOffline, err := ReconcileStartup(StartupReconcileOptions{
+		Session:     "FD-Test",
+		Workdir:     workdir,
+		StateDir:    stateDir,
+		ScratchRoot: scratchRoot,
+		ListRexPanes: func(string) ([]string, error) {
+			return []string{"orchestrator", "agents"}, nil
+		},
+		ListWorktrees: func(string) ([]string, error) {
+			return []string{workdir}, nil
+		},
+		ListOpenPRs: func(string, time.Duration) ([]int, error) {
+			return nil, errors.New("network unreachable")
+		},
+		PortOptions: &PortLeaseOptions{
+			RangeStart: 25000,
+			Stride:     10,
+			MaxSlots:   10,
+			ProbePort:  func(int) error { return nil },
+			PGIDAlive:  func(int) bool { return true },
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReconcileStartup offline: %v", err)
+	}
+	if len(resOffline.Report.OutOfBandMergedPRs) != 0 {
+		t.Errorf("offline gh check should not report out-of-band merged PRs, got %v", resOffline.Report.OutOfBandMergedPRs)
+	}
+}
+
+func TestRunInstallBackendAgyHooksAndAbsPath(t *testing.T) {
+	home := t.TempDir()
+	xdg := filepath.Join(t.TempDir(), "xdg")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+
+	if err := RunInstallBackend("", BackendAgy); err != nil {
+		t.Fatalf("RunInstallBackend: %v", err)
+	}
+
+	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
+	data, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatalf("read hooks.json: %v", err)
+	}
+	var parsed map[string]map[string][]struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal hooks.json: %v", err)
+	}
+	group := parsed["rex-osc7501"]
+	wantTimeouts := map[string]int{
+		"SessionStart":  10,
+		"PreInvocation": 10,
+		"PreToolUse":    5,
+		"Stop":          10,
+	}
+	for ev, wantTO := range wantTimeouts {
+		entries := group[ev]
+		if len(entries) != 1 {
+			t.Fatalf("%s: expected 1 entry, got %d", ev, len(entries))
+		}
+		if entries[0].Timeout != wantTO {
+			t.Errorf("%s: timeout = %d, want %d", ev, entries[0].Timeout, wantTO)
+		}
+		bin := extractCommandBinary(entries[0].Command)
+		if !filepath.IsAbs(bin) {
+			t.Errorf("%s: command binary %q is not absolute", ev, bin)
+		}
 	}
 }

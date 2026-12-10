@@ -2,14 +2,18 @@ package flightdeck
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 // MergePolicy controls CTO pull-request merge authority.
@@ -108,9 +112,13 @@ type UpOptions struct {
 	CosModel    string
 	CtoModel    string
 	WorkerModel string
-	TestCmd     string
-	BlinktAddr  string
-	SelfBin     string
+	TestCmd             string
+	BlinktAddr          string
+	SelfBin             string
+	MaxParallelBuilders int
+	RunID               string
+	PortLease           *PortLease
+	ScratchRoot         string
 }
 
 // DeriveSessionName computes FD-<repo> when session is empty.
@@ -217,6 +225,12 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	if opts.YOLO {
 		orchEnv["FLIGHTDECK_YOLO"] = "1"
 	}
+	if opts.MaxParallelBuilders > 0 {
+		orchEnv["FLIGHTDECK_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
+	}
+	if opts.RunID != "" {
+		orchEnv["FLIGHTDECK_RUN_ID"] = opts.RunID
+	}
 	var orchCmd []string
 	if backend == BackendClaude {
 		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
@@ -273,6 +287,15 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 			testsEnv = map[string]string{}
 		}
 		testsEnv["FLIGHTDECK_YOLO"] = "1"
+	}
+	if opts.PortLease != nil {
+		for k, v := range PortLeaseEnvMap(*opts.PortLease, opts.ScratchRoot) {
+			orchEnv[k] = v
+			if testsEnv == nil {
+				testsEnv = map[string]string{}
+			}
+			testsEnv[k] = v
+		}
 	}
 
 	return RexSessionCreateRequest{
@@ -443,6 +466,23 @@ func RunUp(opts UpOptions) error {
 		workerModel = defWorker
 	}
 
+	maxParallelBuilders := int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, os.Getenv))
+	opts.MaxParallelBuilders = maxParallelBuilders
+
+	if !opts.PM {
+		if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
+			Session:     session,
+			Workdir:     absDir,
+			ScratchRoot: opts.ScratchRoot,
+		}); recErr == nil && recRes.LeaseOK {
+			leaseCopy := recRes.Lease
+			opts.PortLease = &leaseCopy
+			if recRes.ScratchRoot != "" {
+				opts.ScratchRoot = recRes.ScratchRoot
+			}
+		}
+	}
+
 	// Atomically create the session layout via `rex api call session.create -`.
 	var req RexSessionCreateRequest
 	if opts.PM {
@@ -504,18 +544,19 @@ func RunUp(opts UpOptions) error {
 		role = "orchestrator"
 	}
 	_ = WriteSessionMeta(SessionMeta{
-		Session:     session,
-		Project:     opts.Project,
-		Role:        role,
-		Workspace:   absDir,
-		Repos:       repos,
-		Backend:     string(backend),
-		Yolo:        opts.YOLO,
-		CosModel:    cosModel,
-		CtoModel:    ctoModel,
-		WorkerModel: workerModel,
-		MergePolicy: string(mergePolicy),
-		UpdatedAt:   time.Now().UTC(),
+		Session:             session,
+		Project:             opts.Project,
+		Role:                role,
+		Workspace:           absDir,
+		Repos:               repos,
+		Backend:             string(backend),
+		Yolo:                opts.YOLO,
+		CosModel:            cosModel,
+		CtoModel:            ctoModel,
+		WorkerModel:         workerModel,
+		MergePolicy:         string(mergePolicy),
+		MaxParallelBuilders: maxParallelBuilders,
+		UpdatedAt:           time.Now().UTC(),
 	})
 
 	if opts.PM {
@@ -524,6 +565,261 @@ func RunUp(opts UpOptions) error {
 		fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
 	}
 	return nil
+}
+
+// StartupReconcileOptions configures ReconcileStartup for RunUp and tests.
+type StartupReconcileOptions struct {
+	Session        string
+	Workdir        string
+	StateDir       string
+	ScratchRoot    string
+	ProtectedPGIDs []int
+	Getenv         func(string) string
+	Now            func() time.Time
+	ListRexPanes   func(session string) ([]string, error)
+	ListWorktrees  func(workdir string) ([]string, error)
+	ListOpenPRs    func(workdir string, timeout time.Duration) ([]int, error)
+	PortOptions    *PortLeaseOptions
+}
+
+// StartupReconcileResult summarises the ledger, runtime reconciliation, orphan
+// lease reaping, and fresh port-block allocation performed by ReconcileStartup.
+type StartupReconcileResult struct {
+	LedgerDir   string
+	State       ledger.SnapshotState
+	Report      ledger.ReconcileReport
+	ReapedSlots []int
+	Lease       PortLease
+	LeaseOK     bool
+	EnvFilePath string
+	ScratchRoot string
+}
+
+// ReconcileStartup performs RFC-001 startup reconciliation for a workspace:
+//  1. Excludes `<workdir>/.flightdeck/` via `git rev-parse --git-path info/exclude`.
+//  2. Opens `internal/ledger` Store, replays snapshot+JSONL, and appends EventSessionStarted.
+//  3. Cross-checks live Rex panes, git worktrees, and open GitHub PRs via ledger.Reconcile.
+//  4. Reaps stale PortLeases (missing worktree or dead PGID, guarding protected PGIDs),
+//     acquires a fresh PortLease, and writes `<workdir>/.env.flightdeck`.
+func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, error) {
+	var res StartupReconcileResult
+
+	workdir := strings.TrimSpace(opts.Workdir)
+	if workdir == "" {
+		return res, errors.New("reconcile startup: workdir must not be empty")
+	}
+	absDir, err := filepath.Abs(workdir)
+	if err != nil {
+		return res, fmt.Errorf("reconcile startup: abs workdir: %w", err)
+	}
+	getenv := resolveGetenv(opts.Getenv)
+
+	// 1. Best-effort .flightdeck/ exclusion in Git info/exclude.
+	_ = EnsureGitInfoExclude(absDir, ".flightdeck/")
+
+	// 2. Open ledger Store, replay state, and record SESSION_STARTED.
+	ledgerDir := filepath.Join(absDir, ".flightdeck")
+	res.LedgerDir = ledgerDir
+	fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", absDir, EnvLedgerFsync, DefaultLedgerFsync, getenv))
+	compactEvery := int(ResolveInt64Config(0, absDir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, getenv))
+
+	store, _, err := ledger.Open(ledger.Options{
+		Dir:          ledgerDir,
+		Fsync:        fsyncPolicy,
+		CompactEvery: compactEvery,
+		Now:          opts.Now,
+	})
+	if err == nil {
+		defer func() { _ = store.Close() }()
+		state, _, _, replayErr := store.Replay()
+		if replayErr == nil {
+			res.State = state
+		}
+		payload, _ := json.Marshal(map[string]string{
+			"session": opts.Session,
+			"workdir": absDir,
+		})
+		_, _ = store.Append(ledger.Envelope{
+			Type:    ledger.EventSessionStarted,
+			Session: opts.Session,
+			Payload: payload,
+		})
+	}
+
+	// 3. Cross-check live Rex panes, git worktrees, and open GitHub PRs.
+	listPanes := opts.ListRexPanes
+	if listPanes == nil {
+		listPanes = defaultListRexPanes
+	}
+	panes, _ := listPanes(opts.Session)
+
+	listWorktrees := opts.ListWorktrees
+	if listWorktrees == nil {
+		listWorktrees = defaultListGitWorktrees
+	}
+	worktrees, _ := listWorktrees(absDir)
+
+	ghTimeout := ResolveDurationConfig(nil, absDir, EnvReconcileGHTimeout, DefaultReconcileGHTimeout, false, getenv)
+	listOpenPRs := opts.ListOpenPRs
+	if listOpenPRs == nil {
+		listOpenPRs = defaultListOpenPRs
+	}
+	var openPRs []int
+	if prs, prErr := listOpenPRs(absDir, ghTimeout); prErr == nil {
+		openPRs = prs
+	}
+
+	res.Report = ledger.Reconcile(res.State, ledger.ObservedRuntime{
+		LivePanes: panes,
+		Worktrees: worktrees,
+		OpenPRs:   openPRs,
+	})
+
+	// 4. Reap stale port leases (missing worktree or dead PGID) and acquire a fresh lease.
+	leaseOpts := PortLeaseOptions{
+		Session:        opts.Session,
+		WorktreePath:   absDir,
+		ProtectedPGIDs: opts.ProtectedPGIDs,
+		StateDir:       opts.StateDir,
+		ScratchRoot:    opts.ScratchRoot,
+		Getenv:         getenv,
+		Now:            opts.Now,
+	}
+	if opts.PortOptions != nil {
+		leaseOpts = *opts.PortOptions
+		if leaseOpts.Session == "" {
+			leaseOpts.Session = opts.Session
+		}
+		if leaseOpts.WorktreePath == "" {
+			leaseOpts.WorktreePath = absDir
+		}
+		if leaseOpts.StateDir == "" {
+			leaseOpts.StateDir = opts.StateDir
+		}
+		if leaseOpts.ScratchRoot == "" {
+			leaseOpts.ScratchRoot = opts.ScratchRoot
+		}
+		if len(leaseOpts.ProtectedPGIDs) == 0 {
+			leaseOpts.ProtectedPGIDs = opts.ProtectedPGIDs
+		}
+		if leaseOpts.Getenv == nil {
+			leaseOpts.Getenv = getenv
+		}
+		if leaseOpts.Now == nil {
+			leaseOpts.Now = opts.Now
+		}
+	}
+
+	scratchRoot := leaseOpts.scratchRoot()
+	res.ScratchRoot = scratchRoot
+
+	if existingLeases, listErr := ListPortLeases(leaseOpts); listErr == nil {
+		for _, l := range existingLeases {
+			staleWT := l.WorktreePath != "" && !leaseOpts.pathExists(l.WorktreePath)
+			stalePGID := l.PGID > 1 && !leaseOpts.pgidAlive(l.PGID)
+			if !staleWT && !stalePGID {
+				continue
+			}
+			if isProtectedPGID(l.PGID, leaseOpts.ProtectedPGIDs) {
+				continue
+			}
+			if l.PGID > 1 {
+				_, _ = ReapAndReleaseLease(leaseOpts, l, leaseOpts.ProtectedPGIDs)
+			} else {
+				_ = ReleasePortLease(leaseOpts, l.Slot)
+			}
+			res.ReapedSlots = append(res.ReapedSlots, l.Slot)
+		}
+	}
+
+	lease, err := AcquirePortLease(leaseOpts)
+	if err == nil {
+		res.Lease = lease
+		res.LeaseOK = true
+		if envPath, envErr := WriteWorktreeEnvFile(absDir, PortLeaseEnvMap(lease, scratchRoot)); envErr == nil {
+			res.EnvFilePath = envPath
+		}
+	}
+
+	return res, nil
+}
+
+func defaultListRexPanes(session string) ([]string, error) {
+	if strings.TrimSpace(session) == "" {
+		return nil, nil
+	}
+	out, err := exec.Command("rex", "--autostart=false", "ls", "--json").Output()
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Sessions []struct {
+			Label  string `json:"label"`
+			Blocks []struct {
+				Label string `json:"label"`
+			} `json:"blocks"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, err
+	}
+	for _, s := range resp.Sessions {
+		if s.Label == session {
+			panes := make([]string, 0, len(s.Blocks))
+			for _, b := range s.Blocks {
+				if b.Label != "" {
+					panes = append(panes, b.Label)
+				}
+			}
+			return panes, nil
+		}
+	}
+	return nil, nil
+}
+
+func defaultListGitWorktrees(workdir string) ([]string, error) {
+	out, err := exec.Command("git", "-C", workdir, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		return nil, err
+	}
+	var worktrees []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "worktree ") {
+			wt := strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
+			if wt != "" {
+				worktrees = append(worktrees, wt)
+			}
+		}
+	}
+	return worktrees, nil
+}
+
+func defaultListOpenPRs(workdir string, timeout time.Duration) ([]int, error) {
+	if timeout <= 0 {
+		timeout = DefaultReconcileGHTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--state", "open", "--json", "number")
+	cmd.Dir = workdir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var prs []struct {
+		Number int `json:"number"`
+	}
+	if err := json.Unmarshal(out, &prs); err != nil {
+		return nil, err
+	}
+	nums := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		if pr.Number > 0 {
+			nums = append(nums, pr.Number)
+		}
+	}
+	return nums, nil
 }
 
 // ListOptions configures RunListWithOptions.
@@ -608,7 +904,16 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 		return err
 	}
 	if selfBin == "" {
-		selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
+			if resolvedExe, symErr := filepath.EvalSymlinks(exe); symErr == nil && resolvedExe != "" {
+				selfBin = resolvedExe
+			} else {
+				selfBin = exe
+			}
+		}
+		if selfBin == "" {
+			selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+		}
 	}
 
 	if resolved == BackendClaude {
@@ -644,13 +949,16 @@ func RunInstallBackend(selfBin string, backend Backend) error {
 
 	hooks["rex-osc7501"] = map[string]any{
 		"SessionStart": []map[string]any{
-			{"type": "command", "command": selfBin + " hook session-start", "timeout": 5},
+			{"type": "command", "command": selfBin + " hook session-start", "timeout": 10},
 		},
 		"PreInvocation": []map[string]any{
-			{"type": "command", "command": selfBin + " hook working", "timeout": 5},
+			{"type": "command", "command": selfBin + " hook working", "timeout": 10},
+		},
+		"PreToolUse": []map[string]any{
+			{"type": "command", "command": selfBin + " hook pre-tool-use", "timeout": 5},
 		},
 		"Stop": []map[string]any{
-			{"type": "command", "command": selfBin + " hook stop", "timeout": 5},
+			{"type": "command", "command": selfBin + " hook stop", "timeout": 10},
 		},
 	}
 
