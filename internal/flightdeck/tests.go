@@ -19,31 +19,6 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/rexosc"
 )
 
-// readFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
-func readFlightdeckEnvKey(workdir, key string) string {
-	data, err := os.ReadFile(filepath.Join(workdir, ".flightdeck.env"))
-	if err != nil {
-		return ""
-	}
-	prefix := key + "="
-	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
-		if !strings.HasPrefix(line, prefix) {
-			continue
-		}
-		val := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		return strings.TrimSpace(val)
-	}
-	return ""
-}
-
 // DetectTestCommand picks the right test command for workdir.
 // Precedence: explicit override -> .flightdeck.env -> scripts/flightdeck_test.sh ->
 // scripts/test.sh -> Makefile (test:) -> go.mod -> pytest -> package.json.
@@ -51,7 +26,7 @@ func DetectTestCommand(workdir, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override)
 	}
-	if envCmd := readFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
+	if envCmd := ReadFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
 		return envCmd
 	}
 	isExec := func(rel string) bool {
@@ -161,7 +136,7 @@ func defaultTestTimeoutFor(goos, goarch, workdir string, getenv func(string) str
 		}
 	}
 	if workdir != "" {
-		if v := strings.TrimSpace(readFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_TIMEOUT")); v != "" {
+		if v := strings.TrimSpace(ReadFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_TIMEOUT")); v != "" {
 			if d, err := time.ParseDuration(v); err == nil && d > 0 {
 				return d
 			}
@@ -346,23 +321,27 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 // FormatTestStatusOSC formats a TestResult as a Rex OSC 7501 status sequence
 // for app=flightdeck-tests.
 func FormatTestStatusOSC(res TestResult) string {
+	title := formatTestStatusTitle(res)
 	switch res.Status {
 	case "RUNNING":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "working",
 			App:   "flightdeck-tests",
+			Title: title,
 			Msg:   res.Cmd,
 		})
 	case "PASS":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "done",
 			App:   "flightdeck-tests",
+			Title: title,
 			Msg:   fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond)),
 		})
 	case "TIMEOUT":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "blocked",
 			App:   "flightdeck-tests",
+			Title: title,
 			Msg:   fmt.Sprintf("TIMEOUT (%s)", res.Duration.Round(100*time.Millisecond)),
 		})
 	case "FAIL":
@@ -373,15 +352,93 @@ func FormatTestStatusOSC(res TestResult) string {
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "error",
 			App:   "flightdeck-tests",
+			Title: title,
 			Msg:   msg,
 		})
 	default:
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "idle",
 			App:   "flightdeck-tests",
+			Title: title,
 			Msg:   "no test runner",
 		})
 	}
+}
+
+func formatTestStatusTitle(res TestResult) string {
+	var parts []string
+	if !res.LastRun.IsZero() {
+		parts = append(parts, "at="+res.LastRun.UTC().Format(time.RFC3339))
+	}
+	if res.Status == "FAIL" {
+		if pkgHint := summariseFailingPackages(res.Output); pkgHint != "" {
+			parts = append(parts, "fail="+pkgHint)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return rexosc.SanitiseSingleLine(strings.Join(parts, ";"), 192)
+}
+
+func summariseFailingPackages(output string) string {
+	var pkgs []string
+	seen := make(map[string]bool)
+	var firstTest string
+
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if firstTest == "" && strings.HasPrefix(line, "--- FAIL:") {
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "--- FAIL:"))
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				firstTest = fields[0]
+			}
+			continue
+		}
+
+		var target string
+		switch {
+		case strings.HasPrefix(line, "FAIL\t") || strings.HasPrefix(line, "FAIL "):
+			if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "FAIL" {
+				target = fields[1]
+			}
+		case strings.HasPrefix(line, "FAILED "):
+			if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "FAILED" {
+				target, _, _ = strings.Cut(fields[1], "::")
+			}
+		}
+		if target == "" || strings.HasPrefix(target, "[") {
+			continue
+		}
+		short := shortenPackagePath(target)
+		if short != "" && !seen[short] {
+			seen[short] = true
+			pkgs = append(pkgs, short)
+		}
+	}
+
+	if len(pkgs) == 0 {
+		return firstTest
+	}
+	if len(pkgs) == 1 {
+		return pkgs[0]
+	}
+	return fmt.Sprintf("%s (+%d)", pkgs[0], len(pkgs)-1)
+}
+
+func shortenPackagePath(target string) string {
+	target = strings.TrimPrefix(strings.TrimSpace(target), "./")
+	if target == "" {
+		return ""
+	}
+	parts := strings.Split(target, "/")
+	if len(parts) > 2 {
+		return strings.Join(parts[len(parts)-2:], "/")
+	}
+	return target
 }
 
 func summariseTestFailure(output string) string {

@@ -48,7 +48,7 @@ func ResolveProject(explicit, workdir string, getenv func(string) string) (strin
 		if dir == "" {
 			dir = "."
 		}
-		raw = strings.TrimSpace(readFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"))
+		raw = strings.TrimSpace(ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"))
 	}
 	if raw == "" {
 		return "", nil
@@ -355,8 +355,10 @@ type FleetSession struct {
 	WaitingWorkers int      `json:"waiting_workers"`
 	TotalWorkers   int      `json:"total_workers"`
 	OpenPRs        int      `json:"open_prs"`               // -1 if unknown
-	TestsStatus    string   `json:"tests_status,omitempty"` // PASS | FAIL | TIMEOUT | RUNNING | NONE
-	Escalation     string   `json:"escalation,omitempty"`
+	TestsStatus    string     `json:"tests_status,omitempty"`   // PASS | FAIL | TIMEOUT | RUNNING | NONE
+	TestsDetail    string     `json:"tests_detail,omitempty"`   // failing package/count hint (e.g. "pkg/foo (+1)")
+	TestsLastRun   *time.Time `json:"tests_last_run,omitempty"` // timestamp of last test run, if known
+	Escalation     string     `json:"escalation,omitempty"`
 	LatestStatus   string   `json:"latest_status,omitempty"`
 	UnreadMessages int      `json:"unread_messages,omitempty"`
 }
@@ -585,8 +587,10 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 
 		if testsID := blocks["tests"]; testsID != "" {
 			if raw, err := runner.BlockMethod(host, rs.Label, testsID, "program_status"); err == nil {
-				if status := parseTestsProgramStatus(raw); status != "" {
+				if status, detail, lastRun := parseTestsProgramStatusInfo(raw); status != "" {
 					fs.TestsStatus = status
+					fs.TestsDetail = detail
+					fs.TestsLastRun = lastRun
 				}
 			}
 		}
@@ -742,9 +746,11 @@ type programStatusRecord struct {
 	ID    string `json:"id"`
 	State string `json:"state"`
 	Kind  string `json:"kind"`
-	App   string `json:"app"`
-	Title string `json:"title"`
-	Msg   string `json:"msg"`
+	App       string `json:"app"`
+	Title     string `json:"title"`
+	Msg       string `json:"msg"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
 }
 
 var (
@@ -835,11 +841,16 @@ func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
 }
 
 func parseTestsProgramStatus(raw []byte) string {
+	status, _, _ := parseTestsProgramStatusInfo(raw)
+	return status
+}
+
+func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *time.Time) {
 	var resp struct {
 		Records []programStatusRecord `json:"records"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return ""
+		return "", "", nil
 	}
 	for _, rec := range resp.Records {
 		if rec.App != "flightdeck-tests" {
@@ -847,18 +858,59 @@ func parseTestsProgramStatus(raw []byte) string {
 		}
 		switch rec.State {
 		case "done":
-			return "PASS"
+			status = "PASS"
 		case "error":
-			return "FAIL"
+			status = "FAIL"
 		case "blocked":
-			return "TIMEOUT"
+			status = "TIMEOUT"
 		case "working":
-			return "RUNNING"
+			status = "RUNNING"
 		case "idle":
-			return "NONE"
+			status = "NONE"
+		default:
+			continue
 		}
+
+		for _, part := range strings.Split(rec.Title, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			switch k {
+			case "at":
+				if lastRun == nil {
+					if parsed, err := time.Parse(time.RFC3339Nano, v); err == nil {
+						t := parsed.UTC()
+						lastRun = &t
+					}
+				}
+			case "fail":
+				if detail == "" {
+					detail = v
+				}
+			}
+		}
+
+		if lastRun == nil {
+			for _, ts := range []string{rec.UpdatedAt, rec.Timestamp} {
+				if ts = strings.TrimSpace(ts); ts != "" {
+					if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+						t := parsed.UTC()
+						lastRun = &t
+						break
+					}
+				}
+			}
+		}
+
+		if status == "FAIL" && detail == "" {
+			detail = summariseFailingPackages(rec.Msg)
+		}
+		return status, detail, lastRun
 	}
-	return ""
+	return "", "", nil
 }
 
 func parseOpenPRCount(capture string) int {
@@ -881,8 +933,77 @@ func parseOpenPRCount(capture string) int {
 	return -1
 }
 
+// FleetStatusRenderOptions configures RenderFleetStatusWithOptions.
+type FleetStatusRenderOptions struct {
+	Verbose    bool
+	Now        time.Time     // defaults to report.GeneratedAt or time.Now()
+	StaleAfter time.Duration // <=0 resolves via ResolveDurationConfig(nil, Workdir, EnvTestsStaleAfter, DefaultTestsStaleAfter, false, Getenv)
+	Workdir    string
+	Getenv     func(string) string
+}
+
+func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter time.Duration, workdir string, getenv func(string) string) (time.Time, time.Duration) {
+	if now.IsZero() {
+		if !report.GeneratedAt.IsZero() {
+			now = report.GeneratedAt
+		} else {
+			now = time.Now()
+		}
+	}
+	if staleAfter <= 0 {
+		staleAfter = ResolveDurationConfig(nil, workdir, EnvTestsStaleAfter, DefaultTestsStaleAfter, false, getenv)
+	}
+	return now, staleAfter
+}
+
+func formatRelativeAge(now, then time.Time) string {
+	d := now.Sub(then)
+	if d < time.Minute {
+		return "<1m ago"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+}
+
+func formatTestsContext(s FleetSession, now time.Time, staleAfter time.Duration) (text string, stale bool) {
+	if s.TestsStatus == "" {
+		return "-", false
+	}
+	if s.TestsStatus != "FAIL" && s.TestsStatus != "TIMEOUT" {
+		return s.TestsStatus, false
+	}
+	var parts []string
+	if s.TestsStatus == "FAIL" {
+		if d := strings.TrimSpace(s.TestsDetail); d != "" {
+			parts = append(parts, d)
+		}
+	}
+	if s.TestsLastRun != nil && !now.Before(*s.TestsLastRun) {
+		parts = append(parts, formatRelativeAge(now, *s.TestsLastRun))
+		if staleAfter > 0 && now.Sub(*s.TestsLastRun) >= staleAfter {
+			stale = true
+			parts = append(parts, "stale")
+		}
+	}
+	if len(parts) == 0 {
+		return s.TestsStatus, false
+	}
+	return fmt.Sprintf("%s (%s)", s.TestsStatus, strings.Join(parts, ", ")), stale
+}
+
 // RenderFleetStatus renders a clean plain-text table for `flightdeck fleet status`.
 func RenderFleetStatus(report FleetReport) string {
+	return RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{})
+}
+
+// RenderFleetStatusWithOptions renders a plain-text table for `flightdeck fleet status`
+// with optional verbose test context and configurable staleness thresholds.
+func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOptions) string {
 	var b strings.Builder
 	if len(report.Sessions) == 0 {
 		if report.Project != "" {
@@ -894,9 +1015,31 @@ func RenderFleetStatus(report FleetReport) string {
 		return b.String()
 	}
 
-	fmt.Fprintf(&b, "%-12s %-18s %-14s %-12s %-15s %-8s %-5s %-8s %s\n",
+	now, staleAfter := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.Workdir, opts.Getenv)
+	testsTexts := make([]string, len(report.Sessions))
+	testsColW := 8
+	for i, s := range report.Sessions {
+		tests := s.TestsStatus
+		if tests == "" {
+			tests = "-"
+		}
+		if opts.Verbose {
+			if s.TestsStatus == "PASS" && s.TestsLastRun != nil && !now.Before(*s.TestsLastRun) {
+				tests = fmt.Sprintf("PASS (%s)", formatRelativeAge(now, *s.TestsLastRun))
+			} else {
+				tests, _ = formatTestsContext(s, now, staleAfter)
+			}
+			if w := len([]rune(tests)); w > testsColW {
+				testsColW = w
+			}
+		}
+		testsTexts[i] = tests
+	}
+
+	rowFmt := fmt.Sprintf("%%-12s %%-18s %%-14s %%-12s %%-15s %%-8s %%-5s %%-%ds %%s\n", testsColW)
+	fmt.Fprintf(&b, rowFmt,
 		"HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "TESTS", "STATUS / ALERT")
-	for _, s := range report.Sessions {
+	for i, s := range report.Sessions {
 		proj := s.Project
 		if proj == "" {
 			proj = "-"
@@ -906,12 +1049,8 @@ func RenderFleetStatus(report FleetReport) string {
 		if s.OpenPRs >= 0 {
 			prs = strconv.Itoa(s.OpenPRs)
 		}
-		tests := s.TestsStatus
-		if tests == "" {
-			tests = "-"
-		}
 		detail := formatStatusOrAlert(s)
-		fmt.Fprintf(&b, "%-12s %-18s %-14s %-12s %-15s %-8s %-5s %-8s %s\n",
+		fmt.Fprintf(&b, rowFmt,
 			truncateFleetCol(s.Host, 12),
 			truncateFleetCol(s.Session, 18),
 			truncateFleetCol(proj, 14),
@@ -919,7 +1058,7 @@ func RenderFleetStatus(report FleetReport) string {
 			truncateFleetCol(s.State, 15),
 			agents,
 			prs,
-			tests,
+			testsTexts[i],
 			detail,
 		)
 	}
@@ -954,9 +1093,13 @@ func AggregateFleetWorkers(report FleetReport) FleetWorkerSummary {
 
 // FleetDashRenderOptions configures RenderFleetDashWithOptions.
 type FleetDashRenderOptions struct {
-	Width   int
-	Backend Backend
-	Quota   *dash.QuotaSnapshot
+	Width      int
+	Backend    Backend
+	Quota      *dash.QuotaSnapshot
+	Now        time.Time
+	StaleAfter time.Duration
+	Workdir    string
+	Getenv     func(string) string
 }
 
 // RenderFleetDash renders a 1-row-per-session ANSI dashboard for `flightdeck fleet dash`.
@@ -972,6 +1115,29 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		width = 100
 	}
 	cols := computeFleetCols(width)
+	now, staleAfter := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.Workdir, opts.Getenv)
+	testsTexts := make([]string, len(report.Sessions))
+	testsStale := make([]bool, len(report.Sessions))
+	maxTestsLen := 0
+	for i, s := range report.Sessions {
+		txt, stale := formatTestsContext(s, now, staleAfter)
+		testsTexts[i] = txt
+		testsStale[i] = stale
+		if s.TestsStatus == "FAIL" || s.TestsStatus == "TIMEOUT" {
+			if l := len([]rune(txt)); l > 7 && l > maxTestsLen {
+				maxTestsLen = l
+			}
+		}
+	}
+	if width >= 110 && maxTestsLen > cols.tests {
+		targetTests := minInt(maxTestsLen, 26)
+		if avail := cols.status - 18; avail > 0 {
+			if grow := minInt(targetTests-cols.tests, avail); grow > 0 {
+				cols.tests += grow
+				cols.status -= grow
+			}
+		}
+	}
 	var b strings.Builder
 	projLabel := report.Project
 	if projLabel == "" {
@@ -1051,20 +1217,37 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		b.WriteString(dash.ClipVisible(headerRow, width) + "\n")
 		dataFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s %%-%ds %%-%ds %%s %%s",
 			cols.host, cols.session, cols.role, cols.agents, cols.prs)
-		for _, s := range report.Sessions {
+		for i, s := range report.Sessions {
 			agents := truncateFleetCol(formatAgentsSummary(s), cols.agents)
 			prs := "-"
 			if s.OpenPRs >= 0 {
 				prs = strconv.Itoa(s.OpenPRs)
 			}
 			prs = truncateFleetCol(prs, cols.prs)
-			tests := s.TestsStatus
-			if tests == "" {
-				tests = "-"
+			testsDisplay := testsTexts[i]
+			extraTestAlert := ""
+			if (s.TestsStatus == "FAIL" || s.TestsStatus == "TIMEOUT") &&
+				testsDisplay != s.TestsStatus &&
+				cols.tests <= 10 &&
+				len([]rune(testsDisplay)) > cols.tests {
+				if testsStale[i] {
+					testsDisplay = s.TestsStatus + "*"
+				} else {
+					testsDisplay = s.TestsStatus
+				}
+				extraTestAlert = testsTexts[i]
 			}
 			stateCell := formatANSIState(s.State, cols.state)
-			testsCell := formatANSITests(tests, cols.tests)
-			detail := truncateFleetCol(formatStatusOrAlert(s), cols.status)
+			testsCell := formatANSITests(testsDisplay, s.TestsStatus, testsStale[i], cols.tests)
+			alertText := formatStatusOrAlert(s)
+			if extraTestAlert != "" {
+				if alertText == "-" {
+					alertText = extraTestAlert
+				} else {
+					alertText = extraTestAlert + " · " + alertText
+				}
+			}
+			detail := truncateFleetCol(alertText, cols.status)
 			if s.State == "approval_needed" {
 				detail = "\033[33m" + detail + "\033[0m"
 			} else if s.UnreadMessages > 0 {
@@ -1139,7 +1322,7 @@ func computeFleetCols(width int) fleetCols {
 		tests:   7,
 	}
 	const seps = 7
-	const minStatus = 12
+	const minStatus = 16
 	fixed := func() int {
 		return c.host + c.session + c.role + c.state + c.agents + c.prs + c.tests + seps
 	}
@@ -1207,7 +1390,7 @@ func formatStatusOrAlert(s FleetSession) string {
 		base = singleLineSummary(s.LatestStatus, 60)
 	}
 	if s.UnreadMessages > 0 {
-		badge := fmt.Sprintf("%d unread", s.UnreadMessages)
+		badge := fmt.Sprintf("inbox: %d unread", s.UnreadMessages)
 		if base == "" {
 			return badge
 		}
@@ -1239,14 +1422,20 @@ func formatANSIState(state string, width int) string {
 	return colour + padded + "\033[0m"
 }
 
-func formatANSITests(tests string, width int) string {
-	padded := padVisible(truncateFleetCol(tests, width), width)
-	switch tests {
+func formatANSITests(display, status string, stale bool, width int) string {
+	padded := padVisible(truncateFleetCol(display, width), width)
+	switch status {
 	case "PASS":
 		return "\033[32m" + padded + "\033[0m"
 	case "FAIL":
+		if stale {
+			return "\033[2;31m" + padded + "\033[0m"
+		}
 		return "\033[31m" + padded + "\033[0m"
 	case "TIMEOUT":
+		if stale {
+			return "\033[2;33m" + padded + "\033[0m"
+		}
 		return "\033[33m" + padded + "\033[0m"
 	case "RUNNING":
 		return "\033[36m" + padded + "\033[0m"
