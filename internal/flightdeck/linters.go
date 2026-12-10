@@ -507,6 +507,62 @@ func builtinLinterAdapters(workdir string, lookPath func(string) (string, error)
 			runner:   runner,
 			timeout:  timeout,
 		},
+		&pythonPytestAdapter{
+			runner:  runner,
+			timeout: timeout,
+		},
+		&builtinCommandAdapter{
+			name:     "cargo-check",
+			severity: SeverityBlocking,
+			bin:      "cargo",
+			args:     []string{"check", "--message-format=short"},
+			detect:   detectCargoManifest,
+			runner:   runner,
+			timeout:  timeout,
+		},
+		&builtinCommandAdapter{
+			name:     "cargo-clippy",
+			severity: SeverityAdvisory,
+			bin:      "cargo",
+			args:     []string{"clippy", "--message-format=short"},
+			detect:   detectCargoManifest,
+			runner:   runner,
+			timeout:  timeout,
+		},
+		&rustfmtAdapter{
+			workdir: workdir,
+			runner:  runner,
+			timeout: timeout,
+		},
+		&javaBuildAdapter{
+			name:         "maven-compile",
+			workdir:      workdir,
+			manifestFile: "pom.xml",
+			wrapperBin:   "mvnw",
+			fallbackBin:  "mvn",
+			args:         []string{"-B", "-q", "test-compile"},
+			runner:       runner,
+			timeout:      timeout,
+		},
+		&javaBuildAdapter{
+			name:         "gradle-check",
+			workdir:      workdir,
+			manifestFile: "build.gradle",
+			altManifest:  "build.gradle.kts",
+			wrapperBin:   "gradlew",
+			fallbackBin:  "gradle",
+			args:         []string{"compileJava", "--quiet"},
+			runner:       runner,
+			timeout:      timeout,
+		},
+		&javaCheckstyleAdapter{
+			runner:  runner,
+			timeout: timeout,
+		},
+		&javaSpotbugsAdapter{
+			runner:  runner,
+			timeout: timeout,
+		},
 	}
 }
 
@@ -805,6 +861,239 @@ func (a *tscAdapter) Run(ctx context.Context, workdir string, _ []string) (Linte
 		bin = "tsc"
 	}
 	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, []string{"--noEmit"}, "line", a.runner, a.timeout)
+}
+
+type pythonPytestAdapter struct {
+	runner   LinterCommandRunner
+	timeout  time.Duration
+	resolved string
+}
+
+func (a *pythonPytestAdapter) Name() string              { return "pytest" }
+func (a *pythonPytestAdapter) Severity() FindingSeverity { return SeverityAdvisory }
+func (a *pythonPytestAdapter) Detect(workdir string) bool {
+	return detectPythonRepo(workdir) && hasPythonTests(workdir)
+}
+func (a *pythonPytestAdapter) Available(lookPath func(string) (string, error)) bool {
+	p, err := lookPath("pytest")
+	if err != nil || strings.TrimSpace(p) == "" {
+		return false
+	}
+	a.resolved = p
+	return true
+}
+func (a *pythonPytestAdapter) Run(ctx context.Context, workdir string, files []string) (LinterResult, error) {
+	if len(files) > 0 && len(filterFilesByExt(files, ".py")) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .py files",
+		}, nil
+	}
+	bin := a.resolved
+	if bin == "" {
+		bin = "pytest"
+	}
+	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, []string{"-q"}, "line", a.runner, a.timeout)
+}
+
+type rustfmtAdapter struct {
+	workdir  string
+	runner   LinterCommandRunner
+	timeout  time.Duration
+	useCargo bool
+	resolved string
+}
+
+func (a *rustfmtAdapter) Name() string               { return "rustfmt-check" }
+func (a *rustfmtAdapter) Severity() FindingSeverity  { return SeverityAdvisory }
+func (a *rustfmtAdapter) Detect(workdir string) bool { return detectRustRepo(workdir) }
+func (a *rustfmtAdapter) Available(lookPath func(string) (string, error)) bool {
+	if detectCargoManifest(a.workdir) {
+		if p, err := lookPath("cargo"); err == nil && strings.TrimSpace(p) != "" {
+			a.useCargo = true
+			a.resolved = p
+			return true
+		}
+	}
+	if p, err := lookPath("rustfmt"); err == nil && strings.TrimSpace(p) != "" {
+		a.useCargo = false
+		a.resolved = p
+		return true
+	}
+	return false
+}
+func (a *rustfmtAdapter) Run(ctx context.Context, workdir string, files []string) (LinterResult, error) {
+	rsFiles := filterFilesByExt(files, ".rs")
+	if len(files) > 0 && len(rsFiles) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .rs files",
+		}, nil
+	}
+	if a.useCargo {
+		bin := a.resolved
+		if bin == "" {
+			bin = "cargo"
+		}
+		return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, []string{"fmt", "--", "--check"}, "line", a.runner, a.timeout)
+	}
+	if len(rsFiles) == 0 {
+		rsFiles = discoverFilesByExt(workdir, []string{".rs"})
+	}
+	if len(rsFiles) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .rs files",
+		}, nil
+	}
+	bin := a.resolved
+	if bin == "" {
+		bin = "rustfmt"
+	}
+	args := append([]string{"--check"}, rsFiles...)
+	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, args, "line", a.runner, a.timeout)
+}
+
+type javaBuildAdapter struct {
+	name         string
+	workdir      string
+	manifestFile string
+	altManifest  string
+	wrapperBin   string
+	fallbackBin  string
+	args         []string
+	runner       LinterCommandRunner
+	timeout      time.Duration
+	resolved     string
+}
+
+func (a *javaBuildAdapter) Name() string              { return a.name }
+func (a *javaBuildAdapter) Severity() FindingSeverity { return SeverityBlocking }
+func (a *javaBuildAdapter) Detect(workdir string) bool {
+	if fileExists(filepath.Join(workdir, a.manifestFile)) {
+		return true
+	}
+	return a.altManifest != "" && fileExists(filepath.Join(workdir, a.altManifest))
+}
+func (a *javaBuildAdapter) Available(lookPath func(string) (string, error)) bool {
+	if a.wrapperBin != "" && a.workdir != "" {
+		wrapperPath := filepath.Join(a.workdir, a.wrapperBin)
+		if info, err := os.Stat(wrapperPath); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			a.resolved = wrapperPath
+			return true
+		}
+	}
+	if lookPath != nil {
+		if p, err := lookPath(a.fallbackBin); err == nil && strings.TrimSpace(p) != "" {
+			a.resolved = p
+			return true
+		}
+	}
+	return false
+}
+func (a *javaBuildAdapter) Run(ctx context.Context, workdir string, _ []string) (LinterResult, error) {
+	bin := a.resolved
+	if bin == "" {
+		bin = a.fallbackBin
+	}
+	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, a.args, "line", a.runner, a.timeout)
+}
+
+type javaCheckstyleAdapter struct {
+	runner   LinterCommandRunner
+	timeout  time.Duration
+	resolved string
+}
+
+func (a *javaCheckstyleAdapter) Name() string              { return "checkstyle" }
+func (a *javaCheckstyleAdapter) Severity() FindingSeverity { return SeverityAdvisory }
+func (a *javaCheckstyleAdapter) Detect(workdir string) bool {
+	return detectJavaRepo(workdir) && checkstyleConfigPath(workdir) != ""
+}
+func (a *javaCheckstyleAdapter) Available(lookPath func(string) (string, error)) bool {
+	p, err := lookPath("checkstyle")
+	if err != nil || strings.TrimSpace(p) == "" {
+		return false
+	}
+	a.resolved = p
+	return true
+}
+func (a *javaCheckstyleAdapter) Run(ctx context.Context, workdir string, files []string) (LinterResult, error) {
+	javaFiles := filterFilesByExt(files, ".java")
+	if len(files) > 0 && len(javaFiles) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .java files",
+		}, nil
+	}
+	if len(javaFiles) == 0 {
+		javaFiles = discoverFilesByExt(workdir, []string{".java"})
+	}
+	if len(javaFiles) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .java files",
+		}, nil
+	}
+	cfg := checkstyleConfigPath(workdir)
+	if cfg == "" {
+		cfg = "checkstyle.xml"
+	}
+	bin := a.resolved
+	if bin == "" {
+		bin = "checkstyle"
+	}
+	args := append([]string{"-c", cfg}, javaFiles...)
+	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, args, "line", a.runner, a.timeout)
+}
+
+type javaSpotbugsAdapter struct {
+	runner   LinterCommandRunner
+	timeout  time.Duration
+	resolved string
+}
+
+func (a *javaSpotbugsAdapter) Name() string               { return "spotbugs" }
+func (a *javaSpotbugsAdapter) Severity() FindingSeverity  { return SeverityAdvisory }
+func (a *javaSpotbugsAdapter) Detect(workdir string) bool { return detectJavaRepo(workdir) }
+func (a *javaSpotbugsAdapter) Available(lookPath func(string) (string, error)) bool {
+	p, err := lookPath("spotbugs")
+	if err != nil || strings.TrimSpace(p) == "" {
+		return false
+	}
+	a.resolved = p
+	return true
+}
+func (a *javaSpotbugsAdapter) Run(ctx context.Context, workdir string, files []string) (LinterResult, error) {
+	if len(files) > 0 && len(filterFilesByExt(files, ".java")) == 0 {
+		return LinterResult{
+			Name:       a.Name(),
+			Severity:   a.Severity(),
+			Passed:     true,
+			Skipped:    true,
+			SkipReason: "no matching .java files",
+		}, nil
+	}
+	bin := a.resolved
+	if bin == "" {
+		bin = "spotbugs"
+	}
+	return runCommandAdapter(ctx, a.Name(), a.Severity(), workdir, bin, []string{"-textui", "."}, "line", a.runner, a.timeout)
 }
 
 // --- Custom Declarative Adapter ---
@@ -1155,12 +1444,118 @@ func detectPythonRepo(workdir string) bool {
 }
 
 func detectJSTSRepo(workdir string) bool {
-	for _, marker := range []string{"package.json", "tsconfig.json"} {
+	return detectJSRepo(workdir) || detectTSRepo(workdir)
+}
+
+func detectJSRepo(workdir string) bool {
+	if fileExists(filepath.Join(workdir, "package.json")) {
+		return true
+	}
+	return len(discoverFilesByExt(workdir, []string{".js", ".jsx", ".mjs", ".cjs"})) > 0
+}
+
+func detectTSRepo(workdir string) bool {
+	if fileExists(filepath.Join(workdir, "tsconfig.json")) {
+		return true
+	}
+	return len(discoverFilesByExt(workdir, []string{".ts", ".tsx"})) > 0
+}
+
+func detectCargoManifest(workdir string) bool {
+	return fileExists(filepath.Join(workdir, "Cargo.toml"))
+}
+
+func detectRustRepo(workdir string) bool {
+	return detectCargoManifest(workdir) || len(discoverFilesByExt(workdir, []string{".rs"})) > 0
+}
+
+func detectJavaRepo(workdir string) bool {
+	for _, marker := range []string{"pom.xml", "build.gradle", "build.gradle.kts"} {
 		if fileExists(filepath.Join(workdir, marker)) {
 			return true
 		}
 	}
-	return len(discoverFilesByExt(workdir, []string{".ts", ".tsx", ".js", ".jsx"})) > 0
+	return len(discoverFilesByExt(workdir, []string{".java"})) > 0
+}
+
+func checkstyleConfigPath(workdir string) string {
+	for _, rel := range []string{"checkstyle.xml", filepath.Join("config", "checkstyle", "checkstyle.xml")} {
+		if fileExists(filepath.Join(workdir, rel)) {
+			return rel
+		}
+	}
+	return ""
+}
+
+func hasPythonTests(workdir string) bool {
+	for _, marker := range []string{"pytest.ini", "conftest.py"} {
+		if fileExists(filepath.Join(workdir, marker)) {
+			return true
+		}
+	}
+	if info, err := os.Stat(filepath.Join(workdir, "tests")); err == nil && info.IsDir() {
+		return true
+	}
+	for _, f := range discoverFilesByExt(workdir, []string{".py"}) {
+		base := filepath.Base(f)
+		if strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") {
+			return true
+		}
+	}
+	return false
+}
+
+// LanguageLSPStatus describes the detection and local availability of a
+// language server for a supported programming language.
+type LanguageLSPStatus struct {
+	Language   string `json:"language"`
+	Detected   bool   `json:"detected"`
+	LSPBinary  string `json:"lsp_binary"`
+	Available  bool   `json:"available"`
+	BinaryPath string `json:"binary_path,omitempty"`
+}
+
+// DetectLanguageLSPs probes project language detection and LSP binary
+// availability across Go, Python, JavaScript, TypeScript, Rust, and Java.
+func DetectLanguageLSPs(workdir string, lookPath func(string) (string, error)) []LanguageLSPStatus {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+
+	probe := func(lang string, detected bool, candidates []string, checkNodeLocal bool) LanguageLSPStatus {
+		status := LanguageLSPStatus{
+			Language:  lang,
+			Detected:  detected,
+			LSPBinary: candidates[0],
+		}
+		for _, bin := range candidates {
+			if checkNodeLocal {
+				if p, ok := resolveNodeOrPathTool(workdir, bin, lookPath); ok {
+					status.LSPBinary = bin
+					status.Available = true
+					status.BinaryPath = p
+					return status
+				}
+				continue
+			}
+			if p, err := lookPath(bin); err == nil && strings.TrimSpace(p) != "" {
+				status.LSPBinary = bin
+				status.Available = true
+				status.BinaryPath = p
+				return status
+			}
+		}
+		return status
+	}
+
+	return []LanguageLSPStatus{
+		probe("go", detectGoRepo(workdir), []string{"gopls"}, false),
+		probe("python", detectPythonRepo(workdir), []string{"ty", "pyright-langserver"}, false),
+		probe("javascript", detectJSRepo(workdir), []string{"typescript-language-server"}, true),
+		probe("typescript", detectTSRepo(workdir), []string{"typescript-language-server"}, true),
+		probe("rust", detectRustRepo(workdir), []string{"rust-analyzer"}, false),
+		probe("java", detectJavaRepo(workdir), []string{"jdtls"}, false),
+	}
 }
 
 func detectLanguage(workdir, lang string) bool {
@@ -1169,14 +1564,18 @@ func detectLanguage(workdir, lang string) bool {
 		return detectGoRepo(workdir)
 	case "python", "py":
 		return detectPythonRepo(workdir)
-	case "js", "javascript", "ts", "typescript", "js/ts":
+	case "js", "javascript":
+		return detectJSRepo(workdir)
+	case "ts", "typescript":
+		return detectTSRepo(workdir)
+	case "js/ts":
 		return detectJSTSRepo(workdir)
 	case "rust", "rs":
-		return fileExists(filepath.Join(workdir, "Cargo.toml")) || len(discoverFilesByExt(workdir, []string{".rs"})) > 0
+		return detectRustRepo(workdir)
 	case "swift":
 		return fileExists(filepath.Join(workdir, "Package.swift")) || len(discoverFilesByExt(workdir, []string{".swift"})) > 0
 	case "java":
-		return fileExists(filepath.Join(workdir, "pom.xml")) || fileExists(filepath.Join(workdir, "build.gradle")) || len(discoverFilesByExt(workdir, []string{".java"})) > 0
+		return detectJavaRepo(workdir)
 	case "ruby", "rb":
 		return fileExists(filepath.Join(workdir, "Gemfile")) || len(discoverFilesByExt(workdir, []string{".rb"})) > 0
 	default:
@@ -1218,7 +1617,7 @@ func discoverFilesByExt(workdir string, exts []string) []string {
 		name := d.Name()
 		if d.IsDir() {
 			switch name {
-			case ".git", "node_modules", "vendor", ".venv", "venv", "__pycache__", "dist", "build", ".bsq", ".flightdeck":
+			case ".git", "node_modules", "vendor", ".venv", "venv", "__pycache__", "dist", "build", "target", ".gradle", ".bsq", ".flightdeck":
 				return filepath.SkipDir
 			}
 			return nil
