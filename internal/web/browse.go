@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // Typed browse errors mapped to HTTP status codes.
@@ -122,7 +122,7 @@ func matchesDocWhitelist(p string) bool {
 }
 
 // isDeniedBrowseCredentialPath enforces P0.2 credential denylist rules aligned
-// with internal/flightdeck/policy.go.
+// with internal/bsq/policy.go.
 func isDeniedBrowseCredentialPath(slashPath string) bool {
 	lower := strings.ToLower(slashPath)
 	base := path.Base(lower)
@@ -352,9 +352,9 @@ type RemoteCopier interface {
 	RunRemote(ctx context.Context, host, session, command string) ([]byte, error)
 }
 
-// RexRemoteAdapter adapts *flightdeck.RexRemoteClient to RemoteCopier.
+// RexRemoteAdapter adapts *bsq.RexRemoteClient to RemoteCopier.
 type RexRemoteAdapter struct {
-	Client *flightdeck.RexRemoteClient
+	Client *bsq.RexRemoteClient
 }
 
 // CopyFrom delegates to RexRemoteClient.CopyFrom.
@@ -364,7 +364,7 @@ func (a RexRemoteAdapter) CopyFrom(ctx context.Context, host, remotePath, localP
 
 // RunRemote executes a POSIX command on host via RexRemoteClient.Run.
 func (a RexRemoteAdapter) RunRemote(ctx context.Context, host, session, command string) ([]byte, error) {
-	res, err := a.Client.Run(ctx, host, flightdeck.RemoteRunRequest{
+	res, err := a.Client.Run(ctx, host, bsq.RemoteRunRequest{
 		Session: session,
 		Command: command,
 	})

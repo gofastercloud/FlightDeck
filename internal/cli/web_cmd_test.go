@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
 )
@@ -231,7 +231,7 @@ func TestWebServeRejectsWildcardBind(t *testing.T) {
 
 func TestWebServeStaticHandlerWired(t *testing.T) {
 	dir := t.TempDir()
-	cfg := flightdeck.ResolveWebConfig(dir, flightdeck.WebConfig{}, func(string) string { return "" }, nil)
+	cfg := bsq.ResolveWebConfig(dir, bsq.WebConfig{}, func(string) string { return "" }, nil)
 	srv, _, sse, err := buildWebServeServer(cfg, "", webRuntimeDeps{
 		VAPIDPath: filepath.Join(dir, "vapid.json"),
 		SubsPath:  filepath.Join(dir, "subs.json"),
@@ -277,7 +277,7 @@ func TestWebServeBiometricFlagAndWiring(t *testing.T) {
 		t.Fatalf("expected descriptive biometric error, got %q", stderr.String())
 	}
 
-	cfg := flightdeck.ResolveWebConfig(dir, flightdeck.WebConfig{
+	cfg := bsq.ResolveWebConfig(dir, bsq.WebConfig{
 		PublicOrigin: "https://box.tail123.ts.net",
 		Biometric:    "destructive",
 	}, func(string) string { return "" }, nil)
@@ -564,10 +564,10 @@ func TestResolveVAPIDSubjectPrecedence(t *testing.T) {
 		{".local email falls to origin", "", "me@mac.local", "https://box.ts.net:8443", "https://box.ts.net", false},
 		{"no-dot domain rejected", "", "me@corp", "https://box.ts.net", "https://box.ts.net", false},
 		{"whitespace email rejected", "", "me @example.org", "https://box.ts.net", "https://box.ts.net", false},
-		{"empty local rejected", "", "@example.org", "", flightdeck.DefaultWebVAPIDSubject, true},
-		{"IP origin rejected", "", "", "https://100.64.0.1", flightdeck.DefaultWebVAPIDSubject, true},
-		{"http origin rejected", "", "", "http://box.ts.net", flightdeck.DefaultWebVAPIDSubject, true},
-		{"fallback warns", "", "", "", flightdeck.DefaultWebVAPIDSubject, true},
+		{"empty local rejected", "", "@example.org", "", bsq.DefaultWebVAPIDSubject, true},
+		{"IP origin rejected", "", "", "https://100.64.0.1", bsq.DefaultWebVAPIDSubject, true},
+		{"http origin rejected", "", "", "http://box.ts.net", bsq.DefaultWebVAPIDSubject, true},
+		{"fallback warns", "", "", "", bsq.DefaultWebVAPIDSubject, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

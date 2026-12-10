@@ -55,9 +55,9 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/flightdeck/secrets.go:159-183
-      - internal/flightdeck/secrets.go:201-240
-      - internal/flightdeck/secrets.go:140-153
+      - internal/bsq/secrets.go:159-183
+      - internal/bsq/secrets.go:201-240
+      - internal/bsq/secrets.go:140-153
     description: >
       Hosted sandboxes mount ephemeral 0600 secrets into tmpfs under
       $XDG_RUNTIME_DIR/bsq/secrets/<session>.env. A local symlink swap,
@@ -67,8 +67,8 @@ threats:
       LoadSecretEnv verifies the path with os.Lstat (rejecting symlinks and
       non-regular files), opens with syscall.O_NOFOLLOW, re-checks os.SameFile
       against fstat, and rejects any mode granting group/other permissions
-      (perm&0o077 != 0) at internal/flightdeck/secrets.go:201-236. SecretBundle
-      redacts all values on JSON marshalling (internal/flightdeck/secrets.go:140-153).
+      (perm&0o077 != 0) at internal/bsq/secrets.go:201-236. SecretBundle
+      redacts all values on JSON marshalling (internal/bsq/secrets.go:140-153).
     residual_risk: Low
 
   - id: TM-HCP-003
@@ -88,7 +88,7 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/flightdeck/doctor.go:1069-1142
+      - internal/bsq/doctor.go:1069-1142
       - internal/web/auth.go:75-87
     description: >
       OSS local deployments default to NoopAuthenticator
@@ -99,7 +99,7 @@ threats:
     mitigation: >
       CheckTailscaleFunnel in bsq doctor inspects tailscale funnel status and
       emits a hard CheckFail diagnostic whenever a public Funnel targets the
-      web port with auth disabled (internal/flightdeck/doctor.go:1069-1135).
+      web port with auth disabled (internal/bsq/doctor.go:1069-1135).
       Require WebAuthn step-up or TailscaleWhoIsAuth whenever external ingress
       is enabled, without degrading local loopback OSS ergonomics.
     residual_risk: Low

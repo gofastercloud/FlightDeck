@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // SubscriptionKeys holds the client-supplied Web Push encryption keys.
@@ -40,7 +40,7 @@ type persistedSubscriptions struct {
 // $XDG_STATE_HOME/bsq/webpush-subs.json, falling back to existing legacy
 // $XDG_STATE_HOME/flightdeck/webpush-subs.json if present.
 func DefaultStorePath() string {
-	return flightdeck.ResolveStateFile(nil, "webpush-subs.json")
+	return bsq.ResolveStateFile(nil, "webpush-subs.json")
 }
 
 // Store manages persisted Web Push subscriptions under Flock coordination.

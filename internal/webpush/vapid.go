@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -46,7 +46,7 @@ type persistedVAPID struct {
 // $XDG_STATE_HOME/bsq/webpush-vapid.json, falling back to existing legacy
 // $XDG_STATE_HOME/flightdeck/webpush-vapid.json if present.
 func DefaultVAPIDPath() string {
-	return flightdeck.ResolveStateFile(nil, "webpush-vapid.json")
+	return bsq.ResolveStateFile(nil, "webpush-vapid.json")
 }
 
 // LoadOrCreateVAPIDKeys loads existing VAPID keys from path or generates and

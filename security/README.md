@@ -29,22 +29,22 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 | `TM-ACP-002` | Multi-Location ACP Permission Bypass | High | `ASI02` | `internal/acp/client.go:700-718` | Low |
 | `TM-ACP-003` | Headless PTY Env Inheritance & Escape Injection | High | `ASI05` | `internal/runtime/pty_linux.go:109-145` | Medium |
 | `TM-ACP-004` | Runaway Agent Loops & Run Ledger Integrity | Medium | `ASI08` | `internal/ledger/store.go:113-189` | Low |
-| `TM-ACP-005` | Fleet Board Context Poisoning & Spoofing | High | `ASI06`, `ASI07` | `internal/flightdeck/fleet_board.go:101-160` | Medium |
-| `TM-GOV-001` | WorktreeGrant HMAC Key Exposure & Role Escalation | Critical | `ASI03` | `internal/flightdeck/grant.go:218-257` | Low |
-| `TM-GOV-002` | Shell Lexer Bypass & Opaque Command Execution | High | `ASI05` | `internal/flightdeck/policy.go:244-260` | Medium |
-| `TM-GOV-003` | Rogue Builder Autonomy & Critic Evasion | High | `ASI10` | `internal/flightdeck/critic.go:705-715` | Low |
-| `TM-GOV-004` | Merge Queue TOCTOU Race on PR Head | High | `ASI02` | `internal/flightdeck/mq.go:866-896` | Low |
+| `TM-ACP-005` | Fleet Board Context Poisoning & Spoofing | High | `ASI06`, `ASI07` | `internal/bsq/fleet_board.go:101-160` | Medium |
+| `TM-GOV-001` | WorktreeGrant HMAC Key Exposure & Role Escalation | Critical | `ASI03` | `internal/bsq/grant.go:218-257` | Low |
+| `TM-GOV-002` | Shell Lexer Bypass & Opaque Command Execution | High | `ASI05` | `internal/bsq/policy.go:244-260` | Medium |
+| `TM-GOV-003` | Rogue Builder Autonomy & Critic Evasion | High | `ASI10` | `internal/bsq/critic.go:705-715` | Low |
+| `TM-GOV-004` | Merge Queue TOCTOU Race on PR Head | High | `ASI02` | `internal/bsq/mq.go:866-896` | Low |
 | `TM-WEB-001` | DNS Rebinding, Host Spoofing & CSRF | High | `ASI09` | `internal/web/middleware.go:187-223` | Low |
 | `TM-WEB-002` | WebAuthn Step-Up Replay & Cloned Authenticator | High | `ASI09` | `internal/web/webauthn.go:424-538` | Low |
 | `TM-WEB-003` | Deceptive Approval Excerpts & Terminal TOCTOU | High | `ASI09` | `internal/web/approvals.go:421-498` | Low |
 | `TM-WEB-004` | File Browse Path Traversal & Credential Disclosure | High | `ASI02` | `internal/web/browse.go:63-147` | Low |
 | `TM-WEB-005` | Web Push SSRF & Payload Secret Leakage | Medium | `ASI02` | `internal/webpush/sender.go:177-228` | Low |
-| `TM-EXT-001` | Poisoned Org Policy Pack Skills & Symlinks | High | `ASI04` | `internal/flightdeck/org_pack.go:53-112` | Medium |
-| `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/flightdeck/gh_app.go:536-560` | Low |
-| `TM-EXT-003` | Remote Rex RPC Command Injection | High | `ASI05` | `internal/flightdeck/rex_remote.go:564-578` | Medium |
+| `TM-EXT-001` | Poisoned Org Policy Pack Skills & Symlinks | High | `ASI04` | `internal/bsq/org_pack.go:53-112` | Medium |
+| `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/bsq/gh_app.go:536-560` | Low |
+| `TM-EXT-003` | Remote Rex RPC Command Injection | High | `ASI05` | `internal/bsq/rex_remote.go:564-578` | Medium |
 | `TM-HCP-001` | Principal Header Spoofing (`X-BSQ-Principal`) | Critical | `ASI03` | `internal/web/auth.go:89-132` | Low |
-| `TM-HCP-002` | Hosted `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/flightdeck/secrets.go:201-240` | Low |
-| `TM-HCP-003` | Public Tailscale Funnel with Local Noop Auth | Critical | `ASI10` | `internal/flightdeck/doctor.go:1069-1142` | Low |
+| `TM-HCP-002` | Hosted `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/bsq/secrets.go:201-240` | Low |
+| `TM-HCP-003` | Public Tailscale Funnel with Local Noop Auth | Critical | `ASI10` | `internal/bsq/doctor.go:1069-1142` | Low |
 
 ## Framework Coverage
 

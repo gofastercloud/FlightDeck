@@ -10,21 +10,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type stubStatsProvider struct {
-	lastOpts flightdeck.StatsOptions
+	lastOpts bsq.StatsOptions
 	calls    int
-	report   flightdeck.StatsReport
+	report   bsq.StatsReport
 	err      error
 }
 
-func (s *stubStatsProvider) Collect(_ context.Context, opts flightdeck.StatsOptions) (flightdeck.StatsReport, error) {
+func (s *stubStatsProvider) Collect(_ context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
 	s.calls++
 	s.lastOpts = opts
 	if s.err != nil {
-		return flightdeck.StatsReport{}, s.err
+		return bsq.StatsReport{}, s.err
 	}
 	return s.report, nil
 }
@@ -35,16 +35,16 @@ func (rejectAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
 	return Principal{}, errors.New("denied")
 }
 
-func sampleStatsReport() flightdeck.StatsReport {
-	return flightdeck.StatsReport{
-		SchemaVersion: flightdeck.StatsSchemaVersion,
-		Scope:         flightdeck.StatsScopeRepo,
+func sampleStatsReport() bsq.StatsReport {
+	return bsq.StatsReport{
+		SchemaVersion: bsq.StatsSchemaVersion,
+		Scope:         bsq.StatsScopeRepo,
 		Window:        "7d",
 		Project:       "acorns",
 		Repos:         []string{"gofastercloud/bordersquirrel"},
 		GeneratedAt:   time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-		Totals: flightdeck.StatsMetrics{
-			Delivery: flightdeck.StatsDelivery{
+		Totals: bsq.StatsMetrics{
+			Delivery: bsq.StatsDelivery{
 				PRsOpened: 4,
 				PRsMerged: 3,
 				PRsClosed: 1,
@@ -53,15 +53,15 @@ func sampleStatsReport() flightdeck.StatsReport {
 				NetLoC:    300,
 				GrossLoC:  540,
 			},
-			Quality: flightdeck.StatsQuality{
+			Quality: bsq.StatsQuality{
 				PRsEvaluated:          3,
 				PRsRejected:           1,
 				CriticRounds:          4,
 				FirstPassApproved:     2,
 				FirstPassApprovalRate: 66.7,
 			},
-			CodeQuality: flightdeck.StatsCodeQuality{
-				ToolDiagnostics: map[string]flightdeck.ToolDiagCount{
+			CodeQuality: bsq.StatsCodeQuality{
+				ToolDiagnostics: map[string]bsq.ToolDiagCount{
 					"go_vet": {Errors: 0, Warnings: 2},
 				},
 				TotalErrors:   0,
@@ -73,7 +73,7 @@ func sampleStatsReport() flightdeck.StatsReport {
 				TestPasses:    3,
 				TestPassRate:  75,
 			},
-			Tokens: flightdeck.StatsTokens{
+			Tokens: bsq.StatsTokens{
 				InputTokens:       120000,
 				CachedTokens:      90000,
 				OutputTokens:      15000,
@@ -83,7 +83,7 @@ func sampleStatsReport() flightdeck.StatsReport {
 				TokensPerKLoC:     250000,
 			},
 		},
-		Rollups: []flightdeck.StatsRollupRow{
+		Rollups: []bsq.StatsRollupRow{
 			{
 				Key:   "gofastercloud/bordersquirrel",
 				Label: "gofastercloud/bordersquirrel",
@@ -117,8 +117,8 @@ func TestStatsEndpointsDefaultsAndBothRoutes(t *testing.T) {
 			if stub.calls != 1 {
 				t.Fatalf("GET %s: Collect calls = %d, want 1", path, stub.calls)
 			}
-			if stub.lastOpts.Scope != flightdeck.StatsScopeRepo {
-				t.Errorf("GET %s: Scope = %q, want %q", path, stub.lastOpts.Scope, flightdeck.StatsScopeRepo)
+			if stub.lastOpts.Scope != bsq.StatsScopeRepo {
+				t.Errorf("GET %s: Scope = %q, want %q", path, stub.lastOpts.Scope, bsq.StatsScopeRepo)
 			}
 			if stub.lastOpts.Since != "7d" {
 				t.Errorf("GET %s: Since = %q, want 7d", path, stub.lastOpts.Since)
@@ -127,7 +127,7 @@ func TestStatsEndpointsDefaultsAndBothRoutes(t *testing.T) {
 				t.Errorf("GET %s: Project = %q, want acorns", path, stub.lastOpts.Project)
 			}
 
-			var got flightdeck.StatsReport
+			var got bsq.StatsReport
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("GET %s: invalid JSON: %v", path, err)
 			}
@@ -143,26 +143,26 @@ func TestStatsEndpointsExplicitParams(t *testing.T) {
 
 	cases := []struct {
 		query       string
-		wantScope   flightdeck.StatsScope
+		wantScope   bsq.StatsScope
 		wantProject string
 		wantRepo    string
 		wantSince   string
 	}{
 		{
 			query:       "?scope=project&project=override&since=24h",
-			wantScope:   flightdeck.StatsScopeProject,
+			wantScope:   bsq.StatsScopeProject,
 			wantProject: "override",
 			wantSince:   "24h",
 		},
 		{
 			query:       "?scope=user&since=30d",
-			wantScope:   flightdeck.StatsScopeUser,
+			wantScope:   bsq.StatsScopeUser,
 			wantProject: "default-proj",
 			wantSince:   "30d",
 		},
 		{
 			query:       "?scope=team&repo=gofastercloud/bordersquirrel&since=all",
-			wantScope:   flightdeck.StatsScopeTeam,
+			wantScope:   bsq.StatsScopeTeam,
 			wantProject: "default-proj",
 			wantRepo:    "gofastercloud/bordersquirrel",
 			wantSince:   "all",

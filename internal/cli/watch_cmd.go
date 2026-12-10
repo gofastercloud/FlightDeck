@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -73,17 +73,17 @@ func runWatchCmd(args []string, stdout, stderr io.Writer) int {
 
 	var repos []string
 	if strings.TrimSpace(*reposFlag) != "" {
-		repos = flightdeck.ParseRepoList(*reposFlag)
+		repos = bsq.ParseRepoList(*reposFlag)
 	}
 
-	watcher, err := flightdeck.NewWatcher(flightdeck.WatchOptions{
+	watcher, err := bsq.NewWatcher(bsq.WatchOptions{
 		Workdir:       strings.TrimSpace(*workdirFlag),
 		Repos:         repos,
 		Interval:      *intervalFlag,
 		Label:         strings.TrimSpace(*labelFlag),
 		MaxConcurrent: *maxConcFlag,
 		DryRun:        *dryRunFlag,
-		Session:       flightdeck.ResolveSessionEnv(os.Getenv),
+		Session:       bsq.ResolveSessionEnv(os.Getenv),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq watch: %v\n", err)
@@ -236,7 +236,7 @@ func resolveWatchDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unit
 		}
 		return v
 	}
-	logPath = flightdeck.ResolveStateFile(wrapped, "watch.log")
+	logPath = bsq.ResolveStateFile(wrapped, "watch.log")
 
 	xdgConfig := strings.TrimSpace(opts.XDGConfigHome)
 	if xdgConfig == "" {

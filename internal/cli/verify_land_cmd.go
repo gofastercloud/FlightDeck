@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func verifyAndLandUsage(w io.Writer) {
@@ -24,13 +24,13 @@ Flags:
 }
 
 func runVerifyAndLandCmd(args []string, stdout, stderr io.Writer) int {
-	return runVerifyAndLandCmdWithRunner(args, stdout, stderr, flightdeck.RunVerifyAndLand)
+	return runVerifyAndLandCmdWithRunner(args, stdout, stderr, bsq.RunVerifyAndLand)
 }
 
 func runVerifyAndLandCmdWithRunner(
 	args []string,
 	stdout, stderr io.Writer,
-	runner func(context.Context, flightdeck.VerifyAndLandOptions) (flightdeck.VerifyAndLandReceipt, error),
+	runner func(context.Context, bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error),
 ) int {
 	if stdout == nil {
 		stdout = os.Stdout
@@ -39,7 +39,7 @@ func runVerifyAndLandCmdWithRunner(
 		stderr = os.Stderr
 	}
 	if runner == nil {
-		runner = flightdeck.RunVerifyAndLand
+		runner = bsq.RunVerifyAndLand
 	}
 
 	fs := flag.NewFlagSet("verify-and-land", flag.ContinueOnError)
@@ -85,16 +85,16 @@ func runVerifyAndLandCmdWithRunner(
 		return 2
 	}
 
-	receipt, runErr := runner(context.Background(), flightdeck.VerifyAndLandOptions{
+	receipt, runErr := runner(context.Background(), bsq.VerifyAndLandOptions{
 		Workdir:     strings.TrimSpace(*workdirFlag),
 		PRNumber:    prNumber,
 		MaxBounces:  *maxBouncesFlag,
-		MergePolicy: flightdeck.MergePolicy(strings.TrimSpace(*policyFlag)),
+		MergePolicy: bsq.MergePolicy(strings.TrimSpace(*policyFlag)),
 		Format:      format,
 		DryRun:      *dryRunFlag,
-		Session:     flightdeck.ResolveSessionEnv(os.Getenv),
+		Session:     bsq.ResolveSessionEnv(os.Getenv),
 	})
-	formatted, fmtErr := flightdeck.FormatVerifyAndLandReceipt(receipt, format)
+	formatted, fmtErr := bsq.FormatVerifyAndLandReceipt(receipt, format)
 	if fmtErr != nil {
 		fmt.Fprintf(stderr, "bsq verify-and-land: %v\n", fmtErr)
 		return 1

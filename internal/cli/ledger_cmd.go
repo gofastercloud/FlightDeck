@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -27,10 +27,10 @@ func openLedgerStore(workdir string) (*ledger.Store, ledger.RepairReport, error)
 	if wd == "" {
 		wd = "."
 	}
-	compactEvery := flightdeck.ResolveInt64Config(0, wd, flightdeck.EnvLedgerCompactEvery, flightdeck.DefaultLedgerCompactEvery, os.Getenv)
-	fsyncPolicy := flightdeck.ResolveStringConfig("", wd, flightdeck.EnvLedgerFsync, flightdeck.DefaultLedgerFsync, os.Getenv)
+	compactEvery := bsq.ResolveInt64Config(0, wd, bsq.EnvLedgerCompactEvery, bsq.DefaultLedgerCompactEvery, os.Getenv)
+	fsyncPolicy := bsq.ResolveStringConfig("", wd, bsq.EnvLedgerFsync, bsq.DefaultLedgerFsync, os.Getenv)
 	return ledger.Open(ledger.Options{
-		Dir:          flightdeck.ResolveLedgerDir(wd),
+		Dir:          bsq.ResolveLedgerDir(wd),
 		Fsync:        ledger.ParseFsyncPolicy(fsyncPolicy),
 		CompactEvery: int(compactEvery),
 	})

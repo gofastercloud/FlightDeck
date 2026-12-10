@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func mqUsage(w io.Writer) {
@@ -74,7 +74,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "flightdeck mq enqueue: read contract %s: %v\n", contractPath, err)
 				return 1
 			}
-			var contract flightdeck.AcceptanceContract
+			var contract bsq.AcceptanceContract
 			if err := json.Unmarshal(raw, &contract); err != nil {
 				fmt.Fprintf(stderr, "flightdeck mq enqueue: parse contract %s: %v\n", contractPath, err)
 				return 1
@@ -86,7 +86,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			ownedPaths = contract.OwnedPaths
 		}
 
-		item, err := flightdeck.EnqueueMQ(context.Background(), flightdeck.MQEnqueueOptions{
+		item, err := bsq.EnqueueMQ(context.Background(), bsq.MQEnqueueOptions{
 			Workdir:         strings.TrimSpace(*workdirFlag),
 			PRNumber:        *prFlag,
 			TaskID:          taskID,
@@ -98,7 +98,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			NeedsHumanAppr:  *needsHumanFlag,
 			Priority:        *priorityFlag,
 			SkipCriticCheck: *skipCriticFlag,
-			Session:         flightdeck.ResolveSessionEnv(os.Getenv),
+			Session:         bsq.ResolveSessionEnv(os.Getenv),
 			Getenv:          os.Getenv,
 		})
 		if err != nil {
@@ -117,12 +117,12 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := flightdeck.LoadMQStore(strings.TrimSpace(*workdirFlag))
+		store, err := bsq.LoadMQStore(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck mq status: %v\n", err)
 			return 1
 		}
-		out, err := flightdeck.FormatMQStatus(store, *jsonOut)
+		out, err := bsq.FormatMQStatus(store, *jsonOut)
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck mq status: %v\n", err)
 			return 1
@@ -137,15 +137,15 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		baseFlag := fs.String("base", "", "override base branch (defaults to queue base or main)")
 		policyFlag := fs.String("policy", "", "merge policy: auto, ci-green, or human-approval")
-		sessionFlag := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "FlightDeck session name")
+		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session name")
 		skipCriticFlag := fs.Bool("skip-critic-check", false, "skip Critic verdict freshness check")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
 
-		var policy flightdeck.MergePolicy
+		var policy bsq.MergePolicy
 		if rawPolicy := strings.TrimSpace(*policyFlag); rawPolicy != "" {
-			resolved, err := flightdeck.ResolveMergePolicy(rawPolicy)
+			resolved, err := bsq.ResolveMergePolicy(rawPolicy)
 			if err != nil {
 				fmt.Fprintf(stderr, "flightdeck mq run: %v\n", err)
 				return 2
@@ -153,9 +153,9 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			policy = resolved
 		}
 
-		res, err := flightdeck.RunMQ(context.Background(), flightdeck.MQRunOptions{
+		res, err := bsq.RunMQ(context.Background(), bsq.MQRunOptions{
 			Workdir: strings.TrimSpace(*workdirFlag),
-			Config: flightdeck.MQConfig{
+			Config: bsq.MQConfig{
 				BaseBranch:  strings.TrimSpace(*baseFlag),
 				MergePolicy: policy,
 			},
@@ -192,7 +192,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "flightdeck mq eject: --reason is required")
 			return 2
 		}
-		item, err := flightdeck.EjectMQ(strings.TrimSpace(*workdirFlag), *prFlag, reason, splitCSVList(*conflictFlag))
+		item, err := bsq.EjectMQ(strings.TrimSpace(*workdirFlag), *prFlag, reason, splitCSVList(*conflictFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck mq eject: %v\n", err)
 			return 1
@@ -207,7 +207,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := flightdeck.PauseMQ(strings.TrimSpace(*workdirFlag))
+		store, err := bsq.PauseMQ(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck mq pause: %v\n", err)
 			return 1
@@ -222,7 +222,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := flightdeck.ResumeMQ(strings.TrimSpace(*workdirFlag))
+		store, err := bsq.ResumeMQ(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "flightdeck mq resume: %v\n", err)
 			return 1

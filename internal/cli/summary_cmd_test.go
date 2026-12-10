@@ -10,27 +10,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestRunSummaryCmd_LimitParsingAndFlags(t *testing.T) {
-	var gotOpts flightdeck.SummaryOptions
-	stub := func(_ context.Context, opts flightdeck.SummaryOptions, _ flightdeck.SummaryDeps) (flightdeck.SummaryReport, error) {
+	var gotOpts bsq.SummaryOptions
+	stub := func(_ context.Context, opts bsq.SummaryOptions, _ bsq.SummaryDeps) (bsq.SummaryReport, error) {
 		gotOpts = opts
-		return flightdeck.SummaryReport{
+		return bsq.SummaryReport{
 			Mode:        "single-repo",
 			Repos:       []string{"gofastercloud/bordersquirrel"},
 			Limit:       opts.Limit,
 			GeneratedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-			Shipped: []flightdeck.SummaryShippedItem{
+			Shipped: []bsq.SummaryShippedItem{
 				{Kind: "pr", Repo: "gofastercloud/bordersquirrel", Number: 145, Title: "Cut over URLs", Timestamp: time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)},
 			},
-			InFlight: flightdeck.SummaryInFlight{
-				Issues:   []flightdeck.SummaryInFlightIssue{},
-				PRs:      []flightdeck.SummaryInFlightPR{},
-				Sessions: []flightdeck.SummarySession{},
+			InFlight: bsq.SummaryInFlight{
+				Issues:   []bsq.SummaryInFlightIssue{},
+				PRs:      []bsq.SummaryInFlightPR{},
+				Sessions: []bsq.SummarySession{},
 			},
-			UpNext: []flightdeck.SummaryUpNextItem{
+			UpNext: []bsq.SummaryUpNextItem{
 				{Repo: "gofastercloud/bordersquirrel", Number: 148, Title: "bsq summary", Priority: "P0", Ready: true},
 			},
 		}, nil
@@ -78,7 +78,7 @@ func TestRunSummaryCmd_LimitParsingAndFlags(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
 		}
-		var decoded flightdeck.SummaryReport
+		var decoded bsq.SummaryReport
 		if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
 			t.Fatalf("unmarshal json: %v\n%s", err, stdout.String())
 		}

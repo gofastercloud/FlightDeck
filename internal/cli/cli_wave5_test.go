@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -61,14 +61,14 @@ func TestRunMQCmd_Lifecycle(t *testing.T) {
 	headSHA := initTestGitRepo(t, dir)
 
 	contractPath := filepath.Join(dir, "contract.json")
-	contract := flightdeck.AcceptanceContract{
-		SchemaVersion:  flightdeck.ContractSchemaVersion,
+	contract := bsq.AcceptanceContract{
+		SchemaVersion:  bsq.ContractSchemaVersion,
 		TaskID:         "task-42",
 		BaseRef:        "main",
 		Goal:           "test contract",
 		OwnedPaths:     []string{"feature.txt"},
 		RequiredChecks: []string{"true"},
-		BehavioralAssertions: []flightdeck.BehavioralAssertion{
+		BehavioralAssertions: []bsq.BehavioralAssertion{
 			{ID: "A1", Description: "d", VerificationHint: "h"},
 		},
 	}
@@ -107,7 +107,7 @@ func TestRunMQCmd_Lifecycle(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("mq status --json exit=%d stderr=%s", code, stderr.String())
 	}
-	var store flightdeck.MQStore
+	var store bsq.MQStore
 	if err := json.Unmarshal(stdout.Bytes(), &store); err != nil {
 		t.Fatalf("unmarshal mq status: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 	if code := runGrantCmd([]string{"show", "--worktree", dir, "--json"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("grant show exit=%d stderr=%s", code, stderr.String())
 	}
-	var shown flightdeck.WorktreeGrant
+	var shown bsq.WorktreeGrant
 	if err := json.Unmarshal(stdout.Bytes(), &shown); err != nil {
 		t.Fatalf("unmarshal grant show: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 	}
 
 	// Tamper with grant file and confirm verify fails closed (exit 1)
-	grantFile := filepath.Join(dir, flightdeck.WorktreeGrantRelPath)
+	grantFile := filepath.Join(dir, bsq.WorktreeGrantRelPath)
 	_ = os.Chmod(grantFile, 0o644)
 	shown.Role = "cto"
 	tampered, _ := json.MarshalIndent(shown, "", "  ")
@@ -348,10 +348,10 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 type fakeRemoteDoctorRunner struct {
 	gotHost    string
 	gotTimeout time.Duration
-	probe      flightdeck.RemoteHostProbe
+	probe      bsq.RemoteHostProbe
 }
 
-func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (flightdeck.RemoteHostProbe, error) {
+func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (bsq.RemoteHostProbe, error) {
 	f.gotHost = host
 	f.gotTimeout = timeout
 	return f.probe, nil
@@ -360,7 +360,7 @@ func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (
 func TestRunDoctorCmd_RemoteWiring(t *testing.T) {
 	nowNano := time.Now().UnixNano()
 	runner := &fakeRemoteDoctorRunner{
-		probe: flightdeck.RemoteHostProbe{
+		probe: bsq.RemoteHostProbe{
 			RexVersion:     "1.0.1",
 			RexAPIRecv:     31,
 			OS:             "linux",
@@ -422,7 +422,7 @@ func TestRunFleetBoardCmd_IngestJSON(t *testing.T) {
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
 
-	msg := flightdeck.FleetBoardMessage{
+	msg := bsq.FleetBoardMessage{
 		Project: "testproj",
 		From:    "FD-PM-testproj",
 		To:      "FD-App",
@@ -439,7 +439,7 @@ func TestRunFleetBoardCmd_IngestJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("fleet board --ingest-json - exit=%d stderr=%s", code, stderr.String())
 	}
-	var ack flightdeck.FleetBoardAck
+	var ack bsq.FleetBoardAck
 	if err := json.Unmarshal(stdout.Bytes(), &ack); err != nil {
 		t.Fatalf("unmarshal ack: %v (raw=%q)", err, stdout.String())
 	}
@@ -460,7 +460,7 @@ func TestRunFleetBoardCmd_IngestJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("fleet board --ingest-json file exit=%d stderr=%s", code, stderr.String())
 	}
-	var ack2 flightdeck.FleetBoardAck
+	var ack2 bsq.FleetBoardAck
 	if err := json.Unmarshal(stdout.Bytes(), &ack2); err != nil {
 		t.Fatalf("unmarshal ack2: %v", err)
 	}

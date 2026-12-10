@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -115,7 +115,7 @@ func WebLogPath(home string, getenv func(string) string) string {
 		}
 		return v
 	}
-	return flightdeck.ResolveStateFile(wrapped, "web.log")
+	return bsq.ResolveStateFile(wrapped, "web.log")
 }
 
 // LaunchdPlistPath returns ~/Library/LaunchAgents/dev.flightdeck.web.plist.

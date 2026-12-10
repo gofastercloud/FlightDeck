@@ -37,7 +37,7 @@ func TestExtractLastAssistantResponse_AgyPrefersFullAndSkipsToolTurns(t *testing
 	})
 
 	// Full transcript_full.jsonl has the complete unwrapped Markdown + trailing tool/thinking turns.
-	wantMarkdown := "## Summary\n\nHere is a very long unwrapped command:\n\n```bash\ngo test -race -count=1 ./internal/dash/... ./internal/flightdeck/...\n```\n\nAll checks passed."
+	wantMarkdown := "## Summary\n\nHere is a very long unwrapped command:\n\n```bash\ngo test -race -count=1 ./internal/dash/... ./internal/bsq/...\n```\n\nAll checks passed."
 	escapedWant := strings.ReplaceAll(wantMarkdown, "\n", "\\n")
 
 	writeTranscriptFile(t, filepath.Join(logsDir, "transcript_full.jsonl"), []string{

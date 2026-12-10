@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
@@ -62,7 +62,7 @@ func TestLoadSecretEnvPermissionsAndParsing(t *testing.T) {
 	if err := os.WriteFile(badPath, []byte("GEMINI_API_KEY=secret\n"), 0o644); err != nil {
 		t.Fatalf("write bad.env: %v", err)
 	}
-	if _, err := flightdeck.LoadSecretEnv(badPath); err == nil || !strings.Contains(err.Error(), "insecure permissions") {
+	if _, err := bsq.LoadSecretEnv(badPath); err == nil || !strings.Contains(err.Error(), "insecure permissions") {
 		t.Fatalf("expected insecure permissions error, got: %v", err)
 	}
 
@@ -71,7 +71,7 @@ func TestLoadSecretEnvPermissionsAndParsing(t *testing.T) {
 	if err := os.WriteFile(goodPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("write good.env: %v", err)
 	}
-	bundle, err := flightdeck.LoadSecretEnv(goodPath)
+	bundle, err := bsq.LoadSecretEnv(goodPath)
 	if err != nil {
 		t.Fatalf("LoadSecretEnv failed: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestRunHeadlessACP_AgyProtocolAndLedgerUsage(t *testing.T) {
 func TestResolveHeadlessACPGrantRole(t *testing.T) {
 	root := t.TempDir()
 	key := []byte("0123456789abcdef0123456789abcdef")
-	grant, err := flightdeck.SignWorktreeGrant(flightdeck.WorktreeGrant{
+	grant, err := bsq.SignWorktreeGrant(bsq.WorktreeGrant{
 		Version:      1,
 		RunID:        "run-cli",
 		Session:      "FD-cli",

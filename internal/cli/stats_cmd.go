@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
-type statsCollector func(context.Context, flightdeck.StatsOptions, *flightdeck.StatsDeps) (flightdeck.StatsReport, error)
+type statsCollector func(context.Context, bsq.StatsOptions, *bsq.StatsDeps) (bsq.StatsReport, error)
 
 func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollector) int {
 	if stdout == nil {
@@ -24,16 +24,16 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		stderr = os.Stderr
 	}
 	if collector == nil {
-		collector = flightdeck.CollectStats
+		collector = bsq.CollectStats
 	}
 
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	scopeFlag := fs.String("scope", string(flightdeck.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
+	scopeFlag := fs.String("scope", string(bsq.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT / FLIGHTDECK_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
 	workdirFlag := fs.String("workdir", ".", "working directory for repo, ledger, and .bsq.env resolution")
-	sinceFlag := fs.String("since", flightdeck.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
+	sinceFlag := fs.String("since", bsq.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: bsq stats [--scope repo|project|user|team] [--project <name>] [--repo <owner/repo>] [--workdir <dir>] [--since 24h|7d|30d|all] [--json]")
@@ -52,18 +52,18 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		return 2
 	}
 
-	scope, err := flightdeck.ParseStatsScope(*scopeFlag)
+	scope, err := bsq.ParseStatsScope(*scopeFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq stats: %v\n", err)
 		return 2
 	}
 
-	if _, _, err := flightdeck.ParseStatsSince(*sinceFlag, time.Now().UTC()); err != nil {
+	if _, _, err := bsq.ParseStatsSince(*sinceFlag, time.Now().UTC()); err != nil {
 		fmt.Fprintf(stderr, "bsq stats: %v\n", err)
 		return 2
 	}
 
-	opts := flightdeck.StatsOptions{
+	opts := bsq.StatsOptions{
 		Scope:   scope,
 		Project: strings.TrimSpace(*projectFlag),
 		Repo:    strings.TrimSpace(*repoFlag),
@@ -88,6 +88,6 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		return 0
 	}
 
-	fmt.Fprint(stdout, flightdeck.FormatStatsText(report))
+	fmt.Fprint(stdout, bsq.FormatStatsText(report))
 	return 0
 }

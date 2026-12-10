@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acp"
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
@@ -40,7 +40,7 @@ type headlessACPOptions struct {
 func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	session := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "session label for policy/approval context")
+	session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "session label for policy/approval context")
 	workdir := fs.String("workdir", ".", "working directory for the ACP session")
 	model := fs.String("model", "", "model override (defaults to BSQ_MODEL_COS / backend default)")
 	thoughtLevel := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
@@ -52,12 +52,12 @@ func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
 	maxParallelBuilders := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 	timeout := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 	autoApprove := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
-	runtimeFlag := fs.String("runtime", flightdeck.LookupEnvDual(nil, flightdeck.EnvRuntime), "runtime driver: rex or headless")
+	runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(nil, bsq.EnvRuntime), "runtime driver: rex or headless")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
-	rt, err := flightdeck.ResolveRuntime(*runtimeFlag, *workdir, os.Getenv)
+	rt, err := bsq.ResolveRuntime(*runtimeFlag, *workdir, os.Getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq acp: %v\n", err)
 		return 1
@@ -104,7 +104,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 		workdir = abs
 	}
 
-	roleCfg := flightdeck.ResolveRoleModelConfig(workdir, flightdeck.BackendACP, getenv)
+	roleCfg := bsq.ResolveRoleModelConfig(workdir, bsq.BackendACP, getenv)
 	model := strings.TrimSpace(opts.Model)
 	if model == "" {
 		model = roleCfg.CoS
@@ -120,7 +120,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 
 	var extraEnv []string
 	if strings.TrimSpace(opts.EnvFile) != "" {
-		bundle, err := flightdeck.LoadSecretEnv(opts.EnvFile)
+		bundle, err := bsq.LoadSecretEnv(opts.EnvFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq acp: %v\n", err)
 			return 1
@@ -176,7 +176,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 
 	// Resolve WorktreeGrant / effective role if present in workdir so policy bridge enforces scope.
 	var grantKey []byte
-	if keyPath := flightdeck.ResolveGrantKeyPath("", workdir, getenv); keyPath != "" {
+	if keyPath := bsq.ResolveGrantKeyPath("", workdir, getenv); keyPath != "" {
 		if b, err := os.ReadFile(keyPath); err == nil {
 			grantKey = b
 		}
@@ -231,7 +231,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 	hasGeminiKey := strings.TrimSpace(getenv("GEMINI_API_KEY")) != "" || envSliceHasKey(extraEnv, "GEMINI_API_KEY")
 	authMethodID := strings.TrimSpace(opts.AuthMethodID)
 	if authMethodID == "" {
-		authMethodID = flightdeck.ResolveStringConfig("", workdir, flightdeck.EnvACPAuthMethod, "", getenv)
+		authMethodID = bsq.ResolveStringConfig("", workdir, bsq.EnvACPAuthMethod, "", getenv)
 	}
 	if authMethodID == "" && client.HasAuthMethod(acp.AuthMethodGeminiAPIKey) && hasGeminiKey {
 		authMethodID = acp.AuthMethodGeminiAPIKey
@@ -254,7 +254,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 
 	thoughtLevel := strings.TrimSpace(opts.ThoughtLevel)
 	if thoughtLevel == "" {
-		thoughtLevel = flightdeck.ResolveStringConfig("", workdir, flightdeck.EnvACPThoughtLevel, "", getenv)
+		thoughtLevel = bsq.ResolveStringConfig("", workdir, bsq.EnvACPThoughtLevel, "", getenv)
 	}
 	if strings.TrimSpace(opts.Model) != "" || thoughtLevel != "" {
 		if _, err := client.ConfigureModelAndThoughtLevel(ctx, sessRes.SessionID, model, thoughtLevel, sessRes.ConfigOptions); err != nil {
@@ -302,29 +302,29 @@ func envSliceHasKey(env []string, key string) bool {
 	return false
 }
 
-func resolveHeadlessACPGrantRole(explicitGrantPath, workdir string, getenv func(string) string, grantKey []byte, now time.Time) flightdeck.RoleResolution {
+func resolveHeadlessACPGrantRole(explicitGrantPath, workdir string, getenv func(string) string, grantKey []byte, now time.Time) bsq.RoleResolution {
 	gp := strings.TrimSpace(explicitGrantPath)
 	if gp == "" {
-		return flightdeck.ResolveEffectiveRole(workdir, []string{workdir}, getenv, grantKey, now)
+		return bsq.ResolveEffectiveRole(workdir, []string{workdir}, getenv, grantKey, now)
 	}
 	data, err := os.ReadFile(gp)
 	if err != nil {
-		return flightdeck.RoleResolution{
+		return bsq.RoleResolution{
 			GrantPath:  gp,
 			FailClosed: true,
 			DenyReason: fmt.Sprintf("read worktree grant %s: %v", gp, err),
 		}
 	}
-	var grant flightdeck.WorktreeGrant
+	var grant bsq.WorktreeGrant
 	if err := json.Unmarshal(data, &grant); err != nil {
-		return flightdeck.RoleResolution{
+		return bsq.RoleResolution{
 			GrantPath:  gp,
 			FailClosed: true,
 			DenyReason: fmt.Sprintf("parse worktree grant %s: %v", gp, err),
 		}
 	}
 	if len(grantKey) == 0 {
-		return flightdeck.RoleResolution{
+		return bsq.RoleResolution{
 			GrantPath:  gp,
 			FailClosed: true,
 			DenyReason: "worktree grant present but signing key is unavailable",
@@ -334,14 +334,14 @@ func resolveHeadlessACPGrantRole(explicitGrantPath, workdir string, getenv func(
 	if resolved, err := filepath.EvalSymlinks(workdir); err == nil {
 		canonicalCwd = resolved
 	}
-	if err := flightdeck.VerifyWorktreeGrant(grant, canonicalCwd, grantKey, now); err != nil {
-		return flightdeck.RoleResolution{
+	if err := bsq.VerifyWorktreeGrant(grant, canonicalCwd, grantKey, now); err != nil {
+		return bsq.RoleResolution{
 			GrantPath:  gp,
 			FailClosed: true,
 			DenyReason: err.Error(),
 		}
 	}
-	return flightdeck.RoleResolution{
+	return bsq.RoleResolution{
 		Role:      grant.Role,
 		Grant:     &grant,
 		GrantPath: gp,
@@ -356,7 +356,7 @@ func recordACPLedgerUsage(workdir, session, model, authMethodID string, hasGemin
 	if err != nil || !info.IsDir() {
 		return
 	}
-	ledgerDir := flightdeck.ResolveLedgerDir(workdir)
+	ledgerDir := bsq.ResolveLedgerDir(workdir)
 	store, _, err := ledger.Open(ledger.Options{
 		Dir:   ledgerDir,
 		Fsync: ledger.FsyncCritical,
@@ -383,7 +383,7 @@ func recordACPLedgerUsage(workdir, session, model, authMethodID string, hasGemin
 	if hasGeminiKey || authMethodID == acp.AuthMethodGeminiAPIKey {
 		credMode = "byok"
 	}
-	estCost := flightdeck.EstimateCostMicrosUSD(model, inTok, cachedTok, outTok)
+	estCost := bsq.EstimateCostMicrosUSD(model, inTok, cachedTok, outTok)
 	payload, _ := json.Marshal(map[string]any{"model": model})
 	if _, err := store.Append(ledger.Envelope{
 		Type:    ledger.EventTurnCompleted,

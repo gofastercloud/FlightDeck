@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -80,7 +80,7 @@ func runOrdersListCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	entries, path, fromDefault, err := flightdeck.ListOrdersWithStatus(flightdeck.OrdersRunOptions{
+	entries, path, fromDefault, err := bsq.ListOrdersWithStatus(bsq.OrdersRunOptions{
 		Workdir: strings.TrimSpace(*workdirFlag),
 		File:    strings.TrimSpace(*fileFlag),
 	})
@@ -93,7 +93,7 @@ func runOrdersListCmd(args []string, stdout, stderr io.Writer) int {
 		payload := struct {
 			File        string                      `json:"file"`
 			FromDefault bool                        `json:"from_default"`
-			Orders      []flightdeck.OrderListEntry `json:"orders"`
+			Orders      []bsq.OrderListEntry `json:"orders"`
 		}{
 			File:        path,
 			FromDefault: fromDefault,
@@ -189,14 +189,14 @@ func runOrdersRunCmd(args []string, stdout, stderr io.Writer) int {
 		targetName = posName
 	}
 
-	results, err := flightdeck.RunOrders(context.Background(), flightdeck.OrdersRunOptions{
+	results, err := bsq.RunOrders(context.Background(), bsq.OrdersRunOptions{
 		Workdir: strings.TrimSpace(*workdirFlag),
 		File:    strings.TrimSpace(*fileFlag),
 		Name:    targetName,
 		All:     *allFlag,
 		DueOnly: *dueFlag,
 		DryRun:  *dryRunFlag,
-		Session: flightdeck.ResolveSessionEnv(os.Getenv),
+		Session: bsq.ResolveSessionEnv(os.Getenv),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq orders run: %v\n", err)
@@ -247,7 +247,7 @@ func runOrdersHistoryCmd(args []string, stdout, stderr io.Writer) int {
 		posName = fs.Arg(0)
 	}
 
-	records, err := flightdeck.LoadOrderHistory(flightdeck.OrdersRunOptions{
+	records, err := bsq.LoadOrderHistory(bsq.OrdersRunOptions{
 		Workdir: strings.TrimSpace(*workdirFlag),
 		File:    strings.TrimSpace(*fileFlag),
 	}, posName, *limitFlag)
@@ -258,7 +258,7 @@ func runOrdersHistoryCmd(args []string, stdout, stderr io.Writer) int {
 
 	if *jsonFlag {
 		if records == nil {
-			records = []flightdeck.OrderRunRecord{}
+			records = []bsq.OrderRunRecord{}
 		}
 		data, mErr := json.MarshalIndent(records, "", "  ")
 		if mErr != nil {
@@ -405,7 +405,7 @@ func RenderOrdersLaunchdPlist(binPath, logPath string, interval time.Duration) s
 
 // RenderOrdersLaunchdPlistForIntervals renders a macOS launchd user agent plist
 // using StartCalendarInterval when calendar intervals are provided, or StartInterval otherwise.
-func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []flightdeck.LaunchdCalendarInterval, interval time.Duration) string {
+func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []bsq.LaunchdCalendarInterval, interval time.Duration) string {
 	scheduleBlock := ""
 	if len(intervals) > 0 {
 		scheduleBlock = renderLaunchdCalendarXML(intervals)
@@ -440,7 +440,7 @@ func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []f
 `, ordersLaunchdLabel, xmlEscape(binPath), scheduleBlock, xmlEscape(logPath), xmlEscape(logPath))
 }
 
-func renderLaunchdCalendarXML(intervals []flightdeck.LaunchdCalendarInterval) string {
+func renderLaunchdCalendarXML(intervals []bsq.LaunchdCalendarInterval) string {
 	var b strings.Builder
 	b.WriteString("  <key>StartCalendarInterval</key>\n")
 	if len(intervals) == 1 {
@@ -455,7 +455,7 @@ func renderLaunchdCalendarXML(intervals []flightdeck.LaunchdCalendarInterval) st
 	return b.String()
 }
 
-func writeLaunchdDict(b *strings.Builder, indent string, iv flightdeck.LaunchdCalendarInterval) {
+func writeLaunchdDict(b *strings.Builder, indent string, iv bsq.LaunchdCalendarInterval) {
 	b.WriteString(indent + "<dict>\n")
 	if iv.Month != nil {
 		fmt.Fprintf(b, "%s  <key>Month</key>\n%s  <integer>%d</integer>\n", indent, indent, *iv.Month)
@@ -475,17 +475,17 @@ func writeLaunchdDict(b *strings.Builder, indent string, iv flightdeck.LaunchdCa
 	b.WriteString(indent + "</dict>\n")
 }
 
-func collectCronDaemonSchedules(workdir, ordersFile string, getenv func(string) string) ([]string, []flightdeck.LaunchdCalendarInterval) {
+func collectCronDaemonSchedules(workdir, ordersFile string, getenv func(string) string) ([]string, []bsq.LaunchdCalendarInterval) {
 	if strings.TrimSpace(workdir) == "" {
 		workdir = "."
 	}
-	specs, _, fromDefault, err := flightdeck.LoadOrders(ordersFile, workdir, getenv)
+	specs, _, fromDefault, err := bsq.LoadOrders(ordersFile, workdir, getenv)
 	if err != nil || fromDefault {
 		return nil, nil
 	}
 	calSet := make(map[string]bool)
 	var calendars []string
-	var intervals []flightdeck.LaunchdCalendarInterval
+	var intervals []bsq.LaunchdCalendarInterval
 	for _, sp := range specs {
 		if !sp.IsEnabled() || strings.TrimSpace(sp.Cron) == "" {
 			continue
@@ -528,7 +528,7 @@ func resolveOrdersDaemonConfig(opts DaemonOptions, interval time.Duration, workd
 		}
 		return v
 	}
-	logPath = flightdeck.ResolveStateFile(wrapped, "orders.log")
+	logPath = bsq.ResolveStateFile(wrapped, "orders.log")
 
 	xdgConfig := strings.TrimSpace(opts.XDGConfigHome)
 	if xdgConfig == "" {
