@@ -9,13 +9,14 @@ import (
 	"unicode/utf8"
 )
 
-func TestEmbeddedCatalog_All15PacksValidAndOSSOnly(t *testing.T) {
+func TestEmbeddedCatalog_All16PacksValidAndOSSOnly(t *testing.T) {
 	packs := List()
-	if len(packs) != 15 {
-		t.Fatalf("expected 15 embedded skill packs, got %d", len(packs))
+	if len(packs) != 16 {
+		t.Fatalf("expected 16 embedded skill packs, got %d", len(packs))
 	}
 
 	expected := map[string]Category{
+		"acorn-builder":       CategoryMeta,
 		"astro":               CategoryFramework,
 		"axum":                CategoryFramework,
 		"fastapi":             CategoryFramework,
@@ -143,6 +144,13 @@ func TestDetect_DeterministicAcrossLanguagesAndFrameworks(t *testing.T) {
 				"build.gradle.kts": "plugins { id(\"org.springframework.boot\") version \"3.3.0\" }\n",
 			},
 			want: []string{"java", "spring-boot"},
+		},
+		{
+			name: "acorn cartridge repo",
+			files: map[string]string{
+				"acorn.json": `{"name":"my-acorn"}`,
+			},
+			want: []string{"acorn-builder"},
 		},
 	}
 
