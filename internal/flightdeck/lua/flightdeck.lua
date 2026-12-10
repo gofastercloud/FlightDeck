@@ -250,7 +250,16 @@ local function launch_workspace(yolo)
   end
 end
 
-rex.action({
+local action_handlers = {}
+
+local function register_action(spec)
+  if spec and spec.name and spec.run then
+    action_handlers[spec.name] = spec.run
+  end
+  rex.action(spec)
+end
+
+register_action({
   name = "flightdeck_escalations",
   title = "FlightDeck: Review / Approve Escalation…",
   category = "FlightDeck",
@@ -342,7 +351,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_workspaces",
   title = "FlightDeck: Launch or Switch Workspace…",
   category = "FlightDeck",
@@ -392,7 +401,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_launch_yolo",
   title = "FlightDeck: Launch YOLO Workspace…",
   category = "FlightDeck",
@@ -401,7 +410,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_refresh_tests",
   title = "FlightDeck: Refresh Tests Pane",
   category = "FlightDeck",
@@ -410,7 +419,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_refresh_prs",
   title = "FlightDeck: Refresh PRs Pane",
   category = "FlightDeck",
@@ -419,7 +428,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_refresh_all",
   title = "FlightDeck: Refresh Tests & PRs",
   category = "FlightDeck",
@@ -429,7 +438,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_review_toggle",
   title = "FlightDeck: Toggle Floating Review Drawer",
   category = "FlightDeck",
@@ -494,7 +503,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_review_close",
   title = "FlightDeck: Close Floating Review Drawer",
   category = "FlightDeck",
@@ -507,7 +516,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_rotate_cto",
   title = "FlightDeck: Rotate CTO Worker…",
   category = "FlightDeck",
@@ -531,7 +540,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_clip_drawer",
   title = "FlightDeck: Open Command Snippet / Copy Drawer",
   category = "FlightDeck",
@@ -582,7 +591,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_fleet_board",
   title = "FlightDeck: Open Fleet Board Drawer",
   category = "FlightDeck",
@@ -626,7 +635,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_clip_last_response",
   title = "FlightDeck: Copy Last Orchestrator Response",
   category = "FlightDeck",
@@ -650,7 +659,7 @@ rex.action({
   end,
 })
 
-rex.action({
+register_action({
   name = "flightdeck_reset_orchestrator",
   title = "FlightDeck: Reset Orchestrator Pane",
   category = "FlightDeck",
@@ -664,6 +673,50 @@ rex.action({
     end
     table.insert(cmd, "orchestrator")
     rex.exec(cmd, { timeout = 15 })
+  end,
+})
+
+local shortcuts = {
+  { key = "a", action = "flightdeck_escalations", desc = "Review / approve escalations", icon = "star" },
+  { key = "w", action = "flightdeck_workspaces", desc = "Launch or switch workspace", icon = "terminal" },
+  { key = "y", action = "flightdeck_launch_yolo", desc = "Launch YOLO workspace", icon = "plus" },
+  { key = "t", action = "flightdeck_refresh_tests", desc = "Refresh tests pane", icon = "code" },
+  { key = "p", action = "flightdeck_refresh_prs", desc = "Refresh PRs pane", icon = "branch" },
+  { key = "r", action = "flightdeck_refresh_all", desc = "Refresh tests and PRs", icon = "clock" },
+  { key = "d", action = "flightdeck_review_toggle", desc = "Toggle floating review drawer", icon = "document" },
+  { key = "x", action = "flightdeck_review_close", desc = "Close floating review drawer", icon = "tag" },
+  { key = "c", action = "flightdeck_rotate_cto", desc = "Rotate CTO worker", icon = "person" },
+  { key = "s", action = "flightdeck_clip_drawer", desc = "Open command snippet / copy drawer", icon = "package" },
+  { key = "l", action = "flightdeck_clip_last_response", desc = "Copy last orchestrator response", icon = "link" },
+  { key = "b", action = "flightdeck_fleet_board", desc = "Open Fleet Board drawer", icon = "server" },
+  { key = "o", action = "flightdeck_reset_orchestrator", desc = "Reset orchestrator pane", icon = "gear" },
+}
+
+register_action({
+  name = "flightdeck_shortcuts",
+  title = "FlightDeck: Keyboard Shortcuts…",
+  category = "FlightDeck",
+  run = function(ctx)
+    local items = {}
+    for _, s in ipairs(shortcuts) do
+      table.insert(items, {
+        id = s.action,
+        title = current_leader .. " " .. s.key .. "  —  " .. s.desc,
+        subtitle = s.action,
+        icon = s.icon,
+      })
+    end
+    local choice = rex.ui.pick({
+      title = "FlightDeck Shortcuts (" .. current_leader .. ")",
+      items = items,
+    })
+    if choice == nil then
+      return
+    end
+    local handler = action_handlers[choice]
+    if handler then
+      handler(ctx)
+    end
   end,
 })
 
@@ -683,6 +736,7 @@ rex.bind("flightdeck/s", "flightdeck_clip_drawer")
 rex.bind("flightdeck/l", "flightdeck_clip_last_response")
 rex.bind("flightdeck/b", "flightdeck_fleet_board")
 rex.bind("flightdeck/o", "flightdeck_reset_orchestrator")
+rex.bind("flightdeck/h", "flightdeck_shortcuts")
 rex.bind("flightdeck/enter", "client.mode.exit")
 rex.bind("flightdeck/escape", "client.mode.exit")
 
