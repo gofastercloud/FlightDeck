@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>FlightDeck | Parallel AI Engineering Teams in Rex</title>
-  <meta name="description" content="Coordinate multi-repo architectures from one Pure PM conversation and ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams.">
+  <meta name="description" content="Run parallel AI engineering teams that ship small, verified pull requests with zero compactions, 93% cache hits, adversarial Critic review, and lock-screen push approvals.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -45,12 +45,12 @@
         </button>
 
         <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="#pm-launch">FlightDeck PM</a></li>
-          <li><a href="#telemetry-proof">Context proof</a></li>
-          <li><a href="#quality">Code quality</a></li>
-          <li><a href="#backends">Antigravity &amp; Claude</a></li>
+          <li><a href="#workspace">Workspace</a></li>
+          <li><a href="#rex">Built on Rex</a></li>
+          <li><a href="#telemetry-proof">Proof</a></li>
+          <li><a href="#quality">Critic &amp; Merge</a></li>
+          <li><a href="#web-approvals">Mobile</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
-          <li><a href="#reference">Workflows &amp; CLI</a></li>
           <li><a class="nav-github" href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a></li>
         </ul>
       </nav>
@@ -63,20 +63,20 @@
       <div class="hero-backdrop" aria-hidden="true"></div>
       <div class="hero-shell">
         <div class="hero-eyebrow">
-          <span class="eyebrow-badge">FlightDeck · Parallel Engineering Teams</span>
           <span class="eyebrow-badge">Google Antigravity (<code>agy</code>)</span>
           <span class="eyebrow-badge eyebrow-badge-emerald">Claude Code Agent Teams</span>
+          <span class="eyebrow-badge">Native Rex Workspaces</span>
         </div>
 
-        <h1 id="hero-title">Ship tested pull requests in parallel—now across entire multi-repo projects</h1>
+        <h1 id="hero-title">Your AI coding sessions, running like a real engineering team</h1>
 
         <p class="hero-copy">
-          FlightDeck turns <code>agy</code> or Claude Code into a structured engineering organisation inside Rex. Coordinate multi-repo architectures from a single Pure PM conversation, while isolated worktree builders and a dedicated CTO verify every diff before it lands.
+          Instead of one bloated chat window losing the plot at 200k tokens, FlightDeck gives you a Chief of Staff, a rotating CTO, and parallel builders in isolated worktrees. You get small, reviewed pull requests, 93% prompt cache hits, zero context compactions, and lock-screen Face ID approvals when a change actually needs you.
         </p>
 
         <div class="hero-actions">
-          <a class="btn-primary" href="#pm-launch">Explore FlightDeck PM</a>
-          <a class="btn-secondary" href="#quickstart">Start in 60 seconds</a>
+          <a class="btn-primary" href="#quickstart">Launch in 60 seconds</a>
+          <a class="btn-secondary" href="#telemetry-proof">See the measured numbers</a>
         </div>
 
         <div class="hero-command" aria-label="Primary launch commands">
@@ -85,352 +85,248 @@
           <code id="cmd-hero-pm">flightdeck up --pm --project my-app</code>
           <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy flightdeck up command">Copy</button>
         </div>
+
+        <figure class="hero-media">
+          <div class="media-frame">
+            <img
+              src="./media/workspace-4pane.png"
+              width="1280"
+              height="760"
+              alt="FlightDeck four-pane Rex workspace for aurora-api showing the Chief of Staff orchestrator on the left and live agents, pull requests, and race test results stacked on the right"
+              decoding="async"
+            >
+          </div>
+          <figcaption>
+            A live four-pane FlightDeck workspace in Rex: your Chief of Staff on the left, with live agent context bars, clickable pull requests, and automatic race test runs on the right.
+          </figcaption>
+        </figure>
       </div>
     </section>
 
-    <!-- Introducing FlightDeck PM -->
-    <section class="section reveal" id="pm-launch" aria-labelledby="pm-heading">
+    <!-- What changes in practice -->
+    <section class="section reveal" id="workspace" aria-labelledby="workspace-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Multi-repo coordination</p>
-          <h2 id="pm-heading">Introducing FlightDeck PM</h2>
+          <p class="section-kicker">Outcomes first</p>
+          <h2 id="workspace-heading">Fast, cheap, and calm to operate</h2>
           <p class="section-intro">
-            Coordinate multi-repo architectures across local and remote machines from a single Pure PM conversation—one PM per project, zero code edits, and zero accidental coding agents.
+            Most multi-agent setups either burn your quota re-reading the whole repo or dump a 3,000-line diff on you at the end. FlightDeck keeps every role small, focused, and honest.
           </p>
         </div>
 
         <div class="pillars-grid">
           <article class="pillar-card">
             <span class="pillar-num">01</span>
-            <h3>Master-Repo GitHub Issues roadmap</h3>
+            <h3>Parallel builders, zero merge chaos</h3>
             <p>
-              Sequence parallel delivery waves in a centralised GitHub Issues backlog. As upstream tags freeze, dependent repositories unblock automatically, and mandatory Chief of Staff reporting eliminates silent completions.
+              Every builder works in its own git worktree with an explicit file list and verification command. Sibling tasks run side by side, open small PRs, and never touch <code>main</code> directly.
             </p>
           </article>
 
           <article class="pillar-card">
             <span class="pillar-num">02</span>
-            <h3>Hidden PM ↔ CoS Fleet Board</h3>
+            <h3>Adversarial Critic &amp; bisecting merge queue</h3>
             <p>
-              Your control surface stays yours. Inter-agent dispatches and status reports flow through a hidden project board instead of pasting over your draft prompt—open the floating drawer (<code>leader b</code>) to peek anytime.
+              Before a PR lands, an independent Critic (Adversarial Reviewer) inspects the fresh diff in under 15 turns with zero prior bias. When multiple PRs queue up, <code>flightdeck mq</code> bisects failures automatically so bad diffs never block good ones.
             </p>
           </article>
 
           <article class="pillar-card">
             <span class="pillar-num">03</span>
-            <h3>Unwrapped Command Drawer</h3>
+            <h3>Multi-repo Pure PM fleets</h3>
             <p>
-              Copy long or multi-line commands cleanly without narrow-pane wrapping. <code>flightdeck clip</code> stores snippets, opens a full-width floating drawer (<code>leader s</code>), and copies the last orchestrator response directly from the transcript (<code>leader l</code>).
+              Run one Pure PM session per project to coordinate work across repositories and remote hosts. Dispatches and status updates travel over a hidden Fleet Board so your active prompt stays untouched.
             </p>
           </article>
         </div>
 
-        <div class="prereq-bar" role="note" aria-label="Strict two-tier execution summary">
-          <strong>Strict two-tier execution (CoS → CTO → Builders):</strong>
-          Every repository session keeps isolated worktree PRs, local-first <code>pre-push</code> verification with lean CI, live agent/PR/test dashboards, and optional Blinkt! hardware LED status.
+        <figure class="feature-media">
+          <div class="media-frame">
+            <img
+              src="./media/fleet-pm-4pane.png"
+              width="1280"
+              height="760"
+              loading="lazy"
+              alt="FlightDeck Pure PM four-pane view for the nebula project showing cross-repo dispatches, consolidated worker and quota header, open PRs, and priority-sorted issues"
+              decoding="async"
+            >
+          </div>
+          <figcaption>
+            Pure PM mode (<code>flightdeck up --pm --project nebula</code>): coordinate local and remote repo sessions from one backlog with consolidated worker quotas, open PRs, and P0–P2 issues in view.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Built on Rex -->
+    <section class="section section-alt reveal" id="rex" aria-labelledby="rex-heading">
+      <div class="section-shell">
+        <div class="rex-spotlight">
+          <div class="rex-copy">
+            <p class="section-kicker">Why it feels instant</p>
+            <h2 id="rex-heading">Built natively on Rex</h2>
+            <p>
+              FlightDeck is not fighting a generic terminal multiplexer. Rex gives it native split panes, floating drawers that never disturb your layout, and OSC 7501/7577 hooks that detect the exact moment an agent blocks on a permission prompt or question.
+            </p>
+            <p>
+              Because Rex manages sessions over SSH and Tailscale out of the box, your fleet can span a MacBook Pro, a Linux build box, and a Raspberry Pi with Blinkt! status LEDs—all controlled from one keyboard.
+            </p>
+            <div class="rex-actions">
+              <a class="btn-primary" href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Read: Why FlightDeck loves Rex</a>
+              <a class="btn-secondary" href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
+            </div>
+          </div>
+
+          <div class="rex-cards">
+            <div class="rex-mini">
+              <h3>Floating drawers on demand</h3>
+              <p>Peek at the hidden PM ↔ CoS Fleet Board (<code>leader b</code>) or copy unwrapped multi-line commands (<code>leader s</code>) and the last orchestrator reply (<code>leader l</code>) without cramping your panes.</p>
+            </div>
+            <div class="rex-mini">
+              <h3>OSC 7501/7577 blocked detection</h3>
+              <p>Rex signals FlightDeck the instant a terminal command pauses for approval, triggering the dashboard alert banner and an optional Web Push notification to your phone.</p>
+            </div>
+            <div class="rex-mini">
+              <h3>In-place pane recovery</h3>
+              <p>If an orchestrator session goes stale, <code>leader o</code> (<code>flightdeck reset</code>) swaps that single pane cleanly while your dashboards, PR board, and test runner keep ticking.</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Real Retro Telemetry Proof -->
-    <section class="section section-alt reveal" id="telemetry-proof" aria-labelledby="retro-heading">
+    <!-- Verified Telemetry Proof -->
+    <section class="section reveal" id="telemetry-proof" aria-labelledby="retro-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Measured from real production runs</p>
-          <h2 id="retro-heading">Context stays lean across a 5-repo production build</h2>
+          <p class="section-kicker">Verified retro telemetry</p>
+          <h2 id="retro-heading">Lean context, high cache hits, zero compactions</h2>
           <p class="section-intro">
-            Long agent chats slow down and drop details once context grows past 150k tokens. During the <code>phasorlock</code> multi-repo build (6 Rex sessions across 5 repositories measured via <code>flightdeck fleet retro --project phasorlock</code>), FlightDeck ran 48 agents across 2,184 tool calls at a 92% cache hit rate with zero compactions. Below is the agent-by-agent breakdown from the flagship <code>FD-phasorlock</code> session (run <code>e3fb8c1c</code>), which shipped 15 pull requests (<code>+15,717 / -210</code> lines across 57 files) from greenfield bootstrap to an embedded WebUI and MCP gateway in 2 hours 15 minutes.
+            Every figure below comes straight from <code>flightdeck retro</code> and <code>flightdeck fleet retro</code> on real production runs. Adding the Adversarial Reviewer (Critic) cut median CTO peak context by 40% and max CTO peak context by 53% across FlightDeck's own multi-epic build.
           </p>
         </div>
 
-        <div class="kpi-strip" role="list" aria-label="Verified retro metrics from FD-phasorlock run e3fb8c1c">
+        <div class="kpi-strip" role="list" aria-label="Verified retro metrics">
           <div class="kpi-card" role="listitem">
-            <span class="kpi-value">15 PRs</span>
-            <span class="kpi-label">Merged in 2h 15m</span>
-            <span class="kpi-detail">+15,717 / -210 lines across 57 files</span>
-          </div>
-          <div class="kpi-card kpi-card-emerald" role="listitem">
             <span class="kpi-value">0</span>
             <span class="kpi-label">Context compactions</span>
-            <span class="kpi-detail">Across 19 agents, 601 turns, 894 tool calls</span>
-          </div>
-          <div class="kpi-card" role="listitem">
-            <span class="kpi-value">60k</span>
-            <span class="kpi-label">Median builder peak context</span>
-            <span class="kpi-detail">25k to 119k across 15 isolated worktrees</span>
+            <span class="kpi-detail">Across 76 agents &amp; 3,746 tool calls in FlightDeck (8bc4c787)</span>
           </div>
           <div class="kpi-card kpi-card-emerald" role="listitem">
-            <span class="kpi-value">94%</span>
-            <span class="kpi-label">Average CTO cache hit rate</span>
-            <span class="kpi-detail">92% to 96% across 3 clean epic rotations</span>
+            <span class="kpi-value">93%</span>
+            <span class="kpi-label">Prompt cache hit rate</span>
+            <span class="kpi-detail">93% on FlightDeck (8bc4c787) · 92% across phasorlock fleet</span>
+          </div>
+          <div class="kpi-card" role="listitem">
+            <span class="kpi-value">112k</span>
+            <span class="kpi-label">Median CTO peak ctx with Critic</span>
+            <span class="kpi-detail">Down 40% from 187k before Critic (max 368k → 175k)</span>
+          </div>
+          <div class="kpi-card kpi-card-emerald" role="listitem">
+            <span class="kpi-value">4,309</span>
+            <span class="kpi-label">Fleet tool calls, 0 blockers</span>
+            <span class="kpi-detail">6 sessions, 5 repos, 0 compactions in phasorlock rollup</span>
           </div>
         </div>
 
-        <div class="retro-console">
-          <div class="retro-toolbar">
-            <div class="retro-tabs" role="tablist" aria-label="Filter retro telemetry by role">
-              <button class="retro-tab" type="button" role="tab" id="tab-all" aria-selected="true" data-retro-filter="all">All 19 agents</button>
-              <button class="retro-tab" type="button" role="tab" id="tab-builders" aria-selected="false" data-retro-filter="worker">15 Builders</button>
-              <button class="retro-tab" type="button" role="tab" id="tab-ctos" aria-selected="false" data-retro-filter="cto">3 Rotated CTOs</button>
-              <button class="retro-tab" type="button" role="tab" id="tab-chief" aria-selected="false" data-retro-filter="chief">Chief of Staff</button>
+        <div class="proof-split">
+          <div class="proof-panel">
+            <div class="proof-head">
+              <h3>Before vs. after Critic review</h3>
+              <span class="mono proof-tag">flightdeck retro · 8bc4c787</span>
             </div>
-            <div class="retro-legend" aria-hidden="true">
-              <span><i class="legend-dot dot-ok"></i> Lean (&lt;150k)</span>
-              <span><i class="legend-dot dot-warn"></i> Rotation band (150k to 249k)</span>
+            <p class="proof-lead">
+              When CTOs stopped holding full PR diffs in their own context and handed fresh verification to a short-lived Critic, context stayed sharp across 16 consecutive epics.
+            </p>
+            <div class="compare-bars">
+              <div class="compare-row">
+                <div class="compare-meta">
+                  <span>Before Critic (<code>cto</code>–<code>cto-9</code>, 9 epics)</span>
+                  <span class="mono">187,352 median · 368,580 max</span>
+                </div>
+                <div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:100%"></div></div>
+              </div>
+              <div class="compare-row">
+                <div class="compare-meta">
+                  <span>After Critic (<code>cto-10</code>–<code>cto-14</code>, 5 epics)</span>
+                  <span class="mono">112,293 median · 174,763 max</span>
+                </div>
+                <div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:47.4%"></div></div>
+              </div>
+              <div class="compare-row">
+                <div class="compare-meta">
+                  <span>15 Critic runs (4–16 turns, median 11)</span>
+                  <span class="mono">64,423 median peak · 36,914–102,352 range</span>
+                </div>
+                <div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:27.7%"></div></div>
+              </div>
             </div>
           </div>
 
-          <div tabindex="0" role="region" aria-labelledby="retro-table-caption" class="table-wrapper">
-            <table class="responsive-table retro-table">
-              <caption id="retro-table-caption">Verified telemetry from flightdeck fleet retro --project phasorlock (FD-phasorlock, run e3fb8c1c)</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Agent</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Turns / Tools</th>
-                  <th scope="col">Peak context (250k scale)</th>
-                  <th scope="col">Cache</th>
-                  <th scope="col">Compactions</th>
-                </tr>
-              </thead>
-              <tbody id="retro-tbody">
-                <!-- Populated statically & enhanced interactively from verified FD-phasorlock run e3fb8c1c -->
-                <tr data-role="chief">
-                  <th scope="row">Chief of Staff</th>
-                  <td><span class="role-pill role-chief">chief</span></td>
-                  <td class="mono">59 / 45</td>
-                  <td><div class="ctx-cell"><span class="mono">100k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:40.1%"></div></div></div></td>
-                  <td class="mono">88%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="cto">
-                  <th scope="row">cto</th>
-                  <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">75 / 104</td>
-                  <td><div class="ctx-cell"><span class="mono">206k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:82.6%"></div></div></div></td>
-                  <td class="mono">92%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="cto">
-                  <th scope="row">cto-2</th>
-                  <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">46 / 80</td>
-                  <td><div class="ctx-cell"><span class="mono">180k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:72.1%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="cto">
-                  <th scope="row">cto-3</th>
-                  <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">52 / 97</td>
-                  <td><div class="ctx-cell"><span class="mono">222k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:89.1%"></div></div></div></td>
-                  <td class="mono">96%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">bootstrap-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">15 / 19</td>
-                  <td><div class="ctx-cell"><span class="mono">27k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:11.1%"></div></div></div></td>
-                  <td class="mono">84%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">bundle-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">26 / 30</td>
-                  <td><div class="ctx-cell"><span class="mono">61k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:24.5%"></div></div></div></td>
-                  <td class="mono">90%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">cli-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">34 / 49</td>
-                  <td><div class="ctx-cell"><span class="mono">85k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:34.3%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">deps-output-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">16 / 28</td>
-                  <td><div class="ctx-cell"><span class="mono">58k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:23.6%"></div></div></div></td>
-                  <td class="mono">88%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">deps-store-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">42 / 59</td>
-                  <td><div class="ctx-cell"><span class="mono">110k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:44.2%"></div></div></div></td>
-                  <td class="mono">94%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">foundation-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">29 / 40</td>
-                  <td><div class="ctx-cell"><span class="mono">56k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:22.4%"></div></div></div></td>
-                  <td class="mono">89%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">kernel-ci-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">9 / 15</td>
-                  <td><div class="ctx-cell"><span class="mono">41k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:16.7%"></div></div></div></td>
-                  <td class="mono">82%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">mcp-gateway-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">32 / 61</td>
-                  <td><div class="ctx-cell"><span class="mono">89k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:35.8%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">output-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">16 / 27</td>
-                  <td><div class="ctx-cell"><span class="mono">54k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:21.7%"></div></div></div></td>
-                  <td class="mono">88%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">pipeline-cli-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">33 / 72</td>
-                  <td><div class="ctx-cell"><span class="mono">119k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:47.6%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">release-docs-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">20 / 32</td>
-                  <td><div class="ctx-cell"><span class="mono">60k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:24.1%"></div></div></div></td>
-                  <td class="mono">90%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">release-fix-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">8 / 10</td>
-                  <td><div class="ctx-cell"><span class="mono">25k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:10.1%"></div></div></div></td>
-                  <td class="mono">78%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">serve-daemon-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">45 / 50</td>
-                  <td><div class="ctx-cell"><span class="mono">118k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:47.3%"></div></div></div></td>
-                  <td class="mono">94%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">spec-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">15 / 25</td>
-                  <td><div class="ctx-cell"><span class="mono">47k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:19.1%"></div></div></div></td>
-                  <td class="mono">86%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">webui-release-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">29 / 51</td>
-                  <td><div class="ctx-cell"><span class="mono">103k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:41.4%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-              </tbody>
-            </table>
+          <div class="proof-panel">
+            <div class="proof-head">
+              <h3>Multi-repo fleet rollup</h3>
+              <span class="mono proof-tag">flightdeck fleet retro --project phasorlock</span>
+            </div>
+            <p class="proof-lead">
+              Six Rex sessions across five repositories (<code>FD-PM-phasorlock</code> plus <code>entityprobe</code>, <code>gridmap</code>, <code>phasorlock</code>, <code>qaudit</code>, and <code>secgraph-contracts</code>) coordinated via the hidden Fleet Board.
+            </p>
+            <dl class="fleet-stats">
+              <div><dt>Sessions / Swarms</dt><dd class="mono">6 / 5</dd></div>
+              <div><dt>Tool Calls</dt><dd class="mono">4,309</dd></div>
+              <div><dt>Cache Hit Rate</dt><dd class="mono">92%</dd></div>
+              <div><dt>Compactions</dt><dd class="mono zero-ok">0</dd></div>
+              <div><dt>Fleet Board Msgs</dt><dd class="mono">64 (22 dispatches, 47 done)</dd></div>
+              <div><dt>Blockers</dt><dd class="mono zero-ok">0</dd></div>
+            </dl>
           </div>
-          <p class="retro-footnote" id="retro-summary">
-            All 19 agents from FD-phasorlock (run e3fb8c1c): 93% overall cache hit rate, 0 compactions, 0 Chief of Staff repo edits, and 15 of 15 isolated worktree builders. 12 of 15 builders finished with zero errors.
-          </p>
-        </div>
-
-        <div class="prereq-bar" role="note" aria-label="Multi-repo phasorlock fleet telemetry rollup">
-          <strong>Full Multi-Repo Fleet Telemetry (<code>phasorlock</code>):</strong>
-          Across all <strong>6 Rex sessions and 5 repositories</strong> (<code>FD-PM-phasorlock</code> Pure PM plus <code>phasorlock</code>, <code>gridmap</code>, <code>secgraph-contracts</code>, <code>qaudit</code>, and <code>entityprobe</code>), <code>flightdeck fleet retro --project phasorlock</code> recorded <strong>48 agents across 5 swarms</strong>, <strong>1,390 turns</strong>, <strong>2,184 tool calls</strong>, a <strong>92% overall cache hit rate</strong> (90–96% across CTOs; 91% token-weighted across builders), a <strong>61k median builder peak context</strong> (all 33 builders stayed under 150k: 25k to 126k), <strong>0 compactions</strong>, <strong>0 Chief of Staff repo edits</strong>, and <strong>18 Fleet Board messages</strong> (6 PM dispatches, 14 <code>[done]</code> reports, 0 blockers). See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/CHANGELOG.md" rel="noopener">CHANGELOG</a> for release history.
         </div>
       </div>
     </section>
 
-    <!-- Code Quality & Developer Experience -->
-    <section class="section reveal" id="quality" aria-labelledby="quality-heading">
+    <!-- Code Quality, Critic & Merge Policies -->
+    <section class="section section-alt reveal" id="quality" aria-labelledby="quality-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Code quality and control</p>
-          <h2 id="quality-heading">Smaller pull requests with a real review gate</h2>
+          <p class="section-kicker">Review &amp; merge control</p>
+          <h2 id="quality-heading">You decide when FlightDeck merges and when it pauses</h2>
           <p class="section-intro">
-            Fast generation only helps if the code holds up under review. FlightDeck pairs strict worktree isolation with a dedicated CTO review loop and explicit merge policies so broken or out-of-scope changes stay off <code>main</code>.
+            Every PR passes local <code>pre-push</code> checks and an Adversarial Reviewer before merge. Pick how tightly you want to gate <code>main</code>, and whenever a change crosses a boundary you care about, the CTO sends a four-line Escalation Card.
           </p>
-        </div>
-
-        <div class="pillars-grid">
-          <article class="pillar-card">
-            <span class="pillar-num">01</span>
-            <h3>Isolated worktrees, focused pull requests</h3>
-            <p>
-              Each builder gets its own branch, worktree, file ownership list, and verification target. Sibling tasks run side by side without stepping on each other or producing tangled 3,000-line diffs.
-            </p>
-          </article>
-
-          <article class="pillar-card">
-            <span class="pillar-num">02</span>
-            <h3>Local-first verification and lean CI</h3>
-            <p>
-              Builders never push to <code>main</code> or merge their own work. Heavy race and integration suites run locally via <code>pre-push</code> hooks, keeping CI fast while live dashboards and Blinkt! LEDs track status.
-            </p>
-          </article>
-
-          <article class="pillar-card">
-            <span class="pillar-num">03</span>
-            <h3>Structured four-line escalations</h3>
-            <p>
-              When a change touches security, breaking APIs, CI pipelines, or a gated merge policy, the CTO pauses and posts a four-line Escalation Card. The dashboard flashes an approval banner until you sign off.
-            </p>
-          </article>
         </div>
 
         <div class="policy-playground">
           <div class="policy-controls">
-            <h3>Choose how tightly you gate merges</h3>
-            <p>Customise merge behaviour per launch or per repository.</p>
+            <h3>Choose your merge policy</h3>
+            <p>Set it per launch or in your repo config.</p>
 
             <div class="policy-tabs" role="tablist" aria-label="Select merge policy">
-              <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="false" data-policy="auto"><code>auto</code></button>
-              <button class="policy-tab" type="button" role="tab" id="pol-ci" aria-selected="true" data-policy="ci-green"><code>ci-green</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="true" data-policy="auto"><code>auto</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-ci" aria-selected="false" data-policy="ci-green"><code>ci-green</code></button>
               <button class="policy-tab" type="button" role="tab" id="pol-human" aria-selected="false" data-policy="human-approval"><code>human-approval</code></button>
             </div>
 
             <div class="policy-desc" id="policy-desc" aria-live="polite">
-              <strong><code>flightdeck up --merge-policy ci-green</code></strong>
-              <p>The CTO runs local checks and waits for GitHub Actions (<code>gh pr checks</code>) to pass before merging routine PRs. Security, breaking API, and infra changes still escalate to you.</p>
+              <strong><code>flightdeck up --merge-policy auto</code></strong>
+              <p>Default mode. The CTO verifies diffs, Critic feedback, and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.</p>
             </div>
           </div>
 
           <div class="escalation-preview" aria-label="Live approval banner and four-line Escalation Card preview">
             <div class="preview-banner" id="preview-banner">
               <span class="banner-icon" aria-hidden="true">▲</span>
-              <span id="preview-banner-text">APPROVAL NEEDED: cto: PR #4 failover thresholds (CI green)</span>
+              <span id="preview-banner-text">APPROVAL NEEDED: cto-2: PR #18 OAuth2 PKCE (security/secrets)</span>
             </div>
             <div class="preview-card">
               <div class="preview-card-head">
-                <span class="mono">@cto to @coordinator</span>
+                <span class="mono">@cto-2 to @coordinator</span>
                 <span class="preview-tag" id="preview-tag">[approval]</span>
               </div>
               <ol class="esc-lines" id="preview-lines">
-                <li><strong>Why this needs your approval:</strong> Production circuit-breaker trip threshold change (risk review)</li>
-                <li><strong>Blast radius:</strong> PR #4, +244/-12 across 3 files in <code>router/</code> and <code>chaos/</code></li>
-                <li><strong>Verification status:</strong> <code>go vet ./...</code> + <code>go test -race -count=1 ./...</code> PASS (3.8s); GitHub CI green</li>
-                <li><strong>Decision needed &amp; CTO recommendation:</strong> Approve merge of PR #4 to <code>main</code> (recommended)</li>
+                <li><strong>Why this needs your approval:</strong> Security and auth route surface (<code>security/secrets</code>)</li>
+                <li><strong>Blast radius:</strong> PR #18, +184/-14 across 4 files in <code>internal/auth/</code></li>
+                <li><strong>Verification status:</strong> <code>go vet ./...</code> + <code>go test -race -count=1 ./...</code> PASS (3.4s); Critic 0 blockers</li>
+                <li><strong>Decision needed &amp; CTO recommendation:</strong> Review token scope and approve merge (recommended)</li>
               </ol>
             </div>
           </div>
@@ -438,14 +334,57 @@
       </div>
     </section>
 
-    <!-- Official ToS-Compliant Backends -->
+    <!-- Mobile & Desktop Push Approvals -->
+    <section class="section reveal" id="web-approvals" aria-labelledby="web-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">Away from your desk</p>
+          <h2 id="web-heading">Approve builds from your lock screen with Face ID</h2>
+          <p class="section-intro">
+            <code>flightdeck web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/flightdeck/</code>). When an agent hits a security escalation or blocked permission prompt, you get a Web Push notification, inspect the diff or terminal excerpt, and sign off with WebAuthn biometrics.
+          </p>
+        </div>
+
+        <div class="web-showcase">
+          <figure class="web-desktop">
+            <div class="media-frame">
+              <img
+                src="./media/web-pwa-desktop.png"
+                width="1280"
+                height="820"
+                loading="lazy"
+                alt="FlightDeck Web console on desktop showing the approval inbox, live Tailscale fleet status across local and build-pi hosts, and session docs/chat panel"
+                decoding="async"
+              >
+            </div>
+            <figcaption>Desktop console: live SSE updates, multi-host fleet status, and repo docs/chat in one view.</figcaption>
+          </figure>
+
+          <figure class="web-mobile">
+            <div class="media-frame">
+              <img
+                src="./media/web-pwa-mobile.png"
+                width="500"
+                height="844"
+                loading="lazy"
+                alt="FlightDeck Web mobile PWA showing Rex permission and CTO Escalation approval cards with Approve, Reject, and Reply buttons"
+                decoding="async"
+              >
+            </div>
+            <figcaption>Mobile PWA: approve or reply from iOS/Android over Tailscale with Face ID / Touch ID.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Official Backends -->
     <section class="section section-alt reveal" id="backends" aria-labelledby="backends-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Official CLIs, zero workarounds</p>
-          <h2 id="backends-heading">Built cleanly on Google Antigravity and Claude Code</h2>
+          <p class="section-kicker">Official CLIs, zero proxies</p>
+          <h2 id="backends-heading">Works cleanly with Google Antigravity and Claude Code</h2>
           <p class="section-intro">
-            FlightDeck stays inside upstream terms of service. It invokes only the unmodified <code>agy</code> and <code>claude</code> binaries over their official hooks, rules, skills, and native multi-agent teams.
+            FlightDeck runs the unmodified <code>agy</code> and <code>claude</code> binaries using their official hooks, rules, skills, and native multi-agent teams.
           </p>
         </div>
 
@@ -459,10 +398,10 @@
               <span class="compliance-pill">Official hooks &amp; /swarm</span>
             </div>
             <ul class="backend-facts">
-              <li>Uses native Antigravity <code>/swarm</code> with isolated git worktrees for parallel builders.</li>
-              <li>Tiered model defaults for Chief of Staff scoping, CTO architecture and review, and fast builder execution.</li>
+              <li>Native Antigravity <code>/swarm</code> with isolated git worktrees for parallel builders and Critics.</li>
+              <li>Tiered model defaults for Chief of Staff scoping, CTO architecture, and fast builder execution.</li>
               <li>Reads local session transcripts from disk and registers standard hooks cleanly.</li>
-              <li>Never reads your OS keyring, extracts OAuth tokens, or wraps the CLI as a model proxy.</li>
+              <li>Never touches your OS keyring or wraps the CLI as a model proxy.</li>
             </ul>
             <div class="code-block">
               <pre><code id="cmd-agy-backend">flightdeck install
@@ -481,10 +420,10 @@ flightdeck up</code></pre>
               <span class="compliance-pill compliance-pill-emerald">Strict Agent Teams</span>
             </div>
             <ul class="backend-facts">
-              <li>Requires native Claude Code Agent Teams and fails fast if absent, with no silent fallback to plain subagents.</li>
+              <li>Uses native Claude Code Agent Teams and fails fast if absent, with no silent fallback.</li>
               <li>Tiered defaults: <code>sonnet</code> for Chief of Staff, <code>opus</code> for CTO review, and <code>sonnet</code> for parallel builders.</li>
               <li>Reads local session transcripts and team metadata directly from disk.</li>
-              <li>Strictly local telemetry with zero private quota scraping or unofficial API calls.</li>
+              <li>Strictly local telemetry with zero private quota scraping.</li>
             </ul>
             <div class="code-block">
               <pre><code id="cmd-claude-backend">flightdeck install --backend claude
@@ -497,15 +436,15 @@ flightdeck up --backend claude</code></pre>
       </div>
     </section>
 
-    <!-- Effortless Quickstart -->
+    <!-- Quickstart -->
     <section class="section reveal" id="quickstart" aria-labelledby="quickstart-heading">
       <div class="section-shell">
         <div class="quickstart-top">
           <div class="section-head">
-            <p class="section-kicker">Developer experience</p>
-            <h2 id="quickstart-heading">From clone to a running workspace in three commands</h2>
+            <p class="section-kicker">Get started</p>
+            <h2 id="quickstart-heading">Up and running in three commands</h2>
             <p class="section-intro">
-              Pick a backend to update the commands. FlightDeck initialises the hooks, checks your setup with <code>doctor</code>, then opens a persistent Rex workspace for any repository or multi-repo project.
+              Pick your backend to update the commands. <code>install.sh</code> sets up the CLI, hooks, and rules; <code>doctor</code> verifies your environment; <code>up</code> opens your Rex workspace.
             </p>
           </div>
 
@@ -524,7 +463,7 @@ flightdeck up --backend claude</code></pre>
           <li class="step-card">
             <span class="step-index">01</span>
             <h3>Install hooks and rules</h3>
-            <p id="qs-desc-1">Installs the <code>flightdeck</code> binary, configures global Chief of Staff and PM rules, and registers official hooks.</p>
+            <p id="qs-desc-1">Builds <code>~/.local/bin/flightdeck</code>, writes global Chief of Staff and PM rules, and registers official hooks.</p>
             <div class="code-block">
               <pre><code id="qs-cmd-1">git clone https://github.com/gofastercloud/FlightDeck.git
 cd FlightDeck &amp;&amp; ./install.sh</code></pre>
@@ -555,28 +494,27 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
       </div>
     </section>
 
-    <!-- Compact Reference Drawer -->
+    <!-- Compact Reference -->
     <section class="section section-alt reveal" id="reference" aria-labelledby="reference-heading">
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Reference</p>
-          <h2 id="reference-heading">Workflows, keybindings, and technical reference</h2>
+          <h2 id="reference-heading">CLI commands and Rex keybindings</h2>
           <p class="section-intro">
-            Everything runs from one <code>flightdeck</code> CLI. For complete flags, configuration files, and architecture details, see the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">GitHub README</a>.
+            Everything runs from one <code>flightdeck</code> CLI. See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">GitHub README</a> for full flags and configuration.
           </p>
         </div>
 
         <div class="accordion">
           <details open>
-            <summary>Core workflows and commands</summary>
+            <summary>Core commands</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up</code>: Launches a persistent repo session (or a Pure PM workspace with <code>--pm --project &lt;name&gt;</code>) with live telemetry, PR board, and test runner.</li>
-                <li><code>flightdeck fleet</code>: Discovers active sessions across local and remote hosts, renders a live project fleet dashboard with unread Fleet Board indicators, dispatches messages between PM and Chief of Staff sessions, and aggregates cross-project retrospectives (<code>fleet retro</code>).</li>
-                <li><code>flightdeck dash</code>, <code>prs</code> &amp; <code>tests</code>: Live agent context/cache dashboard with Blinkt! hardware LED support, clickable GitHub PR board, and auto-detected test runner.</li>
-                <li><code>flightdeck reset</code>: Cleanly replaces a single crashed or stale pane in-place (<code>leader o</code> for the orchestrator) without disturbing sibling panes.</li>
-                <li><code>flightdeck clip</code>: Stores unwrapped multi-line commands for the full-width floating drawer (<code>leader s</code>) and copies the last orchestrator response (<code>--last-response</code> / <code>leader l</code>).</li>
-                <li><code>flightdeck retro</code> &amp; <code>doctor</code>: Post-run token, cache, and compaction retrospectives (local or cross-project via <code>fleet retro</code>) plus pre-flight environment checks.</li>
+                <li><code>flightdeck up</code>: Launches a persistent repo session (or Pure PM with <code>--pm --project &lt;name&gt;</code>, or fast autonomous mode with <code>--yolo</code>).</li>
+                <li><code>flightdeck fleet</code>: Discovers active sessions across local and remote hosts, renders the live project fleet dashboard, dispatches Fleet Board messages, and runs <code>fleet retro</code>.</li>
+                <li><code>flightdeck mq</code>: Runs a bisecting merge queue across multiple ready PRs so failing diffs are isolated automatically.</li>
+                <li><code>flightdeck web serve</code>: Runs the Tailscale-ready PWA approval engine with Web Push and WebAuthn biometric sign-off (mounted at <code>/flightdeck/</code> by default).</li>
+                <li><code>flightdeck retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks.</li>
               </ul>
             </div>
           </details>
@@ -585,9 +523,9 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
             <summary>Floating drawers and Rex keybindings</summary>
             <div class="details-body">
               <ul>
-                <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer to inspect dispatches and status reports without interrupting your active prompt.</li>
+                <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer without interrupting your active prompt.</li>
                 <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>flightdeck clip</code>) for copying long or multi-line commands cleanly.</li>
-                <li><code>leader l</code>: Copies the <strong>Last Orchestrator Response</strong> directly from the session transcript (<code>flightdeck clip --last-response</code>) as unwrapped Markdown.</li>
+                <li><code>leader l</code>: Copies the <strong>Last Orchestrator Response</strong> directly from the transcript as unwrapped Markdown.</li>
                 <li><code>leader o</code>: Resets the <strong>Orchestrator Pane</strong> in-place (<code>flightdeck reset orchestrator</code>) without disturbing utility panes.</li>
                 <li><code>r</code> (in PRs or tests pane): Immediately refreshes GitHub PR status or re-runs the project test suite.</li>
               </ul>
@@ -597,7 +535,7 @@ cd FlightDeck &amp;&amp; ./install.sh</code></pre>
           <details>
             <summary>Deploying to headless Linux or Raspberry Pi</summary>
             <div class="details-body">
-              <p>Cross-compile cleanly for ARM64 Rex servers over Tailscale:</p>
+              <p>Cross-compile for ARM64 Rex servers over Tailscale:</p>
               <div class="code-block">
                 <pre><code id="cmd-pi">make build-pi
 rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</code></pre>
@@ -619,6 +557,7 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
       <div class="footer-links">
         <a href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a>
         <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">README</a>
+        <a href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Why FlightDeck loves Rex</a>
         <a href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
       </div>
     </div>

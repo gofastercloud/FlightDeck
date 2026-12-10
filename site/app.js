@@ -127,13 +127,13 @@ const previewLines = document.getElementById("preview-lines");
 const POLICY_DATA = {
   auto: {
     cmd: "flightdeck up --merge-policy auto",
-    desc: "Default mode. The CTO verifies diffs and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.",
-    banner: "APPROVAL NEEDED: cto: PR #12 adds OAuth callback route (security review)",
-    tag: "[escalate]",
+    desc: "Default mode. The CTO verifies diffs, Critic feedback, and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.",
+    banner: "APPROVAL NEEDED: cto-2: PR #18 OAuth2 PKCE (security/secrets)",
+    tag: "[approval]",
     lines: [
       "<strong>Why this needs your approval:</strong> Security and auth route surface (<code>security/secrets</code>)",
-      "<strong>Blast radius:</strong> PR #12, +184/-14 across 4 files in <code>internal/auth/</code>",
-      "<strong>Verification status:</strong> <code>go vet ./...</code> + <code>go test -race -count=1 ./...</code> PASS (4.1s)",
+      "<strong>Blast radius:</strong> PR #18, +184/-14 across 4 files in <code>internal/auth/</code>",
+      "<strong>Verification status:</strong> <code>go vet ./...</code> + <code>go test -race -count=1 ./...</code> PASS (3.4s); Critic 0 blockers",
       "<strong>Decision needed &amp; CTO recommendation:</strong> Review token scope and approve merge (recommended)"
     ]
   },
