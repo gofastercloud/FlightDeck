@@ -1,7 +1,7 @@
-/* FlightDeck Service Worker — static shell cache, Web Push & Badging. */
+/* BorderSquirrel Service Worker — static shell cache, Web Push & Badging. */
 'use strict';
 
-const CACHE_NAME = 'flightdeck-shell-v5';
+const CACHE_NAME = 'bsq-shell-v6';
 const API_SEGMENT = 'api/';
 const INDEX_PATH = './index.html';
 const DEFAULT_DEEP_LINK = './';
@@ -90,17 +90,17 @@ self.addEventListener('push', (event) => {
     try {
       payload = event.data.json();
     } catch (_err) {
-      payload = { notification: { title: 'FlightDeck', body: event.data.text() } };
+      payload = { notification: { title: 'BorderSquirrel', body: event.data.text() } };
     }
   }
 
   const isDeclarative = payload && payload.web_push === DECLARATIVE_WEB_PUSH_VERSION;
   const notif = (isDeclarative && payload.notification) ? payload.notification : (payload.notification || payload);
-  const title = notif.title || 'FlightDeck: Approval Needed';
+  const title = notif.title || 'BorderSquirrel: Approval Needed';
   const body = notif.body || '';
   const data = Object.assign({}, notif.data || {});
-  const flightdeckMeta = payload.flightdeck || {};
-  const deepLink = flightdeckMeta.deep_link
+  const bsqMeta = payload.bsq || payload.flightdeck || {};
+  const deepLink = bsqMeta.deep_link
     || notif.navigate
     || data.deep_link
     || (data.approval_id ? './?tab=inbox&approval=' + encodeURIComponent(data.approval_id) : DEFAULT_DEEP_LINK);
@@ -111,7 +111,7 @@ self.addEventListener('push', (event) => {
     body,
     icon: './icons/icon-192.png',
     badge: './icons/icon-180.png',
-    tag: data.approval_id || notif.tag || 'flightdeck-approval',
+    tag: data.approval_id || notif.tag || 'bsq-approval',
     data,
   };
 

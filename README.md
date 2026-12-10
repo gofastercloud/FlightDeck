@@ -1,14 +1,16 @@
-# FlightDeck
+![BorderSquirrel](site/media/bordersquirrel-header.jpg)
 
-A single, zero-dependency Go binary for running AI coding agents in a persistent 4-pane [Rex](https://www.superlogical.com/rex/docs) workspace, with first-class support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `FLIGHTDECK_BACKEND=claude`).
+# BorderSquirrel (`bsq`)
 
-**Site & Demo:** [gofastercloud.github.io/FlightDeck](https://gofastercloud.github.io/FlightDeck/)
+A single, zero-dependency Go binary for running AI coding agents in a persistent 4-pane [Rex](https://www.superlogical.com/rex/docs) workspace, with first-class support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `BSQ_BACKEND=claude`).
+
+**Site & Demo:** [bordersquirrel.io](https://bordersquirrel.io/) · [Why BorderSquirrel loves Rex](https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/)
 
 ---
 
-## Why FlightDeck?
+## Why BorderSquirrel?
 
-When one agent tries to plan, edit, test, and review everything in a single context window, it slows down and starts forgetting constraints. FlightDeck splits the job into a clean two-tier hierarchy inside Rex so your interactive session stays fast and responsive while background workers do the heavy lifting in isolated git worktrees.
+When one agent tries to plan, edit, test, and review everything in a single context window, it slows down and starts forgetting constraints. BorderSquirrel (`bsq`) splits the job into a clean two-tier hierarchy inside Rex so your interactive session stays fast and responsive while background workers do the heavy lifting in isolated git worktrees.
 
 ## Workspace Layout
 
@@ -17,57 +19,57 @@ Sessions are named `FD-<repo>` by default (for example `FD-FlightDeck`), so mult
 | Pane | Label | Geometry | Purpose |
 | :--- | :--- | :--- | :--- |
 | **Pane 1** | `orchestrator` | Left (45% width, full height) | Interactive **Chief of Staff** (`agy` or `claude`) guided by `~/.gemini/config/rules/flightdeck-cos.md` (or `~/.claude/flightdeck-cos.md`) and [AGENTS.md](AGENTS.md). Stays light and responsive, delegating engineering work to a persistent `cto` worker. |
-| **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live 3-tier Go dashboard (`flightdeck dash`) showing the `CoS → CTO → Builders` hierarchy, working vs waiting counts, 10m activity sparkline, cache hit bar, quota burn rate (`agy`), swarm board feed, recent events, and optional Blinkt! LED control. |
-| **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`flightdeck prs`) with open PR count, `r`-to-refresh, and automatic repo detection once a GitHub remote is added. |
-| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`flightdeck tests`) with `.flightdeck.env` / script precedence, `PASS`/`FAIL`/amber `TIMEOUT` status, configurable timeout (`5m` default on `arm64`, `3m` elsewhere), and `r`-to-re-run. |
+| **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live 3-tier Go dashboard (`bsq dash`) showing the `CoS → CTO → Builders` hierarchy, working vs waiting counts, 10m activity sparkline, cache hit bar, quota burn rate (`agy`), swarm board feed, recent events, and optional Blinkt! LED control. |
+| **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`bsq prs`) with open PR count, `r`-to-refresh, and automatic repo detection once a GitHub remote is added. |
+| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`bsq tests`) with `.bsq.env` / `.flightdeck.env` / script precedence, `PASS`/`FAIL`/amber `TIMEOUT` status, configurable timeout (`5m` default on `arm64`, `3m` elsewhere), and `r`-to-re-run. |
 
 ## The Lean-CTO + Critic Pattern (`CoS → CTO → Builders`)
 
-FlightDeck keeps orchestration strictly to **two management tiers** plus ephemeral verification:
+BorderSquirrel keeps orchestration strictly to **two management tiers** plus ephemeral verification:
 
 1. **Chief of Staff (`orchestrator` pane):** Runs on a fast model (`--cos-model`, default `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`). Turns rough ideas into crisp requirements, constraints, and acceptance criteria — never edits repo files or runs long builds.
-2. **Lean CTO (`cto` persistent `/swarm` worker):** Runs on a higher-reasoning model (`--cto-model`, default `gemini-4-neon-high` on `agy`, `opus` on `claude`). Owns **architecture, worker recruitment/briefing, and final approval/merge ONLY** — never reading full `gh pr diff`s, editing files, or running test suites in its own context window (cutting peak CTO context ~3×). CoS reuses `cto` within an epic and rotates cleanly (`swarm kill cto` then `cto-2`, `cto-3`, etc.) between unrelated epics or when `flightdeck dash` flags high per-turn context.
-3. **Builders & Zero-Context Critics:** `cto` decomposes work into parallel **Builders** (`--worker-model`, default `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`), where one builder = one `workspace: "share"` git worktree = one focused PR (`<~500` lines when feasible). Before merging, ephemeral zero-context **Critics** (`workspace: "inherit"`, via `flightdeck review --mode critic` or `/swarm`) verify the PR diff, run local checks, and guard against test falsification.
+2. **Lean CTO (`cto` persistent `/swarm` worker):** Runs on a higher-reasoning model (`--cto-model`, default `gemini-4-neon-high` on `agy`, `opus` on `claude`). Owns **architecture, worker recruitment/briefing, and final approval/merge ONLY** — never reading full `gh pr diff`s, editing files, or running test suites in its own context window (cutting peak CTO context ~3×). CoS reuses `cto` within an epic and rotates cleanly (`swarm kill cto` then `cto-2`, `cto-3`, etc.) between unrelated epics or when `bsq dash` flags high per-turn context.
+3. **Builders & Zero-Context Critics:** `cto` decomposes work into parallel **Builders** (`--worker-model`, default `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`), where one builder = one `workspace: "share"` git worktree = one focused PR (`<~500` lines when feasible). Before merging, ephemeral zero-context **Critics** (`workspace: "inherit"`, via `bsq review --mode critic` or `/swarm`) verify the PR diff, run local checks, and guard against test falsification.
 
 ## Pure PM Mode, Multi-Tab Sessions & Hidden Fleet Board
 
-For multi-repository projects, FlightDeck includes a **Pure PM** coordinator (`FD-PM-<project>`) backed by an append-only **Hidden Fleet Board**:
+For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator (`FD-PM-<project>`) backed by an append-only **Hidden Fleet Board**:
 
-- **Pure PM Mode (`flightdeck up --pm --project <X>`):** Launches a 4-pane `FD-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` via `flightdeck issues --project <X>`). Pure PM coordinates across project sessions via `flightdeck fleet` and tracks dependencies in Master-repo GitHub Issues — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
-- **Multi-Tab Project Sessions:** Running `flightdeck up --project <X>` on a Rex host where `FD-PM-<X>` is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `FD-PM-<X>` (pass `--standalone` or set `FLIGHTDECK_STANDALONE=1` for a separate `FD-<repo>` session).
-- **Promote Live Sessions (`flightdeck promote`):** Run `flightdeck promote --project <X> [--session FD-<repo>] [--yolo]` (or use the Rex Command Palette action `"FlightDeck: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `FD-PM-<X>` if needed, and move the live window into `FD-PM-<X>` as a `<repo>` tab with zero agent restarts.
-- **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` with per-session read cursors (`<session>.seq`). `flightdeck fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
-- **Cross-Project Retro (`flightdeck retro` / `flightdeck fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
+- **Pure PM Mode (`bsq up --pm --project <X>`):** Launches a 4-pane `FD-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` via `bsq issues --project <X>`). Pure PM coordinates across project sessions via `bsq fleet` and tracks dependencies in Master-repo GitHub Issues — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
+- **Multi-Tab Project Sessions:** Running `bsq up --project <X>` on a Rex host where `FD-PM-<X>` is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `FD-PM-<X>` (pass `--standalone` or set `BSQ_STANDALONE=1` / `FLIGHTDECK_STANDALONE=1` for a separate `FD-<repo>` session).
+- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session FD-<repo>] [--yolo]` (or use the Rex Command Palette action `"FlightDeck: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `FD-PM-<X>` if needed, and move the live window into `FD-PM-<X>` as a `<repo>` tab with zero agent restarts.
+- **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` (falling back to legacy `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` if present) with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
+- **Cross-Project Retro (`bsq retro` / `bsq fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
 
 ## Hardened Factory & Merge Queue
 
-- **Mechanical `PreToolUse` Grants (`flightdeck grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Adversarial Critic (`flightdeck review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes.
-- **Serialised & Bisecting Merge Queue (`flightdeck mq`, `flightdeck review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
-- **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `flightdeck reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
+- **Mechanical `PreToolUse` Grants (`bsq grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
+- **Zero-Context Adversarial Critic (`bsq review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes.
+- **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
+- **Crash-Durable Run Ledger & Watchdog (`bsq ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `bsq reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
 
-## Tailscale Push Approval PWA (`flightdeck web`)
+## Tailscale Push Approval PWA (`bsq web`)
 
-`flightdeck web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `FLIGHTDECK_WEB_BASE_PATH` (default `/flightdeck`) with a dual-channel approval engine, pure-stdlib Web Push notifications, and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (e.g. `tailscale serve --bg --set-path /flightdeck http://127.0.0.1:19501`, never Tailscale Funnel — `flightdeck doctor` flags public Funnels on the web port).
+`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment) with a dual-channel approval engine, pure-stdlib Web Push notifications, and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
 
 ```bash
-flightdeck web init                       # Initialise VAPID keys and push store
-flightdeck web serve --tailscale-serve    # Foreground server + tailscale serve --bg --set-path /flightdeck
-flightdeck web status                     # Check health, Tailscale origin, and Funnel state
-flightdeck web daemon --install           # Install launchd (macOS) or systemd --user (Linux)
+bsq web init                       # Initialise VAPID keys and push store
+bsq web serve --tailscale-serve    # Foreground server + tailscale serve --bg --set-path /bsq (+ /flightdeck)
+bsq web status                     # Check health, Tailscale origin, and Funnel state
+bsq web daemon --install           # Install launchd (macOS) or systemd --user (Linux)
 ```
 
 ## Native Rex Integration & Shortcuts
 
-- **Atomic Layout & In-Place Reset:** `flightdeck up` provisions panes atomically, `flightdeck reset [orchestrator|agents|fleet|prs|issues|tests]` replaces a single pane in-place, `flightdeck review` toggles floating review drawers (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or custom commands), and `flightdeck clip` opens an unwrapped command-snippet / last-response copy drawer (`--set`, `--copy`, `--last-response`, `--drawer`, `--host`).
-- **Rex Skill Bridge:** FlightDeck wraps routine `rex` calls for you, and `flightdeck install` automatically bridges Superlogical's `rex` skill if `rex skill setup` is installed.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `$XDG_CONFIG_HOME/rex/flightdeck.lua`. Add `require("flightdeck")` to `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, Command Palette actions, and the `ctrl+alt+d` leader key mode:
+- **Atomic Layout & In-Place Reset:** `bsq up` provisions panes atomically, `bsq reset [orchestrator|agents|fleet|prs|issues|tests]` replaces a single pane in-place, `bsq review` toggles floating review drawers (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or custom commands), and `bsq clip` opens an unwrapped command-snippet / last-response copy drawer (`--set`, `--copy`, `--last-response`, `--drawer`, `--host`).
+- **Rex Skill Bridge:** BorderSquirrel wraps routine `rex` calls for you, and `bsq install` automatically bridges Superlogical's `rex` skill if `rex skill setup` is installed.
+- **Optional Rex Lua Module (`flightdeck.lua`):** `bsq install` writes `$XDG_CONFIG_HOME/rex/flightdeck.lua`. Add `require("flightdeck")` to `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, Command Palette actions, and the `ctrl+alt+d` leader key mode:
 
 | Leader Sequence | Command Palette Action | Description |
 | :--- | :--- | :--- |
 | `ctrl+alt+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
 | `ctrl+alt+d` then `w` | `flightdeck_workspaces` | Open workspace switcher / searchable repo picker |
-| `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) |
+| `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new BorderSquirrel workspace (YOLO) |
 | `ctrl+alt+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
 | `ctrl+alt+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
 | `ctrl+alt+d` then `i` | `flightdeck_refresh_issues` | Refresh `issues` pane |
@@ -87,32 +89,33 @@ flightdeck web daemon --install           # Install launchd (macOS) or systemd -
 
 ```bash
 # 1. Install the pre-built binary (macOS & Linux, amd64 & arm64)
-curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh
+#    Installs ~/.local/bin/bsq plus a `flightdeck` compatibility symlink
+curl -fsSL https://bordersquirrel.io/install.sh | sh
 
 # 2. Launch in any repository (auto-detects agy/claude and installs hooks, rules, and Rex module on first run)
-flightdeck up
+bsq up
 ```
 
 Alternative install via Go:
 
 ```bash
-go install github.com/gofastercloud/FlightDeck/cmd/flightdeck@latest
+go install github.com/gofastercloud/FlightDeck/cmd/bsq@latest
 ```
 
 To target Claude Code Agent Teams explicitly:
 
 ```bash
-flightdeck up --backend claude
+bsq up --backend claude
 ```
 
 To upgrade an existing installation in-place:
 
 ```bash
-flightdeck upgrade          # downloads, SHA-256 verifies, and replaces the binary
-flightdeck upgrade --check  # check if a newer release is available without modifying anything
+bsq upgrade          # downloads, SHA-256 verifies, and replaces the binary (+ flightdeck symlink)
+bsq upgrade --check  # check if a newer release is available without modifying anything
 ```
 
-For local development on FlightDeck itself, enable the repo-tracked `pre-push` hook:
+For local development on BorderSquirrel itself, enable the repo-tracked `pre-push` hook:
 
 ```bash
 git config core.hooksPath .githooks
@@ -122,42 +125,42 @@ git config core.hooksPath .githooks
 
 ```bash
 # Workspaces & Projects
-flightdeck up [WORKDIR] [OWNER/REPO...]
-flightdeck up --merge-policy ci-green       # auto | ci-green | human-approval
-flightdeck up --yolo                         # auto-approve, fast PRs, zero escalations
-flightdeck up --pm --project myproj          # 4-pane Pure PM workspace
-flightdeck up --project myproj               # add <repo> tab to live FD-PM-myproj (or --standalone)
-flightdeck promote --project myproj          # move live FD-<repo> into FD-PM-myproj as a tab
+bsq up [WORKDIR] [OWNER/REPO...]
+bsq up --merge-policy ci-green       # auto | ci-green | human-approval
+bsq up --yolo                         # auto-approve, fast PRs, zero escalations
+bsq up --pm --project myproj          # 4-pane Pure PM workspace
+bsq up --project myproj               # add <repo> tab to live FD-PM-myproj (or --standalone)
+bsq promote --project myproj          # move live FD-<repo> into FD-PM-myproj as a tab
 
 # Fleet, Panes & Diagnostics
-flightdeck ls [--project myproj]
-flightdeck fleet <status|dash|post|read|board|send|retro>
-flightdeck issues [--project myproj] [--all-repos] [--once]
-flightdeck prs [--project myproj] [--once]
-flightdeck tests [--once .]
-flightdeck dash [--once] [--json]
-flightdeck doctor [--remote <host>] [--backend agy|claude]
-flightdeck retro [--last 2] [--json|--jsonl]
+bsq ls [--project myproj]
+bsq fleet <status|dash|post|read|board|send|retro>
+bsq issues [--project myproj] [--all-repos] [--once]
+bsq prs [--project myproj] [--once]
+bsq tests [--once .]
+bsq dash [--once] [--json]
+bsq doctor [--remote <host>] [--backend agy|claude]
+bsq retro [--last 2] [--json|--jsonl]
 
 # Hardened Controls, Review & Snippets
-flightdeck grant <init-key|issue|verify|show>
-flightdeck mq <enqueue|status|run|eject|pause|resume>
-flightdeck ledger <tail|snapshot|compact|replay>
-flightdeck review --mode <pr|git|retro|builder|critic|mq>
-flightdeck clip <--set|--copy|--last-response|--drawer|--close>
-flightdeck reset [orchestrator|agents|fleet|prs|issues|tests]
+bsq grant <init-key|issue|verify|show>
+bsq mq <enqueue|status|run|eject|pause|resume>
+bsq ledger <tail|snapshot|compact|replay>
+bsq review --mode <pr|git|retro|builder|critic|mq>
+bsq clip <--set|--copy|--last-response|--drawer|--close>
+bsq reset [orchestrator|agents|fleet|prs|issues|tests]
 ```
 
 ## Configuration Precedence (4-Tier)
 
-All FlightDeck configuration resolves in one order:
+All BorderSquirrel configuration resolves in one order:
 
 1. **CLI flag** (e.g. `--merge-policy`, `--yolo`, `--project`)
-2. **Environment variable** (`FLIGHTDECK_*`)
-3. **Per-repo `.flightdeck.env`** (key=value in the repository root)
+2. **Environment variable** (`BSQ_*` with automatic fallback to `FLIGHTDECK_*`)
+3. **Per-repo `.bsq.env` / `.flightdeck.env`** (key=value in the repository root)
 4. **Documented default** (defined in `internal/flightdeck/config.go`)
 
-Key environment variables include `FLIGHTDECK_BACKEND` (`agy`), `FLIGHTDECK_MERGE_POLICY` (`auto`), `FLIGHTDECK_YOLO`, `FLIGHTDECK_PROJECT`, `FLIGHTDECK_COS_MODEL`, `FLIGHTDECK_CTO_MODEL`, `FLIGHTDECK_WORKER_MODEL`, `FLIGHTDECK_CTO_WARN_CTX` (`150000`), `FLIGHTDECK_CTO_ROTATE_CTX` (`200000`), `FLIGHTDECK_MAX_PARALLEL_BUILDERS` (`2`), `FLIGHTDECK_TEST_CMD`, `FLIGHTDECK_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `FLIGHTDECK_CRITIC_ENABLED` (`true`), `FLIGHTDECK_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `FLIGHTDECK_STRICT_POLICY` (`true`), `FLIGHTDECK_WEB_LISTEN` (`127.0.0.1:19501`), and `FLIGHTDECK_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

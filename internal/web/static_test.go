@@ -84,6 +84,12 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if err := json.Unmarshal(mRec.Body.Bytes(), &manifest); err != nil {
 		t.Fatalf("manifest.webmanifest invalid JSON: %v", err)
 	}
+	if manifest["name"] != "BorderSquirrel" {
+		t.Errorf("manifest name = %v, want BorderSquirrel", manifest["name"])
+	}
+	if manifest["short_name"] != "BSQ" {
+		t.Errorf("manifest short_name = %v, want BSQ", manifest["short_name"])
+	}
 	if manifest["display"] != "standalone" {
 		t.Errorf("manifest display = %v, want standalone", manifest["display"])
 	}
@@ -93,19 +99,27 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if manifest["scope"] != "./" {
 		t.Errorf("manifest scope = %v, want ./", manifest["scope"])
 	}
+	if !strings.Contains(swRec.Body.String(), "bsq-shell-v6") {
+		t.Errorf("GET /sw.js: expected bsq-shell-v6 cache key")
+	}
 }
 
 func TestStaticHandlerServiceWorkerAllowedWithBasePath(t *testing.T) {
 	t.Parallel()
-	h := NewStaticHandlerWithBasePath("/flightdeck")
+	h := NewStaticHandlerWithBasePath("/bsq")
 	swReq := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
 	swRec := httptest.NewRecorder()
 	h.ServeHTTP(swRec, swReq)
 	if swRec.Code != http.StatusOK {
 		t.Fatalf("GET /sw.js: status %d", swRec.Code)
 	}
-	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/flightdeck/" {
-		t.Errorf("GET /sw.js: Service-Worker-Allowed = %q, want /flightdeck/", swa)
+	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/bsq/" {
+		t.Errorf("GET /sw.js: Service-Worker-Allowed = %q, want /bsq/", swa)
+	}
+	idxRec := httptest.NewRecorder()
+	h.ServeHTTP(idxRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(idxRec.Body.String(), "<title>BorderSquirrel</title>") {
+		t.Errorf("GET /: expected <title>BorderSquirrel</title>")
 	}
 }
 
@@ -361,8 +375,8 @@ func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
 			t.Errorf("formatDocSize missing %q", want)
 		}
 	}
-	if !strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v5") {
-		t.Error("service worker cache must be flightdeck-shell-v5")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v6") {
+		t.Error("service worker cache must be bsq-shell-v6")
 	}
 }
 
@@ -378,6 +392,7 @@ func TestStaticChatLiveUpdateWiring(t *testing.T) {
 		"CHAT_POLL_MAX_MS",
 		"noteFleetTransitions",
 		"chatNearBottom",
+		"isDesktopLayout",
 	} {
 		if !strings.Contains(app, want) {
 			t.Errorf("app.js missing live chat wiring %q", want)

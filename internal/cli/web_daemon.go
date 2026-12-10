@@ -169,7 +169,7 @@ func RenderLaunchdPlist(binPath, logPath string) string {
 // RenderSystemdUnit renders the Linux systemd --user service unit.
 func RenderSystemdUnit(binPath string) string {
 	return fmt.Sprintf(`[Unit]
-Description=FlightDeck Web Console
+Description=BorderSquirrel Web Console
 After=network-online.target
 
 [Service]

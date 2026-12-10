@@ -197,7 +197,7 @@ func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *web
 			}
 		}
 		payload, err := webpush.BuildDeclarativePayload(
-			"FlightDeck Push Test",
+			"BorderSquirrel Push Test",
 			"Lock-screen notifications are working!",
 			navigate,
 			webpush.FlightDeckMeta{Kind: "test"},

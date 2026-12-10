@@ -4,8 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck | Parallel AI Engineering Teams in Rex</title>
+  <title>BorderSquirrel | Parallel AI Engineering Teams in Rex</title>
   <meta name="description" content="Run parallel AI engineering teams that ship small, verified pull requests with zero compactions, 93% cache hits, adversarial Critic review, and lock-screen push approvals.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="BorderSquirrel | Parallel AI Engineering Teams in Rex">
+  <meta property="og:description" content="Run parallel AI engineering teams that ship small, verified pull requests with zero compactions, 93% cache hits, adversarial Critic review, and lock-screen push approvals.">
+  <meta property="og:image" content="./media/bordersquirrel-logo.jpg">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,13 +23,8 @@
   <header class="site-header" id="site-header">
     <div class="header-inner">
       <a class="site-logo" href="#top" aria-current="page">
-        <svg class="logo-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
-          <rect x="3" y="4" width="10" height="24" rx="2.5" fill="currentColor"></rect>
-          <rect x="15.5" y="4" width="13.5" height="12" rx="2.5" fill="currentColor" opacity="0.82"></rect>
-          <rect x="15.5" y="18" width="13.5" height="4.5" rx="1.5" fill="#fbbf24"></rect>
-          <rect x="15.5" y="24" width="13.5" height="4" rx="1.5" fill="#34d399"></rect>
-        </svg>
-        <span>FlightDeck</span>
+        <img class="logo-mark" src="./media/bordersquirrel-logo.jpg" width="28" height="28" alt="BorderSquirrel mascot logo">
+        <span>BorderSquirrel</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -68,10 +67,22 @@
           <span class="eyebrow-badge">Native Rex Workspaces</span>
         </div>
 
+        <figure class="hero-banner">
+          <div class="media-frame">
+            <img
+              src="./media/bordersquirrel-header.jpg"
+              width="1344"
+              height="756"
+              alt="BorderSquirrel mascot banner — agile border-patrol squirrel orchestrating parallel Rex agent workspaces"
+              decoding="async"
+            >
+          </div>
+        </figure>
+
         <h1 id="hero-title">Your AI coding sessions, running like a real engineering team</h1>
 
         <p class="hero-copy">
-          Instead of one bloated chat window losing the plot at 200k tokens, FlightDeck gives you a Chief of Staff, a rotating CTO, and parallel builders in isolated worktrees. You get small, reviewed pull requests, 93% prompt cache hits, zero context compactions, and lock-screen Face ID approvals when a change actually needs you.
+          Instead of one bloated chat window losing the plot at 200k tokens, BorderSquirrel (<code>bsq</code>) gives you a Chief of Staff, a rotating CTO, and parallel builders in isolated worktrees. You get small, reviewed pull requests, 93% prompt cache hits, zero context compactions, and lock-screen Face ID approvals when a change actually needs you.
         </p>
 
         <div class="hero-actions">
@@ -80,10 +91,10 @@
         </div>
 
         <div class="hero-command" aria-label="Primary launch commands">
-          <code id="cmd-hero">flightdeck up</code>
+          <code id="cmd-hero">bsq up</code>
           <span class="hero-cmd-sep" aria-hidden="true">|</span>
-          <code id="cmd-hero-pm">flightdeck up --pm --project my-app</code>
-          <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy flightdeck up command">Copy</button>
+          <code id="cmd-hero-pm">bsq up --pm --project my-app</code>
+          <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy bsq up command">Copy</button>
         </div>
 
         <figure class="hero-media">
@@ -92,12 +103,12 @@
               src="./media/workspace-4pane.png"
               width="1280"
               height="760"
-              alt="FlightDeck four-pane Rex workspace for aurora-api showing the Chief of Staff orchestrator on the left and live agents, pull requests, and race test results stacked on the right"
+              alt="BorderSquirrel four-pane Rex workspace for aurora-api showing the Chief of Staff orchestrator on the left and live agents, pull requests, and race test results stacked on the right"
               decoding="async"
             >
           </div>
           <figcaption>
-            A live four-pane FlightDeck workspace in Rex: your Chief of Staff on the left, with live agent context bars, clickable pull requests, and automatic race test runs on the right.
+            A live four-pane BorderSquirrel workspace in Rex: your Chief of Staff on the left, with live agent context bars, clickable pull requests, and automatic race test runs on the right.
           </figcaption>
         </figure>
       </div>
@@ -110,7 +121,7 @@
           <p class="section-kicker">Outcomes first</p>
           <h2 id="workspace-heading">Fast, cheap, and calm to operate</h2>
           <p class="section-intro">
-            Most multi-agent setups either burn your quota re-reading the whole repo or dump a 3,000-line diff on you at the end. FlightDeck keeps every role small, focused, and honest.
+            Most multi-agent setups either burn your quota re-reading the whole repo or dump a 3,000-line diff on you at the end. BorderSquirrel keeps every role small, focused, and honest.
           </p>
         </div>
 
@@ -127,7 +138,7 @@
             <span class="pillar-num">02</span>
             <h3>Adversarial Critic &amp; bisecting merge queue</h3>
             <p>
-              Before a PR lands, an independent Critic (Adversarial Reviewer) inspects the fresh diff in under 15 turns with zero prior bias. When multiple PRs queue up, <code>flightdeck mq</code> bisects failures automatically so bad diffs never block good ones.
+              Before a PR lands, an independent Critic (Adversarial Reviewer) inspects the fresh diff in under 15 turns with zero prior bias. When multiple PRs queue up, <code>bsq mq</code> bisects failures automatically so bad diffs never block good ones.
             </p>
           </article>
 
@@ -147,12 +158,12 @@
               width="1280"
               height="760"
               loading="lazy"
-              alt="FlightDeck Pure PM four-pane view for the nebula project showing cross-repo dispatches, consolidated worker and quota header, open PRs, and priority-sorted issues"
+              alt="BorderSquirrel Pure PM four-pane view for the nebula project showing cross-repo dispatches, consolidated worker and quota header, open PRs, and priority-sorted issues"
               decoding="async"
             >
           </div>
           <figcaption>
-            Pure PM mode (<code>flightdeck up --pm --project nebula</code>): coordinate local and remote repo sessions from one backlog with consolidated worker quotas, open PRs, and P0–P2 issues in view.
+            Pure PM mode (<code>bsq up --pm --project nebula</code>): coordinate local and remote repo sessions from one backlog with consolidated worker quotas, open PRs, and P0–P2 issues in view.
           </figcaption>
         </figure>
       </div>
@@ -166,13 +177,13 @@
             <p class="section-kicker">Why it feels instant</p>
             <h2 id="rex-heading">Built natively on Rex</h2>
             <p>
-              FlightDeck is not fighting a generic terminal multiplexer. Rex gives it native split panes, floating drawers that never disturb your layout, and OSC 7501/7577 hooks that detect the exact moment an agent blocks on a permission prompt or question.
+              BorderSquirrel is not fighting a generic terminal multiplexer. Rex gives it native split panes, floating drawers that never disturb your layout, and OSC 7501/7577 hooks that detect the exact moment an agent blocks on a permission prompt or question.
             </p>
             <p>
               Because Rex manages sessions over SSH and Tailscale out of the box, your fleet can span a MacBook Pro, a Linux build box, and a Raspberry Pi with Blinkt! status LEDs—all controlled from one keyboard.
             </p>
             <div class="rex-actions">
-              <a class="btn-primary" href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Read: Why FlightDeck loves Rex</a>
+              <a class="btn-primary" href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Read: Why BorderSquirrel loves Rex</a>
               <a class="btn-secondary" href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
             </div>
           </div>
@@ -184,11 +195,11 @@
             </div>
             <div class="rex-mini">
               <h3>OSC 7501/7577 blocked detection</h3>
-              <p>Rex signals FlightDeck the instant a terminal command pauses for approval, triggering the dashboard alert banner and an optional Web Push notification to your phone.</p>
+              <p>Rex signals BorderSquirrel the instant a terminal command pauses for approval, triggering the dashboard alert banner and an optional Web Push notification to your phone.</p>
             </div>
             <div class="rex-mini">
               <h3>In-place pane recovery</h3>
-              <p>If an orchestrator session goes stale, <code>leader o</code> (<code>flightdeck reset</code>) swaps that single pane cleanly while your dashboards, PR board, and test runner keep ticking.</p>
+              <p>If an orchestrator session goes stale, <code>leader o</code> (<code>bsq reset</code>) swaps that single pane cleanly while your dashboards, PR board, and test runner keep ticking.</p>
             </div>
           </div>
         </div>
@@ -202,7 +213,7 @@
           <p class="section-kicker">Verified retro telemetry</p>
           <h2 id="retro-heading">Lean context, high cache hits, zero compactions</h2>
           <p class="section-intro">
-            Every figure below comes straight from <code>flightdeck retro</code> and <code>flightdeck fleet retro</code> on real production runs. Adding the Adversarial Reviewer (Critic) cut median CTO peak context by 40% and max CTO peak context by 53% across FlightDeck's own multi-epic build.
+            Every figure below comes straight from <code>bsq retro</code> and <code>bsq fleet retro</code> on real production runs. Adding the Adversarial Reviewer (Critic) cut median CTO peak context by 40% and max CTO peak context by 53% across our own multi-epic build.
           </p>
         </div>
 
@@ -289,7 +300,7 @@
       <div class="section-shell">
         <div class="section-head">
           <p class="section-kicker">Review &amp; merge control</p>
-          <h2 id="quality-heading">You decide when FlightDeck merges and when it pauses</h2>
+          <h2 id="quality-heading">You decide when BorderSquirrel merges and when it pauses</h2>
           <p class="section-intro">
             Every PR passes local <code>pre-push</code> checks and an Adversarial Reviewer before merge. Pick how tightly you want to gate <code>main</code>, and whenever a change crosses a boundary you care about, the CTO sends a four-line Escalation Card.
           </p>
@@ -307,7 +318,7 @@
             </div>
 
             <div class="policy-desc" id="policy-desc" aria-live="polite">
-              <strong><code>flightdeck up --merge-policy auto</code></strong>
+              <strong><code>bsq up --merge-policy auto</code></strong>
               <p>Default mode. The CTO verifies diffs, Critic feedback, and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.</p>
             </div>
           </div>
@@ -341,7 +352,7 @@
           <p class="section-kicker">Away from your desk</p>
           <h2 id="web-heading">Approve builds from your lock screen with Face ID</h2>
           <p class="section-intro">
-            <code>flightdeck web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/flightdeck/</code>). When an agent hits a security escalation or blocked permission prompt, you get a Web Push notification, inspect the diff or terminal excerpt, and sign off with WebAuthn biometrics.
+            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/bsq/</code>, with seamless <code>/flightdeck/</code> compatibility). When an agent hits a security escalation or blocked permission prompt, you get a Web Push notification, inspect the diff or terminal excerpt, and sign off with WebAuthn biometrics.
           </p>
         </div>
 
@@ -353,7 +364,7 @@
                 width="1280"
                 height="820"
                 loading="lazy"
-                alt="FlightDeck Web console on desktop showing the approval inbox, live Tailscale fleet status across local and build-pi hosts, and session docs/chat panel"
+                alt="BorderSquirrel Web console on desktop showing the approval inbox, live Tailscale fleet status across local and build-pi hosts, and session docs/chat panel"
                 decoding="async"
               >
             </div>
@@ -367,7 +378,7 @@
                 width="500"
                 height="844"
                 loading="lazy"
-                alt="FlightDeck Web mobile PWA showing Rex permission and CTO Escalation approval cards with Approve, Reject, and Reply buttons"
+                alt="BorderSquirrel Web mobile PWA showing Rex permission and CTO Escalation approval cards with Approve, Reject, and Reply buttons"
                 decoding="async"
               >
             </div>
@@ -384,7 +395,7 @@
           <p class="section-kicker">Official CLIs, zero proxies</p>
           <h2 id="backends-heading">Works cleanly with Google Antigravity and Claude Code</h2>
           <p class="section-intro">
-            FlightDeck runs the unmodified <code>agy</code> and <code>claude</code> binaries using their official hooks, rules, skills, and native multi-agent teams.
+            BorderSquirrel runs the unmodified <code>agy</code> and <code>claude</code> binaries using their official hooks, rules, skills, and native multi-agent teams.
           </p>
         </div>
 
@@ -404,9 +415,9 @@
               <li>Never touches your OS keyring or wraps the CLI as a model proxy.</li>
             </ul>
             <div class="code-block">
-              <pre><code id="cmd-agy-backend">flightdeck install
-flightdeck doctor
-flightdeck up</code></pre>
+              <pre><code id="cmd-agy-backend">bsq install
+bsq doctor
+bsq up</code></pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-agy-backend" aria-label="Copy Antigravity commands">Copy</button>
             </div>
           </article>
@@ -426,9 +437,9 @@ flightdeck up</code></pre>
               <li>Strictly local telemetry with zero private quota scraping.</li>
             </ul>
             <div class="code-block">
-              <pre><code id="cmd-claude-backend">flightdeck install --backend claude
-flightdeck doctor --backend claude
-flightdeck up --backend claude</code></pre>
+              <pre><code id="cmd-claude-backend">bsq install --backend claude
+bsq doctor --backend claude
+bsq up --backend claude</code></pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-claude-backend" aria-label="Copy Claude Code commands">Copy</button>
             </div>
           </article>
@@ -444,7 +455,7 @@ flightdeck up --backend claude</code></pre>
             <p class="section-kicker">Get started</p>
             <h2 id="quickstart-heading">Up and running in two commands</h2>
             <p class="section-intro">
-              Install the pre-built binary, then run <code>flightdeck up</code>—it auto-detects <code>agy</code> or <code>claude</code> and installs hooks, rules, and the Rex module on first run. Upgrade any time with <code>flightdeck upgrade</code>.
+              Install the pre-built binary, then run <code>bsq up</code>—it auto-detects <code>agy</code> or <code>claude</code> and installs hooks, rules, and the Rex module on first run. Upgrade any time with <code>bsq upgrade</code>.
             </p>
           </div>
 
@@ -456,16 +467,16 @@ flightdeck up --backend claude</code></pre>
 
         <div class="prereq-bar" role="note" aria-label="Prerequisites">
           <strong>Prerequisites:</strong>
-          <code>rex 1.0+</code>, authenticated <code>gh</code> CLI, and either <code>agy</code> (v1.5+) or <code>claude</code> with Agent Teams enabled. (Or install via <code>go install github.com/gofastercloud/FlightDeck/cmd/flightdeck@latest</code> with Go 1.24+.)
+          <code>rex 1.0+</code>, authenticated <code>gh</code> CLI, and either <code>agy</code> (v1.5+) or <code>claude</code> with Agent Teams enabled. (Or install via <code>go install github.com/gofastercloud/FlightDeck/cmd/bsq@latest</code> with Go 1.24+.)
         </div>
 
         <ol class="steps-grid">
           <li class="step-card">
             <span class="step-index">01</span>
-            <h3>Install FlightDeck</h3>
-            <p id="qs-desc-1">Downloads the SHA-256 verified binary to <code>~/.local/bin/flightdeck</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>flightdeck upgrade</code> (<code>--check</code> supported).</p>
+            <h3>Install BorderSquirrel</h3>
+            <p id="qs-desc-1">Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).</p>
             <div class="code-block">
-              <pre><code id="qs-cmd-1">curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh</code></pre>
+              <pre><code id="qs-cmd-1">curl -fsSL https://bordersquirrel.io/install.sh | sh</code></pre>
               <button class="copy-btn" type="button" data-copy-target="qs-cmd-1" aria-label="Copy install step">Copy</button>
             </div>
           </li>
@@ -475,7 +486,7 @@ flightdeck up --backend claude</code></pre>
             <h3>Launch your workspace</h3>
             <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
             <div class="code-block">
-              <pre><code id="qs-cmd-2">flightdeck up</code></pre>
+              <pre><code id="qs-cmd-2">bsq up</code></pre>
               <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy launch command">Copy</button>
             </div>
           </li>
@@ -490,7 +501,7 @@ flightdeck up --backend claude</code></pre>
           <p class="section-kicker">Reference</p>
           <h2 id="reference-heading">CLI commands and Rex keybindings</h2>
           <p class="section-intro">
-            Everything runs from one <code>flightdeck</code> CLI. See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">GitHub README</a> for full flags and configuration.
+            Everything runs from one <code>bsq</code> CLI (with <code>flightdeck</code> symlink compatibility). See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">GitHub README</a> for full flags and configuration.
           </p>
         </div>
 
@@ -499,11 +510,11 @@ flightdeck up --backend claude</code></pre>
             <summary>Core commands</summary>
             <div class="details-body">
               <ul>
-                <li><code>flightdeck up</code>: Launches a persistent repo session (or Pure PM with <code>--pm --project &lt;name&gt;</code>, or fast autonomous mode with <code>--yolo</code>).</li>
-                <li><code>flightdeck fleet</code>: Discovers active sessions across local and remote hosts, renders the live project fleet dashboard, dispatches Fleet Board messages, and runs <code>fleet retro</code>.</li>
-                <li><code>flightdeck mq</code>: Runs a bisecting merge queue across multiple ready PRs so failing diffs are isolated automatically.</li>
-                <li><code>flightdeck web serve</code>: Runs the Tailscale-ready PWA approval engine with Web Push and WebAuthn biometric sign-off (mounted at <code>/flightdeck/</code> by default).</li>
-                <li><code>flightdeck retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks.</li>
+                <li><code>bsq up</code>: Launches a persistent repo session (or Pure PM with <code>--pm --project &lt;name&gt;</code>, or fast autonomous mode with <code>--yolo</code>).</li>
+                <li><code>bsq fleet</code>: Discovers active sessions across local and remote hosts, renders the live project fleet dashboard, dispatches Fleet Board messages, and runs <code>fleet retro</code>.</li>
+                <li><code>bsq mq</code>: Runs a bisecting merge queue across multiple ready PRs so failing diffs are isolated automatically.</li>
+                <li><code>bsq web serve</code>: Runs the Tailscale-ready PWA approval engine with Web Push and WebAuthn biometric sign-off (mounted at <code>/bsq/</code> by default, with <code>/flightdeck/</code> compatibility).</li>
+                <li><code>bsq retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks.</li>
               </ul>
             </div>
           </details>
@@ -513,9 +524,9 @@ flightdeck up --backend claude</code></pre>
             <div class="details-body">
               <ul>
                 <li><code>leader b</code>: Opens the hidden <strong>PM ↔ CoS Fleet Board</strong> floating drawer without interrupting your active prompt.</li>
-                <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>flightdeck clip</code>) for copying long or multi-line commands cleanly.</li>
+                <li><code>leader s</code>: Opens the unwrapped <strong>Command Drawer</strong> (<code>bsq clip</code>) for copying long or multi-line commands cleanly.</li>
                 <li><code>leader l</code>: Copies the <strong>Last Orchestrator Response</strong> directly from the transcript as unwrapped Markdown.</li>
-                <li><code>leader o</code>: Resets the <strong>Orchestrator Pane</strong> in-place (<code>flightdeck reset orchestrator</code>) without disturbing utility panes.</li>
+                <li><code>leader o</code>: Resets the <strong>Orchestrator Pane</strong> in-place (<code>bsq reset orchestrator</code>) without disturbing utility panes.</li>
                 <li><code>r</code> (in PRs or tests pane): Immediately refreshes GitHub PR status or re-runs the project test suite.</li>
               </ul>
             </div>
@@ -527,7 +538,7 @@ flightdeck up --backend claude</code></pre>
               <p>Cross-compile for ARM64 Rex servers over Tailscale:</p>
               <div class="code-block">
                 <pre><code id="cmd-pi">make build-pi
-rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</code></pre>
+rex -S hobby-pi cp dist/bsq-linux-arm64 hobby-pi:.local/bin/bsq</code></pre>
                 <button class="copy-btn" type="button" data-copy-target="cmd-pi" aria-label="Copy Raspberry Pi build commands">Copy</button>
               </div>
             </div>
@@ -540,13 +551,13 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
   <footer class="site-footer">
     <div class="footer-shell">
       <div class="footer-brand">
-        <strong>FlightDeck</strong>
+        <strong>BorderSquirrel</strong>
         <span>Open source under the MIT licence.</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/gofastercloud/FlightDeck" rel="noopener">GitHub</a>
         <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md" rel="noopener">README</a>
-        <a href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Why FlightDeck loves Rex</a>
+        <a href="https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/" rel="noopener">Why BorderSquirrel loves Rex</a>
         <a href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
       </div>
     </div>
