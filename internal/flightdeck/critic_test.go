@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -806,6 +807,303 @@ func TestRunCriticEndToEnd(t *testing.T) {
 		}
 		if envs[0].Type != ledger.EventCriticVerdict || envs[1].Type != ledger.EventEscalationOpened {
 			t.Fatalf("unexpected ledger event types: %s, %s", envs[0].Type, envs[1].Type)
+		}
+	})
+}
+
+func TestBuildCriticPromptIncludes6AxisRubricAndTiers(t *testing.T) {
+	prompt := BuildCriticPrompt(
+		sampleAcceptanceContract(),
+		"diff --git a/a.go b/a.go\n",
+		AntiFalsificationSummary{RevertCheckOutcome: RevertOutcomePass},
+		nil,
+		[]EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "PASS"}},
+	)
+	for _, want := range []string{
+		"6-Axis Critic Review Rubric",
+		"Contract & Correctness",
+		"Security & Trust Boundaries",
+		"Failure Boundaries, Concurrency & Resource Cleanup",
+		"DRY & Minimum Surface",
+		"Maintainability & Readability",
+		"Repo Standards",
+		"BLOCKING",
+		"ADVISORY",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("expected %q in critic prompt:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "Repository Coding Standards (Custom Rubric)") {
+		t.Fatal("did not expect custom rubric header when no custom rubric provided")
+	}
+}
+
+func TestCriticSeverityTiersBlockingVsAdvisory(t *testing.T) {
+	diffSHA := strings.Repeat("0123456789abcdef", 4)
+
+	t.Run("parseCriticLLMOutput allows PASS with advisory_findings and normalises severity", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"schema_version": "1.0",
+			"task_id": "t1",
+			"verdict": "PASS",
+			"attempt": 1,
+			"diff_sha": %q,
+			"critic_model": "gemini-4-neon-high",
+			"duration_ms": 120,
+			"evidence_commands": [],
+			"blocking_findings": [],
+			"advisory_findings": [
+				{
+					"code": "DRY_NOTE",
+					"file": "internal/widget/widget.go",
+					"line": 10,
+					"message": "helper could be reused",
+					"remediation": "consider extracting shared helper"
+				}
+			]
+		}`, diffSHA)
+		v, err := parseCriticLLMOutput([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseCriticLLMOutput: %v", err)
+		}
+		if v.Verdict != VerdictPass || len(v.BlockingFindings) != 0 || len(v.AdvisoryFindings) != 1 {
+			t.Fatalf("unexpected parsed verdict: %+v", v)
+		}
+		if v.AdvisoryFindings[0].Severity != SeverityAdvisory {
+			t.Fatalf("expected ADVISORY severity, got %q", v.AdvisoryFindings[0].Severity)
+		}
+		if err := ValidateCriticVerdict(v); err != nil {
+			t.Fatalf("ValidateCriticVerdict: %v", err)
+		}
+	})
+
+	t.Run("advisory-only findings in blocking_findings normalise to PASS", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"schema_version": "1.0",
+			"task_id": "t1",
+			"verdict": "FAIL",
+			"attempt": 1,
+			"diff_sha": %q,
+			"critic_model": "gemini-4-neon-high",
+			"duration_ms": 120,
+			"evidence_commands": [],
+			"blocking_findings": [
+				{
+					"code": "STYLE_NOTE",
+					"severity": "ADVISORY",
+					"file": "internal/widget/widget.go",
+					"line": 4,
+					"message": "minor naming nit",
+					"remediation": "optional rename"
+				}
+			]
+		}`, diffSHA)
+		v, err := parseCriticLLMOutput([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseCriticLLMOutput: %v", err)
+		}
+		if v.Verdict != VerdictPass || len(v.BlockingFindings) != 0 || len(v.AdvisoryFindings) != 1 {
+			t.Fatalf("expected advisory-only finding to normalise to PASS, got %+v", v)
+		}
+	})
+
+	t.Run("blocking finding forces FAIL even if LLM returned PASS", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"schema_version": "1.0",
+			"task_id": "t1",
+			"verdict": "PASS",
+			"attempt": 1,
+			"diff_sha": %q,
+			"critic_model": "gemini-4-neon-high",
+			"duration_ms": 120,
+			"evidence_commands": [],
+			"blocking_findings": [
+				{
+					"code": "ASSERTION_UNMET",
+					"severity": "BLOCKING",
+					"file": "internal/widget/widget.go",
+					"line": 8,
+					"message": "missing nil check",
+					"remediation": "return error on nil input"
+				}
+			]
+		}`, diffSHA)
+		v, err := parseCriticLLMOutput([]byte(raw))
+		if err != nil {
+			t.Fatalf("parseCriticLLMOutput: %v", err)
+		}
+		if v.Verdict != VerdictFail || len(v.BlockingFindings) != 1 {
+			t.Fatalf("expected blocking finding to force FAIL, got %+v", v)
+		}
+	})
+
+	t.Run("RunCritic preserves advisory notes in persisted receipt on PASS", func(t *testing.T) {
+		dir, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go":      "package widget\nfunc Valid(s string) bool { return false }\n",
+			"internal/widget/widget_test.go": "package widget\n",
+		})
+		headSHA := commitFiles(t, dir, "implement widget", map[string]string{
+			"internal/widget/widget.go":      "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+			"internal/widget/widget_test.go": "package widget\nfunc testHelper() {}\n",
+		})
+		contract := sampleAcceptanceContract()
+		contract.BaseRef = baseSHA
+		if err := WriteAcceptanceContract(dir, contract); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir: dir,
+			TaskID:  contract.TaskID,
+			BaseRef: baseSHA,
+			HeadRef: headSHA,
+			CheckRunner: func(_ context.Context, workdir, _ string, _ []string) ([]byte, int, error) {
+				b, _ := os.ReadFile(filepath.Join(workdir, "internal/widget/widget.go"))
+				if strings.Contains(string(b), "return false") {
+					return []byte("FAIL\n"), 1, errors.New("exit 1")
+				}
+				return []byte("PASS\n"), 0, nil
+			},
+			LLMRunner: func(_ context.Context, _ CriticLLMRequest) (CriticVerdict, error) {
+				return CriticVerdict{
+					Verdict:     VerdictPass,
+					CriticModel: "gemini-4-neon-high",
+					AdvisoryFindings: []AdvisoryFinding{{
+						Code:        "READABILITY_NIT",
+						Severity:    SeverityAdvisory,
+						File:        "internal/widget/widget.go",
+						Line:        2,
+						Message:     "add doc comment on exported Valid",
+						Remediation: "document Valid behaviour",
+					}},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if res.Verdict.Verdict != VerdictPass || len(res.Verdict.AdvisoryFindings) != 1 {
+			t.Fatalf("expected PASS with 1 advisory finding, got %+v", res.Verdict)
+		}
+		persisted, err := LoadCriticVerdict(dir, contract.TaskID, 1)
+		if err != nil {
+			t.Fatalf("LoadCriticVerdict: %v", err)
+		}
+		if persisted.Verdict != VerdictPass || len(persisted.AdvisoryFindings) != 1 || persisted.AdvisoryFindings[0].Code != "READABILITY_NIT" {
+			t.Fatalf("persisted receipt lost advisory findings: %+v", persisted)
+		}
+	})
+}
+
+func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
+	t.Run("missing rubric file gracefully returns empty without error", func(t *testing.T) {
+		got, err := LoadCriticRubric(t.TempDir(), "")
+		if err != nil || got != "" {
+			t.Fatalf("LoadCriticRubric(missing) = (%q, %v), want (\"\", nil)", got, err)
+		}
+	})
+
+	t.Run("loads default .flightdeck/critic-rubric.md", func(t *testing.T) {
+		dir := t.TempDir()
+		rubricPath := filepath.Join(dir, DefaultCriticRubric)
+		if err := os.MkdirAll(filepath.Dir(rubricPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		want := "- Always wrap errors with %w\n- Use Australian spelling in docs"
+		if err := os.WriteFile(rubricPath, []byte(want+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadCriticRubric(dir, "")
+		if err != nil || got != want {
+			t.Fatalf("LoadCriticRubric(default) = (%q, %v), want (%q, nil)", got, err, want)
+		}
+	})
+
+	t.Run("caps rubric cleanly at 16 KB", func(t *testing.T) {
+		dir := t.TempDir()
+		rubricPath := filepath.Join(dir, DefaultCriticRubric)
+		if err := os.MkdirAll(filepath.Dir(rubricPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		oversized := strings.Repeat("a", MaxCriticRubricBytes+2048)
+		if err := os.WriteFile(rubricPath, []byte(oversized), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadCriticRubric(dir, "")
+		if err != nil {
+			t.Fatalf("LoadCriticRubric(oversized) error = %v", err)
+		}
+		if len(got) > MaxCriticRubricBytes {
+			t.Fatalf("expected rubric length <= %d, got %d", MaxCriticRubricBytes, len(got))
+		}
+		if !strings.Contains(got, "truncated: custom critic rubric exceeded 16 KB limit") {
+			t.Fatalf("expected truncation note in capped rubric, got tail %q", got[len(got)-80:])
+		}
+	})
+
+	t.Run("FLIGHTDECK_CRITIC_RUBRIC overrides default in RunCritic prompt", func(t *testing.T) {
+		dir, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go":      "package widget\nfunc Valid(s string) bool { return false }\n",
+			"internal/widget/widget_test.go": "package widget\n",
+		})
+		headSHA := commitFiles(t, dir, "implement widget", map[string]string{
+			"internal/widget/widget.go":      "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+			"internal/widget/widget_test.go": "package widget\nfunc testHelper() {}\n",
+		})
+		contract := sampleAcceptanceContract()
+		contract.BaseRef = baseSHA
+		if err := WriteAcceptanceContract(dir, contract); err != nil {
+			t.Fatal(err)
+		}
+
+		// Write both default and custom override files.
+		if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, DefaultCriticRubric), []byte("DEFAULT_RUBRIC_RULE"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		customFile := filepath.Join(t.TempDir(), "team-rubric.md")
+		if err := os.WriteFile(customFile, []byte("TEAM_OVERRIDE_RULE: zero global mutable state"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var capturedPrompt string
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir: dir,
+			TaskID:  contract.TaskID,
+			BaseRef: baseSHA,
+			HeadRef: headSHA,
+			Getenv: func(k string) string {
+				if k == EnvCriticRubric {
+					return customFile
+				}
+				return ""
+			},
+			CheckRunner: func(_ context.Context, workdir, _ string, _ []string) ([]byte, int, error) {
+				b, _ := os.ReadFile(filepath.Join(workdir, "internal/widget/widget.go"))
+				if strings.Contains(string(b), "return false") {
+					return []byte("FAIL\n"), 1, errors.New("exit 1")
+				}
+				return []byte("PASS\n"), 0, nil
+			},
+			LLMRunner: func(_ context.Context, req CriticLLMRequest) (CriticVerdict, error) {
+				capturedPrompt = req.Prompt
+				return CriticVerdict{Verdict: VerdictPass, CriticModel: "gemini-4-neon-high"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if res.Verdict.Verdict != VerdictPass {
+			t.Fatalf("expected PASS, got %+v", res.Verdict)
+		}
+		if !strings.Contains(capturedPrompt, "TEAM_OVERRIDE_RULE: zero global mutable state") {
+			t.Fatalf("expected custom rubric in prompt:\n%s", capturedPrompt)
+		}
+		if strings.Contains(capturedPrompt, "DEFAULT_RUBRIC_RULE") {
+			t.Fatalf("did not expect default rubric when FLIGHTDECK_CRITIC_RUBRIC overrides it")
 		}
 	})
 }

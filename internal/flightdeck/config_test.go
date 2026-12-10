@@ -391,6 +391,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 			{EnvCriticBackend, DefaultCriticBackend, "claude", "agy", "custom"},
 			{EnvCriticModel, DefaultCriticModel, "opus", "sonnet", "haiku"},
 			{EnvCriticEffort, DefaultCriticEffort, "medium", "low", "max"},
+			{EnvCriticRubric, DefaultCriticRubric, "/tmp/env-rubric.md", "/tmp/file-rubric.md", "/tmp/flag-rubric.md"},
 			{EnvMQMergeMethod, DefaultMQMergeMethod, "rebase", "merge", "squash"},
 			{EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, "go,cargo", "go", "make"},
 			{EnvLedgerFsync, DefaultLedgerFsync, "interval", "none", "always"},

@@ -377,6 +377,11 @@ func TestInstallClaude(t *testing.T) {
 		"zero-context Critics",
 		`workspace: "inherit"`,
 		"gh pr diff",
+		"6-axis Critic Review Rubric",
+		"BLOCKING",
+		"ADVISORY",
+		".flightdeck/critic-rubric.md",
+		"FLIGHTDECK_CRITIC_RUBRIC",
 	} {
 		if !strings.Contains(cosText, want) {
 			t.Errorf("flightdeck-cos.md missing %q", want)
