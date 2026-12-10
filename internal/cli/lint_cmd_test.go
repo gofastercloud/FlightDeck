@@ -61,6 +61,14 @@ func TestRunLintCmd_HumanAndJSONModes(t *testing.T) {
 		}
 	})
 
+	t.Run("help returns exit 0", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runLintCmd([]string{"--help"}, &stdout, &stderr, nil)
+		if code != 0 {
+			t.Fatalf("expected exit 0 on --help, got %d (stderr=%s)", code, stderr.String())
+		}
+	})
+
 	t.Run("invalid flag returns exit 2", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := runLintCmd([]string{"--no-such-flag"}, &stdout, &stderr, nil)

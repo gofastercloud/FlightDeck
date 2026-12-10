@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -33,6 +34,9 @@ func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunne
 	changedOnlyFlag := fs.Bool("changed-only", false, "only lint files changed against HEAD/base when applicable")
 	skipBuiltinFlag := fs.Bool("skip-builtin", false, "skip built-in language linters and run only declarative linters.json")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 

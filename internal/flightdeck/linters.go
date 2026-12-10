@@ -161,16 +161,31 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 	}
 
 	var adapters []LinterAdapter
-	if !opts.SkipBuiltin {
-		adapters = append(adapters, builtinLinterAdapters(workdir, lookPath, cmdRunner, timeout)...)
-	}
+	severityOverrides := make(map[string]FindingSeverity)
 	for _, cfg := range mergedCustom {
+		if strings.TrimSpace(cfg.Command) == "" {
+			if strings.EqualFold(strings.TrimSpace(cfg.Severity), "blocking") {
+				severityOverrides[strings.ToLower(strings.TrimSpace(cfg.Name))] = SeverityBlocking
+			}
+			continue
+		}
 		adapters = append(adapters, NewCustomLinterAdapter(cfg, lookPath, cmdRunner, timeout))
+	}
+	if !opts.SkipBuiltin {
+		builtins := builtinLinterAdapters(workdir, lookPath, cmdRunner, timeout)
+		for _, b := range builtins {
+			if override, ok := severityOverrides[strings.ToLower(strings.TrimSpace(b.Name()))]; ok && override == SeverityBlocking {
+				if up, canUpgrade := b.(interface{ SetSeverity(FindingSeverity) }); canUpgrade {
+					up.SetSeverity(SeverityBlocking)
+				}
+			}
+			adapters = append(adapters, b)
+		}
 	}
 	adapters = append(adapters, opts.Extra...)
 
-	// Deduplicate by adapter name, keeping earlier/higher-precedence entries if custom overrides nothing,
-	// or allowing custom declarative entries to coexist when uniquely named.
+	// Deduplicate by adapter name; mergedCustom entries precede built-ins so
+	// org-pack/repo configs take monotonic precedence over weaker built-in defaults.
 	seen := make(map[string]struct{}, len(adapters))
 	var deduped []LinterAdapter
 	for _, a := range adapters {
@@ -469,8 +484,9 @@ type builtinCommandAdapter struct {
 	resolved string
 }
 
-func (a *builtinCommandAdapter) Name() string              { return a.name }
-func (a *builtinCommandAdapter) Severity() FindingSeverity { return a.severity }
+func (a *builtinCommandAdapter) Name() string               { return a.name }
+func (a *builtinCommandAdapter) Severity() FindingSeverity  { return a.severity }
+func (a *builtinCommandAdapter) SetSeverity(s FindingSeverity) { a.severity = s }
 func (a *builtinCommandAdapter) Detect(workdir string) bool {
 	return a.detect(workdir)
 }
@@ -1312,7 +1328,7 @@ func splitCommandArgs(cmd string) []string {
 }
 
 func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "HEAD")
+	cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=ACMR", "HEAD")
 	cmd.Dir = workdir
 	out, err := cmd.Output()
 	if err != nil {
@@ -1321,7 +1337,7 @@ func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
 	var files []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" {
+		if line != "" && fileExists(filepath.Join(workdir, line)) {
 			files = append(files, line)
 		}
 	}
@@ -1329,12 +1345,12 @@ func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
 		return files, nil
 	}
 	// If working tree is clean, compare against origin/main...HEAD if available.
-	cmd2 := exec.CommandContext(ctx, "git", "diff", "--name-only", "origin/main...HEAD")
+	cmd2 := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=ACMR", "origin/main...HEAD")
 	cmd2.Dir = workdir
 	if out2, err2 := cmd2.Output(); err2 == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out2)), "\n") {
 			line = strings.TrimSpace(line)
-			if line != "" {
+			if line != "" && fileExists(filepath.Join(workdir, line)) {
 				files = append(files, line)
 			}
 		}

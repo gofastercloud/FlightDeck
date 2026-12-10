@@ -359,3 +359,89 @@ func TestParseLinterDiagnostics_LineAndJSON(t *testing.T) {
 		t.Fatalf("unexpected JSON diagnostics: %+v", jDiags)
 	}
 }
+
+func TestRunLinters_OrgPackUpgradesBuiltinLinterToBlocking(t *testing.T) {
+	orgPack := t.TempDir()
+	if err := os.WriteFile(filepath.Join(orgPack, "linters.json"), []byte(`[
+		{"name": "golangci-lint", "command": "golangci-lint run", "severity": "blocking"}
+	]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".bsq"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Repo attempts to downgrade golangci-lint back to advisory; org-pack must win.
+	if err := os.WriteFile(filepath.Join(repo, ".bsq", "linters.json"), []byte(`[
+		{"name": "golangci-lint", "command": "true", "severity": "advisory"}
+	]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := RunLinters(context.Background(), LinterRunOptions{
+		Workdir:    repo,
+		OrgPackDir: orgPack,
+		LookPath: func(bin string) (string, error) {
+			if bin == "golangci-lint" {
+				return "/usr/local/bin/golangci-lint", nil
+			}
+			return "", errors.New("not found")
+		},
+		CmdRunner: func(_ context.Context, _, _ string, _ []string) ([]byte, int, error) {
+			return []byte("main.go:10:2: unused var\n"), 1, errors.New("exit 1")
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunLinters: %v", err)
+	}
+	if res.Passed {
+		t.Fatalf("expected org-pack blocking upgrade of golangci-lint to fail suite")
+	}
+	if len(res.BlockingFindings) != 1 || res.BlockingFindings[0].File != "main.go" {
+		t.Fatalf("expected 1 blocking finding from golangci-lint, got %+v", res.BlockingFindings)
+	}
+}
+
+func TestRunLinters_ChangedOnlySkipsDeletedFiles(t *testing.T) {
+	repo, _ := initTestGitRepo(t, map[string]string{
+		"keep.py": "x = 1\n",
+		"gone.py": "y = 2\n",
+	})
+	if err := os.WriteFile(filepath.Join(repo, "keep.py"), []byte("x = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(repo, "gone.py")); err != nil {
+		t.Fatal(err)
+	}
+
+	var ruffArgs []string
+	res, err := RunLinters(context.Background(), LinterRunOptions{
+		Workdir:     repo,
+		ChangedOnly: true,
+		LookPath: func(bin string) (string, error) {
+			if bin == "ruff" {
+				return "/usr/local/bin/ruff", nil
+			}
+			return "", errors.New("not found")
+		},
+		CmdRunner: func(_ context.Context, _, bin string, args []string) ([]byte, int, error) {
+			if strings.HasSuffix(bin, "ruff") {
+				ruffArgs = append([]string(nil), args...)
+			}
+			return nil, 0, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunLinters: %v", err)
+	}
+	if !res.Passed {
+		t.Fatalf("expected Passed=true, got %+v", res)
+	}
+	if len(ruffArgs) != 2 || ruffArgs[0] != "check" || ruffArgs[1] != "keep.py" {
+		t.Fatalf("expected ruff to receive only existing changed file [check keep.py], got %v", ruffArgs)
+	}
+}
