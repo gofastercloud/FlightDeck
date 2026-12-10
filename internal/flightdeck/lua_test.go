@@ -45,6 +45,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		"flightdeck_clip_last_response",
 		"flightdeck_fleet_board",
 		"flightdeck_reset_orchestrator",
+		"flightdeck_promote_project",
 		"flightdeck_shortcuts",
 	}
 	for _, action := range expectedActions {
@@ -228,8 +229,8 @@ fd.set_leader("ctrl+cmd+d")
 			if !report.Exists {
 				t.Fatal("expected exists=true")
 			}
-			if len(report.Actions) != 15 {
-				t.Errorf("expected 15 actions, got %d", len(report.Actions))
+			if len(report.Actions) != 16 {
+				t.Errorf("expected 16 actions, got %d", len(report.Actions))
 			}
 			if report.Modes != 1 {
 				t.Errorf("expected 1 mode, got %d", report.Modes)

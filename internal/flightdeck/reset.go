@@ -16,10 +16,18 @@ import (
 
 // RexBlockInfo represents a single block entry from `rex block ls --json`.
 type RexBlockInfo struct {
-	BlockID string `json:"block_id"`
-	Label   string `json:"label"`
-	PID     int    `json:"pid,omitempty"`
-	PGID    int    `json:"pgid,omitempty"`
+	BlockID  string `json:"block_id"`
+	Label    string `json:"label"`
+	WindowID string `json:"window_id,omitempty"`
+	PID      int    `json:"pid,omitempty"`
+	PGID     int    `json:"pgid,omitempty"`
+}
+
+// WindowAwareResetRunner is an optional interface implemented by ResetRunner
+// implementations that can scope block listing to a specific window in a
+// multi-window Rex session.
+type WindowAwareResetRunner interface {
+	ListWindowBlocks(session, window string) ([]RexBlockInfo, error)
 }
 
 // ResetRunner abstracts the Rex CLI operations used by RunReset so tests can
@@ -34,7 +42,16 @@ type ResetRunner interface {
 type rexResetRunner struct{}
 
 func (r *rexResetRunner) ListBlocks(session string) ([]RexBlockInfo, error) {
-	out, err := exec.Command("rex", "block", "ls", "-s", session, "--json").CombinedOutput()
+	return r.ListWindowBlocks(session, "")
+}
+
+func (r *rexResetRunner) ListWindowBlocks(session, window string) ([]RexBlockInfo, error) {
+	args := []string{"block", "ls", "-s", session}
+	if strings.TrimSpace(window) != "" {
+		args = append(args, "-w", window)
+	}
+	args = append(args, "--json")
+	out, err := exec.Command("rex", args...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("rex block ls failed for session %q: %w: %s", session, err, strings.TrimSpace(string(out)))
 	}
@@ -66,6 +83,7 @@ func (r *rexResetRunner) CloseBlock(session, blockID string) error {
 // ResetOptions configures RunReset.
 type ResetOptions struct {
 	Session          string
+	Window           string // optional Rex window ID or label for multi-window project sessions
 	Block            string // orchestrator | agents | fleet | prs | issues | tests (defaults to orchestrator)
 	StateDir         string
 	HomeDir          string
@@ -124,6 +142,27 @@ func RunReset(opts ResetOptions) error {
 	meta, err := loadSessionMetaForReset(stateDir, session)
 	if err != nil {
 		return err
+	}
+
+	rexSession := session
+	targetWindow := strings.TrimSpace(opts.Window)
+	if parent := strings.TrimSpace(meta.ParentSession); parent != "" {
+		rexSession = parent
+		if targetWindow == "" {
+			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
+				targetWindow = wid
+			} else {
+				targetWindow = strings.TrimSpace(meta.WindowName)
+			}
+		}
+	} else if targetWindow != "" {
+		for _, cand := range ReadSessionMetaDir(stateDir) {
+			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
+				meta = cand
+				session = cand.Session
+				break
+			}
+		}
 	}
 
 	backend, err := ResolveBackend(meta.Backend)
@@ -245,7 +284,24 @@ func RunReset(opts ResetOptions) error {
 		runner = &rexResetRunner{}
 	}
 
-	blocks, err := runner.ListBlocks(session)
+	var blocks []RexBlockInfo
+	if targetWindow != "" {
+		if wa, ok := runner.(WindowAwareResetRunner); ok {
+			blocks, err = wa.ListWindowBlocks(rexSession, targetWindow)
+		} else {
+			var allBlocks []RexBlockInfo
+			allBlocks, err = runner.ListBlocks(rexSession)
+			if err == nil {
+				for _, blk := range allBlocks {
+					if blk.WindowID == "" || blk.WindowID == targetWindow {
+						blocks = append(blocks, blk)
+					}
+				}
+			}
+		}
+	} else {
+		blocks, err = runner.ListBlocks(rexSession)
+	}
 	if err != nil {
 		return err
 	}
@@ -334,11 +390,11 @@ func RunReset(opts ResetOptions) error {
 		spec.Options.Env["FLIGHTDECK_RESET_BRIEFING"] = briefingPath
 	}
 
-	spawnArgs := buildResetSpawnArgs(session, oldBlockID, block, spec)
+	spawnArgs := buildResetSpawnArgs(rexSession, oldBlockID, block, spec)
 	if err := runner.SpawnBlock(spawnArgs); err != nil {
 		return err
 	}
-	if err := runner.CloseBlock(session, oldBlockID); err != nil {
+	if err := runner.CloseBlock(rexSession, oldBlockID); err != nil {
 		return err
 	}
 

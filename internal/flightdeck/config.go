@@ -1,6 +1,8 @@
 package flightdeck
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -282,6 +284,14 @@ const (
 	EnvIssuesLimit = "FLIGHTDECK_ISSUES_LIMIT"
 	// DefaultIssuesLimit is the default per-repository open issue fetch limit.
 	DefaultIssuesLimit int64 = 50
+
+	// --- PM Workspace UX: Multi-Tab Project Sessions ---
+
+	// EnvUpStandalone controls whether `flightdeck up --project <X>` creates a
+	// standalone FD-<repo> session even when FD-PM-<X> is live on the same Rex host.
+	EnvUpStandalone = "FLIGHTDECK_STANDALONE"
+	// DefaultUpStandalone is the default standalone opt-out behaviour for `flightdeck up`.
+	DefaultUpStandalone = false
 )
 
 func flightdeckStatePath(getenv func(string) string, elem ...string) string {
@@ -351,6 +361,75 @@ func ReadFlightdeckEnvKey(workdir, key string) string {
 		return strings.TrimSpace(val)
 	}
 	return ""
+}
+
+// UpsertFlightdeckEnvKey writes or updates KEY=VALUE in <workdir>/.flightdeck.env,
+// preserving existing keys, comments, export prefixes, and formatting via an atomic write.
+func UpsertFlightdeckEnvKey(workdir, key, value string) error {
+	workdir = strings.TrimSpace(workdir)
+	key = strings.TrimSpace(key)
+	if workdir == "" {
+		return errors.New("workdir is required")
+	}
+	if key == "" || strings.ContainsAny(key, "=\r\n\t ") {
+		return fmt.Errorf("invalid env key %q", key)
+	}
+	if strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("invalid env value for %q: contains newline", key)
+	}
+
+	envPath := filepath.Join(workdir, ".flightdeck.env")
+	raw, err := os.ReadFile(envPath)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", envPath, err)
+	}
+
+	var outLines []string
+	replaced := false
+	if len(raw) > 0 {
+		content := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		hadTrailingNewline := strings.HasSuffix(content, "\n")
+		lines := strings.Split(content, "\n")
+		if hadTrailingNewline && len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		for _, rawLine := range lines {
+			trimmed := strings.TrimSpace(rawLine)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				outLines = append(outLines, rawLine)
+				continue
+			}
+			line := trimmed
+			exportPrefix := ""
+			if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
+				exportPrefix = "export "
+				line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
+			}
+			eqIdx := strings.IndexByte(line, '=')
+			if eqIdx > 0 && strings.TrimSpace(line[:eqIdx]) == key {
+				if !replaced {
+					outLines = append(outLines, exportPrefix+key+"="+value)
+					replaced = true
+				}
+				continue
+			}
+			outLines = append(outLines, rawLine)
+		}
+	}
+	if !replaced {
+		outLines = append(outLines, key+"="+value)
+	}
+
+	body := strings.Join(outLines, "\n") + "\n"
+	tmp := envPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, envPath); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("rename %s: %w", envPath, err)
+	}
+	return nil
 }
 
 // ResolveStringConfig resolves a string setting with precedence:

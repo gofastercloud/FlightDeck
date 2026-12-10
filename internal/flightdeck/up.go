@@ -97,21 +97,81 @@ func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
 	return nil
 }
 
+// UpRunner abstracts Rex CLI operations for RunUp and RunPromote.
+type UpRunner interface {
+	ListSessions() ([]RexSessionInfo, error)
+	SessionView(session string) (rexViewResponse, error)
+	APICall(session, method string, payload []byte) ([]byte, error)
+	KillSession(session string) error
+}
+
+type rexUpRunner struct{}
+
+func (r *rexUpRunner) ListSessions() ([]RexSessionInfo, error) {
+	out, err := exec.Command("rex", "--autostart=false", "ls", "--json").CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	var resp struct {
+		Sessions []RexSessionInfo `json:"sessions"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("parse rex ls: %w", err)
+	}
+	return resp.Sessions, nil
+}
+
+func (r *rexUpRunner) SessionView(session string) (rexViewResponse, error) {
+	out, err := exec.Command("rex", "--autostart=false", "-s", session, "api", "call", "session.view", "{}").CombinedOutput()
+	if err != nil {
+		return rexViewResponse{}, formatRexCmdErr(err, out)
+	}
+	var view rexViewResponse
+	if err := json.Unmarshal(out, &view); err != nil {
+		return rexViewResponse{}, fmt.Errorf("parse session.view: %w", err)
+	}
+	return view, nil
+}
+
+func (r *rexUpRunner) APICall(session, method string, payload []byte) ([]byte, error) {
+	args := []string{"--autostart=false"}
+	if strings.TrimSpace(session) != "" {
+		args = append(args, "-s", session)
+	}
+	args = append(args, "api", "call", method, "-")
+	cmd := exec.Command("rex", args...)
+	cmd.Stdin = bytes.NewReader(payload)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, formatRexCmdErr(err, out)
+	}
+	return out, nil
+}
+
+func (r *rexUpRunner) KillSession(session string) error {
+	out, err := exec.Command("rex", "--autostart=false", "kill", session).CombinedOutput()
+	if err != nil {
+		return formatRexCmdErr(err, out)
+	}
+	return nil
+}
+
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
-	Session     string
-	Project     string
-	Role        string
-	PM          bool
-	Force       bool
-	Workdir     string
-	Repos       []string
-	Backend     Backend
-	MergePolicy MergePolicy
-	YOLO        bool
-	CosModel    string
-	CtoModel    string
-	WorkerModel string
+	Session             string
+	Project             string
+	Role                string
+	PM                  bool
+	Standalone          bool
+	Force               bool
+	Workdir             string
+	Repos               []string
+	Backend             Backend
+	MergePolicy         MergePolicy
+	YOLO                bool
+	CosModel            string
+	CtoModel            string
+	WorkerModel         string
 	TestCmd             string
 	BlinktAddr          string
 	SelfBin             string
@@ -119,6 +179,10 @@ type UpOptions struct {
 	RunID               string
 	PortLease           *PortLease
 	ScratchRoot         string
+	StateDir            string
+	HomeDir             string
+	Runner              UpRunner
+	Getenv              func(string) string
 }
 
 // DeriveSessionName computes FD-<repo> when session is empty.
@@ -192,6 +256,36 @@ type RexInitialWindow struct {
 type RexSessionCreateRequest struct {
 	Label          string             `json:"label,omitempty"`
 	InitialWindows []RexInitialWindow `json:"initial_windows"`
+}
+
+// RexNewWindowRequest is the JSON payload for `rex api call session.new_window -`.
+type RexNewWindowRequest struct {
+	SessionID   string        `json:"session_id"`
+	WindowLabel string        `json:"window_label,omitempty"`
+	Focus       *bool         `json:"focus,omitempty"`
+	Layout      RexLayoutNode `json:"layout"`
+}
+
+func deriveRepoWindowName(session string) string {
+	trimmed := strings.TrimSpace(session)
+	if strings.HasPrefix(trimmed, "FD-") {
+		if rest := strings.TrimPrefix(trimmed, "FD-"); rest != "" {
+			return rest
+		}
+	}
+	if trimmed == "" {
+		return "workspace"
+	}
+	return trimmed
+}
+
+func hasRexSession(sessions []RexSessionInfo, label string) bool {
+	for _, s := range sessions {
+		if s.Label == label {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
@@ -374,6 +468,7 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 //   Left  (45%): orchestrator (Chief of Staff, Neon)
 //   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
 func RunUp(opts UpOptions) error {
+	getenv := resolveGetenv(opts.Getenv)
 	backend, err := ResolveBackend(string(opts.Backend))
 	if err != nil {
 		return err
@@ -390,7 +485,7 @@ func RunUp(opts UpOptions) error {
 	}
 	if opts.PM {
 		if strings.TrimSpace(opts.Project) == "" {
-			resolvedProj, err := ResolveProject("", opts.Workdir, os.Getenv)
+			resolvedProj, err := ResolveProject("", opts.Workdir, getenv)
 			if err != nil {
 				return err
 			}
@@ -401,20 +496,22 @@ func RunUp(opts UpOptions) error {
 		}
 		opts.Role = "pm"
 	}
-	if _, err := exec.LookPath("rex"); err != nil {
-		return fmt.Errorf("required binary %q not found in PATH", "rex")
-	}
-	if backend == BackendClaude {
-		if opts.PM {
-			if _, err := exec.LookPath("claude"); err != nil {
-				return fmt.Errorf("required binary %q not found in PATH: %w", "claude", err)
-			}
-		} else if err := CheckClaudeAgentTeams(nil, nil); err != nil {
-			return err
+	if opts.Runner == nil {
+		if _, err := exec.LookPath("rex"); err != nil {
+			return fmt.Errorf("required binary %q not found in PATH", "rex")
 		}
-	} else {
-		if _, err := exec.LookPath("agy"); err != nil {
-			return fmt.Errorf("required binary %q not found in PATH", "agy")
+		if backend == BackendClaude {
+			if opts.PM {
+				if _, err := exec.LookPath("claude"); err != nil {
+					return fmt.Errorf("required binary %q not found in PATH: %w", "claude", err)
+				}
+			} else if err := CheckClaudeAgentTeams(nil, nil); err != nil {
+				return err
+			}
+		} else {
+			if _, err := exec.LookPath("agy"); err != nil {
+				return fmt.Errorf("required binary %q not found in PATH", "agy")
+			}
 		}
 	}
 
@@ -426,19 +523,65 @@ func RunUp(opts UpOptions) error {
 		return fmt.Errorf("working directory does not exist: %s", absDir)
 	}
 
+	runner := opts.Runner
+	if runner == nil {
+		runner = &rexUpRunner{}
+	}
+	stateDir := strings.TrimSpace(opts.StateDir)
+	if stateDir == "" {
+		stateDir = SessionMetaDir()
+	}
+
 	var session string
 	if opts.PM {
 		session = DerivePMSessionName(opts.Session, opts.Project)
 	} else {
 		session = DeriveSessionName(opts.Session, absDir, opts.Repos)
 	}
-	if exists, _ := rexSessionExists(session); exists {
+
+	sessions, _ := runner.ListSessions()
+	standalone := opts.Standalone || ResolveBoolConfig(nil, absDir, EnvUpStandalone, DefaultUpStandalone, getenv)
+
+	var (
+		pmSession  string
+		pmView     rexViewResponse
+		useNewTab  bool
+		windowName string
+	)
+	if !opts.PM && !standalone && strings.TrimSpace(opts.Project) != "" {
+		pmSession = DerivePMSessionName("", opts.Project)
+		if hasRexSession(sessions, pmSession) {
+			view, viewErr := runner.SessionView(pmSession)
+			if viewErr == nil && view.SessionID != "" {
+				windowName = deriveRepoWindowName(session)
+				for _, w := range view.Windows {
+					if w.Label == windowName {
+						focusPayload, _ := json.Marshal(map[string]string{
+							"session_id": view.SessionID,
+							"window_id":  w.WindowID,
+						})
+						_, _ = runner.APICall(pmSession, "session.focus_window", focusPayload)
+						fmt.Printf("Tab %q (%s) already exists in PM session %q; focused.\n", windowName, w.WindowID, pmSession)
+						return nil
+					}
+				}
+				if hasRexSession(sessions, session) {
+					fmt.Printf("Rex session %q already exists (promote it into %q with: flightdeck promote --project %s --session %s).\n", session, pmSession, opts.Project, session)
+					return nil
+				}
+				pmView = view
+				useNewTab = true
+			}
+		}
+	}
+
+	if !useNewTab && hasRexSession(sessions, session) {
 		fmt.Printf("Rex session %q already exists. Attach in Rex or kill it with: rex kill %s\n", session, session)
 		return nil
 	}
 
 	if opts.PM {
-		if err := CheckSinglePMGuardrail(opts.Project, opts.Force, FleetOptions{Project: opts.Project}, os.Stderr); err != nil {
+		if err := CheckSinglePMGuardrail(opts.Project, opts.Force, FleetOptions{Project: opts.Project, StateDir: stateDir, LocalOnly: opts.Runner != nil}, os.Stderr); err != nil {
 			return err
 		}
 	}
@@ -466,7 +609,7 @@ func RunUp(opts UpOptions) error {
 		workerModel = defWorker
 	}
 
-	maxParallelBuilders := int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, os.Getenv))
+	maxParallelBuilders := int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, getenv))
 	opts.MaxParallelBuilders = maxParallelBuilders
 
 	if !opts.PM {
@@ -474,6 +617,8 @@ func RunUp(opts UpOptions) error {
 			Session:     session,
 			Workdir:     absDir,
 			ScratchRoot: opts.ScratchRoot,
+			StateDir:    stateDir,
+			Getenv:      getenv,
 		}); recErr == nil && recRes.LeaseOK {
 			leaseCopy := recRes.Lease
 			opts.PortLease = &leaseCopy
@@ -483,57 +628,42 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	// Atomically create the session layout via `rex api call session.create -`.
+	home := strings.TrimSpace(opts.HomeDir)
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+
+	// Atomically create the session (or tab) layout via Rex RPC.
 	var req RexSessionCreateRequest
 	if opts.PM {
 		var pmRulesPath string
 		if backend == BackendClaude {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
+			if home == "" {
+				return errors.New("empty home directory")
 			}
 			pmRulesPath, err = EnsureClaudePMRules(home)
 			if err != nil {
 				return fmt.Errorf("write Claude PM rules: %w", err)
 			}
-		} else if home, err := os.UserHomeDir(); err == nil {
+		} else if home != "" {
 			_, _ = EnsurePMRules(home)
 		}
 		req = BuildPMSessionCreateRequest(opts, session, absDir, selfBin, cosModel, pmRulesPath, backend)
 	} else {
 		var cosRulesPath string
 		if backend == BackendClaude {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
+			if home == "" {
+				return errors.New("empty home directory")
 			}
 			cosRulesPath, err = EnsureClaudeCosRules(home)
 			if err != nil {
 				return fmt.Errorf("write Claude CoS rules: %w", err)
 			}
-		} else if home, err := os.UserHomeDir(); err == nil {
+		} else if home != "" {
 			_, _ = EnsureCosRules(home)
 		}
 		req = BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
 	}
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return fmt.Errorf("marshal session.create request: %w", err)
-	}
-
-	cmd := exec.Command("rex", "api", "call", "session.create", "-")
-	cmd.Stdin = bytes.NewReader(payload)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("rex session.create failed: %w: %s", err, strings.TrimSpace(string(out)))
-	}
-	var createResp struct {
-		SessionID string `json:"session_id"`
-	}
-	if err := json.Unmarshal(out, &createResp); err != nil || createResp.SessionID == "" {
-		return fmt.Errorf("failed to parse rex session.create output: %s", string(out))
-	}
-	sid := createResp.SessionID
 
 	repos := opts.Repos
 	if len(repos) == 0 {
@@ -543,7 +673,69 @@ func RunUp(opts UpOptions) error {
 	if role == "" {
 		role = "orchestrator"
 	}
-	_ = WriteSessionMeta(SessionMeta{
+
+	if useNewTab {
+		focusTrue := true
+		newWinReq := RexNewWindowRequest{
+			SessionID:   pmView.SessionID,
+			WindowLabel: windowName,
+			Focus:       &focusTrue,
+			Layout:      req.InitialWindows[0].Layout,
+		}
+		payload, err := json.Marshal(newWinReq)
+		if err != nil {
+			return fmt.Errorf("marshal session.new_window request: %w", err)
+		}
+		out, err := runner.APICall(pmSession, "session.new_window", payload)
+		if err != nil {
+			return fmt.Errorf("rex session.new_window failed: %w", err)
+		}
+		var newWinResp struct {
+			WindowID string `json:"window_id"`
+		}
+		if err := json.Unmarshal(out, &newWinResp); err != nil || newWinResp.WindowID == "" {
+			return fmt.Errorf("failed to parse rex session.new_window output: %s", string(out))
+		}
+		_ = writeSessionMetaToDir(stateDir, SessionMeta{
+			Session:             session,
+			ParentSession:       pmSession,
+			WindowID:            newWinResp.WindowID,
+			WindowName:          windowName,
+			Project:             opts.Project,
+			Role:                role,
+			Workspace:           absDir,
+			Repos:               repos,
+			Backend:             string(backend),
+			Yolo:                opts.YOLO,
+			CosModel:            cosModel,
+			CtoModel:            ctoModel,
+			WorkerModel:         workerModel,
+			MergePolicy:         string(mergePolicy),
+			MaxParallelBuilders: maxParallelBuilders,
+			UpdatedAt:           time.Now().UTC(),
+		})
+		fmt.Printf("Tab %q (%s) added to PM session %q (%s): [orchestrator | agents / prs / tests]\n", windowName, newWinResp.WindowID, pmSession, pmView.SessionID)
+		return nil
+	}
+
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshal session.create request: %w", err)
+	}
+
+	out, err := runner.APICall("", "session.create", payload)
+	if err != nil {
+		return fmt.Errorf("rex session.create failed: %w", err)
+	}
+	var createResp struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(out, &createResp); err != nil || createResp.SessionID == "" {
+		return fmt.Errorf("failed to parse rex session.create output: %s", string(out))
+	}
+	sid := createResp.SessionID
+
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{
 		Session:             session,
 		Project:             opts.Project,
 		Role:                role,

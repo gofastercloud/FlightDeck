@@ -65,6 +65,9 @@ func ResolveProject(explicit, workdir string, getenv func(string) string) (strin
 // discovery and `flightdeck ls` can map sessions to projects, roles, and repos.
 type SessionMeta struct {
 	Session             string    `json:"session"`
+	ParentSession       string    `json:"parent_session,omitempty"`
+	WindowID            string    `json:"window_id,omitempty"`
+	WindowName          string    `json:"window_name,omitempty"`
 	Project             string    `json:"project,omitempty"`
 	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
 	Workspace           string    `json:"workspace,omitempty"`
@@ -565,6 +568,10 @@ func formatRexCmdErr(err error, out []byte) error {
 type FleetSession struct {
 	Host                string     `json:"host"` // "local" or Rex host label
 	Session             string     `json:"session"`
+	ParentSession       string     `json:"parent_session,omitempty"`
+	WindowID            string     `json:"window_id,omitempty"`
+	WindowName          string     `json:"window_name,omitempty"`
+	OrchestratorBlockID string     `json:"orchestrator_block_id,omitempty"`
 	SessionID           string     `json:"session_id,omitempty"`
 	Project             string     `json:"project,omitempty"`
 	Role                string     `json:"role"` // "orchestrator" or "pm"
@@ -764,29 +771,17 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 
 	out := make([]FleetSession, 0, len(fdSessions))
 	for _, rs := range fdSessions {
-		fs := FleetSession{
-			Host:      host,
-			Session:   rs.Label,
-			SessionID: rs.SessionID,
-			Role:      "orchestrator",
-			State:     "idle",
-			OpenPRs:   -1,
-		}
-		var backend string
-		if meta, ok := metaMap[rs.Label]; ok {
-			fs.Project = meta.Project
-			if strings.TrimSpace(meta.Role) != "" {
-				fs.Role = meta.Role
+		view, viewErr := runner.SessionView(host, rs.Label)
+		if viewErr == nil && len(view.Windows) > 1 {
+			for winIdx := range view.Windows {
+				fs := discoverWindowSession(host, rs, view, winIdx, metaMap, remoteUnread, runner, brainDir, claudeDir)
+				out = append(out, fs)
 			}
-			fs.Workspace = meta.Workspace
-			fs.Repos = append([]string(nil), meta.Repos...)
-			fs.Backend = meta.Backend
-			fs.MaxParallelBuilders = meta.MaxParallelBuilders
-			backend = meta.Backend
+			continue
 		}
 
 		blocks := map[string]string{}
-		if view, err := runner.SessionView(host, rs.Label); err == nil {
+		if viewErr == nil {
 			for _, win := range view.Windows {
 				for _, layer := range win.Layers {
 					for _, blk := range layer.Blocks {
@@ -797,73 +792,184 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 				}
 			}
 		}
-
-		// Fallback metadata from program_resume_records on agents and fleet blocks.
-		for _, blkName := range []string{"agents", "fleet"} {
-			if blkID := blocks[blkName]; blkID != "" {
-				if raw, err := runner.BlockMethod(host, rs.Label, blkID, "program_resume_records"); err == nil {
-					applyResumeRecords(&fs, &backend, raw)
-				}
-			}
-		}
-		if fs.Backend == "" && backend != "" {
-			fs.Backend = backend
-		}
-
-		if host == "local" {
-			enrichLocalSession(&fs, backend, brainDir, claudeDir)
-			if fs.Project != "" {
-				if unread, err := ReadUnreadFleetMessages(fs.Project, fs.Session, false); err == nil {
-					fs.UnreadMessages = len(unread)
-				}
-			}
-		} else {
-			if n, ok := remoteUnread[fs.Session]; ok {
-				fs.UnreadMessages = n
-			}
-			if agentsID := blocks["agents"]; agentsID != "" {
-				if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
-					applyAgentsProgramStatus(&fs, raw)
-				}
-			} else if fleetID := blocks["fleet"]; fleetID != "" {
-				if raw, err := runner.BlockMethod(host, rs.Label, fleetID, "program_status"); err == nil {
-					applyAgentsProgramStatus(&fs, raw)
-				}
-			}
-		}
-
-		if host != "local" && (fs.State == "" || fs.State == "idle") {
-			if orchID := blocks["orchestrator"]; orchID != "" {
-				if raw, err := runner.BlockMethod(host, rs.Label, orchID, "program_status"); err == nil {
-					applyOrchProgramStatus(&fs, raw)
-				}
-			}
-		}
-
-		if testsID := blocks["tests"]; testsID != "" {
-			if raw, err := runner.BlockMethod(host, rs.Label, testsID, "program_status"); err == nil {
-				if status, detail, lastRun := parseTestsProgramStatusInfo(raw); status != "" {
-					fs.TestsStatus = status
-					fs.TestsDetail = detail
-					fs.TestsLastRun = lastRun
-				}
-			}
-		}
-
-		if blocks["prs"] != "" {
-			if capOut, err := runner.CapturePane(host, rs.Label, "prs"); err == nil {
-				if n := parseOpenPRCount(capOut); n >= 0 {
-					fs.OpenPRs = n
-				}
-			}
-		}
-
-		if fs.State == "" {
-			fs.State = "idle"
-		}
+		fs := buildDiscoveredFleetSession(host, rs, rs.Label, "", "", "", blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, "prs")
 		out = append(out, fs)
 	}
 	return out, warnings, nil
+}
+
+// RexSession returns the Rex session label hosting this fleet member (ParentSession
+// for multi-tab project workspaces, or Session for standalone workspaces).
+func (s FleetSession) RexSession() string {
+	if p := strings.TrimSpace(s.ParentSession); p != "" {
+		return p
+	}
+	return s.Session
+}
+
+func discoverWindowSession(
+	host string,
+	rs RexSessionInfo,
+	view rexViewResponse,
+	winIdx int,
+	metaMap map[string]SessionMeta,
+	remoteUnread map[string]int,
+	runner FleetRunner,
+	brainDir, claudeDir string,
+) FleetSession {
+	win := view.Windows[winIdx]
+	blocks := map[string]string{}
+	for _, layer := range win.Layers {
+		for _, blk := range layer.Blocks {
+			if blk.Label != "" && blk.BlockID != "" {
+				blocks[blk.Label] = blk.BlockID
+			}
+		}
+	}
+	hasPMBlocks := blocks["fleet"] != "" || blocks["issues"] != ""
+	memberSession := resolveWindowMemberSession(rs.Label, win.WindowID, win.Label, hasPMBlocks, metaMap)
+	parentSession := ""
+	if memberSession != rs.Label {
+		parentSession = rs.Label
+	}
+	prsTarget := blocks["prs"]
+	fs := buildDiscoveredFleetSession(host, rs, memberSession, parentSession, win.WindowID, win.Label, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, prsTarget)
+	if parentSession != "" && fs.Project == "" && strings.HasPrefix(rs.Label, "FD-PM-") {
+		fs.Project = strings.TrimPrefix(rs.Label, "FD-PM-")
+	}
+	if parentSession == "" && (fs.Role == "" || fs.Role == "orchestrator") && (hasPMBlocks || strings.HasPrefix(rs.Label, "FD-PM-")) {
+		fs.Role = "pm"
+	}
+	return fs
+}
+
+func resolveWindowMemberSession(rexSession, winID, winLabel string, hasPMBlocks bool, metaMap map[string]SessionMeta) string {
+	for _, m := range metaMap {
+		if m.ParentSession != rexSession {
+			continue
+		}
+		if winID != "" && m.WindowID == winID {
+			return m.Session
+		}
+		if winLabel != "" && m.WindowName == winLabel {
+			return m.Session
+		}
+	}
+	if winLabel == rexSession || hasPMBlocks {
+		return rexSession
+	}
+	cand := winLabel
+	if cand != "" && !strings.HasPrefix(cand, "FD-") {
+		cand = "FD-" + cand
+	}
+	if cand != "" {
+		if m, ok := metaMap[cand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
+			return cand
+		}
+		return cand
+	}
+	return rexSession
+}
+
+func buildDiscoveredFleetSession(
+	host string,
+	rs RexSessionInfo,
+	memberSession, parentSession, winID, winLabel string,
+	blocks map[string]string,
+	metaMap map[string]SessionMeta,
+	remoteUnread map[string]int,
+	runner FleetRunner,
+	brainDir, claudeDir, prsTarget string,
+) FleetSession {
+	fs := FleetSession{
+		Host:                host,
+		Session:             memberSession,
+		ParentSession:       parentSession,
+		WindowID:            winID,
+		WindowName:          winLabel,
+		OrchestratorBlockID: blocks["orchestrator"],
+		SessionID:           rs.SessionID,
+		Role:                "orchestrator",
+		State:               "idle",
+		OpenPRs:             -1,
+	}
+	var backend string
+	if meta, ok := metaMap[memberSession]; ok {
+		fs.Project = meta.Project
+		if strings.TrimSpace(meta.Role) != "" {
+			fs.Role = meta.Role
+		}
+		fs.Workspace = meta.Workspace
+		fs.Repos = append([]string(nil), meta.Repos...)
+		fs.Backend = meta.Backend
+		fs.MaxParallelBuilders = meta.MaxParallelBuilders
+		backend = meta.Backend
+	}
+
+	// Fallback metadata from program_resume_records on agents and fleet blocks.
+	for _, blkName := range []string{"agents", "fleet"} {
+		if blkID := blocks[blkName]; blkID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, blkID, "program_resume_records"); err == nil {
+				applyResumeRecords(&fs, &backend, raw)
+			}
+		}
+	}
+	if fs.Backend == "" && backend != "" {
+		fs.Backend = backend
+	}
+
+	if host == "local" {
+		enrichLocalSession(&fs, backend, brainDir, claudeDir)
+		if fs.Project != "" {
+			if unread, err := ReadUnreadFleetMessages(fs.Project, fs.Session, false); err == nil {
+				fs.UnreadMessages = len(unread)
+			}
+		}
+	} else {
+		if n, ok := remoteUnread[fs.Session]; ok {
+			fs.UnreadMessages = n
+		}
+		if agentsID := blocks["agents"]; agentsID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_status"); err == nil {
+				applyAgentsProgramStatus(&fs, raw)
+			}
+		} else if fleetID := blocks["fleet"]; fleetID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, fleetID, "program_status"); err == nil {
+				applyAgentsProgramStatus(&fs, raw)
+			}
+		}
+	}
+
+	if host != "local" && (fs.State == "" || fs.State == "idle") {
+		if orchID := blocks["orchestrator"]; orchID != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, orchID, "program_status"); err == nil {
+				applyOrchProgramStatus(&fs, raw)
+			}
+		}
+	}
+
+	if testsID := blocks["tests"]; testsID != "" {
+		if raw, err := runner.BlockMethod(host, rs.Label, testsID, "program_status"); err == nil {
+			if status, detail, lastRun := parseTestsProgramStatusInfo(raw); status != "" {
+				fs.TestsStatus = status
+				fs.TestsDetail = detail
+				fs.TestsLastRun = lastRun
+			}
+		}
+	}
+
+	if blocks["prs"] != "" && prsTarget != "" {
+		if capOut, err := runner.CapturePane(host, rs.Label, prsTarget); err == nil {
+			if n := parseOpenPRCount(capOut); n >= 0 {
+				fs.OpenPRs = n
+			}
+		}
+	}
+
+	if fs.State == "" {
+		fs.State = "idle"
+	}
+	return fs
 }
 
 func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
@@ -1884,8 +1990,13 @@ func FleetSend(opts FleetSendOptions) error {
 	}
 
 	target := matches[0]
+	rexSession := target.RexSession()
+	blockTarget := "orchestrator"
+	if target.ParentSession != "" && target.OrchestratorBlockID != "" {
+		blockTarget = target.OrchestratorBlockID
+	}
 	if opts.Direct {
-		return runner.SendToBlock(target.Host, target.Session, "orchestrator", opts.Message)
+		return runner.SendToBlock(target.Host, rexSession, blockTarget, opts.Message)
 	}
 
 	getenv := opts.Getenv
@@ -1947,7 +2058,7 @@ func FleetSend(opts FleetSendOptions) error {
 		var ack FleetBoardAck
 		var repErr error
 		for attempt := 0; attempt <= maxRetries; attempt++ {
-			ack, repErr = ingester.IngestRemoteBoardMessage(target.Host, target.Session, posted)
+			ack, repErr = ingester.IngestRemoteBoardMessage(target.Host, rexSession, posted)
 			if repErr == nil {
 				break
 			}
@@ -1978,7 +2089,7 @@ func FleetSend(opts FleetSendOptions) error {
 
 	if shouldWake {
 		wakePrompt := fmt.Sprintf("New Fleet Board dispatch (#%d) from %s — read and action it now.", posted.Seq, from)
-		if err := runner.SendToBlock(target.Host, target.Session, "orchestrator", wakePrompt); err != nil {
+		if err := runner.SendToBlock(target.Host, rexSession, blockTarget, wakePrompt); err != nil {
 			return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
 		}
 	}
