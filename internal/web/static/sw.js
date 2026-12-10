@@ -1,24 +1,28 @@
 /* FlightDeck Service Worker — static shell cache, Web Push & Badging. */
 'use strict';
 
-const CACHE_NAME = 'flightdeck-shell-v1';
-const API_PREFIX = '/api/';
-const INDEX_PATH = '/index.html';
-const DEFAULT_DEEP_LINK = '/';
+const CACHE_NAME = 'flightdeck-shell-v2';
+const API_SEGMENT = 'api/';
+const INDEX_PATH = './index.html';
+const DEFAULT_DEEP_LINK = './';
 const BADGE_FALLBACK_COUNT = 1;
 const DECLARATIVE_WEB_PUSH_VERSION = 8030;
 
 const STATIC_SHELL_URLS = [
-  '/',
-  '/index.html',
-  '/styles.css',
-  '/app.js',
-  '/manifest.webmanifest',
-  '/icons/icon-180.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/apple-touch-icon.png',
+  './',
+  './index.html',
+  './styles.css',
+  './app.js',
+  './manifest.webmanifest',
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './apple-touch-icon.png',
 ];
+
+const STATIC_SHELL_PATHNAMES = new Set(
+  STATIC_SHELL_URLS.map((u) => new URL(u, self.location.href).pathname)
+);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -48,8 +52,12 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) {
     return;
   }
+  const scopePath = new URL('./', self.location.href).pathname;
+  const relPath = url.pathname.startsWith(scopePath)
+    ? url.pathname.slice(scopePath.length)
+    : url.pathname.replace(/^\//, '');
   // Never cache or intercept API / SSE routes.
-  if (url.pathname === '/api' || url.pathname.startsWith(API_PREFIX)) {
+  if (relPath === 'api' || relPath.startsWith(API_SEGMENT)) {
     return;
   }
 
@@ -66,7 +74,7 @@ self.addEventListener('fetch', (event) => {
         return cached;
       }
       return fetch(req).then((resp) => {
-        if (resp && resp.ok && STATIC_SHELL_URLS.includes(url.pathname)) {
+        if (resp && resp.ok && STATIC_SHELL_PATHNAMES.has(url.pathname)) {
           const copy = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
@@ -95,14 +103,14 @@ self.addEventListener('push', (event) => {
   const deepLink = flightdeckMeta.deep_link
     || notif.navigate
     || data.deep_link
-    || (data.approval_id ? '/?approval=' + encodeURIComponent(data.approval_id) : DEFAULT_DEEP_LINK);
+    || (data.approval_id ? './?tab=inbox&approval=' + encodeURIComponent(data.approval_id) : DEFAULT_DEEP_LINK);
 
   data.deep_link = deepLink;
 
   const options = {
     body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-180.png',
+    icon: './icons/icon-192.png',
+    badge: './icons/icon-180.png',
     tag: data.approval_id || notif.tag || 'flightdeck-approval',
     data,
   };
@@ -120,7 +128,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
   const targetUrl = data.deep_link
-    || (data.approval_id ? '/?approval=' + encodeURIComponent(data.approval_id) : DEFAULT_DEEP_LINK);
+    || (data.approval_id ? './?tab=inbox&approval=' + encodeURIComponent(data.approval_id) : DEFAULT_DEEP_LINK);
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

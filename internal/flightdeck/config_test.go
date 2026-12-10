@@ -474,6 +474,7 @@ func TestWebConfigKeys(t *testing.T) {
 		}{
 			{EnvWebListenAddr, DefaultWebListenAddr, "127.0.0.1:19510", "127.0.0.1:19520", "127.0.0.1:19530"},
 			{EnvWebPublicOrigin, DefaultWebPublicOrigin, "https://env.ts.net", "https://file.ts.net", "https://flag.ts.net"},
+			{EnvWebBasePath, DefaultWebBasePath, "/env-path", "/file-path", "/flag-path"},
 			{EnvWebVAPIDSubject, DefaultWebVAPIDSubject, "mailto:env@example.com", "mailto:file@example.com", "https://example.com"},
 			{EnvWebBiometric, DefaultWebBiometric, "approvals", "destructive", "approvals"},
 		}
@@ -512,6 +513,7 @@ func TestWebConfigKeys(t *testing.T) {
 			t.Fatalf("autodiscovered origin: got %q, want https://box.tail123.ts.net", discovered.PublicOrigin)
 		}
 		if discovered.ListenAddr != DefaultWebListenAddr ||
+			discovered.BasePath != DefaultWebBasePath ||
 			discovered.PollInterval != DefaultWebPollInterval ||
 			discovered.PushDelay != DefaultWebPushDelay ||
 			discovered.PushTTL != DefaultWebPushTTL ||
@@ -542,14 +544,37 @@ func TestWebConfigKeys(t *testing.T) {
 }
 
 func TestDiscoverTailscaleOrigin(t *testing.T) {
-	got := DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
+	// Self.DNSName wins over stale CertDomains[0], and trailing dot is stripped.
+	preferred := DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
 		if name != "tailscale" || len(args) != 2 || args[0] != "status" || args[1] != "--json" {
 			t.Fatalf("unexpected command: %s %v", name, args)
 		}
-		return []byte(`{"CertDomains":["pi.tailnet-abc.ts.net."]}`), nil
+		return []byte(`{"Self":{"DNSName":"daves-macbook-pro.tail58a04f.ts.net."},"CertDomains":["daves-macbook-pro.tapir-draco.ts.net"]}`), nil
+	})
+	if preferred != "https://daves-macbook-pro.tail58a04f.ts.net" {
+		t.Fatalf("got %q, want https://daves-macbook-pro.tail58a04f.ts.net", preferred)
+	}
+
+	// Falls back to CertDomains[0] when Self.DNSName is empty.
+	got := DiscoverTailscaleOrigin(func(name string, args ...string) ([]byte, error) {
+		return []byte(`{"Self":{"DNSName":""},"CertDomains":["pi.tailnet-abc.ts.net."]}`), nil
 	})
 	if got != "https://pi.tailnet-abc.ts.net" {
 		t.Fatalf("got %q, want https://pi.tailnet-abc.ts.net", got)
+	}
+
+	// Rejects non-*.ts.net and invalid hosts.
+	for _, payload := range []string{
+		`{"Self":{"DNSName":"evil.example.com"},"CertDomains":["also-bad.com"]}`,
+		`{"Self":{"DNSName":"bad host.ts.net"},"CertDomains":["ts.net"]}`,
+		`{"Self":{"DNSName":"..ts.net"},"CertDomains":["bad/path.ts.net"]}`,
+		`{"CertDomains":[]}`,
+	} {
+		if bad := DiscoverTailscaleOrigin(func(string, ...string) ([]byte, error) {
+			return []byte(payload), nil
+		}); bad != "" {
+			t.Fatalf("expected empty for payload %s, got %q", payload, bad)
+		}
 	}
 
 	if empty := DiscoverTailscaleOrigin(func(string, ...string) ([]byte, error) {
@@ -557,10 +582,46 @@ func TestDiscoverTailscaleOrigin(t *testing.T) {
 	}); empty != "" {
 		t.Fatalf("expected empty on error, got %q", empty)
 	}
+}
 
-	if noDomain := DiscoverTailscaleOrigin(func(string, ...string) ([]byte, error) {
-		return []byte(`{"CertDomains":[]}`), nil
-	}); noDomain != "" {
-		t.Fatalf("expected empty on empty CertDomains, got %q", noDomain)
+func TestNormalizeWebBasePath(t *testing.T) {
+	valid := []struct {
+		in   string
+		want string
+	}{
+		{"", "/flightdeck"},
+		{"/", "/"},
+		{"flightdeck", "/flightdeck"},
+		{"/flightdeck", "/flightdeck"},
+		{"/flightdeck/", "/flightdeck"},
+		{"/custom/nested/", "/custom/nested"},
+		{"custom/nested", "/custom/nested"},
+	}
+	for _, tc := range valid {
+		got, err := NormalizeWebBasePath(tc.in)
+		if err != nil {
+			t.Fatalf("NormalizeWebBasePath(%q) unexpected error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("NormalizeWebBasePath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		"..",
+		"/..",
+		"/flightdeck/../other",
+		"/flightdeck/.",
+		"/flight deck",
+		" /flightdeck",
+		"/flightdeck?foo=1",
+		"/flightdeck#frag",
+		"/flightdeck//sub",
+		`/flightdeck\sub`,
+	}
+	for _, raw := range invalid {
+		if got, err := NormalizeWebBasePath(raw); err == nil {
+			t.Fatalf("NormalizeWebBasePath(%q) expected error, got %q", raw, got)
+		}
 	}
 }

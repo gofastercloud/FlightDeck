@@ -815,3 +815,115 @@ func TestApprovalHTTPResolveConflictStatus409(t *testing.T) {
 		t.Fatalf("expected 409 Conflict, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestServerBasePathRouting(t *testing.T) {
+	rex := &fakeRexSource{
+		items: []RexBlockedItem{{
+			Host:     "local",
+			Session:  "FD-App",
+			BlockID:  "blk-1",
+			Kind:     "permission",
+			StateSeq: "1",
+		}},
+	}
+	disp := &fakeDispatcher{}
+	eng := NewApprovalEngine(ApprovalEngineConfig{}, rex, nil, disp, nil, nil)
+	if err := eng.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	id := ApprovalID("local", "FD-App", "blk-1", "permission", "1")
+
+	srv := NewServer(Config{BasePath: "/flightdeck"}, ServerDependencies{
+		Approvals:     eng,
+		StaticHandler: NewStaticHandlerWithBasePath("/flightdeck"),
+	})
+	defer srv.SSE().Close()
+
+	// 1. Direct /flightdeck redirects to /flightdeck/ preserving query.
+	redirReq := httptest.NewRequest(http.MethodGet, "/flightdeck?tab=inbox&approval=1", nil)
+	redirReq.Host = "127.0.0.1:19501"
+	redirRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(redirRec, redirReq)
+	if redirRec.Code != http.StatusMovedPermanently {
+		t.Fatalf("GET /flightdeck: status = %d, want 301", redirRec.Code)
+	}
+	if loc := redirRec.Header().Get("Location"); loc != "/flightdeck/?tab=inbox&approval=1" {
+		t.Fatalf("GET /flightdeck: Location = %q, want /flightdeck/?tab=inbox&approval=1", loc)
+	}
+
+	// 2. Direct /flightdeck/ serves index.html, /flightdeck/sw.js serves SW with Service-Worker-Allowed.
+	idxReq := httptest.NewRequest(http.MethodGet, "/flightdeck/", nil)
+	idxReq.Host = "127.0.0.1:19501"
+	idxRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(idxRec, idxReq)
+	if idxRec.Code != http.StatusOK || !strings.Contains(idxRec.Body.String(), `src="./app.js"`) {
+		t.Fatalf("GET /flightdeck/: status=%d body_has_app=%v", idxRec.Code, strings.Contains(idxRec.Body.String(), `src="./app.js"`))
+	}
+
+	swReq := httptest.NewRequest(http.MethodGet, "/flightdeck/sw.js", nil)
+	swReq.Host = "127.0.0.1:19501"
+	swRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("GET /flightdeck/sw.js: status=%d", swRec.Code)
+	}
+	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/flightdeck/" {
+		t.Fatalf("GET /flightdeck/sw.js: Service-Worker-Allowed = %q, want /flightdeck/", swa)
+	}
+
+	// 3. Direct /flightdeck/api/v1/health and POST /flightdeck/api/v1/approvals/{id}/resolve work.
+	hReq := httptest.NewRequest(http.MethodGet, "/flightdeck/api/v1/health", nil)
+	hReq.Host = "127.0.0.1:19501"
+	hRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(hRec, hReq)
+	if hRec.Code != http.StatusOK {
+		t.Fatalf("GET /flightdeck/api/v1/health: status=%d", hRec.Code)
+	}
+
+	postReq := httptest.NewRequest(http.MethodPost, "/flightdeck/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve"}`))
+	postReq.Host = "box.tail123.ts.net"
+	postReq.Header.Set("Origin", "https://box.tail123.ts.net")
+	postReq.Header.Set("Content-Type", "application/json")
+	postReq.Header.Set("Tailscale-User-Login", "dave@example.com")
+	postRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("POST /flightdeck/api/v1/approvals/%s/resolve: status=%d body=%s", id, postRec.Code, postRec.Body.String())
+	}
+
+	// 4. Stripped requests (as forwarded by `tailscale serve --set-path /flightdeck`) also work.
+	for _, tc := range []struct {
+		path    string
+		wantSWA string
+	}{
+		{"/", ""},
+		{"/sw.js", "/flightdeck/"},
+		{"/api/v1/health", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Host = "box.tail123.ts.net"
+		req.Header.Set("Tailscale-User-Login", "dave@example.com")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("stripped GET %s: status=%d", tc.path, rec.Code)
+		}
+		if tc.wantSWA != "" && rec.Header().Get("Service-Worker-Allowed") != tc.wantSWA {
+			t.Fatalf("stripped GET %s: Service-Worker-Allowed=%q, want %q", tc.path, rec.Header().Get("Service-Worker-Allowed"), tc.wantSWA)
+		}
+	}
+
+	// 5. Root mount ("/") serves at / with Service-Worker-Allowed: /.
+	rootSrv := NewServer(Config{BasePath: "/"}, ServerDependencies{
+		StaticHandler: NewStaticHandlerWithBasePath("/"),
+	})
+	defer rootSrv.SSE().Close()
+
+	rootSW := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	rootSW.Host = "127.0.0.1:19501"
+	rootSWRec := httptest.NewRecorder()
+	rootSrv.Handler().ServeHTTP(rootSWRec, rootSW)
+	if rootSWRec.Code != http.StatusOK || rootSWRec.Header().Get("Service-Worker-Allowed") != "/" {
+		t.Fatalf("root GET /sw.js: status=%d swa=%q", rootSWRec.Code, rootSWRec.Header().Get("Service-Worker-Allowed"))
+	}
+}

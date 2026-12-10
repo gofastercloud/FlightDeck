@@ -93,7 +93,7 @@ func TestWebStatusCmd(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if !rep.Healthy || rep.SubscriptionCount != 1 || rep.FunnelStatus != "PASS" || rep.PublicOrigin != "https://box.ts.net" {
+	if !rep.Healthy || rep.SubscriptionCount != 1 || rep.FunnelStatus != "PASS" || rep.PublicOrigin != "https://box.ts.net" || rep.BasePath != "/flightdeck" || rep.PublicURL != "https://box.ts.net/flightdeck/" {
 		t.Fatalf("unexpected status report: %+v", rep)
 	}
 }
@@ -254,8 +254,8 @@ func TestWebServeStaticHandlerWired(t *testing.T) {
 	if swRec.Code != http.StatusOK {
 		t.Fatalf("GET /sw.js status=%d", swRec.Code)
 	}
-	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/" {
-		t.Fatalf("Service-Worker-Allowed=%q, want /", got)
+	if got := swRec.Header().Get("Service-Worker-Allowed"); got != "/flightdeck/" {
+		t.Fatalf("Service-Worker-Allowed=%q, want /flightdeck/", got)
 	}
 }
 
@@ -302,5 +302,85 @@ func TestWebServeBiometricFlagAndWiring(t *testing.T) {
 	}
 	if status["mode"] != "destructive" || status["rp_id"] != "box.tail123.ts.net" {
 		t.Fatalf("unexpected webauthn status: %+v", status)
+	}
+}
+
+func TestWebStatusBasePathOutput(t *testing.T) {
+	dir := t.TempDir()
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"status":"ok"}`)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, _ string, _ ...string) ([]byte, error) {
+			return []byte("No serve config\n"), nil
+		},
+	}
+
+	// Default base-path (/flightdeck) -> Origin: https://box.ts.net/flightdeck/
+	var stdout, stderr bytes.Buffer
+	code := runWebCmdWithDeps([]string{"status", "--origin", "https://box.ts.net/"}, &stdout, &stderr, webRuntimeDeps{
+		SubsPath:   filepath.Join(dir, "subs.json"),
+		HTTPClient: httpClient,
+		Runner:     runner,
+		LookPath:   func(string) (string, error) { return "/usr/bin/tailscale", nil },
+		Getenv:     func(string) string { return "" },
+	})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Origin:        https://box.ts.net/flightdeck/\n") {
+		t.Fatalf("unexpected status output:\n%s", stdout.String())
+	}
+
+	// Explicit root base-path (/) -> Origin: https://box.ts.net/ (no double slash)
+	stdout.Reset()
+	stderr.Reset()
+	code = runWebCmdWithDeps([]string{"status", "--origin", "https://box.ts.net/", "--base-path", "/"}, &stdout, &stderr, webRuntimeDeps{
+		SubsPath:   filepath.Join(dir, "subs.json"),
+		HTTPClient: httpClient,
+		Runner:     runner,
+		LookPath:   func(string) (string, error) { return "/usr/bin/tailscale", nil },
+		Getenv:     func(string) string { return "" },
+	})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Origin:        https://box.ts.net/\n") {
+		t.Fatalf("unexpected root status output:\n%s", stdout.String())
+	}
+}
+
+func TestWebServeTailscaleSetPath(t *testing.T) {
+	dir := t.TempDir()
+	var gotName string
+	var gotArgs []string
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			gotName = name
+			gotArgs = append([]string(nil), args...)
+			return []byte("simulated stop"), os.ErrPermission
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runWebCmdWithDeps([]string{"serve", "--tailscale-serve", "--base-path", "flightdeck/"}, &stdout, &stderr, webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "creds.json"),
+		Runner:            runner,
+		Getenv:            func(string) string { return "" },
+	})
+	if code != 1 {
+		t.Fatalf("expected exit 1 from simulated tailscale error, got %d", code)
+	}
+	want := []string{"serve", "--bg", "--set-path", "/flightdeck", "http://127.0.0.1:19501"}
+	if gotName != "tailscale" || strings.Join(gotArgs, "|") != strings.Join(want, "|") {
+		t.Fatalf("tailscale call = %s %v, want tailscale %v", gotName, gotArgs, want)
 	}
 }

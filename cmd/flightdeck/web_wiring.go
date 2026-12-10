@@ -45,9 +45,27 @@ func (execWebCommandRunner) Run(ctx context.Context, stdin []byte, name string, 
 
 // WebPushAdapter bridges web.PushSender to internal/webpush.Sender.
 type WebPushAdapter struct {
-	Sender *webpush.Sender
-	TTL    time.Duration
-	Origin string
+	Sender   *webpush.Sender
+	TTL      time.Duration
+	Origin   string
+	BasePath string
+}
+
+// BuildApprovalNavigateURL constructs the relative deepLink and full navigate URL
+// for an approval notification without double slashes.
+func BuildApprovalNavigateURL(origin, basePath, approvalID string) (deepLink, navigate string) {
+	prefix := ""
+	if trimmed := strings.TrimSpace(basePath); trimmed != "" && trimmed != "/" {
+		if norm, err := flightdeck.NormalizeWebBasePath(trimmed); err == nil && norm != "/" {
+			prefix = norm
+		}
+	}
+	deepLink = prefix + "/?tab=inbox&approval=" + url.QueryEscape(approvalID)
+	o := strings.TrimRight(strings.TrimSpace(origin), "/")
+	if o == "" {
+		return deepLink, deepLink
+	}
+	return deepLink, o + deepLink
 }
 
 // NotifyApproval formats a Declarative Web Push notification for ap and
@@ -64,8 +82,7 @@ func (a *WebPushAdapter) NotifyApproval(ctx context.Context, ap web.PendingAppro
 	if body == "" {
 		body = strings.TrimSpace(ap.Excerpt)
 	}
-	deepLink := "/?approval=" + url.QueryEscape(ap.ID)
-	navigate := strings.TrimRight(strings.TrimSpace(a.Origin), "/") + deepLink
+	deepLink, navigate := BuildApprovalNavigateURL(a.Origin, a.BasePath, ap.ID)
 
 	payload, err := webpush.BuildDeclarativePayload(title, body, navigate, webpush.FlightDeckMeta{
 		ApprovalID: ap.ID,
