@@ -87,6 +87,26 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if manifest["display"] != "standalone" {
 		t.Errorf("manifest display = %v, want standalone", manifest["display"])
 	}
+	if manifest["start_url"] != "./?source=pwa" {
+		t.Errorf("manifest start_url = %v, want ./?source=pwa", manifest["start_url"])
+	}
+	if manifest["scope"] != "./" {
+		t.Errorf("manifest scope = %v, want ./", manifest["scope"])
+	}
+}
+
+func TestStaticHandlerServiceWorkerAllowedWithBasePath(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandlerWithBasePath("/flightdeck")
+	swReq := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	swRec := httptest.NewRecorder()
+	h.ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("GET /sw.js: status %d", swRec.Code)
+	}
+	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/flightdeck/" {
+		t.Errorf("GET /sw.js: Service-Worker-Allowed = %q, want /flightdeck/", swa)
+	}
 }
 
 func TestStaticHandlerIconsDecodeAndDeterministic(t *testing.T) {
@@ -160,7 +180,7 @@ func TestStaticIndexHTMLCSPCompliance(t *testing.T) {
 		if body != "" {
 			t.Errorf("index.html contains inline <script> body: %q", body)
 		}
-		if !strings.Contains(attrs, `src="/app.js"`) {
+		if !strings.Contains(attrs, `src="./app.js"`) {
 			t.Errorf("unexpected <script> attributes: %q", attrs)
 		}
 	}

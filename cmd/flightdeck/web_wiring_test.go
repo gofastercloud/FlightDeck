@@ -332,3 +332,42 @@ func TestEscalationSourceAdapter(t *testing.T) {
 		t.Fatalf("unexpected escalations: %+v", items)
 	}
 }
+
+func TestBuildApprovalNavigateURL(t *testing.T) {
+	cases := []struct {
+		origin   string
+		basePath string
+		id       string
+		wantDeep string
+		wantNav  string
+	}{
+		{
+			origin:   "https://daves-macbook-pro.tail58a04f.ts.net",
+			basePath: "/flightdeck",
+			id:       "ap-123",
+			wantDeep: "/flightdeck/?tab=inbox&approval=ap-123",
+			wantNav:  "https://daves-macbook-pro.tail58a04f.ts.net/flightdeck/?tab=inbox&approval=ap-123",
+		},
+		{
+			origin:   "https://daves-macbook-pro.tail58a04f.ts.net/",
+			basePath: "/",
+			id:       "ap-123",
+			wantDeep: "/?tab=inbox&approval=ap-123",
+			wantNav:  "https://daves-macbook-pro.tail58a04f.ts.net/?tab=inbox&approval=ap-123",
+		},
+		{
+			origin:   "",
+			basePath: "/flightdeck/",
+			id:       "ap 1",
+			wantDeep: "/flightdeck/?tab=inbox&approval=ap+1",
+			wantNav:  "/flightdeck/?tab=inbox&approval=ap+1",
+		},
+	}
+	for _, tc := range cases {
+		deep, nav := BuildApprovalNavigateURL(tc.origin, tc.basePath, tc.id)
+		if deep != tc.wantDeep || nav != tc.wantNav {
+			t.Fatalf("BuildApprovalNavigateURL(%q, %q, %q) = (%q, %q), want (%q, %q)",
+				tc.origin, tc.basePath, tc.id, deep, nav, tc.wantDeep, tc.wantNav)
+		}
+	}
+}

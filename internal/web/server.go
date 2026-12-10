@@ -45,6 +45,7 @@ type Config struct {
 	ChatIdempotencyMax int
 	ReadHeaderTimeout  time.Duration
 	Project            string
+	BasePath           string
 }
 
 // WithDefaults returns a copy of Config with zero-valued fields populated
@@ -80,7 +81,23 @@ func (c Config) WithDefaults() Config {
 	if c.ReadHeaderTimeout <= 0 {
 		c.ReadHeaderTimeout = DefaultReadHeaderTimeout
 	}
+	c.BasePath = normalizeBasePath(c.BasePath)
 	return c
+}
+
+func normalizeBasePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "/" {
+		return "/"
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		trimmed = "/" + trimmed
+	}
+	trimmed = strings.TrimRight(trimmed, "/")
+	if trimmed == "" {
+		return "/"
+	}
+	return trimmed
 }
 
 // FleetProvider supplies live fleet discovery snapshots for GET /api/v1/fleet.
@@ -186,8 +203,51 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		mux.Handle("/", deps.StaticHandler)
 	}
 
-	s.handler = HardeningMiddleware(identity, mux)
+	var rootHandler http.Handler = mux
+	if cfg.BasePath != "/" {
+		rootHandler = basePathHandler(cfg.BasePath, mux)
+	}
+
+	s.handler = HardeningMiddleware(identity, rootHandler)
 	return s
+}
+
+func basePathHandler(basePath string, next http.Handler) http.Handler {
+	prefix := basePath + "/"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if p == basePath {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			target := prefix
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		if strings.HasPrefix(p, prefix) {
+			r2 := r.Clone(r.Context())
+			urlCopy := *r.URL
+			urlCopy.Path = strings.TrimPrefix(p, basePath)
+			if urlCopy.Path == "" {
+				urlCopy.Path = "/"
+			}
+			if r.URL.RawPath != "" && strings.HasPrefix(r.URL.RawPath, basePath) {
+				urlCopy.RawPath = strings.TrimPrefix(r.URL.RawPath, basePath)
+				if urlCopy.RawPath == "" {
+					urlCopy.RawPath = "/"
+				}
+			}
+			r2.URL = &urlCopy
+			next.ServeHTTP(w, r2)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Handler returns the hardened HTTP handler for testing or custom listeners.

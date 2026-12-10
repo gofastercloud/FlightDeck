@@ -113,12 +113,13 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	fs.SetOutput(stderr)
 	listenFlag := fs.String("listen", "", "loopback listen address (default 127.0.0.1:19501)")
 	originFlag := fs.String("origin", "", "public HTTPS origin URL (default auto-discovered via Tailscale)")
+	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /flightdeck)")
 	pollFlag := fs.Duration("poll-interval", 0, "fleet and approval poll interval (default 2s)")
 	pushDelayFlag := fs.Duration("push-delay", 0, "anti-flap grace window before Web Push (default 1500ms)")
 	pushTTLFlag := fs.Duration("push-ttl", 0, "HTTP TTL for Web Push messages (default 1h)")
 	subjectFlag := fs.String("vapid-subject", "", "VAPID contact subject (default mailto:flightdeck@localhost)")
 	biometricFlag := fs.String("biometric", "", "WebAuthn biometric gate mode: off|approvals|destructive (default off)")
-	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg http://<listen> on startup")
+	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg --set-path <base-path> http://<listen> on startup")
 	projectFlag := fs.String("project", "", "optional project filter")
 	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
 	if err := fs.Parse(args); err != nil {
@@ -130,12 +131,20 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	cfg := flightdeck.ResolveWebConfig(*workdirFlag, flightdeck.WebConfig{
 		ListenAddr:   *listenFlag,
 		PublicOrigin: *originFlag,
+		BasePath:     *basePathFlag,
 		PollInterval: *pollFlag,
 		PushDelay:    *pushDelayFlag,
 		PushTTL:      *pushTTLFlag,
 		VAPIDSubject: *subjectFlag,
 		Biometric:    *biometricFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
+
+	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
+		return 1
+	}
+	cfg.BasePath = basePath
 
 	srv, approvals, sse, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
 	if err != nil {
@@ -150,8 +159,8 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 
 	if *tsServeFlag {
 		target := "http://" + cfg.ListenAddr
-		if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", target); err != nil {
-			fmt.Fprintf(stderr, "flightdeck web serve: tailscale serve --bg %s: %v (%s)\n", target, err, strings.TrimSpace(string(out)))
+		if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", cfg.BasePath, target); err != nil {
+			fmt.Fprintf(stderr, "flightdeck web serve: tailscale serve --bg --set-path %s %s: %v (%s)\n", cfg.BasePath, target, err, strings.TrimSpace(string(out)))
 			return 1
 		}
 	}
@@ -161,9 +170,13 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 
 	go runWebPollLoop(ctx, cfg.PollInterval, approvals, sse, stderr)
 
-	fmt.Fprintf(stdout, "flightdeck web listening on http://%s", cfg.ListenAddr)
-	if cfg.PublicOrigin != "" {
-		fmt.Fprintf(stdout, " (origin %s)", cfg.PublicOrigin)
+	listenPath := cfg.BasePath
+	if listenPath == "/" {
+		listenPath = ""
+	}
+	fmt.Fprintf(stdout, "flightdeck web listening on http://%s%s", cfg.ListenAddr, listenPath)
+	if pubURL := formatPublicWebURL(cfg.PublicOrigin, cfg.BasePath); pubURL != "" {
+		fmt.Fprintf(stdout, " (origin %s)", pubURL)
 	}
 	fmt.Fprintln(stdout)
 
@@ -175,6 +188,10 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 }
 
 func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRuntimeDeps, runner WebCommandRunner) (*web.Server, *web.ApprovalEngine, *web.SSEHub, error) {
+	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	biometricMode, err := flightdeck.ValidateWebBiometric(cfg.Biometric)
 	if err != nil {
 		return nil, nil, nil, err
@@ -200,9 +217,10 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 	store := webpush.NewStore(deps.SubsPath)
 	sender := webpush.NewSender(vapid, store, cfg.VAPIDSubject)
 	pushAdapter := &WebPushAdapter{
-		Sender: sender,
-		TTL:    cfg.PushTTL,
-		Origin: cfg.PublicOrigin,
+		Sender:   sender,
+		TTL:      cfg.PushTTL,
+		Origin:   cfg.PublicOrigin,
+		BasePath: basePath,
 	}
 
 	sse := web.NewSSEHub(web.DefaultSSEKeepalive, 64)
@@ -228,6 +246,7 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		ApprovalGrace: cfg.PushDelay,
 		PushTTL:       cfg.PushTTL,
 		Project:       project,
+		BasePath:      basePath,
 	}, web.ServerDependencies{
 		Approvals: approvals,
 		SSE:       sse,
@@ -235,7 +254,7 @@ func buildWebServeServer(cfg flightdeck.WebConfig, project string, deps webRunti
 		ExtraRoutes: func(mux *http.ServeMux) {
 			RegisterPushRoutes(mux, vapid, store)
 		},
-		StaticHandler: web.NewStaticHandler(),
+		StaticHandler: web.NewStaticHandlerWithBasePath(basePath),
 	})
 	return srv, approvals, sse, nil
 }
@@ -293,6 +312,8 @@ func runWebPollLoop(ctx context.Context, interval time.Duration, approvals *web.
 type webStatusReport struct {
 	ListenAddr        string `json:"listen_addr"`
 	PublicOrigin      string `json:"public_origin,omitempty"`
+	BasePath          string `json:"base_path,omitempty"`
+	PublicURL         string `json:"public_url,omitempty"`
 	Healthy           bool   `json:"healthy"`
 	HealthDetail      string `json:"health_detail,omitempty"`
 	SubscriptionCount int    `json:"subscription_count"`
@@ -300,11 +321,23 @@ type webStatusReport struct {
 	FunnelDetail      string `json:"funnel_detail"`
 }
 
+func formatPublicWebURL(origin, basePath string) string {
+	o := strings.TrimRight(strings.TrimSpace(origin), "/")
+	if o == "" {
+		return ""
+	}
+	if basePath == "" || basePath == "/" {
+		return o + "/"
+	}
+	return o + basePath + "/"
+}
+
 func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) int {
 	fs := flag.NewFlagSet("web status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	listenFlag := fs.String("listen", "", "loopback listen address to probe")
 	originFlag := fs.String("origin", "", "public HTTPS origin URL")
+	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /flightdeck)")
 	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
 	jsonFlag := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
@@ -316,7 +349,14 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	cfg := flightdeck.ResolveWebConfig(*workdirFlag, flightdeck.WebConfig{
 		ListenAddr:   *listenFlag,
 		PublicOrigin: *originFlag,
+		BasePath:     *basePathFlag,
 	}, getenv, resolveOriginDiscoverer(deps))
+
+	basePath, err := flightdeck.NormalizeWebBasePath(cfg.BasePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "flightdeck web status: %v\n", err)
+		return 1
+	}
 
 	client := deps.HTTPClient
 	if client == nil {
@@ -357,6 +397,8 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	rep := webStatusReport{
 		ListenAddr:        cfg.ListenAddr,
 		PublicOrigin:      cfg.PublicOrigin,
+		BasePath:          basePath,
+		PublicURL:         formatPublicWebURL(cfg.PublicOrigin, basePath),
 		Healthy:           healthy,
 		HealthDetail:      healthDetail,
 		SubscriptionCount: subCount,
@@ -375,13 +417,17 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	if rep.Healthy {
 		healthLabel = "UP"
 	}
-	originLabel := rep.PublicOrigin
+	originLabel := rep.PublicURL
+	if originLabel == "" {
+		originLabel = rep.PublicOrigin
+	}
 	if originLabel == "" {
 		originLabel = "(not configured)"
 	}
 	fmt.Fprintf(stdout, "Health:        %s (%s)\n", healthLabel, rep.HealthDetail)
 	fmt.Fprintf(stdout, "Listen:        http://%s\n", rep.ListenAddr)
 	fmt.Fprintf(stdout, "Origin:        %s\n", originLabel)
+	fmt.Fprintf(stdout, "BasePath:      %s\n", rep.BasePath)
 	fmt.Fprintf(stdout, "Subscriptions: %d\n", rep.SubscriptionCount)
 	fmt.Fprintf(stdout, "Funnel:        %s (%s)\n", rep.FunnelStatus, rep.FunnelDetail)
 	return 0

@@ -176,7 +176,7 @@
       ? item.biometric
       : null;
     if (!ch) {
-      ch = await apiPost('/api/v1/webauthn/challenge', {
+      ch = await apiPost('./api/v1/webauthn/challenge', {
         approval_id: id,
         action,
         head_sha: expectedHeadSHA || (item && item.head_sha) || '',
@@ -230,7 +230,7 @@
     renderInbox();
 
     try {
-      const updated = await apiPost(`/api/v1/approvals/${encodeURIComponent(id)}/resolve`, body);
+      const updated = await apiPost(`./api/v1/approvals/${encodeURIComponent(id)}/resolve`, body);
       state.optimisticPending.delete(id);
       upsertApproval(updated);
       renderInbox();
@@ -716,7 +716,7 @@
     dom.browseList.hidden = false;
 
     try {
-      const data = await apiGet(`/api/v1/sessions/${host}/${session}/docs`);
+      const data = await apiGet(`./api/v1/sessions/${host}/${session}/docs`);
       state.docs = data.docs || [];
       if (state.docs.length === 0) {
         dom.browseList.appendChild(el('div', 'empty-state', 'No readable docs or contracts in this workspace.'));
@@ -740,7 +740,7 @@
     const session = encodeURIComponent(state.selectedSession);
     const encodedPath = docPath.split('/').map(encodeURIComponent).join('/');
     try {
-      const doc = await apiGet(`/api/v1/sessions/${host}/${session}/docs/${encodedPath}`);
+      const doc = await apiGet(`./api/v1/sessions/${host}/${session}/docs/${encodedPath}`);
       state.activeDoc = doc;
       dom.browseDocPath.textContent = doc.path || docPath;
       clearNode(dom.browseDocBody);
@@ -931,7 +931,7 @@
     const host = encodeURIComponent(state.selectedHost);
     const session = encodeURIComponent(state.selectedSession);
     try {
-      const data = await apiGet(`/api/v1/sessions/${host}/${session}/chat`);
+      const data = await apiGet(`./api/v1/sessions/${host}/${session}/chat`);
       state.chatMessages = data.messages || [];
       state.seenChatIds = new Set(state.chatMessages.map((m) => m.id).filter(Boolean));
       renderChatFeed();
@@ -985,7 +985,7 @@
 
   async function fetchHealth() {
     try {
-      const health = await apiGet('/api/v1/health');
+      const health = await apiGet('./api/v1/health');
       if (health && health.identity && health.identity.login) {
         dom.identityPill.textContent = health.identity.login;
         dom.identityPill.hidden = false;
@@ -997,7 +997,7 @@
 
   async function fetchApprovals() {
     try {
-      const data = await apiGet('/api/v1/approvals');
+      const data = await apiGet('./api/v1/approvals');
       state.approvals = (data && data.approvals) ? data.approvals : [];
       renderInbox();
     } catch (err) {
@@ -1007,7 +1007,7 @@
 
   async function fetchFleet() {
     try {
-      const report = await apiGet('/api/v1/fleet');
+      const report = await apiGet('./api/v1/fleet');
       state.fleet = report || { sessions: [], unreachable_hosts: [] };
       renderFleet();
       syncSessionPicker();
@@ -1023,7 +1023,7 @@
   }
 
   function connectSSE() {
-    const es = new EventSource('/api/v1/events');
+    const es = new EventSource('./api/v1/events');
     es.onopen = () => setSSEStatus(true);
     es.onerror = () => {
       setSSEStatus(false);
@@ -1126,10 +1126,10 @@
     }
 
     try {
-      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.register('./sw.js', { scope: './' });
       const [reg, keyPayload] = await Promise.all([
         navigator.serviceWorker.ready,
-        apiGet('/api/v1/push/vapid-public-key').catch(() => null),
+        apiGet('./api/v1/push/vapid-public-key').catch(() => null),
       ]);
       state.swReg = reg;
       if (keyPayload && keyPayload.public_key) {
@@ -1166,7 +1166,7 @@
         if (!sub) {
           return null;
         }
-        return apiPost('/api/v1/push/subscribe', sub.toJSON()).then(() => {
+        return apiPost('./api/v1/push/subscribe', sub.toJSON()).then(() => {
           state.pushSubscribed = true;
           updatePushUI();
           showToast('Push notifications enabled');
@@ -1184,7 +1184,7 @@
     try {
       const sub = await state.swReg.pushManager.getSubscription();
       if (sub) {
-        await apiPost('/api/v1/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+        await apiPost('./api/v1/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
         await sub.unsubscribe();
       }
       state.pushSubscribed = false;
@@ -1255,7 +1255,7 @@
       try {
         const host = encodeURIComponent(state.selectedHost);
         const session = encodeURIComponent(state.selectedSession);
-        await apiPost(`/api/v1/sessions/${host}/${session}/chat`, {
+        await apiPost(`./api/v1/sessions/${host}/${session}/chat`, {
           msg_id: pendingMsgID,
           text,
         });
@@ -1353,7 +1353,7 @@
       dom.settingsPanel.appendChild(row);
     }
     try {
-      const status = await apiGet('/api/v1/webauthn/status');
+      const status = await apiGet('./api/v1/webauthn/status');
       state.biometricMode = status.mode || 'off';
       const desc = document.getElementById('biometric-status-text');
       if (desc) {
@@ -1371,7 +1371,7 @@
       return;
     }
     try {
-      const opts = await apiPost('/api/v1/webauthn/register/begin', {});
+      const opts = await apiPost('./api/v1/webauthn/register/begin', {});
       const publicKey = Object.assign({}, opts, {
         challenge: base64UrlToUint8Array(opts.challenge),
         user: Object.assign({}, opts.user, { id: base64UrlToUint8Array(opts.user.id) }),
@@ -1383,7 +1383,7 @@
       const spki = cred.response.getPublicKey();
       const alg = cred.response.getPublicKeyAlgorithm();
       const authData = cred.response.getAuthenticatorData();
-      await apiPost('/api/v1/webauthn/register/finish', {
+      await apiPost('./api/v1/webauthn/register/finish', {
         credential_id: arrayBufferToBase64Url(cred.rawId),
         spki_der_b64: arrayBufferToBase64Url(spki),
         algorithm: alg,

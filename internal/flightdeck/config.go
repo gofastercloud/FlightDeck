@@ -304,8 +304,13 @@ const (
 
 	// EnvWebPublicOrigin configures the public HTTPS origin URL for `flightdeck web`.
 	EnvWebPublicOrigin = "FLIGHTDECK_WEB_ORIGIN"
-	// DefaultWebPublicOrigin is empty, triggering Tailscale CertDomains auto-discovery when available.
+	// DefaultWebPublicOrigin is empty, triggering Tailscale auto-discovery when available.
 	DefaultWebPublicOrigin = ""
+
+	// EnvWebBasePath configures the URL base path for `flightdeck web`.
+	EnvWebBasePath = "FLIGHTDECK_WEB_BASE_PATH"
+	// DefaultWebBasePath is the default URL base path for `flightdeck web`.
+	DefaultWebBasePath = "/flightdeck"
 
 	// EnvWebPollInterval configures the fleet and approval polling cadence for `flightdeck web serve`.
 	EnvWebPollInterval = "FLIGHTDECK_WEB_POLL_INTERVAL"
@@ -575,6 +580,7 @@ func ResolveDurationConfig(explicit *time.Duration, workdir, key string, fallbac
 type WebConfig struct {
 	ListenAddr   string
 	PublicOrigin string
+	BasePath     string
 	PollInterval time.Duration
 	PushDelay    time.Duration
 	PushTTL      time.Duration
@@ -597,8 +603,66 @@ func ValidateWebBiometric(raw string) (string, error) {
 	}
 }
 
+// NormalizeWebBasePath normalises and validates the URL base path for `flightdeck web`.
+// Empty input returns DefaultWebBasePath ("/flightdeck"). "/" is preserved for
+// explicit root mounts; all other non-empty paths get a leading "/" and have
+// trailing "/" stripped. Path traversal (".."), whitespace, and query/fragment
+// characters are rejected.
+func NormalizeWebBasePath(raw string) (string, error) {
+	if raw == "" {
+		return DefaultWebBasePath, nil
+	}
+	if strings.ContainsAny(raw, " \t\r\n?#\\") {
+		return "", fmt.Errorf("invalid %s %q: contains forbidden characters", EnvWebBasePath, raw)
+	}
+	if raw == "/" {
+		return "/", nil
+	}
+	p := raw
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return "/", nil
+	}
+	if strings.Contains(p, "//") {
+		return "", fmt.Errorf("invalid %s %q: empty path segment", EnvWebBasePath, raw)
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." || seg == "" {
+			return "", fmt.Errorf("invalid %s %q: path traversal not allowed", EnvWebBasePath, raw)
+		}
+	}
+	return p, nil
+}
+
+func normalizeTailscaleHost(raw string) string {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if host == "" || strings.ContainsAny(host, " \t\r\n/?#:@\\") {
+		return ""
+	}
+	if !strings.HasSuffix(host, ".ts.net") || len(host) <= len(".ts.net") {
+		return ""
+	}
+	labels := strings.Split(host, ".")
+	for _, lbl := range labels {
+		if lbl == "" || strings.HasPrefix(lbl, "-") || strings.HasSuffix(lbl, "-") {
+			return ""
+		}
+		for i := 0; i < len(lbl); i++ {
+			c := lbl[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return ""
+			}
+		}
+	}
+	return host
+}
+
 // DiscoverTailscaleOrigin queries `tailscale status --json` and returns
-// "https://" + CertDomains[0] when available, or "" on error/absence.
+// "https://" + Self.DNSName when valid (*.ts.net), falling back to
+// CertDomains[0] only when Self.DNSName is empty or unusable.
 func DiscoverTailscaleOrigin(runCmd func(string, ...string) ([]byte, error)) string {
 	if runCmd == nil {
 		runCmd = func(name string, args ...string) ([]byte, error) {
@@ -610,16 +674,25 @@ func DiscoverTailscaleOrigin(runCmd func(string, ...string) ([]byte, error)) str
 		return ""
 	}
 	var st struct {
+		Self *struct {
+			DNSName string `json:"DNSName"`
+		} `json:"Self"`
 		CertDomains []string `json:"CertDomains"`
 	}
-	if err := json.Unmarshal(out, &st); err != nil || len(st.CertDomains) == 0 {
+	if err := json.Unmarshal(out, &st); err != nil {
 		return ""
 	}
-	domain := strings.TrimSpace(strings.TrimSuffix(st.CertDomains[0], "."))
-	if domain == "" {
-		return ""
+	if st.Self != nil {
+		if domain := normalizeTailscaleHost(st.Self.DNSName); domain != "" {
+			return "https://" + domain
+		}
 	}
-	return "https://" + domain
+	for _, candidate := range st.CertDomains {
+		if domain := normalizeTailscaleHost(candidate); domain != "" {
+			return "https://" + domain
+		}
+	}
+	return ""
 }
 
 // ResolveWebConfig resolves all web console tuneables with 4-tier precedence:
@@ -646,9 +719,16 @@ func ResolveWebConfig(workdir string, explicit WebConfig, getenv func(string) st
 		origin = strings.TrimSpace(discoverOrigin())
 	}
 
+	rawBasePath := ResolveStringConfig(explicit.BasePath, workdir, EnvWebBasePath, DefaultWebBasePath, getenv)
+	basePath := rawBasePath
+	if norm, err := NormalizeWebBasePath(rawBasePath); err == nil {
+		basePath = norm
+	}
+
 	return WebConfig{
 		ListenAddr:   ResolveStringConfig(explicit.ListenAddr, workdir, EnvWebListenAddr, DefaultWebListenAddr, getenv),
 		PublicOrigin: origin,
+		BasePath:     basePath,
 		PollInterval: ResolveDurationConfig(pollPtr, workdir, EnvWebPollInterval, DefaultWebPollInterval, false, getenv),
 		PushDelay:    ResolveDurationConfig(delayPtr, workdir, EnvWebPushDelay, DefaultWebPushDelay, false, getenv),
 		PushTTL:      ResolveDurationConfig(ttlPtr, workdir, EnvWebPushTTL, DefaultWebPushTTL, false, getenv),

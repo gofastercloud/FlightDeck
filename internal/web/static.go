@@ -46,7 +46,8 @@ type staticAsset struct {
 }
 
 type staticHandler struct {
-	assets map[string]*staticAsset // keyed by slash-less path, e.g. "icons/icon-192.png"
+	assets  map[string]*staticAsset // keyed by slash-less path, e.g. "icons/icon-192.png"
+	swScope string
 }
 
 // NewStaticHandler returns the handler serving the embedded PWA shell at "/".
@@ -56,7 +57,21 @@ type staticHandler struct {
 //   - Unknown paths that look like files (have an extension) are 404.
 //   - Icons are generated deterministically at start-up (see icons.go).
 func NewStaticHandler() http.Handler {
-	h := &staticHandler{assets: make(map[string]*staticAsset)}
+	return NewStaticHandlerWithBasePath(swScopeRoot)
+}
+
+// NewStaticHandlerWithBasePath returns the embedded PWA shell handler with
+// Service-Worker-Allowed scoped to basePath (e.g. "/flightdeck/" or "/").
+func NewStaticHandlerWithBasePath(basePath string) http.Handler {
+	norm := normalizeBasePath(basePath)
+	scope := swScopeRoot
+	if norm != "/" {
+		scope = norm + "/"
+	}
+	h := &staticHandler{
+		assets:  make(map[string]*staticAsset),
+		swScope: scope,
+	}
 
 	err := fs.WalkDir(staticFS, staticRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -137,7 +152,7 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Cache-Control", cacheRevalidate)
 	hdr.Set("ETag", asset.etag)
 	if name == staticServiceSW {
-		hdr.Set(swScopeHeader, swScopeRoot)
+		hdr.Set(swScopeHeader, h.swScope)
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(asset.body))
 }
