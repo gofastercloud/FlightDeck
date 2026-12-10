@@ -1,0 +1,161 @@
+zone: pwa-webauthn-push
+title: Tailscale PWA, WebAuthn Step-Up, Approvals, File Browse, and Web Push
+dfd: security/dfd/02-pwa-auth-push.mmd
+threats:
+  - id: TM-WEB-001
+    title: DNS Rebinding, Host Spoofing, and Cross-Site Request Forgery on Web Console
+    severity: High
+    stride:
+      - Spoofing
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI09
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Security & Compliance
+    mitre_attack:
+      - T1190
+      - T1557
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/web/middleware.go:90-174
+      - internal/web/middleware.go:187-223
+    description: >
+      Because the local OSS Web Console binds on loopback and Tailscale Serve
+      origins, a malicious browser tab could attempt DNS rebinding or
+      cross-origin form POSTs to trigger agent approvals or terminal input.
+    mitigation: >
+      HardeningMiddleware enforces strict Host header allowlisting
+      (isAllowedHost), Origin validation on requests (isAllowedOrigin),
+      application/json Content-Type on all mutating HTTP methods, and defensive
+      headers (Content-Security-Policy default-src 'self', X-Frame-Options DENY,
+      X-Content-Type-Options nosniff, Referrer-Policy no-referrer) at
+      internal/web/middleware.go:187-217.
+    residual_risk: Low
+
+  - id: TM-WEB-002
+    title: WebAuthn Step-Up Replay, Origin Spoofing, or Cloned Authenticator
+    severity: High
+    stride:
+      - Spoofing
+      - Repudiation
+    owasp_agentic:
+      - ASI09
+    csa_maestro:
+      - Security & Compliance
+    mitre_attack:
+      - T1556
+      - T1111
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/web/webauthn.go:380-423
+      - internal/web/webauthn.go:424-538
+    description: >
+      High-risk actions (such as PR merges or destructive commands) require
+      biometric step-up. An attacker capturing an assertion could attempt to
+      replay it across approvals, actions, or head commits, or use a cloned
+      credential.
+    mitigation: >
+      WebAuthnGate.VerifyAssertion atomically consumes a single-use nonce before
+      cryptographic checks, binds the challenge to (nonce, approvalID, action,
+      headSHA) via computeStepUpChallenge, validates origin and RP ID hash,
+      verifies the P-256 ECDSA signature, and rejects sign_count regressions
+      under an exclusive flock (internal/web/webauthn.go:424-538).
+    residual_risk: Low
+
+  - id: TM-WEB-003
+    title: Deceptive Approval Excerpts and Terminal TOCTOU Resolution
+    severity: High
+    stride:
+      - Tampering
+      - Spoofing
+    owasp_agentic:
+      - ASI09
+    csa_maestro:
+      - Evaluation & Observability
+      - Agent Frameworks
+    mitre_attack:
+      - T1036
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/web/approvals.go:421-498
+      - internal/web/approvals.go:736-778
+    description: >
+      An agent could emit ANSI escape sequences to disguise a dangerous command
+      in the PWA approval card, or advance terminal state between notification
+      and operator tap so the approval applies to a different prompt or commit.
+    mitigation: >
+      SanitiseExcerpt strips ANSI CSI/OSC/ESC sequences and redacts PEM keys,
+      Bearer tokens, and API keys before display
+      (internal/web/approvals.go:736-778). ApprovalEngine.Resolve re-queries live
+      Rex state and rejects resolution with ErrConflict if the block is no longer
+      blocked, StateSeq changed, or HeadSHA drifted
+      (internal/web/approvals.go:436-498).
+    residual_risk: Low
+
+  - id: TM-WEB-004
+    title: Path Traversal and Credential Disclosure via PWA File Browse API
+    severity: High
+    stride:
+      - Information Disclosure
+    owasp_agentic:
+      - ASI02
+    csa_maestro:
+      - Data Operations
+      - Security & Compliance
+    mitre_attack:
+      - T1083
+      - T1552.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/web/browse.go:63-147
+      - internal/web/browse.go:272-348
+    description: >
+      An authenticated PWA client or crafted query parameter could request
+      arbitrary host files, symlink targets, or .env / .pem / .ssh files via
+      the document browse endpoints.
+    mitigation: >
+      ValidateDocPath rejects null bytes, backslashes, leading slashes, and
+      dot-segments, enforces isDeniedBrowseCredentialPath (.env*, .pem, .key,
+      .ssh, .aws, .gnupg, .config/gh/hosts.yml, .netrc), and restricts reads to
+      a strict whitelist (root *.md, docs/**/*.md, .bsq|.flightdeck contracts
+      and verdicts) at internal/web/browse.go:63-147. LocalDocBackend verifies
+      canonical symlink containment with isWithinResolvedRoot
+      (internal/web/browse.go:335-348).
+    residual_risk: Low
+
+  - id: TM-WEB-005
+    title: SSRF via Push Subscription Endpoints or Secret Leakage in Push Payloads
+    severity: Medium
+    stride:
+      - Information Disclosure
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI02
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Data Operations
+    mitre_attack:
+      - T1090
+      - T1552.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/webpush/sender.go:177-228
+      - internal/webpush/vapid.go:54-100
+    description: >
+      A user-supplied Web Push subscription endpoint could target internal
+      loopback/metadata IPs (SSRF) or follow HTTP redirects, while push
+      notifications routed through third-party vendor relays could expose
+      secrets if unencrypted or unredacted.
+    mitigation: >
+      webpush.Sender validates every endpoint with ValidateEndpoint, disables
+      HTTP redirects in newSafeHTTPClient (internal/webpush/sender.go:177-210),
+      encrypts payloads end-to-end with RFC 8291 AES-128-GCM before transit
+      (internal/webpush/sender.go:224), and persists VAPID private keys with
+      0600 permissions (internal/webpush/vapid.go:54-100).
+    residual_risk: Low

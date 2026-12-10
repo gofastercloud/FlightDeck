@@ -1,0 +1,39 @@
+flowchart LR
+  subgraph tb_hosted_boundary["Trust Boundary: Hosted Control-Plane Boundary (Architectural)"]
+    ext_cloud_orch(["Hosted Control-Plane (--runtime headless --backend acp --org-pack)"])
+  end
+
+  subgraph tb_control_plane["Trust Boundary: FlightDeck Control Plane & Governance"]
+    agent_cto{{"CoS / CTO Orchestrator"}}
+    proc_hook("bsq hook PreToolUse & EvaluatePolicy")
+    proc_critic("RunCritic (agy -p / claude -p, --mode plan)")
+    proc_mq("Merge Queue & VerifyAndLand (--match-head-commit)")
+    proc_orgpack("OrgPack Loader & Skill Sync (internal/flightdeck/org_pack.go)")
+    proc_ghapp("GHAppTokenSource (RS256 JWT -> Scoped Token)")
+  end
+
+  subgraph tb_headless_runtime["Trust Boundary: Headless ACP & PTY Runtime"]
+    proc_acp("acp.Client & NewGrantPolicyPermissionHandler")
+    proc_pty("HeadlessPTYDriver & OSCTap (internal/runtime/pty_linux.go)")
+    db_tmpfs[("Tmpfs Secret Mount (0600 $XDG_RUNTIME_DIR/bsq/secrets)")]
+  end
+
+  subgraph tb_agent_worktree["Trust Boundary: Untrusted Agent Execution"]
+    agent_builder{{"Builder / Critic Subprocess"}}
+    db_grant[("WorktreeGrant (0444 .flightdeck/worktree-grant.json)")]
+    db_ledger[("Run Ledger (.flightdeck/ledger.jsonl)")]
+  end
+
+  ext_cloud_orch -->|"F01: Tmpfs Mount + CLI Args / 0600 Mode + O_NOFOLLOW / Kernel Memory"| db_tmpfs
+  agent_cto -->|"F02: bsq grant issue / HMAC-SHA256 Signed Manifest / Local File I/O"| db_grant
+  agent_cto -->|"F03: Spawn / Inherited Env + Workdir / Local OS Process"| proc_pty
+  agent_cto -->|"F04: Spawn / stdio JSON-RPC / Plaintext Pipe"| proc_acp
+  proc_pty -->|"F05: Linux PTY Master-Slave (Setsid+Setctty) / Unauthenticated Stream / Plaintext"| agent_builder
+  proc_acp -->|"F06: JSON-RPC session/request_permission / EvaluatePolicy Fail-Closed / Plaintext Pipe"| agent_builder
+  agent_builder -->|"F07: Tool Hook Stdin JSON / WorktreeGrant + LexShell / Local Process"| proc_hook
+  proc_hook -->|"F08: Read-Only Verification / HMAC-SHA256 + Glob + Denylist / Local File I/O"| db_grant
+  proc_orgpack -->|"F09: Read + Symlink Validation / PathWithinRoot + 16KB Cap / Local File I/O"| proc_hook
+  proc_orgpack -->|"F10: Merge Critic Rubric & Linters / PathWithinRoot / Local File I/O"| proc_critic
+  proc_critic -->|"F11: Detached Git Worktree + JSON Schema Verdict / Unmodified DiffSHA / Local Process"| proc_mq
+  proc_mq -->|"F12: HTTPS / GitHub App Scoped Installation Token / TLS 1.2+"| proc_ghapp
+  proc_hook -->|"F13: Append-Only Event Write / CRC32C + flock / Plaintext"| db_ledger

@@ -1,0 +1,103 @@
+zone: github-orgpack-remote
+title: GitHub App Auth, Org Policy Packs, and Remote Rex Transport
+dfd: security/dfd/03-agent-headless-governance.mmd
+threats:
+  - id: TM-EXT-001
+    title: Supply Chain Compromise via Malicious Org Policy Pack Skills or Symlinks
+    severity: High
+    stride:
+      - Tampering
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI04
+    csa_maestro:
+      - Agent Ecosystem
+      - Security & Compliance
+    mitre_attack:
+      - T1195.002
+    mitre_atlas:
+      - AML.T0010
+    anchors:
+      - internal/flightdeck/org_pack.go:53-112
+      - internal/flightdeck/org_pack.go:156-177
+      - internal/flightdeck/org_pack.go:414-465
+    description: >
+      An Org Policy Pack (--org-pack) supplies forbidden globs, required checks,
+      custom Critic rubrics, linters, and skill directories. Symlink escapes,
+      oversized rubrics, or invalid skill names could traverse host files or
+      poison agent instructions.
+    mitigation: >
+      LoadOrgPack canonicalises the pack root and validates every subpath with
+      resolveSafePackSubpath and pathWithinRoot to block symlink escapes
+      (internal/flightdeck/org_pack.go:70-112). readBoundedRubricFile caps
+      rubrics, isValidSkillName sanitises skill directory names, and
+      MergeForbiddenGlobs / MergeRequiredChecks union org and repo rules so
+      repos cannot weaken org policy (internal/flightdeck/org_pack.go:156, 258,
+      322-329).
+    residual_risk: Medium
+
+  - id: TM-EXT-002
+    title: GitHub App Private Key Exposure or Over-Scoped Installation Tokens
+    severity: High
+    stride:
+      - Information Disclosure
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI03
+    csa_maestro:
+      - Security & Compliance
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1552.004
+      - T1078.004
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/gh_app.go:137-240
+      - internal/flightdeck/gh_app.go:282-327
+      - internal/flightdeck/gh_app.go:536-560
+    description: >
+      A long-lived GitHub App RSA private key with permissive file permissions
+      or overly broad installation tokens shared with builder worktrees could
+      allow an untrusted agent to push directly to main or merge PRs.
+    mitigation: >
+      ResolveGHAppConfig and loadSecureGHAppEnvFile enforce strict 0600 file
+      permissions on both github-app.env and the .pem private key
+      (internal/flightdeck/gh_app.go:536-578). GHAppTokenSource mints short-lived
+      repository- and role-scoped installation tokens via RolePermissions
+      (internal/flightdeck/gh_app.go:282-327, 368-415), keeping the .pem key
+      strictly out of agent worktrees and env exports.
+    residual_risk: Low
+
+  - id: TM-EXT-003
+    title: Remote Rex RPC Command Injection and Transient Transport Failure
+    severity: High
+    stride:
+      - Tampering
+      - Denial of Service
+    owasp_agentic:
+      - ASI05
+    csa_maestro:
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1059.004
+      - T1021
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/rex_remote.go:164-240
+      - internal/flightdeck/rex_remote.go:564-578
+      - internal/web/browse.go:482-485
+    description: >
+      Remote Rex execution over Tailscale SSH/RPC writes temporary stdout/stderr
+      files and executes shell wrappers on remote hosts. Unquoted session names,
+      file paths, or stale RPC blocks on transient disconnects could lead to
+      command injection or orphaned processes.
+    mitigation: >
+      RexRemoteClient sanitises RPC IDs (sanitiseRPCID), wraps remote commands in
+      atomic temp-file redirection with EXIT traps
+      (internal/flightdeck/rex_remote.go:564-577, 637), cleans up remote blocks
+      via ensureBlockClosed, and retries only idempotent/transient transport
+      errors (internal/flightdeck/rex_remote.go:425-471). RemoteDocBackend
+      quotes all path arguments with shellQuote (internal/web/browse.go:482).
+    residual_risk: Medium
