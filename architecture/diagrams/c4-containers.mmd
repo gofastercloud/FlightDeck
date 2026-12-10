@@ -1,0 +1,23 @@
+flowchart TD
+  subgraph tb_host["Host Boundary: Local Workstation or hobby-pi"]
+    cli["bsq CLI (cmd/bsq)"]
+    web["bsq web Server (internal/web)"]
+    runtime["Runtime Driver (Rex / Headless PTY)"]
+    dash["Dash & Watchdog (internal/dash)"]
+    acorn["Acorn Loader & Verifiers (internal/acorn)"]
+    standards["4-Tier Standards Resolver (internal/standards)"]
+    ledger[("Run Ledger (.bsq/ledger.jsonl)")]
+    grants[("Signed Grants & Secrets (0600)")]
+    fleet[("Fleet Board (.bsq/fleet-board.jsonl)")]
+  end
+
+  cli -->|"Session & Pane Control"| runtime
+  cli -->|"Enqueue / Verify / Land"| acorn
+  cli -->|"Resolve Monotonic Rules"| standards
+  cli -->|"Append Events (flock)"| ledger
+  cli -->|"Issue / Verify HMAC"| grants
+  cli -->|"Post / Read Messages"| fleet
+  web -->|"SSE Stream & Approvals"| ledger
+  web -->|"OSC 7501 & Capture"| runtime
+  dash -->|"Probe & Circuit-Break"| runtime
+  acorn -->|"Tiered Overrides"| standards
