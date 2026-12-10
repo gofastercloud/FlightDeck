@@ -269,9 +269,19 @@ func TestRunAcornCmdCheck(t *testing.T) {
 	t.Run("help exits 0 on acorn subcommands", func(t *testing.T) {
 		for _, args := range [][]string{
 			{"--help"},
+			{"-h"},
 			{"list", "--help"},
+			{"list", "-h"},
 			{"show", "--help"},
+			{"show", "-h"},
 			{"check", "--help"},
+			{"check", "-h"},
+			{"install", "--help"},
+			{"install", "-h"},
+			{"remove", "--help"},
+			{"remove", "-h"},
+			{"verify", "--help"},
+			{"verify", "-h"},
 		} {
 			var out, errBuf bytes.Buffer
 			code := runAcornCmd(args, &out, &errBuf)
@@ -377,6 +387,219 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		}
 		if !strings.Contains(errBuf2.String(), "loopback") {
 			t.Fatalf("expected loopback error, got:\n%s", errBuf2.String())
+		}
+	})
+}
+
+func createTestAcornDir(t *testing.T, name, version string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(filepath.Join(dir, "personas"), 0o755); err != nil {
+		t.Fatalf("mkdir personas: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "skills", "review"), 0o755); err != nil {
+		t.Fatalf("mkdir skills: %v", err)
+	}
+	manifest := `{
+		"name": "` + name + `",
+		"version": "` + version + `",
+		"description": "Custom test Acorn cartridge",
+		"artifact_mode": "code",
+		"grant_defaults": {
+			"allowed_write_globs": ["*.go"],
+			"allow_web_research": false
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "acorn.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write acorn.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "personas", "builder.md"), []byte("# Builder\n"), 0o644); err != nil {
+		t.Fatalf("write persona: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "skills", "review", "SKILL.md"), []byte("# Review\n"), 0o644); err != nil {
+		t.Fatalf("write skill: %v", err)
+	}
+	return dir
+}
+
+func TestRunAcornCmdInstallListVerifyRemove(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	validDir := createTestAcornDir(t, "custom-go", "0.1.0")
+	updatedDir := createTestAcornDir(t, "custom-go", "0.2.0")
+
+	t.Run("install local valid dir", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"install", validDir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr: %s)", code, errBuf.String())
+		}
+		got := out.String()
+		for _, want := range []string{"custom-go", "0.1.0", "1 personas, 1 skills"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("install output missing %q:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("install duplicate without force fails", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"install", updatedDir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "--force") {
+			t.Fatalf("expected --force hint, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("install with force and json after positional arg", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"install", updatedDir, "--force", "--json"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr: %s)", code, errBuf.String())
+		}
+		var res acorn.InstallResult
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal install json: %v\n%s", err, out.String())
+		}
+		if res.Name != "custom-go" || res.Version != "0.2.0" || !res.Report.Passed {
+			t.Fatalf("unexpected install result: %+v", res)
+		}
+	})
+
+	t.Run("install fail-closed on invalid cartridge", func(t *testing.T) {
+		badDir := filepath.Join(t.TempDir(), "bad-acorn")
+		if err := os.MkdirAll(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		badManifest := `{
+			"name": "bad-acorn",
+			"version": "0.1.0",
+			"grant_defaults": {
+				"allowed_write_globs": ["~/.ssh/*"]
+			}
+		}`
+		if err := os.WriteFile(filepath.Join(badDir, "acorn.json"), []byte(badManifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"install", badDir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(errBuf.String(), "verification failed") {
+			t.Fatalf("expected verification failed error, got:\n%s", errBuf.String())
+		}
+	})
+
+	t.Run("list shows built-in and user tiers clearly", func(t *testing.T) {
+		orgPack := setupTestAcornOrgPack(t)
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"list", "--org-pack", orgPack}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, errBuf.String())
+		}
+		got := out.String()
+		for _, want := range []string{"org-pack", "user", "built-in", "custom-go"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("list output missing %q:\n%s", want, got)
+			}
+		}
+
+		var outJSON, errJSON bytes.Buffer
+		code = runAcornCmd([]string{"list", "--json", "--org-pack", orgPack}, &outJSON, &errJSON)
+		if code != 0 {
+			t.Fatalf("json list code = %d, stderr = %s", code, errJSON.String())
+		}
+		var views []acornSummaryView
+		if err := json.Unmarshal(outJSON.Bytes(), &views); err != nil {
+			t.Fatalf("unmarshal json: %v", err)
+		}
+		var sawUser, sawBuiltin, sawOrg bool
+		for _, v := range views {
+			switch v.Source {
+			case acorn.SourceUser:
+				if v.SourceTier == "user" {
+					sawUser = true
+				}
+			case acorn.SourceBuiltin:
+				if v.SourceTier == "built-in" {
+					sawBuiltin = true
+				}
+			case acorn.SourceOrg:
+				if v.SourceTier == "org-pack" {
+					sawOrg = true
+				}
+			}
+		}
+		if !sawUser || !sawBuiltin || !sawOrg {
+			t.Fatalf("missing expected source/source_tier combos: user=%t builtin=%t org=%t", sawUser, sawBuiltin, sawOrg)
+		}
+	})
+
+	t.Run("verify valid path, invalid path, and installed name", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"verify", validDir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("verify validDir code = %d, want 0 (stderr: %s)", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Status:    PASSED") {
+			t.Fatalf("expected PASSED status, got:\n%s", out.String())
+		}
+
+		invalidDir := filepath.Join(t.TempDir(), "invalid-acorn")
+		if err := os.MkdirAll(invalidDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var outBad, errBad bytes.Buffer
+		code = runAcornCmd([]string{"verify", invalidDir, "--json"}, &outBad, &errBad)
+		if code != 1 {
+			t.Fatalf("verify invalidDir code = %d, want 1 (stderr: %s)", code, errBad.String())
+		}
+		var rep acorn.VerifyReport
+		if err := json.Unmarshal(outBad.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal verify json: %v\n%s", err, outBad.String())
+		}
+		if rep.Passed || len(rep.Issues) == 0 {
+			t.Fatalf("expected failed verify report with issues, got: %+v", rep)
+		}
+
+		var outInst, errInst bytes.Buffer
+		code = runAcornCmd([]string{"verify", "custom-go"}, &outInst, &errInst)
+		if code != 0 {
+			t.Fatalf("verify installed name code = %d, want 0 (stderr: %s)", code, errInst.String())
+		}
+		if !strings.Contains(outInst.String(), "Source:    user") {
+			t.Fatalf("expected user source in verify output, got:\n%s", outInst.String())
+		}
+	})
+
+	t.Run("remove user acorn succeeds and built-in is refused", func(t *testing.T) {
+		var outBuiltin, errBuiltin bytes.Buffer
+		code := runAcornCmd([]string{"remove", "security-threat-model"}, &outBuiltin, &errBuiltin)
+		if code != 1 {
+			t.Fatalf("remove built-in code = %d, want 1", code)
+		}
+
+		var outUser, errUser bytes.Buffer
+		code = runAcornCmd([]string{"remove", "custom-go", "--json"}, &outUser, &errUser)
+		if code != 0 {
+			t.Fatalf("remove user code = %d, want 0 (stderr: %s)", code, errUser.String())
+		}
+		var view acornRemoveView
+		if err := json.Unmarshal(outUser.Bytes(), &view); err != nil {
+			t.Fatalf("unmarshal remove json: %v\n%s", err, outUser.String())
+		}
+		if view.Name != "custom-go" || view.RemovedPath == "" {
+			t.Fatalf("unexpected remove view: %+v", view)
+		}
+
+		var outVerify, errVerify bytes.Buffer
+		code = runAcornCmd([]string{"verify", "custom-go"}, &outVerify, &errVerify)
+		if code != 1 {
+			t.Fatalf("verify after remove code = %d, want 1", code)
 		}
 	})
 }

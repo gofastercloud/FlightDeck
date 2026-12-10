@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,22 +9,29 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
 )
 
+const acornInstallTimeout = 2 * time.Minute
+
 func acornUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: bsq acorn <subcommand> [flags]
 
 Subcommands:
-  list    List available Acorn domain cartridges (--json, --org-pack <dir>)
-  show    Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])`)
+  list     List available Acorn domain cartridges (--json, --org-pack <dir>)
+  show     Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
+  check    Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])
+  install  Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
+  remove   Remove an installed user-tier Acorn cartridge (<name> [--json])
+  verify   Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])`)
 }
 
 func runAcornCmd(args []string, stdout, stderr io.Writer) int {
@@ -46,6 +54,12 @@ func runAcornCmd(args []string, stdout, stderr io.Writer) int {
 		return runAcornShowCmd(rest, stdout, stderr)
 	case "check":
 		return runAcornCheckCmd(rest, stdout, stderr)
+	case "install":
+		return runAcornInstallCmd(rest, stdout, stderr)
+	case "remove":
+		return runAcornRemoveCmd(rest, stdout, stderr)
+	case "verify":
+		return runAcornVerifyCmd(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		acornUsage(stdout)
 		return 0
@@ -60,8 +74,22 @@ type acornSummaryView struct {
 	Name         string             `json:"name"`
 	Version      string             `json:"version,omitempty"`
 	Source       acorn.SourceKind   `json:"source"`
+	SourceTier   string             `json:"source_tier,omitempty"`
 	ArtifactMode acorn.ArtifactMode `json:"artifact_mode,omitempty"`
 	Description  string             `json:"description,omitempty"`
+}
+
+func formatSourceTier(s acorn.SourceKind) string {
+	switch s {
+	case acorn.SourceOrg:
+		return "org-pack"
+	case acorn.SourceUser:
+		return "user"
+	case acorn.SourceBuiltin:
+		return "built-in"
+	default:
+		return string(s)
+	}
 }
 
 func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
@@ -97,6 +125,7 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 				Name:         s.Name,
 				Version:      s.Version,
 				Source:       s.Source,
+				SourceTier:   formatSourceTier(s.Source),
 				ArtifactMode: s.ArtifactMode,
 				Description:  s.Description,
 			})
@@ -126,7 +155,7 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 		if mode == "" {
 			mode = string(acorn.ArtifactModeCode)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Name, version, s.Source, mode, s.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Name, version, formatSourceTier(s.Source), mode, s.Description)
 	}
 	_ = tw.Flush()
 	return 0
@@ -422,4 +451,263 @@ func runWebAgencyCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stde
 		return 1
 	}
 	return 0
+}
+
+// parseFlagsMixed parses flags even when positional arguments appear before flags.
+func parseFlagsMixed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	remaining := args
+	for len(remaining) > 0 {
+		if remaining[0] == "--" {
+			positional = append(positional, remaining[1:]...)
+			break
+		}
+		if err := fs.Parse(remaining); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		consumed := len(remaining) - fs.NArg()
+		if consumed > 0 && remaining[consumed-1] == "--" {
+			positional = append(positional, fs.Args()...)
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		remaining = fs.Args()[1:]
+	}
+	return positional, nil
+}
+
+func acornInstallUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: bsq acorn install <git-url|local-path> [--force] [--json]")
+}
+
+func runAcornInstallCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("acorn install", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	forceFlag := fs.Bool("force", false, "overwrite an existing user-tier Acorn cartridge")
+	jsonFlag := fs.Bool("json", false, "output JSON install result")
+	fs.Usage = func() { acornInstallUsage(stdout) }
+
+	positional, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bsq acorn install: requires <git-url|local-path>")
+		acornInstallUsage(stderr)
+		return 2
+	}
+	source := strings.TrimSpace(positional[0])
+
+	ctx, cancel := context.WithTimeout(context.Background(), acornInstallTimeout)
+	defer cancel()
+
+	res, err := acorn.Install(ctx, source, acorn.InstallOptions{
+		Force:  *forceFlag,
+		Getenv: os.Getenv,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn install: %v\n", err)
+		return 1
+	}
+
+	if *jsonFlag {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn install: encode json: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	version := strings.TrimSpace(res.Version)
+	if version == "" {
+		version = "-"
+	}
+	fmt.Fprintf(stdout, "Installed Acorn: %s (version: %s)\n", res.Name, version)
+	if res.Ref != "" {
+		fmt.Fprintf(stdout, "Source:          %s (@%s)\n", res.Source, res.Ref)
+	} else {
+		fmt.Fprintf(stdout, "Source:          %s\n", res.Source)
+	}
+	fmt.Fprintf(stdout, "Install Path:    %s\n", res.InstallDir)
+	fmt.Fprintf(stdout, "Verified:        %d personas, %d skills\n", res.Report.PersonaCount, res.Report.SkillCount)
+	return 0
+}
+
+func acornRemoveUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: bsq acorn remove <name> [--json]")
+}
+
+type acornRemoveView struct {
+	Name        string `json:"name"`
+	RemovedPath string `json:"removed_path"`
+}
+
+func runAcornRemoveCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("acorn remove", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	jsonFlag := fs.Bool("json", false, "output JSON removal result")
+	fs.Usage = func() { acornRemoveUsage(stdout) }
+
+	positional, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bsq acorn remove: requires <name>")
+		acornRemoveUsage(stderr)
+		return 2
+	}
+	name := strings.TrimSpace(positional[0])
+
+	removedPath, err := acorn.Remove(name, acorn.InstallOptions{
+		Getenv: os.Getenv,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn remove: %v\n", err)
+		return 1
+	}
+
+	if *jsonFlag {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(acornRemoveView{
+			Name:        name,
+			RemovedPath: removedPath,
+		}); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn remove: encode json: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "Removed user Acorn %q (%s)\n", name, removedPath)
+	return 0
+}
+
+func acornVerifyUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: bsq acorn verify <name|path> [--org-pack <dir>] [--json]")
+}
+
+func runAcornVerifyCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("acorn verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+	jsonFlag := fs.Bool("json", false, "output JSON verification report")
+	fs.Usage = func() { acornVerifyUsage(stdout) }
+
+	positional, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bsq acorn verify: requires <name|path>")
+		acornVerifyUsage(stderr)
+		return 2
+	}
+	target := strings.TrimSpace(positional[0])
+
+	var report acorn.VerifyReport
+	if isVerifyPathTarget(target) {
+		report, err = acorn.VerifyPath(expandLeadingTilde(target))
+	} else {
+		orgPackDir := flightdeck.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
+		report, err = acorn.VerifyInstalled(target, acorn.LoadOptions{
+			OrgPackDir: orgPackDir,
+			Getenv:     os.Getenv,
+		})
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn verify: %v\n", err)
+		return 1
+	}
+
+	if *jsonFlag {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn verify: encode json: %v\n", err)
+			return 1
+		}
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	}
+
+	name := strings.TrimSpace(report.Name)
+	if name == "" {
+		name = "-"
+	}
+	fmt.Fprintf(stdout, "Name:      %s\n", name)
+	if report.Version != "" {
+		fmt.Fprintf(stdout, "Version:   %s\n", report.Version)
+	}
+	if report.Source != "" {
+		fmt.Fprintf(stdout, "Source:    %s\n", formatSourceTier(report.Source))
+	}
+	fmt.Fprintf(stdout, "Path:      %s\n", report.Path)
+	status := "PASSED"
+	if !report.Passed {
+		status = "FAILED"
+	}
+	fmt.Fprintf(stdout, "Status:    %s\n", status)
+	fmt.Fprintf(stdout, "Personas:  %d\n", report.PersonaCount)
+	fmt.Fprintf(stdout, "Skills:    %d\n", report.SkillCount)
+	if len(report.Issues) > 0 {
+		fmt.Fprintln(stdout, "Findings:")
+		for _, iss := range report.Issues {
+			if iss.Path != "" {
+				fmt.Fprintf(stdout, "  - [%s] %s (%s): %s\n", iss.Severity, iss.Code, iss.Path, iss.Message)
+			} else {
+				fmt.Fprintf(stdout, "  - [%s] %s: %s\n", iss.Severity, iss.Code, iss.Message)
+			}
+		}
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func isVerifyPathTarget(arg string) bool {
+	if strings.HasPrefix(arg, ".") || strings.HasPrefix(arg, "/") || strings.HasPrefix(arg, "~") {
+		return true
+	}
+	if strings.ContainsAny(arg, `/\`) {
+		return true
+	}
+	info, err := os.Stat(arg)
+	return err == nil && info.IsDir()
+}
+
+func expandLeadingTilde(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home := strings.TrimSpace(os.Getenv("HOME"))
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return p
+		}
+	}
+	if p == "~" {
+		return home
+	}
+	return filepath.Join(home, p[2:])
 }

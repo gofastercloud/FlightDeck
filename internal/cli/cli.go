@@ -78,7 +78,7 @@ Subcommands:
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
   orders   List or run declarative recurring maintenance orders (list, run, daemon)
-  acorn    List or inspect Acorn domain cartridges (list, show)
+  acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
   standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active BorderSquirrel Rex sessions (FD-*, --project <X>)
