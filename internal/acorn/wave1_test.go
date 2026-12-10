@@ -20,7 +20,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 		gotNames = append(gotNames, s.Name)
 	}
 
-	wantNames := []string{"hostmaster", "press", "software-architect", "studio", "threat-model", "web-agency"}
+	wantNames := []string{"devops", "hostmaster", "press", "software-architect", "studio", "threat-model", "web-agency"}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Fatalf("List(wave1) names = %v, want %v", gotNames, wantNames)
 	}
@@ -33,7 +33,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 }
 
 func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
-	wave1 := []string{"threat-model", "press", "studio", "hostmaster", "software-architect", "web-agency"}
+	wave1 := []string{"devops", "threat-model", "press", "studio", "hostmaster", "software-architect", "web-agency"}
 	for _, name := range wave1 {
 		t.Run(name, func(t *testing.T) {
 			opts := LoadOptions{XDGConfigHome: t.TempDir()}
@@ -45,7 +45,7 @@ func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
 				t.Errorf("Source = %q, want %q", a.Source, SourceBuiltin)
 			}
 			wantMode := ArtifactModeDocument
-			if name == "web-agency" {
+			if name == "web-agency" || name == "devops" {
 				wantMode = ArtifactModeCode
 			}
 			if a.Manifest.ArtifactMode != wantMode {

@@ -29,7 +29,18 @@ type Report struct {
 	LinterConfigs     []string          `json:"linter_configs,omitempty"`
 	TestRunners       []string          `json:"test_runners,omitempty"`
 	CIWorkflows       []string          `json:"ci_workflows,omitempty"`
+	Infra             *InfraReport      `json:"infra,omitempty"`
 	Publishing        *PublishingReport `json:"publishing,omitempty"`
+}
+
+// InfraReport summarises detected infrastructure-as-code, container, platform, and hook signals.
+type InfraReport struct {
+	IaCTools    []string `json:"iac_tools,omitempty"`
+	Containers  []string `json:"containers,omitempty"`
+	Platforms   []string `json:"platforms,omitempty"`
+	InfraDirs   []string `json:"infra_dirs,omitempty"`
+	LocalHooks  []string `json:"local_hooks,omitempty"`
+	ConfigFiles []string `json:"config_files,omitempty"`
 }
 
 // PublishingReport summarises detected editorial, site-generator, and styleguide signals.
@@ -89,9 +100,10 @@ func Analyze(workdir string, mode Mode) (Report, error) {
 	}
 
 	codeSignals := detectCodeSignals(absDir)
+	infraSignals := detectInfraSignals(absDir)
 	pubSignals := detectPublishingSignals(absDir)
 
-	hasCode := len(codeSignals.languages) > 0 || len(codeSignals.linterConfigs) > 0 || len(codeSignals.testRunners) > 0 || len(codeSignals.ciWorkflows) > 0
+	hasCode := len(codeSignals.languages) > 0 || len(codeSignals.linterConfigs) > 0 || len(codeSignals.testRunners) > 0 || len(codeSignals.ciWorkflows) > 0 || infraSignals != nil
 	hasPublishing := len(pubSignals.SiteGenerators) > 0 || len(pubSignals.ContentDirs) > 0 || pubSignals.HasValeConfig || pubSignals.HasBibleDir || pubSignals.SampledFiles > 0
 
 	switch normMode {
@@ -120,6 +132,7 @@ func Analyze(workdir string, mode Mode) (Report, error) {
 		report.LinterConfigs = codeSignals.linterConfigs
 		report.TestRunners = codeSignals.testRunners
 		report.CIWorkflows = codeSignals.ciWorkflows
+		report.Infra = infraSignals
 	}
 	if includePublishing {
 		report.Publishing = &pubSignals
@@ -638,6 +651,9 @@ func buildRecommendedSkills(r Report) []string {
 	for _, fw := range r.Frameworks {
 		skills[fw] = true
 	}
+	if r.Infra != nil {
+		skills["devops"] = true
+	}
 	if r.Publishing != nil {
 		skills["publishing-standards"] = true
 		for _, gen := range r.Publishing.SiteGenerators {
@@ -668,6 +684,146 @@ func fileExists(path string) bool {
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+func detectInfraSignals(workdir string) *InfraReport {
+	iacSet := map[string]bool{}
+	containerSet := map[string]bool{}
+	platformSet := map[string]bool{}
+	dirSet := map[string]bool{}
+	hookSet := map[string]bool{}
+	configSet := map[string]bool{}
+
+	// Terraform / OpenTofu in root or dedicated infra directories.
+	if globExists(workdir, "*.tf") {
+		iacSet["terraform"] = true
+	}
+	if globExists(workdir, "*.tofu") {
+		iacSet["opentofu"] = true
+	}
+	for _, dirName := range []string{"infra", "terraform", "tofu", "cdk"} {
+		dirPath := filepath.Join(workdir, dirName)
+		if !dirExists(dirPath) {
+			continue
+		}
+		dirSet[dirName] = true
+		switch dirName {
+		case "terraform":
+			iacSet["terraform"] = true
+		case "tofu":
+			iacSet["opentofu"] = true
+		case "cdk":
+			iacSet["aws-cdk"] = true
+		case "infra":
+			if dirHasExtension(dirPath, ".tf") {
+				iacSet["terraform"] = true
+			}
+			if dirHasExtension(dirPath, ".tofu") {
+				iacSet["opentofu"] = true
+			}
+		}
+	}
+
+	// AWS CDK / SAM manifests.
+	if fileExists(filepath.Join(workdir, "cdk.json")) {
+		iacSet["aws-cdk"] = true
+		configSet["cdk.json"] = true
+	}
+	for _, samFile := range []string{"template.yaml", "samconfig.toml"} {
+		if fileExists(filepath.Join(workdir, samFile)) {
+			iacSet["aws-sam"] = true
+			configSet[samFile] = true
+		}
+	}
+
+	// Containers (Dockerfile* and Compose files).
+	for _, match := range globMatches(workdir, "Dockerfile*") {
+		containerSet["dockerfile"] = true
+		configSet[filepath.Base(match)] = true
+	}
+	for _, pattern := range []string{"docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml"} {
+		for _, match := range globMatches(workdir, pattern) {
+			containerSet["docker-compose"] = true
+			configSet[filepath.Base(match)] = true
+		}
+	}
+
+	// Developer platforms.
+	for _, wranglerFile := range []string{"wrangler.toml", "wrangler.json", "wrangler.jsonc"} {
+		if fileExists(filepath.Join(workdir, wranglerFile)) {
+			platformSet["cloudflare-wrangler"] = true
+			configSet[wranglerFile] = true
+		}
+	}
+	if fileExists(filepath.Join(workdir, "fly.toml")) {
+		platformSet["fly-io"] = true
+		configSet["fly.toml"] = true
+	}
+	if fileExists(filepath.Join(workdir, "vercel.json")) {
+		platformSet["vercel"] = true
+		configSet["vercel.json"] = true
+	}
+	for _, railwayFile := range []string{"railway.json", "railway.toml"} {
+		if fileExists(filepath.Join(workdir, railwayFile)) {
+			platformSet["railway"] = true
+			configSet[railwayFile] = true
+		}
+	}
+
+	// Local git hooks.
+	if fileExists(filepath.Join(workdir, ".githooks", "pre-push")) {
+		hookSet[".githooks/pre-push"] = true
+	}
+
+	if len(iacSet) == 0 && len(containerSet) == 0 && len(platformSet) == 0 && len(dirSet) == 0 && len(hookSet) == 0 && len(configSet) == 0 {
+		return nil
+	}
+
+	return &InfraReport{
+		IaCTools:    sortedKeys(iacSet),
+		Containers:  sortedKeys(containerSet),
+		Platforms:   sortedKeys(platformSet),
+		InfraDirs:   sortedKeys(dirSet),
+		LocalHooks:  sortedKeys(hookSet),
+		ConfigFiles: sortedKeys(configSet),
+	}
+}
+
+func dirHasExtension(dirPath, ext string) bool {
+	found := false
+	_ = filepath.WalkDir(dirPath, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == ".terraform" || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(d.Name()), ext) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+func globMatches(workdir, pattern string) []string {
+	matches, err := filepath.Glob(filepath.Join(workdir, pattern))
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, m := range matches {
+		if fileExists(m) {
+			files = append(files, m)
+		}
+	}
+	sort.Strings(files)
+	return files
 }
 
 func globExists(workdir, pattern string) bool {
