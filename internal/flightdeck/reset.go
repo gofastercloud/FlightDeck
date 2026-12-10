@@ -81,6 +81,7 @@ type ResetOptions struct {
 	MaxBriefingBytes int
 	SkipBriefing     bool
 	SkipReap         bool
+	YOLO             bool // optional explicit YOLO override combined with meta.Yolo and FLIGHTDECK_YOLO
 	Getenv           func(string) string
 	Reaper           func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
 	GitOutput        func(workdir string, args ...string) (string, error)
@@ -187,6 +188,8 @@ func RunReset(opts ResetOptions) error {
 		workerModel = defWorker
 	}
 
+	yolo := meta.Yolo || opts.YOLO || ResolveYOLOEnv(getenv)
+
 	upOpts := UpOptions{
 		Session:     session,
 		Project:     project,
@@ -199,7 +202,7 @@ func RunReset(opts ResetOptions) error {
 		CosModel:    cosModel,
 		CtoModel:    ctoModel,
 		WorkerModel: workerModel,
-		YOLO:        meta.Yolo,
+		YOLO:        yolo,
 		SelfBin:     selfBin,
 	}
 
@@ -307,7 +310,7 @@ func RunReset(opts ResetOptions) error {
 			Pane:         block,
 			ResetAttempt: attempt,
 			MergePolicy:  string(mergePolicy),
-			YOLO:         meta.Yolo,
+			YOLO:         yolo,
 			WaveID:       waveID,
 			Goal:         opts.Goal,
 			Reason:       opts.Reason,

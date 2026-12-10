@@ -434,3 +434,116 @@ func BenchmarkEvaluatePolicy(b *testing.B) {
 		_ = EvaluatePolicy(req)
 	}
 }
+
+func TestPolicyPM_IssuesLabelsMilestonesAndHardDenies(t *testing.T) {
+	wt := t.TempDir()
+
+	allowedShell := []string{
+		`gh issue list --state open`,
+		`gh issue view 42 --json title,labels`,
+		`gh issue status`,
+		`gh issue create --title "Wave 2: API" --label roadmap,P1,mod:api,ready --milestone "v0.5.0"`,
+		`gh issue edit 42 --add-label dispatched --remove-label ready`,
+		`gh issue comment 42 --body "Dispatched to FD-API"`,
+		`gh issue close 42 --comment "Merged in #78"`,
+		`gh issue reopen 42`,
+		`gh label list`,
+		`gh label create mod:api --color 0e8a16`,
+		`gh label edit roadmap --description "Roadmap epic"`,
+		`gh api repos/gofastercloud/FlightDeck/milestones`,
+		`gh api /repos/{owner}/{repo}/milestones -X POST -f title="v0.5.0" -f state=open`,
+		`gh api -X PATCH repos/gofastercloud/FlightDeck/milestones/3 -f state=closed`,
+		`gh api repos/gofastercloud/FlightDeck/issues/42/comments -X POST -f body="progress"`,
+		`gh api repos/gofastercloud/FlightDeck/labels -X POST -f name=P0`,
+		`gh pr list`,
+		`gh pr view 78`,
+		`gh pr status`,
+		`flightdeck fleet status --project Alpha`,
+		`flightdeck fleet send FD-Alpha "[dispatch] #42"`,
+		`flightdeck fleet read --unread --mark-read`,
+		`git status`,
+		`git log -n 5`,
+	}
+	for _, cmd := range allowedShell {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:     RolePM,
+			Cwd:      wt,
+			ToolName: "run_command",
+			Args:     map[string]any{"CommandLine": cmd},
+		})
+		if !dec.Allowed {
+			t.Errorf("PM should be allowed %q, got deny: %s", cmd, dec.Reason)
+		}
+	}
+
+	deniedShell := []string{
+		`gh pr merge 78 --squash`,
+		`gh pr create --title "PM PR"`,
+		`gh pr close 78`,
+		`gh repo delete org/repo`,
+		`gh release create v0.5.0`,
+		`gh api repos/gofastercloud/FlightDeck/pulls/78/merge -X PUT`,
+		`gh api repos/gofastercloud/FlightDeck/pulls/78 -X PATCH`,
+		`gh api repos/gofastercloud/FlightDeck/contents/README.md -X PUT`,
+		`gh api repos/gofastercloud/FlightDeck/git/refs -X POST`,
+		`gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:"x"}) { clientMutationId } }'`,
+		`gh api`,
+		`gh api repos/gofastercloud/../other/milestones`,
+		`git push origin main`,
+		`git commit -m "nope"`,
+		`go test ./...`,
+		`rm -rf /tmp/foo`,
+		`echo hack > README.md`,
+	}
+	for _, cmd := range deniedShell {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:     RolePM,
+			Cwd:      wt,
+			ToolName: "Bash",
+			Args:     map[string]any{"command": cmd},
+		})
+		if dec.Allowed {
+			t.Errorf("PM MUST be denied %q, but was allowed", cmd)
+		}
+	}
+
+	// Ensure CoS remains read-only on gh issue create / gh label / gh api milestones.
+	for _, cmd := range []string{
+		`gh issue create --title "CoS should not"`,
+		`gh label create nope`,
+		`gh api repos/gofastercloud/FlightDeck/milestones -X POST -f title="v0.5.0"`,
+	} {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:     RoleCoS,
+			Cwd:      wt,
+			ToolName: "run_command",
+			Args:     map[string]any{"CommandLine": cmd},
+		})
+		if dec.Allowed {
+			t.Errorf("CoS MUST be denied %q, but was allowed", cmd)
+		}
+	}
+
+	// Repo file edits and swarm spawning remain hard-denied for PM.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"edit_file", map[string]any{"Path": "README.md"}},
+		{"write_file", map[string]any{"Path": "internal/flightdeck/pm.go"}},
+		{"Edit", map[string]any{"file_path": "README.md"}},
+		{"Write", map[string]any{"file_path": "new.go"}},
+		{"swarm", map[string]any{"action": "add", "name": "cto"}},
+		{"Agent", map[string]any{"name": "builder-1"}},
+	} {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:     RolePM,
+			Cwd:      wt,
+			ToolName: tc.tool,
+			Args:     tc.args,
+		})
+		if dec.Allowed {
+			t.Errorf("PM MUST be denied %s(%v), but was allowed", tc.tool, tc.args)
+		}
+	}
+}

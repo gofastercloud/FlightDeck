@@ -314,6 +314,93 @@ func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
 	if !slices.Equal(cmd, wantCmd) {
 		t.Errorf("cmd = %v, want %v", cmd, wantCmd)
 	}
+	if slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
+		t.Errorf("legacy metadata without yolo should not set FLIGHTDECK_YOLO=1: %v", flags)
+	}
+}
+
+func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
+	t.Run("agy pm with persisted yolo", func(t *testing.T) {
+		stateDir := t.TempDir()
+		homeDir := t.TempDir()
+		workdir := t.TempDir()
+
+		if err := writeSessionMetaToDir(stateDir, SessionMeta{
+			Session:   "FD-PM-Beta",
+			Project:   "Beta",
+			Role:      "pm",
+			Workspace: workdir,
+			Backend:   "agy",
+			Yolo:      true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		runner := &fakeResetRunner{
+			blocks: []RexBlockInfo{
+				{BlockID: "block:pm-orch", Label: "orchestrator"},
+				{BlockID: "block:pm-fleet", Label: "fleet"},
+			},
+		}
+		if err := RunReset(ResetOptions{
+			Session:  "FD-PM-Beta",
+			Block:    "orchestrator",
+			StateDir: stateDir,
+			HomeDir:  homeDir,
+			SelfBin:  "flightdeck",
+			Runner:   runner,
+		}); err != nil {
+			t.Fatalf("RunReset agy pm: %v", err)
+		}
+
+		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
+		if !slices.Contains(flags, "FLIGHTDECK_ROLE=pm") {
+			t.Errorf("expected FLIGHTDECK_ROLE=pm in flags: %v", flags)
+		}
+		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
+			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		}
+		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
+			t.Errorf("expected --dangerously-skip-permissions in agy PM cmd: %v", cmd)
+		}
+	})
+
+	t.Run("legacy metadata combined with FLIGHTDECK_YOLO env", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		stateDir := t.TempDir()
+		homeDir := t.TempDir()
+		legacyJSON := `{"session":"FD-Legacy","updated_at":"2026-10-01T00:00:00Z"}`
+		if err := os.WriteFile(filepath.Join(stateDir, "FD-Legacy.json"), []byte(legacyJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		runner := &fakeResetRunner{
+			blocks: []RexBlockInfo{{BlockID: "block:legacy-orch", Label: "orchestrator"}},
+		}
+		if err := RunReset(ResetOptions{
+			Session:  "FD-Legacy",
+			StateDir: stateDir,
+			HomeDir:  homeDir,
+			SelfBin:  "flightdeck",
+			Runner:   runner,
+			Getenv: func(k string) string {
+				if k == "FLIGHTDECK_YOLO" {
+					return "1"
+				}
+				return ""
+			},
+		}); err != nil {
+			t.Fatalf("RunReset legacy with env YOLO: %v", err)
+		}
+
+		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
+		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
+			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		}
+		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
+			t.Errorf("expected --dangerously-skip-permissions in cmd: %v", cmd)
+		}
+	})
 }
 
 func TestRunReset_Errors(t *testing.T) {
