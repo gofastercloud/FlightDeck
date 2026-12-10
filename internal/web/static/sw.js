@@ -1,7 +1,7 @@
 /* FlightDeck Service Worker — static shell cache, Web Push & Badging. */
 'use strict';
 
-const CACHE_NAME = 'flightdeck-shell-v2';
+const CACHE_NAME = 'flightdeck-shell-v3';
 const API_SEGMENT = 'api/';
 const INDEX_PATH = './index.html';
 const DEFAULT_DEEP_LINK = './';

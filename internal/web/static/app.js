@@ -7,7 +7,7 @@
   const HTTP_OK_MAX = 299;
   const SSE_RECONNECT_DELAY_MS = 3000;
   const TOAST_DURATION_MS = 4000;
-  const EXCERPT_PREVIEW_LINES = 6;
+  const EXCERPT_PREVIEW_LINES = 4;
   const MAX_RESOLVED_HISTORY = 20;
   const UUID_BYTE_COUNT = 16;
   const HTTP_JSON_HEADER = 'application/json';
@@ -51,6 +51,49 @@
       node.textContent = String(text);
     }
     return node;
+  }
+
+  function createSvgIcon(paths, size = 18, className = 'icon-svg') {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    if (className) {
+      svg.setAttribute('class', className);
+    }
+    for (const d of paths) {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    }
+    return svg;
+  }
+
+  function createFaceIDIcon() {
+    return createSvgIcon([
+      'M7 3H5a2 2 0 0 0-2 2v2',
+      'M17 3h2a2 2 0 0 1 2 2v2',
+      'M3 17v2a2 2 0 0 0 2 2h2',
+      'M17 21h2a2 2 0 0 0 2-2v-2',
+      'M9 9v1',
+      'M15 9v1',
+      'M12 9v3.5a1 1 0 0 1-1 1',
+      'M9 16a4 4 0 0 0 6 0',
+    ], 17);
+  }
+
+  function createCheckCircleIcon() {
+    return createSvgIcon([
+      'M22 11.08V12a10 10 0 1 1-5.93-9.14',
+      'M22 4 12 14.01l-3-3',
+    ], 24, 'icon-svg empty-state-icon');
   }
 
   function clearNode(node) {
@@ -357,7 +400,10 @@
 
     clearNode(dom.inboxPending);
     if (pending.length === 0) {
-      dom.inboxPending.appendChild(el('div', 'empty-state', 'No pending approvals.'));
+      const empty = el('div', 'empty-state');
+      empty.appendChild(createCheckCircleIcon());
+      empty.appendChild(el('span', null, 'All clear — no pending approvals.'));
+      dom.inboxPending.appendChild(empty);
     } else {
       for (const ap of pending) {
         dom.inboxPending.appendChild(renderApprovalCard(ap, false));
@@ -372,10 +418,19 @@
     }
   }
 
+  function approvalUrgencyClass(ap, isResolved) {
+    if (isResolved) return '';
+    if (ap.channel === CHANNEL_REX_OSC) return 'card-urgency-danger';
+    if (ap.kind === KIND_AUTH || approvalPriorityTier(ap) === 2) return 'card-urgency-warn';
+    return 'card-urgency-accent';
+  }
+
   function renderApprovalCard(ap, isResolved) {
     const isExpanded = state.expandedApprovals.has(ap.id);
     const isHighlighted = state.highlightedApprovalId === ap.id;
-    const card = el('article', isHighlighted ? 'card is-highlighted' : 'card');
+    const urgencyCls = approvalUrgencyClass(ap, isResolved);
+    const cardClasses = ['card', urgencyCls, isHighlighted ? 'is-highlighted' : ''].filter(Boolean).join(' ');
+    const card = el('article', cardClasses);
     card.dataset.approvalId = ap.id;
 
     const top = el('div', 'card-top');
@@ -390,7 +445,7 @@
       meta.appendChild(el('span', 'pill pill-subtle', ap.head_sha.slice(0, 7)));
     }
     top.appendChild(meta);
-    top.appendChild(el('span', 'card-meta', formatTime(isResolved ? ap.resolved_at : ap.opened_at)));
+    top.appendChild(el('span', 'card-time', formatTime(isResolved ? ap.resolved_at : ap.opened_at)));
     card.appendChild(top);
 
     card.appendChild(el('h2', 'card-title', ap.title || ap.id));
@@ -455,10 +510,17 @@
     const actions = el('div', 'card-actions');
     const busy = state.optimisticPending.has(ap.id);
     const expectedHead = ap.head_sha || '';
+    const biometricActive = requiresBiometricForItem(ap, 'approve');
 
-    const approveBtn = el('button', 'btn btn-approve', 'Approve');
+    const approveBtn = el('button', 'btn btn-approve btn-approve-primary');
     approveBtn.type = 'button';
     approveBtn.disabled = busy;
+    if (biometricActive) {
+      approveBtn.appendChild(createFaceIDIcon());
+      approveBtn.appendChild(document.createTextNode('Approve with Face ID'));
+    } else {
+      approveBtn.textContent = 'Approve';
+    }
     approveBtn.addEventListener('click', () => {
       resolveApproval(ap.id, { action: 'approve', expected_head_sha: expectedHead });
     });
@@ -493,7 +555,7 @@
 
     let pendingMode = 'text';
 
-    const rejectBtn = el('button', 'btn btn-deny', 'Reject…');
+    const rejectBtn = el('button', 'btn btn-deny card-actions-secondary', 'Reject…');
     rejectBtn.type = 'button';
     rejectBtn.disabled = busy;
     rejectBtn.addEventListener('click', () => {
@@ -505,7 +567,7 @@
     });
     actions.appendChild(rejectBtn);
 
-    const replyBtn = el('button', 'btn btn-ghost', 'Reply…');
+    const replyBtn = el('button', 'btn btn-ghost card-actions-secondary', 'Reply…');
     replyBtn.type = 'button';
     replyBtn.disabled = busy;
     replyBtn.addEventListener('click', () => {
@@ -590,22 +652,55 @@
       }
 
       for (const s of hostSessions) {
-        const card = el('article', 'card');
+        const card = el('article', 'card session-card');
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-label', `Open ${s.session} chat`);
+        const openChat = () => {
+          selectSession(s.host || 'local', s.session);
+          setActiveTab('chat');
+        };
+        card.addEventListener('click', openChat);
+        card.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            openChat();
+          }
+        });
+
         const top = el('div', 'card-top');
         const titleWrap = el('div', 'card-meta');
-        titleWrap.appendChild(el('strong', null, s.session));
-        titleWrap.appendChild(el('span', 'pill pill-subtle', s.role || 'orchestrator'));
+        titleWrap.appendChild(el('span', 'session-name', s.session));
+        titleWrap.appendChild(el('span', 'pill pill-subtle', formatSessionRole(s.role)));
         top.appendChild(titleWrap);
         top.appendChild(el('span', sessionStateBadgeClass(s.state), s.state || 'idle'));
         card.appendChild(top);
 
         const stats = el('div', 'session-stats');
-        stats.appendChild(el('span', null, `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} waiting (${s.total_workers || 0} total)`));
+        stats.appendChild(el('span', 'stat-pill', `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} wait (${s.total_workers || 0})`));
         const prText = (typeof s.open_prs === 'number' && s.open_prs >= 0) ? String(s.open_prs) : '—';
-        stats.appendChild(el('span', null, `PRs: ${prText}`));
+        stats.appendChild(el('span', 'stat-pill', `PRs: ${prText}`));
         if (s.tests_status) {
           const testLabel = s.tests_detail ? `${s.tests_status} (${s.tests_detail})` : s.tests_status;
-          stats.appendChild(el('span', null, `Tests: ${testLabel}`));
+          stats.appendChild(el('span', 'stat-pill', `Tests: ${testLabel}`));
+        }
+        if (typeof s.context_pct === 'number' && s.context_pct >= 0) {
+          const ctxPill = el('span', 'stat-pill metric-bar');
+          ctxPill.appendChild(document.createTextNode(`Ctx ${Math.round(s.context_pct)}%`));
+          const prog = el('progress', 'metric-progress');
+          prog.max = 100;
+          prog.value = Math.min(100, Math.max(0, s.context_pct));
+          ctxPill.appendChild(prog);
+          stats.appendChild(ctxPill);
+        }
+        if (typeof s.cache_hit_pct === 'number' && s.cache_hit_pct >= 0) {
+          const cachePill = el('span', 'stat-pill metric-bar');
+          cachePill.appendChild(document.createTextNode(`Cache ${Math.round(s.cache_hit_pct)}%`));
+          const prog = el('progress', 'metric-progress');
+          prog.max = 100;
+          prog.value = Math.min(100, Math.max(0, s.cache_hit_pct));
+          cachePill.appendChild(prog);
+          stats.appendChild(cachePill);
         }
         card.appendChild(stats);
 
@@ -614,17 +709,18 @@
         }
 
         const actions = el('div', 'card-actions');
-        const browseBtn = el('button', 'btn btn-ghost btn-sm', 'Browse Docs');
+        const browseBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Browse Docs');
         browseBtn.type = 'button';
-        browseBtn.addEventListener('click', () => {
+        browseBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
           selectSession(s.host || 'local', s.session);
           setActiveTab('browse');
         });
-        const chatBtn = el('button', 'btn btn-ghost btn-sm', 'Open Chat');
+        const chatBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Open Chat');
         chatBtn.type = 'button';
-        chatBtn.addEventListener('click', () => {
-          selectSession(s.host || 'local', s.session);
-          setActiveTab('chat');
+        chatBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openChat();
         });
         actions.appendChild(browseBtn);
         actions.appendChild(chatBtn);
@@ -722,16 +818,40 @@
     await Promise.all([loadDocsList(), loadChatHistory()]);
   }
 
+  function renderBrowseQuickPills() {
+    if (!dom.browseQuickPills) return;
+    clearNode(dom.browseQuickPills);
+    if (!state.docs || state.docs.length === 0) {
+      dom.browseQuickPills.hidden = true;
+      return;
+    }
+    const activePath = state.activeDoc ? (state.activeDoc.path || '') : '';
+    for (const doc of state.docs) {
+      const label = doc.path.split('/').pop() || doc.path;
+      const pill = el('button', doc.path === activePath ? 'file-pill is-active' : 'file-pill', label);
+      pill.type = 'button';
+      pill.title = doc.path;
+      pill.addEventListener('click', () => openDoc(doc.path));
+      dom.browseQuickPills.appendChild(pill);
+    }
+    dom.browseQuickPills.hidden = false;
+  }
+
   async function loadDocsList() {
     const host = encodeURIComponent(state.selectedHost);
     const session = encodeURIComponent(state.selectedSession);
     clearNode(dom.browseList);
+    if (dom.browseQuickPills) {
+      clearNode(dom.browseQuickPills);
+      dom.browseQuickPills.hidden = true;
+    }
     dom.browseViewer.hidden = true;
     dom.browseList.hidden = false;
 
     try {
       const data = await apiGet(`./api/v1/sessions/${host}/${session}/docs`);
       state.docs = data.docs || [];
+      renderBrowseQuickPills();
       if (state.docs.length === 0) {
         dom.browseList.appendChild(el('div', 'empty-state', 'No readable docs or contracts in this workspace.'));
         return;
@@ -740,7 +860,7 @@
         const btn = el('button', 'doc-item');
         btn.type = 'button';
         btn.appendChild(el('span', null, doc.path));
-        btn.appendChild(el('span', 'card-meta', `${doc.size} B`));
+        btn.appendChild(el('span', 'doc-size', `${doc.size} B`));
         btn.addEventListener('click', () => openDoc(doc.path));
         dom.browseList.appendChild(btn);
       }
@@ -756,6 +876,7 @@
     try {
       const doc = await apiGet(`./api/v1/sessions/${host}/${session}/docs/${encodedPath}`);
       state.activeDoc = doc;
+      renderBrowseQuickPills();
       dom.browseDocPath.textContent = doc.path || docPath;
       clearNode(dom.browseDocBody);
       renderDocContent(dom.browseDocBody, doc.path || docPath, doc.content || '');
@@ -926,6 +1047,52 @@
           i += 1;
         }
         container.appendChild(ul);
+        continue;
+      }
+
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = el('ol');
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = el('li');
+          appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ''));
+          ol.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ol);
+        continue;
+      }
+
+      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
+        const parseRow = (rowStr) => rowStr.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+        const headers = parseRow(line);
+        const tableWrap = el('div', 'table-wrap');
+        const table = el('table');
+        const thead = el('thead');
+        const hr = el('tr');
+        for (const h of headers) {
+          const th = el('th');
+          appendInlineMarkdown(th, h);
+          hr.appendChild(th);
+        }
+        thead.appendChild(hr);
+        table.appendChild(thead);
+
+        const tbody = el('tbody');
+        i += 2;
+        while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+          const cells = parseRow(lines[i]);
+          const tr = el('tr');
+          for (let c = 0; c < headers.length; c += 1) {
+            const td = el('td');
+            appendInlineMarkdown(td, cells[c] || '');
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+          i += 1;
+        }
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        container.appendChild(tableWrap);
         continue;
       }
 
@@ -1257,15 +1424,52 @@
     }
   }
 
+  async function handleTestPushClick() {
+    if (!dom.testPushBtn || !dom.testPushStatus) return;
+    dom.testPushBtn.disabled = true;
+    dom.testPushStatus.className = 'settings-desc';
+    dom.testPushStatus.textContent = 'Sending test push…';
+    try {
+      const res = await apiPost('./api/v1/push/test', {});
+      const sent = Number(res && res.sent) || 0;
+      const failed = Number(res && res.failed) || 0;
+      const pruned = Number(res && res.pruned) || 0;
+      const parts = [`Sent: ${sent}`];
+      if (failed > 0) parts.push(`Failed: ${failed}`);
+      if (pruned > 0) parts.push(`Pruned: ${pruned}`);
+      dom.testPushStatus.className = failed > 0 && sent === 0 ? 'settings-desc settings-desc-error' : 'settings-desc settings-desc-ok';
+      dom.testPushStatus.textContent = parts.join(' · ');
+      showToast(sent > 0 ? `Test push sent (${sent})` : 'Test push completed');
+    } catch (err) {
+      dom.testPushStatus.className = 'settings-desc settings-desc-error';
+      dom.testPushStatus.textContent = `Test push failed: ${err.message}`;
+      showToast(`Test push failed: ${err.message}`, true);
+    } finally {
+      dom.testPushBtn.disabled = false;
+    }
+  }
+
+  function setSettingsOpen(open) {
+    dom.settingsPanel.hidden = !open;
+    dom.settingsToggle.setAttribute('aria-expanded', String(open));
+  }
+
   function bindEvents() {
     dom.settingsToggle.addEventListener('click', () => {
-      const nextHidden = !dom.settingsPanel.hidden;
-      dom.settingsPanel.hidden = nextHidden;
-      dom.settingsToggle.setAttribute('aria-expanded', String(!nextHidden));
+      setSettingsOpen(dom.settingsPanel.hidden);
     });
+    if (dom.settingsCloseBtn) {
+      dom.settingsCloseBtn.addEventListener('click', () => setSettingsOpen(false));
+    }
 
     dom.enablePushBtn.addEventListener('click', handleEnablePushClick);
     dom.disablePushBtn.addEventListener('click', handleDisablePushClick);
+    if (dom.testPushBtn) {
+      dom.testPushBtn.addEventListener('click', handleTestPushClick);
+    }
+    if (dom.registerBiometricBtn) {
+      dom.registerBiometricBtn.addEventListener('click', handleRegisterBiometricClick);
+    }
 
     dom.fleetRefreshBtn.addEventListener('click', fetchFleet);
 
@@ -1289,6 +1493,7 @@
 
     dom.browseBackBtn.addEventListener('click', () => {
       state.activeDoc = null;
+      renderBrowseQuickPills();
       dom.browseViewer.hidden = true;
       dom.browseList.hidden = false;
     });
@@ -1370,11 +1575,15 @@
     dom.ssePill = document.getElementById('sse-pill');
     dom.identityPill = document.getElementById('identity-pill');
     dom.settingsToggle = document.getElementById('settings-toggle');
+    dom.settingsCloseBtn = document.getElementById('settings-close-btn');
     dom.settingsPanel = document.getElementById('settings');
     dom.iosBanner = document.getElementById('ios-install-banner');
     dom.enablePushBtn = document.getElementById('enable-push-btn');
     dom.disablePushBtn = document.getElementById('disable-push-btn');
     dom.pushStatusText = document.getElementById('push-status-text');
+    dom.testPushBtn = document.getElementById('test-push-btn');
+    dom.testPushStatus = document.getElementById('test-push-status');
+    dom.registerBiometricBtn = document.getElementById('register-biometric-btn');
     dom.inboxCount = document.getElementById('inbox-count');
     dom.navInboxBadge = document.getElementById('nav-inbox-badge');
     dom.inboxPending = document.getElementById('inbox-pending');
@@ -1389,6 +1598,7 @@
     dom.detailChatBtn = document.getElementById('detail-mode-chat');
     dom.panelBrowse = document.getElementById('panel-browse');
     dom.panelChat = document.getElementById('panel-chat');
+    dom.browseQuickPills = document.getElementById('browse-quick-pills');
     dom.browseList = document.getElementById('browse-list');
     dom.browseViewer = document.getElementById('browse-viewer');
     dom.browseBackBtn = document.getElementById('browse-back-btn');
@@ -1430,6 +1640,7 @@
       if (desc) {
         desc.textContent = `Mode: ${state.biometricMode} · Enrolled passkeys: ${status.credential_count || 0} (${status.rp_id || 'localhost'})`;
       }
+      renderInbox();
     } catch (_err) {
       const desc = document.getElementById('biometric-status-text');
       if (desc) desc.textContent = 'WebAuthn status unavailable.';
