@@ -87,27 +87,27 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
 - **Atomic `session.create`, In-Place Pane Reset, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck reset`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck reset [orchestrator|agents|fleet|prs|tests]` cleanly replaces a single crashed or stale pane in-place without disturbing sibling panes, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("alt+cmd+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 13 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, and `flightdeck_reset_orchestrator`), and the exclusive `flightdeck` leader key mode (`alt+cmd+d`):
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 13 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, and `flightdeck_reset_orchestrator`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
 
   | Leader Sequence | Command Palette Action | Description |
   | :--- | :--- | :--- |
-  | `alt+cmd+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
-  | `alt+cmd+d` then `w` | `flightdeck_workspaces` | Open workspace switcher |
-  | `alt+cmd+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) |
-  | `alt+cmd+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
-  | `alt+cmd+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
-  | `alt+cmd+d` then `r` | `flightdeck_refresh_all` | Refresh `tests` and `prs` panes |
-  | `alt+cmd+d` then `d` | `flightdeck_review_toggle` | Toggle floating review layer |
-  | `alt+cmd+d` then `x` | `flightdeck_review_close` | Close floating review layer |
-  | `alt+cmd+d` then `c` | `flightdeck_rotate_cto` | Rotate `cto` worker |
-  | `alt+cmd+d` then `s` | `flightdeck_clip_drawer` | Open Command Snippet / Copy Drawer (`flightdeck clip --drawer`) |
-  | `alt+cmd+d` then `l` | `flightdeck_clip_last_response` | Copy Last Orchestrator Response (`flightdeck clip --last-response`) |
-  | `alt+cmd+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board Drawer (`flightdeck fleet board --drawer`) |
-  | `alt+cmd+d` then `o` | `flightdeck_reset_orchestrator` | Reset Orchestrator Pane in-place (`flightdeck reset orchestrator`) |
+  | `ctrl+alt+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
+  | `ctrl+alt+d` then `w` | `flightdeck_workspaces` | Open workspace switcher |
+  | `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) |
+  | `ctrl+alt+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
+  | `ctrl+alt+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
+  | `ctrl+alt+d` then `r` | `flightdeck_refresh_all` | Refresh `tests` and `prs` panes |
+  | `ctrl+alt+d` then `d` | `flightdeck_review_toggle` | Toggle floating review layer |
+  | `ctrl+alt+d` then `x` | `flightdeck_review_close` | Close floating review layer |
+  | `ctrl+alt+d` then `c` | `flightdeck_rotate_cto` | Rotate `cto` worker |
+  | `ctrl+alt+d` then `s` | `flightdeck_clip_drawer` | Open Command Snippet / Copy Drawer (`flightdeck clip --drawer`) |
+  | `ctrl+alt+d` then `l` | `flightdeck_clip_last_response` | Copy Last Orchestrator Response (`flightdeck clip --last-response`) |
+  | `ctrl+alt+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board Drawer (`flightdeck fleet board --drawer`) |
+  | `ctrl+alt+d` then `o` | `flightdeck_reset_orchestrator` | Reset Orchestrator Pane in-place (`flightdeck reset orchestrator`) |
 
 ### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
 
-- **Activation:** Launch with `flightdeck up --yolo` or `FLIGHTDECK_YOLO=1` (supported on both `agy` and `claude` backends). FlightDeck passes `--dangerously-skip-permissions` to the orchestrator CLI, propagates `FLIGHTDECK_YOLO=1` across panes, renders a bold red `[YOLO]` badge in `flightdeck dash` that survives Rex OSC 7577 Program Resume, and exposes a YOLO workspace launcher in `flightdeck.lua` (`alt+cmd+d` then `y`, or `+ Launch New FlightDeck Workspace (YOLO)…`).
+- **Activation:** Launch with `flightdeck up --yolo` or `FLIGHTDECK_YOLO=1` (supported on both `agy` and `claude` backends). FlightDeck passes `--dangerously-skip-permissions` to the orchestrator CLI, propagates `FLIGHTDECK_YOLO=1` across panes, renders a bold red `[YOLO]` badge in `flightdeck dash` that survives Rex OSC 7577 Program Resume, and exposes a YOLO workspace launcher in `flightdeck.lua` (`ctrl+alt+d` then `y`, or `+ Launch New FlightDeck Workspace (YOLO)…`).
 - **Merge-Policy Interaction:** YOLO mode defaults to immediate YOLO merge with zero escalations. Combining `--yolo` (or `FLIGHTDECK_YOLO=1`) with an explicit conflicting `--merge-policy` (`ci-green` or `human-approval`) fails fast.
 - **Preserved Hierarchy & Non-Negotiable Safety Floor:** YOLO mode preserves the `CoS → CTO → Builders` hierarchy (CoS remains strictly no-hands-on-keyboard) and isolated worktree feature branches + PRs. It still strictly forbids destructive git operations (`git push --force`, `git reset --hard`, destructive branch/history rewrites) and committing secrets, credentials, or keys.
 
