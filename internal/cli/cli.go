@@ -1,27 +1,28 @@
-// Command flightdeck is a single zero-dependency Go binary powering the
-// FlightDeck Rex + Chief of Staff workspace (Google Antigravity `agy` default
-// or Claude Code Agent Teams via `--backend claude`):
+// Command cli implements the `bsq` (compatibility symlink: `flightdeck`)
+// BorderSquirrel Rex + Chief of Staff workspace binary (Google Antigravity `agy`
+// default or Claude Code Agent Teams via `--backend claude`):
 //
-//   flightdeck up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace (or tab in live FD-PM-<project>)
-//   flightdeck promote --project <X>          Convert live FD-<repo> session into a tab in FD-PM-<project>
-//   flightdeck dash                           Live agent & /swarm dashboard + Blinkt! driver
-//   flightdeck prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
-//   flightdeck issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
-//   flightdeck tests [WORKDIR]                Auto-updating project test dashboard
-//   flightdeck review [flags] [-- CMD...]     Toggle minimisable floating review layer
-//   flightdeck clip [flags]                   Save, copy, or open unwrapped command snippet drawer
-//   flightdeck mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
-//   flightdeck ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
-//   flightdeck grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
-//   flightdeck web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
-//   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
-//   flightdeck ls [--project <X>]             List active FD-* Rex sessions
-//   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
-//   flightdeck install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
-//   flightdeck upgrade [--check]              Upgrade flightdeck to the latest GitHub release
-//   flightdeck doctor [--backend agy|claude]  Verify local or remote FlightDeck environment & hooks
-//   flightdeck retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
-//   flightdeck version                        Print the flightdeck version
+//   bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace (or tab in live FD-PM-<project>)
+//   bsq promote --project <X>          Convert live FD-<repo> session into a tab in FD-PM-<project>
+//   bsq dash                           Live agent & /swarm dashboard + Blinkt! driver
+//   bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
+//   bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
+//   bsq summary [N] [flags]            Executive summary of Shipped, In Flight, and Up Next
+//   bsq tests [WORKDIR]                Auto-updating project test dashboard
+//   bsq review [flags] [-- CMD...]     Toggle minimisable floating review layer
+//   bsq clip [flags]                   Save, copy, or open unwrapped command snippet drawer
+//   bsq mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
+//   bsq ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
+//   bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
+//   bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
+//   bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
+//   bsq ls [--project <X>]             List active FD-* Rex sessions
+//   bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
+//   bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
+//   bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
+//   bsq doctor [--backend agy|claude]  Verify local or remote BorderSquirrel environment & hooks
+//   bsq retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
+//   bsq version                        Print the bsq version
 package cli
 
 import (
@@ -62,10 +63,11 @@ Subcommands:
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
+  summary  Show executive summary of Shipped, In Flight, and Up Next ([N], --project <X>, --repo, --json)
   tests    Run the auto-updating project test dashboard
   lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
-  reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|issues|tests)
+  reset    Cleanly replace a single BorderSquirrel pane in-place (orchestrator|agents|fleet|prs|issues|tests)
   clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
   mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
   verify-and-land  Run Critic bounce loop, MQ verify, CI check, and landing for a PR (<PR#>)
@@ -76,9 +78,9 @@ Subcommands:
   orders   List or run declarative recurring maintenance orders (list, run, daemon)
   acorn    List or inspect Acorn domain cartridges (list, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
-  ls       List active FlightDeck Rex sessions (--project <X>)
-  fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
-  install  Register FlightDeck hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
+  ls       List active BorderSquirrel Rex sessions (FD-*, --project <X>)
+  fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send)
+  install  Register BorderSquirrel hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release (--check to check only)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
   retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude, --json, --jsonl)
@@ -660,6 +662,9 @@ func Main(argv []string, version string) int {
 
 	case "lint":
 		return runLintCmd(args, os.Stdout, os.Stderr, nil)
+
+	case "summary":
+		return runSummaryCmd(args, os.Stdout, os.Stderr, nil)
 
 	case "retro":
 		return runRetroCmd(args, os.Stdout, os.Stderr)
