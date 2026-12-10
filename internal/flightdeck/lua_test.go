@@ -36,6 +36,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		"flightdeck_launch_yolo",
 		"flightdeck_refresh_tests",
 		"flightdeck_refresh_prs",
+		"flightdeck_refresh_issues",
 		"flightdeck_refresh_all",
 		"flightdeck_review_toggle",
 		"flightdeck_review_close",
@@ -61,6 +62,7 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`rex.bind("flightdeck/s", "flightdeck_clip_drawer")`,
 		`rex.bind("flightdeck/l", "flightdeck_clip_last_response")`,
 		`rex.bind("flightdeck/b", "flightdeck_fleet_board")`,
+		`rex.bind("flightdeck/i", "flightdeck_refresh_issues")`,
 		`rex.bind("flightdeck/o", "flightdeck_reset_orchestrator")`,
 		`rex.bind("flightdeck/h", "flightdeck_shortcuts")`,
 		`title = "FlightDeck: Keyboard Shortcuts…"`,
@@ -226,14 +228,14 @@ fd.set_leader("ctrl+cmd+d")
 			if !report.Exists {
 				t.Fatal("expected exists=true")
 			}
-			if len(report.Actions) != 14 {
-				t.Errorf("expected 14 actions, got %d", len(report.Actions))
+			if len(report.Actions) != 15 {
+				t.Errorf("expected 15 actions, got %d", len(report.Actions))
 			}
 			if report.Modes != 1 {
 				t.Errorf("expected 1 mode, got %d", report.Modes)
 			}
-			if report.Bindings != 17 {
-				t.Errorf("expected 17 bindings, got %d", report.Bindings)
+			if report.Bindings != 18 {
+				t.Errorf("expected 18 bindings, got %d", report.Bindings)
 			}
 			if len(report.ResumeRulesOmitted) != 0 {
 				t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)

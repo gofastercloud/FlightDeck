@@ -57,6 +57,23 @@ func TestBuildPRsResumeArgv(t *testing.T) {
 	}
 }
 
+func TestBuildIssuesResumeArgv(t *testing.T) {
+	argv := BuildIssuesResumeArgv("/usr/local/bin/flightdeck", 30*time.Second, "alpha", []string{"owner/a"}, false)
+	want := []string{"flightdeck", "issues"}
+	if !slices.Equal(argv, want) {
+		t.Fatalf("got %v, want %v", argv, want)
+	}
+
+	if _, err := rexosc.FormatResume(rexosc.ResumeRecord{
+		PID:  42,
+		Time: time.Unix(1795543200, 0),
+		Argv: argv,
+		Cwd:  "/repo/app",
+	}, "test-token"); err != nil {
+		t.Fatalf("FormatResume rejected issues argv: %v", err)
+	}
+}
+
 func TestBuildTestsResumeArgv(t *testing.T) {
 	argv := BuildTestsResumeArgv("/usr/local/bin/flightdeck", "/repo/app", "go test ./...", 3*time.Second, 3*time.Minute)
 	want := []string{"flightdeck", "tests"}
@@ -89,6 +106,8 @@ func TestFlightDeckResumeTrustLua_CoversAllFlags(t *testing.T) {
 		`["--quota-interval"] = { "keep", values = 1 }`,
 		`["--yolo"] = { "keep", values = "optional" }`,
 		`["--repo"] = { "keep", values = 1 }`,
+		`["--all-repos"] = { "keep", values = "optional" }`,
+		`["--limit"] = { "keep", values = 1 }`,
 		`["--cmd"] = { "keep", values = 1 }`,
 		`["--poll"] = { "keep", values = 1 }`,
 		`["--timeout"] = { "keep", values = 1 }`,
@@ -103,7 +122,7 @@ func TestFlightDeckResumeTrustLua_CoversAllFlags(t *testing.T) {
 
 	for _, required := range []string{
 		`rex.set("resume.trust.flightdeck"`,
-		`command = { "flightdeck", { "dash", "prs", "tests" } }`,
+		`command = { "flightdeck", { "dash", "issues", "prs", "tests" } }`,
 	} {
 		if !strings.Contains(rexosc.FlightDeckResumeTrustLua, required) {
 			t.Fatalf("FlightDeckResumeTrustLua missing %s", required)

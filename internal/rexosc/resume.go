@@ -36,9 +36,10 @@ type ResumeRecord struct {
 // `resume.trust.flightdeck`. It refuses `--once` and keeps only the explicit
 // flags emitted by FlightDeck's resume argv builders.
 const FlightDeckResumeTrustLua = `rex.set("resume.trust.flightdeck", {
-  command = { "flightdeck", { "dash", "prs", "tests" } },
+  command = { "flightdeck", { "dash", "issues", "prs", "tests" } },
   flags = {
     ["--session"] = { "keep", values = 1 },
+    ["--project"] = { "keep", values = 1 },
     ["--backend"] = { "keep", values = 1 },
     ["--brain"] = { "keep", values = 1 },
     ["--claude-dir"] = { "keep", values = 1 },
@@ -51,6 +52,8 @@ const FlightDeckResumeTrustLua = `rex.set("resume.trust.flightdeck", {
     ["--quota-interval"] = { "keep", values = 1 },
     ["--yolo"] = { "keep", values = "optional" },
     ["--repo"] = { "keep", values = 1 },
+    ["--all-repos"] = { "keep", values = "optional" },
+    ["--limit"] = { "keep", values = 1 },
     ["--cmd"] = { "keep", values = 1 },
     ["--poll"] = { "keep", values = 1 },
     ["--timeout"] = { "keep", values = 1 },

@@ -66,7 +66,7 @@ func (r *rexResetRunner) CloseBlock(session, blockID string) error {
 // ResetOptions configures RunReset.
 type ResetOptions struct {
 	Session          string
-	Block            string // orchestrator | agents | fleet | prs | tests (defaults to orchestrator)
+	Block            string // orchestrator | agents | fleet | prs | issues | tests (defaults to orchestrator)
 	StateDir         string
 	HomeDir          string
 	SelfBin          string
@@ -92,6 +92,7 @@ var validResetBlocks = map[string]bool{
 	"agents":       true,
 	"fleet":        true,
 	"prs":          true,
+	"issues":       true,
 	"tests":        true,
 }
 
@@ -103,7 +104,7 @@ func RunReset(opts ResetOptions) error {
 		block = "orchestrator"
 	}
 	if !validResetBlocks[block] {
-		return fmt.Errorf("invalid block %q: must be one of orchestrator, agents, fleet, prs, tests", block)
+		return fmt.Errorf("invalid block %q: must be one of orchestrator, agents, fleet, prs, issues, tests", block)
 	}
 
 	getenv := resolveGetenv(opts.Getenv)
@@ -439,7 +440,7 @@ func collectProtectedPGIDs(blocks []RexBlockInfo, extra []int) []int {
 
 func isProtectedRexBlockLabel(label string) bool {
 	switch strings.TrimSpace(label) {
-	case "orchestrator", "agents", "dash", "prs", "tests", "fleet":
+	case "orchestrator", "agents", "dash", "prs", "issues", "tests", "fleet":
 		return true
 	default:
 		return false

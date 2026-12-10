@@ -270,6 +270,18 @@ const (
 	EnvAllowWildcardBind = "FLIGHTDECK_ALLOW_WILDCARD_BIND"
 	// DefaultAllowWildcardBind is the default wildcard-bind policy behaviour.
 	DefaultAllowWildcardBind = false
+
+	// --- PM Workspace UX: Issues Pane ---
+
+	// EnvIssuesPoll configures the refresh polling interval for `flightdeck issues`.
+	EnvIssuesPoll = "FLIGHTDECK_ISSUES_POLL"
+	// DefaultIssuesPoll is the default polling interval for `flightdeck issues`.
+	DefaultIssuesPoll = 30 * time.Second
+
+	// EnvIssuesLimit configures the maximum number of open issues fetched per repository.
+	EnvIssuesLimit = "FLIGHTDECK_ISSUES_LIMIT"
+	// DefaultIssuesLimit is the default per-repository open issue fetch limit.
+	DefaultIssuesLimit int64 = 50
 )
 
 func flightdeckStatePath(getenv func(string) string, elem ...string) string {

@@ -30,7 +30,7 @@ For multi-repository projects, FlightDeck provides a **Pure PM** coordinator (`F
 ### Pure PM Mode (`FD-PM-<project>`)
 
 - **Launch:** `flightdeck up --pm --project <X>` (supports both `--backend agy` and `--backend claude`), setting `FLIGHTDECK_ROLE=pm` and `FLIGHTDECK_PROJECT=<X>`.
-- **3-Pane Workspace:** Launches `orchestrator` (Pure PM), `fleet` (`flightdeck fleet dash --project <X>`), and `prs` (`flightdeck prs --project <X>`).
+- **4-Pane Workspace:** Launches `orchestrator` (Pure PM), `fleet` (`flightdeck fleet dash --project <X>`), and a 50/50 bottom-right split of `prs` (`flightdeck prs --project <X>`) | `issues` (`flightdeck issues --project <X>`).
 - **Zero-Code / Zero-`/swarm` Coordination Boundary:** A Pure PM is strictly forbidden from editing repository files, running builds or tests, or spawning `cto`, builders, `qa-builder`, or any `/swarm` workers. It coordinates exclusively across project sessions via `flightdeck fleet` and tracks dependencies in the Master repo's GitHub Issues.
 - **Single-PM Guardrail:** Enforces at most one active `FD-PM-<project>` session per `--project <X>` across local and remote Rex hosts. Fails safe if remote hosts are unreachable unless `--force` is passed (and never overrides a live PM session).
 
@@ -185,7 +185,7 @@ flightdeck up --merge-policy human-approval
 flightdeck up --yolo
 flightdeck up --backend claude --yolo
 
-# Tag a workspace with a project and launch Pure PM Mode (3-pane FD-PM-<project>)
+# Tag a workspace with a project and launch Pure PM Mode (4-pane FD-PM-<project>)
 flightdeck up --project myproj
 flightdeck up --pm --project myproj
 flightdeck up --pm --project myproj --backend claude
@@ -200,6 +200,8 @@ flightdeck fleet board --project myproj --drawer
 flightdeck fleet send --project myproj FD-myrepo "Check PR #12"
 flightdeck fleet send --project myproj --direct FD-myrepo "Urgent ping"
 flightdeck prs --project myproj --once
+flightdeck issues --project myproj --once
+flightdeck issues --project myproj --all-repos --once
 
 # Verify local or remote environment & inspect post-run telemetry
 flightdeck --version
@@ -244,6 +246,7 @@ flightdeck reset tests
 flightdeck dash --once
 flightdeck dash --once --json
 flightdeck prs --once gofastercloud/FlightDeck
+flightdeck issues --once gofastercloud/FlightDeck
 flightdeck tests --once .
 ```
 
@@ -266,7 +269,9 @@ All FlightDeck configuration follows a single precedence order: `CLI flag → en
 - `FLIGHTDECK_MAX_PARALLEL_BUILDERS`: Maximum parallel builder workers (default: `2`)
 - `FLIGHTDECK_NATIVE_OSC7501`: Set to `1` to skip emitting OSC 7501 from `flightdeck hook` when the runtime handles it natively
 - `BLINKT_ADDR`: Blinkt control API address (default: `127.0.0.1:8789`)
-- `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` (falls back to deprecated `AGY_REPOS`)
+- `FLIGHTDECK_REPOS`: Space-separated `owner/repo` list for `flightdeck prs` and `flightdeck issues` (falls back to deprecated `AGY_REPOS`)
+- `FLIGHTDECK_ISSUES_POLL`: Refresh poll interval for `flightdeck issues` (overridden by `--poll`, default: `30s`)
+- `FLIGHTDECK_ISSUES_LIMIT`: Maximum open issues fetched per repository in `flightdeck issues` (overridden by `--limit`, default: `50`)
 
 #### Tests & Fleet Coordination
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests`

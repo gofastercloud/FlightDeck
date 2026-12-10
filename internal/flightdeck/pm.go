@@ -62,10 +62,10 @@ func CheckSinglePMGuardrail(project string, force bool, opts FleetOptions, warn 
 }
 
 // BuildPMSessionCreateRequest constructs the atomic `session.create` JSON
-// payload for the 3-pane Pure PM workspace:
+// payload for the 4-pane Pure PM workspace:
 //
 //	Left  (45%): orchestrator (PM agent, FLIGHTDECK_ROLE=pm, zero coding agents)
-//	Right (55%): fleet (55%, flightdeck fleet dash --project <X>) / prs (45%, flightdeck prs --project <X>)
+//	Right (55%): fleet (55%, flightdeck fleet dash --project <X>) / bottom-right (45%) split 50/50 horizontally into prs | issues
 func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, pmRulesPath string, backend Backend) RexSessionCreateRequest {
 	orchEnv := map[string]string{
 		"FLIGHTDECK_BACKEND":   string(backend),
@@ -110,9 +110,21 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		"FLIGHTDECK_PROJECT": opts.Project,
 		"FLIGHTDECK_ROLE":    "pm",
 	}
+
+	issuesCmd := []string{selfBin, "issues", "--project", opts.Project}
+	for _, repo := range opts.Repos {
+		if repo != "" {
+			issuesCmd = append(issuesCmd, "--repo", repo)
+		}
+	}
+	issuesEnv := map[string]string{
+		"FLIGHTDECK_PROJECT": opts.Project,
+		"FLIGHTDECK_ROLE":    "pm",
+	}
 	if opts.YOLO {
 		fleetEnv["FLIGHTDECK_YOLO"] = "1"
 		prsEnv["FLIGHTDECK_YOLO"] = "1"
+		issuesEnv["FLIGHTDECK_YOLO"] = "1"
 	}
 
 	return RexSessionCreateRequest{
@@ -151,13 +163,30 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 									},
 								},
 								After: &RexLayoutNode{
-									Block: &RexBlockSpec{
-										Flavor: rexTerminalFlavor,
-										Label:  "prs",
-										Options: RexTerminalOptions{
-											Cwd:     absDir,
-											Command: prsCmd,
-											Env:     prsEnv,
+									Split: &RexSplitSpec{
+										Direction: "horizontal",
+										Ratio:     0.50,
+										Before: &RexLayoutNode{
+											Block: &RexBlockSpec{
+												Flavor: rexTerminalFlavor,
+												Label:  "prs",
+												Options: RexTerminalOptions{
+													Cwd:     absDir,
+													Command: prsCmd,
+													Env:     prsEnv,
+												},
+											},
+										},
+										After: &RexLayoutNode{
+											Block: &RexBlockSpec{
+												Flavor: rexTerminalFlavor,
+												Label:  "issues",
+												Options: RexTerminalOptions{
+													Cwd:     absDir,
+													Command: issuesCmd,
+													Env:     issuesEnv,
+												},
+											},
 										},
 									},
 								},

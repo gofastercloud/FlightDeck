@@ -268,6 +268,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 			{EnvWatchdogBackoffBase, DefaultWatchdogBackoffBase, "45s", 45 * time.Second, "20s", 20 * time.Second, 5 * time.Second},
 			{EnvReconcileGHTimeout, DefaultReconcileGHTimeout, "15s", 15 * time.Second, "8s", 8 * time.Second, 2 * time.Second},
 			{EnvReapGrace, DefaultReapGrace, "4s", 4 * time.Second, "3s", 3 * time.Second, 1 * time.Second},
+			{EnvIssuesPoll, DefaultIssuesPoll, "45s", 45 * time.Second, "20s", 20 * time.Second, 10 * time.Second},
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
@@ -315,6 +316,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 			{EnvPortRangeStart, DefaultPortRangeStart, "30000", 30000, "25000", 25000, 21000},
 			{EnvPortStride, DefaultPortStride, "20", 20, "16", 16, 8},
 			{EnvPortMaxSlots, DefaultPortMaxSlots, "200", 200, "50", 50, 10},
+			{EnvIssuesLimit, DefaultIssuesLimit, "120", 120, "80", 80, 25},
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
