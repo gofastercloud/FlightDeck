@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
+	"github.com/gofastercloud/FlightDeck/internal/web"
+	"github.com/gofastercloud/FlightDeck/internal/webpush"
+)
+
+type recordedCmd struct {
+	name  string
+	args  []string
+	stdin string
+}
+
+type fakeWebRunner struct {
+	calls []recordedCmd
+	fn    func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
+}
+
+func (f *fakeWebRunner) Run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, recordedCmd{
+		name:  name,
+		args:  append([]string(nil), args...),
+		stdin: string(stdin),
+	})
+	if f.fn != nil {
+		return f.fn(ctx, stdin, name, args...)
+	}
+	return nil, nil
+}
+
+func validTestSubKeys(t *testing.T) webpush.SubscriptionKeys {
+	t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := make([]byte, 16)
+	if _, err := rand.Read(auth); err != nil {
+		t.Fatal(err)
+	}
+	return webpush.SubscriptionKeys{
+		P256dh: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
+		Auth:   base64.RawURLEncoding.EncodeToString(auth),
+	}
+}
+
+func TestPushRoutes(t *testing.T) {
+	dir := t.TempDir()
+	vapid, err := webpush.LoadOrCreateVAPIDKeys(filepath.Join(dir, "vapid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := webpush.NewStore(filepath.Join(dir, "subs.json"))
+
+	srv := web.NewServer(web.Config{}, web.ServerDependencies{
+		ExtraRoutes: func(mux *http.ServeMux) {
+			RegisterPushRoutes(mux, vapid, store)
+		},
+	})
+
+	t.Run("get vapid public key", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/push/vapid-public-key", nil)
+		req.Host = "127.0.0.1:19501"
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["public_key"] != vapid.PublicKey {
+			t.Fatalf("got %q, want %q", body["public_key"], vapid.PublicKey)
+		}
+	})
+
+	keys := validTestSubKeys(t)
+	endpoint := "https://fcm.googleapis.com/fcm/send/test-sub-1"
+
+	t.Run("subscribe valid", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]any{
+			"endpoint": endpoint,
+			"keys":     keys,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/push/subscribe", bytes.NewReader(payload))
+		req.Host = "127.0.0.1:19501"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		subs, err := store.List()
+		if err != nil || len(subs) != 1 || subs[0].Endpoint != endpoint {
+			t.Fatalf("unexpected subs: %+v err=%v", subs, err)
+		}
+	})
+
+	t.Run("subscribe invalid endpoint returns 400", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]any{
+			"endpoint": "https://evil.example.com/push",
+			"keys":     keys,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/push/subscribe", bytes.NewReader(payload))
+		req.Host = "127.0.0.1:19501"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("unsubscribe", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]string{"endpoint": endpoint})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/push/unsubscribe", bytes.NewReader(payload))
+		req.Host = "127.0.0.1:19501"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		subs, err := store.List()
+		if err != nil || len(subs) != 0 {
+			t.Fatalf("expected empty store after unsubscribe, got %+v err=%v", subs, err)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestWebPushAdapter(t *testing.T) {
+	dir := t.TempDir()
+	vapid, err := webpush.LoadOrCreateVAPIDKeys(filepath.Join(dir, "vapid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := webpush.NewStore(filepath.Join(dir, "subs.json"))
+	if err := store.Upsert(webpush.Subscription{
+		Endpoint: "https://fcm.googleapis.com/fcm/send/sub-1",
+		Keys:     validTestSubKeys(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotTopic, gotTTL string
+	sender := webpush.NewSender(vapid, store, "mailto:test@localhost")
+	sender.Client = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			gotTopic = r.Header.Get("Topic")
+			gotTTL = r.Header.Get("TTL")
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	adapter := &WebPushAdapter{
+		Sender: sender,
+		TTL:    45 * time.Minute,
+		Origin: "https://pi.tailnet.ts.net",
+	}
+	ap := web.PendingApproval{
+		ID:      "abcdef0123456789",
+		Host:    "local",
+		Session: "FD-Test",
+		Kind:    "permission",
+		Title:   "Approve tool call",
+		Summary: "Allow bash?",
+	}
+	if err := adapter.NotifyApproval(context.Background(), ap); err != nil {
+		t.Fatalf("NotifyApproval: %v", err)
+	}
+	if gotTopic != webpush.TopicForApproval(ap.ID) {
+		t.Fatalf("topic=%q, want %q", gotTopic, webpush.TopicForApproval(ap.ID))
+	}
+	if gotTTL != "2700" {
+		t.Fatalf("TTL=%q, want 2700", gotTTL)
+	}
+	if err := adapter.DismissApproval(context.Background(), ap); err != nil {
+		t.Fatalf("DismissApproval: %v", err)
+	}
+}
+
+func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case name == "rex" && strings.Contains(joined, "session.view"):
+				return []byte(`{"windows":[{"layers":[{"blocks":[{"block_id":"blk-1","label":"orchestrator"}]}]}]}`), nil
+			case name == "rex" && strings.Contains(joined, "block.method"):
+				return []byte(`{"records":[{"id":"perm-1","state":"blocked","kind":"permission","title":"Run tests","msg":"Allow go test?","updated_at":"seq-42"}]}`), nil
+			case name == "rex" && strings.Contains(joined, "capture"):
+				return []byte("Allow go test? [y/n]"), nil
+			case name == "git" && strings.Contains(joined, "rev-parse HEAD"):
+				return []byte("deadbeef1234\n"), nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	rexSrc := &RexSourceAdapter{
+		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
+			return flightdeck.FleetReport{
+				Sessions: []flightdeck.FleetSession{
+					{Host: "local", Session: "FD-App", Workspace: "/tmp/app"},
+				},
+			}
+		},
+		Runner: runner,
+	}
+
+	items, err := rexSrc.ListBlocked(context.Background())
+	if err != nil {
+		t.Fatalf("ListBlocked: %v", err)
+	}
+	if len(items) != 1 || items[0].BlockID != "blk-1" || items[0].StateSeq != "seq-42" {
+		t.Fatalf("unexpected blocked items: %+v", items)
+	}
+
+	capOut, err := rexSrc.CaptureBlock(context.Background(), "local", "FD-App", "blk-1", 25)
+	if err != nil || capOut != "Allow go test? [y/n]" {
+		t.Fatalf("CaptureBlock: %q err=%v", capOut, err)
+	}
+
+	sha, err := rexSrc.CurrentHeadSHA(context.Background(), "local", "FD-App")
+	if err != nil || sha != "deadbeef1234" {
+		t.Fatalf("CurrentHeadSHA: %q err=%v", sha, err)
+	}
+
+	dispRunner := &fakeWebRunner{}
+	var fleetSent flightdeck.FleetSendOptions
+	disp := &ActionDispatcherAdapter{
+		Runner: dispRunner,
+		SendFn: func(opts flightdeck.FleetSendOptions) error {
+			fleetSent = opts
+			return nil
+		},
+	}
+	if err := disp.SendRexInput(context.Background(), "local", "FD-App", "blk-1", "y\r"); err != nil {
+		t.Fatalf("SendRexInput: %v", err)
+	}
+	if len(dispRunner.calls) != 2 || dispRunner.calls[0].args[3] != "send" || dispRunner.calls[1].args[3] != "send-key" {
+		t.Fatalf("unexpected rex calls: %+v", dispRunner.calls)
+	}
+
+	if err := disp.SendEscalationReply(context.Background(), web.PendingApproval{
+		Host:    "local",
+		Session: "FD-App",
+		Project: "ProjX",
+	}, web.ResolveRequest{Action: "approve", Actor: "alice@example.com"}); err != nil {
+		t.Fatalf("SendEscalationReply: %v", err)
+	}
+	if fleetSent.Project != "ProjX" || !strings.Contains(fleetSent.Message, "[approved]") {
+		t.Fatalf("unexpected FleetSendOptions: %+v", fleetSent)
+	}
+}
+
+func TestEscalationSourceAdapter(t *testing.T) {
+	ws := t.TempDir()
+	ledgerDir := filepath.Join(ws, ".flightdeck")
+	st, _, err := ledger.Open(ledger.Options{Dir: ledgerDir, DisableAutoCompact: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(ledger.EscalationInfo{ID: "esc-1", Pane: "cto-1", Reason: "Need approval"})
+	if _, err := st.Append(ledger.Envelope{
+		Type:    ledger.EventEscalationOpened,
+		Session: "FD-App",
+		Pane:    "cto-1",
+		Payload: payload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			if name == "git" {
+				return []byte("abc1234\n"), nil
+			}
+			return nil, os.ErrNotExist
+		},
+	}
+
+	escSrc := &EscalationSourceAdapter{
+		Discover: func(flightdeck.FleetOptions) flightdeck.FleetReport {
+			return flightdeck.FleetReport{
+				Sessions: []flightdeck.FleetSession{
+					{Host: "local", Session: "FD-App", Workspace: ws},
+				},
+			}
+		},
+		Runner: runner,
+	}
+
+	items, err := escSrc.ListEscalations(context.Background())
+	if err != nil {
+		t.Fatalf("ListEscalations: %v", err)
+	}
+	if len(items) != 1 || items[0].Reason != "Need approval" || items[0].HeadSHA != "abc1234" {
+		t.Fatalf("unexpected escalations: %+v", items)
+	}
+}

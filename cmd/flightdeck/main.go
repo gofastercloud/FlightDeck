@@ -13,6 +13,7 @@
 //   flightdeck mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
 //   flightdeck ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
 //   flightdeck grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
+//   flightdeck web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
 //   flightdeck hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //   flightdeck ls [--project <X>]             List active FD-* Rex sessions
 //   flightdeck fleet <status|dash|send>       Cross-host FlightDeck fleet overview & messaging
@@ -68,6 +69,7 @@ Subcommands:
   mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
+  web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
   fleet    Cross-host FlightDeck fleet status, live dashboard, and messaging (status, dash, send)
@@ -486,6 +488,9 @@ func main() {
 
 	case "grant":
 		os.Exit(runGrantCmd(args, os.Stdout, os.Stderr))
+
+	case "web":
+		os.Exit(runWebCmd(args, os.Stdout, os.Stderr))
 
 	case "hook":
 		event := "working"

@@ -123,8 +123,8 @@ func TestRunDoctorAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 12 {
-		t.Fatalf("expected 12 check results, got %d", len(results))
+	if len(results) != 13 {
+		t.Fatalf("expected 13 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -141,7 +141,7 @@ func TestRunDoctorAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "12 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "13 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -196,7 +196,7 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "7 passed, 5 warnings, 0 failed") {
+	if !strings.Contains(rendered, "8 passed, 5 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -346,8 +346,8 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 13 {
-		t.Fatalf("expected 13 check results, got %d", len(results))
+	if len(results) != 14 {
+		t.Fatalf("expected 14 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -363,7 +363,7 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "13 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "14 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -707,6 +707,64 @@ func TestDoctorHardenedChecks(t *testing.T) {
 		res := checkPortLeases(stateDir, nil)
 		if res.Status != CheckFail {
 			t.Fatalf("expected port-leases FAIL on corrupt JSON, got %+v", res)
+		}
+	})
+}
+
+func TestCheckTailscaleFunnel(t *testing.T) {
+	hasTailscale := func(name string) (string, error) {
+		if name == "tailscale" {
+			return "/usr/bin/tailscale", nil
+		}
+		return "", errors.New("not found")
+	}
+	noTailscale := func(string) (string, error) {
+		return "", errors.New("not found")
+	}
+
+	t.Run("tailscale absent warns", func(t *testing.T) {
+		res := CheckTailscaleFunnel("19501", false, noTailscale, nil)
+		if res.Name != "tailscale-funnel" || res.Status != CheckWarn {
+			t.Fatalf("expected WARN, got %+v", res)
+		}
+	})
+
+	t.Run("funnel off passes", func(t *testing.T) {
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte("No serve config\n"), nil
+		})
+		if res.Status != CheckPass {
+			t.Fatalf("expected PASS, got %+v", res)
+		}
+	})
+
+	t.Run("funnel on targeting web port without auth fails", func(t *testing.T) {
+		out := "https://pi.tailnet.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:19501\n"
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckFail {
+			t.Fatalf("expected FAIL, got %+v", res)
+		}
+	})
+
+	t.Run("funnel on targeting web port with auth enabled passes", func(t *testing.T) {
+		out := "https://pi.tailnet.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:19501\n"
+		res := CheckTailscaleFunnel("19501", true, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckPass {
+			t.Fatalf("expected PASS when authEnabled=true, got %+v", res)
+		}
+	})
+
+	t.Run("funnel on targeting different port passes", func(t *testing.T) {
+		out := "https://pi.tailnet.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:8080\n"
+		res := CheckTailscaleFunnel("19501", false, hasTailscale, func(name string, args ...string) ([]byte, error) {
+			return []byte(out), nil
+		})
+		if res.Status != CheckPass {
+			t.Fatalf("expected PASS for other port, got %+v", res)
 		}
 	})
 }
