@@ -1,15 +1,15 @@
 version: 2
 
-project_name: flightdeck
+project_name: bsq
 
 before:
   hooks:
     - go mod tidy
 
 builds:
-  - id: flightdeck
-    main: ./cmd/flightdeck
-    binary: flightdeck
+  - id: bsq
+    main: ./cmd/bsq
+    binary: bsq
     env:
       - CGO_ENABLED=0
     goos:
@@ -22,12 +22,12 @@ builds:
       - -s -w -X main.Version={{.Version}}
 
 archives:
-  - id: flightdeck
+  - id: bsq
     ids:
-      - flightdeck
+      - bsq
     formats:
       - tar.gz
-    name_template: "flightdeck_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "bsq_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:
   name_template: "checksums.txt"

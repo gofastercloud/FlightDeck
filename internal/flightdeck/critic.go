@@ -428,7 +428,7 @@ func ListCriticVerdicts(workdir, taskID string) ([]CriticVerdict, error) {
 	if !taskIDRe.MatchString(taskID) {
 		return nil, fmt.Errorf("invalid task_id %q", taskID)
 	}
-	dir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	dir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -573,10 +573,9 @@ const rubricTruncatedSuffix = "\n\n[truncated: custom critic rubric exceeded 16 
 // capping its size at MaxCriticRubricBytes (16 KB) and returning "" when missing.
 func LoadCriticRubric(workdir, rubricPath string) (string, error) {
 	p := strings.TrimSpace(rubricPath)
-	if p == "" {
-		p = DefaultCriticRubric
-	}
-	if !filepath.IsAbs(p) {
+	if p == "" || p == DefaultCriticRubric {
+		p = ResolveRepoStatePath(workdir, "critic-rubric.md")
+	} else if !filepath.IsAbs(p) {
 		p = filepath.Join(workdir, p)
 	}
 	f, err := os.Open(p)

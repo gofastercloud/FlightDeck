@@ -24,7 +24,7 @@ func TestClipStateDirAndSanitise(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClipStateDir(XDG): %v", err)
 	}
-	if xdgDir != filepath.Join("/tmp/xdg-state", "flightdeck", "snippets") {
+	if xdgDir != filepath.Join("/tmp/xdg-state", "bsq", "snippets") {
 		t.Fatalf("xdgDir = %q", xdgDir)
 	}
 
@@ -37,7 +37,7 @@ func TestClipStateDirAndSanitise(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ClipStateDir(HOME): %v", err)
 	}
-	if homeDir != filepath.Join("/Users/alice", ".local", "state", "flightdeck", "snippets") {
+	if homeDir != filepath.Join("/Users/alice", ".local", "state", "bsq", "snippets") {
 		t.Fatalf("homeDir = %q", homeDir)
 	}
 
@@ -82,7 +82,7 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 		t.Fatalf("unexpected set confirmation: %q", msg)
 	}
 
-	sessionPath := filepath.Join(xdg, "flightdeck", "snippets", "FD-Alpha.txt")
+	sessionPath := filepath.Join(xdg, "bsq", "snippets", "FD-Alpha.txt")
 	gotSession, err := os.ReadFile(sessionPath)
 	if err != nil {
 		t.Fatalf("read session snippet: %v", err)
@@ -91,7 +91,7 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 		t.Fatalf("session snippet = %q, want %q", string(gotSession), longCmd)
 	}
 
-	latestPath := filepath.Join(xdg, "flightdeck", "snippets", "latest.txt")
+	latestPath := filepath.Join(xdg, "bsq", "snippets", "latest.txt")
 	gotLatest, err := os.ReadFile(latestPath)
 	if err != nil {
 		t.Fatalf("read latest snippet: %v", err)

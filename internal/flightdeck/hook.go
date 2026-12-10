@@ -1438,15 +1438,21 @@ func RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, cwd string, env f
 		key string
 		val string
 	}{
-		{"FlightDeck-Run", SanitiseTrailerValue(res.Grant.RunID)},
-		{"FlightDeck-Role", SanitiseTrailerValue(res.Grant.Role)},
-		{"FlightDeck-Task", SanitiseTrailerValue(res.Grant.TaskID)},
-		{"FlightDeck-Critic", SanitiseTrailerValue(res.Grant.CriticID)},
+		{"BSQ-Run", SanitiseTrailerValue(res.Grant.RunID)},
+		{"BSQ-Role", SanitiseTrailerValue(res.Grant.Role)},
+		{"BSQ-Task", SanitiseTrailerValue(res.Grant.TaskID)},
+		{"BSQ-Critic", SanitiseTrailerValue(res.Grant.CriticID)},
 	}
+	existingMsg, _ := os.ReadFile(commitMsgFile)
+	existingStr := string(existingMsg)
 	var trailerArgs []string
 	added := 0
 	for _, tr := range trailers {
 		if tr.val == "" {
+			continue
+		}
+		suffix := strings.TrimPrefix(tr.key, "BSQ-")
+		if strings.Contains(existingStr, "BSQ-"+suffix+":") || strings.Contains(existingStr, "FlightDeck-"+suffix+":") {
 			continue
 		}
 		trailerArgs = append(trailerArgs, "--trailer", tr.key+": "+tr.val)

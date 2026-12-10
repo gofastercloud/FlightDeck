@@ -218,6 +218,16 @@ func IsUpdateAvailable(currentVersion, latestTag string) (bool, error) {
 // ReleaseArchiveName returns the canonical GoReleaser archive filename for
 // the given release tag and target OS/architecture.
 func ReleaseArchiveName(tagName, goos, goarch string) (string, error) {
+	return releaseArchiveNameWithPrefix("bsq", tagName, goos, goarch)
+}
+
+// LegacyReleaseArchiveName returns the legacy flightdeck GoReleaser archive
+// filename for releases published before the bsq binary rename.
+func LegacyReleaseArchiveName(tagName, goos, goarch string) (string, error) {
+	return releaseArchiveNameWithPrefix("flightdeck", tagName, goos, goarch)
+}
+
+func releaseArchiveNameWithPrefix(prefix, tagName, goos, goarch string) (string, error) {
 	switch goos {
 	case "darwin", "linux":
 	default:
@@ -234,7 +244,7 @@ func ReleaseArchiveName(tagName, goos, goarch string) (string, error) {
 	if ver == "" {
 		return "", errors.New("empty release tag")
 	}
-	return fmt.Sprintf("flightdeck_%s_%s_%s.tar.gz", ver, goos, goarch), nil
+	return fmt.Sprintf("%s_%s_%s_%s.tar.gz", prefix, ver, goos, goarch), nil
 }
 
 // ParseChecksums parses a GoReleaser checksums.txt payload (<64-hex>  <filename>)
@@ -294,7 +304,7 @@ func RunUpgrade(opts UpgradeOptions) error {
 
 	apiURL := strings.TrimSpace(opts.ReleaseAPIURL)
 	if apiURL == "" {
-		apiURL = strings.TrimSpace(getenv(EnvReleaseAPIURL))
+		apiURL = LookupEnvDual(getenv, EnvReleaseAPIURL)
 	}
 	if apiURL == "" {
 		apiURL = DefaultReleaseAPIURL
@@ -304,7 +314,7 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
-	userAgent := "flightdeck/" + curVersion
+	userAgent := "bsq/" + curVersion
 
 	releaseBytes, err := httpGetBounded(client, apiURL, userAgent, "application/vnd.github+json", maxReleaseJSONBytes)
 	if err != nil {
@@ -323,11 +333,11 @@ func RunUpgrade(opts UpgradeOptions) error {
 		return err
 	}
 	if !updateAvail {
-		fmt.Fprintf(stdout, "flightdeck is already up to date (%s)\n", curVersion)
+		fmt.Fprintf(stdout, "bsq is already up to date (%s)\n", curVersion)
 		return nil
 	}
 	if opts.CheckOnly {
-		fmt.Fprintf(stdout, "Update available: flightdeck %s (current: %s)\n", release.TagName, curVersion)
+		fmt.Fprintf(stdout, "Update available: bsq %s (current: %s)\n", release.TagName, curVersion)
 		return nil
 	}
 
@@ -335,14 +345,28 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if err != nil {
 		return err
 	}
-	var archiveURL, checksumsURL string
+	legacyArchiveName, err := LegacyReleaseArchiveName(release.TagName, goos, goarch)
+	if err != nil {
+		return err
+	}
+	var primaryURL, legacyURL, checksumsURL string
 	for _, a := range release.Assets {
 		switch a.Name {
 		case archiveName:
-			archiveURL = a.BrowserDownloadURL
+			primaryURL = a.BrowserDownloadURL
+		case legacyArchiveName:
+			legacyURL = a.BrowserDownloadURL
 		case "checksums.txt":
 			checksumsURL = a.BrowserDownloadURL
 		}
+	}
+	archiveURL := primaryURL
+	selectedArchive := archiveName
+	selectedBinary := "bsq"
+	if archiveURL == "" && legacyURL != "" {
+		archiveURL = legacyURL
+		selectedArchive = legacyArchiveName
+		selectedBinary = "flightdeck"
 	}
 	if archiveURL == "" {
 		return fmt.Errorf("release %s does not contain asset %q", release.TagName, archiveName)
@@ -359,24 +383,30 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if err != nil {
 		return fmt.Errorf("parse checksums.txt: %w", err)
 	}
-	expectedSum, ok := checksums[archiveName]
+	expectedSum, ok := checksums[selectedArchive]
 	if !ok {
-		return fmt.Errorf("checksums.txt has no entry for %q", archiveName)
+		return fmt.Errorf("checksums.txt has no entry for %q", selectedArchive)
 	}
 
 	archiveData, err := httpGetBounded(client, archiveURL, userAgent, "", maxArchiveBytes)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", archiveName, err)
+		return fmt.Errorf("download %s: %w", selectedArchive, err)
 	}
 	actualDigest := sha256.Sum256(archiveData)
 	actualSum := hex.EncodeToString(actualDigest[:])
 	if !strings.EqualFold(actualSum, expectedSum) {
-		return fmt.Errorf("SHA-256 mismatch for %s: got %s, want %s", archiveName, actualSum, expectedSum)
+		return fmt.Errorf("SHA-256 mismatch for %s: got %s, want %s", selectedArchive, actualSum, expectedSum)
 	}
 
-	binBytes, err := extractBinaryFromTarGz(archiveData, "flightdeck", maxBinaryBytes)
+	binBytes, err := extractBinaryFromTarGz(archiveData, selectedBinary, maxBinaryBytes)
+	if err != nil && selectedBinary != "flightdeck" {
+		if legacyBytes, legErr := extractBinaryFromTarGz(archiveData, "flightdeck", maxBinaryBytes); legErr == nil {
+			binBytes = legacyBytes
+			err = nil
+		}
+	}
 	if err != nil {
-		return fmt.Errorf("extract flightdeck from %s: %w", archiveName, err)
+		return fmt.Errorf("extract %s from %s: %w", selectedBinary, selectedArchive, err)
 	}
 
 	exePath := strings.TrimSpace(opts.ExecutablePath)
@@ -385,15 +415,23 @@ func RunUpgrade(opts UpgradeOptions) error {
 		if exeErr != nil {
 			return fmt.Errorf("resolve current executable path: %w", exeErr)
 		}
-		if resolved, symErr := filepath.EvalSymlinks(exe); symErr == nil && resolved != "" {
-			exePath = resolved
-		} else {
-			exePath = exe
-		}
+		exePath = exe
+	}
+	if resolved, symErr := filepath.EvalSymlinks(exePath); symErr == nil && resolved != "" {
+		exePath = resolved
+	}
+	targetBinPath := exePath
+	if filepath.Base(exePath) == "flightdeck" {
+		targetBinPath = filepath.Join(filepath.Dir(exePath), "bsq")
 	}
 
-	if err := atomicWriteExecutable(exePath, binBytes); err != nil {
-		return fmt.Errorf("install upgraded binary to %s: %w", exePath, err)
+	if err := atomicWriteExecutable(targetBinPath, binBytes); err != nil {
+		return fmt.Errorf("install upgraded binary to %s: %w", targetBinPath, err)
+	}
+	if filepath.Base(targetBinPath) == "bsq" {
+		if err := ensureSiblingSymlink(filepath.Dir(targetBinPath), "flightdeck", "bsq"); err != nil {
+			return fmt.Errorf("maintain flightdeck compatibility symlink: %w", err)
+		}
 	}
 
 	backend := resolveUpgradeBackend(opts.Backend, getenv, opts.LookPath)
@@ -401,7 +439,7 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if installFn == nil {
 		installFn = RunInstallBackend
 	}
-	if err := installFn(exePath, backend); err != nil {
+	if err := installFn(targetBinPath, backend); err != nil {
 		return fmt.Errorf("binary upgraded to %s, but post-upgrade install failed: %w", release.TagName, err)
 	}
 
@@ -413,7 +451,21 @@ func RunUpgrade(opts UpgradeOptions) error {
 	}
 	_ = reloadRex()
 
-	fmt.Fprintf(stdout, "Upgraded flightdeck from %s to %s (%s)\n", curVersion, release.TagName, exePath)
+	fmt.Fprintf(stdout, "Upgraded bsq from %s to %s (%s)\n", curVersion, release.TagName, targetBinPath)
+	return nil
+}
+
+func ensureSiblingSymlink(dir, linkName, target string) error {
+	linkPath := filepath.Join(dir, linkName)
+	tmpLink := filepath.Join(dir, fmt.Sprintf(".%s-symlink-%d", linkName, os.Getpid()))
+	_ = os.Remove(tmpLink)
+	if err := os.Symlink(target, tmpLink); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpLink, linkPath); err != nil {
+		_ = os.Remove(tmpLink)
+		return err
+	}
 	return nil
 }
 
@@ -423,7 +475,7 @@ func resolveUpgradeBackend(explicit Backend, getenv func(string) string, lookPat
 			return b
 		}
 	}
-	if envB := strings.TrimSpace(getenv("FLIGHTDECK_BACKEND")); envB != "" {
+	if envB := LookupEnvDual(getenv, "FLIGHTDECK_BACKEND"); envB != "" {
 		if b, err := ResolveBackend(envB); err == nil {
 			return b
 		}

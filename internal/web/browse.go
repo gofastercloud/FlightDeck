@@ -55,8 +55,8 @@ type SessionWorkspaceResolver interface {
 // browser whitelist:
 //   - root *.md (no slash, ends in .md)
 //   - docs/**/*.md
-//   - .flightdeck/contracts/*.json
-//   - .flightdeck/verdicts/*.json
+//   - .bsq/contracts/*.json, .flightdeck/contracts/*.json
+//   - .bsq/verdicts/*.json, .flightdeck/verdicts/*.json
 //
 // It also enforces the P0.2 credential denylist and rejects traversal, leading
 // slashes, backslashes, and null bytes.
@@ -100,18 +100,22 @@ func matchesDocWhitelist(p string) bool {
 	if strings.HasPrefix(p, "docs/") && strings.HasSuffix(strings.ToLower(p), ".md") {
 		return true
 	}
-	// 3. .flightdeck/contracts/*.json (single level).
-	if strings.HasPrefix(p, ".flightdeck/contracts/") && strings.HasSuffix(strings.ToLower(p), ".json") {
-		rest := strings.TrimPrefix(p, ".flightdeck/contracts/")
-		if rest != "" && !strings.Contains(rest, "/") {
-			return true
+	// 3. .bsq/contracts/*.json and .flightdeck/contracts/*.json (single level).
+	for _, prefix := range []string{".bsq/contracts/", ".flightdeck/contracts/"} {
+		if strings.HasPrefix(p, prefix) && strings.HasSuffix(strings.ToLower(p), ".json") {
+			rest := strings.TrimPrefix(p, prefix)
+			if rest != "" && !strings.Contains(rest, "/") {
+				return true
+			}
 		}
 	}
-	// 4. .flightdeck/verdicts/*.json (single level).
-	if strings.HasPrefix(p, ".flightdeck/verdicts/") && strings.HasSuffix(strings.ToLower(p), ".json") {
-		rest := strings.TrimPrefix(p, ".flightdeck/verdicts/")
-		if rest != "" && !strings.Contains(rest, "/") {
-			return true
+	// 4. .bsq/verdicts/*.json and .flightdeck/verdicts/*.json (single level).
+	for _, prefix := range []string{".bsq/verdicts/", ".flightdeck/verdicts/"} {
+		if strings.HasPrefix(p, prefix) && strings.HasSuffix(strings.ToLower(p), ".json") {
+			rest := strings.TrimPrefix(p, prefix)
+			if rest != "" && !strings.Contains(rest, "/") {
+				return true
+			}
 		}
 	}
 	return false
@@ -201,8 +205,8 @@ func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, ma
 		})
 	}
 
-	// 3 & 4. .flightdeck/contracts/*.json and .flightdeck/verdicts/*.json
-	for _, sub := range []string{".flightdeck/contracts", ".flightdeck/verdicts"} {
+	// 3 & 4. .bsq/{contracts,verdicts}/*.json and .flightdeck/{contracts,verdicts}/*.json
+	for _, sub := range []string{".bsq/contracts", ".bsq/verdicts", ".flightdeck/contracts", ".flightdeck/verdicts"} {
 		subDir := filepath.Join(resolvedRoot, filepath.FromSlash(sub))
 		resolvedSub, err := filepath.EvalSymlinks(subDir)
 		if err != nil || !isWithinResolvedRoot(resolvedRoot, resolvedSub) {
@@ -393,7 +397,7 @@ func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, m
 		return nil, err
 	}
 	// List candidate files safely using find in the workspace root.
-	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './.flightdeck/contracts/*.json' -o -path './.flightdeck/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
+	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' -o -path './.flightdeck/contracts/*.json' -o -path './.flightdeck/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
 	out, err := b.Remote.RunRemote(ctx, host, session, cmd)
 	if err != nil {
 		return nil, err

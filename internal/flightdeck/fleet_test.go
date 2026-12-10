@@ -70,7 +70,7 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
 
-	wantDir := filepath.Join(stateHome, "flightdeck", "sessions")
+	wantDir := filepath.Join(stateHome, "bsq", "sessions")
 	if got := SessionMetaDir(); got != wantDir {
 		t.Fatalf("SessionMetaDir() = %q, want %q", got, wantDir)
 	}

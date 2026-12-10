@@ -495,7 +495,7 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 		t.Fatalf("squash skip error: %v", err)
 	}
 	raw, _ := os.ReadFile(msgFile)
-	if strings.Contains(string(raw), "FlightDeck-Run") {
+	if strings.Contains(string(raw), "BSQ-Run") || strings.Contains(string(raw), "FlightDeck-Run") {
 		t.Fatalf("expected merge/squash to skip trailer injection, got %q", string(raw))
 	}
 
@@ -507,10 +507,10 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 	raw, _ = os.ReadFile(msgFile)
 	text := string(raw)
 	for _, want := range []string{
-		"FlightDeck-Run: run-42",
-		"FlightDeck-Role: builder",
-		"FlightDeck-Task: task-1",
-		"FlightDeck-Critic: critic-1",
+		"BSQ-Run: run-42",
+		"BSQ-Role: builder",
+		"BSQ-Task: task-1",
+		"BSQ-Critic: critic-1",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expected trailer %q in:\n%s", want, text)

@@ -716,7 +716,7 @@ func CollectCriticSummary(workdir string) *RetroCriticSummary {
 	if workdir == "" {
 		return nil
 	}
-	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	verdictsDir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(verdictsDir)
 	if err != nil {
 		return nil
@@ -821,7 +821,7 @@ func CollectMQSummary(workdir string) *RetroMQSummary {
 		}
 	}
 
-	ledgerPath := filepath.Join(workdir, ".flightdeck", "ledger.jsonl")
+	ledgerPath := ResolveRepoStatePath(workdir, "ledger.jsonl")
 	if f, err := os.Open(ledgerPath); err == nil {
 		defer f.Close()
 		scanner := bufio.NewScanner(f)

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -127,7 +127,7 @@ func TestWebDaemonDarwin(t *testing.T) {
 		"<string>/usr/local/bin/flightdeck</string>",
 		"<key>RunAtLoad</key>",
 		"<key>KeepAlive</key>",
-		filepath.Join(stateHome, "flightdeck", "web.log"),
+		filepath.Join(stateHome, "bsq", "web.log"),
 	} {
 		if !strings.Contains(plistText, want) {
 			t.Fatalf("plist missing %q:\n%s", want, plistText)

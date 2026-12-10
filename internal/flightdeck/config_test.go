@@ -214,10 +214,10 @@ func TestConfigXDGStatePaths(t *testing.T) {
 		}
 		return "/home/alice"
 	}
-	if got, want := DefaultGrantKeyPath(xdgEnv), filepath.Join("/var/state/xdg", "flightdeck", "grant.key"); got != want {
+	if got, want := DefaultGrantKeyPath(xdgEnv), filepath.Join("/var/state/xdg", "bsq", "grant.key"); got != want {
 		t.Fatalf("DefaultGrantKeyPath(xdg): got %q, want %q", got, want)
 	}
-	if got, want := DefaultScratchRoot(xdgEnv), filepath.Join("/var/state/xdg", "flightdeck", "scratch"); got != want {
+	if got, want := DefaultScratchRoot(xdgEnv), filepath.Join("/var/state/xdg", "bsq", "scratch"); got != want {
 		t.Fatalf("DefaultScratchRoot(xdg): got %q, want %q", got, want)
 	}
 
@@ -227,10 +227,10 @@ func TestConfigXDGStatePaths(t *testing.T) {
 		}
 		return ""
 	}
-	if got, want := DefaultGrantKeyPath(homeEnv), filepath.Join("/home/bob", ".local", "state", "flightdeck", "grant.key"); got != want {
+	if got, want := DefaultGrantKeyPath(homeEnv), filepath.Join("/home/bob", ".local", "state", "bsq", "grant.key"); got != want {
 		t.Fatalf("DefaultGrantKeyPath(home): got %q, want %q", got, want)
 	}
-	if got, want := DefaultScratchRoot(homeEnv), filepath.Join("/home/bob", ".local", "state", "flightdeck", "scratch"); got != want {
+	if got, want := DefaultScratchRoot(homeEnv), filepath.Join("/home/bob", ".local", "state", "bsq", "scratch"); got != want {
 		t.Fatalf("DefaultScratchRoot(home): got %q, want %q", got, want)
 	}
 }
@@ -624,5 +624,140 @@ func TestNormalizeWebBasePath(t *testing.T) {
 		if got, err := NormalizeWebBasePath(raw); err == nil {
 			t.Fatalf("NormalizeWebBasePath(%q) expected error, got %q", raw, got)
 		}
+	}
+}
+
+func TestDualReadConfigPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	bsqEnvFile := filepath.Join(dir, ".bsq.env")
+	fdEnvFile := filepath.Join(dir, ".flightdeck.env")
+
+	if err := os.WriteFile(fdEnvFile, []byte("FLIGHTDECK_PROJECT=fd-file-fd-key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Tier 6 (fallback) -> Tier 5 (.flightdeck.env FLIGHTDECK_*)
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "fd-file-fd-key" {
+		t.Fatalf("tier 5 (.flightdeck.env FLIGHTDECK_*): got %q", got)
+	}
+
+	// .flightdeck.env BSQ_* beats .flightdeck.env FLIGHTDECK_*
+	if err := os.WriteFile(fdEnvFile, []byte("FLIGHTDECK_PROJECT=fd-file-fd-key\nBSQ_PROJECT=fd-file-bsq-key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "fd-file-bsq-key" {
+		t.Fatalf("tier 5 (.flightdeck.env BSQ_*): got %q", got)
+	}
+
+	// .bsq.env FLIGHTDECK_* beats .flightdeck.env BSQ_*
+	if err := os.WriteFile(bsqEnvFile, []byte("FLIGHTDECK_PROJECT=bsq-file-fd-key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "bsq-file-fd-key" {
+		t.Fatalf("tier 4 (.bsq.env FLIGHTDECK_*): got %q", got)
+	}
+
+	// .bsq.env BSQ_* beats .bsq.env FLIGHTDECK_*
+	if err := os.WriteFile(bsqEnvFile, []byte("FLIGHTDECK_PROJECT=bsq-file-fd-key\nBSQ_PROJECT=bsq-file-bsq-key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "bsq-file-bsq-key" {
+		t.Fatalf("tier 4 (.bsq.env BSQ_*): got %q", got)
+	}
+
+	// Tier 3: FLIGHTDECK_* env beats .bsq.env
+	env := map[string]string{"FLIGHTDECK_PROJECT": "env-fd-key"}
+	getenv := func(k string) string { return env[k] }
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "env-fd-key" {
+		t.Fatalf("tier 3 (FLIGHTDECK_* env): got %q", got)
+	}
+
+	// Tier 2: BSQ_* env beats FLIGHTDECK_* env
+	env["BSQ_PROJECT"] = "env-bsq-key"
+	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "env-bsq-key" {
+		t.Fatalf("tier 2 (BSQ_* env): got %q", got)
+	}
+
+	// Tier 1: explicit flag beats everything
+	if got := ResolveStringConfig("explicit-proj", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "explicit-proj" {
+		t.Fatalf("tier 1 (explicit): got %q", got)
+	}
+
+	// Also verify bool, int64, and duration dual-read precedence.
+	if err := os.WriteFile(bsqEnvFile, []byte("BSQ_STRICT_POLICY=false\nBSQ_MQ_BATCH_SIZE=7\nBSQ_TEST_TIMEOUT=9m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveBoolConfig(nil, dir, EnvStrictPolicy, true, func(string) string { return "" }); got {
+		t.Fatal("expected BSQ_STRICT_POLICY=false from .bsq.env")
+	}
+	if got := ResolveInt64Config(0, dir, EnvMQBatchSize, 4, func(string) string { return "" }); got != 7 {
+		t.Fatalf("expected BSQ_MQ_BATCH_SIZE=7 from .bsq.env, got %d", got)
+	}
+	if got := ResolveDurationConfig(nil, dir, EnvTestTimeout, 3*time.Minute, false, func(string) string { return "" }); got != 9*time.Minute {
+		t.Fatalf("expected BSQ_TEST_TIMEOUT=9m from .bsq.env, got %v", got)
+	}
+}
+
+func TestResolveStateFileAndRepoStatePath(t *testing.T) {
+	xdgRoot := t.TempDir()
+	getenv := func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return xdgRoot
+		}
+		return ""
+	}
+
+	// 1. Fresh install defaults to $XDG_STATE_HOME/bsq/<file>.
+	wantFresh := filepath.Join(xdgRoot, "bsq", "grant.key")
+	if got := ResolveStateFile(getenv, "grant.key"); got != wantFresh {
+		t.Fatalf("fresh state file = %q, want %q", got, wantFresh)
+	}
+
+	// 2. Existing legacy flightdeck file is preserved when bsq file does not exist.
+	legacyFile := filepath.Join(xdgRoot, "flightdeck", "grant.key")
+	if err := os.MkdirAll(filepath.Dir(legacyFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyFile, []byte("legacy-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveStateFile(getenv, "grant.key"); got != legacyFile {
+		t.Fatalf("legacy fallback = %q, want %q", got, legacyFile)
+	}
+
+	// 3. When bsq file exists, it takes precedence over legacy flightdeck file.
+	if err := os.MkdirAll(filepath.Dir(wantFresh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wantFresh, []byte("bsq-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveStateFile(getenv, "grant.key"); got != wantFresh {
+		t.Fatalf("bsq preferred = %q, want %q", got, wantFresh)
+	}
+
+	// Repo-local state migration: .bsq/ preferred, .flightdeck/ fallback, fresh defaults to .bsq/.
+	repo := t.TempDir()
+	wantRepoFresh := filepath.Join(repo, ".bsq", "mq", "queue.json")
+	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != wantRepoFresh {
+		t.Fatalf("fresh repo state = %q, want %q", got, wantRepoFresh)
+	}
+	legacyRepoFile := filepath.Join(repo, ".flightdeck", "mq", "queue.json")
+	if err := os.MkdirAll(filepath.Dir(legacyRepoFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyRepoFile, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != legacyRepoFile {
+		t.Fatalf("legacy repo fallback = %q, want %q", got, legacyRepoFile)
+	}
+	if err := os.MkdirAll(filepath.Dir(wantRepoFresh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wantRepoFresh, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != wantRepoFresh {
+		t.Fatalf("bsq repo preferred = %q, want %q", got, wantRepoFresh)
 	}
 }

@@ -62,7 +62,7 @@ func (o PortLeaseOptions) stateDir() string {
 	if strings.TrimSpace(o.StateDir) != "" {
 		return o.StateDir
 	}
-	return flightdeckStatePath(o.Getenv)
+	return ResolveStateFile(o.Getenv)
 }
 
 func (o PortLeaseOptions) scratchRoot() string {

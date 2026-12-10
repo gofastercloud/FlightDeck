@@ -377,9 +377,11 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 	}
 
 	for {
-		candidate := filepath.Join(dir, WorktreeGrantRelPath)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, true
+		for _, rel := range []string{filepath.Join(".bsq", "worktree-grant.json"), WorktreeGrantRelPath} {
+			candidate := filepath.Join(dir, rel)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, true
+			}
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return "", false
@@ -455,7 +457,7 @@ func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(strin
 		}
 	}
 
-	envRole := strings.ToLower(strings.TrimSpace(get("FLIGHTDECK_ROLE")))
+	envRole := strings.ToLower(LookupEnvDual(get, "FLIGHTDECK_ROLE"))
 	switch envRole {
 	case "":
 		return RoleResolution{Role: ""}

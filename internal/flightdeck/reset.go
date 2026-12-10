@@ -461,7 +461,7 @@ func resolveResetPortStateDir(explicitPortStateDir, stateDir string, getenv func
 	if trimmed := strings.TrimSpace(stateDir); trimmed != "" {
 		return filepath.Dir(trimmed)
 	}
-	return flightdeckStatePath(getenv)
+	return ResolveStateFile(getenv)
 }
 
 func collectProtectedPGIDs(blocks []RexBlockInfo, extra []int) []int {
