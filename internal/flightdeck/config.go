@@ -152,6 +152,9 @@ const (
 	// providing monotonic policy, critic rubric, linters, and skills.
 	EnvOrgPackDir = "BSQ_ORG_PACK_DIR"
 
+	// EnvAcorn configures the active Acorn domain cartridge name.
+	EnvAcorn = "BSQ_ACORN"
+
 	// --- P1.1: Zero-Context Adversarial Critic ---
 
 	// EnvCriticEnabled controls whether the zero-context adversarial critic pass is enabled.
@@ -999,6 +1002,13 @@ func ResolveVerifyLandMaxBounces(explicit int64, workdir string, getenv func(str
 // .bsq.env -> .flightdeck.env -> "").
 func ResolveOrgPackDir(explicit, workdir string, getenv func(string) string) string {
 	return ResolveStringConfig(explicit, workdir, EnvOrgPackDir, "", getenv)
+}
+
+// ResolveAcorn resolves the optional Acorn cartridge name using 6-tier
+// precedence (explicit -> BSQ_ACORN -> FLIGHTDECK_ACORN -> .bsq.env ->
+// .flightdeck.env -> "").
+func ResolveAcorn(explicit, workdir string, getenv func(string) string) string {
+	return ResolveStringConfig(explicit, workdir, EnvAcorn, "", getenv)
 }
 
 // ResolveRuntime resolves and validates the execution runtime ("rex" or "headless")
