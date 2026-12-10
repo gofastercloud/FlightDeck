@@ -216,9 +216,21 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 		}
 
 		if strings.EqualFold(fs.Role, "pm") {
-			// Pure PM runs no coding swarms; check role adherence without inheriting
-			// sibling orchestrator swarms on a shared workspace.
-			if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
+			// Pure PM runs no coding swarms; check role adherence strictly by
+			// coordinator transcript session/role so sibling orchestrator swarms
+			// sharing the Master workspace never trigger a false positive.
+			if fs.Host == "local" && !strings.EqualFold(fs.Backend, string(BackendClaude)) {
+				pmSwarms, err := CollectRetroWithOptions(brainDir, RetroOptions{
+					Last:          last,
+					All:           true,
+					Session:       fs.Session,
+					Role:          "pm",
+					StrictSession: true,
+				})
+				if err == nil && hasPMWorkers(pmSwarms) {
+					entry.Flags = append(entry.Flags, "pm-spawned-workers")
+				}
+			} else if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
 				entry.Flags = append(entry.Flags, "pm-spawned-workers")
 			}
 		} else {
@@ -226,7 +238,12 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 			var err error
 			if fs.Host == "local" {
 				if strings.TrimSpace(fs.Workspace) != "" {
-					retroOpts := RetroOptions{Last: last, Workdir: fs.Workspace}
+					retroOpts := RetroOptions{
+						Last:    last,
+						Workdir: fs.Workspace,
+						Session: fs.Session,
+						Role:    fs.Role,
+					}
 					if strings.EqualFold(fs.Backend, string(BackendClaude)) {
 						swarms, err = CollectRetroClaudeWithOptions(claudeDir, retroOpts)
 					} else {
@@ -427,4 +444,15 @@ func RenderFleetRetro(report FleetRetroReport) string {
 	}
 
 	return b.String()
+}
+
+func hasPMWorkers(swarms []RetroSwarm) bool {
+	for _, sw := range swarms {
+		for _, ag := range sw.Agents {
+			if ag.Role != "chief" {
+				return true
+			}
+		}
+	}
+	return false
 }

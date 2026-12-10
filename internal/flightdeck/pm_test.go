@@ -351,6 +351,12 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
 		"leader `b`",
 		"zero-clobber",
+		"Proactive Fleet Stewardship (Default)",
+		"10–15 minute `schedule`",
+		"zero idle spam",
+		"flightdeck fleet send --direct",
+		"FLIGHTDECK_YOLO=1",
+		"unblocked dependency waves",
 	} {
 		if !strings.Contains(agyText, needle) {
 			t.Errorf("flightdeck-pm.md missing %q", needle)
@@ -393,6 +399,12 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
 		"leader `b`",
 		"zero-clobber",
+		"Proactive Fleet Stewardship (Default)",
+		"10–15 minute `schedule`",
+		"zero idle spam",
+		"flightdeck fleet send --direct",
+		"FLIGHTDECK_YOLO=1",
+		"unblocked dependency waves",
 	} {
 		if !strings.Contains(claudeText, needle) {
 			t.Errorf("claude flightdeck-pm.md missing %q", needle)
@@ -443,9 +455,49 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"gh issue",
 		"roadmap",
 		"dispatched",
+		"10–15m `schedule` check-ins",
+		"flightdeck fleet send --direct",
+		"ask the human before dispatching the next Milestone/wave",
 	} {
 		if !strings.Contains(msg, needle) {
 			t.Errorf("session-start PM message missing %q in %q", needle, msg)
+		}
+	}
+	if strings.Contains(msg, "YOLO MODE ACTIVE") {
+		t.Errorf("did not expect YOLO MODE ACTIVE in non-YOLO PM session-start: %q", msg)
+	}
+
+	// YOLO PM session-start hook enables auto-chaining of unblocked dependency waves.
+	var outYOLO bytes.Buffer
+	envYOLO := func(k string) string {
+		if k == "FLIGHTDECK_YOLO" {
+			return "1"
+		}
+		return env(k)
+	}
+	RunHook("session-start", strings.NewReader("{}"), &outYOLO, "", envYOLO)
+	var respYOLO struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal(outYOLO.Bytes(), &respYOLO); err != nil {
+		t.Fatalf("unmarshal YOLO PM hook output: %v (%s)", err, outYOLO.String())
+	}
+	if len(respYOLO.InjectSteps) != 1 {
+		t.Fatalf("expected 1 injectStep for YOLO PM, got %d", len(respYOLO.InjectSteps))
+	}
+	msgYOLO := respYOLO.InjectSteps[0].SystemMessage.SystemMessage
+	for _, needle := range []string{
+		"YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
+		"10–15m `schedule` check-ins",
+		"flightdeck fleet send --direct",
+		"auto-chain unblocked dependency waves",
+	} {
+		if !strings.Contains(msgYOLO, needle) {
+			t.Errorf("session-start YOLO PM message missing %q in %q", needle, msgYOLO)
 		}
 	}
 }
