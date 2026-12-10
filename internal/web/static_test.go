@@ -1,0 +1,177 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestStaticHandlerAPINeverServed(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+
+	for _, p := range []string{"/api", "/api/", "/api/v1/health", "/api/v1/approvals"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s: got status %d, want %d", p, rec.Code, http.StatusNotFound)
+		}
+	}
+}
+
+func TestStaticHandlerSPAFallbackAndMissingAsset(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+
+	for _, p := range []string{"/", "/inbox", "/fleet/local/FD-FlightDeck"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: got status %d, want %d", p, rec.Code, http.StatusOK)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Errorf("GET %s: Content-Type = %q, want text/html", p, ct)
+		}
+		if !strings.Contains(rec.Body.String(), `<section id="settings"`) {
+			t.Errorf("GET %s: missing <section id=\"settings\"> container", p)
+		}
+	}
+
+	for _, p := range []string{"/does-not-exist.js", "/icons/missing.png"} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s: got status %d, want %d", p, rec.Code, http.StatusNotFound)
+		}
+	}
+}
+
+func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+
+	swReq := httptest.NewRequest(http.MethodGet, "/sw.js", nil)
+	swRec := httptest.NewRecorder()
+	h.ServeHTTP(swRec, swReq)
+	if swRec.Code != http.StatusOK {
+		t.Fatalf("GET /sw.js: status %d", swRec.Code)
+	}
+	if cc := swRec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("GET /sw.js: Cache-Control = %q, want no-cache", cc)
+	}
+	if swa := swRec.Header().Get("Service-Worker-Allowed"); swa != "/" {
+		t.Errorf("GET /sw.js: Service-Worker-Allowed = %q, want /", swa)
+	}
+
+	mReq := httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil)
+	mRec := httptest.NewRecorder()
+	h.ServeHTTP(mRec, mReq)
+	if mRec.Code != http.StatusOK {
+		t.Fatalf("GET /manifest.webmanifest: status %d", mRec.Code)
+	}
+	if ct := mRec.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Errorf("GET /manifest.webmanifest: Content-Type = %q, want application/manifest+json", ct)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(mRec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("manifest.webmanifest invalid JSON: %v", err)
+	}
+	if manifest["display"] != "standalone" {
+		t.Errorf("manifest display = %v, want standalone", manifest["display"])
+	}
+}
+
+func TestStaticHandlerIconsDecodeAndDeterministic(t *testing.T) {
+	t.Parallel()
+	h1 := NewStaticHandler()
+	h2 := NewStaticHandler()
+
+	cases := []struct {
+		path string
+		size int
+	}{
+		{path: "/icons/icon-180.png", size: IconSizeApple},
+		{path: "/icons/icon-192.png", size: IconSizeSmall},
+		{path: "/icons/icon-512.png", size: IconSizeLarge},
+		{path: "/apple-touch-icon.png", size: IconSizeApple},
+	}
+
+	for _, tc := range cases {
+		rec1 := httptest.NewRecorder()
+		h1.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("GET %s: status %d", tc.path, rec1.Code)
+		}
+		if ct := rec1.Header().Get("Content-Type"); ct != "image/png" {
+			t.Errorf("GET %s: Content-Type = %q, want image/png", tc.path, ct)
+		}
+		img, err := png.Decode(bytes.NewReader(rec1.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("GET %s: png.Decode failed: %v", tc.path, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != tc.size || b.Dy() != tc.size {
+			t.Errorf("GET %s: dimensions = %dx%d, want %dx%d", tc.path, b.Dx(), b.Dy(), tc.size, tc.size)
+		}
+
+		rec2 := httptest.NewRecorder()
+		h2.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if !bytes.Equal(rec1.Body.Bytes(), rec2.Body.Bytes()) {
+			t.Errorf("GET %s: icon bytes not deterministic across handlers", tc.path)
+		}
+	}
+
+	// Verify fresh renderIcon calls are byte-identical as well.
+	if !bytes.Equal(renderIcon(IconSizeSmall), renderIcon(IconSizeSmall)) {
+		t.Errorf("renderIcon(%d) is not deterministic", IconSizeSmall)
+	}
+}
+
+func TestStaticIndexHTMLCSPCompliance(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/index.html", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /index.html: status %d", rec.Code)
+	}
+	html := rec.Body.String()
+
+	if regexp.MustCompile(`(?is)<style[\s>]`).MatchString(html) {
+		t.Error("index.html contains inline <style> tag (violates CSP default-src 'self')")
+	}
+	if regexp.MustCompile(`(?is)\sstyle\s*=`).MatchString(html) {
+		t.Error("index.html contains inline style= attribute (violates CSP default-src 'self')")
+	}
+	if regexp.MustCompile(`(?is)\son[a-z]+\s*=`).MatchString(html) {
+		t.Error("index.html contains inline on* event handler attribute (violates CSP default-src 'self')")
+	}
+	scriptMatches := regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`).FindAllStringSubmatch(html, -1)
+	for _, m := range scriptMatches {
+		attrs, body := m[1], strings.TrimSpace(m[2])
+		if body != "" {
+			t.Errorf("index.html contains inline <script> body: %q", body)
+		}
+		if !strings.Contains(attrs, `src="/app.js"`) {
+			t.Errorf("unexpected <script> attributes: %q", attrs)
+		}
+	}
+}
+
+func TestStaticHandlerMethodNotAllowed(t *testing.T) {
+	t.Parallel()
+	h := NewStaticHandler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST /: got %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+}
