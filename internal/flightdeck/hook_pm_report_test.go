@@ -62,6 +62,12 @@ func runStopHookForTest(t *testing.T, payload string, env map[string]string, dep
 	if _, ok := env["FLIGHTDECK_NATIVE_OSC7501"]; !ok {
 		env["FLIGHTDECK_NATIVE_OSC7501"] = "1"
 	}
+	if deps.brainDir == "" {
+		deps.brainDir = t.TempDir()
+	}
+	if deps.claudeDir == "" {
+		deps.claudeDir = t.TempDir()
+	}
 	var out bytes.Buffer
 	runHookWithDeps("stop", strings.NewReader(payload), &out, "/dev/null", testEnvMap(env), deps)
 	var resp map[string]string

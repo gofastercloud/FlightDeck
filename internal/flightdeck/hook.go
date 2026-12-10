@@ -97,10 +97,7 @@ func resolveHookWorkdir(p hookPayload, fallback string) string {
 // For "guard", it blocks Chief of Staff edits to repository files while
 // allowing artifact writes and allowing CTO/Builder /swarm workers.
 func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
-	runHookWithDeps(event, stdin, out, ttyPath, env, hookDeps{
-		brainDir:  dash.DefaultBrainDir(),
-		claudeDir: dash.DefaultClaudeDir(),
-	})
+	runHookWithDeps(event, stdin, out, ttyPath, env, hookDeps{})
 }
 
 func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string, deps hookDeps) {
@@ -257,7 +254,7 @@ func pmReportReminder(raw []byte, state string, env func(string) string, deps ho
 		}
 	}
 
-	activeWorkers := countActiveHookWorkers(workdir, session, now, deps)
+	activeWorkers := countActiveHookWorkers(workdir, session, now, env, deps)
 	lastProgress, _ := time.Parse(time.RFC3339Nano, dispatch.TS)
 	if lastStatusTime.After(lastProgress) {
 		lastProgress = lastStatusTime
@@ -332,44 +329,49 @@ func inspectDispatchReplies(msgs []FleetBoardMessage, dispatchSeq int64, session
 	return false, lastStatusTime
 }
 
-func countActiveHookWorkers(workdir, session string, now time.Time, deps hookDeps) int {
-	active := 0
-	if deps.scanBrain != nil {
-		active += deps.scanBrain(dash.ScanOptions{
-			BrainDir:      deps.brainDir,
-			Session:       session,
-			Workdir:       workdir,
-			StrictSession: true,
-			Now:           now,
-		}).ActiveWorkers
-	} else if deps.brainDir != "" {
-		if info, err := os.Stat(deps.brainDir); err == nil && info.IsDir() {
-			active += dash.ScanBrain(dash.ScanOptions{
-				BrainDir:      deps.brainDir,
-				Session:       session,
-				Workdir:       workdir,
-				StrictSession: true,
-				Now:           now,
-			}).ActiveWorkers
+func countActiveHookWorkers(workdir, session string, now time.Time, env func(string) string, deps hookDeps) int {
+	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+		claudeDir := deps.claudeDir
+		if claudeDir == "" {
+			claudeDir = dash.DefaultClaudeDir()
 		}
-	}
-
-	if deps.scanClaude != nil {
-		active += deps.scanClaude(dash.ClaudeScanOptions{
-			ClaudeDir: deps.claudeDir,
+		opts := dash.ClaudeScanOptions{
+			ClaudeDir: claudeDir,
 			Workdir:   workdir,
 			Now:       now,
-		}).ActiveWorkers
-	} else if deps.claudeDir != "" {
-		if info, err := os.Stat(deps.claudeDir); err == nil && info.IsDir() {
-			active += dash.ScanClaude(dash.ClaudeScanOptions{
-				ClaudeDir: deps.claudeDir,
-				Workdir:   workdir,
-				Now:       now,
-			}).ActiveWorkers
+		}
+		if deps.scanClaude != nil {
+			return deps.scanClaude(opts).ActiveWorkers
+		}
+		if claudeDir != "" {
+			if info, err := os.Stat(claudeDir); err == nil && info.IsDir() {
+				return dash.ScanClaude(opts).ActiveWorkers
+			}
+		}
+		return 0
+	}
+
+	brainDir := deps.brainDir
+	if brainDir == "" {
+		brainDir = dash.DefaultBrainDir()
+	}
+	opts := dash.ScanOptions{
+		BrainDir:      brainDir,
+		Session:       session,
+		Workdir:       workdir,
+		Role:          "orchestrator",
+		StrictSession: true,
+		Now:           now,
+	}
+	if deps.scanBrain != nil {
+		return deps.scanBrain(opts).ActiveWorkers
+	}
+	if brainDir != "" {
+		if info, err := os.Stat(brainDir); err == nil && info.IsDir() {
+			return dash.ScanBrain(opts).ActiveWorkers
 		}
 	}
-	return active
+	return 0
 }
 
 func readPMReportHookState(path string) (pmReportHookState, bool) {
