@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Remote Doctor Probe (`#108`)**:
   - Fixed `bsq doctor --remote <host>` probe handling for remote Rex hosts.
+- **BorderSquirrel Mascot PWA/Dock Icons, Mobile Approval Hardening & YOLO Prompt Reduction (`#115`)**:
+  - Replaced procedural PWA icons with crisp embedded BorderSquirrel mascot PNGs (`32x32`, `180x180`, `192x192`, `512x512`) and bumped the service worker cache (`bsq-shell-v7`).
+  - Hardened mobile approval resolution across Rex OSC 7501 and CTO Escalation Cards with stale-state auto-dismissal, SSE reconnect re-sync, and 404/409 toast + refresh handling.
+  - Propagated `BSQ_YOLO=1` alongside `FLIGHTDECK_YOLO=1`, suppressed non-safety-floor escalations in `bsq verify-and-land` / `bsq mq`, and documented single prefix-matchable commands in YOLO rules.
 
 ## [0.7.0] - 2026-12-10
 

@@ -2,6 +2,7 @@
 'use strict';
 
 (() => {
+  const HTTP_NOT_FOUND = 404;
   const HTTP_CONFLICT = 409;
   const HTTP_OK_MIN = 200;
   const HTTP_OK_MAX = 299;
@@ -287,12 +288,15 @@
       if (snapshot) {
         upsertApproval(snapshot);
       }
-      if (err && err.status === HTTP_CONFLICT) {
-        showToast('Approval changed or superseded — refreshed', true);
+      if (err && (err.status === HTTP_CONFLICT || err.status === HTTP_NOT_FOUND)) {
+        const msg = err.status === HTTP_NOT_FOUND
+          ? 'Approval no longer exists — refreshed'
+          : 'Approval changed or superseded — refreshed';
+        showToast(msg, true);
         await fetchApprovals();
       } else {
         renderInbox();
-        showToast(`Resolve failed: ${err.message}`, true);
+        showToast(`Resolve failed: ${err && err.message ? err.message : 'network error'}`, true);
       }
       return null;
     }
@@ -1368,10 +1372,21 @@
     dom.ssePill.className = connected ? 'pill pill-live' : 'pill pill-warn';
   }
 
+  let sseNeedsResync = false;
+
   function connectSSE() {
     const es = new EventSource('./api/v1/events');
-    es.onopen = () => setSSEStatus(true);
+    es.onopen = () => {
+      const wasDisconnected = sseNeedsResync;
+      sseNeedsResync = false;
+      setSSEStatus(true);
+      if (wasDisconnected) {
+        fetchApprovals();
+        fetchFleet();
+      }
+    };
     es.onerror = () => {
+      sseNeedsResync = true;
       setSSEStatus(false);
       es.close();
       window.setTimeout(connectSSE, SSE_RECONNECT_DELAY_MS);

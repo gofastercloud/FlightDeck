@@ -66,3 +66,9 @@ Whenever `FLIGHTDECK_PROJECT` is set on a member Chief of Staff, you MUST report
 - **Zero-Context Critic, Merge Queue & One-Command Landing (`bsq verify-and-land`, `bsq mq`, `bsq review --mode critic|mq`):** `bsq verify-and-land <PR#>` (`flightdeck` symlink compatible) runs the bounded zero-context Critic bounce loop, bisecting `mq` verification, CI-green check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** `.flightdeck/ledger.jsonl` supports `tail --since-seq`, `snapshot`, `compact`, and `replay`; `flightdeck reset` injects a `<4k`-token Recovery Briefing capsule, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) are reaped cleanly by `PGID` on teardown.
 - **Remote Host & Telemetry Helpers:** Use `flightdeck doctor --remote <host>` to pre-flight remote Rex hosts, `flightdeck clip --host <host>` for remote snippets/transcripts, and `flightdeck retro --jsonl` for streaming retrospective output.
+
+## YOLO Mode (`BSQ_YOLO=1` / `FLIGHTDECK_YOLO=1`)
+When YOLO mode is active:
+- **Zero non-safety-floor escalations:** Keep the `CoS → CTO → Builders` hierarchy and isolated `workspace: "share"` worktrees/PRs, but suppress non-safety-floor Escalation Cards and merge verified PRs immediately (`Approved by CTO`).
+- **Prefix-matchable commands (avoid re-prompts):** Use single, prefix-matchable commands (NO `&&` or `;` chaining, NO backticks or `$(...)` command substitution in `gh pr create --body` or `git`/`gh` commands) so `agy` prefix auto-approval does not re-prompt on routine `git`/`gh` commands.
+- **Non-negotiable safety floor:** Never run `git push --force`, `git reset --hard`, destructive branch/history rewrites, or commit secrets, credentials, or keys.

@@ -99,8 +99,8 @@ func TestStaticHandlerServiceWorkerAndManifestHeaders(t *testing.T) {
 	if manifest["scope"] != "./" {
 		t.Errorf("manifest scope = %v, want ./", manifest["scope"])
 	}
-	if !strings.Contains(swRec.Body.String(), "bsq-shell-v6") {
-		t.Errorf("GET /sw.js: expected bsq-shell-v6 cache key")
+	if !strings.Contains(swRec.Body.String(), "bsq-shell-v7") {
+		t.Errorf("GET /sw.js: expected bsq-shell-v7 cache key")
 	}
 }
 
@@ -132,12 +132,16 @@ func TestStaticHandlerIconsDecodeAndDeterministic(t *testing.T) {
 		path string
 		size int
 	}{
+		{path: "/icons/icon-32.png", size: IconSizeFavicon},
 		{path: "/icons/icon-180.png", size: IconSizeApple},
 		{path: "/icons/icon-192.png", size: IconSizeSmall},
 		{path: "/icons/icon-512.png", size: IconSizeLarge},
 		{path: "/apple-touch-icon.png", size: IconSizeApple},
+		{path: "/favicon.png", size: IconSizeFavicon},
+		{path: "/favicon.ico", size: IconSizeFavicon},
 	}
 
+	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 	for _, tc := range cases {
 		rec1 := httptest.NewRecorder()
 		h1.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, tc.path, nil))
@@ -147,7 +151,11 @@ func TestStaticHandlerIconsDecodeAndDeterministic(t *testing.T) {
 		if ct := rec1.Header().Get("Content-Type"); ct != "image/png" {
 			t.Errorf("GET %s: Content-Type = %q, want image/png", tc.path, ct)
 		}
-		img, err := png.Decode(bytes.NewReader(rec1.Body.Bytes()))
+		raw := rec1.Body.Bytes()
+		if !bytes.HasPrefix(raw, pngMagic) {
+			t.Fatalf("GET %s: missing PNG header", tc.path)
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
 		if err != nil {
 			t.Fatalf("GET %s: png.Decode failed: %v", tc.path, err)
 		}
@@ -158,14 +166,9 @@ func TestStaticHandlerIconsDecodeAndDeterministic(t *testing.T) {
 
 		rec2 := httptest.NewRecorder()
 		h2.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, tc.path, nil))
-		if !bytes.Equal(rec1.Body.Bytes(), rec2.Body.Bytes()) {
+		if !bytes.Equal(raw, rec2.Body.Bytes()) {
 			t.Errorf("GET %s: icon bytes not deterministic across handlers", tc.path)
 		}
-	}
-
-	// Verify fresh renderIcon calls are byte-identical as well.
-	if !bytes.Equal(renderIcon(IconSizeSmall), renderIcon(IconSizeSmall)) {
-		t.Errorf("renderIcon(%d) is not deterministic", IconSizeSmall)
 	}
 }
 
@@ -375,8 +378,8 @@ func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
 			t.Errorf("formatDocSize missing %q", want)
 		}
 	}
-	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v6") {
-		t.Error("service worker cache must be bsq-shell-v6")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-v7") {
+		t.Error("service worker cache must be bsq-shell-v7")
 	}
 }
 
@@ -407,5 +410,33 @@ func TestStaticChatLiveUpdateWiring(t *testing.T) {
 	}
 	if strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v4") {
 		t.Error("service worker still references flightdeck-shell-v4")
+	}
+}
+
+func TestStaticMobileApprovalResyncAndErrors(t *testing.T) {
+	t.Parallel()
+	app := fetchStatic(t, "/app.js")
+
+	// visibilitychange must refetch approvals on resume.
+	vis := app[strings.Index(app, "'visibilitychange'"):]
+	if end := strings.Index(vis, "});"); end > 0 {
+		vis = vis[:end]
+	}
+	if !strings.Contains(vis, "fetchApprovals()") {
+		t.Error("visibilitychange handler must refetch approvals when visible")
+	}
+
+	// SSE reconnect must refetch approvals.
+	sse := funcBody(t, app, "connectSSE")
+	if !strings.Contains(sse, "sseNeedsResync") || !strings.Contains(sse, "fetchApprovals()") {
+		t.Error("connectSSE must refetch approvals on SSE reconnect")
+	}
+
+	// resolveApproval must handle 404/409 by refreshing and showing a toast.
+	res := funcBody(t, app, "resolveApproval")
+	for _, want := range []string{"HTTP_NOT_FOUND", "HTTP_CONFLICT", "fetchApprovals()", "showToast("} {
+		if !strings.Contains(res, want) {
+			t.Errorf("resolveApproval missing %q", want)
+		}
 	}
 }

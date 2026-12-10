@@ -36,6 +36,7 @@ var staticContentTypes = map[string]string{
 	".js":          "text/javascript; charset=utf-8",
 	".webmanifest": contentTypeJSONM,
 	".png":         "image/png",
+	".ico":         "image/png",
 	".svg":         "image/svg+xml",
 }
 
@@ -55,7 +56,7 @@ type staticHandler struct {
 //   - Anything under /api/ is never served (404).
 //   - Extension-less unknown paths fall back to index.html (SPA routing).
 //   - Unknown paths that look like files (have an extension) are 404.
-//   - Icons are generated deterministically at start-up (see icons.go).
+//   - Mascot icons are embedded from static/icons/*.png (see icons.go).
 func NewStaticHandler() http.Handler {
 	return NewStaticHandlerWithBasePath(swScopeRoot)
 }

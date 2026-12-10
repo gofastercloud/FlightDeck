@@ -894,7 +894,7 @@ func TestServerBasePathRouting(t *testing.T) {
 	legacySWReq.Host = "127.0.0.1:19501"
 	legacySWRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(legacySWRec, legacySWReq)
-	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v6") {
+	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v7") {
 		t.Fatalf("GET /flightdeck/sw.js: status=%d", legacySWRec.Code)
 	}
 
@@ -1084,4 +1084,67 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rex block no longer blocked auto-dismisses and returns ErrConflict", func(t *testing.T) {
+		rex := &fakeRexSource{
+			items: []RexBlockedItem{{
+				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Kind: "permission", App: "agy", StateSeq: "seq-1",
+			}},
+		}
+		disp := &fakeDispatcher{}
+		sse := NewSSEHub(time.Second, 16)
+		defer sse.Close()
+		eng := NewApprovalEngine(ApprovalEngineConfig{}, rex, nil, disp, nil, sse)
+		if err := eng.Poll(context.Background()); err != nil {
+			t.Fatalf("Poll: %v", err)
+		}
+		id := ApprovalID("local", "FD-App", "blk-1", "permission", "seq-1")
+
+		// Block unblocked in terminal before mobile tap arrives.
+		rex.items = nil
+		_, err := eng.Resolve(context.Background(), id, ResolveRequest{Action: "approve"})
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("expected ErrConflict, got %v", err)
+		}
+		if len(disp.rexInputs) != 0 {
+			t.Fatalf("expected no rex input dispatched for stale block, got %v", disp.rexInputs)
+		}
+		got, ok := eng.Get(id)
+		if !ok || got.ResolvedAt == nil || got.Resolution != "dismissed_in_terminal" {
+			t.Fatalf("expected stale rex approval to be auto-dismissed, got %+v (ok=%v)", got, ok)
+		}
+	})
+
+	t.Run("escalation already cleared auto-dismisses and returns ErrConflict", func(t *testing.T) {
+		esc := &fakeEscalationSource{
+			items: []EscalationItem{{
+				Key: "esc-1", Host: "local", Session: "FD-App", Seq: "42",
+				Agent: "cto", Tag: "escalate", Reason: "Need sign-off",
+			}},
+		}
+		disp := &fakeDispatcher{}
+		sse := NewSSEHub(time.Second, 16)
+		defer sse.Close()
+		eng := NewApprovalEngine(ApprovalEngineConfig{}, nil, esc, disp, nil, sse)
+		if err := eng.Poll(context.Background()); err != nil {
+			t.Fatalf("Poll: %v", err)
+		}
+		id := ApprovalID("local", "FD-App", "", "escalation", "42")
+
+		// Escalation cleared on board before mobile tap arrives.
+		esc.items = nil
+		_, err := eng.Resolve(context.Background(), id, ResolveRequest{Action: "approve"})
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("expected ErrConflict, got %v", err)
+		}
+		got, ok := eng.Get(id)
+		if !ok || got.ResolvedAt == nil || got.Resolution != "cleared" {
+			t.Fatalf("expected stale escalation to be auto-dismissed, got %+v (ok=%v)", got, ok)
+		}
+	})
 }

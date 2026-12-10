@@ -200,6 +200,7 @@ Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you M
 When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
 - **Preserve hierarchy & isolated PRs:** Keep the ` + "`CoS → CTO → Builders`" + ` two-tier delegation (CoS never edits repo files or runs builds/tests) and keep isolated git worktrees, feature branches, and ` + "`gh pr create`" + ` PRs.
 - **Zero escalations & fast merges:** Do not raise Escalation Cards or pause for human approval. Instruct ` + "`cto`" + ` to review, run a quick local build/test sanity check when a test suite exists, post ` + "`Approved by CTO`" + `, and merge verified PRs immediately (` + "`gh pr merge`" + `). Keep PR sizing pragmatic rather than splitting artificially.
+- **Prefix-matchable commands (avoid re-prompts):** Instruct ` + "`cto`" + ` and builders to use single, prefix-matchable commands (NO ` + "`&&`" + ` or ` + "`;`" + ` command chaining, NO backticks or ` + "`$(...)`" + ` command substitution in ` + "`gh pr create --body`" + ` or ` + "`git`" + `/` + "`gh`" + ` commands) so ` + "`agy`" + ` prefix auto-approval does not re-prompt on routine ` + "`git`" + `/` + "`gh`" + ` commands.
 - **Non-negotiable safety floor:** Never run ` + "`git push --force`" + `, ` + "`git reset --hard`" + `, destructive branch/history rewrites, or commit secrets, credentials, or keys.
 - **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
@@ -512,6 +513,7 @@ func BuildUpOrchestratorArgsWithEnv(session, absDir string, backend Backend, cos
 		args = append(args, "--env", "BLINKT_ADDR="+blinktAddr)
 	}
 	if yolo {
+		args = append(args, "--env", "BSQ_YOLO=1")
 		args = append(args, "--env", "FLIGHTDECK_YOLO=1")
 	}
 	if len(extraEnv) > 0 {

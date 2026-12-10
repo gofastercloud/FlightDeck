@@ -353,3 +353,38 @@ func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 		t.Fatalf("unexpected parsed json receipt: %+v", parsed)
 	}
 }
+
+func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
+	dir := t.TempDir()
+	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
+		Workdir:     dir,
+		PRNumber:    115,
+		MergePolicy: MergePolicyHumanApproval,
+		YOLO:        true,
+		Getenv:      func(string) string { return "" },
+		ViewPR: func(_ context.Context, _ string, pr int) (PRMetadata, error) {
+			return PRMetadata{
+				Number:      pr,
+				HeadRefName: "feat/yolo-land",
+				HeadRefOid:  "deadbeef",
+				BaseRefName: "main",
+				State:       "OPEN",
+			}, nil
+		},
+		RunCritic: func(_ context.Context, opts CriticRunOptions) (CriticRunResult, error) {
+			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
+		},
+		Git: fakeVerifyLandGit{},
+		GH:  gh,
+		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
+			return nil, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunVerifyAndLand YOLO failed: %v", err)
+	}
+	if !receipt.Merged || receipt.Status != "merged" || receipt.EscalationCard != "" {
+		t.Fatalf("expected YOLO to suppress escalation card and merge, got %+v", receipt)
+	}
+}

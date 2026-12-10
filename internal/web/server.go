@@ -243,7 +243,7 @@ func isLegacyStaticAssetPath(sub string) bool {
 		return true
 	}
 	switch sub {
-	case "/sw.js", "/manifest.webmanifest", "/app.js", "/styles.css", "/apple-touch-icon.png":
+	case "/sw.js", "/manifest.webmanifest", "/app.js", "/styles.css", "/apple-touch-icon.png", "/favicon.png", "/favicon.ico":
 		return true
 	default:
 		return false

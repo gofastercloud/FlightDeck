@@ -970,6 +970,7 @@ type MQRunOptions struct {
 	Config          MQConfig
 	Once            bool
 	SkipCriticCheck bool
+	YOLO            bool
 	VerifyCommands  []string
 	Session         string
 	Git             MQGitRunner
@@ -1004,6 +1005,11 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 		return MQRunResult{}, errors.New("mq run: workdir is required")
 	}
 	cfg := ResolveMQConfig(opts.Workdir, opts.Config, opts.Getenv)
+	yolo := opts.YOLO || ResolveYOLOEnv(opts.Getenv)
+	if yolo {
+		// Suppress non-safety-floor human-approval escalations in YOLO mode.
+		cfg.MergePolicy = MergePolicyAuto
+	}
 	gitRunner := opts.Git
 	if gitRunner == nil {
 		gitRunner = DefaultMQGitRunner{}
@@ -1037,7 +1043,15 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 			return result, nil
 		}
 
-		part := PartitionMQBatch(store.Items, cfg.MergePolicy)
+		itemsForPartition := store.Items
+		if yolo {
+			itemsForPartition = make([]MQItem, len(store.Items))
+			copy(itemsForPartition, store.Items)
+			for i := range itemsForPartition {
+				itemsForPartition[i].NeedsHumanAppr = false
+			}
+		}
+		part := PartitionMQBatch(itemsForPartition, cfg.MergePolicy)
 		result.Gated = part.Gated
 
 		for _, p := range part.Parked {
@@ -1048,12 +1062,16 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 			result.Parked = append(result.Parked, p)
 			reason := fmt.Sprintf("mq_conflict_gated_pr: PR #%d overlaps gated PR(s) %v on %s",
 				p.Item.PRNumber, p.BlockedByPRs, strings.Join(p.OverlapPaths, ", "))
-			appendMQLedgerEventBestEffort(opts.Workdir, opts.Getenv, ledger.EventEscalationOpened, opts.Session, "", p.Item.TaskID, ledger.EscalationInfo{
-				ID:     fmt.Sprintf("mq-gated-%d", p.Item.PRNumber),
-				Reason: reason,
-			})
-			if opts.Notify != nil {
-				opts.Notify(fmt.Sprintf("@coordinator [escalate] %s", reason))
+			if !yolo {
+				appendMQLedgerEventBestEffort(opts.Workdir, opts.Getenv, ledger.EventEscalationOpened, opts.Session, "", p.Item.TaskID, ledger.EscalationInfo{
+					ID:     fmt.Sprintf("mq-gated-%d", p.Item.PRNumber),
+					Reason: reason,
+				})
+				if opts.Notify != nil {
+					opts.Notify(fmt.Sprintf("@coordinator [escalate] %s", reason))
+				}
+			} else if opts.Notify != nil {
+				opts.Notify(fmt.Sprintf("@cto [mq:parked] %s", reason))
 			}
 		}
 
