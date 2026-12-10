@@ -136,7 +136,7 @@ bsq up
 Alternative install via Go:
 
 ```bash
-go install github.com/gofastercloud/FlightDeck/cmd/bsq@latest
+go install github.com/gofastercloud/bordersquirrel/cmd/bsq@latest
 ```
 
 To target Claude Code Agent Teams explicitly:

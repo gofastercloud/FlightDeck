@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="gofastercloud/FlightDeck"
+REPO="gofastercloud/bordersquirrel"
 INSTALL_DIR="${HOME}/.local/bin"
 BINARY_NAME="bsq"
 SHIM_NAME="flightdeck"
