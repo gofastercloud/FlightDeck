@@ -79,6 +79,7 @@ Subcommands:
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
   orders   List or run declarative recurring maintenance orders (list, run, daemon)
   acorn    List or inspect Acorn domain cartridges (list, show)
+  standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active BorderSquirrel Rex sessions (FD-*, --project <X>)
   fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send)
@@ -682,6 +683,9 @@ func Main(argv []string, version string) int {
 
 	case "acorn":
 		return runAcornCmd(args, os.Stdout, os.Stderr)
+
+	case "standards":
+		return runStandardsCmd(args, os.Stdout, os.Stderr)
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(version))
