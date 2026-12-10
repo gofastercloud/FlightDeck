@@ -186,20 +186,16 @@ bindTabKeyboard(policyTabs, activatePolicyTab);
 const qsTabs = Array.from(document.querySelectorAll("[data-qs-backend]"));
 const QS_CONTENT = {
   agy: {
-    d1: "Builds <code>~/.local/bin/flightdeck</code>, writes global CoS rules, and registers standard hooks in <code>~/.gemini/config/hooks.json</code>.",
-    c1: "git clone https://github.com/gofastercloud/FlightDeck.git\ncd FlightDeck && ./install.sh",
-    d2: "Confirms Rex, your <code>agy</code> binary, GitHub auth, hooks, and CoS rules are ready before you launch.",
-    c2: "flightdeck doctor",
-    d3: "Opens a persistent <code>FD-&lt;repo&gt;</code> session with live agent telemetry, clickable PRs, and automatic test runs.",
-    c3: "flightdeck up ~/Code/my-project owner/my-project"
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/flightdeck</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>flightdeck upgrade</code> (<code>--check</code> supported).",
+    c1: "curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh",
+    d2: "Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).",
+    c2: "flightdeck up"
   },
   claude: {
-    d1: "Configures <code>~/.claude/settings.json</code> with <code>CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1</code>, writes CoS rules, and links the Rex skill.",
-    c1: "git clone https://github.com/gofastercloud/FlightDeck.git\ncd FlightDeck && ./install.sh\nflightdeck install --backend claude",
-    d2: "Verifies Rex, Claude CLI with <code>--teammate-mode</code> Agent Teams support (zero subagent fallback), and GitHub auth.",
-    c2: "flightdeck doctor --backend claude",
-    d3: "Launches a persistent <code>FD-&lt;repo&gt;</code> workspace driven by Claude Code Agent Teams and local JSONL telemetry.",
-    c3: "flightdeck up --backend claude ~/Code/my-project owner/my-project"
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/flightdeck</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>flightdeck upgrade</code> (<code>--check</code> supported).",
+    c1: "curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh",
+    d2: "Configures <code>~/.claude/settings.json</code> with Agent Teams, writes CoS/PM rules, and launches a persistent <code>FD-&lt;repo&gt;</code> workspace driven by Claude Code Agent Teams.",
+    c2: "flightdeck up --backend claude"
   }
 };
 
@@ -216,8 +212,6 @@ function activateQsTab(tab) {
   setText("qs-cmd-1", cfg.c1);
   setHtml("qs-desc-2", cfg.d2);
   setText("qs-cmd-2", cfg.c2);
-  setHtml("qs-desc-3", cfg.d3);
-  setText("qs-cmd-3", cfg.c3);
 }
 
 bindTabKeyboard(qsTabs, activateQsTab);
