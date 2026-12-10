@@ -1,0 +1,25 @@
+#!/bin/sh
+# FlightDeck prepare-commit-msg hook: injects signed WorktreeGrant trailers
+# and chains to any pre-existing prepare-commit-msg hook without clobbering.
+
+case "$2" in
+  merge|squash)
+    exit 0
+    ;;
+esac
+
+FD_BIN="${FLIGHTDECK_BIN:-flightdeck}"
+if command -v "$FD_BIN" >/dev/null 2>&1; then
+  "$FD_BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
+fi
+
+if [ -n "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ] && [ -x "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ]; then
+  exec "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" "$1" "$2" "$3"
+fi
+
+LOCAL_HOOK="$(git rev-parse --git-path hooks/prepare-commit-msg.local 2>/dev/null || true)"
+if [ -n "$LOCAL_HOOK" ] && [ -x "$LOCAL_HOOK" ]; then
+  exec "$LOCAL_HOOK" "$1" "$2" "$3"
+fi
+
+exit 0

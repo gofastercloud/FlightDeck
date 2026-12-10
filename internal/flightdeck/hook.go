@@ -2,9 +2,11 @@ package flightdeck
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -12,24 +14,34 @@ import (
 	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 type hookPayload struct {
-	TerminationReason      string   `json:"terminationReason"`
-	Error                  string   `json:"error"`
-	ConversationID         string   `json:"conversationId"`
-	ConversationIDSnake    string   `json:"conversation_id"`
-	ArtifactDirectoryPath  string   `json:"artifactDirectoryPath"`
-	ArtifactDirectorySnake string   `json:"artifact_directory_path"`
-	TranscriptPath         string   `json:"transcriptPath"`
-	TranscriptPathSnake    string   `json:"transcript_path"`
-	NotificationType       string   `json:"notification_type"`
-	NotificationTypeCamel  string   `json:"notificationType"`
-	Type                   string   `json:"type"`
-	Cwd                    string   `json:"cwd"`
-	WorkspacePaths         []string `json:"workspacePaths"`
-	ContinuationActive     bool     `json:"continuationActive"` // Antigravity Stop hook loop guard
-	StopHookActive         bool     `json:"stop_hook_active"`   // Claude Code Stop hook loop guard
+	TerminationReason      string         `json:"terminationReason"`
+	Error                  string         `json:"error"`
+	ConversationID         string         `json:"conversationId"`
+	ConversationIDSnake    string         `json:"conversation_id"`
+	SessionID              string         `json:"session_id"`
+	HookEventName          string         `json:"hook_event_name"`
+	ToolName               string         `json:"tool_name"`
+	ToolInput              map[string]any `json:"tool_input"`
+	ToolUseID              string         `json:"tool_use_id"`
+	AgentID                string         `json:"agent_id"`
+	AgentType              string         `json:"agent_type"`
+	Name                   string         `json:"name"`
+	WorktreePath           string         `json:"worktree_path"`
+	ArtifactDirectoryPath  string         `json:"artifactDirectoryPath"`
+	ArtifactDirectorySnake string         `json:"artifact_directory_path"`
+	TranscriptPath         string         `json:"transcriptPath"`
+	TranscriptPathSnake    string         `json:"transcript_path"`
+	NotificationType       string         `json:"notification_type"`
+	NotificationTypeCamel  string         `json:"notificationType"`
+	Type                   string         `json:"type"`
+	Cwd                    string         `json:"cwd"`
+	WorkspacePaths         []string       `json:"workspacePaths"`
+	ContinuationActive     bool           `json:"continuationActive"` // Antigravity Stop hook loop guard
+	StopHookActive         bool           `json:"stop_hook_active"`   // Claude Code Stop hook loop guard
 	ToolCall               struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
@@ -94,14 +106,32 @@ func resolveHookWorkdir(p hookPayload, fallback string) string {
 	return ""
 }
 
-// RunHook handles Antigravity PreInvocation ("working"), Stop ("stop"), and
-// PreToolUse ("guard") hooks.
-// For "working"/"stop", it emits Rex OSC 7501 status sequences to ttyPath,
-// mirrors Orchestrator state onto Blinkt!, and writes "{}\n" (or a Stop hook
-// reminder decision) to out.
-// For "guard", it blocks Chief of Staff edits to repository files while
-// allowing artifact writes and allowing CTO/Builder /swarm workers.
+// RunHook handles Antigravity and Claude Code lifecycle and policy hooks.
 func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
+	if event == "prepare-commit-msg" && len(os.Args) >= 4 && os.Args[1] == "hook" && os.Args[2] == "prepare-commit-msg" {
+		RunHookWithArgs(event, os.Args[3:], stdin, out, ttyPath, env)
+		return
+	}
+	runHookWithDeps(event, stdin, out, ttyPath, env, hookDeps{})
+}
+
+// RunHookWithArgs handles hook invocations that receive positional CLI arguments
+// (such as `prepare-commit-msg <commit-msg-file> [commit-source] [sha]`).
+func RunHookWithArgs(event string, args []string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
+	if event == "prepare-commit-msg" {
+		var commitMsgFile, commitSource, sha string
+		if len(args) > 0 {
+			commitMsgFile = args[0]
+		}
+		if len(args) > 1 {
+			commitSource = args[1]
+		}
+		if len(args) > 2 {
+			sha = args[2]
+		}
+		_ = RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, "", env)
+		return
+	}
 	runHookWithDeps(event, stdin, out, ttyPath, env, hookDeps{})
 }
 
@@ -121,12 +151,30 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	if len(strings.TrimSpace(string(raw))) > 0 {
 		_ = json.Unmarshal(raw, &p)
 	}
-	if event == "guard" {
-		runGuardHook(raw, out, env)
+	switch event {
+	case "guard", "pre-tool-use":
+		runPreToolUseHookWithDeps(p, out, env, deps)
 		return
-	}
-	if event == "session-start" {
+	case "session-start":
 		runSessionStartHookWithDeps(p, out, env, deps)
+		return
+	case "env-sync":
+		runEnvSyncHookWithDeps(p, out, env, deps)
+		return
+	case "subagent-start":
+		runSubagentStartHookWithDeps(p, out, env, deps)
+		return
+	case "worktree-create":
+		runWorktreeCreateHookWithDeps(p, out, env, deps)
+		return
+	case "worktree-remove":
+		runWorktreeRemoveHookWithDeps(p, out, env, deps)
+		return
+	case "stop-failure":
+		runStopFailureHookWithDeps(p, out, ttyPath, env, deps)
+		return
+	case "teammate-idle":
+		runTeammateIdleHookWithDeps(p, out, ttyPath, env, deps)
 		return
 	}
 	if isIdlePromptPayload(event, p) {
@@ -135,34 +183,8 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	}
 	state := deriveHookStateFromPayload(event, p)
 
-	// Emit OSC 7501 to /dev/tty if writable, unless native OSC 7501 is enabled.
-	if strings.TrimSpace(env("FLIGHTDECK_NATIVE_OSC7501")) != "1" {
-		app := "agy"
-		if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
-			app = "claude"
-		}
-		if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-			_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=%s\033\\", state, app)
-			_ = f.Close()
-		}
-	}
-
-	// Mirror FlightDeck Orchestrator/PM state onto Blinkt! if inside an orchestrator pane.
-	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
-	if session := ResolveSessionEnv(env); (role == "orchestrator" || role == "pm") && session != "" {
-		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
-		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
-		switch state {
-		case "working":
-			c.SetOrchestrator("pulse", "blue", 2.0, 20, 300, "working")
-		case "done":
-			c.SetOrchestrator("flash", "red", 0.6, 50, 300, "needs-response")
-		case "error":
-			c.SetOrchestrator("flash", "red", 0.35, 60, 300, "error")
-		case "idle":
-			c.ClearOrchestrator()
-		}
-	}
+	emitOSC7501Status(ttyPath, state, env)
+	mirrorBlinktOrchestratorState(state, env)
 
 	if event == "working" {
 		msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
@@ -400,15 +422,43 @@ func readPMReportHookState(path string) (pmReportHookState, bool) {
 	return st, true
 }
 
-func writePMReportHookState(path string, st pmReportHookState) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+func writeHookStateAtomic(path string, v any) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	data, err := json.Marshal(st)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	tmp, err := os.CreateTemp(dir, ".tmp-hook-state-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func writePMReportHookState(path string, st pmReportHookState) error {
+	return writeHookStateAtomic(path, st)
 }
 
 func readUnreadFleetHookMessage(env func(string) string) string {
@@ -489,14 +539,7 @@ func readCTOCtxHookState(path string) ctoCtxHookState {
 }
 
 func writeCTOCtxHookState(path string, st ctoCtxHookState) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	data, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
+	return writeHookStateAtomic(path, st)
 }
 
 func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) string {
@@ -635,11 +678,297 @@ func deriveHookStateFromPayload(event string, p hookPayload) string {
 	}
 }
 
-func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
-	// Pass-through: PreToolUse runs with shared coordinator context for swarm workers,
-	// so blocking edit_file/write_file here blocks CTO and Builder workers.
-	// CoS delegation is enforced via ~/.gemini/config/rules/flightdeck-cos.md + SessionStart.
-	_, _ = fmt.Fprintln(out, "{}")
+func emitOSC7501Status(ttyPath, state string, env func(string) string) {
+	if strings.TrimSpace(env("FLIGHTDECK_NATIVE_OSC7501")) == "1" {
+		return
+	}
+	if ttyPath == "" {
+		ttyPath = "/dev/tty"
+	}
+	app := "agy"
+	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+		app = "claude"
+	}
+	if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+		_, _ = fmt.Fprintf(f, "\033]7501;state=%s:app=%s\033\\", state, app)
+		_ = f.Close()
+	}
+}
+
+func mirrorBlinktOrchestratorState(state string, env func(string) string) {
+	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	if session := ResolveSessionEnv(env); (role == "orchestrator" || role == "pm") && session != "" {
+		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
+		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
+		switch state {
+		case "working":
+			c.SetOrchestrator("pulse", "blue", 2.0, 20, 300, "working")
+		case "done":
+			c.SetOrchestrator("flash", "red", 0.6, 50, 300, "needs-response")
+		case "error":
+			c.SetOrchestrator("flash", "red", 0.35, 60, 300, "error")
+		case "idle":
+			c.ClearOrchestrator()
+		}
+	}
+}
+
+func detectHookAdapter(p hookPayload, env func(string) string) string {
+	if strings.TrimSpace(p.ToolName) != "" || p.HookEventName == "PreToolUse" {
+		return string(BackendClaude)
+	}
+	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) && strings.TrimSpace(p.ToolCall.Name) == "" {
+		return string(BackendClaude)
+	}
+	return string(BackendAgy)
+}
+
+func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	adapter := detectHookAdapter(p, env)
+	workdir := resolveHookWorkdir(p, deps.workdir)
+
+	toolName := strings.TrimSpace(p.ToolCall.Name)
+	args := p.ToolCall.Args
+	if strings.TrimSpace(p.ToolName) != "" {
+		toolName = strings.TrimSpace(p.ToolName)
+		args = p.ToolInput
+	}
+
+	strict := ResolveBoolConfig(nil, workdir, EnvStrictPolicy, DefaultStrictPolicy, env)
+	var res RoleResolution
+	dec := allowDecision()
+	if strict {
+		keyPath := ResolveGrantKeyPath("", workdir, env)
+		key, _ := os.ReadFile(keyPath) // Never create key during hook evaluation.
+		now := time.Now()
+		if deps.now != nil {
+			now = deps.now()
+		}
+		res = ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
+		artifactDir := strings.TrimSpace(p.ArtifactDirectoryPath)
+		if artifactDir == "" {
+			artifactDir = strings.TrimSpace(p.ArtifactDirectorySnake)
+		}
+		dec = EvaluatePolicy(PolicyRequest{
+			Role:              res.Role,
+			Grant:             res.Grant,
+			FailClosed:        res.FailClosed,
+			DenyReason:        res.DenyReason,
+			Cwd:               workdir,
+			ToolName:          toolName,
+			Args:              args,
+			MergePolicy:       MergePolicy(strings.ToLower(strings.TrimSpace(env("FLIGHTDECK_MERGE_POLICY")))),
+			AllowWildcardBind: ResolveBoolConfig(nil, workdir, EnvAllowWildcardBind, DefaultAllowWildcardBind, env),
+			ScratchDir:        strings.TrimSpace(env("FLIGHTDECK_SCRATCH_DIR")),
+			ArtifactDir:       artifactDir,
+			GrantKeyPath:      keyPath,
+			HomeDir:           strings.TrimSpace(env("HOME")),
+			XDGStateHome:      strings.TrimSpace(env("XDG_STATE_HOME")),
+		})
+	}
+
+	if !dec.Allowed {
+		if adapter == string(BackendClaude) {
+			_, _ = out.Write(FormatClaudePreToolUseOutput(dec, ""))
+			return
+		}
+		_, _ = out.Write(FormatAgyPreToolUseOutput(dec))
+		return
+	}
+
+	if adapter == string(BackendClaude) {
+		if updated := maybeInjectWorktreeEnvCommand(toolName, p.ToolInput, res.Grant, workdir, env); updated != "" {
+			_, _ = out.Write(formatClaudePreToolUseUpdatedInput(p.ToolInput, updated))
+		}
+		// Canonical zero-opinion allow signal for Claude Code: empty stdout.
+		return
+	}
+
+	_, _ = out.Write(FormatAgyPreToolUseOutput(dec))
+}
+
+func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, grant *WorktreeGrant, workdir string, env func(string) string) string {
+	if toolName != "Bash" || toolInput == nil {
+		return ""
+	}
+	if strings.TrimSpace(env("FLIGHTDECK_PORT_BASE")) != "" {
+		return ""
+	}
+	cmd, _ := toolInput["command"].(string)
+	if strings.TrimSpace(cmd) == "" || strings.Contains(cmd, envFlightdeckFile) {
+		return ""
+	}
+	envPath := findWorktreeEnvFile(grant, workdir)
+	if envPath == "" {
+		return ""
+	}
+	return fmt.Sprintf(". %q && %s", envPath, cmd)
+}
+
+func formatClaudePreToolUseUpdatedInput(toolInput map[string]any, updatedCommand string) []byte {
+	if len(toolInput) <= 1 {
+		return FormatClaudePreToolUseOutput(allowDecision(), updatedCommand)
+	}
+	cloned := make(map[string]any, len(toolInput))
+	for k, v := range toolInput {
+		cloned[k] = v
+	}
+	cloned["command"] = updatedCommand
+	out := map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":      "PreToolUse",
+			"permissionDecision": "allow",
+			"updatedInput":       cloned,
+		},
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return FormatClaudePreToolUseOutput(allowDecision(), updatedCommand)
+	}
+	return append(b, '\n')
+}
+
+func findWorktreeEnvFile(grant *WorktreeGrant, workdir string) string {
+	if grant != nil && strings.TrimSpace(grant.WorktreeRoot) != "" {
+		candidate := filepath.Join(grant.WorktreeRoot, envFlightdeckFile)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	dir := strings.TrimSpace(workdir)
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	for {
+		candidate := filepath.Join(dir, envFlightdeckFile)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
+}
+
+func readWorktreeEnvFile(path string) map[string]string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	vars := make(map[string]string)
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && ((v[0] == '\'' && v[len(v)-1] == '\'') || (v[0] == '"' && v[len(v)-1] == '"')) {
+			v = v[1 : len(v)-1]
+			v = strings.ReplaceAll(v, `'\''`, `'`)
+		}
+		if k != "" && v != "" {
+			vars[k] = v
+		}
+	}
+	return vars
+}
+
+func collectFlightDeckEnvVars(workdir string, env func(string) string) map[string]string {
+	vars := make(map[string]string)
+	if envPath := findWorktreeEnvFile(nil, workdir); envPath != "" {
+		for k, v := range readWorktreeEnvFile(envPath) {
+			vars[k] = v
+		}
+	}
+	for _, k := range []string{
+		"FLIGHTDECK_PORT_BASE",
+		"FLIGHTDECK_PORT_STRIDE",
+		"FLIGHTDECK_PORT_SLOT",
+		"FLIGHTDECK_WORKTREE_SLOT",
+		"FLIGHTDECK_PORT_HTTP",
+		"FLIGHTDECK_PORT_MCP",
+		"FLIGHTDECK_PORT_METRICS",
+		"FLIGHTDECK_SCRATCH_DIR",
+		"FLIGHTDECK_RUN_ID",
+		"FLIGHTDECK_WORKTREE_ROOT",
+	} {
+		if v := strings.TrimSpace(env(k)); v != "" {
+			vars[k] = v
+		}
+	}
+	return vars
+}
+
+func writeClaudeEnvFile(envFilePath string, vars map[string]string) error {
+	if strings.TrimSpace(envFilePath) == "" || len(vars) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(envFilePath), 0o755); err != nil {
+		return err
+	}
+	content := FormatClaudeEnvExports(vars)
+	f, err := os.OpenFile(envFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := io.WriteString(f, content)
+	cerr := f.Close()
+	if werr != nil {
+		return werr
+	}
+	return cerr
+}
+
+func readAndConsumeResetBriefing(env func(string) string, workdir string) string {
+	path := strings.TrimSpace(env("FLIGHTDECK_RESET_BRIEFING"))
+	if path == "" {
+		return ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	maxBytes := ResolveInt64Config(0, workdir, EnvResetBriefingMaxBytes, DefaultResetBriefingMaxBytes, env)
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		data = data[:maxBytes]
+	}
+	_ = os.Rename(path, path+".injected")
+	return strings.TrimSpace(string(data))
+}
+
+func formatPortAdvertisement(vars map[string]string) string {
+	base := vars["FLIGHTDECK_PORT_BASE"]
+	scratch := vars["FLIGHTDECK_SCRATCH_DIR"]
+	if base == "" && scratch == "" {
+		return ""
+	}
+	var parts []string
+	if base != "" {
+		if stride := vars["FLIGHTDECK_PORT_STRIDE"]; stride != "" {
+			parts = append(parts, fmt.Sprintf("FLIGHTDECK_PORT_BASE=%s (stride %s)", base, stride))
+		} else {
+			parts = append(parts, fmt.Sprintf("FLIGHTDECK_PORT_BASE=%s", base))
+		}
+	}
+	if scratch != "" {
+		parts = append(parts, fmt.Sprintf("FLIGHTDECK_SCRATCH_DIR=%s", scratch))
+	}
+	return "Worktree runtime isolation: " + strings.Join(parts, ", ") + "."
 }
 
 func isIdlePromptPayload(event string, p hookPayload) bool {
@@ -652,8 +981,30 @@ func isIdlePromptPayload(event string, p hookPayload) bool {
 }
 
 func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	envVars := collectFlightDeckEnvVars(workdir, env)
+	if claudeEnvFile := strings.TrimSpace(env("CLAUDE_ENV_FILE")); claudeEnvFile != "" && len(envVars) > 0 {
+		_ = writeClaudeEnvFile(claudeEnvFile, envVars)
+	}
+	resetBriefing := readAndConsumeResetBriefing(env, workdir)
+	portAd := formatPortAdvertisement(envVars)
+
 	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
 	if role != "orchestrator" && role != "pm" {
+		if extra := joinNonEmpty("\n\n", portAd, resetBriefing); extra != "" {
+			resp := map[string]any{
+				"injectSteps": []map[string]any{
+					{
+						"systemMessage": map[string]string{
+							"systemMessage": extra,
+						},
+					},
+				},
+			}
+			enc, _ := json.Marshal(resp)
+			_, _ = fmt.Fprintln(out, string(enc))
+			return
+		}
 		_, _ = fmt.Fprintln(out, "{}")
 		return
 	}
@@ -680,6 +1031,9 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		)
 		if _, unread := readUnreadFleetHookMessagesWithDeps(env, deps); unread != "" {
 			msg += "\n\n" + unread
+		}
+		if extra := joinNonEmpty("\n\n", portAd, resetBriefing); extra != "" {
+			msg += "\n\n" + extra
 		}
 		resp := map[string]any{
 			"injectSteps": []map[string]any{
@@ -736,18 +1090,21 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		)
 	}
 
+	maxBuilders := ResolveInt64Config(0, workdir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, env)
+	builderCapDirective := fmt.Sprintf(" Max parallel builders (%s): %d.", EnvMaxParallelBuilders, maxBuilders)
+
 	msg := fmt.Sprintf(
 		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s%s, CTO model: %s, Builder model: %s). "+
 			"Merge policy: %s — %s "+
 			"If you are a /swarm worker (cto or builder), ignore this message. "+
 			"Otherwise, you ARE the interactive FlightDeck Chief of Staff (CoS): obey ~/.gemini/config/rules/flightdeck-cos.md strictly — "+
-			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s",
-		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, projectDirective,
+			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s%s",
+		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, builderCapDirective, projectDirective,
 	)
 	msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
 	dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
 	ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
-	if extra := joinNonEmpty("\n\n", unread, ctoNotice); extra != "" {
+	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, resetBriefing); extra != "" {
 		msg += "\n\n" + extra
 	}
 	resp := map[string]any{
@@ -761,4 +1118,414 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	}
 	enc, _ := json.Marshal(resp)
 	_, _ = fmt.Fprintln(out, string(enc))
+}
+
+func runEnvSyncHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	if claudeEnvFile := strings.TrimSpace(env("CLAUDE_ENV_FILE")); claudeEnvFile != "" {
+		vars := collectFlightDeckEnvVars(workdir, env)
+		if len(vars) > 0 {
+			_ = writeClaudeEnvFile(claudeEnvFile, vars)
+		}
+	}
+	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	// Per Amendment 1.1: SubagentStart must NEVER write $CLAUDE_ENV_FILE.
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	vars := collectFlightDeckEnvVars(workdir, env)
+
+	var parts []string
+	if ad := formatPortAdvertisement(vars); ad != "" {
+		parts = append(parts, ad)
+	}
+	keyPath := ResolveGrantKeyPath("", workdir, env)
+	key, _ := os.ReadFile(keyPath)
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
+	res := ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
+	if res.Grant != nil {
+		grantCtx := fmt.Sprintf("Active worktree grant: role=%s task=%s root=%s", res.Grant.Role, res.Grant.TaskID, res.Grant.WorktreeRoot)
+		if len(res.Grant.AllowedGlobs) > 0 {
+			grantCtx += fmt.Sprintf(" allowed_globs=[%s]", strings.Join(res.Grant.AllowedGlobs, ", "))
+		}
+		parts = append(parts, grantCtx)
+	}
+	if len(parts) == 0 {
+		return
+	}
+	resp := map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "SubagentStart",
+			"additionalContext": strings.Join(parts, "\n"),
+		},
+	}
+	enc, err := json.Marshal(resp)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(out, string(enc))
+}
+
+func appendHookLedgerEventBestEffort(workdir string, evType ledger.EventType, session, taskID string, payload any) {
+	if strings.TrimSpace(workdir) == "" {
+		return
+	}
+	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
+		if session == "" {
+			return
+		}
+		if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
+			return
+		}
+	}
+	store, _, err := ledger.Open(ledger.Options{Dir: ledgerDir})
+	if err != nil {
+		return
+	}
+	defer func() { _ = store.Close() }()
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		rawPayload = []byte("{}")
+	}
+	_, _ = store.Append(ledger.Envelope{
+		Type:    evType,
+		Session: session,
+		TaskID:  taskID,
+		Payload: rawPayload,
+	})
+}
+
+func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	// Per Amendment 1.1: WorktreeCreate must NEVER write $CLAUDE_ENV_FILE and must
+	// print ONLY the raw absolute worktree path to stdout.
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	if workdir == "" {
+		return
+	}
+	wtName := strings.TrimSpace(p.Name)
+	if wtName == "" {
+		wtName = strings.TrimSpace(p.ToolUseID)
+	}
+	if wtName == "" {
+		wtName = fmt.Sprintf("wt-%d", time.Now().Unix())
+	}
+	wtPath := strings.TrimSpace(p.WorktreePath)
+	if wtPath == "" {
+		wtPath = filepath.Join(workdir, ".claude", "worktrees", wtName)
+	}
+	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
+		_ = os.MkdirAll(filepath.Dir(wtPath), 0o755)
+		branch := "worktree/" + wtName
+		cmd := exec.Command("git", "-C", workdir, "worktree", "add", wtPath, "-b", branch)
+		if outBytes, err := cmd.CombinedOutput(); err != nil {
+			// Fallback if branch already exists: attach existing branch or detached HEAD.
+			cmd2 := exec.Command("git", "-C", workdir, "worktree", "add", wtPath, branch)
+			if _, err2 := cmd2.CombinedOutput(); err2 != nil {
+				_ = outBytes
+				return
+			}
+		}
+	}
+
+	canonicalWt := wtPath
+	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
+		canonicalWt = resolved
+	} else if abs, err := filepath.Abs(wtPath); err == nil {
+		canonicalWt = abs
+	}
+
+	session := ResolveSessionEnv(env)
+	leaseOpts := PortLeaseOptions{
+		Session:      session,
+		WorktreePath: canonicalWt,
+		PID:          os.Getpid(),
+		Getenv:       env,
+	}
+	envMap := map[string]string{
+		"FLIGHTDECK_WORKTREE_ROOT": canonicalWt,
+	}
+	if runID := strings.TrimSpace(env("FLIGHTDECK_RUN_ID")); runID != "" {
+		envMap["FLIGHTDECK_RUN_ID"] = runID
+	}
+	if lease, err := AcquirePortLease(leaseOpts); err == nil {
+		for k, v := range PortLeaseEnvMap(lease, leaseOpts.scratchRoot()) {
+			envMap[k] = v
+		}
+	}
+	_, _ = WriteWorktreeEnvFile(canonicalWt, envMap)
+
+	keyPath := ResolveGrantKeyPath("", workdir, env)
+	if key, err := os.ReadFile(keyPath); err == nil && len(key) > 0 {
+		now := time.Now().UTC()
+		if deps.now != nil {
+			now = deps.now().UTC()
+		}
+		runID := envMap["FLIGHTDECK_RUN_ID"]
+		if runID == "" {
+			runID = wtName
+		}
+		grantSession := session
+		if grantSession == "" {
+			grantSession = "flightdeck"
+		}
+		agentID := strings.TrimSpace(p.AgentID)
+		if agentID == "" {
+			agentID = wtName
+		}
+		_, _ = WriteWorktreeGrant(canonicalWt, WorktreeGrant{
+			Version:      WorktreeGrantVersion,
+			RunID:        runID,
+			Session:      grantSession,
+			Role:         RoleBuilder,
+			TaskID:       wtName,
+			AgentID:      agentID,
+			WorktreeRoot: canonicalWt,
+			AllowedGlobs: []string{"**"},
+			IssuedAt:     now.Format(time.RFC3339),
+			ExpiresAt:    now.Add(24 * time.Hour).Format(time.RFC3339),
+		}, key)
+	}
+
+	appendHookLedgerEventBestEffort(workdir, ledger.EventWorktreeCreated, session, wtName, map[string]string{
+		"worktree_path": canonicalWt,
+		"name":          wtName,
+	})
+
+	_, _ = fmt.Fprintln(out, canonicalWt)
+}
+
+func runWorktreeRemoveHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
+	wtPath := strings.TrimSpace(p.WorktreePath)
+	if wtPath == "" {
+		wtPath = strings.TrimSpace(p.Cwd)
+	}
+	if wtPath == "" && strings.TrimSpace(p.Name) != "" {
+		if wd := resolveHookWorkdir(p, deps.workdir); wd != "" {
+			wtPath = filepath.Join(wd, ".claude", "worktrees", strings.TrimSpace(p.Name))
+		}
+	}
+	if wtPath != "" {
+		if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
+			wtPath = resolved
+		}
+		wtPath = filepath.Clean(wtPath)
+		opts := PortLeaseOptions{Getenv: env}
+		if leases, err := ListPortLeases(opts); err == nil {
+			for _, l := range leases {
+				lp := l.WorktreePath
+				if resolved, err := filepath.EvalSymlinks(lp); err == nil {
+					lp = resolved
+				}
+				if filepath.Clean(lp) == wtPath {
+					_, _ = ReapAndReleaseLease(opts, l, nil)
+					break
+				}
+			}
+		}
+	}
+	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func runStopFailureHookWithDeps(p hookPayload, out io.Writer, ttyPath string, env func(string) string, deps hookDeps) {
+	emitOSC7501Status(ttyPath, "error", env)
+	mirrorBlinktOrchestratorState("error", env)
+
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	session := ResolveSessionEnv(env)
+	if workdir != "" && (session != "" || func() bool {
+		info, err := os.Stat(filepath.Join(workdir, ".flightdeck"))
+		return err == nil && info.IsDir()
+	}()) {
+		appendHookLedgerEventBestEffort(workdir, ledger.EventEscalationOpened, session, "", map[string]string{
+			"source":             "stop-failure",
+			"error":              strings.TrimSpace(p.Error),
+			"termination_reason": strings.TrimSpace(p.TerminationReason),
+		})
+	}
+	_, _ = fmt.Fprintln(out, "{}")
+}
+
+func runTeammateIdleHookWithDeps(p hookPayload, out io.Writer, ttyPath string, env func(string) string, deps hookDeps) {
+	emitOSC7501Status(ttyPath, "idle", env)
+
+	hooksDir := deps.hooksDir
+	if hooksDir == "" {
+		hooksDir, _ = HookStateDir(env)
+	}
+	if hooksDir != "" {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			name = strings.TrimSpace(p.AgentID)
+		}
+		if name == "" {
+			name = "teammate"
+		}
+		name = strings.ReplaceAll(name, string(filepath.Separator), "_")
+		now := time.Now().UTC()
+		if deps.now != nil {
+			now = deps.now().UTC()
+		}
+		_ = writeHookStateAtomic(filepath.Join(hooksDir, "teammate-"+name+".json"), map[string]any{
+			"name":    name,
+			"state":   "idle",
+			"idle_at": now.Format(time.RFC3339),
+		})
+	}
+	_, _ = fmt.Fprintln(out, "{}")
+}
+
+// SanitiseTrailerValue strips CR, LF, and all ASCII control characters (< 0x20 and 0x7f).
+func SanitiseTrailerValue(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// RunPrepareCommitMsgHook injects deterministic FlightDeck trailers into commitMsgFile
+// from the active signed WorktreeGrant, skipping merge and squash commits.
+func RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, cwd string, env func(string) string) error {
+	if env == nil {
+		env = os.Getenv
+	}
+	if strings.TrimSpace(commitMsgFile) == "" {
+		return errors.New("empty commit message file path")
+	}
+	if commitSource == "merge" || commitSource == "squash" {
+		return nil
+	}
+	workdir := strings.TrimSpace(cwd)
+	if workdir == "" {
+		if abs, err := filepath.Abs(commitMsgFile); err == nil {
+			workdir = filepath.Dir(abs)
+			// If commitMsgFile is inside .git/COMMIT_EDITMSG, step out of .git.
+			if filepath.Base(workdir) == ".git" {
+				workdir = filepath.Dir(workdir)
+			} else if strings.Contains(workdir, string(filepath.Separator)+".git"+string(filepath.Separator)) {
+				idx := strings.Index(workdir, string(filepath.Separator)+".git"+string(filepath.Separator))
+				if idx > 0 {
+					workdir = workdir[:idx]
+				}
+			}
+		}
+	}
+	if workdir == "" {
+		workdir, _ = os.Getwd()
+	}
+
+	keyPath := ResolveGrantKeyPath("", workdir, env)
+	key, err := os.ReadFile(keyPath)
+	if err != nil || len(key) == 0 {
+		return nil
+	}
+	res := ResolveEffectiveRole(workdir, nil, env, key, time.Now())
+	if res.Grant == nil {
+		return nil
+	}
+
+	trailers := []struct {
+		key string
+		val string
+	}{
+		{"FlightDeck-Run", SanitiseTrailerValue(res.Grant.RunID)},
+		{"FlightDeck-Role", SanitiseTrailerValue(res.Grant.Role)},
+		{"FlightDeck-Task", SanitiseTrailerValue(res.Grant.TaskID)},
+		{"FlightDeck-Critic", SanitiseTrailerValue(res.Grant.CriticID)},
+	}
+	var trailerArgs []string
+	added := 0
+	for _, tr := range trailers {
+		if tr.val == "" {
+			continue
+		}
+		trailerArgs = append(trailerArgs, "--trailer", tr.key+": "+tr.val)
+		added++
+	}
+	if added == 0 {
+		return nil
+	}
+	gitArgs := append([]string{"-C", workdir, "interpret-trailers", "--in-place"}, trailerArgs...)
+	gitArgs = append(gitArgs, commitMsgFile)
+	cmd := exec.Command("git", gitArgs...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git interpret-trailers: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// InstallPrepareCommitMsgHook installs FlightDeck's prepare-commit-msg wrapper
+// in repoRoot without clobbering existing core.hooksPath or .git/hooks hooks.
+func InstallPrepareCommitMsgHook(repoRoot, selfBin string) error {
+	if strings.TrimSpace(repoRoot) == "" {
+		return errors.New("empty repoRoot")
+	}
+	hooksDir := filepath.Join(repoRoot, ".githooks")
+	if out, err := exec.Command("git", "-C", repoRoot, "config", "--get", "core.hooksPath").Output(); err == nil {
+		if configured := strings.TrimSpace(string(out)); configured != "" {
+			if filepath.IsAbs(configured) {
+				hooksDir = configured
+			} else {
+				hooksDir = filepath.Join(repoRoot, configured)
+			}
+		}
+	}
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		return err
+	}
+	target := filepath.Join(hooksDir, "prepare-commit-msg")
+	if existing, err := os.ReadFile(target); err == nil {
+		if !strings.Contains(string(existing), "hook prepare-commit-msg") {
+			chainedPath := filepath.Join(hooksDir, "prepare-commit-msg.local")
+			if err := os.Rename(target, chainedPath); err != nil {
+				return fmt.Errorf("preserve existing prepare-commit-msg hook: %w", err)
+			}
+		}
+	}
+	binCmd := "flightdeck"
+	if strings.TrimSpace(selfBin) != "" {
+		binCmd = selfBin
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+# FlightDeck prepare-commit-msg hook: injects signed WorktreeGrant trailers
+# and chains to any pre-existing prepare-commit-msg hook without clobbering.
+
+case "$2" in
+  merge|squash)
+    exit 0
+    ;;
+esac
+
+FD_BIN="${FLIGHTDECK_BIN:-%s}"
+if command -v "$FD_BIN" >/dev/null 2>&1; then
+  "$FD_BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
+fi
+
+if [ -n "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ] && [ -x "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ]; then
+  exec "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" "$1" "$2" "$3"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "$SCRIPT_DIR/prepare-commit-msg.local" ]; then
+  exec "$SCRIPT_DIR/prepare-commit-msg.local" "$1" "$2" "$3"
+fi
+
+LOCAL_HOOK="$(git rev-parse --git-path hooks/prepare-commit-msg.local 2>/dev/null || true)"
+if [ -n "$LOCAL_HOOK" ] && [ -x "$LOCAL_HOOK" ]; then
+  exec "$LOCAL_HOOK" "$1" "$2" "$3"
+fi
+
+exit 0
+`, binCmd)
+	return os.WriteFile(target, []byte(script), 0o755)
 }

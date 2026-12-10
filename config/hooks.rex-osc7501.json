@@ -1,17 +1,31 @@
 {
   "rex-osc7501": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/ABS/PATH/TO/flightdeck hook session-start",
+        "timeout": 10
+      }
+    ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "~/.local/bin/flightdeck hook working",
+        "command": "/ABS/PATH/TO/flightdeck hook working",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "type": "command",
+        "command": "/ABS/PATH/TO/flightdeck hook pre-tool-use",
         "timeout": 5
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "~/.local/bin/flightdeck hook stop",
-        "timeout": 5
+        "command": "/ABS/PATH/TO/flightdeck hook stop",
+        "timeout": 10
       }
     ]
   }
