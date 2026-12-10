@@ -851,3 +851,47 @@ func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
 		t.Fatalf("explicit ResolveVerifyLandMaxBounces = %d, want 2", got)
 	}
 }
+
+func TestResolveRuntime(t *testing.T) {
+	dir := t.TempDir()
+	nilEnv := func(string) string { return "" }
+
+	got, err := ResolveRuntime("", dir, nilEnv)
+	if err != nil || got != DefaultRuntime {
+		t.Fatalf("default ResolveRuntime = (%q, %v), want (%q, nil)", got, err, DefaultRuntime)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_RUNTIME=headless\n"), 0o600); err != nil {
+		t.Fatalf("write .flightdeck.env: %v", err)
+	}
+	got, err = ResolveRuntime("", dir, nilEnv)
+	if err != nil || got != "headless" {
+		t.Fatalf(".flightdeck.env ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_RUNTIME=rex\n"), 0o600); err != nil {
+		t.Fatalf("write .bsq.env: %v", err)
+	}
+	got, err = ResolveRuntime("", dir, nilEnv)
+	if err != nil || got != "rex" {
+		t.Fatalf(".bsq.env ResolveRuntime = (%q, %v), want (\"rex\", nil)", got, err)
+	}
+
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_RUNTIME": "rex",
+		"BSQ_RUNTIME":        "HEADLESS",
+	})
+	got, err = ResolveRuntime("", dir, env)
+	if err != nil || got != "headless" {
+		t.Fatalf("BSQ_RUNTIME ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
+	}
+
+	got, err = ResolveRuntime("REX", dir, env)
+	if err != nil || got != "rex" {
+		t.Fatalf("explicit ResolveRuntime = (%q, %v), want (\"rex\", nil)", got, err)
+	}
+
+	if _, err := ResolveRuntime("podman", dir, nilEnv); err == nil {
+		t.Fatal("invalid ResolveRuntime expected error, got nil")
+	}
+}
