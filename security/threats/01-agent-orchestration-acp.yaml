@@ -1,0 +1,166 @@
+zone: agent-orchestration-acp
+title: Agent Orchestration, Headless ACP, PTY Runtime, and Run Ledger
+dfd: security/dfd/03-agent-headless-governance.mmd
+threats:
+  - id: TM-ACP-001
+    title: Indirect Prompt Injection and Goal Hijack via Untrusted Repository Content
+    severity: High
+    stride:
+      - Tampering
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI01
+    csa_maestro:
+      - Foundation Models
+      - Agent Frameworks
+    mitre_attack:
+      - T1059.004
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/acp/client.go:638-670
+      - internal/flightdeck/critic.go:1148-1160
+    description: >
+      Headless agents invoked via acp.Client.Prompt (internal/acp/client.go:638-670)
+      or RunCritic (internal/flightdeck/critic.go:1148-1160) ingest untrusted
+      repository files, PR diffs, and issue comments. Adversarial instructions
+      embedded in diffs or comments can attempt to hijack the agent's objective
+      or trick it into issuing out-of-scope tool calls.
+    mitigation: >
+      Constrain all ACP tool requests through NewGrantPolicyPermissionHandler
+      (internal/acp/client.go:700-748), which evaluates every request against
+      flightdeck.EvaluatePolicy in-process and auto-denies out-of-scope actions
+      without forwarding to a human. Run Critics in read-only plan mode with
+      disallowed write tools (internal/flightdeck/critic.go:618-658).
+    residual_risk: Medium
+
+  - id: TM-ACP-002
+    title: Multi-Location ACP Permission Bypass via RawInput Path Mismatch
+    severity: High
+    stride:
+      - Elevation of Privilege
+      - Tampering
+    owasp_agentic:
+      - ASI02
+    csa_maestro:
+      - Agent Frameworks
+      - Security & Compliance
+    mitre_attack:
+      - T1203
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/acp/client.go:700-718
+      - internal/acp/client.go:750-780
+      - internal/acp/client.go:801-813
+    description: >
+      An ACP server emitting session/request_permission could supply an allowed
+      primary path in RawInput while smuggling a sensitive secondary path inside
+      ToolCall.Locations[1..n], or omit a command field when requesting execution.
+    mitigation: >
+      NewGrantPolicyPermissionHandler iterates every entry in ToolCall.Locations
+      and re-evaluates evaluateACPPolicy via cloneArgsWithFilePath
+      (internal/acp/client.go:707-718, 801-813), rejecting the entire request if
+      any location fails policy. mapACPRequestToTool normalises execute/bash
+      requests to Bash and populates args["command"] from Title if absent
+      (internal/acp/client.go:769-773).
+    residual_risk: Low
+
+  - id: TM-ACP-003
+    title: Headless PTY Environment Inheritance and Terminal Escape Injection
+    severity: High
+    stride:
+      - Information Disclosure
+      - Tampering
+    owasp_agentic:
+      - ASI05
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Agent Frameworks
+    mitre_attack:
+      - T1059.004
+      - T1552.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/runtime/pty_linux.go:109-145
+      - internal/runtime/pty_linux.go:377-398
+      - internal/runtime/osc_tap.go:139-160
+    description: >
+      HeadlessPTYDriver.SpawnBlock launches agent processes in a new session with
+      a controlling Linux PTY (Setsid and Setctty at internal/runtime/pty_linux.go:134-138)
+      and constructs child environment variables via buildBlockEnv
+      (internal/runtime/pty_linux.go:377-398). Malicious child output can emit
+      crafted OSC/CSI escape sequences to spoof approval prompts or corrupt
+      terminal state captured by OSCTap (internal/runtime/osc_tap.go:139).
+    mitigation: >
+      Isolate child environments to explicit allowlisted variables plus
+      session-scoped 0600 tmpfs secrets rather than inheriting host credentials.
+      Sanitise all PTY excerpts through StripANSI and RedactSecrets before
+      rendering in the web console or push notifications
+      (internal/web/approvals.go:736-767).
+    residual_risk: Medium
+
+  - id: TM-ACP-004
+    title: Runaway Agent Loops and Run Ledger Integrity Tampering
+    severity: Medium
+    stride:
+      - Denial of Service
+      - Repudiation
+    owasp_agentic:
+      - ASI08
+    csa_maestro:
+      - Evaluation & Observability
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1499
+    mitre_atlas:
+      - AML.T0029
+    anchors:
+      - internal/ledger/store.go:113-189
+      - internal/ledger/store.go:389-465
+      - internal/flightdeck/orders.go:263-378
+    description: >
+      Unbounded agent retries, standing orders fan-out, or crashed writes could
+      exhaust host CPU/quota or leave truncated JSONL lines in
+      .flightdeck/ledger.jsonl, impairing auditability and recovery briefings.
+    mitigation: >
+      Enforce per-order intervals and timeouts in RunOrders
+      (internal/flightdeck/orders.go:55-75, 263), bound Critic turns with
+      --max-turns 12 and --print-timeout (internal/flightdeck/critic.go:622, 659),
+      and protect ledger writes with advisory flock plus per-envelope CRC32C
+      verification and crash-safe tail repair in Store.Append and
+      scanAndRepairLocked (internal/ledger/store.go:113, 389).
+    residual_risk: Low
+
+  - id: TM-ACP-005
+    title: Inter-Agent Fleet Board Context Poisoning and Message Spoofing
+    severity: High
+    stride:
+      - Spoofing
+      - Tampering
+    owasp_agentic:
+      - ASI06
+      - ASI07
+    csa_maestro:
+      - Agent Ecosystem
+      - Data Operations
+    mitre_attack:
+      - T1565.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/fleet_board.go:27-55
+      - internal/flightdeck/fleet_board.go:101-160
+    description: >
+      Shared message boards (FleetBoardMessage in
+      internal/flightdeck/fleet_board.go:27, 101) persist cross-session
+      dispatches and status updates. A compromised worker or malformed sender
+      identity could inject deceptive instructions into another agent's context
+      window across turns.
+    mitigation: >
+      Enforce strict sender identity tagging on board appends, restrict swarm
+      spawn authority by role in evalSwarmSpawn (internal/flightdeck/policy.go:223-242)
+      so builders cannot spawn peers, and require signed WorktreeGrant
+      verification before any builder acts on dispatched work.
+    residual_risk: Medium

@@ -1,0 +1,133 @@
+zone: grants-hooks-governance
+title: WorktreeGrant Signing, PreToolUse Hooks, Critic, and Merge Queue
+dfd: security/dfd/03-agent-headless-governance.mmd
+threats:
+  - id: TM-GOV-001
+    title: WorktreeGrant HMAC Key Exposure or Unauthorised Role Escalation
+    severity: Critical
+    stride:
+      - Elevation of Privilege
+      - Spoofing
+    owasp_agentic:
+      - ASI03
+    csa_maestro:
+      - Security & Compliance
+      - Agent Frameworks
+    mitre_attack:
+      - T1552.001
+      - T1078
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/grant.go:189-257
+      - internal/flightdeck/grant.go:408-478
+      - internal/flightdeck/policy.go:888-945
+    description: >
+      Builders could attempt to forge .flightdeck/worktree-grant.json to expand
+      allowed_globs or escalate their role to cto/cos by reading the host HMAC
+      signing key (grant.key) or spoofing FLIGHTDECK_ROLE.
+    mitigation: >
+      LoadOrCreateGrantKey stores grant.key with strict 0600 permissions inside a
+      0700 state directory (internal/flightdeck/grant.go:73-74).
+      ResolveEffectiveRole fails closed whenever a grant is missing, expired,
+      outside worktree_root, or has an invalid HMAC-SHA256 signature, and
+      rejects ungranted builder/cto FLIGHTDECK_ROLE values
+      (internal/flightdeck/grant.go:218-257, 450-477). isDeniedCredentialPath
+      blocks all agent reads/writes to grant.key, .ssh, .aws, .netrc, and .env*
+      files (internal/flightdeck/policy.go:888-945).
+    residual_risk: Low
+
+  - id: TM-GOV-002
+    title: Shell Lexer Bypass and Opaque Command Execution in PreToolUse Hooks
+    severity: High
+    stride:
+      - Elevation of Privilege
+      - Tampering
+    owasp_agentic:
+      - ASI05
+    csa_maestro:
+      - Agent Frameworks
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1059.004
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/policy.go:244-260
+      - internal/flightdeck/policy.go:524-573
+      - internal/flightdeck/hook.go:871-958
+    description: >
+      An agent executing shell commands via Bash could attempt command
+      substitution, eval, variable indirection, or mutator commands (cp, mv,
+      chmod, tee) to modify files outside its granted worktree or read host
+      credentials.
+    mitigation: >
+      evalShellExec parses commands with LexShell and denies any opaque shell
+      construct (subshells, backticks, unparsed expansions) immediately
+      (internal/flightdeck/policy.go:244-251). checkCommandCredentials,
+      checkWildcardBind, and checkBuilderShell inspect every parsed command and
+      mutator target path against grant globs and protected control-plane
+      patterns (internal/flightdeck/policy.go:256-260, 524-573, 818-886).
+    residual_risk: Medium
+
+  - id: TM-GOV-003
+    title: Rogue Builder Autonomy and Critic Anti-Falsification Evasion
+    severity: High
+    stride:
+      - Repudiation
+      - Tampering
+    owasp_agentic:
+      - ASI10
+    csa_maestro:
+      - Evaluation & Observability
+      - Security & Compliance
+    mitre_attack:
+      - T1562.001
+    mitre_atlas:
+      - AML.T0048
+    anchors:
+      - internal/flightdeck/critic.go:595-667
+      - internal/flightdeck/critic.go:705-715
+      - internal/flightdeck/policy.go:185-203
+    description: >
+      A builder could attempt to self-approve its own PR, weaken tests to pass
+      verification, or replay a stale Critic verdict after pushing additional
+      commits.
+    mitigation: >
+      EvaluatePolicy denies repo writes for Critic, CTO, CoS, and PM roles
+      (internal/flightdeck/policy.go:185-203), and BuildAgyCriticCommand /
+      BuildClaudeCriticCommand run Critics in isolated read-only mode with
+      FLIGHTDECK_ROLE=critic (internal/flightdeck/critic.go:595-667).
+      VerifyVerdictFreshness binds every CriticVerdict to the exact base/head
+      DiffSHA (internal/flightdeck/critic.go:705-715).
+    residual_risk: Low
+
+  - id: TM-GOV-004
+    title: Merge Queue TOCTOU Race Between Verification and PR Landing
+    severity: High
+    stride:
+      - Tampering
+      - Repudiation
+    owasp_agentic:
+      - ASI02
+    csa_maestro:
+      - Security & Compliance
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1565.002
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/mq.go:866-896
+      - internal/flightdeck/verify_land.go:115-200
+    description: >
+      Between Critic/CI verification and final merge execution, a compromised
+      actor or race condition could push an unreviewed commit to the PR head
+      branch, causing unverified code to land on main.
+    mitigation: >
+      BuildGHMergeArgs enforces --match-head-commit with the verified HeadSHA on
+      every gh pr merge invocation and omits --delete-branch so worktrees remain
+      consistent (internal/flightdeck/mq.go:866-886). RunVerifyAndLand tracks
+      PR head SHA and bounce attempts end-to-end
+      (internal/flightdeck/verify_land.go:115).
+    residual_risk: Low

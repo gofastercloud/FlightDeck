@@ -1,0 +1,239 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "bordersquirrel-threat-model",
+          "version": "1.0.0",
+          "informationUri": "https://github.com/gofastercloud/bordersquirrel",
+          "rules": [
+            {
+              "id": "TM-ACP-001",
+              "name": "IndirectPromptInjectionACP",
+              "shortDescription": { "text": "Indirect prompt injection and goal hijack via untrusted repository content (ASI01, AML.T0051.000)" }
+            },
+            {
+              "id": "TM-ACP-002",
+              "name": "MultiLocationACPBypass",
+              "shortDescription": { "text": "Multi-location ACP permission bypass via RawInput path mismatch (ASI02, T1203)" }
+            },
+            {
+              "id": "TM-ACP-003",
+              "name": "HeadlessPTYEnvAndEscapeInjection",
+              "shortDescription": { "text": "Headless PTY environment inheritance and terminal escape injection (ASI05, T1059.004)" }
+            },
+            {
+              "id": "TM-ACP-004",
+              "name": "RunawayLoopsAndLedgerIntegrity",
+              "shortDescription": { "text": "Runaway agent loops and run ledger integrity tampering (ASI08, T1499)" }
+            },
+            {
+              "id": "TM-ACP-005",
+              "name": "FleetBoardContextPoisoning",
+              "shortDescription": { "text": "Inter-agent fleet board context poisoning and message spoofing (ASI06, ASI07, T1565.001)" }
+            },
+            {
+              "id": "TM-GOV-001",
+              "name": "WorktreeGrantKeyAndRoleEscalation",
+              "shortDescription": { "text": "WorktreeGrant HMAC key exposure or unauthorised role escalation (ASI03, T1552.001)" }
+            },
+            {
+              "id": "TM-GOV-002",
+              "name": "ShellLexerOpaqueBypass",
+              "shortDescription": { "text": "Shell lexer bypass and opaque command execution in PreToolUse hooks (ASI05, T1059.004)" }
+            },
+            {
+              "id": "TM-GOV-003",
+              "name": "RogueBuilderAndCriticEvasion",
+              "shortDescription": { "text": "Rogue builder autonomy and Critic anti-falsification evasion (ASI10, T1562.001)" }
+            },
+            {
+              "id": "TM-GOV-004",
+              "name": "MergeQueueTOCTOURace",
+              "shortDescription": { "text": "Merge Queue TOCTOU race between verification and PR landing (ASI02, T1565.002)" }
+            },
+            {
+              "id": "TM-WEB-001",
+              "name": "WebConsoleDNSRebindingCSRF",
+              "shortDescription": { "text": "DNS rebinding, Host spoofing, and CSRF on Web Console (ASI09, T1190)" }
+            },
+            {
+              "id": "TM-WEB-002",
+              "name": "WebAuthnStepUpReplay",
+              "shortDescription": { "text": "WebAuthn step-up replay, origin spoofing, or cloned authenticator (ASI09, T1556)" }
+            },
+            {
+              "id": "TM-WEB-003",
+              "name": "DeceptiveApprovalExcerptTOCTOU",
+              "shortDescription": { "text": "Deceptive approval excerpts and terminal TOCTOU resolution (ASI09, T1036)" }
+            },
+            {
+              "id": "TM-WEB-004",
+              "name": "FileBrowsePathTraversal",
+              "shortDescription": { "text": "Path traversal and credential disclosure via PWA File Browse API (ASI02, T1083)" }
+            },
+            {
+              "id": "TM-WEB-005",
+              "name": "WebPushSSRFAndLeakage",
+              "shortDescription": { "text": "SSRF via push subscription endpoints or secret leakage in payloads (ASI02, T1090)" }
+            },
+            {
+              "id": "TM-EXT-001",
+              "name": "OrgPackSupplyChainSymlink",
+              "shortDescription": { "text": "Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04, T1195.002)" }
+            },
+            {
+              "id": "TM-EXT-002",
+              "name": "GitHubAppKeyAndTokenScope",
+              "shortDescription": { "text": "GitHub App private key exposure or over-scoped installation tokens (ASI03, T1552.004)" }
+            },
+            {
+              "id": "TM-EXT-003",
+              "name": "RemoteRexRPCInjection",
+              "shortDescription": { "text": "Remote Rex RPC command injection and transient transport failure (ASI05, T1059.004)" }
+            },
+            {
+              "id": "TM-HCP-001",
+              "name": "PrincipalHeaderSpoofing",
+              "shortDescription": { "text": "Principal header spoofing (X-BSQ-Principal / Tailscale-User-Login) without trusted proxy (ASI03, T1078)" }
+            },
+            {
+              "id": "TM-HCP-002",
+              "name": "TmpfsSecretSymlinkAndLeakage",
+              "shortDescription": { "text": "Hosted 0600 tmpfs secret mount symlink race or child process exfiltration (ASI03, T1552.001)" }
+            },
+            {
+              "id": "TM-HCP-003",
+              "name": "PublicTailscaleFunnelExposure",
+              "shortDescription": { "text": "Accidental public Tailscale Funnel exposure with unauthenticated local mode (ASI10, T1190)" }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "TM-ACP-001",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Untrusted repo content ingested via acp.Client.Prompt / RunCritic can attempt indirect prompt injection (ASI01). Mitigated by NewGrantPolicyPermissionHandler and read-only Critic plan mode." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/acp/client.go" }, "region": { "startLine": 638 } } }]
+        },
+        {
+          "ruleId": "TM-ACP-002",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Multi-location ACP permission requests could smuggle out-of-scope paths in Locations[1..n] (ASI02). Mitigated by iterating all Locations through evaluateACPPolicy." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/acp/client.go" }, "region": { "startLine": 700 } } }]
+        },
+        {
+          "ruleId": "TM-ACP-003",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Headless Linux PTY child env inheritance and OSC/CSI escape sequences (ASI05). Mitigated by explicit buildBlockEnv allowlist and SanitiseExcerpt ANSI/secret stripping." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/runtime/pty_linux.go" }, "region": { "startLine": 109 } } }]
+        },
+        {
+          "ruleId": "TM-ACP-004",
+          "level": "warning",
+          "message": { "text": "Medium (Residual: Low) — Runaway agent loops or crashed ledger writes (ASI08). Mitigated by RunOrders timeouts, Critic --max-turns 12, flock, and CRC32C tail repair." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/ledger/store.go" }, "region": { "startLine": 113 } } }]
+        },
+        {
+          "ruleId": "TM-ACP-005",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Inter-agent Fleet Board context poisoning and message spoofing (ASI06, ASI07). Mitigated by role-restricted evalSwarmSpawn and WorktreeGrant verification." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/fleet_board.go" }, "region": { "startLine": 101 } } }]
+        },
+        {
+          "ruleId": "TM-GOV-001",
+          "level": "error",
+          "message": { "text": "Critical (Residual: Low) — WorktreeGrant HMAC key exposure or role spoofing (ASI03). Mitigated by 0600 grant.key, fail-closed ResolveEffectiveRole, and isDeniedCredentialPath." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/grant.go" }, "region": { "startLine": 218 } } }]
+        },
+        {
+          "ruleId": "TM-GOV-002",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Shell lexer bypass or opaque command execution in PreToolUse hooks (ASI05). Mitigated by LexShell HasOpaque denial and mutator target path inspection." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/policy.go" }, "region": { "startLine": 244 } } }]
+        },
+        {
+          "ruleId": "TM-GOV-003",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Rogue builder self-approval or Critic verdict replay (ASI10). Mitigated by read-only Critic role enforcement and DiffSHA binding in VerifyVerdictFreshness." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/critic.go" }, "region": { "startLine": 705 } } }]
+        },
+        {
+          "ruleId": "TM-GOV-004",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Merge Queue TOCTOU race between verification and PR landing (ASI02). Mitigated by --match-head-commit in BuildGHMergeArgs." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/mq.go" }, "region": { "startLine": 866 } } }]
+        },
+        {
+          "ruleId": "TM-WEB-001",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — DNS rebinding, Host spoofing, and CSRF on Web Console (ASI09). Mitigated by HardeningMiddleware Host/Origin allowlists and strict application/json checks." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/middleware.go" }, "region": { "startLine": 187 } } }]
+        },
+        {
+          "ruleId": "TM-WEB-002",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — WebAuthn step-up replay or cloned authenticator (ASI09). Mitigated by single-use nonce consumption, bound challenge, P-256 verification, and sign_count monotonicity." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/webauthn.go" }, "region": { "startLine": 424 } } }]
+        },
+        {
+          "ruleId": "TM-WEB-003",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Deceptive approval excerpts and terminal TOCTOU resolution (ASI09). Mitigated by SanitiseExcerpt and live StateSeq/HeadSHA verification in ApprovalEngine.Resolve." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/approvals.go" }, "region": { "startLine": 421 } } }]
+        },
+        {
+          "ruleId": "TM-WEB-004",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Path traversal and credential disclosure via File Browse API (ASI02). Mitigated by ValidateDocPath whitelist, credential denylist, and isWithinResolvedRoot." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/browse.go" }, "region": { "startLine": 63 } } }]
+        },
+        {
+          "ruleId": "TM-WEB-005",
+          "level": "warning",
+          "message": { "text": "Medium (Residual: Low) — SSRF via push endpoints or secret leakage in push payloads (ASI02). Mitigated by ValidateEndpoint, disabled redirects, RFC 8291 ECE, and 0600 VAPID keys." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/webpush/sender.go" }, "region": { "startLine": 177 } } }]
+        },
+        {
+          "ruleId": "TM-EXT-001",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, pathWithinRoot, and non-weakening policy merges." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/org_pack.go" }, "region": { "startLine": 53 } } }]
+        },
+        {
+          "ruleId": "TM-EXT-002",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — GitHub App private key exposure or over-scoped installation tokens (ASI03). Mitigated by verifyStrict0600File and role/repo-scoped GHAppTokenSource." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/gh_app.go" }, "region": { "startLine": 536 } } }]
+        },
+        {
+          "ruleId": "TM-EXT-003",
+          "level": "error",
+          "message": { "text": "High (Residual: Medium) — Remote Rex RPC command injection and transient transport failure (ASI05). Mitigated by sanitiseRPCID, shellQuote, atomic temp-file traps, and block cleanup." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/rex_remote.go" }, "region": { "startLine": 564 } } }]
+        },
+        {
+          "ruleId": "TM-HCP-001",
+          "level": "error",
+          "message": { "text": "Critical (Residual: Low) — Principal header spoofing (X-BSQ-Principal / Tailscale-User-Login) without trusted proxy (ASI03). Mitigated by loopback-only binding, Trusted Proxy enforcement, and trailer sanitisation." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/auth.go" }, "region": { "startLine": 89 } } }]
+        },
+        {
+          "ruleId": "TM-HCP-002",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Hosted 0600 tmpfs secret mount symlink race or child exfiltration (ASI03). Mitigated by Lstat + O_NOFOLLOW + SameFile + 0600 mode check in LoadSecretEnv." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/secrets.go" }, "region": { "startLine": 201 } } }]
+        },
+        {
+          "ruleId": "TM-HCP-003",
+          "level": "error",
+          "message": { "text": "Critical (Residual: Low) — Accidental public Tailscale Funnel exposure with NoopAuthenticator (ASI10). Mitigated by CheckTailscaleFunnel hard CheckFail in bsq doctor." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/flightdeck/doctor.go" }, "region": { "startLine": 1069 } } }]
+        }
+      ]
+    }
+  ]
+}

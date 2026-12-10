@@ -1,0 +1,105 @@
+zone: hosted-control-plane-boundary
+title: Hosted Control-Plane Architectural Boundaries (X-BSQ-Principal, 0600 Tmpfs, Funnel)
+dfd: security/dfd/01-system-context.mmd
+threats:
+  - id: TM-HCP-001
+    title: Principal Header Spoofing (X-BSQ-Principal / Tailscale-User-Login) Without Trusted Proxy
+    severity: Critical
+    stride:
+      - Spoofing
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI03
+    csa_maestro:
+      - Security & Compliance
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1078
+      - T1550
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/web/auth.go:16-55
+      - internal/web/auth.go:89-132
+      - internal/web/middleware.go:229-246
+    description: >
+      In hosted control-plane deployments, an upstream OIDC/JWT gateway
+      authenticates the user and injects principal identity headers (such as
+      X-BSQ-Principal, analogous to TailscaleWhoIsAuth reading
+      Tailscale-User-Login at internal/web/auth.go:89-132). If the bsq web
+      server is reachable directly without the trusted ingress proxy, any caller
+      could forge identity headers and impersonate another tenant or operator.
+    mitigation: >
+      Bind the local/sandbox bsq web server strictly to loopback (127.0.0.1) so
+      only the local Tailscale Serve daemon or hosted control-plane sidecar
+      proxy can inject identity headers. Enforce Principal.EffectiveOrgID and
+      sanitiseControlChars on BSQ-Approved-By trailers
+      (internal/web/auth.go:27-68), and require explicit Authenticator
+      configuration in AuthMiddleware (internal/web/middleware.go:229-246).
+    residual_risk: Low
+
+  - id: TM-HCP-002
+    title: Hosted 0600 Tmpfs Secret Mount Symlink Race or Child Process Exfiltration
+    severity: High
+    stride:
+      - Information Disclosure
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI03
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Data Operations
+    mitre_attack:
+      - T1552.001
+      - T1055
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/secrets.go:159-183
+      - internal/flightdeck/secrets.go:201-240
+      - internal/flightdeck/secrets.go:140-153
+    description: >
+      Hosted sandboxes mount ephemeral 0600 secrets into tmpfs under
+      $XDG_RUNTIME_DIR/bsq/secrets/<session>.env. A local symlink swap,
+      world-readable file mode, or unredacted JSON marshalling could leak
+      provider API keys or GitHub tokens to untrusted agent subprocesses.
+    mitigation: >
+      LoadSecretEnv verifies the path with os.Lstat (rejecting symlinks and
+      non-regular files), opens with syscall.O_NOFOLLOW, re-checks os.SameFile
+      against fstat, and rejects any mode granting group/other permissions
+      (perm&0o077 != 0) at internal/flightdeck/secrets.go:201-236. SecretBundle
+      redacts all values on JSON marshalling (internal/flightdeck/secrets.go:140-153).
+    residual_risk: Low
+
+  - id: TM-HCP-003
+    title: Accidental Public Tailscale Funnel Exposure with Unauthenticated Local Mode
+    severity: Critical
+    stride:
+      - Information Disclosure
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI10
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Security & Compliance
+    mitre_attack:
+      - T1190
+      - T1133
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/flightdeck/doctor.go:1069-1142
+      - internal/web/auth.go:75-87
+    description: >
+      OSS local deployments default to NoopAuthenticator
+      (internal/web/auth.go:75-87) for zero-friction local/tailnet ergonomics.
+      If an operator enables public Tailscale Funnel targeting the web console
+      port while auth is disabled, the entire public internet gains
+      local-operator access to approvals and terminal sessions.
+    mitigation: >
+      CheckTailscaleFunnel in bsq doctor inspects tailscale funnel status and
+      emits a hard CheckFail diagnostic whenever a public Funnel targets the
+      web port with auth disabled (internal/flightdeck/doctor.go:1069-1135).
+      Require WebAuthn step-up or TailscaleWhoIsAuth whenever external ingress
+      is enabled, without degrading local loopback OSS ergonomics.
+    residual_risk: Low

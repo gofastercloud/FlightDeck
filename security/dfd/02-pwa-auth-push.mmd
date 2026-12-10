@@ -1,0 +1,44 @@
+flowchart LR
+  subgraph tb_pwa_client["Trust Boundary: PWA Client / Browser"]
+    ext_browser(["Tailscale PWA UI"])
+    ext_authenticator(["Device WebAuthn / Face ID"])
+    ext_sw(["Service Worker Push Receiver"])
+  end
+
+  subgraph tb_tailscale_proxy["Trust Boundary: Tailscale Serve / Hosted Ingress"]
+    proc_ts_proxy("Tailscale Serve / Cloud Reverse Proxy")
+  end
+
+  subgraph tb_web_console["Trust Boundary: bsq Web Console (internal/web & internal/webpush)"]
+    proc_hardening("HardeningMiddleware (Host/Origin/CSP/JSON)")
+    proc_auth("AuthMiddleware (Noop / TailscaleWhoIsAuth)")
+    proc_webauthn("WebAuthnGate (P-256 Step-Up & Replay Nonce)")
+    proc_approvals("ApprovalEngine (TOCTOU SHA/Seq Checks & Secret Redaction)")
+    proc_browse("DocBackend (Whitelist & Credential Denylist)")
+    proc_push("webpush.Sender (VAPID JWT & RFC 8291 ECE)")
+    db_webauthn[("WebAuthn Creds (0600 webauthn_creds.json)")]
+    db_vapid[("VAPID Keys & Subs (0600 vapid.json / push_subs.json)")]
+  end
+
+  subgraph tb_push_external["Trust Boundary: External Push Infrastructure"]
+    ext_push_svc(["Vendor Push Service (APNs / FCM / Mozilla)"])
+  end
+
+  subgraph tb_rex_backend["Trust Boundary: Rex / Local Workspace"]
+    proc_rex("Rex / PTY Session & Git Workspace")
+  end
+
+  ext_browser -->|"F01: HTTPS / Tailnet Identity / TLS 1.3"| proc_ts_proxy
+  proc_ts_proxy -->|"F02: HTTP Loopback / Tailscale-User-Login or X-BSQ-Principal / Plaintext Loopback"| proc_hardening
+  proc_hardening -->|"F03: In-Process Go Middleware / Host+Origin+JSON Validated / Local Memory"| proc_auth
+  proc_auth -->|"F04: In-Process Go Handler / Principal Context / Local Memory"| proc_approvals
+  proc_auth -->|"F05: In-Process Go Handler / Principal Context / Local Memory"| proc_browse
+  ext_authenticator -->|"F06: WebAuthn Assertion / P-256 Signature + Bound Nonce / Browser IPC"| ext_browser
+  proc_approvals -->|"F07: In-Process Verification / Single-Use Nonce + SignCount / Local Memory"| proc_webauthn
+  proc_webauthn -->|"F08: File I/O + flock / 0600 Mode / Plaintext"| db_webauthn
+  proc_approvals -->|"F09: Rex CLI / OS User Auth + StateSeq & HeadSHA Check / Plaintext"| proc_rex
+  proc_browse -->|"F10: Read-Only File I/O or Rex CopyFrom / Canonical Root + Denylist / Plaintext"| proc_rex
+  proc_approvals -->|"F11: In-Process Call / Sanitised Excerpt (No Secrets) / Local Memory"| proc_push
+  proc_push -->|"F12: File I/O + flock / 0600 Mode / Plaintext"| db_vapid
+  proc_push -->|"F13: HTTPS POST (No Redirects) / VAPID ES256 + AES-128-GCM ECE / TLS 1.2+"| ext_push_svc
+  ext_push_svc -->|"F14: Push Channel / Encrypted Payload / TLS 1.2+"| ext_sw
