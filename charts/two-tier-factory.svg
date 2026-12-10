@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">BorderSquirrel Two-Tier Factory Architecture</title>
+  <desc>Chief of Staff delegates to a persistent Lean CTO, which spawns isolated Builders guarded by WorktreeGrant and verified by a zero-context Adversarial Critic.</desc>
+  <defs>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+    </marker>
+    <style>
+      .bg { fill: #0f1419; }
+      .panel { fill: #161d24; stroke: #2b3744; stroke-width: 1.5; rx: 12; }
+      .panel-accent { fill: #161d24; stroke: #f59e0b; stroke-width: 2; rx: 12; }
+      .panel-blue { fill: #161d24; stroke: #38bdf8; stroke-width: 1.75; rx: 12; }
+      .panel-green { fill: #161d24; stroke: #10b981; stroke-width: 1.75; rx: 12; }
+      .pill { fill: #1e2730; stroke: #334155; stroke-width: 1; rx: 6; }
+      .pill-amber { fill: rgba(245, 158, 11, 0.14); stroke: #f59e0b; stroke-width: 1; rx: 6; }
+      .pill-green { fill: rgba(16, 185, 129, 0.14); stroke: #10b981; stroke-width: 1; rx: 6; }
+      .h { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 16px; font-weight: 700; fill: #f1f5f9; }
+      .sub { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; font-weight: 500; fill: #94a3b8; }
+      .mono { font-family: "JetBrains Mono", Menlo, monospace; font-size: 11.5px; fill: #f59e0b; }
+      .mono-blue { font-family: "JetBrains Mono", Menlo, monospace; font-size: 11.5px; fill: #38bdf8; }
+      .mono-green { font-family: "JetBrains Mono", Menlo, monospace; font-size: 11.5px; fill: #10b981; }
+      .label { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11px; font-weight: 600; fill: #cbd5e1; }
+      .tier { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="960" height="420" rx="12" />
+
+  <!-- Tier Labels -->
+  <text class="tier" x="34" y="34">TIER 1 · INTERACTIVE</text>
+  <text class="tier" x="330" y="34">TIER 2 · PERSISTENT LEAD</text>
+  <text class="tier" x="640" y="34">ISOLATED EXECUTION &amp; VERIFICATION</text>
+
+  <!-- Tier 1: Chief of Staff (CoS) -->
+  <rect class="panel-accent" x="30" y="52" width="230" height="330" />
+  <rect class="pill-amber" x="48" y="70" width="120" height="24" />
+  <text class="mono" x="60" y="86">orchestrator</text>
+  <text class="h" x="48" y="122">Chief of Staff (CoS)</text>
+  <text class="sub" x="48" y="146">Rex Pane 1 · agy or claude</text>
+  <line x1="48" y1="164" x2="242" y2="164" stroke="#2b3744" stroke-width="1" />
+  <text class="label" x="48" y="190">• Captures intent &amp; constraints</text>
+  <text class="label" x="48" y="214">• Never edits repo files</text>
+  <text class="label" x="48" y="238">• Never runs long builds</text>
+  <text class="label" x="48" y="262">• Stays responsive to human</text>
+  <rect class="pill" x="48" y="294" width="194" height="68" />
+  <text class="mono" x="60" y="318">bsq dash · bsq prs</text>
+  <text class="sub" x="60" y="340">Live status without polling</text>
+
+  <!-- Arrow CoS -> CTO -->
+  <line x1="260" y1="196" x2="322" y2="196" stroke="#f59e0b" stroke-width="2.5" marker-end="url(#arrow-amber)" />
+  <text class="label" x="266" y="184">Brief</text>
+
+  <!-- Tier 2: Lean CTO -->
+  <rect class="panel-blue" x="330" y="52" width="240" height="330" />
+  <rect class="pill" x="348" y="70" width="118" height="24" />
+  <text class="mono-blue" x="360" y="86">/swarm cto</text>
+  <text class="h" x="348" y="122">Lean CTO</text>
+  <text class="sub" x="348" y="146">High-reasoning persistent lead</text>
+  <line x1="348" y1="164" x2="552" y2="164" stroke="#2b3744" stroke-width="1" />
+  <text class="label" x="348" y="190">• Owns architecture &amp; specs</text>
+  <text class="label" x="348" y="214">• Recruits &amp; kills Builders</text>
+  <text class="label" x="348" y="238">• Never reads full PR diffs</text>
+  <text class="label" x="348" y="262">• ~3x lower peak context</text>
+  <rect class="pill" x="348" y="294" width="204" height="68" />
+  <text class="mono-blue" x="360" y="318">Approved by CTO</text>
+  <text class="sub" x="360" y="340">Clean rotation between epics</text>
+
+  <!-- Arrows CTO -> Builders & Critic -->
+  <path d="M 570 130 L 632 100" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrow-blue)" />
+  <path d="M 570 196 L 632 212" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arrow-blue)" />
+  <path d="M 570 280 L 632 326" fill="none" stroke="#10b981" stroke-width="2.2" marker-end="url(#arrow-green)" />
+
+  <!-- Builder 1 -->
+  <rect class="panel" x="640" y="52" width="290" height="98" />
+  <text class="h" x="658" y="82">Builder 1</text>
+  <rect class="pill" x="774" y="64" width="140" height="24" />
+  <text class="mono" x="784" y="80">workspace: share</text>
+  <text class="sub" x="658" y="106">Isolated git worktree + feature PR</text>
+  <text class="mono-green" x="658" y="130">WorktreeGrant: PreToolUse globs</text>
+
+  <!-- Builder 2 -->
+  <rect class="panel" x="640" y="164" width="290" height="98" />
+  <text class="h" x="658" y="194">Builder 2</text>
+  <rect class="pill" x="774" y="176" width="140" height="24" />
+  <text class="mono" x="784" y="192">workspace: share</text>
+  <text class="sub" x="658" y="218">Parallel branch · &lt;~500 lines/PR</text>
+  <text class="mono-green" x="658" y="242">WorktreeGrant: PreToolUse globs</text>
+
+  <!-- Adversarial Critic -->
+  <rect class="panel-green" x="640" y="276" width="290" height="106" />
+  <text class="h" x="658" y="306">Adversarial Critic</text>
+  <rect class="pill-green" x="816" y="288" width="98" height="24" />
+  <text class="mono-green" x="826" y="304">zero-context</text>
+  <text class="sub" x="658" y="330">6-axis rubric + anti-falsification</text>
+  <text class="mono-green" x="658" y="354">bsq review --mode critic</text>
+</svg>

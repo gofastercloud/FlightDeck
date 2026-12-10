@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">BorderSquirrel Verify-and-Land Pipeline</title>
+  <desc>One-command bsq verify-and-land pipeline from feature PR through Adversarial Critic, bisecting Merge Queue, TOCTOU-safe squash merge, and Run Ledger telemetry.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+    </marker>
+    <marker id="arrow-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+    </marker>
+    <style>
+      .bg { fill: #0f1419; }
+      .stage { fill: #161d24; stroke: #2b3744; stroke-width: 1.5; rx: 12; }
+      .stage-amber { fill: #161d24; stroke: #f59e0b; stroke-width: 2; rx: 12; }
+      .stage-green { fill: #161d24; stroke: #10b981; stroke-width: 2; rx: 12; }
+      .badge { fill: #1e2730; stroke: #334155; stroke-width: 1; rx: 6; }
+      .footer { fill: #161d24; stroke: #2b3744; stroke-width: 1.5; rx: 10; }
+      .h { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 15px; font-weight: 700; fill: #f1f5f9; }
+      .sub { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; fill: #94a3b8; }
+      .body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; fill: #cbd5e1; }
+      .mono { font-family: "JetBrains Mono", Menlo, monospace; font-size: 11px; fill: #f59e0b; }
+      .mono-g { font-family: "JetBrains Mono", Menlo, monospace; font-size: 11px; fill: #10b981; }
+      .kicker { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; fill: #f59e0b; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="960" height="420" rx="12" />
+
+  <text class="kicker" x="30" y="34">BSQ VERIFY-AND-LAND &lt;PR#&gt; · DETERMINISTIC LANDING PIPELINE</text>
+
+  <!-- Stage 1: PR Candidate -->
+  <rect class="stage" x="30" y="54" width="196" height="224" />
+  <rect class="badge" x="46" y="70" width="76" height="22" />
+  <text class="mono" x="56" y="85">STAGE 1</text>
+  <text class="h" x="46" y="118">Feature PR</text>
+  <text class="sub" x="46" y="138">Builder worktree</text>
+  <line x1="46" y1="154" x2="210" y2="154" stroke="#2b3744" stroke-width="1" />
+  <text class="body" x="46" y="178">• Scoped diff</text>
+  <text class="body" x="46" y="200">• Pre-push hooks pass</text>
+  <text class="body" x="46" y="222">• bsq lint adapters</text>
+  <text class="mono" x="46" y="256">gh pr create</text>
+
+  <line x1="226" y1="166" x2="256" y2="166" stroke="#f59e0b" stroke-width="2.5" marker-end="url(#arrow)" />
+
+  <!-- Stage 2: Adversarial Critic -->
+  <rect class="stage-amber" x="264" y="54" width="206" height="224" />
+  <rect class="badge" x="280" y="70" width="76" height="22" />
+  <text class="mono" x="290" y="85">STAGE 2</text>
+  <text class="h" x="280" y="118">Adversarial Critic</text>
+  <text class="sub" x="280" y="138">Zero-context cold audit</text>
+  <line x1="280" y1="154" x2="454" y2="154" stroke="#2b3744" stroke-width="1" />
+  <text class="body" x="280" y="178">• 6-axis review rubric</text>
+  <text class="body" x="280" y="200">• Anti-falsification</text>
+  <text class="body" x="280" y="222">• BLOCKING vs ADVISORY</text>
+  <text class="mono" x="280" y="256">bsq review --mode critic</text>
+
+  <!-- Bounce loop arrow -->
+  <path d="M 367 278 C 367 302, 128 302, 128 278" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)" />
+  <text class="sub" x="176" y="308">Bounded bounce loop on BLOCKING findings</text>
+
+  <line x1="470" y1="166" x2="500" y2="166" stroke="#f59e0b" stroke-width="2.5" marker-end="url(#arrow)" />
+
+  <!-- Stage 3: Merge Queue (mq) -->
+  <rect class="stage" x="508" y="54" width="206" height="224" />
+  <rect class="badge" x="524" y="70" width="76" height="22" />
+  <text class="mono" x="534" y="85">STAGE 3</text>
+  <text class="h" x="524" y="118">Merge Queue (mq)</text>
+  <text class="sub" x="524" y="138">Serialised &amp; bisecting</text>
+  <line x1="524" y1="154" x2="698" y2="154" stroke="#2b3744" stroke-width="1" />
+  <text class="body" x="524" y="178">• git merge-tree check</text>
+  <text class="body" x="524" y="200">• Speculative batching</text>
+  <text class="body" x="524" y="222">• Flaky binary bisect</text>
+  <text class="mono" x="524" y="256">bsq mq run --once</text>
+
+  <line x1="714" y1="166" x2="744" y2="166" stroke="#10b981" stroke-width="2.5" marker-end="url(#arrow-g)" />
+
+  <!-- Stage 4: Landed -->
+  <rect class="stage-green" x="752" y="54" width="178" height="224" />
+  <rect class="badge" x="768" y="70" width="76" height="22" />
+  <text class="mono-g" x="778" y="85">STAGE 4</text>
+  <text class="h" x="768" y="118">Safe Squash Land</text>
+  <text class="sub" x="768" y="138">TOCTOU-guarded merge</text>
+  <line x1="768" y1="154" x2="914" y2="154" stroke="#2b3744" stroke-width="1" />
+  <text class="body" x="768" y="178">• CI-green verified</text>
+  <text class="body" x="768" y="200">• Approved by CTO</text>
+  <text class="body" x="768" y="222">• --match-head-commit</text>
+  <text class="mono-g" x="768" y="256">main updated cleanly</text>
+
+  <!-- Bottom Telemetry Bar: Run Ledger -->
+  <rect class="footer" x="30" y="330" width="900" height="64" />
+  <text class="h" x="50" y="358">Run Ledger (.flightdeck/ledger.jsonl)</text>
+  <text class="sub" x="50" y="378">CRC32-verified append-only events · &lt;4k recovery briefings</text>
+  <rect class="badge" x="570" y="344" width="160" height="34" />
+  <text class="mono" x="588" y="366">bsq summary</text>
+  <rect class="badge" x="748" y="344" width="160" height="34" />
+  <text class="mono-g" x="774" y="366">bsq stats</text>
+</svg>
