@@ -2,7 +2,7 @@
 
 - **RFC:** RFC-001
 - **Title:** Hardened Remote Agentic Software Factory
-- **Status:** `Draft — Pending Human Sign-Off`
+- **Status:** `Approved for Wave 0 Execution`
 - **Baseline:** `origin/main` @ `475ce81039794d67b04cfeb70ab6ba3927804a8f` (`475ce81`)
 - **Module:** `github.com/gofastercloud/FlightDeck` (Go `1.24`, stdlib-only, `CGO_ENABLED=0` across `darwin/arm64`, `linux/amd64`, `linux/arm64`)
 - **Primary Validation Testbed:** macOS `FD-PM` controller ↔ `hobby-pi` (`hobby-pi.tapir-draco.ts.net`) ARM64 Linux worker over Tailscale (`rex 1.0.1`, API rev `31`)
@@ -156,7 +156,7 @@ All remote probes were executed non-destructively on **2026-12-10** against `hob
 
 #### Two-Tier Storage Layout
 
-FlightDeck strictly separates **host-scoped secrets/leases/fleet state** (stored outside every Git repository under `$XDG_STATE_HOME/flightdeck/`, defaulting to `~/.local/state/flightdeck/`) from **worktree-local runtime artefacts** (stored under `<workdir>/.flightdeck/`, auto-registered in `.git/info/exclude` so `git status` remains clean).
+FlightDeck strictly separates **host-scoped secrets/leases/fleet state** (stored outside every Git repository under `$XDG_STATE_HOME/flightdeck/`, defaulting to `~/.local/state/flightdeck/`) from **worktree-local runtime artefacts** (stored under `<workdir>/.flightdeck/`, auto-registered via `git rev-parse --git-path info/exclude` rather than `filepath.Join(workdir, ".git", "info", "exclude")`—because `<worktree>/.git` is a gitfile pointing to `--git-common-dir`—so `git status` remains clean).
 
 | Tier | Path | Perms | Owner / Workstream | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
@@ -232,9 +232,9 @@ All new and audited thresholds resolve via `config.go`'s 4-tier precedence (`CLI
 
 Because `rex -S <host> run --wait` prints only the created block ID to `stdout` (verified on `hobby-pi`), and `rex --host <h> exec` / `rex server ls` do not exist in `rex 1.0.1` (`api: revision 31`), all remote command+payload transfers share one RPC envelope:
 
-1. **Execute:** Run `rex -S <host> --timeout <RunTimeout> run -s <anchor-or-scratch> --focus=false --wait -- sh -c 'trap "rm -f /tmp/fd-rpc-<id>.out /tmp/fd-rpc-<id>.err" EXIT; <cmd> > /tmp/fd-rpc-<id>.out.tmp 2> /tmp/fd-rpc-<id>.err && mv /tmp/fd-rpc-<id>.out.tmp /tmp/fd-rpc-<id>.out'`.
+1. **Execute:** Run `rex -S <host> --timeout <RunTimeout> run -s <anchor-or-scratch> --focus=false --wait -- sh -c 'trap "rm -f /tmp/fd-rpc-<id>.out /tmp/fd-rpc-<id>.err" EXIT; <cmd> > /tmp/fd-rpc-<id>.out.tmp 2> /tmp/fd-rpc-<id>.err && mv /tmp/fd-rpc-<id>.out.tmp /tmp/fd-rpc-<id>.out'`. Omit `--keep-open` so `rex 1.0.1` auto-closes the scratch block on exit `0`.
 2. **Transfer:** Fetch `:/tmp/fd-rpc-<id>.out` via atomic `rex -S <host> --timeout <CPTimeout> cp` into a local temp file (`rex cp` guarantees nothing appears at the destination until the full transfer arrives, and requires an active `fs` block).
-3. **Cleanup:** Run a best-effort remote `rm -f /tmp/fd-rpc-<id>.*` sweep on completion/timeout.
+3. **Cleanup & Block-Churn Guard:** Run a best-effort remote `rm -f /tmp/fd-rpc-<id>.*` sweep on completion/timeout. Verify via `session.view` in `doctor --remote` and `rex_remote` tests whether exited RPC blocks linger; if any exited RPC block lingers, issue an immediate `block.close` (or isolate all remote RPC blocks in a dedicated hidden `_fd_rpc` Rex session).
 
 #### Cross-Host Discovery, PM Guardrail Fix & Clock Skew
 
@@ -414,7 +414,7 @@ type WorktreeGrant struct {
 | :--- | :--- | :--- |
 | **Stdin JSON** | `conversationId`, `cwd`, `workspacePaths[]`, `toolCall.{name,args}` | `session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`, `agent_id`, `agent_type` |
 | **Adapter Detection** | `toolCall.name != ""` or `FLIGHTDECK_BACKEND=agy` | `tool_name != ""` or `hook_event_name == "PreToolUse"` or `FLIGHTDECK_BACKEND=claude` |
-| **Allow Output** | `{}\n` on `stdout`, exit `0` | `{}\n` on `stdout`, exit `0` |
+| **Allow Output** | `{}\n` on `stdout`, exit `0` | Empty `stdout` (`""`), exit `0` (canonical zero-opinion allow signal) |
 | **Deny Output** | `{"decision":"deny","reason":"[FlightDeck] ..."}` on `stdout`, exit `0` | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[FlightDeck] ..."}}` on `stdout`, exit `0` |
 | **Reliability** | `<15ms` p99 (`FLIGHTDECK_HOOK_BUDGET`), zero child processes, static fallback `{"decision":"deny","reason":"[FlightDeck] internal serialisation error"}` | Same in-process pure-stdlib engine; guaranteed valid JSON on `stdout` |
 
@@ -456,29 +456,30 @@ type WorktreeGrant struct {
       { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook pre-tool-use" }] }
     ],
     "UserPromptSubmit": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook working" }] }
+      { "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook working" }] }
     ],
     "Stop": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook stop" }] }
+      { "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook stop" }] }
     ],
     "StopFailure": [
       { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook stop-failure" }] }
     ],
     "TeammateIdle": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook teammate-idle" }] }
+      { "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook teammate-idle" }] }
     ],
     "CwdChanged": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook env-sync" }] }
+      { "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook env-sync" }] }
     ],
     "SubagentStart": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook env-sync" }] }
-    ],
-    "WorktreeCreate": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook worktree-create" }] }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "/ABS/PATH/TO/flightdeck hook subagent-start" }] }
     ]
   }
 }
 ```
+
+- **Matcher support:** Only matcher-supporting Claude events (`SessionStart`, `PreToolUse`, `StopFailure`, `SubagentStart`) carry `"matcher": ""`; events without matcher support (`CwdChanged`, `UserPromptSubmit`, `Stop`, `TeammateIdle`, and opt-in `WorktreeCreate`) omit `"matcher"`.
+- **Opt-in `WorktreeCreate` / `WorktreeRemove`:** `WorktreeCreate` is omitted from the default global `~/.claude/settings.json` template because registering it replaces Claude Code's built-in worktree creation. Enable `WorktreeCreate` (paired with `WorktreeRemove` for `PGID` reaping) only when FlightDeck manages the worktree lifecycle: `flightdeck hook worktree-create` must explicitly execute `git -C <cwd> worktree add ...`, write `.flightdeck/worktree-grant.json` and `.env.flightdeck`, and print **only** the raw absolute worktree path to `stdout`.
+- **`$CLAUDE_ENV_FILE` & subagent propagation:** `$CLAUDE_ENV_FILE` is populated only on `SessionStart`, `Setup`, `CwdChanged`, and `FileChanged` (and Claude `Agent` subagents do not fire `SessionStart`), so `SubagentStart` and `WorktreeCreate` must **not** rely on writing `$CLAUDE_ENV_FILE`. Every `$CLAUDE_ENV_FILE` line must use plain `export KEY='val'` syntax. For Claude subagents, `SubagentStart` injects `additionalContext` (port block, scratch dir, and worktree grant context) AND `PreToolUse` on `Bash` prepends `. "<worktree>/.env.flightdeck" && ` via `hookSpecificOutput.updatedInput` whenever `FLIGHTDECK_PORT_BASE` is absent.
 
 `flightdeck doctor` verifies `PreToolUse` registration, absolute executable binary path, and executes a live dry-run `PreToolUse` deny smoke test with a simulated `FLIGHTDECK_ROLE=orchestrator` `edit_file` payload.
 
@@ -506,7 +507,7 @@ Canonical actions (`ActionFileRead`, `ActionFileWrite`, `ActionShellExec`, `Acti
 | **Blast Radius & Ops** | Minimal (1h TTL, single repo + role); requires App registration & `.pem` in `$XDG_STATE_HOME/flightdeck/` | Moderate (30–90d rotation); zero external infra, uses standard `gh` + GitHub UI Rulesets |
 | **Adoption Path** | **Target architecture** layered cleanly on top | **Immediate P0 baseline** deployed today |
 
-**Deterministic `prepare-commit-msg` (`0755`):** `.githooks/prepare-commit-msg` invokes `flightdeck hook prepare-commit-msg "$1" "$2" "$3"`. It reads the active `WorktreeGrant`, strips `\r`, `\n`, and all ASCII control characters (`< 0x20` and `0x7f`) from every value, and injects trailers via:
+**Deterministic `prepare-commit-msg` (`0755`):** `flightdeck up` / worktree setup installs a chaining wrapper hook (or `flightdeck doctor` verifies `core.hooksPath` and chains to any pre-existing `<repo>/.githooks/prepare-commit-msg`) rather than clobbering target-repo hooks, and guards `prepare-commit-msg` to skip when `$2` (`COMMIT_SOURCE`) is `merge` or `squash`. The hook invokes `flightdeck hook prepare-commit-msg "$1" "$2" "$3"`, reads the active `WorktreeGrant`, strips `\r`, `\n`, and all ASCII control characters (`< 0x20` and `0x7f`) from every value, and injects trailers via:
 
 ```text
 git interpret-trailers --in-place \
@@ -632,7 +633,8 @@ Contracts are authored by the CTO before a Builder starts and excluded from Buil
         "static_violations": { "type": "integer", "minimum": 0 },
         "ownership_violations": { "type": "integer", "minimum": 0 },
         "revert_check_ran": { "type": "boolean" },
-        "revert_check_passed": { "type": "boolean" }
+        "revert_check_passed": { "type": "boolean" },
+        "revert_check_outcome": { "type": "string", "enum": ["pass", "fail", "inconclusive_api_addition", "skipped"] }
       }
     },
     "created_at": { "type": "string", "format": "date-time" }
@@ -689,10 +691,11 @@ type BlockingFinding struct {
 }
 
 type AntiFalsificationSummary struct {
-	StaticViolations    int  `json:"static_violations"`
-	OwnershipViolations int  `json:"ownership_violations"`
-	RevertCheckRan      bool `json:"revert_check_ran"`
-	RevertCheckPassed   bool `json:"revert_check_passed"`
+	StaticViolations    int    `json:"static_violations"`
+	OwnershipViolations int    `json:"ownership_violations"`
+	RevertCheckRan      bool   `json:"revert_check_ran"`
+	RevertCheckPassed   bool   `json:"revert_check_passed"`
+	RevertCheckOutcome  string `json:"revert_check_outcome"` // "pass" | "fail" | "inconclusive_api_addition" | "skipped"
 }
 
 type CriticVerdict struct {
@@ -730,14 +733,16 @@ type CriticVerdict struct {
      --print-timeout "$FLIGHTDECK_CRITIC_TIMEOUT" \
      "<critic_prompt>"
    ```
-4. **`claude` invocation** *(documented Claude Code print-mode interface; `claude` is not installed on `hobby-pi`)*:
+4. **`claude` invocation** *(documented Claude Code print-mode interface; `claude` is not installed on `hobby-pi`; enforce `FLIGHTDECK_CRITIC_TIMEOUT` in Go via `exec.CommandContext` because `claude -p` has no `--print-timeout` flag, and set `FLIGHTDECK_ROLE=critic` in `cmd.Env` as a second defence-in-depth layer)*:
    ```bash
-   claude -p \
+   FLIGHTDECK_ROLE=critic claude -p \
      --output-format json \
      --no-session-persistence \
+     --permission-mode dontAsk \
      --json-schema "$(cat /tmp/flightdeck-critic-<task>.schema.json)" \
      --model "$FLIGHTDECK_CRITIC_MODEL" \
-     --allowedTools "Read,Grep,Glob,Bash(go test:*),Bash(go vet:*),Bash(git diff:*),Bash(git status:*)" \
+     --tools "Read,Grep,Glob,Bash" \
+     --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,Agent" \
      --max-turns 12 \
      "<critic_prompt>"
    ```
@@ -747,7 +752,7 @@ type CriticVerdict struct {
 - **Layer 1 (Deterministic Go pre-checks, zero LLM cost):**
   1. *Ownership & forbidden paths:* Every file in `git diff --name-only <base>..<head>` must match `owned_paths` and exclude `forbidden_paths` (plus `.flightdeck/contracts/*` and `.flightdeck/verdicts/*`).
   2. *Static diff-line scanner (`git diff -U0`):* Flags skipped tests (`t.Skip(`, `t.SkipNow(`, `t.Skipf(`, `xit(`, `it.skip(`, `@pytest.mark.skip`), tautologies (`assert.True(t, true)`, `assert.Equal(t, x, x)`, `if false { t.Fatal`), net-negative assertion counts in modified tests, and stubbed exported handlers (`return nil`, `// TODO`).
-  3. *Deterministic Revert-Check (`FLIGHTDECK_CRITIC_REVERT_CHECK=true`):* When both `prodFiles` and `testFiles` changed, restore `prodFiles` to `<base>` (`git checkout <base> -- <prodFiles...>`) in the detached worktree while keeping the Builder's tests intact, then run `required_checks`. If all checks still **PASS**, the tests do not falsify the production change (`REVERT_CHECK_FAILED`).
+  3. *Deterministic Revert-Check (`FLIGHTDECK_CRITIC_REVERT_CHECK=true`, `critic_antifalsify.go`):* When both `prodFiles` and `testFiles` changed, restore `prodFiles` to `<base>` (`git checkout <base> -- <prodFiles...>`) in the detached worktree while keeping the Builder's tests intact, then run `required_checks`. Distinguish compilation/build failure from test assertion failure: if the reverted tree fails to compile (`[build failed]` / compiler exit before test binary execution), classify `revert_check_outcome` as `inconclusive_api_addition` (`skip`, NOT automatic `PASS`, `revert_check_passed = false`) and instruct the Layer 2 LLM Critic to explicitly audit assertion quality on newly added symbols. Only treat a clean test compile plus non-zero test assertion exit as deterministic `pass` (`revert_check_outcome = "pass"`, `revert_check_passed = true`). If all checks still **PASS** against the reverted production code, classify `revert_check_outcome = "fail"` (`revert_check_passed = false`) and emit `REVERT_CHECK_FAILED`.
 - **Layer 2 (Adversarial LLM Critic):** Executes `required_checks`, verifies positive and negative/error-path coverage for each `behavioral_assertions` item, and flags mocked core invariants or swallowed errors (`_ = ...`).
 
 #### Quantitative Token Economics Projection (15-PR Wave)
@@ -780,7 +785,7 @@ stateDiagram-v2
     READY_FOR_MQ --> [*]
 ```
 
-- **Diff-SHA staleness check:** Recomputed before `READY_FOR_MQ` and `gh pr merge`; any mismatch invalidates the verdict (`STALE_VERDICT`).
+- **Diff-SHA staleness check & TOCTOU guard:** Recomputed before `READY_FOR_MQ` and `gh pr merge`; any mismatch invalidates the verdict (`STALE_VERDICT`). Every `gh pr merge` invocation in `internal/flightdeck/mq.go` must also pass `--match-head-commit <verified-head-sha>` (Section 3.4) so GitHub atomically rejects the merge server-side if the PR tip moved past the Critic/MQ-verified SHA.
 - **Exhaustion Escalation Card:** At `attempt >= K` (`FLIGHTDECK_CRITIC_MAX_ATTEMPTS = 3`), FlightDeck posts the 4-line Escalation Card (`[escalate] critic-exhausted`) to `@cto` / `@coordinator`.
 - **`review` & `retro` integration:** `flightdeck review --mode critic` renders the latest verdict receipt in a floating Rex layer; `flightdeck retro` populates `RetroSwarm.CriticSummary` (runs, first-pass rate, anti-falsification catches, token/duration totals).
 
@@ -837,7 +842,7 @@ type MQStore struct {
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED: "mq enqueue (Critic PASS verified)"
-    QUEUED --> PRECHECK: "git merge-tree --write-tree against base"
+    QUEUED --> PRECHECK: "git merge-tree --write-tree --no-messages --name-only -z"
     PRECHECK --> EJECTED: "exit 1 (text conflict) -> notify Builder"
     PRECHECK --> BATCH_VERIFY: "exit 0 -> assemble clean non-overlapping batch"
     BATCH_VERIFY --> LANDING: "all checks PASS -> merge batch"
@@ -852,8 +857,8 @@ stateDiagram-v2
 
 #### Zero-Worktree Pre-Check, Speculative Integration Ref & Binary Bisect
 
-1. **Pre-check (`git >= 2.38`):** Run `git merge-tree --write-tree --no-messages <base-oid> <branch-oid>`. Exit `0` yields the clean `<tree-oid>`; exit `1` extracts conflicted files, transitions to `EJECTED`, and notifies the Builder without touching any working tree.
-2. **Speculative batch (`FLIGHTDECK_MQ_BATCH_SIZE = 4`):** Fold clean PRs sequentially via `git merge-tree --write-tree` + `git commit-tree` (holding any PR that conflicts with an earlier queued PR for the next batch), update `refs/flightdeck/mq/batch-<id>`, check out a single detached `/tmp/flightdeck-mq-<id>` worktree, and run `RunChecks` (`DetectTestCommand` + `go vet ./... && go test -race -count=1 ./...` where `go.mod` exists, bounded by `FLIGHTDECK_MQ_VERIFY_TIMEOUT`). Always clean up the worktree and ref.
+1. **Pre-check (`git >= 2.38`):** Run `git merge-tree --write-tree --no-messages --name-only -z <base-oid> <branch-oid>`. Parse NUL-delimited (`\0`) stdout strictly: token 1 = `<tree-oid>`, and subsequent NUL-delimited tokens = exact unquoted conflicting file paths with zero `core.quotePath` escaping bugs. Exit `0` yields the clean `<tree-oid>`; exit `1` extracts conflicted files, transitions to `EJECTED`, and notifies the Builder without touching any working tree.
+2. **Speculative batch (`FLIGHTDECK_MQ_BATCH_SIZE = 4`):** Fold clean PRs sequentially via `git merge-tree --write-tree --no-messages --name-only -z <base> <branch>` + `git commit-tree` (holding any PR that conflicts with an earlier queued PR for the next batch), update `refs/flightdeck/mq/batch-<id>`, check out a single detached `/tmp/flightdeck-mq-<id>` worktree, and run `RunChecks` (`DetectTestCommand` + `go vet ./... && go test -race -count=1 ./...` where `go.mod` exists, bounded by `FLIGHTDECK_MQ_VERIFY_TIMEOUT`). Always clean up the worktree and ref.
 3. **Flaky guard & binary-bisect (`bisectBatch(baseOID, B)`):**
    - Re-run failing check up to `FLIGHTDECK_MQ_FLAKY_RETRIES` (`1`) times; if it passes on retry, record `FLAKY_PASS` and proceed.
    - Base case `len(B) == 1`: failure proves `B[0]` is a **single bad PR** → `eject(B[0])`.
@@ -865,8 +870,8 @@ stateDiagram-v2
 
 #### Landing, Trailers, `human-approval` Partitioning & TUI Surfaces
 
-- **Merge & trailer preservation:** Post `gh pr comment <N> --body "Approved by CTO"` (`prs.go:105`). Because `--squash` and `--rebase` (`FLIGHTDECK_MQ_MERGE_METHOD`, default `squash`) rewrite the SHA on `origin/main`, refresh `baseOID` via `git fetch origin <base>` after each land. **Omit `--delete-branch`** on `gh pr merge` for `workspace: "share"` worktrees. Pass `--body` on `--squash` to preserve `FlightDeck-Run`, `FlightDeck-Role`, `FlightDeck-Task`, and `FlightDeck-Critic` trailers. Under `FLIGHTDECK_MERGE_POLICY=ci-green`, poll `gh pr checks <N>` every `FLIGHTDECK_MQ_CHECK_INTERVAL` (`15s`) before merging.
-- **`human-approval` partitioning:** Compute `blockedPaths` = union of `OwnedPaths` and `ChangedFiles` for pending `NeedsHumanAppr` PRs ahead in the queue. Downstream `PR_k` bypasses into the active batch iff `PR_k.ChangedFiles ∩ blockedPaths == ∅` and `git merge-tree --write-tree` exits `0`.
+- **Merge, TOCTOU guard & trailer preservation:** Post `gh pr comment <N> --body "Approved by CTO"` (`prs.go:105`). Every `gh pr merge` invocation in `internal/flightdeck/mq.go` must pass `--match-head-commit <verified-head-sha>` so GitHub atomically rejects the merge server-side if the PR tip moved past the Critic/MQ-verified SHA (complementing Section 3.3's `Diff-SHA` staleness check). Because `--squash` and `--rebase` (`FLIGHTDECK_MQ_MERGE_METHOD`, default `squash`) rewrite the SHA on `origin/main`, refresh `baseOID` via `git fetch origin <base>` after each land. **Omit `--delete-branch`** on `gh pr merge` for `workspace: "share"` worktrees. Pass `--body` on `--squash` to preserve `FlightDeck-Run`, `FlightDeck-Role`, `FlightDeck-Task`, and `FlightDeck-Critic` trailers. Under `FLIGHTDECK_MERGE_POLICY=ci-green`, poll `gh pr checks <N>` every `FLIGHTDECK_MQ_CHECK_INTERVAL` (`15s`) before merging.
+- **`human-approval` partitioning:** Compute `blockedPaths` = union of `OwnedPaths` and `ChangedFiles` for pending `NeedsHumanAppr` PRs ahead in the queue. Downstream `PR_k` bypasses into the active batch iff `PR_k.ChangedFiles ∩ blockedPaths == ∅` and `git merge-tree --write-tree --no-messages --name-only -z <base> <branch>` exits `0`.
 - **Ejected feedback & TUI:** Post `@<BuilderName> [mq:ejected]` with `ConflictFiles` and `summariseTestFailure` output (escalating to `@cto [escalate]` if the Builder was already killed). Add `CriticBadge`/`MQBadge` to `prs.go`, a 2-line `MERGE QUEUE` strip to `dash/render.go`, `MergeQueue`/`CriticStats` to `dash/json.go`, and `review --mode mq`.
 
 ---
@@ -986,18 +991,19 @@ type PortLease struct {
 #### Dual-Backend Parity & Loopback-Only Enforcement
 
 - **Rex Process Env:** `BuildSessionCreateRequest` and worker launch helpers inject `FLIGHTDECK_PORT_*`, `FLIGHTDECK_WORKTREE_SLOT`, and `FLIGHTDECK_SCRATCH_DIR`.
-- **Claude Code (`$CLAUDE_ENV_FILE`):** `SessionStart`, `CwdChanged`, `SubagentStart`, and `WorktreeCreate` hooks append `export FLIGHTDECK_PORT_BASE=...` lines to `$CLAUDE_ENV_FILE`.
-- **Antigravity (`agy`):** Writes `.env.flightdeck` (excluded via `.git/info/exclude`) in `WorktreeRoot` and advertises assigned ports in the `SessionStart` `systemMessage`.
+- **Claude Code (`$CLAUDE_ENV_FILE` & subagent propagation):** `$CLAUDE_ENV_FILE` is populated only on `SessionStart`, `Setup`, `CwdChanged`, and `FileChanged` (and Claude `Agent` subagents do not fire `SessionStart`), so `SubagentStart` and `WorktreeCreate` must **not** rely on writing `$CLAUDE_ENV_FILE`. Every `$CLAUDE_ENV_FILE` line must use plain `export KEY='val'` syntax (`export FLIGHTDECK_PORT_BASE='...'`). For Claude subagents, `SubagentStart` injects `additionalContext` AND `PreToolUse` on `Bash` prepends `. "<worktree>/.env.flightdeck" && ` via `hookSpecificOutput.updatedInput` whenever `FLIGHTDECK_PORT_BASE` is absent. Opt-in `WorktreeCreate` (omitted from default `~/.claude/settings.json`; paired with `WorktreeRemove` for `PGID` reaping) runs `git -C <cwd> worktree add ...`, writes `.flightdeck/worktree-grant.json` + `.env.flightdeck`, and prints **only** the raw absolute worktree path to `stdout`.
+- **Antigravity (`agy`):** Writes `.env.flightdeck` (excluded via `git rev-parse --git-path info/exclude`, never `filepath.Join(workdir, ".git", "info", "exclude")`, because `<worktree>/.git` is a gitfile pointing to `--git-common-dir`) in `WorktreeRoot` and advertises assigned ports in the `SessionStart` `systemMessage`.
 - **Loopback + `rex forward`:** Servers bind exclusively to `127.0.0.1` / `[::1]` and expose remote access via `rex forward <new|open|share>`. When `FLIGHTDECK_ALLOW_WILDCARD_BIND=false`, `PreToolUse` denies `--host 0.0.0.0`, `--bind 0.0.0.0`, `-H 0.0.0.0`, `0.0.0.0:<port>`, and `[::]:<port>`.
 
-#### Deterministic Portable `PGID` Orphan Reaper (`internal/flightdeck/reaper_unix.go`)
+#### Deterministic Portable `PGID` Orphan Reaper (`internal/flightdeck/reaper_unix.go`, `reaper_linux.go`, `reaper_darwin.go`)
 
-Triggered on worktree teardown (`WorktreeRemove`), `RunReset`, and `RunUp` reconciliation using pure-stdlib `syscall.Kill` / `syscall.Getpgid` / `Setpgid: true` (identical across `darwin/arm64`, `linux/amd64`, `linux/arm64`, zero `/proc` dependency):
-1. Guard `pgid > 1 && pgid != os.Getpgrp()`.
+Triggered on worktree teardown (`WorktreeRemove`), `RunReset`, and `RunUp` reconciliation using pure-stdlib `syscall.Kill` / `syscall.Getpgid` / `Setpgid: true`:
+1. Guard `pgid > 1 && pgid != os.Getpgrp()` **and** explicitly forbid `PortLease.PGID` from ever matching the `orchestrator`, `dash`, `prs`, or `tests` Rex block `PGID`s (`pgid != orchestratorPGID` and `pgid != dashPGID/prsPGID/testsPGID`).
 2. Send `syscall.Kill(-pgid, syscall.SIGTERM)`.
 3. Poll every `50ms` up to `FLIGHTDECK_REAP_GRACE` (`2s`) until `syscall.Kill(-pgid, 0) == syscall.ESRCH`.
 4. Send `syscall.Kill(-pgid, syscall.SIGKILL)` if still alive.
-5. Remove `FLIGHTDECK_SCRATCH_DIR` and release the `PortLease` under `Flock`.
+5. **Mandatory secondary port-owner sweep:** After `ReapProcessGroup`, live-probe `127.0.0.1` across `[BasePort, BasePort+Stride)`. If any port remains bound, resolve the owning socket inode/PID via `/proc/net/tcp` + `/proc/<pid>/fd` (Linux / `hobby-pi` in `reaper_linux.go`) or `lsof -ti tcp:<port>` (macOS in `reaper_darwin.go`) and terminate only that listener PID before releasing the lease.
+6. Remove `FLIGHTDECK_SCRATCH_DIR` and release the `PortLease` under `Flock`.
 
 ---
 
@@ -1010,7 +1016,7 @@ Triggered on worktree teardown (`WorktreeRemove`), `RunReset`, and `RunUp` recon
 | 3 | **Critic 3-strike loop exhaustion** | 3 consecutive `CRITIC_VERDICT` events with `verdict="FAIL"` for the same `TaskID`. | 1. Halt Builder retries immediately (`attempt >= K`).<br>2. Preserve branch and `.flightdeck/verdicts/` receipts.<br>3. Emit OSC 7501 `state=blocked:kind=permission` and post 4-line Escalation Card to `@cto` / `@coordinator`. | `CRITIC_VERDICT` ×3 → `ESCALATION_OPENED` (`trigger="critic_3_strike"`). |
 | 4 | **Bisect conflict with gated `human-approval` PR** | `mq` pre-check or bisect hits conflict against a pending `NeedsHumanAppr` PR. | 1. Leave the `human-approval` PR untouched.<br>2. Park only overlapping downstream PRs (`ChangedFiles ∩ blockedPaths != ∅`); allow disjoint downstream PRs to bypass and land.<br>3. Notify `@coordinator` / `FD-PM` with `ConflictFiles` and PR dependency. | `ESCALATION_OPENED` (`trigger="mq_conflict_gated_pr"`); parked PR resumes automatically once gated PR lands. |
 | 5 | **`hobby-pi` reboot recovery** | Host reboot kills `rex` server/panes; `flightdeck up` / `systemd` restarts FlightDeck. | 1. `RunUp` replays `ledger.snapshot.json` + `ledger.jsonl` (repairing any torn tail).<br>2. Reconciles `git worktree list`, `gh pr list`, and `port-leases.json` (reaping dead/orphaned `PGID`s).<br>3. Recreates missing Rex panes and injects `<4k`-token Recovery Briefing into `orchestrator`. | `SESSION_STARTED` + `PANE_RESET` (`reason="host_reboot"`). |
-| 6 | **Runaway background daemon port leaks** | Builder/test crash leaves background server bound to worktree port. | 1. On `RunReset`, `WorktreeRemove`, or `RunUp`, look up `PortLease.PGID`.<br>2. Run `ReapProcessGroup` (`SIGTERM` → `2s` grace → `SIGKILL`).<br>3. Remove scratch dir and release `PortLease` under `Flock`; `AcquirePortLease` live-probes `127.0.0.1` across the full stride before re-issuing. | Prevents `EADDRINUSE` across waves; `PORT_RELEASED` recorded. |
+| 6 | **Runaway background daemon port leaks** | Builder/test crash leaves background server bound to worktree port. | 1. On `RunReset`, `WorktreeRemove`, or `RunUp`, look up `PortLease.PGID` (verifying it does not match `orchestrator`/`dash`/`prs`/`tests` Rex block `PGID`s).<br>2. Run `ReapProcessGroup` (`SIGTERM` → `2s` grace → `SIGKILL`), then run the mandatory secondary port-owner sweep across `[BasePort, BasePort+Stride)` on `127.0.0.1` (`/proc/net/tcp` + `/proc/<pid>/fd` on Linux, `lsof -ti tcp:<port>` on macOS) to terminate only any remaining listener PID.<br>3. Remove scratch dir and release `PortLease` under `Flock`; `AcquirePortLease` live-probes `127.0.0.1` across the full stride before re-issuing. | Prevents `EADDRINUSE` across waves; `PORT_RELEASED` recorded. |
 
 ---
 
@@ -1018,29 +1024,30 @@ Triggered on worktree teardown (`WorktreeRemove`), `RunReset`, and `RunUp` recon
 
 All implementation PRs are structured into six dependency-ordered waves with **strictly non-overlapping file ownership within each parallel wave**. Every PR respects FlightDeck's `<~500`-line small-PR discipline where feasible, runs on `workspace: "share"` branches, and verifies with `go vet ./... && go test -race -count=1 ./...` (plus `GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`).
 
-### Wave 0 — Foundation & CI Gate (3 Parallel PRs)
+### Wave 0 — Foundation & CI Gate (4 Parallel PRs)
 
 | PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
 | :--- | :--- | :--- | :--- | :--- |
 | **`PR-0A`** | `.github/workflows/ci.yml` | Lean GitHub Actions CI gate (`go vet`, `go test -race -count=1 ./...` on `ubuntu-latest`, ARM64 `CGO_ENABLED=0` cross-build). | — | `go vet ./... && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...` |
 | **`PR-0B`** | `internal/flightdeck/config.go`, `internal/flightdeck/config_test.go` | Unified config registry for all 40 `FLIGHTDECK_*` keys across `P0.1`–`P3.3` with 4-tier precedence tests. | — | `go test -race -count=1 ./internal/flightdeck -run TestConfig` |
 | **`PR-0C`** | `internal/ledger/types.go`, `internal/ledger/store.go`, `internal/ledger/compact.go`, `internal/ledger/reconcile.go`, `internal/ledger/ledger_test.go` | Pure-stdlib append-only ledger (`O_APPEND`, sibling `.lock` `Flock`, `fsync` policy, `CRC32`, torn-tail repair, atomic snapshot compaction). | — | `go test -race -count=1 ./internal/ledger` |
+| **`PR-0D`** | `internal/flightdeck/rex_remote.go`, `internal/flightdeck/rex_remote_test.go` | `P0.1` unified `rex_remote` RPC envelope (`rex -S <host> run --wait` + `rex cp`, block-churn cleanup/guard). Extracted to Wave 0 to eliminate the hidden compile-time dependency between Wave 1 `PR-1A` and `PR-1B` and keep `PR-1A` lean. | — | `go test -race -count=1 ./internal/flightdeck -run TestRexRemote` |
 
 ### Wave 1 — Remote Transport & Mechanical Policy Core (4 Parallel PRs)
 
 | PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
 | :--- | :--- | :--- | :--- | :--- |
-| **`PR-1A`** | `internal/flightdeck/rex_remote.go`, `rex_remote_test.go`, `fleet_board.go`, `fleet_board_test.go`, `fleet.go`, `fleet_test.go`, `pm.go`, `pm_test.go` | `P0.1` unified `rex_remote` RPC, cross-host discovery, PM guardrail fix, `MsgID`-ACKed Fleet Board, clock-skew tolerance, reconnect backoff. | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(RexRemote\|Fleet\|PM)'` |
-| **`PR-1B`** | `internal/flightdeck/fleet_retro.go`, `fleet_retro_test.go`, `clip.go`, `clip_test.go`, `lua/flightdeck.lua`, `lua_test.go` | `P0.1` remote `clip --host`, streaming `fleet retro --jsonl` with remote temp cleanup, Lua remote server routing. | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(FleetRetro\|Clip\|Lua)'` |
+| **`PR-1A`** | `internal/flightdeck/fleet_board.go`, `fleet_board_test.go`, `fleet.go`, `fleet_test.go`, `pm.go`, `pm_test.go` | `P0.1` cross-host discovery, PM guardrail fix, `MsgID`-ACKed Fleet Board, clock-skew tolerance, reconnect backoff. | `PR-0B`, `PR-0D` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Fleet\|PM)'` |
+| **`PR-1B`** | `internal/flightdeck/fleet_retro.go`, `fleet_retro_test.go`, `clip.go`, `clip_test.go`, `lua/flightdeck.lua`, `lua_test.go` | `P0.1` remote `clip --host`, streaming `fleet retro --jsonl` with remote temp cleanup, Lua remote server routing. | `PR-0B`, `PR-0D` | `go test -race -count=1 ./internal/flightdeck -run 'Test(FleetRetro\|Clip\|Lua)'` |
 | **`PR-1C`** | `internal/flightdeck/grant.go`, `grant_test.go`, `shell_lex.go`, `shell_lex_test.go`, `policy.go`, `policy_test.go` | `P0.2` HMAC-signed `WorktreeGrant`, pure-stdlib shell lexer, role/path/credential/wildcard-bind policy engine. | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Grant\|ShellLex\|Policy)'` |
-| **`PR-1D`** | `internal/flightdeck/ports.go`, `ports_test.go`, `reaper_unix.go`, `reaper_test.go` | `P3.3` contiguous port-block lease allocator (`Flock` + full-stride `127.0.0.1` probe) and portable `PGID` orphan reaper. | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Port\|Reaper)'` |
+| **`PR-1D`** | `internal/flightdeck/ports.go`, `ports_test.go`, `reaper_unix.go`, `reaper_linux.go`, `reaper_darwin.go`, `reaper_test.go` | `P3.3` contiguous port-block lease allocator (`Flock` + full-stride `127.0.0.1` probe), portable `PGID` orphan reaper with Rex-block `PGID` guard, and OS-specific secondary port-owner sweep. | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Port\|Reaper)'` |
 
 ### Wave 2 — Hook Wiring, Doctor Remote, Trailers & Incremental Scanners (4 Parallel PRs)
 
 | PR | Owned Files | Scope & Deliverables | Depends On | Verification Command |
 | :--- | :--- | :--- | :--- | :--- |
 | **`PR-2A`** | `internal/flightdeck/hook.go`, `hook_pretool_test.go`, `backend.go`, `backend_test.go`, `config/hooks.rex-osc7501.json`, `.githooks/prepare-commit-msg` | `P0.2` dual-adapter `PreToolUse`, `prepare-commit-msg` `git interpret-trailers`, `P3.2` `StopFailure`/`TeammateIdle`, `P3.3` `$CLAUDE_ENV_FILE`/`.env.flightdeck` injection. | `PR-0C`, `PR-1C`, `PR-1D` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Hook\|Backend)'` |
-| **`PR-2B`** | `internal/flightdeck/doctor.go`, `doctor_test.go`, `up.go`, `up_layout_test.go` | `P0.1` `doctor --remote`, `P0.2` abs-path + dry-run `PreToolUse` check, `P3.2` `RunUp` reconciliation, `P3.3` port-lease init & `max_parallel_builders`. | `PR-0C`, `PR-1A`, `PR-1C`, `PR-1D` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Doctor\|Up)'` |
+| **`PR-2B`** | `internal/flightdeck/doctor.go`, `doctor_test.go`, `up.go`, `up_layout_test.go` | `P0.1` `doctor --remote`, `P0.2` abs-path + dry-run `PreToolUse` check, `P3.2` `RunUp` reconciliation, `P3.3` port-lease init & `max_parallel_builders`. | `PR-0C`, `PR-0D`, `PR-1A`, `PR-1C`, `PR-1D` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Doctor\|Up)'` |
 | **`PR-2C`** | `internal/dash/scanner.go`, `claude_scanner.go`, `proc_linux.go`, `proc_darwin.go`, `proc_test.go` | `P3.2` incremental `TailCursor` byte-offset tracking, `config.go` thresholds, and build-exempt child process tree inspector. | `PR-0B` | `go test -race -count=1 ./internal/dash -run 'Test(Scan\|Proc)'` |
 | **`PR-2D`** | `internal/flightdeck/tests.go`, `tests_status_test.go`, `gh_app.go`, `gh_app_test.go` | Reusable `RunChecks` structured runner for Critic/MQ (`P1.1`/`P1.2`) + optional pure-stdlib GitHub App 1h token minter (`P0.2`). | `PR-0B` | `go test -race -count=1 ./internal/flightdeck -run 'Test(Tests\|GHApp)'` |
 
