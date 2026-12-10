@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
@@ -33,6 +35,14 @@ type CriticVerdictStatus string
 const (
 	VerdictPass CriticVerdictStatus = "PASS"
 	VerdictFail CriticVerdictStatus = "FAIL"
+)
+
+// FindingSeverity classifies whether a Critic finding blocks merge or is advisory-only.
+type FindingSeverity string
+
+const (
+	SeverityBlocking FindingSeverity = "BLOCKING"
+	SeverityAdvisory FindingSeverity = "ADVISORY"
 )
 
 // Revert-check outcome constants per RFC-001 Section 3.3 & Amendment 1.5.
@@ -92,12 +102,16 @@ type EvidenceCommand struct {
 
 // BlockingFinding describes a concrete defect or anti-falsification failure.
 type BlockingFinding struct {
-	Code        string `json:"code"`
-	File        string `json:"file"`
-	Line        int    `json:"line"`
-	Message     string `json:"message"`
-	Remediation string `json:"remediation"`
+	Code        string          `json:"code"`
+	Severity    FindingSeverity `json:"severity,omitempty"`
+	File        string          `json:"file"`
+	Line        int             `json:"line"`
+	Message     string          `json:"message"`
+	Remediation string          `json:"remediation"`
 }
+
+// AdvisoryFinding describes a non-blocking observation or follow-up note.
+type AdvisoryFinding = BlockingFinding
 
 // AntiFalsificationSummary records Layer 1 deterministic anti-falsification outcomes.
 type AntiFalsificationSummary struct {
@@ -121,6 +135,7 @@ type CriticVerdict struct {
 	DurationMs        int64                     `json:"duration_ms"`
 	EvidenceCommands  []EvidenceCommand         `json:"evidence_commands"`
 	BlockingFindings  []BlockingFinding         `json:"blocking_findings"`
+	AdvisoryFindings  []AdvisoryFinding         `json:"advisory_findings,omitempty"`
 	AntiFalsification *AntiFalsificationSummary `json:"anti_falsification,omitempty"`
 	CreatedAt         time.Time                 `json:"created_at,omitempty"`
 }
@@ -198,17 +213,13 @@ func ValidateCriticVerdict(v CriticVerdict) error {
 		}
 	}
 	for i, bf := range v.BlockingFindings {
-		if strings.TrimSpace(bf.Code) == "" {
-			return fmt.Errorf("critic verdict blocking_findings[%d].code must not be empty", i)
+		if err := validateFinding("blocking_findings", i, bf); err != nil {
+			return err
 		}
-		if bf.Line < 0 {
-			return fmt.Errorf("critic verdict blocking_findings[%d].line must be >= 0", i)
-		}
-		if strings.TrimSpace(bf.Message) == "" {
-			return fmt.Errorf("critic verdict blocking_findings[%d].message must not be empty", i)
-		}
-		if strings.TrimSpace(bf.Remediation) == "" {
-			return fmt.Errorf("critic verdict blocking_findings[%d].remediation must not be empty", i)
+	}
+	for i, af := range v.AdvisoryFindings {
+		if err := validateFinding("advisory_findings", i, af); err != nil {
+			return err
 		}
 	}
 	if v.AntiFalsification != nil {
@@ -221,6 +232,25 @@ func ValidateCriticVerdict(v CriticVerdict) error {
 		default:
 			return fmt.Errorf("critic verdict anti_falsification.revert_check_outcome %q is invalid", af.RevertCheckOutcome)
 		}
+	}
+	return nil
+}
+
+func validateFinding(field string, idx int, f BlockingFinding) error {
+	if strings.TrimSpace(f.Code) == "" {
+		return fmt.Errorf("critic verdict %s[%d].code must not be empty", field, idx)
+	}
+	if f.Severity != "" && f.Severity != SeverityBlocking && f.Severity != SeverityAdvisory {
+		return fmt.Errorf("critic verdict %s[%d].severity %q must be BLOCKING or ADVISORY", field, idx, f.Severity)
+	}
+	if f.Line < 0 {
+		return fmt.Errorf("critic verdict %s[%d].line must be >= 0", field, idx)
+	}
+	if strings.TrimSpace(f.Message) == "" {
+		return fmt.Errorf("critic verdict %s[%d].message must not be empty", field, idx)
+	}
+	if strings.TrimSpace(f.Remediation) == "" {
+		return fmt.Errorf("critic verdict %s[%d].remediation must not be empty", field, idx)
 	}
 	return nil
 }
@@ -275,6 +305,23 @@ func CriticVerdictJSONSchema() string {
         "required": ["code", "file", "line", "message", "remediation"],
         "properties": {
           "code": { "type": "string" },
+          "severity": { "type": "string", "enum": ["BLOCKING", "ADVISORY"] },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 0 },
+          "message": { "type": "string" },
+          "remediation": { "type": "string" }
+        }
+      }
+    },
+    "advisory_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "file", "line", "message", "remediation"],
+        "properties": {
+          "code": { "type": "string" },
+          "severity": { "type": "string", "enum": ["BLOCKING", "ADVISORY"] },
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 0 },
           "message": { "type": "string" },
@@ -479,6 +526,7 @@ type CriticConfig struct {
 	Effort      string
 	Timeout     time.Duration
 	RevertCheck *bool
+	Rubric      string
 }
 
 // IsEnabled reports whether the critic pass is enabled.
@@ -515,7 +563,50 @@ func ResolveCriticConfig(workdir string, explicit CriticConfig, getenv func(stri
 		Effort:      ResolveStringConfig(explicit.Effort, workdir, EnvCriticEffort, DefaultCriticEffort, getenv),
 		Timeout:     ResolveDurationConfig(explicitTimeout, workdir, EnvCriticTimeout, DefaultCriticTimeout, false, getenv),
 		RevertCheck: &revertCheck,
+		Rubric:      ResolveStringConfig(explicit.Rubric, workdir, EnvCriticRubric, DefaultCriticRubric, getenv),
 	}
+}
+
+const rubricTruncatedSuffix = "\n\n[truncated: custom critic rubric exceeded 16 KB limit]"
+
+// LoadCriticRubric reads an optional per-repo custom critic rubric file,
+// capping its size at MaxCriticRubricBytes (16 KB) and returning "" when missing.
+func LoadCriticRubric(workdir, rubricPath string) (string, error) {
+	p := strings.TrimSpace(rubricPath)
+	if p == "" {
+		p = DefaultCriticRubric
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(workdir, p)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("open critic rubric %s: %w", p, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(f, MaxCriticRubricBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read critic rubric %s: %w", p, err)
+	}
+	if len(data) > MaxCriticRubricBytes {
+		limit := MaxCriticRubricBytes - len(rubricTruncatedSuffix)
+		if limit < 0 {
+			limit = 0
+		}
+		for limit > 0 && !utf8.Valid(data[:limit]) {
+			limit--
+		}
+		return strings.TrimSpace(string(data[:limit])) + rubricTruncatedSuffix, nil
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return "", nil
+	}
+	return trimmed, nil
 }
 
 // BuildAgyCriticCommand builds the zero-context headless `agy -p` command.
@@ -832,7 +923,11 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		RevertCheckOutcome:  revertSummary.RevertCheckOutcome,
 	}
 
-	prompt := BuildCriticPrompt(contract, diffText, antiFalsify, layer1Findings, evidenceCmds)
+	customRubric, err := LoadCriticRubric(opts.Workdir, cfg.Rubric)
+	if err != nil {
+		return CriticRunResult{}, err
+	}
+	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, customRubric)
 
 	var verdict CriticVerdict
 	if len(layer1Findings) > 0 {
@@ -888,6 +983,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		if llmErr != nil {
 			return CriticRunResult{}, fmt.Errorf("layer 2 critic failed: %w", llmErr)
 		}
+		verdict = normalizeVerdictFindings(verdict)
 		verdict.EvidenceCommands = mergeEvidenceCommands(evidenceCmds, verdict.EvidenceCommands)
 	}
 
@@ -961,9 +1057,23 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	return res, nil
 }
 
+// DefaultCriticRubricText defines the standardised 6-axis Critic Review Rubric
+// and BLOCKING vs ADVISORY severity tiers embedded in every zero-context Critic prompt.
+const DefaultCriticRubricText = `## 6-Axis Critic Review Rubric
+1. **Contract & Correctness (incl. Anti-Falsification):** Verify every AcceptanceContract requirement, positive and negative/error-path test coverage, and ensure no mocked core invariants or tautological assertions.
+2. **Security & Trust Boundaries:** Validate untrusted inputs, path/command/shell boundaries, auth/privilege checks, and ensure no leaked secrets or credentials.
+3. **Failure Boundaries, Concurrency & Resource Cleanup:** Check defer cleanup, -race safety, bounded timeouts/contexts, %w error wrapping, and no swallowed errors (_ = ...).
+4. **DRY & Minimum Surface:** Reuse existing helpers, avoid duplicated logic, keep exports minimal, and avoid magic numbers.
+5. **Maintainability & Readability:** Keep functions cohesive and single-purpose with shallow nesting and concise "why" comments rather than "what" comments.
+6. **Repo Standards:** Follow repository coding conventions, naming/style, and edge-case test coverage.
+
+## Severity Tiers (BLOCKING vs ADVISORY)
+- **BLOCKING:** Concrete defects that violate the contract, correctness, security/trust boundaries, failure/concurrency/cleanup safety, or mandatory repo standards. Record in ` + "`blocking_findings`" + ` (severity ` + "`BLOCKING`" + `) and set ` + "`verdict`" + ` to ` + "`FAIL`" + `.
+- **ADVISORY:** Non-blocking improvements, minor style/refactor notes, or follow-up observations that should not block merge. Record in ` + "`advisory_findings`" + ` (severity ` + "`ADVISORY`" + `); when ` + "`blocking_findings`" + ` is empty, set ` + "`verdict`" + ` to ` + "`PASS`" + `.`
+
 // BuildCriticPrompt constructs the zero-context prompt containing ONLY the
-// AcceptanceContract, git diff, Layer 1 anti-falsification summary/findings,
-// and check evidence (never transcripts or board.jsonl).
+// AcceptanceContract, 6-axis review rubric, git diff, Layer 1 anti-falsification
+// summary/findings, and check evidence (never transcripts or board.jsonl).
 func BuildCriticPrompt(
 	contract AcceptanceContract,
 	diffText string,
@@ -971,14 +1081,36 @@ func BuildCriticPrompt(
 	layer1Findings []BlockingFinding,
 	evidence []EvidenceCommand,
 ) string {
+	return BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidence, "")
+}
+
+// BuildCriticPromptWithRubric constructs the zero-context Critic prompt and
+// appends an optional per-repo custom rubric when non-empty.
+func BuildCriticPromptWithRubric(
+	contract AcceptanceContract,
+	diffText string,
+	antiFalsify AntiFalsificationSummary,
+	layer1Findings []BlockingFinding,
+	evidence []EvidenceCommand,
+	customRubric string,
+) string {
 	contractJSON, _ := json.MarshalIndent(contract, "", "  ")
 	antiJSON, _ := json.MarshalIndent(antiFalsify, "", "  ")
 	evidenceJSON, _ := json.MarshalIndent(evidence, "", "  ")
 
 	var b strings.Builder
 	b.WriteString("You are the FlightDeck Zero-Context Adversarial Critic.\n")
-	b.WriteString("Evaluate the implementation strictly against the AcceptanceContract and git diff below.\n")
+	b.WriteString("Evaluate the implementation strictly against the AcceptanceContract, 6-Axis Rubric, and git diff below.\n")
 	b.WriteString("Verify positive and negative/error-path test coverage for every behavioural assertion, and flag mocked core invariants or swallowed errors (`_ = ...`).\n\n")
+
+	b.WriteString(DefaultCriticRubricText)
+	b.WriteString("\n\n")
+
+	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
+		b.WriteString("## Repository Coding Standards (Custom Rubric)\n")
+		b.WriteString(trimmedRubric)
+		b.WriteString("\n\n")
+	}
 
 	if antiFalsify.RevertCheckOutcome == RevertOutcomeInconclusiveAPIAddition {
 		b.WriteString("IMPORTANT (Amendment 1.5): The deterministic revert-check returned `inconclusive_api_addition` because reverting production files caused a compile error on newly added symbols. Explicitly audit assertion quality on all newly added symbols in the diff.\n\n")
@@ -1066,7 +1198,7 @@ func parseCriticLLMOutput(raw []byte) (CriticVerdict, error) {
 
 	var direct CriticVerdict
 	if err := json.Unmarshal(trimmed, &direct); err == nil && (direct.Verdict == VerdictPass || direct.Verdict == VerdictFail) {
-		return direct, nil
+		return normalizeVerdictFindings(direct), nil
 	}
 
 	var wrapper struct {
@@ -1078,20 +1210,51 @@ func parseCriticLLMOutput(raw []byte) (CriticVerdict, error) {
 		if len(wrapper.StructuredOutput) > 0 {
 			var v CriticVerdict
 			if uErr := json.Unmarshal(wrapper.StructuredOutput, &v); uErr == nil && (v.Verdict == VerdictPass || v.Verdict == VerdictFail) {
-				return v, nil
+				return normalizeVerdictFindings(v), nil
 			}
 		}
 		for _, candidate := range []string{wrapper.Result, wrapper.Response} {
 			if c := strings.TrimSpace(candidate); c != "" {
 				var v CriticVerdict
 				if uErr := json.Unmarshal([]byte(c), &v); uErr == nil && (v.Verdict == VerdictPass || v.Verdict == VerdictFail) {
-					return v, nil
+					return normalizeVerdictFindings(v), nil
 				}
 			}
 		}
 	}
 
 	return CriticVerdict{}, fmt.Errorf("unable to parse critic verdict JSON from LLM output")
+}
+
+// normalizeVerdictFindings separates BLOCKING vs ADVISORY findings and enforces
+// severity-based verdict gating: only BLOCKING findings fail the PR, while
+// ADVISORY-only findings pass and are preserved in AdvisoryFindings.
+func normalizeVerdictFindings(v CriticVerdict) CriticVerdict {
+	var blocking []BlockingFinding
+	advisory := append([]AdvisoryFinding(nil), v.AdvisoryFindings...)
+
+	for _, f := range v.BlockingFindings {
+		if strings.EqualFold(string(f.Severity), string(SeverityAdvisory)) {
+			f.Severity = SeverityAdvisory
+			advisory = append(advisory, f)
+			continue
+		}
+		blocking = append(blocking, f)
+	}
+	for i := range advisory {
+		if advisory[i].Severity == "" {
+			advisory[i].Severity = SeverityAdvisory
+		}
+	}
+
+	v.BlockingFindings = blocking
+	v.AdvisoryFindings = advisory
+	if len(v.BlockingFindings) > 0 {
+		v.Verdict = VerdictFail
+	} else if len(v.AdvisoryFindings) > 0 {
+		v.Verdict = VerdictPass
+	}
+	return v
 }
 
 func mergeEvidenceCommands(base, extra []EvidenceCommand) []EvidenceCommand {

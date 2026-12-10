@@ -42,7 +42,7 @@ For multi-repository projects, FlightDeck includes a **Pure PM** coordinator (`F
 ## Hardened Factory & Merge Queue
 
 - **Mechanical `PreToolUse` Grants (`flightdeck grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Adversarial Critic (`flightdeck review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks before candidates enter the merge queue.
+- **Zero-Context Adversarial Critic (`flightdeck review --mode critic`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes.
 - **Serialised & Bisecting Merge Queue (`flightdeck mq`, `flightdeck review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
 - **Crash-Durable Run Ledger & Watchdog (`flightdeck ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `flightdeck reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
 
@@ -148,7 +148,7 @@ All FlightDeck configuration resolves in one order:
 3. **Per-repo `.flightdeck.env`** (key=value in the repository root)
 4. **Documented default** (defined in `internal/flightdeck/config.go`)
 
-Key environment variables include `FLIGHTDECK_BACKEND` (`agy`), `FLIGHTDECK_MERGE_POLICY` (`auto`), `FLIGHTDECK_YOLO`, `FLIGHTDECK_PROJECT`, `FLIGHTDECK_COS_MODEL`, `FLIGHTDECK_CTO_MODEL`, `FLIGHTDECK_WORKER_MODEL`, `FLIGHTDECK_CTO_WARN_CTX` (`150000`), `FLIGHTDECK_CTO_ROTATE_CTX` (`200000`), `FLIGHTDECK_MAX_PARALLEL_BUILDERS` (`2`), `FLIGHTDECK_TEST_CMD`, `FLIGHTDECK_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `FLIGHTDECK_CRITIC_ENABLED` (`true`), `FLIGHTDECK_STRICT_POLICY` (`true`), `FLIGHTDECK_WEB_LISTEN` (`127.0.0.1:19501`), and `FLIGHTDECK_WEB_BIOMETRIC` (`off`).
+Key environment variables include `FLIGHTDECK_BACKEND` (`agy`), `FLIGHTDECK_MERGE_POLICY` (`auto`), `FLIGHTDECK_YOLO`, `FLIGHTDECK_PROJECT`, `FLIGHTDECK_COS_MODEL`, `FLIGHTDECK_CTO_MODEL`, `FLIGHTDECK_WORKER_MODEL`, `FLIGHTDECK_CTO_WARN_CTX` (`150000`), `FLIGHTDECK_CTO_ROTATE_CTX` (`200000`), `FLIGHTDECK_MAX_PARALLEL_BUILDERS` (`2`), `FLIGHTDECK_TEST_CMD`, `FLIGHTDECK_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `FLIGHTDECK_CRITIC_ENABLED` (`true`), `FLIGHTDECK_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `FLIGHTDECK_STRICT_POLICY` (`true`), `FLIGHTDECK_WEB_LISTEN` (`127.0.0.1:19501`), and `FLIGHTDECK_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

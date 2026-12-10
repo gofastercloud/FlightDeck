@@ -171,6 +171,13 @@ const (
 	// DefaultCriticRevertCheck is the default critic revert-check behaviour.
 	DefaultCriticRevertCheck = true
 
+	// EnvCriticRubric configures an optional per-repo custom critic rubric path.
+	EnvCriticRubric = "FLIGHTDECK_CRITIC_RUBRIC"
+	// DefaultCriticRubric is the default relative path for per-repo custom critic standards.
+	DefaultCriticRubric = ".flightdeck/critic-rubric.md"
+	// MaxCriticRubricBytes caps custom critic rubric files loaded into the prompt at 16 KB.
+	MaxCriticRubricBytes = 16 * 1024
+
 	// --- P1.2: Serialised & Bisecting Merge Queue ---
 
 	// EnvMQBatchSize configures the maximum PR batch size for the merge queue.
