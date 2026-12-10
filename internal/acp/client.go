@@ -78,6 +78,12 @@ type AuthenticateResult struct {
 	Authenticated bool `json:"authenticated,omitempty"`
 }
 
+// SetModelParams holds parameters for the ACP `session/set_model` request.
+type SetModelParams struct {
+	SessionID string `json:"sessionId"`
+	ModelID   string `json:"modelId"`
+}
+
 // MCPServer configures an MCP server passed to `session/new`.
 type MCPServer struct {
 	Name    string            `json:"name"`
@@ -260,6 +266,11 @@ type Client struct {
 	authMu      sync.Mutex
 	authMethods []AuthMethod
 
+	promptMu      sync.Mutex
+	promptActive  bool
+	promptSession string
+	promptBuf     strings.Builder
+
 	stderrBuf *boundedBuffer
 	waitExit  func() error
 	killProc  func() error
@@ -393,28 +404,42 @@ func (c *Client) Initialize(ctx context.Context, params InitializeParams) (Initi
 	return res, nil
 }
 
-// Authenticate performs the ACP `authenticate` step when required. When no
-// methodId is specified and the agent advertised zero authMethods (e.g. env-key
-// auth such as GEMINI_API_KEY), Authenticate succeeds immediately.
+// Authenticate performs the ACP `authenticate` step when an explicit methodId
+// is requested. When methodId is empty (e.g. env-var auth such as
+// GEMINI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, or ANTHROPIC_API_KEY), no
+// interactive `authenticate` RPC is sent and Authenticate succeeds immediately.
 func (c *Client) Authenticate(ctx context.Context, params AuthenticateParams) (AuthenticateResult, error) {
 	if strings.TrimSpace(params.MethodID) == "" {
-		c.authMu.Lock()
-		nMethods := len(c.authMethods)
-		c.authMu.Unlock()
-		if nMethods == 0 {
-			return AuthenticateResult{Authenticated: true}, nil
-		}
+		return AuthenticateResult{Authenticated: true}, nil
 	}
 	var res AuthenticateResult
-	err := c.call(ctx, "authenticate", params, &res)
-	if err != nil {
-		var rpcErr *RPCError
-		if strings.TrimSpace(params.MethodID) == "" && errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
-			return AuthenticateResult{Authenticated: true}, nil
-		}
+	if err := c.call(ctx, "authenticate", params, &res); err != nil {
 		return AuthenticateResult{}, err
 	}
 	return res, nil
+}
+
+// SetModel requests a model override on an active ACP session via
+// `session/set_model`. If the agent does not implement `session/set_model`
+// (JSON-RPC -32601), SetModel returns nil.
+func (c *Client) SetModel(ctx context.Context, sessionID, modelID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	modelID = strings.TrimSpace(modelID)
+	if sessionID == "" || modelID == "" {
+		return nil
+	}
+	err := c.call(ctx, "session/set_model", SetModelParams{
+		SessionID: sessionID,
+		ModelID:   modelID,
+	}, nil)
+	if err != nil {
+		var rpcErr *RPCError
+		if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // NewSession creates a new ACP session via `session/new`, ensuring mcpServers
@@ -439,9 +464,26 @@ func (c *Client) Prompt(ctx context.Context, params PromptParams) (PromptResult,
 	if params.Prompt == nil {
 		params.Prompt = []ContentBlock{}
 	}
+	c.promptMu.Lock()
+	c.promptBuf.Reset()
+	c.promptSession = params.SessionID
+	c.promptActive = true
+	c.promptMu.Unlock()
+	defer func() {
+		c.promptMu.Lock()
+		c.promptActive = false
+		c.promptSession = ""
+		c.promptMu.Unlock()
+	}()
+
 	var res PromptResult
 	if err := c.call(ctx, "session/prompt", params, &res); err != nil {
 		return PromptResult{}, err
+	}
+	if strings.TrimSpace(res.Text) == "" {
+		c.promptMu.Lock()
+		res.Text = c.promptBuf.String()
+		c.promptMu.Unlock()
 	}
 	return res, nil
 }
@@ -770,8 +812,11 @@ func (c *Client) dispatchLine(line []byte) {
 
 	// Inbound notification.
 	if msg.Method == "session/update" {
-		if c.onUpdate != nil {
-			if upd, ok := parseSessionUpdate(msg.Params); ok {
+		if upd, ok := parseSessionUpdate(msg.Params); ok {
+			if upd.SessionUpdate == "agent_message_chunk" && upd.Content != nil && upd.Content.Text != "" {
+				c.appendPromptChunk(upd.SessionID, upd.Content.Text)
+			}
+			if c.onUpdate != nil {
 				c.onUpdate(upd)
 			}
 		}
@@ -863,6 +908,18 @@ func parseSessionUpdate(raw json.RawMessage) (SessionUpdate, bool) {
 		Locations:     envelope.Update.Locations,
 		Usage:         usage,
 	}, true
+}
+
+func (c *Client) appendPromptChunk(sessionID, text string) {
+	c.promptMu.Lock()
+	defer c.promptMu.Unlock()
+	if !c.promptActive {
+		return
+	}
+	if c.promptSession != "" && sessionID != "" && sessionID != c.promptSession {
+		return
+	}
+	c.promptBuf.WriteString(text)
 }
 
 func (c *Client) failAllPending(err error) {

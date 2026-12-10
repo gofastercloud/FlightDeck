@@ -146,6 +146,11 @@ func (e *RemoteCommandError) Error() string {
 	if msg != "" {
 		return fmt.Sprintf("remote command on %s exited with code %d: %s", e.Host, e.ExitCode, msg)
 	}
+	if e.Err != nil {
+		if errMsg := strings.TrimSpace(e.Err.Error()); errMsg != "" {
+			return fmt.Sprintf("remote command on %s exited with code %d: %s", e.Host, e.ExitCode, errMsg)
+		}
+	}
 	return fmt.Sprintf("remote command on %s exited with code %d", e.Host, e.ExitCode)
 }
 

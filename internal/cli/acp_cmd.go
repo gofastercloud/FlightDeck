@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -26,6 +26,7 @@ type headlessACPOptions struct {
 	EnvFile          string
 	Timeout          time.Duration
 	AutoApprove      bool
+	AuthMethodID     string
 	UseHeadlessPTY   bool
 	Getenv           func(string) string
 	ACPArgv          []string
@@ -107,13 +108,15 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 
 	var extraEnv []string
 	if strings.TrimSpace(opts.EnvFile) != "" {
-		loaded, err := load0600EnvFile(opts.EnvFile)
+		bundle, err := flightdeck.LoadSecretEnv(opts.EnvFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq acp: %v\n", err)
 			return 1
 		}
-		extraEnv = append(extraEnv, loaded...)
+		defer bundle.Scrub()
+		extraEnv = bundle.ApplyToEnv(extraEnv)
 	}
+	extraEnv = injectGeminiEnvAlias(extraEnv, getenv)
 	if roleCfg.ProviderEndpoint != "" {
 		extraEnv = append(extraEnv, "BSQ_PROVIDER_ENDPOINT="+roleCfg.ProviderEndpoint)
 	}
@@ -208,9 +211,11 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 		fmt.Fprintf(stderr, "bsq acp: initialize: %v\n", err)
 		return 1
 	}
-	if _, err := client.Authenticate(ctx, acp.AuthenticateParams{}); err != nil {
-		fmt.Fprintf(stderr, "bsq acp: authenticate: %v\n", err)
-		return 1
+	if authMethodID := strings.TrimSpace(opts.AuthMethodID); authMethodID != "" {
+		if _, err := client.Authenticate(ctx, acp.AuthenticateParams{MethodID: authMethodID}); err != nil {
+			fmt.Fprintf(stderr, "bsq acp: authenticate: %v\n", err)
+			return 1
+		}
 	}
 	sessRes, err := client.NewSession(ctx, acp.NewSessionParams{
 		Cwd:   workdir,
@@ -219,6 +224,17 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq acp: session/new: %v\n", err)
 		return 1
+	}
+	if strings.TrimSpace(opts.Model) != "" {
+		if err := client.SetModel(ctx, sessRes.SessionID, model); err != nil {
+			var rpcErr *acp.RPCError
+			if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+				fmt.Fprintf(stderr, "bsq acp: warning: session/set_model unsupported: %v\n", err)
+			} else {
+				fmt.Fprintf(stderr, "bsq acp: session/set_model: %v\n", err)
+				return 1
+			}
+		}
 	}
 	promptRes, err := client.Prompt(ctx, acp.PromptParams{
 		SessionID: sessRes.SessionID,
@@ -243,49 +259,38 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 	return 0
 }
 
-// load0600EnvFile reads KEY=VALUE pairs from a regular file that has no group
-// or world permission bits (0600 or stricter). Values are never logged.
-func load0600EnvFile(path string) ([]string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat env file %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("env file %s is not a regular file", path)
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("env file %s has overly permissive mode %04o (require 0600)", path, perm)
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open env file %s: %w", path, err)
-	}
-	defer f.Close()
-
-	var pairs []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+// injectGeminiEnvAlias ensures GOOGLE_GENERATIVE_AI_API_KEY is populated in
+// the child process environment when GEMINI_API_KEY is present and the alias
+// is absent, so opencode's Google Gemini provider works with gemini.env.
+// Values are only placed into the execve env slice and are never logged.
+func injectGeminiEnvAlias(env []string, getenv func(string) string) []string {
+	var geminiVal string
+	var hasGoogleAlias bool
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
 			continue
 		}
-		line = strings.TrimPrefix(line, "export ")
-		idx := strings.IndexByte(line, '=')
-		if idx <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:idx])
-		val := strings.TrimSpace(line[idx+1:])
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		if key != "" {
-			pairs = append(pairs, key+"="+val)
+		switch k {
+		case "GEMINI_API_KEY":
+			geminiVal = v
+		case "GOOGLE_GENERATIVE_AI_API_KEY":
+			if strings.TrimSpace(v) != "" {
+				hasGoogleAlias = true
+			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read env file %s: %w", path, err)
+	if hasGoogleAlias {
+		return env
 	}
-	return pairs, nil
+	if getenv != nil && strings.TrimSpace(getenv("GOOGLE_GENERATIVE_AI_API_KEY")) != "" {
+		return env
+	}
+	if strings.TrimSpace(geminiVal) == "" && getenv != nil {
+		geminiVal = getenv("GEMINI_API_KEY")
+	}
+	if strings.TrimSpace(geminiVal) == "" {
+		return env
+	}
+	return append(env, "GOOGLE_GENERATIVE_AI_API_KEY="+geminiVal)
 }
