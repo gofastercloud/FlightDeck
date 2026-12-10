@@ -22,33 +22,41 @@ type RetroOptions struct {
 
 // RetroAgent captures post-run telemetry and role-adherence signals for one swarm member.
 type RetroAgent struct {
-	Name            string
-	Role            string
-	Model           string
-	WorkspaceMode   string
-	AddedBy         string
-	Turns           int
-	Tools           int
-	InputTokens     int64
-	CacheReadTokens int64
-	OutputTokens    int64
-	PeakContext     int64
-	LastContext     int64
-	CachePct        int
-	Errors          int
-	Compactions     int
-	BoardPosts      int
-	RepoEdits       int
-	Flags           []string
+	Name            string   `json:"name"`
+	Role            string   `json:"role"`
+	Model           string   `json:"model,omitempty"`
+	WorkspaceMode   string   `json:"workspace_mode,omitempty"`
+	AddedBy         string   `json:"added_by,omitempty"`
+	Turns           int      `json:"turns"`
+	Tools           int      `json:"tools"`
+	InputTokens     int64    `json:"input_tokens"`
+	CacheReadTokens int64    `json:"cache_read_tokens"`
+	OutputTokens    int64    `json:"output_tokens"`
+	PeakContext     int64    `json:"peak_context"`
+	LastContext     int64    `json:"last_context"`
+	CachePct        int      `json:"cache_pct"`
+	Errors          int      `json:"errors"`
+	Compactions     int      `json:"compactions"`
+	BoardPosts      int      `json:"board_posts"`
+	RepoEdits       int      `json:"repo_edits"`
+	Flags           []string `json:"flags,omitempty"`
 }
 
 // RetroSwarm summarises one historical or active /swarm run.
 type RetroSwarm struct {
-	CoordConvID string
-	Title       string
-	UpdatedAt   time.Time
-	BoardHead   int
-	Agents      []RetroAgent
+	CoordConvID string       `json:"coord_conv_id"`
+	Title       string       `json:"title,omitempty"`
+	UpdatedAt   time.Time    `json:"updated_at"`
+	BoardHead   int          `json:"board_head"`
+	Agents      []RetroAgent `json:"agents"`
+}
+
+// RetroReport is the structured JSON payload emitted by `flightdeck retro --json`.
+type RetroReport struct {
+	GeneratedAt time.Time    `json:"generated_at"`
+	Backend     string       `json:"backend,omitempty"`
+	Workdir     string       `json:"workdir,omitempty"`
+	Swarms      []RetroSwarm `json:"swarms"`
 }
 
 type retroMembersFile struct {

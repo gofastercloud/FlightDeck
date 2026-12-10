@@ -202,6 +202,7 @@ Coordinate work exclusively across the project's active FlightDeck sessions usin
 - ` + "`flightdeck fleet send <session> <message>`" + ` — post directives, priorities, or escalation responses to the hidden project Fleet Board (zero-clobber, delivered via hooks).
 - ` + "`flightdeck fleet read --unread --mark-read`" + ` — check unread Fleet Board messages for this session.
 - ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
+- ` + "`flightdeck fleet retro --project $FLIGHTDECK_PROJECT`" + ` — run a unified cross-project retro across all CoS sessions on demand or at milestone close.
 
 ## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `)
 Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):
