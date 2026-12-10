@@ -198,3 +198,197 @@ func TestRunOrdersStaleWorktreeReap(t *testing.T) {
 		t.Fatalf("expected freshDir %s to be preserved, stat err=%v", freshDir, err)
 	}
 }
+
+func TestOrderSpecValidationCronSourcesAndApproval(t *testing.T) {
+	valid := OrderSpec{
+		Name:     "daily-brief",
+		Acorn:    "code-standards",
+		Cron:     "30 7 * * MON-FRI",
+		Timezone: "Australia/Sydney",
+		Sources:  []string{"gofastercloud/bordersquirrel", "https://example.com/changelog.xml"},
+		Approval: OrderApprovalPWAFaceID,
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("expected valid order to pass: %v", err)
+	}
+	if valid.Kind != OrderKindAcorn {
+		t.Fatalf("expected defaulted Kind=%q, got %q", OrderKindAcorn, valid.Kind)
+	}
+
+	invalidCases := []struct {
+		name string
+		spec OrderSpec
+	}{
+		{
+			name: "both_cron_and_interval",
+			spec: OrderSpec{Name: "x", Kind: OrderKindCustom, Cron: "@daily", Interval: "24h"},
+		},
+		{
+			name: "bad_timezone",
+			spec: OrderSpec{Name: "x", Kind: OrderKindCustom, Cron: "@daily", Timezone: "Mars/Olympus"},
+		},
+		{
+			name: "bad_approval",
+			spec: OrderSpec{Name: "x", Kind: OrderKindCustom, Cron: "@daily", Approval: "slack"},
+		},
+		{
+			name: "metadata_ip_source",
+			spec: OrderSpec{Name: "x", Kind: OrderKindAcorn, Acorn: "a", Cron: "@daily", Sources: []string{"http://169.254.169.254/latest/meta-data/"}},
+		},
+		{
+			name: "localhost_source",
+			spec: OrderSpec{Name: "x", Kind: OrderKindAcorn, Acorn: "a", Cron: "@daily", Sources: []string{"http://localhost:8080/api"}},
+		},
+		{
+			name: "file_scheme_source",
+			spec: OrderSpec{Name: "x", Kind: OrderKindAcorn, Acorn: "a", Cron: "@daily", Sources: []string{"file:///etc/passwd"}},
+		},
+		{
+			name: "bad_slug_source",
+			spec: OrderSpec{Name: "x", Kind: OrderKindAcorn, Acorn: "a", Cron: "@daily", Sources: []string{"../escape"}},
+		},
+		{
+			name: "control_char_source",
+			spec: OrderSpec{Name: "x", Kind: OrderKindAcorn, Acorn: "a", Cron: "@daily", Sources: []string{"owner/repo\n"}},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := tc.spec
+			if err := s.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestIsDueCronAndDedupWindow(t *testing.T) {
+	syd, err := ResolveCronLocation("Australia/Sydney")
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := OrderSpec{
+		Name:               "morning-digest",
+		Kind:               OrderKindCustom,
+		Cron:               "0 8 * * *",
+		Timezone:           "Australia/Sydney",
+		DedupWindowSeconds: 3600,
+	}
+
+	now := time.Date(2026, 12, 10, 8, 5, 0, 0, syd)
+	if !IsDue(order, nil, now) {
+		t.Fatal("expected cron order with no history to be due")
+	}
+
+	// Ran at 08:01 for the 08:00 slot -> not due at 08:05.
+	p, _ := json.Marshal(ledger.OrderRunPayload{OrderName: "morning-digest", Kind: OrderKindCustom, Status: "ok"})
+	ranThisSlot := []ledger.Envelope{
+		{Seq: 1, TS: time.Date(2026, 12, 10, 8, 1, 0, 0, syd), Type: ledger.EventOrderCompleted, Payload: p},
+	}
+	if IsDue(order, ranThisSlot, now) {
+		t.Fatal("expected cron order already run in current slot not to be due")
+	}
+
+	// Even if slot were earlier, dedup window of 3600s blocks re-run within 1h.
+	orderHourly := order
+	orderHourly.Cron = "*/10 * * * *"
+	if IsDue(orderHourly, ranThisSlot, time.Date(2026, 12, 10, 8, 25, 0, 0, syd)) {
+		t.Fatal("expected dedup window to block re-run within 3600s")
+	}
+	if !IsDue(orderHourly, ranThisSlot, time.Date(2026, 12, 10, 9, 5, 0, 0, syd)) {
+		t.Fatal("expected order to be due once dedup window elapsed and new slot arrived")
+	}
+}
+
+func TestRunAcornOrderDryRunApprovalAndHistory(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	acornDir := filepath.Join(home, ".config", "bsq", "acorns", "morning-brief")
+	if err := os.MkdirAll(acornDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(acornDir, "acorn.json"), []byte(`{"name":"morning-brief","version":"0.1.0","artifact_mode":"document"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".bsq"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ordersJSON := `{"orders":[{
+		"name":"daily-brief",
+		"acorn":"morning-brief",
+		"cron":"0 7 * * *",
+		"timezone":"UTC",
+		"sources":["gofastercloud/bordersquirrel"],
+		"approval":"pwa-faceid",
+		"dedup_window_seconds":1800
+	}]}`
+	if err := os.WriteFile(filepath.Join(dir, ".bsq", "orders.json"), []byte(ordersJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	getenv := testEnvMap(map[string]string{
+		"HOME":            home,
+		"XDG_CONFIG_HOME": filepath.Join(home, ".config"),
+	})
+	now := time.Date(2026, 12, 10, 7, 15, 0, 0, time.UTC)
+
+	// Dry-run must resolve acorn without writing ledger or history.
+	dryRes, err := RunOrders(context.Background(), OrdersRunOptions{
+		Workdir: dir,
+		Name:    "daily-brief",
+		DryRun:  true,
+		Now:     func() time.Time { return now },
+		Getenv:  getenv,
+	})
+	if err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	if len(dryRes) != 1 || dryRes[0].Status != "dry_run" || !strings.Contains(dryRes[0].Summary, "acorn=morning-brief") {
+		t.Fatalf("unexpected dry-run result: %+v", dryRes)
+	}
+	hist, err := LoadOrderHistory(OrdersRunOptions{Workdir: dir}, "", 10)
+	if err != nil || len(hist) != 0 {
+		t.Fatalf("expected empty history after dry-run, got len=%d err=%v", len(hist), err)
+	}
+
+	// Real run with injectable RunAcorn hook + pwa-faceid approval.
+	res, err := RunOrders(context.Background(), OrdersRunOptions{
+		Workdir: dir,
+		DueOnly: true,
+		Now:     func() time.Time { return now },
+		Getenv:  getenv,
+		RunAcorn: func(_ context.Context, req AcornOrderRunRequest) (string, string, error) {
+			if req.Acorn == nil || req.Acorn.Manifest.Name != "morning-brief" {
+				t.Fatalf("unexpected acorn in request: %+v", req.Acorn)
+			}
+			return "ok", "drafted 3 changelog items", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunOrders acorn failed: %v", err)
+	}
+	if len(res) != 1 || res[0].Status != "draft_pending_approval" || res[0].Acorn != "morning-brief" {
+		t.Fatalf("unexpected acorn run result: %+v", res)
+	}
+
+	// Verify history record and EventEscalationOpened in ledger.
+	hist, err = LoadOrderHistory(OrdersRunOptions{Workdir: dir}, "daily-brief", 10)
+	if err != nil {
+		t.Fatalf("LoadOrderHistory: %v", err)
+	}
+	if len(hist) != 1 || hist[0].Status != "draft_pending_approval" || hist[0].Approval != OrderApprovalPWAFaceID {
+		t.Fatalf("unexpected order history: %+v", hist)
+	}
+
+	envs := readLedgerHistoryBestEffort(ResolveLedgerDir(dir), func() time.Time { return now })
+	sawEscalation := false
+	for _, env := range envs {
+		if env.Type == ledger.EventEscalationOpened {
+			sawEscalation = true
+		}
+	}
+	if !sawEscalation {
+		t.Fatal("expected EventEscalationOpened to be recorded for pwa-faceid order")
+	}
+}

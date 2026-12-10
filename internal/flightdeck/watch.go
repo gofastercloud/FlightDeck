@@ -112,8 +112,11 @@ type WatchOptions struct {
 	Source        WatchGitHubSource
 	Dispatcher    WatchWorkerDispatcher
 	Verifier      WatchVerifier
-	Notifier      WatchNotifier
-	LedgerDir     string
+	Notifier           WatchNotifier
+	LedgerDir          string
+	RunScheduledOrders bool
+	OrdersFile         string
+	OrdersRunAcorn     func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
 }
 
 // WatchOutcome records the result of handling a single WatchEvent.
@@ -140,8 +143,10 @@ type WatchPassSummary struct {
 	Dispatched int            `json:"dispatched"`
 	Buzzed     int            `json:"buzzed"`
 	Errors     int            `json:"errors"`
-	DryRun     bool           `json:"dry_run,omitempty"`
-	Outcomes   []WatchOutcome `json:"outcomes,omitempty"`
+	DryRun       bool             `json:"dry_run,omitempty"`
+	Outcomes     []WatchOutcome   `json:"outcomes,omitempty"`
+	OrdersRan    int              `json:"orders_ran,omitempty"`
+	OrderResults []OrderRunResult `json:"order_results,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
@@ -322,7 +327,7 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 		Repos:     append([]string(nil), w.cfg.Repos...),
 		DryRun:    w.opts.DryRun,
 	}
-	if len(w.cfg.Repos) == 0 {
+	if len(w.cfg.Repos) == 0 && !w.opts.RunScheduledOrders {
 		summary.FinishedAt = w.now()
 		return summary, errors.New("no repositories configured (set BSQ_WATCH_REPOS, --repos, or run inside a GitHub repo)")
 	}
@@ -390,11 +395,50 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 	}
 	wg.Wait()
 
+	if w.opts.RunScheduledOrders {
+		w.runScheduledOrdersTick(ctx, &summary)
+	}
+
 	summary.FinishedAt = w.now()
-	if len(collectErrs) > 0 && len(allEvents) == 0 {
+	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.OrdersRan == 0 {
 		return summary, errors.New(strings.Join(collectErrs, "; "))
 	}
 	return summary, nil
+}
+
+func (w *Watcher) runScheduledOrdersTick(ctx context.Context, summary *WatchPassSummary) {
+	workdir := strings.TrimSpace(w.opts.Workdir)
+	if workdir == "" {
+		workdir = "."
+	}
+	ordersPath := ResolveOrdersFile(w.opts.OrdersFile, workdir, w.getenv)
+	if strings.TrimSpace(w.opts.OrdersFile) == "" {
+		if _, err := os.Stat(ordersPath); err != nil {
+			return
+		}
+	}
+	res, err := RunOrders(ctx, OrdersRunOptions{
+		Workdir:   workdir,
+		File:      w.opts.OrdersFile,
+		DueOnly:   true,
+		DryRun:    w.opts.DryRun,
+		Session:   w.opts.Session,
+		LedgerDir: w.ledgerDir,
+		Getenv:    w.getenv,
+		Now:       w.now,
+		RunAcorn:  w.opts.OrdersRunAcorn,
+	})
+	if err != nil {
+		summary.Errors++
+		return
+	}
+	summary.OrderResults = res
+	summary.OrdersRan = len(res)
+	for _, r := range res {
+		if r.Status == "error" {
+			summary.Errors++
+		}
+	}
 }
 
 // RunWatchLoop runs RunWatchOnce immediately and then on every Interval tick

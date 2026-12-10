@@ -1,18 +1,24 @@
 package flightdeck
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -25,22 +31,38 @@ const (
 	OrderKindStaleWorktreeReap = "stale-worktree-reap"
 	// OrderKindCustom runs a custom tokenised command without shell invocation.
 	OrderKindCustom = "custom"
+	// OrderKindAcorn runs an Acorn-bound declarative order.
+	OrderKindAcorn = "acorn"
 
+	// OrderApprovalAuto indicates the order executes and publishes autonomously.
+	OrderApprovalAuto = "auto"
+	// OrderApprovalPWAFaceID indicates the order produces a draft awaiting PWA Face ID sign-off.
+	OrderApprovalPWAFaceID = "pwa-faceid"
+
+	ordersHistoryFileName  = "orders-history.jsonl"
 	defaultOrderTimeout    = 2 * time.Minute
 	defaultStaleWorktreeAge = 24 * time.Hour
 	maxOrderOutputBytes    = 8 * 1024
 )
 
-// OrderSpec defines a declarative recurring maintenance order.
+var githubSlugRegexp = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// OrderSpec defines a declarative recurring maintenance or Acorn-bound order.
 type OrderSpec struct {
-	Name           string   `json:"name"`
-	Kind           string   `json:"kind"`
-	Interval       string   `json:"interval"`
-	Enabled        *bool    `json:"enabled,omitempty"`
-	Command        string   `json:"command,omitempty"`
-	Args           []string `json:"args,omitempty"`
-	Repos          []string `json:"repos,omitempty"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Name               string   `json:"name"`
+	Kind               string   `json:"kind"`
+	Interval           string   `json:"interval,omitempty"`
+	Cron               string   `json:"cron,omitempty"`
+	Timezone           string   `json:"timezone,omitempty"`
+	Enabled            *bool    `json:"enabled,omitempty"`
+	Command            string   `json:"command,omitempty"`
+	Args               []string `json:"args,omitempty"`
+	Repos              []string `json:"repos,omitempty"`
+	Acorn              string   `json:"acorn,omitempty"`
+	Sources            []string `json:"sources,omitempty"`
+	Approval           string   `json:"approval,omitempty"` // "" | "auto" | "pwa-faceid"
+	DedupWindowSeconds int      `json:"dedup_window_seconds,omitempty"`
+	TimeoutSeconds     int      `json:"timeout_seconds,omitempty"`
 }
 
 // IsEnabled reports whether the order is enabled (defaults to true when Enabled is nil).
@@ -64,12 +86,159 @@ func (o OrderSpec) ParsedInterval() (time.Duration, error) {
 	return d, nil
 }
 
+// ParsedCron parses o.Cron and resolves o.Timezone (defaulting to UTC).
+// Returns (nil, time.UTC, nil) when o.Cron is empty.
+func (o OrderSpec) ParsedCron() (*CronSchedule, *time.Location, error) {
+	loc, err := ResolveCronLocation(o.Timezone)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw := strings.TrimSpace(o.Cron)
+	if raw == "" {
+		return nil, loc, nil
+	}
+	sched, err := ParseCron(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sched, loc, nil
+}
+
+// DedupWindow returns the configured idempotent deduplication window.
+func (o OrderSpec) DedupWindow() time.Duration {
+	if o.DedupWindowSeconds > 0 {
+		return time.Duration(o.DedupWindowSeconds) * time.Second
+	}
+	return 0
+}
+
 // Timeout returns the configured execution timeout for the order.
 func (o OrderSpec) Timeout() time.Duration {
 	if o.TimeoutSeconds > 0 {
 		return time.Duration(o.TimeoutSeconds) * time.Second
 	}
 	return defaultOrderTimeout
+}
+
+// Validate normalises defaults (e.g. Kind = "acorn" when Acorn is set) and
+// validates schedule, timezone, approval mode, and sources.
+func (o *OrderSpec) Validate() error {
+	if strings.TrimSpace(o.Name) == "" {
+		return errors.New("order is missing name")
+	}
+	if strings.TrimSpace(o.Acorn) != "" && strings.TrimSpace(o.Kind) == "" {
+		o.Kind = OrderKindAcorn
+	}
+	if strings.TrimSpace(o.Kind) == "" {
+		return fmt.Errorf("order %q is missing kind", o.Name)
+	}
+	hasCron := strings.TrimSpace(o.Cron) != ""
+	hasInterval := strings.TrimSpace(o.Interval) != ""
+	if hasCron && hasInterval {
+		return fmt.Errorf("order %q: cannot specify both cron and interval", o.Name)
+	}
+	if hasCron {
+		if _, _, err := o.ParsedCron(); err != nil {
+			return fmt.Errorf("order %q: %w", o.Name, err)
+		}
+	} else {
+		if _, err := o.ParsedInterval(); err != nil {
+			return fmt.Errorf("order %q: %w", o.Name, err)
+		}
+		if strings.TrimSpace(o.Timezone) != "" {
+			if _, err := ResolveCronLocation(o.Timezone); err != nil {
+				return fmt.Errorf("order %q: %w", o.Name, err)
+			}
+		}
+	}
+	switch strings.TrimSpace(o.Approval) {
+	case "", OrderApprovalAuto, OrderApprovalPWAFaceID:
+	default:
+		return fmt.Errorf("order %q: invalid approval mode %q (expected auto or pwa-faceid)", o.Name, o.Approval)
+	}
+	if o.DedupWindowSeconds < 0 {
+		return fmt.Errorf("order %q: dedup_window_seconds must be non-negative", o.Name)
+	}
+	if o.Kind == OrderKindAcorn && strings.TrimSpace(o.Acorn) == "" {
+		return fmt.Errorf("order %q: kind %q requires acorn name", o.Name, OrderKindAcorn)
+	}
+	for _, src := range o.Sources {
+		if err := validateOrderSource(src); err != nil {
+			return fmt.Errorf("order %q: %w", o.Name, err)
+		}
+	}
+	return nil
+}
+
+func validateOrderSource(raw string) error {
+	if containsControlChars(raw) {
+		return fmt.Errorf("source %q contains control characters", raw)
+	}
+	src := strings.TrimSpace(raw)
+	if src == "" {
+		return errors.New("source entry must not be empty")
+	}
+	if strings.Contains(src, "://") || strings.HasPrefix(strings.ToLower(src), "javascript:") {
+		u, err := url.Parse(src)
+		if err != nil {
+			return fmt.Errorf("invalid source URL %q: %w", src, err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return fmt.Errorf("unsupported source URL scheme %q (must be http or https)", u.Scheme)
+		}
+		host := strings.TrimSpace(u.Hostname())
+		if host == "" {
+			return fmt.Errorf("source URL %q is missing host", src)
+		}
+		if isPrivateOrMetadataHost(host) {
+			return fmt.Errorf("source URL %q targets a disallowed private or metadata host", src)
+		}
+		return nil
+	}
+	if strings.Contains(src, "..") || !githubSlugRegexp.MatchString(src) {
+		return fmt.Errorf("invalid source %q: must be an http(s) URL or owner/repo slug", src)
+	}
+	return nil
+}
+
+func containsControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func isPrivateOrMetadataHost(host string) bool {
+	lower := strings.ToLower(strings.TrimSuffix(host, "."))
+	if lower == "localhost" ||
+		strings.HasSuffix(lower, ".localhost") ||
+		lower == "metadata" ||
+		lower == "metadata.google.internal" ||
+		strings.HasSuffix(lower, ".internal") ||
+		strings.HasSuffix(lower, ".local") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(lower); err == nil {
+		addr = addr.Unmap()
+		return addr.IsLoopback() ||
+			addr.IsPrivate() ||
+			addr.IsLinkLocalUnicast() ||
+			addr.IsLinkLocalMulticast() ||
+			addr.IsUnspecified() ||
+			addr.IsMulticast()
+	}
+	if ip := net.ParseIP(lower); ip != nil {
+		return ip.IsLoopback() ||
+			ip.IsPrivate() ||
+			ip.IsLinkLocalUnicast() ||
+			ip.IsLinkLocalMulticast() ||
+			ip.IsUnspecified() ||
+			ip.IsMulticast()
+	}
+	return false
 }
 
 // DefaultOrderSpecs returns the 3 built-in maintenance order presets used when
@@ -133,11 +302,8 @@ func LoadOrders(explicitFile, workdir string, getenv func(string) string) (specs
 		if strings.TrimSpace(specs[i].Name) == "" {
 			return nil, path, false, fmt.Errorf("order at index %d is missing name", i)
 		}
-		if strings.TrimSpace(specs[i].Kind) == "" {
-			return nil, path, false, fmt.Errorf("order %q is missing kind", specs[i].Name)
-		}
-		if _, err := specs[i].ParsedInterval(); err != nil {
-			return nil, path, false, fmt.Errorf("order %q: %w", specs[i].Name, err)
+		if err := specs[i].Validate(); err != nil {
+			return nil, path, false, err
 		}
 	}
 	return specs, path, false, nil
@@ -168,31 +334,108 @@ func LastOrderRun(orderName string, history []ledger.Envelope) (time.Time, bool)
 }
 
 // IsDue deterministically reports whether order is enabled and due to run at now
-// based on the ledger history.
+// based on the ledger history and idempotent dedup window.
 func IsDue(order OrderSpec, history []ledger.Envelope, now time.Time) bool {
 	if !order.IsEnabled() {
 		return false
 	}
+	last, hasLast := LastOrderRun(order.Name, history)
+	if hasLast {
+		if dedup := order.DedupWindow(); dedup > 0 && now.Sub(last) < dedup {
+			return false
+		}
+	}
+
+	if strings.TrimSpace(order.Cron) != "" {
+		sched, loc, err := order.ParsedCron()
+		if err != nil || sched == nil {
+			return false
+		}
+		slot := sched.MostRecentSlot(now, loc)
+		if slot.IsZero() {
+			return false
+		}
+		if !hasLast {
+			return true
+		}
+		return last.Before(slot)
+	}
+
 	interval, err := order.ParsedInterval()
 	if err != nil {
 		return false
 	}
-	last, ok := LastOrderRun(order.Name, history)
-	if !ok {
+	if !hasLast {
 		return true
 	}
 	return now.Sub(last) >= interval
 }
 
+// NextOrderRun computes the next scheduled run time for order at or after now.
+func NextOrderRun(order OrderSpec, last *time.Time, now time.Time) *time.Time {
+	if !order.IsEnabled() {
+		return nil
+	}
+	if strings.TrimSpace(order.Cron) != "" {
+		sched, loc, err := order.ParsedCron()
+		if err != nil || sched == nil {
+			return nil
+		}
+		next := sched.Next(now, loc)
+		if next.IsZero() {
+			return nil
+		}
+		return &next
+	}
+	interval, err := order.ParsedInterval()
+	if err != nil {
+		return nil
+	}
+	if last == nil {
+		t := now
+		return &t
+	}
+	t := last.Add(interval)
+	return &t
+}
+
 // OrderRunResult captures the outcome of running a single OrderSpec.
 type OrderRunResult struct {
-	OrderName  string `json:"order_name"`
-	Kind       string `json:"kind"`
-	Repo       string `json:"repo,omitempty"`
-	Status     string `json:"status"` // "ok" | "skipped" | "dry_run" | "error"
-	Summary    string `json:"summary,omitempty"`
-	DurationMs int64  `json:"duration_ms"`
-	Error      string `json:"error,omitempty"`
+	OrderName  string     `json:"order_name"`
+	Kind       string     `json:"kind"`
+	Acorn      string     `json:"acorn,omitempty"`
+	Repo       string     `json:"repo,omitempty"`
+	Status     string     `json:"status"` // "ok" | "skipped" | "dry_run" | "draft_pending_approval" | "error"
+	Approval   string     `json:"approval,omitempty"`
+	SlotAt     *time.Time `json:"slot_at,omitempty"`
+	Summary    string     `json:"summary,omitempty"`
+	DurationMs int64      `json:"duration_ms"`
+	Error      string     `json:"error,omitempty"`
+}
+
+// OrderRunRecord captures a persistent entry in orders-history.jsonl.
+type OrderRunRecord struct {
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	Acorn      string     `json:"acorn,omitempty"`
+	SlotAt     *time.Time `json:"slot_at,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt time.Time  `json:"finished_at"`
+	Status     string     `json:"status"`
+	Approval   string     `json:"approval,omitempty"`
+	Summary    string     `json:"summary,omitempty"`
+	DryRun     bool       `json:"dry_run,omitempty"`
+	Error      string     `json:"error,omitempty"`
+}
+
+// AcornOrderRunRequest passes resolved Acorn context to an Acorn order runner.
+type AcornOrderRunRequest struct {
+	Order   OrderSpec
+	Acorn   *acorn.Acorn
+	Workdir string
+	Sources []string
+	DryRun  bool
+	SlotAt  *time.Time
 }
 
 // OrdersRunOptions configures RunOrders.
@@ -205,18 +448,22 @@ type OrdersRunOptions struct {
 	DryRun     bool
 	Session    string
 	LedgerDir  string
+	OrgPackDir string
 	Getenv     func(string) string
 	Now        func() time.Time
 	LookPath   func(string) (string, error)
 	RunCommand func(ctx context.Context, dir string, name string, args ...string) ([]byte, error)
+	RunAcorn   func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
 	StaleAge   time.Duration
 }
 
 // OrderListEntry describes an order and its due state for `bsq orders list`.
 type OrderListEntry struct {
 	OrderSpec
-	Due     bool       `json:"due"`
-	LastRun *time.Time `json:"last_run,omitempty"`
+	Due       bool       `json:"due"`
+	LastRun   *time.Time `json:"last_run,omitempty"`
+	LastRunAt *time.Time `json:"last_run_at,omitempty"`
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
 }
 
 // ListOrdersWithStatus loads orders and annotates each with its due status from the ledger.
@@ -245,13 +492,17 @@ func ListOrdersWithStatus(opts OrdersRunOptions) ([]OrderListEntry, string, bool
 
 	entries := make([]OrderListEntry, 0, len(specs))
 	for _, sp := range specs {
+		var lastPtr *time.Time
+		if last, ok := LastOrderRun(sp.Name, history); ok {
+			t := last
+			lastPtr = &t
+		}
 		entry := OrderListEntry{
 			OrderSpec: sp,
 			Due:       IsDue(sp, history, now),
-		}
-		if last, ok := LastOrderRun(sp.Name, history); ok {
-			t := last
-			entry.LastRun = &t
+			LastRun:   lastPtr,
+			LastRunAt: lastPtr,
+			NextRunAt: NextOrderRun(sp, lastPtr, now),
 		}
 		entries = append(entries, entry)
 	}
@@ -259,7 +510,7 @@ func ListOrdersWithStatus(opts OrdersRunOptions) ([]OrderListEntry, string, bool
 }
 
 // RunOrders executes matching maintenance orders and persists EventOrderTriggered
-// and EventOrderCompleted records in the run ledger.
+// and EventOrderCompleted records in the run ledger and orders-history.jsonl.
 func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -321,13 +572,53 @@ func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, er
 		if len(sp.Repos) > 0 {
 			repo = strings.Join(sp.Repos, ",")
 		}
+
+		var slotPtr *time.Time
+		if strings.TrimSpace(sp.Cron) != "" {
+			if sched, loc, cErr := sp.ParsedCron(); cErr == nil && sched != nil {
+				slot := sched.MostRecentSlot(now, loc)
+				if !slot.IsZero() {
+					slotPtr = &slot
+				}
+			}
+		}
+
 		if opts.DryRun {
+			drySummary := fmt.Sprintf("would run %s (%s)", sp.Name, sp.Kind)
+			if sp.Kind == OrderKindAcorn || strings.TrimSpace(sp.Acorn) != "" {
+				loaded, aErr := loadOrderAcorn(sp.Acorn, workdir, opts.OrgPackDir, getenv)
+				if aErr != nil {
+					results = append(results, OrderRunResult{
+						OrderName: sp.Name,
+						Kind:      sp.Kind,
+						Acorn:     sp.Acorn,
+						Repo:      repo,
+						Status:    "error",
+						Approval:  sp.Approval,
+						SlotAt:    slotPtr,
+						Error:     aErr.Error(),
+					})
+					continue
+				}
+				mode := "code"
+				if loaded != nil && loaded.Manifest.ArtifactMode != "" {
+					mode = string(loaded.Manifest.ArtifactMode)
+				}
+				approvalLabel := sp.Approval
+				if approvalLabel == "" {
+					approvalLabel = OrderApprovalAuto
+				}
+				drySummary = fmt.Sprintf("would run acorn=%s (mode=%s, approval=%s, sources=%d)", sp.Acorn, mode, approvalLabel, len(sp.Sources))
+			}
 			results = append(results, OrderRunResult{
 				OrderName: sp.Name,
 				Kind:      sp.Kind,
+				Acorn:     sp.Acorn,
 				Repo:      repo,
 				Status:    "dry_run",
-				Summary:   fmt.Sprintf("would run %s (%s)", sp.Name, sp.Kind),
+				Approval:  sp.Approval,
+				SlotAt:    slotPtr,
+				Summary:   drySummary,
 			})
 			continue
 		}
@@ -341,9 +632,10 @@ func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, er
 
 		start := nowFn()
 		orderCtx, cancel := context.WithTimeout(ctx, sp.Timeout())
-		status, summary, runErr := executeOrder(orderCtx, sp, workdir, getenv, opts)
+		status, summary, runErr := executeOrder(orderCtx, sp, workdir, getenv, opts, slotPtr)
 		cancel()
-		durMs := nowFn().Sub(start).Milliseconds()
+		finished := nowFn()
+		durMs := finished.Sub(start).Milliseconds()
 		if durMs < 0 {
 			durMs = 0
 		}
@@ -351,14 +643,20 @@ func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, er
 		res := OrderRunResult{
 			OrderName:  sp.Name,
 			Kind:       sp.Kind,
+			Acorn:      sp.Acorn,
 			Repo:       repo,
 			Status:     status,
+			Approval:   sp.Approval,
+			SlotAt:     slotPtr,
 			Summary:    truncateOrderSummary(summary),
 			DurationMs: durMs,
 		}
 		if runErr != nil {
 			res.Status = "error"
 			res.Error = runErr.Error()
+		} else if sp.Approval == OrderApprovalPWAFaceID {
+			res.Status = "draft_pending_approval"
+			appendOrderApprovalEscalation(ledgerDir, opts.Session, sp, res.Summary, start, nowFn)
 		}
 
 		appendOrderLedgerEvent(ledgerDir, opts.Session, ledger.EventOrderCompleted, ledger.OrderRunPayload{
@@ -371,12 +669,38 @@ func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, er
 			Error:      res.Error,
 		}, nowFn)
 
+		_ = appendOrderHistoryRecord(ledgerDir, OrderRunRecord{
+			Name:       sp.Name,
+			Kind:       sp.Kind,
+			Acorn:      sp.Acorn,
+			SlotAt:     slotPtr,
+			StartedAt:  start,
+			FinishedAt: finished,
+			Status:     res.Status,
+			Approval:   sp.Approval,
+			Summary:    res.Summary,
+			DryRun:     false,
+			Error:      res.Error,
+		})
+
 		results = append(results, res)
 	}
 	return results, nil
 }
 
-func executeOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func(string) string, opts OrdersRunOptions) (status, summary string, err error) {
+func loadOrderAcorn(name, workdir, orgPackDir string, getenv func(string) string) (*acorn.Acorn, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil, errors.New("acorn name is empty")
+	}
+	resolvedOrg := ResolveOrgPackDir(orgPackDir, workdir, getenv)
+	return acorn.Load(trimmed, acorn.LoadOptions{
+		OrgPackDir: resolvedOrg,
+		Getenv:     getenv,
+	})
+}
+
+func executeOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func(string) string, opts OrdersRunOptions, slotPtr *time.Time) (status, summary string, err error) {
 	lookPath := opts.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -409,9 +733,40 @@ func executeOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func
 		return runStaleWorktreeReap(workdir, getenv, nowFn(), staleAge, runCmd)
 	case OrderKindCustom:
 		return runCustomOrder(ctx, sp, workdir, runCmd)
+	case OrderKindAcorn:
+		return runAcornOrder(ctx, sp, workdir, getenv, opts, slotPtr)
 	default:
 		return "error", "", fmt.Errorf("unsupported order kind %q", sp.Kind)
 	}
+}
+
+func runAcornOrder(
+	ctx context.Context,
+	sp OrderSpec,
+	workdir string,
+	getenv func(string) string,
+	opts OrdersRunOptions,
+	slotPtr *time.Time,
+) (string, string, error) {
+	loaded, err := loadOrderAcorn(sp.Acorn, workdir, opts.OrgPackDir, getenv)
+	if err != nil {
+		return "error", "", err
+	}
+	if opts.RunAcorn != nil {
+		return opts.RunAcorn(ctx, AcornOrderRunRequest{
+			Order:   sp,
+			Acorn:   loaded,
+			Workdir: workdir,
+			Sources: append([]string(nil), sp.Sources...),
+			DryRun:  opts.DryRun,
+			SlotAt:  slotPtr,
+		})
+	}
+	mode := "code"
+	if loaded != nil && loaded.Manifest.ArtifactMode != "" {
+		mode = string(loaded.Manifest.ArtifactMode)
+	}
+	return "ok", fmt.Sprintf("resolved acorn %s (mode=%s, sources=%d)", sp.Acorn, mode, len(sp.Sources)), nil
 }
 
 func runDepVulnSweep(
@@ -604,6 +959,109 @@ func resolveCustomOrderCommand(sp OrderSpec) (string, []string, error) {
 		return "", nil, errors.New("custom order command must not use shell redirections or subshells")
 	}
 	return sc.Args[0], sc.Args[1:], nil
+}
+
+func appendOrderHistoryRecord(ledgerDir string, rec OrderRunRecord) error {
+	if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(ledgerDir, ordersHistoryFileName)
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = f.Write(append(data, '\n'))
+	return err
+}
+
+// LoadOrderHistory reads persisted order run records from orders-history.jsonl,
+// optionally filtered by orderName, ordered newest-first, capped at limit when limit > 0.
+func LoadOrderHistory(opts OrdersRunOptions, orderName string, limit int) ([]OrderRunRecord, error) {
+	workdir := strings.TrimSpace(opts.Workdir)
+	if workdir == "" {
+		workdir = "."
+	}
+	ledgerDir := strings.TrimSpace(opts.LedgerDir)
+	if ledgerDir == "" {
+		ledgerDir = ResolveLedgerDir(workdir)
+	}
+	path := filepath.Join(ledgerDir, ordersHistoryFileName)
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	filter := strings.TrimSpace(orderName)
+	var records []OrderRunRecord
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec OrderRunRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			continue
+		}
+		if filter != "" && rec.Name != filter {
+			continue
+		}
+		records = append(records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	// Reverse to newest-first.
+	for i, j := 0, len(records)-1; i < j; i, j = i+1, j-1 {
+		records[i], records[j] = records[j], records[i]
+	}
+	if limit > 0 && len(records) > limit {
+		records = records[:limit]
+	}
+	return records, nil
+}
+
+func appendOrderApprovalEscalation(ledgerDir, session string, sp OrderSpec, summary string, ts time.Time, nowFn func() time.Time) {
+	store, _, err := ledger.Open(ledger.Options{
+		Dir:                ledgerDir,
+		Fsync:              ledger.FsyncAlways,
+		DisableAutoCompact: true,
+		Now:                nowFn,
+	})
+	if err != nil {
+		return
+	}
+	defer func() { _ = store.Close() }()
+
+	escID := fmt.Sprintf("order:%s:%d", sp.Name, ts.Unix())
+	payload, err := json.Marshal(ledger.EscalationInfo{
+		ID:      escID,
+		Pane:    "orders",
+		Reason:  fmt.Sprintf("order %s (%s) draft awaiting PWA Face ID approval", sp.Name, sp.Acorn),
+		Kind:    "face_id_signoff",
+		Summary: summary,
+	})
+	if err != nil {
+		return
+	}
+	_, _ = store.Append(ledger.Envelope{
+		Type:    ledger.EventEscalationOpened,
+		Session: session,
+		Pane:    "orders",
+		TaskID:  sp.Name,
+		Payload: payload,
+	})
 }
 
 func readLedgerHistoryBestEffort(ledgerDir string, nowFn func() time.Time) []ledger.Envelope {
