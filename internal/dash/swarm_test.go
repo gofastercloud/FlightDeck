@@ -570,3 +570,77 @@ func TestLoadSwarmBoard_StatusFenceStrippingAndDoneSuperseding(t *testing.T) {
 		t.Fatalf("LatestStatus after new epic = %q, want %q", got, "epic: next-epic status: on_track")
 	}
 }
+
+
+func TestLoadSwarmBoardWithCache_IncrementalAndTruncation(t *testing.T) {
+	dir := t.TempDir()
+	boardPath := filepath.Join(dir, "board.jsonl")
+	cache := NewBoardTailCache()
+
+	line1 := `{"seq":1,"agent":"b1","text":"[critic:pass] task-1 ok","time":"2026-12-10 10:00:00"}`
+	if err := os.WriteFile(boardPath, []byte(line1+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head, posts, _, _, _ := loadSwarmBoardWithCache(boardPath, 10, cache)
+	if head != 1 || len(posts) != 1 || posts[0].EventTag != "critic:pass" {
+		t.Fatalf("initial read: head=%d posts=%+v", head, posts)
+	}
+
+	// Append a second line; incremental read should pick up seq 2.
+	f, err := os.OpenFile(boardPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line2 := `{"seq":2,"agent":"cto","text":"@b1 [mq:batch] queued PR #42","time":"2026-12-10 10:01:00"}`
+	if _, err := f.WriteString(line2 + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	head, posts, _, _, _ = loadSwarmBoardWithCache(boardPath, 10, cache)
+	if head != 2 || len(posts) != 2 || posts[0].EventTag != "mq:batch" {
+		t.Fatalf("incremental read: head=%d posts=%+v", head, posts)
+	}
+
+	// Truncate file to smaller size; cache must reset safely.
+	lineNew := `{"seq":1,"agent":"b2","text":"[mq:ejected] PR #99 conflict","time":"2026-12-10 10:02:00"}`
+	if err := os.WriteFile(boardPath, []byte(lineNew+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head, posts, _, _, _ = loadSwarmBoardWithCache(boardPath, 10, cache)
+	if head != 1 || len(posts) != 1 || posts[0].EventTag != "mq:ejected" || posts[0].Agent != "b2" {
+		t.Fatalf("after truncation: head=%d posts=%+v", head, posts)
+	}
+}
+
+func TestParseBoardEventTag_CriticAndMQ(t *testing.T) {
+	cases := []struct {
+		summary string
+		wantTag string
+		wantOK  bool
+	}{
+		{"@cto [critic:pass] all checks green", "critic:pass", true},
+		{"@b1 [critic:fail] assertion failed", "critic:fail", true},
+		{"[mq:batch] batch-1 running", "mq:batch", true},
+		{"@b2 [mq:ejected] merge conflict in foo.go", "mq:ejected", true},
+		{"@coordinator [escalate] breaking change", "", false},
+		{"@coordinator [done] finished", "", false},
+	}
+	for _, tc := range cases {
+		tag, _, ok := parseBoardEventTag(tc.summary)
+		if ok != tc.wantOK || tag != tc.wantTag {
+			t.Errorf("parseBoardEventTag(%q) = (%q, %v), want (%q, %v)", tc.summary, tag, ok, tc.wantTag, tc.wantOK)
+		}
+	}
+
+	// Ensure Critic/MQ tags do not disrupt DetectActiveEscalation.
+	posts := []BoardPost{
+		{Seq: 1, Agent: "cto", Summary: "@coordinator [escalate] needs review"},
+		{Seq: 2, Agent: "critic", Summary: "@cto [critic:pass] task-1"},
+		{Seq: 3, Agent: "mq", Summary: "@cto [mq:batch] batch-1"},
+	}
+	esc := DetectActiveEscalation(posts)
+	if esc == nil || esc.Seq != 1 {
+		t.Fatalf("expected active escalation seq 1 preserved, got %+v", esc)
+	}
+}

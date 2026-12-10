@@ -26,9 +26,11 @@ type JSONSnapshot struct {
 	ActiveWorkers  int             `json:"active_workers"`
 	WaitingWorkers int             `json:"waiting_workers"`
 	TotalWorkers   int             `json:"total_workers"`
-	Agents         []JSONAgent     `json:"agents"`
-	Escalation     *JSONEscalation `json:"escalation,omitempty"`
-	LatestStatus   string          `json:"latest_status,omitempty"`
+	Agents         []JSONAgent        `json:"agents"`
+	Escalation     *JSONEscalation    `json:"escalation,omitempty"`
+	LatestStatus   string             `json:"latest_status,omitempty"`
+	MergeQueue     *MergeQueueSummary `json:"merge_queue,omitempty"`
+	CriticStats    *CriticStats       `json:"critic_stats,omitempty"`
 }
 
 // JSONAgent is the machine-readable summary of a single agent in JSONSnapshot.
@@ -39,6 +41,7 @@ type JSONAgent struct {
 	Model         string     `json:"model,omitempty"`
 	WorkspaceMode string     `json:"workspace_mode,omitempty"`
 	State         string     `json:"state"`
+	WatchdogState string     `json:"watchdog_state,omitempty"`
 	Task          string     `json:"task,omitempty"`
 	LastAction    string     `json:"last_action,omitempty"`
 	BgCmdDesc     string     `json:"bg_cmd_desc,omitempty"`
@@ -69,6 +72,7 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 			Model:         a.Model,
 			WorkspaceMode: a.WorkspaceMode,
 			State:         string(a.State),
+			WatchdogState: string(a.WatchdogState),
 			Task:          a.Task,
 			LastAction:    a.LastAction,
 			BgCmdDesc:     a.BgCmdDesc,
@@ -119,6 +123,8 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		Agents:         agents,
 		Escalation:     esc,
 		LatestStatus:   latestStatus,
+		MergeQueue:     snap.MergeQueue,
+		CriticStats:    snap.CriticStats,
 	}
 	return json.Marshal(out)
 }
@@ -127,6 +133,7 @@ func deriveOverallState(snap Snapshot) string {
 	if snap.ActiveEscalation != nil {
 		return "approval_needed"
 	}
+	hasBlocked := false
 	hasError := false
 	hasWorking := false
 	hasBgCmd := false
@@ -137,6 +144,8 @@ func deriveOverallState(snap Snapshot) string {
 			continue
 		}
 		switch a.State {
+		case StateBlocked:
+			hasBlocked = true
 		case StateError:
 			hasError = true
 		case StateWorking:
@@ -149,6 +158,8 @@ func deriveOverallState(snap Snapshot) string {
 	}
 
 	switch {
+	case hasBlocked:
+		return "blocked"
 	case hasError:
 		return "error"
 	case hasWorking:

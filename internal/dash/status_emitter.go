@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/rexosc"
 )
@@ -12,16 +13,40 @@ import (
 // StatusEmitter emits diff-based Rex OSC 7501 hierarchical status records
 // for a FlightDeck dashboard Snapshot.
 type StatusEmitter struct {
-	w    io.Writer
-	prev map[string]string
+	w           io.Writer
+	now         func() time.Time
+	prev        map[string]string
+	prevStates  map[string]string
+	transitions map[string]time.Time
 }
 
 // NewStatusEmitter creates a StatusEmitter writing OSC 7501 sequences to w.
 func NewStatusEmitter(w io.Writer) *StatusEmitter {
-	return &StatusEmitter{
-		w:    w,
-		prev: make(map[string]string),
+	return NewStatusEmitterWithClock(w, time.Now)
+}
+
+// NewStatusEmitterWithClock creates a StatusEmitter using the supplied clock
+// for recording state transition timestamps.
+func NewStatusEmitterWithClock(w io.Writer, now func() time.Time) *StatusEmitter {
+	if now == nil {
+		now = time.Now
 	}
+	return &StatusEmitter{
+		w:           w,
+		now:         now,
+		prev:        make(map[string]string),
+		prevStates:  make(map[string]string),
+		transitions: make(map[string]time.Time),
+	}
+}
+
+// TransitionTime returns the timestamp when record id last entered its current OSC state.
+func (e *StatusEmitter) TransitionTime(id string) (time.Time, bool) {
+	if e == nil {
+		return time.Time{}, false
+	}
+	ts, ok := e.transitions[id]
+	return ts, ok
 }
 
 // Emit diffs the current Snapshot against previously emitted records and writes
@@ -31,7 +56,19 @@ func (e *StatusEmitter) Emit(snap Snapshot) {
 		return
 	}
 
-	next := buildStatusRecords(snap)
+	next, nextStates := buildStatusRecordsWithStates(snap)
+
+	nowFn := e.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	if e.prevStates == nil {
+		e.prevStates = make(map[string]string)
+	}
+	if e.transitions == nil {
+		e.transitions = make(map[string]time.Time)
+	}
 
 	var out strings.Builder
 
@@ -48,6 +85,8 @@ func (e *StatusEmitter) Emit(snap Snapshot) {
 	sort.Strings(removed)
 	ctoCleared := false
 	for _, id := range removed {
+		delete(e.prevStates, id)
+		delete(e.transitions, id)
 		if id == "cto" {
 			ctoCleared = true
 		} else if ctoCleared && strings.HasPrefix(id, "cto/") {
@@ -55,6 +94,12 @@ func (e *StatusEmitter) Emit(snap Snapshot) {
 			continue
 		}
 		out.WriteString(rexosc.FormatClear(id))
+	}
+
+	for id, st := range nextStates {
+		if prevSt, ok := e.prevStates[id]; !ok || prevSt != st {
+			e.transitions[id] = now
+		}
 	}
 
 	// 2. Emit added or changed records in hierarchical order: root, cto, workers, approval.
@@ -88,6 +133,7 @@ func (e *StatusEmitter) Emit(snap Snapshot) {
 		_, _ = io.WriteString(e.w, out.String())
 	}
 	e.prev = next
+	e.prevStates = nextStates
 }
 
 // ClearAll emits a root clear sequence and resets tracked state.
@@ -97,10 +143,18 @@ func (e *StatusEmitter) ClearAll() {
 	}
 	_, _ = io.WriteString(e.w, rexosc.FormatClear(""))
 	e.prev = make(map[string]string)
+	e.prevStates = make(map[string]string)
+	e.transitions = make(map[string]time.Time)
 }
 
 func buildStatusRecords(snap Snapshot) map[string]string {
+	records, _ := buildStatusRecordsWithStates(snap)
+	return records
+}
+
+func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]string) {
 	records := make(map[string]string)
+	states := make(map[string]string)
 
 	activeCount := 0
 	waitingCount := 0
@@ -145,6 +199,19 @@ func buildStatusRecords(snap Snapshot) map[string]string {
 		Title: rootTitle,
 		Msg:   rootMsg,
 	})
+	states[""] = rootState
+
+	blockedByWatchdog := make(map[string]bool)
+	if snap.Watchdog != nil {
+		for _, pane := range snap.Watchdog.BlockedPanes {
+			blockedByWatchdog[pane] = true
+		}
+		for id, st := range snap.Watchdog.Panes {
+			if st.State == WatchdogBlockedEscalated {
+				blockedByWatchdog[id] = true
+			}
+		}
+	}
 
 	for _, a := range snap.Agents {
 		if a.State == StateKilled {
@@ -163,13 +230,21 @@ func buildStatusRecords(snap Snapshot) map[string]string {
 		if title == "" {
 			title = id
 		}
+		oscState := mapAgentOSCState(a.State)
+		oscKind := ""
+		if a.State == StateBlocked || a.WatchdogState == WatchdogBlockedEscalated || blockedByWatchdog[id] || blockedByWatchdog[a.ID] || blockedByWatchdog[a.Name] {
+			oscState = "blocked"
+			oscKind = "permission"
+		}
 		records[id] = rexosc.FormatStatus(rexosc.StatusRecord{
-			State: mapAgentOSCState(a.State),
+			State: oscState,
+			Kind:  oscKind,
 			ID:    id,
 			App:   "flightdeck",
 			Title: title,
 			Msg:   agentStatusMsg(a),
 		})
+		states[id] = oscState
 	}
 
 	if snap.ActiveEscalation != nil {
@@ -192,15 +267,18 @@ func buildStatusRecords(snap Snapshot) map[string]string {
 			Title: "Approval needed",
 			Msg:   msg,
 		})
+		states["approval"] = "blocked"
 	}
 
-	return records
+	return records, states
 }
 
 func mapAgentOSCState(s AgentState) string {
 	switch s {
 	case StateWorking, StateBgCmd:
 		return "working"
+	case StateBlocked:
+		return "blocked"
 	case StateError:
 		return "error"
 	default:

@@ -180,3 +180,75 @@ func TestStatusEmitterEscalationApprovalLifecycle(t *testing.T) {
 		t.Fatalf("expected clear for id=approval, got %v", seqs2)
 	}
 }
+
+
+func TestStatusEmitter_TransitionTime(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	var buf bytes.Buffer
+	em := NewStatusEmitterWithClock(&buf, func() time.Time { return now })
+
+	em.Emit(Snapshot{
+		Agents: []AgentSummary{
+			{Name: "b1", Role: "worker", State: StateWorking, LastAction: "Building"},
+		},
+	})
+	ts1, ok := em.TransitionTime("cto/b1")
+	if !ok || !ts1.Equal(now) {
+		t.Fatalf("TransitionTime(cto/b1) = (%v, %v), want (%v, true)", ts1, ok, now)
+	}
+
+	// Same state with different message does not reset transition timestamp.
+	now = now.Add(30 * time.Second)
+	em.Emit(Snapshot{
+		Agents: []AgentSummary{
+			{Name: "b1", Role: "worker", State: StateWorking, LastAction: "Testing"},
+		},
+	})
+	ts2, ok := em.TransitionTime("cto/b1")
+	if !ok || !ts2.Equal(ts1) {
+		t.Fatalf("TransitionTime changed on same state: got %v, want %v", ts2, ts1)
+	}
+
+	// State change updates transition timestamp.
+	now = now.Add(45 * time.Second)
+	em.Emit(Snapshot{
+		Agents: []AgentSummary{
+			{Name: "b1", Role: "worker", State: StateIdle},
+		},
+	})
+	ts3, ok := em.TransitionTime("cto/b1")
+	if !ok || !ts3.Equal(now) {
+		t.Fatalf("TransitionTime after state change = (%v, %v), want (%v, true)", ts3, ok, now)
+	}
+
+	em.ClearAll()
+	if _, ok := em.TransitionTime("cto/b1"); ok {
+		t.Fatalf("expected TransitionTime cleared after ClearAll")
+	}
+}
+
+func TestStatusEmitter_BlockedCircuitBreakerOSC7501(t *testing.T) {
+	var buf bytes.Buffer
+	em := NewStatusEmitter(&buf)
+
+	em.Emit(Snapshot{
+		Agents: []AgentSummary{
+			{Name: "b1", Role: "worker", State: StateBlocked, LastAction: "Watchdog blocked"},
+			{Name: "b2", Role: "worker", State: StateIdle, WatchdogState: WatchdogBlockedEscalated},
+		},
+	})
+	seqs := parseOSC7501Sequences(t, buf.String())
+	seen := map[string]map[string]string{}
+	for _, s := range seqs {
+		seen[s["id"]] = s
+	}
+	for _, id := range []string{"cto/b1", "cto/b2"} {
+		rec, ok := seen[id]
+		if !ok {
+			t.Fatalf("missing OSC 7501 record for %s", id)
+		}
+		if rec["state"] != "blocked" || rec["kind"] != "permission" {
+			t.Fatalf("%s state=%q kind=%q, want blocked/permission", id, rec["state"], rec["kind"])
+		}
+	}
+}
