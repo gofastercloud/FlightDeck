@@ -53,7 +53,251 @@ const (
 
 	// DefaultCTORotateCtx is the default CTO context-token mandatory rotation threshold.
 	DefaultCTORotateCtx int64 = 200_000
+
+	// EnvTestTimeout configures the maximum duration for a single test run in `flightdeck tests`.
+	EnvTestTimeout = "FLIGHTDECK_TEST_TIMEOUT"
+
+	// DefaultTestTimeoutDefault is the default per-run test timeout on non-ARM64 Linux hosts.
+	DefaultTestTimeoutDefault = 3 * time.Minute
+
+	// DefaultTestTimeoutARM64 is the default per-run test timeout on linux/arm64 hosts.
+	DefaultTestTimeoutARM64 = 5 * time.Minute
+
+	// --- P0.1: Remote Rex Fleet Transport & Discovery ---
+
+	// EnvRexTimeout configures the default timeout for short Rex control-plane queries.
+	EnvRexTimeout = "FLIGHTDECK_REX_TIMEOUT"
+	// DefaultRexTimeout is the default Rex control-plane query timeout.
+	DefaultRexTimeout = 5 * time.Second
+
+	// EnvRexCPTimeout configures the timeout for `rex cp` transfers.
+	EnvRexCPTimeout = "FLIGHTDECK_REX_CP_TIMEOUT"
+	// DefaultRexCPTimeout is the default `rex cp` transfer timeout.
+	DefaultRexCPTimeout = 15 * time.Second
+
+	// EnvRexRunTimeout configures the timeout for `rex run --wait` commands.
+	EnvRexRunTimeout = "FLIGHTDECK_REX_RUN_TIMEOUT"
+	// DefaultRexRunTimeout is the default `rex run --wait` timeout.
+	DefaultRexRunTimeout = 30 * time.Second
+
+	// EnvRexReconnectInterval configures the polling interval when waiting for Rex reconnects.
+	EnvRexReconnectInterval = "FLIGHTDECK_REX_RECONNECT_INTERVAL"
+	// DefaultRexReconnectInterval is the default Rex reconnect polling interval.
+	DefaultRexReconnectInterval = 5 * time.Second
+
+	// EnvRexReconnectTimeout configures the overall timeout when reconnecting to a Rex host.
+	EnvRexReconnectTimeout = "FLIGHTDECK_REX_RECONNECT_TIMEOUT"
+	// DefaultRexReconnectTimeout is the default Rex reconnect timeout.
+	DefaultRexReconnectTimeout = 30 * time.Second
+
+	// EnvFleetDiscoverConcurrency configures the maximum concurrent host probes in DiscoverFleet.
+	EnvFleetDiscoverConcurrency = "FLIGHTDECK_FLEET_DISCOVER_CONCURRENCY"
+	// DefaultFleetDiscoverConcurrency is the default DiscoverFleet concurrency limit.
+	DefaultFleetDiscoverConcurrency int64 = 6
+
+	// EnvClockSkewTolerance configures the allowable clock skew across fleet hosts.
+	EnvClockSkewTolerance = "FLIGHTDECK_CLOCK_SKEW_TOLERANCE"
+	// DefaultClockSkewTolerance is the default cross-host clock-skew tolerance.
+	DefaultClockSkewTolerance = 5 * time.Second
+
+	// EnvMaxParallelBuilders configures the maximum number of parallel builder workers.
+	EnvMaxParallelBuilders = "FLIGHTDECK_MAX_PARALLEL_BUILDERS"
+	// DefaultMaxParallelBuilders is the default maximum parallel builders.
+	DefaultMaxParallelBuilders int64 = 2
+
+	// EnvRetroLast configures the default number of recent sessions included in fleet retro.
+	EnvRetroLast = "FLIGHTDECK_RETRO_LAST"
+	// DefaultRetroLast is the default `--last` count for fleet retro.
+	DefaultRetroLast int64 = 3
+
+	// EnvBoardMaxRetries configures the maximum delivery retries for Fleet Board messages.
+	EnvBoardMaxRetries = "FLIGHTDECK_BOARD_MAX_RETRIES"
+	// DefaultBoardMaxRetries is the default Fleet Board retry limit.
+	DefaultBoardMaxRetries int64 = 3
+
+	// --- P0.2: Mechanical Role, File-Ownership & Identity Enforcement ---
+
+	// EnvHookBudget configures the latency budget for `flightdeck hook` invocations.
+	EnvHookBudget = "FLIGHTDECK_HOOK_BUDGET"
+	// DefaultHookBudget is the default hook latency budget.
+	DefaultHookBudget = 15 * time.Millisecond
+
+	// EnvGrantKeyPath configures the path to the host-scoped HMAC worktree grant signing key.
+	EnvGrantKeyPath = "FLIGHTDECK_GRANT_KEY_PATH"
+
+	// EnvStrictPolicy controls whether strict mechanical policy enforcement is active.
+	EnvStrictPolicy = "FLIGHTDECK_STRICT_POLICY"
+	// DefaultStrictPolicy is the default strict policy enforcement behaviour.
+	DefaultStrictPolicy = true
+
+	// --- P1.1: Zero-Context Adversarial Critic ---
+
+	// EnvCriticEnabled controls whether the zero-context adversarial critic pass is enabled.
+	EnvCriticEnabled = "FLIGHTDECK_CRITIC_ENABLED"
+	// DefaultCriticEnabled is the default critic enablement behaviour.
+	DefaultCriticEnabled = true
+
+	// EnvCriticMaxAttempts configures the maximum builder-critic retry attempts.
+	EnvCriticMaxAttempts = "FLIGHTDECK_CRITIC_MAX_ATTEMPTS"
+	// DefaultCriticMaxAttempts is the default maximum critic retry attempts.
+	DefaultCriticMaxAttempts int64 = 3
+
+	// EnvCriticBackend configures the agent backend used by the adversarial critic.
+	EnvCriticBackend = "FLIGHTDECK_CRITIC_BACKEND"
+	// DefaultCriticBackend is the default critic backend.
+	DefaultCriticBackend = "agy"
+
+	// EnvCriticModel configures the model used by the adversarial critic.
+	EnvCriticModel = "FLIGHTDECK_CRITIC_MODEL"
+	// DefaultCriticModel is the default critic model (empty defers to backend default).
+	DefaultCriticModel = ""
+
+	// EnvCriticEffort configures the reasoning effort level for the adversarial critic.
+	EnvCriticEffort = "FLIGHTDECK_CRITIC_EFFORT"
+	// DefaultCriticEffort is the default critic reasoning effort.
+	DefaultCriticEffort = "high"
+
+	// EnvCriticTimeout configures the timeout for a single adversarial critic pass.
+	EnvCriticTimeout = "FLIGHTDECK_CRITIC_TIMEOUT"
+	// DefaultCriticTimeout is the default adversarial critic timeout.
+	DefaultCriticTimeout = 4 * time.Minute
+
+	// EnvCriticRevertCheck controls whether the critic runs an anti-falsification revert check.
+	EnvCriticRevertCheck = "FLIGHTDECK_CRITIC_REVERT_CHECK"
+	// DefaultCriticRevertCheck is the default critic revert-check behaviour.
+	DefaultCriticRevertCheck = true
+
+	// --- P1.2: Serialised & Bisecting Merge Queue ---
+
+	// EnvMQBatchSize configures the maximum PR batch size for the merge queue.
+	EnvMQBatchSize = "FLIGHTDECK_MQ_BATCH_SIZE"
+	// DefaultMQBatchSize is the default merge queue batch size.
+	DefaultMQBatchSize int64 = 4
+
+	// EnvMQVerifyTimeout configures the verification timeout for a merge queue candidate.
+	EnvMQVerifyTimeout = "FLIGHTDECK_MQ_VERIFY_TIMEOUT"
+	// DefaultMQVerifyTimeout is the default merge queue verification timeout.
+	DefaultMQVerifyTimeout = 5 * time.Minute
+
+	// EnvMQFlakyRetries configures the number of flaky-test retries in the merge queue.
+	EnvMQFlakyRetries = "FLIGHTDECK_MQ_FLAKY_RETRIES"
+	// DefaultMQFlakyRetries is the default merge queue flaky-test retry count.
+	DefaultMQFlakyRetries int64 = 1
+
+	// EnvMQMergeMethod configures the GitHub merge method used by the merge queue.
+	EnvMQMergeMethod = "FLIGHTDECK_MQ_MERGE_METHOD"
+	// DefaultMQMergeMethod is the default merge queue merge method.
+	DefaultMQMergeMethod = "squash"
+
+	// EnvMQCheckInterval configures the polling interval for GitHub CI checks in the merge queue.
+	EnvMQCheckInterval = "FLIGHTDECK_MQ_CHECK_INTERVAL"
+	// DefaultMQCheckInterval is the default merge queue CI check polling interval.
+	DefaultMQCheckInterval = 15 * time.Second
+
+	// --- P3.2: Crash-Durable Run Ledger & Watchdog ---
+
+	// EnvWatchdogInterval configures the watchdog tick interval.
+	EnvWatchdogInterval = "FLIGHTDECK_WATCHDOG_INTERVAL"
+	// DefaultWatchdogInterval is the default watchdog tick interval.
+	DefaultWatchdogInterval = 15 * time.Second
+
+	// EnvWatchdogStallAfter configures the inactivity duration before a worker is marked stalled.
+	EnvWatchdogStallAfter = "FLIGHTDECK_WATCHDOG_STALL_AFTER"
+	// DefaultWatchdogStallAfter is the default watchdog stall threshold.
+	DefaultWatchdogStallAfter = 5 * time.Minute
+
+	// EnvWatchdogMaxResets configures the maximum automatic resets before watchdog escalation.
+	EnvWatchdogMaxResets = "FLIGHTDECK_WATCHDOG_MAX_RESETS"
+	// DefaultWatchdogMaxResets is the default maximum watchdog resets.
+	DefaultWatchdogMaxResets int64 = 3
+
+	// EnvWatchdogBackoffBase configures the base backoff duration between watchdog resets.
+	EnvWatchdogBackoffBase = "FLIGHTDECK_WATCHDOG_BACKOFF_BASE"
+	// DefaultWatchdogBackoffBase is the default watchdog reset backoff base.
+	DefaultWatchdogBackoffBase = 30 * time.Second
+
+	// EnvWatchdogActiveProcs configures the comma-separated active process names that suppress stall detection.
+	EnvWatchdogActiveProcs = "FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"
+	// DefaultWatchdogActiveProcs is the default active process allowlist for the watchdog.
+	DefaultWatchdogActiveProcs = "go,compile,link,gcc,clang,rustc,cargo,pytest,node,tsc,make,ninja"
+
+	// EnvLedgerCompactEvery configures how many ledger records trigger automatic snapshot compaction.
+	EnvLedgerCompactEvery = "FLIGHTDECK_LEDGER_COMPACT_EVERY"
+	// DefaultLedgerCompactEvery is the default ledger compaction cadence.
+	DefaultLedgerCompactEvery int64 = 500
+
+	// EnvLedgerFsync configures the run ledger fsync policy.
+	EnvLedgerFsync = "FLIGHTDECK_LEDGER_FSYNC"
+	// DefaultLedgerFsync is the default run ledger fsync policy.
+	DefaultLedgerFsync = "always"
+
+	// EnvResetBriefingMaxBytes configures the maximum byte size of a recovery briefing capsule.
+	EnvResetBriefingMaxBytes = "FLIGHTDECK_RESET_BRIEFING_MAX_BYTES"
+	// DefaultResetBriefingMaxBytes is the default recovery briefing byte limit.
+	DefaultResetBriefingMaxBytes int64 = 14000
+
+	// EnvReconcileGHTimeout configures the GitHub reconciliation timeout during startup.
+	EnvReconcileGHTimeout = "FLIGHTDECK_RECONCILE_GH_TIMEOUT"
+	// DefaultReconcileGHTimeout is the default GitHub reconciliation timeout.
+	DefaultReconcileGHTimeout = 10 * time.Second
+
+	// --- P3.3: Ephemeral Port-Block Leases & Orphan Reaper ---
+
+	// EnvPortRangeStart configures the base TCP port for contiguous per-worktree port blocks.
+	EnvPortRangeStart = "FLIGHTDECK_PORT_RANGE_START"
+	// DefaultPortRangeStart is the default starting port for worktree port-block leases.
+	DefaultPortRangeStart int64 = 20000
+
+	// EnvPortStride configures the number of contiguous ports allocated per worktree slot.
+	EnvPortStride = "FLIGHTDECK_PORT_STRIDE"
+	// DefaultPortStride is the default per-slot port stride.
+	DefaultPortStride int64 = 10
+
+	// EnvPortMaxSlots configures the maximum number of concurrent worktree port-block slots.
+	EnvPortMaxSlots = "FLIGHTDECK_PORT_MAX_SLOTS"
+	// DefaultPortMaxSlots is the default maximum port-block slots.
+	DefaultPortMaxSlots int64 = 100
+
+	// EnvScratchRoot configures the host-scoped root directory for per-worktree scratch directories.
+	EnvScratchRoot = "FLIGHTDECK_SCRATCH_ROOT"
+
+	// EnvReapGrace configures the SIGTERM-to-SIGKILL grace period for orphan process reaping.
+	EnvReapGrace = "FLIGHTDECK_REAP_GRACE"
+	// DefaultReapGrace is the default orphan reaper grace period.
+	DefaultReapGrace = 2 * time.Second
+
+	// EnvAllowWildcardBind controls whether wildcard (0.0.0.0 / ::) binds are permitted by policy.
+	EnvAllowWildcardBind = "FLIGHTDECK_ALLOW_WILDCARD_BIND"
+	// DefaultAllowWildcardBind is the default wildcard-bind policy behaviour.
+	DefaultAllowWildcardBind = false
 )
+
+func flightdeckStatePath(getenv func(string) string, elem ...string) string {
+	get := resolveGetenv(getenv)
+	var base string
+	if xdg := strings.TrimSpace(get("XDG_STATE_HOME")); xdg != "" {
+		base = filepath.Join(xdg, "flightdeck")
+	} else if home := strings.TrimSpace(get("HOME")); home != "" {
+		base = filepath.Join(home, ".local", "state", "flightdeck")
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		base = filepath.Join(home, ".local", "state", "flightdeck")
+	} else {
+		base = filepath.Join(os.TempDir(), "flightdeck")
+	}
+	return filepath.Join(append([]string{base}, elem...)...)
+}
+
+// DefaultGrantKeyPath returns the host-scoped path for the worktree grant HMAC signing key
+// ($XDG_STATE_HOME/flightdeck/grant.key or ~/.local/state/flightdeck/grant.key).
+func DefaultGrantKeyPath(getenv func(string) string) string {
+	return flightdeckStatePath(getenv, "grant.key")
+}
+
+// DefaultScratchRoot returns the host-scoped root directory for per-worktree scratch directories
+// ($XDG_STATE_HOME/flightdeck/scratch or ~/.local/state/flightdeck/scratch).
+func DefaultScratchRoot(getenv func(string) string) string {
+	return flightdeckStatePath(getenv, "scratch")
+}
 
 func resolveGetenv(getenv func(string) string) func(string) string {
 	if getenv != nil {
@@ -152,6 +396,22 @@ func ResolveInt64Config(explicit int64, workdir, key string, fallback int64, get
 		return v
 	}
 	if v, err := strconv.ParseInt(strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key)), 10, 64); err == nil && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+// ResolveNonNegativeInt64Config resolves a non-negative (>= 0) int64 setting with precedence:
+// explicit (>= 0) -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+func ResolveNonNegativeInt64Config(explicit *int64, workdir, key string, fallback int64, getenv func(string) string) int64 {
+	if explicit != nil && *explicit >= 0 {
+		return *explicit
+	}
+	get := resolveGetenv(getenv)
+	if v, err := strconv.ParseInt(strings.TrimSpace(get(key)), 10, 64); err == nil && v >= 0 {
+		return v
+	}
+	if v, err := strconv.ParseInt(strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key)), 10, 64); err == nil && v >= 0 {
 		return v
 	}
 	return fallback

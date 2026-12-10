@@ -252,11 +252,16 @@ func TestContextWarningThresholds(t *testing.T) {
 		},
 		{
 			name:  "below crit",
-			agent: AgentSummary{State: StateWorking, LastContextTokens: 249_999},
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 199_999},
 			want:  ansiYellow,
 		},
 		{
-			name:  "at crit",
+			name:  "at crit 200k",
+			agent: AgentSummary{State: StateWorking, LastContextTokens: 200_000},
+			want:  ansiRed,
+		},
+		{
+			name:  "at crit 250k",
 			agent: AgentSummary{State: StateWorking, LastContextTokens: 250_000},
 			want:  ansiRed,
 		},

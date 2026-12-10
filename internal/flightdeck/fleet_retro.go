@@ -15,8 +15,6 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
-const defaultFleetRetroLast = 3
-
 // FleetRetroRunner abstracts remote `flightdeck retro --json` invocation over Rex.
 type FleetRetroRunner interface {
 	CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error)
@@ -24,7 +22,7 @@ type FleetRetroRunner interface {
 
 func (r *rexFleetRunner) CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error) {
 	if last <= 0 {
-		last = defaultFleetRetroLast
+		last = int(ResolveInt64Config(0, workdir, EnvRetroLast, DefaultRetroLast, nil))
 	}
 	var cmdParts []string
 	cmdParts = append(cmdParts, "flightdeck", "retro", "--last", strconv.Itoa(last), "--json")
@@ -40,7 +38,8 @@ func (r *rexFleetRunner) CollectRemoteRetro(host, session, workdir, backend stri
 	remoteTmp := fmt.Sprintf("/tmp/flightdeck-retro-%d.json", time.Now().UnixNano())
 	shellCmd := strings.Join(cmdParts, " ") + " > " + shellQuotePosix(remoteTmp)
 
-	runArgs := []string{"-S", host, "--timeout", "10s", "--autostart=false", "run"}
+	runTimeout := ResolveDurationConfig(nil, workdir, EnvRexRunTimeout, DefaultRexRunTimeout, false, nil)
+	runArgs := []string{"-S", host, "--timeout", runTimeout.String(), "--autostart=false", "run"}
 	if strings.TrimSpace(session) != "" {
 		runArgs = append(runArgs, "-s", session)
 	}
@@ -57,7 +56,8 @@ func (r *rexFleetRunner) CollectRemoteRetro(host, session, workdir, backend stri
 	defer os.RemoveAll(tmpDir)
 
 	localTmp := filepath.Join(tmpDir, "retro.json")
-	cpCmd := exec.Command("rex", "-S", host, "--timeout", "5s", "--autostart=false", "cp", ":"+remoteTmp, localTmp)
+	cpTimeout := ResolveDurationConfig(nil, workdir, EnvRexCPTimeout, DefaultRexCPTimeout, false, nil)
+	cpCmd := exec.Command("rex", "-S", host, "--timeout", cpTimeout.String(), "--autostart=false", "cp", ":"+remoteTmp, localTmp)
 	if out, err := cpCmd.CombinedOutput(); err != nil {
 		return RetroReport{}, fmt.Errorf("copy remote retro from %s: %w", host, formatRexCmdErr(err, out))
 	}
@@ -161,7 +161,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 
 	last := opts.Last
 	if last <= 0 {
-		last = defaultFleetRetroLast
+		last = int(ResolveInt64Config(0, "", EnvRetroLast, DefaultRetroLast, nil))
 	}
 
 	runner := opts.Runner
