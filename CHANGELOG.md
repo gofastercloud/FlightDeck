@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.0] - 2026-12-10
+
+### Added
+- **Zero-Friction Onboarding & Self-Updater (`flightdeck up`, `flightdeck upgrade`)**:
+  - `flightdeck up` auto-detects `agy` or `claude` and automatically installs hooks, CoS/PM rules, and the Rex Lua module on first run, enabling a 2-command Quickstart.
+  - Pure-stdlib `flightdeck upgrade` (with `--check` support) downloads GitHub Release archives, verifies SHA-256 digests against `checksums.txt`, and atomically replaces the running binary.
+- **Release Automation & One-Line Installer (`.goreleaser.yaml`, `site/install.sh`)**:
+  - Added GoReleaser v2 multi-platform builds (`darwin`/`linux` × `amd64`/`arm64`) triggered on `v*` tags via `.github/workflows/release.yml`.
+  - Added POSIX-compliant `site/install.sh` with OS/arch detection, SHA-256 checksum verification, and `~/.local/bin` installation.
+- **6-Axis Critic Rubric & BYO Coding Standards (`flightdeck review --mode critic`)**:
+  - Added structured 6-axis review rubric with `BLOCKING` vs `ADVISORY` findings and optional `.flightdeck/critic-rubric.md` / `FLIGHTDECK_CRITIC_RUBRIC` customisation.
+- **Tailscale `DNSName` & `--base-path` (`flightdeck web`)**:
+  - Added configurable `--base-path` / `FLIGHTDECK_WEB_BASE_PATH` (default `/flightdeck`) and Tailscale `DNSName` support for clean reverse-proxy and PWA routing.
+- **AAA Landing Page (`site/`)**:
+  - Added responsive product landing page with interactive policy preview, backend switcher, and 2-command Quickstart.
+
+### Fixed
+- **PWA Browse, Chat Selector & iPhone Polish (`internal/web/`)**:
+  - Fixed Browse `501` error, added a unified Chat/Browse session selector, persisted outbound chat history, and refined iPhone PWA layout and touch interactions.
+
 ## [v0.5.1] - 2026-12-10
 
 ### Fixed

@@ -81,26 +81,35 @@ flightdeck web daemon --install           # Install launchd (macOS) or systemd -
 | `ctrl+alt+d` then `o` | `flightdeck_reset_orchestrator` | Reset `orchestrator` pane in-place |
 | `ctrl+alt+d` then `h` | `flightdeck_shortcuts` | Open interactive keyboard shortcuts cheat sheet |
 
-## Prerequisites & Installation
+## Quickstart & Installation
 
-- **Go 1.24+** (for building from source, or cross-compile with `make build-pi` for Linux ARM64)
-- **Rex 1.0+** (Superlogical Rex CLI)
-- **`agy`** (`~/.local/bin/agy` v1.5+, authenticated interactively) for the default `agy` backend, **or** **`claude`** (Claude Code CLI with `--teammate-mode` Agent Teams support) for `--backend claude`
-- **Authenticated `gh` CLI** (`gh auth login`)
+**Prerequisites:** [Rex 1.0+](https://www.superlogical.com/rex/docs), authenticated `gh` CLI (`gh auth login`), and either **`agy`** (`~/.local/bin/agy` v1.5+, authenticated interactively) or **`claude`** (Claude Code CLI with `--teammate-mode` Agent Teams support). (Building from source requires **Go 1.24+**.)
 
 ```bash
-git clone https://github.com/gofastercloud/FlightDeck.git
-cd FlightDeck
-./install.sh
-flightdeck doctor
+# 1. Install the pre-built binary (macOS & Linux, amd64 & arm64)
+curl -fsSL https://gofastercloud.github.io/FlightDeck/install.sh | sh
+
+# 2. Launch in any repository (auto-detects agy/claude and installs hooks, rules, and Rex module on first run)
+flightdeck up
 ```
 
-For Claude Code Agent Teams:
+Alternative install via Go:
 
 ```bash
-flightdeck install --backend claude
-flightdeck doctor --backend claude
+go install github.com/gofastercloud/FlightDeck/cmd/flightdeck@latest
+```
+
+To target Claude Code Agent Teams explicitly:
+
+```bash
 flightdeck up --backend claude
+```
+
+To upgrade an existing installation in-place:
+
+```bash
+flightdeck upgrade          # downloads, SHA-256 verifies, and replaces the binary
+flightdeck upgrade --check  # check if a newer release is available without modifying anything
 ```
 
 For local development on FlightDeck itself, enable the repo-tracked `pre-push` hook:
