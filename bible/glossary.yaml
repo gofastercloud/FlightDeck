@@ -1,0 +1,101 @@
+# BorderSquirrel OSS Launch Whitepaper — Canonical Glossary
+# Locked (`bible/glossary.yaml`). All chapters MUST use canonical_name verbatim.
+
+version: "0.9.2"
+language: "en-AU"
+
+terms:
+  - canonical_name: "BorderSquirrel"
+    aliases: []
+    forbidden_synonyms: ["Border Squirrel", "BorderSquirrel OS"]
+    definition: "A single, zero-dependency Go binary and two-tier agentic factory for running AI coding and document agents inside persistent Rex workspaces."
+
+  - canonical_name: "bsq"
+    aliases: ["flightdeck (compatibility symlink)"]
+    forbidden_synonyms: ["bsq-cli", "bordersquirrel-cli"]
+    definition: "The primary BorderSquirrel CLI binary installed to ~/.local/bin/bsq, accompanied by a backwards-compatible flightdeck symlink."
+
+  - canonical_name: "Chief of Staff (CoS)"
+    aliases: ["CoS", "coordinator"]
+    forbidden_synonyms: ["product manager", "master agent", "super-agent"]
+    definition: "The interactive orchestrator in Pane 1 (orchestrator) that translates operator intent into crisp requirements, constraints, and acceptance criteria without editing repo files or running builds."
+
+  - canonical_name: "CTO"
+    aliases: ["cto", "Lean CTO"]
+    forbidden_synonyms: ["tech manager", "lead coder"]
+    definition: "A persistent /swarm worker running on a higher-reasoning model that owns architecture, Builder recruitment and briefing, and final merge approval—never reading full diffs, editing files, or running test suites in its own context."
+
+  - canonical_name: "Builder"
+    aliases: ["Builders", "builder"]
+    forbidden_synonyms: ["coder agent", "implementer"]
+    definition: "An ephemeral /swarm worker assigned to an isolated workspace: \"share\" git worktree and a single focused feature branch/PR (<~500 lines when feasible)."
+
+  - canonical_name: "Adversarial Critic"
+    aliases: ["Critic", "Zero-Context Adversarial Critic"]
+    forbidden_synonyms: ["reviewer bot", "QA agent"]
+    definition: "An ephemeral zero-context reviewer (bsq review --mode critic) that evaluates PR diffs cold against a 6-axis rubric and enforces anti-falsification checks before merge."
+
+  - canonical_name: "WorktreeGrant"
+    aliases: ["bsq grant"]
+    forbidden_synonyms: ["worktree token", "sandbox permit"]
+    definition: "A host-signed .flightdeck/worktree-grant.json manifest enforced in-process by PreToolUse hooks to restrict role, task scope, and writable file globs."
+
+  - canonical_name: "verify-and-land"
+    aliases: ["bsq verify-and-land"]
+    forbidden_synonyms: ["auto-merge", "land-pr"]
+    definition: "The one-command landing pipeline (bsq verify-and-land <PR#>) that runs the bounded Critic bounce loop, bisecting Merge Queue verification, CI checks, CTO approval marker, and --match-head-commit squash merge."
+
+  - canonical_name: "Merge Queue (mq)"
+    aliases: ["Merge Queue", "bsq mq"]
+    forbidden_synonyms: ["merge train", "CI queue"]
+    definition: "BorderSquirrel's serialised, bisecting merge pipeline using zero-worktree git merge-tree conflict pre-checks, speculative batching, flaky-guarded binary bisect, and --match-head-commit TOCTOU guards."
+
+  - canonical_name: "Run Ledger"
+    aliases: ["bsq ledger"]
+    forbidden_synonyms: ["event log", "audit database"]
+    definition: "The append-only, CRC32-verified .flightdeck/ledger.jsonl event log supporting torn-tail repair, atomic snapshot compaction, incremental tail sync, and <4k-token Recovery Briefings on bsq reset."
+
+  - canonical_name: "Fleet"
+    aliases: ["bsq fleet", "Hidden Fleet Board"]
+    forbidden_synonyms: ["cluster", "swarm network"]
+    definition: "Multi-repository coordination across local and remote Rex hosts via the append-only Hidden Fleet Board ($XDG_STATE_HOME/bsq/boards/<project>.jsonl) with per-session read cursors."
+
+  - canonical_name: "Project Manager (PM)"
+    aliases: ["Pure PM", "PM"]
+    forbidden_synonyms: ["scrum master", "release manager"]
+    definition: "A pure coordination session (FD-PM-<project> via bsq up --pm --project <X>) that manages multi-repo dependencies via Master-repo GitHub Issues and the Hidden Fleet Board with zero repo edits and zero /swarm workers."
+
+  - canonical_name: "Acorn"
+    aliases: ["Acorns", "Acorn cartridge", "--acorn"]
+    forbidden_synonyms: ["plugin pack", "agent template"]
+    definition: "A declarative domain cartridge (--acorn <name>) that adapts role personas, skills, WorktreeGrant globs, Layer-1 checks, and runtime ports for non-code or specialised workflows with zero pollution when omitted."
+
+  - canonical_name: "Orders"
+    aliases: ["bsq orders"]
+    forbidden_synonyms: ["cron jobs", "scheduled tasks"]
+    definition: "Declarative recurring maintenance schedules (built-in dep-vuln-sweep, retro-summary, stale-worktree-reap, or custom .bsq/orders.json) persisted in the Run Ledger."
+
+  - canonical_name: "Watch"
+    aliases: ["bsq watch"]
+    forbidden_synonyms: ["daemon watcher", "CI poller"]
+    definition: "The proactive always-on loop (bsq watch) that monitors GitHub check_suite.failed, PR review comments, and bsq:ready issues using headless ACP workers and bsq verify-and-land."
+
+  - canonical_name: "Org Policy Pack"
+    aliases: ["Org Pack", "--org-pack", "BSQ_ORG_PACK_DIR"]
+    forbidden_synonyms: ["enterprise policy", "global config"]
+    definition: "A read-only directory of shared organisation defaults (policy.json, critic-rubric.md, linters.json, skills/<name>/SKILL.md, and acorns/<name>) merged monotonically so repo configs can tighten but never weaken rules."
+
+  - canonical_name: "Tailscale PWA"
+    aliases: ["bsq web", "PWA"]
+    forbidden_synonyms: ["web dashboard", "mobile portal"]
+    definition: "The loopback-bound (127.0.0.1:19501) HTTP/SSE console and iOS-ready Progressive Web App served exclusively over tailscale serve (never Funnel), featuring Web Push notifications, Stats, and opt-in Face ID / Touch ID step-up approvals."
+
+  - canonical_name: "Rex"
+    aliases: ["Rex 1.0+"]
+    forbidden_synonyms: ["tmux", "terminal multiplexer"]
+    definition: "Superlogical's persistent terminal workspace and pane manager hosting BorderSquirrel's 4-pane layout, Command Palette actions, OSC 7577 Program Resume, and bordersquirrel.lua leader shortcuts."
+
+  - canonical_name: "hobby-pi"
+    aliases: []
+    forbidden_synonyms: ["raspberry pi server", "home node"]
+    definition: "A low-power always-on local or ARM64 host (such as a Raspberry Pi on a Tailscale tailnet) running bsq watch, bsq orders, and bsq web via systemd --user or launchd daemons."
