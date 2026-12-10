@@ -622,11 +622,13 @@ func runDash(opts dashOptions) {
 			})
 		} else {
 			snap = dash.ScanBrain(dash.ScanOptions{
-				BrainDir: opts.brainDir,
-				Session:  opts.session,
-				Workdir:  opts.workdir,
-				Since:    since,
-				Now:      now,
+				BrainDir:      opts.brainDir,
+				Session:       opts.session,
+				Workdir:       opts.workdir,
+				Role:          opts.role,
+				StrictSession: strings.EqualFold(opts.role, "pm"),
+				Since:         since,
+				Now:           now,
 			})
 			if quotaPoller != nil {
 				snap.Quota = quotaPoller.Snapshot()

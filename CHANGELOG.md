@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.4.3] - 2026-12-10
+
+### Fixed
+- **Shared-Workdir PM/CoS Telemetry Isolation (`dash.ScanBrain`, `flightdeck fleet`)**:
+  - Prevented conversations or swarms belonging to an explicit foreign `session:` (including workers/subagents without their own `SessionStart` header or swarms whose coordinator transcript fell outside the `Since` window) from matching another session via `workdir` fallback.
+  - Enforced strict session and role scoping (`StrictSession` / `Role: "pm"`) in `ScanBrain`, `enrichLocalSession`, and `flightdeck dash` so Pure PM sessions (`FD-PM-<project>`) sharing a repository directory with an orchestrator (`FD-<project>`) never inherit sibling `cto` or builder worker counts, cleanly reporting `0` workers when no PM conversation is active yet.
+
 ## [v0.4.2] - 2026-12-10
 
 ### Added

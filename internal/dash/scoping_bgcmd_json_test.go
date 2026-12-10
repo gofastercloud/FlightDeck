@@ -130,6 +130,114 @@ func TestScanBrain_SessionScoping_PrefersSessionAndAllowsWorkdir(t *testing.T) {
 	}
 }
 
+func TestScanBrain_SessionScoping_SharedWorkdirPMIsolation(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+
+	writeConv := func(convID string, lines []string, modTime time.Time) {
+		t.Helper()
+		dir := filepath.Join(brainDir, convID, ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		trPath := filepath.Join(dir, "transcript.jsonl")
+		if err := os.WriteFile(trPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !modTime.IsZero() {
+			if err := os.Chtimes(trPath, modTime, modTime); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	writeSwarm := func(coordID, title string, members map[string]SwarmMember) {
+		t.Helper()
+		dir := filepath.Join(brainDir, coordID, ".system_generated", "swarm")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(SwarmMembersFile{Title: title, Members: members})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "members.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// FD-phasorlock (orchestrator) shares /repo/phasorlock with FD-PM-phasorlock (pm).
+	// Its coordinator transcript is older than Since (simulating an idle orchestrator),
+	// while its cto worker is recent and has no SessionStart header in its transcript.
+	oldTime := now.Add(-2 * time.Hour)
+	writeConv("coord-orch", []string{
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T12:55:00Z","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:59:00Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"/repo/phasorlock/README.md"}}]}`,
+	}, oldTime)
+	writeConv("cto-orch", []string{
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T14:58:00Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"/repo/phasorlock/go.mod"}}]}`,
+	}, now.Add(-2*time.Minute))
+	writeSwarm("coord-orch", "Phasorlock Orchestrator Swarm", map[string]SwarmMember{
+		"coordinator": {ConversationID: "coord-orch", Role: "coordinator", Phase: "WAITING"},
+		"cto":         {ConversationID: "cto-orch", Role: "worker", Phase: "WAITING", Workspace: "/repo/phasorlock"},
+	})
+
+	// 1. FD-PM-phasorlock just restarted with no active conversation yet:
+	// must see ZERO agents/workers from FD-phasorlock.
+	snapEmpty := ScanBrain(ScanOptions{
+		BrainDir:      brainDir,
+		Session:       "FD-PM-phasorlock",
+		Workdir:       "/repo/phasorlock",
+		Role:          "pm",
+		StrictSession: true,
+		Now:           now,
+		Since:         now.Add(-1 * time.Hour),
+	})
+	if snapEmpty.SwarmTitle != "" {
+		t.Fatalf("expected no swarm for FD-PM-phasorlock, got %q", snapEmpty.SwarmTitle)
+	}
+	if len(snapEmpty.Agents) != 0 || snapEmpty.TotalWorkers != 0 || snapEmpty.WaitingWorkers != 0 {
+		t.Fatalf("expected 0 agents/workers for FD-PM-phasorlock, got agents=%d total=%d waiting=%d",
+			len(snapEmpty.Agents), snapEmpty.TotalWorkers, snapEmpty.WaitingWorkers)
+	}
+
+	// Even without StrictSession, explicit foreign swarm members must never leak via workdir fallback.
+	snapNonStrict := ScanBrain(ScanOptions{
+		BrainDir: brainDir,
+		Session:  "FD-PM-phasorlock",
+		Workdir:  "/repo/phasorlock",
+		Now:      now,
+		Since:    now.Add(-1 * time.Hour),
+	})
+	if len(snapNonStrict.Agents) != 0 || snapNonStrict.TotalWorkers != 0 {
+		t.Fatalf("expected 0 leaked agents without StrictSession, got agents=%d total=%d",
+			len(snapNonStrict.Agents), snapNonStrict.TotalWorkers)
+	}
+
+	// 2. When FD-PM-phasorlock has its own PM conversation, it sees only itself and 0 workers.
+	writeConv("coord-pm", []string{
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:57:00Z","content":"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-PM-phasorlock, project: phasorlock)"}`,
+		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T14:59:00Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[]}`,
+	}, now.Add(-1*time.Minute))
+
+	snapPM := ScanBrain(ScanOptions{
+		BrainDir:      brainDir,
+		Session:       "FD-PM-phasorlock",
+		Workdir:       "/repo/phasorlock",
+		Role:          "pm",
+		StrictSession: true,
+		Now:           now,
+		Since:         now.Add(-1 * time.Hour),
+	})
+	if len(snapPM.Agents) != 1 || snapPM.Agents[0].Role != "chief" {
+		t.Fatalf("expected only PM chief agent, got %+v", snapPM.Agents)
+	}
+	if snapPM.TotalWorkers != 0 || snapPM.WaitingWorkers != 0 || snapPM.ActiveWorkers != 0 {
+		t.Fatalf("expected 0 workers for PM session, got total=%d active=%d waiting=%d",
+			snapPM.TotalWorkers, snapPM.ActiveWorkers, snapPM.WaitingWorkers)
+	}
+}
+
 func TestParseTranscript_BgCmdLifecycleAndTimers(t *testing.T) {
 	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 

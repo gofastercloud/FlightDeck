@@ -607,19 +607,25 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 	since := now.Add(-60 * time.Minute)
 	var snap dash.Snapshot
 	if strings.EqualFold(backend, string(BackendClaude)) {
-		snap = dash.ScanClaude(dash.ClaudeScanOptions{
-			ClaudeDir: claudeDir,
-			Workdir:   fs.Workspace,
-			Since:     since,
-			Now:       now,
-		})
+		// Claude transcripts only scope by workdir, so a Pure PM sharing a repo
+		// with an orchestrator must not inherit sibling Claude workers.
+		if !strings.EqualFold(fs.Role, "pm") {
+			snap = dash.ScanClaude(dash.ClaudeScanOptions{
+				ClaudeDir: claudeDir,
+				Workdir:   fs.Workspace,
+				Since:     since,
+				Now:       now,
+			})
+		}
 	} else {
 		snap = dash.ScanBrain(dash.ScanOptions{
-			BrainDir: brainDir,
-			Session:  fs.Session,
-			Workdir:  fs.Workspace,
-			Since:    since,
-			Now:      now,
+			BrainDir:      brainDir,
+			Session:       fs.Session,
+			Workdir:       fs.Workspace,
+			Role:          fs.Role,
+			StrictSession: strings.EqualFold(fs.Role, "pm"),
+			Since:         since,
+			Now:           now,
 		})
 	}
 
