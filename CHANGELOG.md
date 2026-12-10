@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.4.2] - 2026-12-10
+
+### Added
+- **In-Place Pane Reset (`flightdeck reset [block]`)**:
+  - Extended `SessionMeta` (`$XDG_STATE_HOME/flightdeck/sessions/<session>.json`) with optional `yolo`, `cos_model`, `cto_model`, `worker_model`, and `merge_policy` fields (persisted by `flightdeck up` for both `orchestrator` and `pm` roles, with backwards-compatible defaults for older sessions).
+  - Added `flightdeck reset [--session <S>] [orchestrator|agents|fleet|prs|tests]` (defaulting to `orchestrator`) to reconstruct the exact launch command and environment from `BuildSessionCreateRequest` / `BuildPMSessionCreateRequest` and cleanly replace only the target Rex pane in-place (`rex block ls` -> `rex run --split=left --ratio 50` -> `rex block close`).
+  - Added Rex Lua Command Palette action `flightdeck_reset_orchestrator` (`FlightDeck: Reset Orchestrator Pane`) and leader shortcut `flightdeck/o` (`alt+cmd+d` then `o`) in `flightdeck.lua`.
+- **Fleet Board Unread Badge (`flightdeck fleet dash`)**:
+  - Added `UnreadMessages` (`unread_messages`) to `FleetSession`, populated non-destructively (`markRead = false`) during local fleet discovery, and rendered as a `<N> unread` indicator in `RenderFleetDash` within 80-column bounds.
+
 ## [v0.4.1] - 2026-12-10
 
 ### Added

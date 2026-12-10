@@ -72,13 +72,18 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 	}
 
 	meta := SessionMeta{
-		Session:   "FD-FlightDeck",
-		Project:   "FlightDeck",
-		Role:      "orchestrator",
-		Workspace: "/tmp/FlightDeck",
-		Repos:     []string{"gofastercloud/FlightDeck"},
-		Backend:   "agy",
-		UpdatedAt: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC),
+		Session:     "FD-FlightDeck",
+		Project:     "FlightDeck",
+		Role:        "orchestrator",
+		Workspace:   "/tmp/FlightDeck",
+		Repos:       []string{"gofastercloud/FlightDeck"},
+		Backend:     "agy",
+		Yolo:        true,
+		CosModel:    "gemini-4-neon-high",
+		CtoModel:    "gemini-4-neon-high",
+		WorkerModel: "gemini-4-hydrogen-medium",
+		MergePolicy: "auto",
+		UpdatedAt:   time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC),
 	}
 	if err := WriteSessionMeta(meta); err != nil {
 		t.Fatalf("WriteSessionMeta: %v", err)
@@ -97,7 +102,9 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("FD-FlightDeck missing from ReadSessionMetaDir")
 	}
-	if got.Project != "FlightDeck" || got.Role != "orchestrator" || got.Workspace != "/tmp/FlightDeck" || got.Backend != "agy" {
+	if got.Project != "FlightDeck" || got.Role != "orchestrator" || got.Workspace != "/tmp/FlightDeck" || got.Backend != "agy" ||
+		!got.Yolo || got.CosModel != "gemini-4-neon-high" || got.CtoModel != "gemini-4-neon-high" ||
+		got.WorkerModel != "gemini-4-hydrogen-medium" || got.MergePolicy != "auto" {
 		t.Fatalf("unexpected loaded SessionMeta: %+v", got)
 	}
 
@@ -656,4 +663,100 @@ func TestRenderFleetDash_Width80(t *testing.T) {
 	// Narrow widths must not panic.
 	_ = RenderFleetDash(report, 40)
 	_ = RenderFleetDash(report, 20)
+}
+
+func TestDiscoverFleet_UnreadMessagesNonDestructive(t *testing.T) {
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	stateDir := SessionMetaDir()
+
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-Alpha",
+		Project:   "Alpha",
+		Role:      "orchestrator",
+		Workspace: "/tmp/alpha",
+	}); err != nil {
+		t.Fatalf("writeSessionMetaToDir: %v", err)
+	}
+
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Alpha", "task 1"); err != nil {
+		t.Fatalf("AppendFleetMessage 1: %v", err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "@all", "sync"); err != nil {
+		t.Fatalf("AppendFleetMessage 2: %v", err)
+	}
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "sess-1", Label: "FD-Alpha"},
+			},
+		},
+	}
+
+	report := DiscoverFleet(FleetOptions{
+		Project:   "Alpha",
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  t.TempDir(),
+		ClaudeDir: t.TempDir(),
+	})
+	if len(report.Sessions) != 1 {
+		t.Fatalf("Sessions len = %d, want 1", len(report.Sessions))
+	}
+	if got := report.Sessions[0].UnreadMessages; got != 2 {
+		t.Fatalf("UnreadMessages = %d, want 2", got)
+	}
+
+	// Polling must not advance the cursor.
+	stillUnread, err := ReadUnreadFleetMessages("Alpha", "FD-Alpha", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages: %v", err)
+	}
+	if len(stillUnread) != 2 {
+		t.Fatalf("cursor advanced unexpectedly: got %d unread, want 2", len(stillUnread))
+	}
+}
+
+func TestRenderFleetDash_UnreadBadgeWidth80(t *testing.T) {
+	report := FleetReport{
+		Project: "Alpha",
+		Sessions: []FleetSession{
+			{
+				Host:           "local",
+				Session:        "FD-Alpha",
+				Role:           "orchestrator",
+				State:          "idle",
+				OpenPRs:        0,
+				TestsStatus:    "PASS",
+				UnreadMessages: 2,
+			},
+			{
+				Host:           "local",
+				Session:        "FD-Beta",
+				Role:           "orchestrator",
+				State:          "working",
+				OpenPRs:        1,
+				TestsStatus:    "PASS",
+				LatestStatus:   "implementing reset command",
+				UnreadMessages: 3,
+			},
+		},
+	}
+
+	out := RenderFleetDash(report, 80)
+	plain := stripTerminalEscapesForTest(out)
+	if !strings.Contains(plain, "2 unread") {
+		t.Errorf("RenderFleetDash missing '2 unread' badge:\n%s", plain)
+	}
+	if !strings.Contains(plain, "3 unread") {
+		t.Errorf("RenderFleetDash missing '3 unread' badge:\n%s", plain)
+	}
+	for i, rawLine := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		linePlain := stripTerminalEscapesForTest(rawLine)
+		if w := utf8.RuneCountInString(linePlain); w > 80 {
+			t.Errorf("line %d exceeds width 80 (got %d): %q", i+1, w, linePlain)
+		}
+	}
 }

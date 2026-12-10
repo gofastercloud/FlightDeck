@@ -55,6 +55,7 @@ Subcommands:
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   tests    Run the auto-updating project test dashboard
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, custom)
+  reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|tests)
   clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active FlightDeck Rex sessions (--project <X>)
@@ -416,6 +417,26 @@ func main() {
 			event = args[0]
 		}
 		flightdeck.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
+
+	case "reset":
+		fs := flag.NewFlagSet("reset", flag.ExitOnError)
+		sessionFlag := fs.String("session", flightdeck.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to FLIGHTDECK_SESSION)")
+		_ = fs.Parse(args)
+		block := "orchestrator"
+		if fs.NArg() > 0 {
+			block = fs.Arg(0)
+		}
+		if fs.NArg() > 1 {
+			fmt.Fprintln(os.Stderr, "flightdeck reset: usage: flightdeck reset [--session <S>] [orchestrator|agents|fleet|prs|tests]")
+			os.Exit(2)
+		}
+		if err := flightdeck.RunReset(flightdeck.ResetOptions{
+			Session: strings.TrimSpace(*sessionFlag),
+			Block:   block,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck reset: %v\n", err)
+			os.Exit(1)
+		}
 
 	case "ls":
 		fs := flag.NewFlagSet("ls", flag.ExitOnError)
