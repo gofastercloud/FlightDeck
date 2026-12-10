@@ -58,6 +58,20 @@ const (
 	// DefaultCTORotateCtx is the default CTO context-token mandatory rotation threshold.
 	DefaultCTORotateCtx int64 = 200_000
 
+	// EnvCoSWarnCtx configures the Chief of Staff context-token threshold that
+	// triggers a proactive handover boundary capsule in `bsq hook`.
+	EnvCoSWarnCtx = "FLIGHTDECK_COS_WARN_CTX"
+
+	// DefaultCoSWarnCtx is the default Chief of Staff context-token warning threshold.
+	DefaultCoSWarnCtx int64 = 180_000
+
+	// EnvVerifyLandMaxBounces configures the maximum Critic bounce rounds in
+	// `bsq verify-and-land` before aborting.
+	EnvVerifyLandMaxBounces = "FLIGHTDECK_VERIFY_LAND_MAX_BOUNCES"
+
+	// DefaultVerifyLandMaxBounces is the default maximum Critic bounce rounds.
+	DefaultVerifyLandMaxBounces int64 = 3
+
 	// EnvTestTimeout configures the maximum duration for a single test run in `flightdeck tests`.
 	EnvTestTimeout = "FLIGHTDECK_TEST_TIMEOUT"
 
@@ -904,4 +918,17 @@ func ResolveWebConfig(workdir string, explicit WebConfig, getenv func(string) st
 		VAPIDSubject: ResolveStringConfig(explicit.VAPIDSubject, workdir, EnvWebVAPIDSubject, DefaultWebVAPIDSubject, getenv),
 		Biometric:    strings.ToLower(strings.TrimSpace(ResolveStringConfig(explicit.Biometric, workdir, EnvWebBiometric, DefaultWebBiometric, getenv))),
 	}
+}
+
+// ResolveCoSWarnCtx resolves the CoS context-token warning threshold using
+// 6-tier precedence (explicit -> BSQ_COS_WARN_CTX -> FLIGHTDECK_COS_WARN_CTX ->
+// .bsq.env -> .flightdeck.env -> DefaultCoSWarnCtx).
+func ResolveCoSWarnCtx(explicit int64, workdir string, getenv func(string) string) int64 {
+	return ResolveInt64Config(explicit, workdir, EnvCoSWarnCtx, DefaultCoSWarnCtx, getenv)
+}
+
+// ResolveVerifyLandMaxBounces resolves the maximum Critic bounce rounds for
+// `bsq verify-and-land` using 6-tier precedence.
+func ResolveVerifyLandMaxBounces(explicit int64, workdir string, getenv func(string) string) int64 {
+	return ResolveInt64Config(explicit, workdir, EnvVerifyLandMaxBounces, DefaultVerifyLandMaxBounces, getenv)
 }

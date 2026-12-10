@@ -65,6 +65,7 @@ Subcommands:
   reset    Cleanly replace a single FlightDeck pane in-place (orchestrator|agents|fleet|prs|issues|tests)
   clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
   mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
+  verify-and-land  Run Critic bounce loop, MQ verify, CI check, and landing for a PR (<PR#>)
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
@@ -486,6 +487,9 @@ func Main(argv []string, version string) int {
 
 	case "mq":
 		return runMQCmd(args, os.Stdout, os.Stderr)
+
+	case "verify-and-land":
+		return runVerifyAndLandCmd(args, os.Stdout, os.Stderr)
 
 	case "ledger":
 		return runLedgerCmd(args, os.Stdout, os.Stderr)

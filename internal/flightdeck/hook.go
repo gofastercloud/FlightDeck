@@ -190,7 +190,8 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 		msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
 		dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
 		ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
-		if joined := joinNonEmpty("\n\n", unread, ctoNotice); joined != "" {
+		cosNotice := checkCoSHandoverHookMessageWithDeps(p, env, deps)
+		if joined := joinNonEmpty("\n\n", unread, ctoNotice, cosNotice); joined != "" {
 			enc, _ := json.Marshal(map[string]string{"systemMessage": joined})
 			_, _ = fmt.Fprintln(out, string(enc))
 			return
@@ -649,6 +650,149 @@ func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string,
 	return ""
 }
 
+const cosHandoverMaxChars = 6000
+
+type cosCtxHookState struct {
+	LastFiredAt   time.Time `json:"last_fired_at"`
+	LastThreshold int64     `json:"last_threshold"`
+}
+
+func readCoSCtxHookState(path string) cosCtxHookState {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return cosCtxHookState{}
+	}
+	var st cosCtxHookState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return cosCtxHookState{}
+	}
+	return st
+}
+
+func checkCoSHandoverHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps) string {
+	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
+		return ""
+	}
+	session := ResolveSessionEnv(env)
+	if session == "" {
+		return ""
+	}
+
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	warnThreshold := ResolveCoSWarnCtx(0, workdir, env)
+	if warnThreshold <= 0 {
+		return ""
+	}
+
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
+	snap := scanHookSnapshot(workdir, session, now, env, deps)
+
+	var bestCoS *dash.AgentSummary
+	var bestTokens int64
+	for i := range snap.Agents {
+		a := snap.Agents[i]
+		if a.State == dash.StateKilled {
+			continue
+		}
+		if !strings.EqualFold(a.Role, "chief") && !strings.EqualFold(a.Role, "orchestrator") && !strings.EqualFold(a.Name, "coordinator") {
+			continue
+		}
+		toks := effectiveAgentContextTokens(a)
+		if bestCoS == nil || toks > bestTokens {
+			cp := a
+			bestCoS = &cp
+			bestTokens = toks
+		}
+	}
+	if bestCoS == nil || bestTokens < warnThreshold {
+		return ""
+	}
+
+	hooksDir := deps.hooksDir
+	if hooksDir == "" {
+		var err error
+		hooksDir, err = HookStateDir(env)
+		if err != nil {
+			return ""
+		}
+	}
+	statePath := filepath.Join(hooksDir, SanitiseSessionName(session)+"-cos-ctx.json")
+	state := readCoSCtxHookState(statePath)
+	if !state.LastFiredAt.IsZero() && now.Sub(state.LastFiredAt) < DefaultPMReportCooldown && state.LastThreshold == warnThreshold {
+		return ""
+	}
+	state.LastFiredAt = now
+	state.LastThreshold = warnThreshold
+	_ = writeHookStateAtomic(statePath, state)
+
+	return formatCoSHandoverCapsule(session, bestTokens, warnThreshold, workdir, snap)
+}
+
+func formatCoSHandoverCapsule(session string, cosTokens, threshold int64, workdir string, snap dash.Snapshot) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "COS CONTEXT HANDOVER BOUNDARY: Session %s CoS is at %dk context tokens (>=%dk threshold).\n", session, cosTokens/1000, threshold/1000)
+
+	var activeWorkers []string
+	var parkedItems []string
+	for _, a := range snap.Agents {
+		if a.State == dash.StateKilled {
+			continue
+		}
+		if strings.EqualFold(a.Role, "chief") || strings.EqualFold(a.Role, "orchestrator") || strings.EqualFold(a.Name, "coordinator") {
+			continue
+		}
+		toks := effectiveAgentContextTokens(a)
+		activeWorkers = append(activeWorkers, fmt.Sprintf("%s (%s, %s, %dk)", a.Name, a.Role, a.State, toks/1000))
+		if a.State == dash.StateBlocked {
+			parkedItems = append(parkedItems, fmt.Sprintf("agent:%s (%s)", a.Name, a.State))
+		}
+	}
+	if len(activeWorkers) > 0 {
+		fmt.Fprintf(&b, "Active workers/CTOs: %s\n", strings.Join(activeWorkers, "; "))
+	} else {
+		b.WriteString("Active workers/CTOs: none\n")
+	}
+
+	if store, err := LoadMQStore(workdir); err == nil && len(store.Items) > 0 {
+		sum := SummariseMQStore(store)
+		var openPRs []string
+		for _, item := range store.Items {
+			if item.State != MQStateMerged {
+				openPRs = append(openPRs, fmt.Sprintf("#%d(%s)", item.PRNumber, item.State))
+			}
+			if item.State == MQStateEjected || item.NeedsHumanAppr {
+				parkedItems = append(parkedItems, fmt.Sprintf("PR #%d (%s)", item.PRNumber, item.State))
+			}
+		}
+		verifying := sum.Precheck + sum.BatchVerify + sum.Bisecting + sum.Landing
+		fmt.Fprintf(&b, "Merge Queue: queued=%d verifying=%d merged=%d ejected=%d", sum.Queued, verifying, sum.Merged, sum.Ejected)
+		if len(openPRs) > 0 {
+			fmt.Fprintf(&b, " [open: %s]", strings.Join(openPRs, ", "))
+		}
+		b.WriteString("\n")
+	} else {
+		b.WriteString("Merge Queue: empty\n")
+	}
+
+	if len(parkedItems) > 0 {
+		fmt.Fprintf(&b, "Parked/escalated items: %s\n", strings.Join(parkedItems, "; "))
+	} else {
+		b.WriteString("Parked/escalated items: none\n")
+	}
+
+	b.WriteString("Next step: run /compact now or rotate CoS cleanly (bsq reset orchestrator) — active workers, MQ state, and Fleet Board cursors persist on disk with zero lost state.")
+
+	out := b.String()
+	if len(out) > cosHandoverMaxChars {
+		const suffix = "\n... [truncated]"
+		out = out[:cosHandoverMaxChars-len(suffix)] + suffix
+	}
+	return out
+}
+
 func joinNonEmpty(sep string, parts ...string) string {
 	var out []string
 	for _, p := range parts {
@@ -1104,7 +1248,8 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
 	dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
 	ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
-	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, resetBriefing); extra != "" {
+	cosNotice := checkCoSHandoverHookMessageWithDeps(p, env, deps)
+	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, cosNotice, resetBriefing); extra != "" {
 		msg += "\n\n" + extra
 	}
 	resp := map[string]any{
