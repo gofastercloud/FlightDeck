@@ -12,11 +12,11 @@ import (
 var ErrUnauthenticated = errors.New("unauthenticated")
 
 // Principal represents an authenticated caller across local, Tailscale, or
-// cloud-hosted deployments.
+// reverse-proxy / Tailscale deployments.
 type Principal struct {
 	OrgID    string   `json:"org_id"`              // "local" in OSS (canonical; mirrors TenantID for backward compat)
 	TenantID string   `json:"tenant_id,omitempty"` // preserved for backward compatibility
-	UserID   string   `json:"user_id"`             // "local-operator" | Tailscale-User-Login | Cloud JWT sub
+	UserID   string   `json:"user_id"`             // "local-operator" | Tailscale-User-Login | OIDC JWT sub
 	Email    string   `json:"email,omitempty"`
 	Roles    []string `json:"roles,omitempty"`
 	Groups   []string `json:"groups,omitempty"`

@@ -375,26 +375,5 @@ func openLinuxPTY() (master, slave *os.File, err error) {
 }
 
 func buildBlockEnv(extra map[string]string) []string {
-	merged := make(map[string]string)
-	for _, entry := range os.Environ() {
-		if k, v, ok := strings.Cut(entry, "="); ok {
-			merged[k] = v
-		}
-	}
-	if _, ok := merged["TERM"]; !ok {
-		merged["TERM"] = "xterm-256color"
-	}
-	for k, v := range extra {
-		merged[k] = v
-	}
-	keys := make([]string, 0, len(merged))
-	for k := range merged {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, k+"="+merged[k])
-	}
-	return out
+	return buildBlockEnvFrom(os.Environ(), extra)
 }

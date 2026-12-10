@@ -17,7 +17,7 @@ import (
 const defaultGrantTTL = 4 * time.Hour
 
 func grantUsage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: flightdeck grant <subcommand> [flags]
+	fmt.Fprintln(w, `Usage: bsq grant <subcommand> [flags]
 
 Subcommands:
   init-key  Initialise or verify the host-scoped HMAC signing key (--key <path>, --workdir <dir>)

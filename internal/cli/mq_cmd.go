@@ -13,7 +13,7 @@ import (
 )
 
 func mqUsage(w io.Writer) {
-	fmt.Fprintln(w, `Usage: flightdeck mq <subcommand> [flags]
+	fmt.Fprintln(w, `Usage: bsq mq <subcommand> [flags]
 
 Subcommands:
   enqueue  Add a Critic-verified PR to the serialised merge queue
