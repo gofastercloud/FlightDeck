@@ -1,0 +1,25 @@
+flowchart LR
+  operator["Operator (CLI / Terminal)"]
+  mobile["Mobile & Desktop PWA (Browser)"]
+  tailnet["Tailscale Serve (Private Tailnet)"]
+
+  subgraph sb_bsq["BorderSquirrel OSS Control Plane"]
+    bsq["bsq Binary (CLI + Web + Watchdog)"]
+  end
+
+  subgraph sb_exec["Local & Remote Execution"]
+    rex["Rex Fleet (Local Mac & hobby-pi ARM64)"]
+    backends["Coding Backends (agy / claude / ACP v1)"]
+  end
+
+  github["GitHub API & Repositories (PRs / Issues / CI)"]
+  pushrelay["Browser Web Push Endpoint (RFC 8030)"]
+
+  operator -->|"CLI / Rex Panes"| bsq
+  mobile -->|"HTTPS + WebAuthn ES256"| tailnet
+  tailnet -->|"Loopback + Identity Headers"| bsq
+  bsq -->|"Rex RPC / Linux PTY"| rex
+  bsq -->|"stdio JSON-RPC / PreToolUse Hooks"| backends
+  bsq -->|"gh CLI / GitHub App JWT"| github
+  bsq -->|"VAPID + ECE AES-128-GCM"| pushrelay
+  pushrelay -->|"Push Notification"| mobile

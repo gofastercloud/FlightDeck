@@ -1,0 +1,18 @@
+sequenceDiagram
+  participant Agent as "Agent / ACP Backend"
+  participant Gate as "Policy & Approval Engine"
+  participant Ledger as "Run Ledger (flock + fsync)"
+  participant Web as "bsq web (SSE + WebAuthn)"
+  participant Push as "WebPush Sender (RFC 8030)"
+  participant Phone as "Operator PWA (Face ID)"
+
+  Agent->>Gate: "Tool escalation / OSC 7501 blocked"
+  Gate->>Ledger: "Append PendingApproval event"
+  Ledger-->>Web: "Reconcile snapshot & emit SSE event"
+  Web->>Push: "Send VAPID + ECE encrypted alert"
+  Push-->>Phone: "Display notification with deep link"
+  Phone->>Web: "POST /api/approvals/{id}/resolve + WebAuthn assertion"
+  Web->>Web: "Verify ES256 signature & UP/UV flags"
+  Web->>Ledger: "Append ApprovalResolved (idempotent)"
+  Ledger-->>Gate: "Deliver decision & unblock agent"
+  Web-->>Push: "Send silent dismiss notification"
