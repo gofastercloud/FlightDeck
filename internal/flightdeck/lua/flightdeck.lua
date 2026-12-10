@@ -10,6 +10,7 @@ local M = {}
 
 local flightdeck_bin = "flightdeck"
 local current_leader = "ctrl+alt+d"
+local current_resume_dir = nil
 
 local function apply_resume_trust(dir)
   local cfg = {
@@ -46,6 +47,7 @@ apply_resume_trust(nil)
 
 --- Scope FlightDeck Program Resume trust rules to a specific directory.
 function M.set_resume_dir(dir)
+  current_resume_dir = dir
   apply_resume_trust(dir)
 end
 
@@ -217,6 +219,111 @@ local function expand_tilde(path)
   return path
 end
 
+local function contract_tilde(path)
+  local home = os.getenv("HOME")
+  if home and home ~= "" then
+    home = string.gsub(home, "/+$", "")
+    if path == home then
+      return "~"
+    end
+    local prefix = home .. "/"
+    if string.sub(path, 1, #prefix) == prefix then
+      return "~/" .. string.sub(path, #prefix + 1)
+    end
+  end
+  return path
+end
+
+local function trim_string(s)
+  if type(s) ~= "string" then
+    return ""
+  end
+  return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+end
+
+local function format_exec_error(r, err)
+  local parts = {}
+  local err_str = trim_string(err)
+  if err_str ~= "" then
+    table.insert(parts, err_str)
+  end
+  if r then
+    local stderr_str = trim_string(r.stderr)
+    if stderr_str ~= "" then
+      table.insert(parts, stderr_str)
+    end
+    local stdout_str = trim_string(r.stdout)
+    if stdout_str ~= "" then
+      table.insert(parts, stdout_str)
+    end
+  end
+  if #parts == 0 then
+    local code = r and (r.exit_code or r.code)
+    if code ~= nil then
+      return "Command exited with code " .. tostring(code)
+    end
+    return "Unknown execution error"
+  end
+  return table.concat(parts, " — ")
+end
+
+local function discover_repos(scan_root)
+  local root = expand_tilde(scan_root)
+  local r = rex.exec({
+    "find",
+    root,
+    "-maxdepth",
+    "4",
+    "(",
+    "-name",
+    "node_modules",
+    "-o",
+    "-name",
+    ".venv",
+    "-o",
+    "-name",
+    "vendor",
+    ")",
+    "-prune",
+    "-o",
+    "-name",
+    ".git",
+    "-prune",
+    "-print",
+  }, { timeout = 5 })
+
+  local repos = {}
+  if not r or not r.stdout or r.stdout == "" then
+    return repos
+  end
+
+  local seen = {}
+  for line in string.gmatch(r.stdout, "[^\r\n]+") do
+    local repo_path = string.gsub(line, "/%.git$", "")
+    if repo_path ~= "" and repo_path ~= line and not seen[repo_path] then
+      seen[repo_path] = true
+      local title = string.match(repo_path, "([^/]+)/*$") or repo_path
+      table.insert(repos, {
+        id = repo_path,
+        title = title,
+        subtitle = contract_tilde(repo_path),
+        icon = "folder",
+      })
+    end
+  end
+
+  table.sort(repos, function(a, b)
+    local al = string.lower(a.title)
+    local bl = string.lower(b.title)
+    if al ~= bl then
+      return al < bl
+    end
+    return string.lower(a.subtitle) < string.lower(b.subtitle)
+  end)
+
+  return repos
+end
+
 local function refresh_pane(label)
   local view = rex.session.view{}
   local bid = find_block_by_label(view, label)
@@ -226,17 +333,53 @@ local function refresh_pane(label)
 end
 
 local function launch_workspace(yolo)
-  local dir = rex.ui.input({
-    title = yolo and "Launch FlightDeck Workspace (YOLO)" or "Launch FlightDeck Workspace",
-    placeholder = "~/Code/...",
-    confirm = yolo and "Launch YOLO" or "Launch",
+  local scan_root = (current_resume_dir ~= nil and current_resume_dir ~= "") and current_resume_dir or "~/Code"
+  local items = discover_repos(scan_root)
+  table.insert(items, {
+    id = "__custom__",
+    title = "Enter custom path…",
+    subtitle = "Specify a repository path outside " .. contract_tilde(expand_tilde(scan_root)),
+    icon = "plus",
   })
+
+  local title = yolo and "Launch FlightDeck Workspace (YOLO)" or "Launch FlightDeck Workspace"
+  local choice = rex.ui.pick({ title = title, items = items })
+  if choice == nil then
+    return
+  end
+
+  local dir = choice
+  if choice == "__custom__" then
+    dir = rex.ui.input({
+      title = title,
+      placeholder = "~/Code/...",
+      confirm = yolo and "Launch YOLO" or "Launch",
+    })
+  end
   if dir == nil or dir == "" then
     return
   end
+
   dir = expand_tilde(dir)
   local cmd = yolo and { flightdeck_bin, "up", "--yolo", dir } or { flightdeck_bin, "up", dir }
-  rex.exec(cmd, { timeout = 30 })
+  local r, err = rex.exec(cmd, { timeout = 30 })
+  if not r or not r.ok then
+    local detail = format_exec_error(r, err)
+    local cmd_str = table.concat(cmd, " ")
+    rex.ui.pick({
+      title = "FlightDeck Launch Failed",
+      items = {
+        {
+          id = "error",
+          title = detail,
+          subtitle = cmd_str,
+          icon = "terminal",
+        },
+      },
+    })
+    error("launch_workspace failed (" .. cmd_str .. "): " .. detail)
+  end
+
   local base = string.match(dir, "([^/]+)/*$")
   local updated = rex.call("session.list", {})
   if updated and updated.sessions then

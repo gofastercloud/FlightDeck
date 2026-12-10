@@ -92,8 +92,8 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
   | Leader Sequence | Command Palette Action | Description |
   | :--- | :--- | :--- |
   | `ctrl+alt+d` then `a` | `flightdeck_escalations` | Jump to active escalations |
-  | `ctrl+alt+d` then `w` | `flightdeck_workspaces` | Open workspace switcher |
-  | `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) |
+  | `ctrl+alt+d` then `w` | `flightdeck_workspaces` | Open workspace switcher / searchable repository picker |
+  | `ctrl+alt+d` then `y` | `flightdeck_launch_yolo` | Launch new FlightDeck workspace (YOLO) via searchable repository picker |
   | `ctrl+alt+d` then `t` | `flightdeck_refresh_tests` | Refresh `tests` pane |
   | `ctrl+alt+d` then `p` | `flightdeck_refresh_prs` | Refresh `prs` pane |
   | `ctrl+alt+d` then `r` | `flightdeck_refresh_all` | Refresh `tests` and `prs` panes |
