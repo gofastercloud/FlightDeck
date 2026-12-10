@@ -15,9 +15,12 @@ import (
 
 // RetroOptions configures swarm/team discovery and workspace scoping.
 type RetroOptions struct {
-	Workdir string
-	Last    int
-	All     bool
+	Workdir       string
+	Last          int
+	All           bool
+	Session       string
+	Role          string
+	StrictSession bool
 }
 
 // RetroAgent captures post-run telemetry and role-adherence signals for one swarm member.
@@ -136,7 +139,7 @@ func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, 
 			continue
 		}
 		coordID := entry.Name()
-		if swarm, ok := collectOneSwarm(brainDir, coordID, normWorkdir); ok {
+		if swarm, ok := collectOneSwarm(brainDir, coordID, normWorkdir, opts); ok {
 			swarms = append(swarms, swarm)
 		}
 	}
@@ -154,7 +157,10 @@ func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, 
 	return swarms, nil
 }
 
-func collectOneSwarm(brainDir, coordID, normWorkdir string) (RetroSwarm, bool) {
+func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (RetroSwarm, bool) {
+	if !swarmMatchesRetroScope(brainDir, coordID, opts) {
+		return RetroSwarm{}, false
+	}
 	swarmDir := filepath.Join(brainDir, coordID, ".system_generated", "swarm")
 	membersPath := filepath.Join(swarmDir, "members.json")
 
@@ -238,6 +244,107 @@ func collectOneSwarm(brainDir, coordID, normWorkdir string) (RetroSwarm, bool) {
 		BoardHead:   boardHead,
 		Agents:      agents,
 	}, true
+}
+
+func swarmMatchesRetroScope(brainDir, coordID string, opts RetroOptions) bool {
+	if opts.Session == "" && opts.Role == "" && !opts.StrictSession {
+		return true
+	}
+	trPath := filepath.Join(brainDir, coordID, ".system_generated", "logs", "transcript.jsonl")
+	coordSession, coordRole := readRetroTranscriptSessionInfo(trPath)
+
+	if opts.StrictSession || strings.EqualFold(opts.Role, "pm") {
+		if opts.Session != "" {
+			if coordSession != "" {
+				if coordSession != opts.Session {
+					return false
+				}
+				if opts.Role != "" && coordRole != "" && !strings.EqualFold(coordRole, opts.Role) {
+					return false
+				}
+				return true
+			}
+			return opts.Role != "" && strings.EqualFold(coordRole, opts.Role)
+		}
+		if opts.Role != "" {
+			return coordRole != "" && strings.EqualFold(coordRole, opts.Role)
+		}
+		return false
+	}
+
+	if opts.Session != "" && coordSession != "" && coordSession != opts.Session {
+		return false
+	}
+	if opts.Role != "" && coordRole != "" && !strings.EqualFold(coordRole, opts.Role) {
+		return false
+	}
+	return true
+}
+
+func readRetroTranscriptSessionInfo(path string) (string, string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
+	var label, role string
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var e struct {
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			continue
+		}
+		if e.Type == "SYSTEM_MESSAGE" {
+			if lbl, r := parseRetroSessionLabelAndRole(e.Content); lbl != "" || r != "" {
+				if lbl != "" {
+					label = lbl
+				}
+				if r != "" {
+					role = r
+				}
+			}
+		}
+	}
+	return label, role
+}
+
+func parseRetroSessionLabelAndRole(content string) (string, string) {
+	markers := []struct {
+		prefix string
+		role   string
+	}{
+		{"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
+		{"FLIGHTDECK_ROLE=pm is ACTIVE (session: ", "pm"},
+	}
+	for _, m := range markers {
+		idx := strings.Index(content, m.prefix)
+		if idx < 0 {
+			continue
+		}
+		rest := content[idx+len(m.prefix):]
+		if end := strings.IndexAny(rest, ",)\r\n"); end >= 0 {
+			rest = rest[:end]
+		}
+		if name := strings.TrimSpace(rest); name != "" {
+			return name, m.role
+		}
+	}
+	if strings.Contains(content, "FLIGHTDECK_ROLE=pm") {
+		return "", "pm"
+	}
+	if strings.Contains(content, "FLIGHTDECK_ROLE=orchestrator") {
+		return "", "orchestrator"
+	}
+	return "", ""
 }
 
 func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEntry, posts int, normWorkdir string) (RetroAgent, time.Time, bool) {

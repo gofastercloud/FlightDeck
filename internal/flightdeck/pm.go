@@ -196,6 +196,11 @@ Coordinate work exclusively across the project's active FlightDeck sessions usin
 Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):
 - **Standard minimal labels:** ` + "`roadmap`" + ` (with GitHub Milestones for release grouping), priority (` + "`P0`" + ` / ` + "`P1`" + ` / ` + "`P2`" + `), target module (` + "`mod:<repo>`" + `), and lifecycle state (` + "`ready`" + ` → ` + "`dispatched`" + ` → ` + "`blocked`" + `).
 - **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the Master issue.
+
+## Proactive Fleet Stewardship (Default)
+- **Check-in loop (10–15m ` + "`schedule`" + `):** Whenever at least one Master issue is ` + "`dispatched`" + ` or work is in flight, keep a 10–15 minute ` + "`schedule`" + ` check-in active (` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` + ` + "`flightdeck fleet read --unread --mark-read`" + `). Cancel the schedule immediately once all dispatched work is complete (zero idle spam).
+- **Wake stalled dispatches:** If any member CoS is ` + "`idle`" + ` while sitting on unread Fleet Board dispatches, wake it directly with ` + "`flightdeck fleet send --direct <session> \"<wake>\"`" + `.
+- **Normal mode vs ` + "`--yolo`" + ` (` + "`FLIGHTDECK_YOLO=1`" + `):** In normal mode, stay proactive on check-ins and wakes, and ask the human before dispatching the next Milestone or wave. When ` + "`FLIGHTDECK_YOLO=1`" + ` is active, automatically chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues or milestones).
 `
 
 // EnsurePMRules writes ~/.gemini/config/rules/flightdeck-pm.md so Pure PM

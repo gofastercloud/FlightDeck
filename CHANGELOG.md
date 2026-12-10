@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.1] - 2026-12-10
+
+### Fixed
+- **PM Retro Role-Adherence Scoping (`flightdeck fleet retro`)**:
+  - Added `Session`, `Role`, and `StrictSession` filtering to `RetroOptions` (`retro.go`, `fleet_retro.go`) so `pm-spawned-workers` is only flagged when a swarm's coordinator transcript explicitly declares the PM session or `FLIGHTDECK_ROLE=pm`.
+  - Eliminated false positives when a Pure PM session (`FD-PM-<project>`) shares a Master repository directory with a sibling `orchestrator` session (`FD-<project>`).
+
+### Changed
+- **Proactive PM Stewardship as Default (`pm.go`, `backend.go`, `hook.go`)**:
+  - Made the 10–15 minute `schedule` check-in loop (`flightdeck fleet status` + `flightdeck fleet read --unread --mark-read`) and `flightdeck fleet send --direct` wake for stalled dispatches the default Pure PM operating loop whenever work is in flight, cancelling immediately once all dispatched work is complete (zero idle spam).
+  - Tied wave progression cleanly to `--yolo` (`FLIGHTDECK_YOLO=1`): normal mode stays proactive on check-ins and wakes while asking before dispatching the next Milestone/wave, whereas `--yolo` auto-chains unblocked dependency waves within the approved roadmap (respecting explicitly parked issues/milestones).
+
 ## [v0.5.0] - 2026-12-10
 
 ### Added

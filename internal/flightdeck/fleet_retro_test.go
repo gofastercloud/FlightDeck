@@ -276,3 +276,127 @@ func TestCollectFleetRetro_RemoteErrorDegradesGracefully(t *testing.T) {
 		t.Errorf("expected error in anomalies section:\n%s", md)
 	}
 }
+
+func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+	sharedWorkdir := filepath.Join(t.TempDir(), "phasorlock")
+	now := time.Now().UTC().Truncate(time.Second)
+
+	for _, meta := range []SessionMeta{
+		{
+			Session:   "FD-PM-phasorlock",
+			Project:   "phasorlock",
+			Role:      "pm",
+			Workspace: sharedWorkdir,
+			Backend:   "agy",
+			UpdatedAt: now,
+		},
+		{
+			Session:   "FD-phasorlock",
+			Project:   "phasorlock",
+			Role:      "orchestrator",
+			Workspace: sharedWorkdir,
+			Backend:   "agy",
+			UpdatedAt: now,
+		},
+	} {
+		if err := writeSessionMetaToDir(stateDir, meta); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Sibling orchestrator FD-phasorlock has a completed/active swarm in sharedWorkdir.
+	writeSwarmFixture(t, brainDir, "coord-orch", `{
+  "title": "Phasorlock Core",
+  "members": {
+    "coordinator": {"conversation_id": "coord-orch", "role": "coordinator", "workspace_mode": "inherit"},
+    "cto": {"conversation_id": "cto-orch", "role": "worker", "applied_model": "gemini-4-neon-high", "workspace": "`+filepath.ToSlash(sharedWorkdir)+`", "added_by": "coordinator"}
+  }
+}`, "", now)
+	writeTranscriptFixture(t, brainDir, "coord-orch", `{"type":"SYSTEM_MESSAGE","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`, now)
+	writeTranscriptFixture(t, brainDir, "cto-orch", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":500,"cache_read_tokens":4500,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"`+filepath.ToSlash(sharedWorkdir)+`/README.md"}}]}`, now)
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s-pm", Label: "FD-PM-phasorlock"},
+				{SessionID: "s-orch", Label: "FD-phasorlock"},
+			},
+		},
+	}
+
+	report, err := CollectFleetRetro(FleetRetroOptions{
+		Project:   "phasorlock",
+		Last:      5,
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+	if err != nil {
+		t.Fatalf("CollectFleetRetro error: %v", err)
+	}
+
+	bySess := map[string]FleetRetroSession{}
+	for _, s := range report.Sessions {
+		bySess[s.Session] = s
+	}
+
+	pm := bySess["FD-PM-phasorlock"]
+	if len(pm.Flags) != 0 {
+		t.Fatalf("expected ZERO flags on FD-PM-phasorlock sharing workdir with FD-phasorlock, got %v", pm.Flags)
+	}
+	orch := bySess["FD-phasorlock"]
+	if orch.SwarmCount != 1 {
+		t.Fatalf("expected FD-phasorlock to keep its 1 swarm, got %d", orch.SwarmCount)
+	}
+
+	// Now simulate the PM session actually violating its boundary by spawning a worker.
+	writeSwarmFixture(t, brainDir, "coord-pm", `{
+  "title": "PM Violation",
+  "members": {
+    "coordinator": {"conversation_id": "coord-pm", "role": "coordinator", "workspace_mode": "inherit"},
+    "rogue-builder": {"conversation_id": "pm-worker", "role": "worker", "workspace": "`+filepath.ToSlash(sharedWorkdir)+`", "added_by": "coordinator"}
+  }
+}`, "", now)
+	writeTranscriptFixture(t, brainDir, "coord-pm", `{"type":"SYSTEM_MESSAGE","content":"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-PM-phasorlock, project: phasorlock)"}`, now)
+	writeTranscriptFixture(t, brainDir, "pm-worker", `{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[]}`, now)
+
+	report2, err := CollectFleetRetro(FleetRetroOptions{
+		Project:   "phasorlock",
+		Last:      5,
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+	if err != nil {
+		t.Fatalf("CollectFleetRetro (violation) error: %v", err)
+	}
+
+	bySess2 := map[string]FleetRetroSession{}
+	for _, s := range report2.Sessions {
+		bySess2[s.Session] = s
+	}
+	pm2 := bySess2["FD-PM-phasorlock"]
+	hasFlag := false
+	for _, fl := range pm2.Flags {
+		if fl == "pm-spawned-workers" {
+			hasFlag = true
+			break
+		}
+	}
+	if !hasFlag {
+		t.Fatalf("expected pm-spawned-workers flag when PM actually spawned a worker, got %v", pm2.Flags)
+	}
+	// Sibling orchestrator must not inherit the PM's swarm either.
+	orch2 := bySess2["FD-phasorlock"]
+	if orch2.SwarmCount != 1 {
+		t.Fatalf("expected FD-phasorlock to still have 1 swarm, got %d", orch2.SwarmCount)
+	}
+}
