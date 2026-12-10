@@ -157,7 +157,7 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(home, ".gemini", "config", "skills", "rex")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(home, ".config", "rex", "flightdeck.lua")); err != nil {
+	if err := os.Remove(filepath.Join(home, ".config", "rex", RexLuaModuleFileName)); err != nil {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()

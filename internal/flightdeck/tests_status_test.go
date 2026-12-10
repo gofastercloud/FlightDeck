@@ -188,7 +188,7 @@ func TestRunTestBoardTimeoutExit124(t *testing.T) {
 	if !strings.Contains(out, "▲ TIMEOUT") {
 		t.Fatalf("expected TIMEOUT badge in output:\n%s", out)
 	}
-	if !strings.Contains(out, "[flightdeck] test command timed out after 100ms") {
+	if !strings.Contains(out, "[bsq] test command timed out after 100ms") {
 		t.Fatalf("expected timeout message in output:\n%s", out)
 	}
 }

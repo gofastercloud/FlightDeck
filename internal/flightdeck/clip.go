@@ -715,7 +715,7 @@ func RenderClipView(session, content string, found bool, status string) string {
 	b.WriteString("\x1b[0m\n")
 	b.WriteString("\x1b[2m────────────────────────────────────────────────────────────────────────────────\x1b[0m\n\n")
 	if !found {
-		b.WriteString("\x1b[2m(no snippet saved yet — run: flightdeck clip --set \"<cmd>\")\x1b[0m\n")
+		b.WriteString("\x1b[2m(no snippet saved yet — run: bsq clip --set \"<cmd>\")\x1b[0m\n")
 	} else {
 		b.WriteString(content)
 		if !strings.HasSuffix(content, "\n") {

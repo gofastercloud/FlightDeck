@@ -162,11 +162,29 @@ func TestEmitResumeAndClear(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := EmitResume(&buf, "", []string{"flightdeck"}, "/tmp"); err != nil {
+	if err := EmitResume(&buf, "", []string{"bsq"}, "/tmp"); err != nil {
 		t.Fatalf("EmitResume empty token error: %v", err)
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("expected no output for empty token, got %q", buf.String())
+	}
+}
+
+func TestBorderSquirrelResumeTrustLua(t *testing.T) {
+	for _, needle := range []string{
+		`rex.set("resume.trust.bordersquirrel"`,
+		`command = { "bsq", { "dash", "fleet", "issues", "prs", "tests" } }`,
+		`["--once"] = "refuse"`,
+		`["--session"]`,
+		`["--project"]`,
+		`["--yolo"]`,
+	} {
+		if !strings.Contains(BorderSquirrelResumeTrustLua, needle) {
+			t.Errorf("BorderSquirrelResumeTrustLua missing %s", needle)
+		}
+	}
+	if !strings.Contains(FlightDeckResumeTrustLua, `rex.set("resume.trust.flightdeck"`) {
+		t.Error("FlightDeckResumeTrustLua compat constant missing resume.trust.flightdeck")
 	}
 }
 
