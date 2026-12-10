@@ -584,10 +584,10 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 				baseProcs := ResolveStringConfig("", absDir, EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, opts.Getenv)
 				mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs)
 				if mergedProcs != "" {
+					orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
 					orchEnv[EnvWatchdogActiveProcs] = mergedProcs
-					orchEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
+					agentsEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
 					agentsEnv[EnvWatchdogActiveProcs] = mergedProcs
-					agentsEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
 				}
 			}
 			if opts.PortLease != nil {

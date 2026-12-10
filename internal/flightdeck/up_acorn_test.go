@@ -91,13 +91,13 @@ func TestBuildSessionCreateRequestAcornZeroPollution(t *testing.T) {
 	}, "FD-test", workdir, "bsq", "m-cos", "m-cto", "m-wrk", "", BackendAgy, MergePolicyAuto)
 
 	orchEnv := findBlockEnv(t, req, "orchestrator")
-	for _, forbidden := range []string{EnvAcorn, EnvWatchdogActiveProcs, "FLIGHTDECK_WATCHDOG_ACTIVE_PROCS", "BSQ_PORT_HTTP"} {
+	for _, forbidden := range []string{EnvAcorn, "BSQ_WATCHDOG_ACTIVE_PROCS", EnvWatchdogActiveProcs, "BSQ_PORT_HTTP"} {
 		if _, ok := orchEnv[forbidden]; ok {
 			t.Fatalf("expected zero-pollution: unexpected %s in orchestrator env: %v", forbidden, orchEnv)
 		}
 	}
 	agentsEnv := findBlockEnv(t, req, "agents")
-	for _, forbidden := range []string{EnvAcorn, EnvWatchdogActiveProcs, "FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"} {
+	for _, forbidden := range []string{EnvAcorn, "BSQ_WATCHDOG_ACTIVE_PROCS", EnvWatchdogActiveProcs} {
 		if _, ok := agentsEnv[forbidden]; ok {
 			t.Fatalf("expected zero-pollution: unexpected %s in agents env: %v", forbidden, agentsEnv)
 		}
@@ -152,8 +152,14 @@ func TestBuildSessionCreateRequestAcornEnvWatchdogAndPort(t *testing.T) {
 	if goTokens != 1 {
 		t.Fatalf("expected case-insensitive dedup for 'go', got %q", gotProcs)
 	}
-	if agentsEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"] != gotProcs {
-		t.Fatalf("FLIGHTDECK_WATCHDOG_ACTIVE_PROCS = %q, want %q", agentsEnv["FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"], gotProcs)
+	if agentsEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] != gotProcs {
+		t.Fatalf("agentsEnv[BSQ_WATCHDOG_ACTIVE_PROCS] = %q, want %q", agentsEnv["BSQ_WATCHDOG_ACTIVE_PROCS"], gotProcs)
+	}
+	if orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] != gotProcs {
+		t.Fatalf("orchEnv[BSQ_WATCHDOG_ACTIVE_PROCS] = %q, want %q", orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"], gotProcs)
+	}
+	if orchEnv[EnvWatchdogActiveProcs] != gotProcs {
+		t.Fatalf("orchEnv[%s] = %q, want %q", EnvWatchdogActiveProcs, orchEnv[EnvWatchdogActiveProcs], gotProcs)
 	}
 }
 
