@@ -128,24 +128,11 @@ func DefaultTestTimeout(workdir string) time.Duration {
 }
 
 func defaultTestTimeoutFor(goos, goarch, workdir string, getenv func(string) string) time.Duration {
-	if getenv != nil {
-		if v := strings.TrimSpace(getenv("FLIGHTDECK_TEST_TIMEOUT")); v != "" {
-			if d, err := time.ParseDuration(v); err == nil && d > 0 {
-				return d
-			}
-		}
-	}
-	if workdir != "" {
-		if v := strings.TrimSpace(ReadFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_TIMEOUT")); v != "" {
-			if d, err := time.ParseDuration(v); err == nil && d > 0 {
-				return d
-			}
-		}
-	}
+	fallback := DefaultTestTimeoutDefault
 	if goos == "linux" && goarch == "arm64" {
-		return 5 * time.Minute
+		fallback = DefaultTestTimeoutARM64
 	}
-	return 3 * time.Minute
+	return ResolveDurationConfig(nil, workdir, EnvTestTimeout, fallback, false, getenv)
 }
 
 // TestResult holds the latest test run state.
