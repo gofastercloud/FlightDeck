@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
@@ -589,25 +587,7 @@ func LoadCriticRubric(workdir, rubricPath string) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	data, err := io.ReadAll(io.LimitReader(f, MaxCriticRubricBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read critic rubric %s: %w", p, err)
-	}
-	if len(data) > MaxCriticRubricBytes {
-		limit := MaxCriticRubricBytes - len(rubricTruncatedSuffix)
-		if limit < 0 {
-			limit = 0
-		}
-		for limit > 0 && !utf8.Valid(data[:limit]) {
-			limit--
-		}
-		return strings.TrimSpace(string(data[:limit])) + rubricTruncatedSuffix, nil
-	}
-	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" {
-		return "", nil
-	}
-	return trimmed, nil
+	return readBoundedRubricFile(f, p)
 }
 
 // BuildAgyCriticCommand builds the zero-context headless `agy -p` command.
@@ -761,6 +741,7 @@ type CriticRunOptions struct {
 	Session     string
 	Pane        string
 	Config      CriticConfig
+	OrgPackDir  string
 	StateDir    string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
 	Getenv      func(string) string
 	Now         func() time.Time
@@ -814,6 +795,19 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 			return CriticRunResult{}, err
 		}
 		contract = loaded
+	}
+
+	var orgRubric string
+	if orgPackDir := ResolveOrgPackDir(opts.OrgPackDir, opts.Workdir, opts.Getenv); orgPackDir != "" {
+		pack, packErr := LoadOrgPack(orgPackDir)
+		if packErr != nil {
+			return CriticRunResult{}, packErr
+		}
+		if pack != nil {
+			contract.ForbiddenPaths = MergeForbiddenGlobs(pack.Policy.ForbiddenGlobs, contract.ForbiddenPaths)
+			contract.RequiredChecks = MergeRequiredChecks(pack.Policy.RequiredChecks, contract.RequiredChecks)
+			orgRubric = pack.CriticRubric
+		}
 	}
 
 	baseRef := strings.TrimSpace(opts.BaseRef)
@@ -943,7 +937,8 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	if err != nil {
 		return CriticRunResult{}, err
 	}
-	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, customRubric)
+	mergedRubric := MergeCriticRubric(orgRubric, customRubric)
+	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, mergedRubric)
 
 	var verdict CriticVerdict
 	if len(layer1Findings) > 0 {
@@ -1123,8 +1118,12 @@ func BuildCriticPromptWithRubric(
 	b.WriteString("\n\n")
 
 	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
-		b.WriteString("## Repository Coding Standards (Custom Rubric)\n")
-		b.WriteString(trimmedRubric)
+		if strings.HasPrefix(trimmedRubric, OrgRubricHeading) {
+			b.WriteString(trimmedRubric)
+		} else {
+			b.WriteString(RepoRubricHeading + "\n")
+			b.WriteString(trimmedRubric)
+		}
 		b.WriteString("\n\n")
 	}
 

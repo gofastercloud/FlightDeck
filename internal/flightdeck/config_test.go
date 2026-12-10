@@ -990,3 +990,30 @@ func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
 		t.Fatalf("EnvACPThoughtLevel = %q, want xhigh", gotThought)
 	}
 }
+
+func TestResolveOrgPackDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_ORG_PACK_DIR=/from-fd-file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ORG_PACK_DIR=/from-bsq-file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ResolveOrgPackDir("", t.TempDir(), func(string) string { return "" }); got != "" {
+		t.Fatalf("expected empty default, got %q", got)
+	}
+	if got := ResolveOrgPackDir("", dir, func(string) string { return "" }); got != "/from-bsq-file" {
+		t.Fatalf("expected .bsq.env precedence, got %q", got)
+	}
+	env := testEnvMap(map[string]string{
+		"FLIGHTDECK_ORG_PACK_DIR": "/from-fd-env",
+		"BSQ_ORG_PACK_DIR":        "/from-bsq-env",
+	})
+	if got := ResolveOrgPackDir("", dir, env); got != "/from-bsq-env" {
+		t.Fatalf("expected BSQ_ORG_PACK_DIR env precedence, got %q", got)
+	}
+	if got := ResolveOrgPackDir("/from-flag", dir, env); got != "/from-flag" {
+		t.Fatalf("expected explicit flag precedence, got %q", got)
+	}
+}

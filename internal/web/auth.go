@@ -14,8 +14,57 @@ var ErrUnauthenticated = errors.New("unauthenticated")
 // Principal represents an authenticated caller across local, Tailscale, or
 // cloud-hosted deployments.
 type Principal struct {
-	TenantID string `json:"tenant_id"` // "local" in OSS
-	UserID   string `json:"user_id"`   // "local-operator" or Tailscale-User-Login or Cloud JWT sub
+	OrgID    string   `json:"org_id"`              // "local" in OSS (canonical; mirrors TenantID for backward compat)
+	TenantID string   `json:"tenant_id,omitempty"` // preserved for backward compatibility
+	UserID   string   `json:"user_id"`             // "local-operator" | Tailscale-User-Login | Cloud JWT sub
+	Email    string   `json:"email,omitempty"`
+	Roles    []string `json:"roles,omitempty"`
+	Groups   []string `json:"groups,omitempty"`
+}
+
+// EffectiveOrgID returns the canonical organisation identifier, falling back
+// to TenantID and finally "local" for OSS local deployments.
+func (p Principal) EffectiveOrgID() string {
+	if v := strings.TrimSpace(p.OrgID); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(p.TenantID); v != "" {
+		return v
+	}
+	return "local"
+}
+
+// ApprovedByTrailer formats a sanitised value suitable for the BSQ-Approved-By
+// git commit trailer, stripping CR, LF, and ASCII control characters to
+// prevent trailer/header injection.
+func (p Principal) ApprovedByTrailer() string {
+	user := sanitiseControlChars(p.UserID)
+	email := sanitiseControlChars(p.Email)
+	org := sanitiseControlChars(p.EffectiveOrgID())
+
+	switch {
+	case user != "" && email != "" && user != email:
+		return user + " <" + email + ">"
+	case email != "":
+		return email + " (org=" + org + ")"
+	case user != "":
+		return user + " (org=" + org + ")"
+	default:
+		return ""
+	}
+}
+
+func sanitiseControlChars(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // Authenticator extracts and verifies the Principal for an HTTP request.
@@ -30,8 +79,10 @@ type NoopAuthenticator struct{}
 // Authenticate implements Authenticator.
 func (NoopAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
 	return Principal{
+		OrgID:    "local",
 		TenantID: "local",
 		UserID:   "local-operator",
+		Roles:    []string{"owner"},
 	}, nil
 }
 
@@ -68,9 +119,15 @@ func (a TailscaleWhoIsAuth) Authenticate(r *http.Request) (Principal, error) {
 	if tenant == "" {
 		tenant = "local"
 	}
+	email := strings.TrimSpace(r.Header.Get("Tailscale-User-Email"))
+	if email == "" && strings.Contains(login, "@") {
+		email = login
+	}
 	return Principal{
+		OrgID:    tenant,
 		TenantID: tenant,
 		UserID:   login,
+		Email:    email,
 	}, nil
 }
 

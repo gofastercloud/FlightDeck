@@ -610,6 +610,11 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	if actor := strings.TrimSpace(req.Actor); actor != "" {
 		msg = fmt.Sprintf("%s (by %s)", msg, actor)
 	}
+	if req.Approver != nil && strings.HasPrefix(msg, "[approved]") {
+		if trailer := req.Approver.ApprovedByTrailer(); trailer != "" {
+			msg = fmt.Sprintf("%s | %s", msg, flightdeck.FormatApprovedByTrailer(trailer))
+		}
+	}
 
 	if strings.TrimSpace(approval.Project) != "" {
 		sendFn := a.SendFn
@@ -678,4 +683,63 @@ func (r *FleetWorkspaceResolver) ResolveWorkspace(_ context.Context, host, sessi
 		}
 	}
 	return "", fmt.Errorf("%w: %w: workspace not found for %s/%s", web.ErrDocNotFound, os.ErrNotExist, targetHost, targetSession)
+}
+
+// NewApprovalLedgerSink returns an ApprovalEngineConfig.OnResolved callback
+// that appends an EventApprovalResolved record to the resolved workspace's run
+// ledger when available.
+func NewApprovalLedgerSink(resolver web.SessionWorkspaceResolver, fallbackWorkdir string) func(context.Context, web.PendingApproval, web.ResolveRequest) {
+	return func(ctx context.Context, ap web.PendingApproval, req web.ResolveRequest) {
+		workdir := strings.TrimSpace(fallbackWorkdir)
+		if resolver != nil {
+			if resolved, err := resolver.ResolveWorkspace(ctx, ap.Host, ap.Session); err == nil && strings.TrimSpace(resolved) != "" {
+				workdir = strings.TrimSpace(resolved)
+			}
+		}
+		if workdir == "" {
+			return
+		}
+		ledgerDir := flightdeck.ResolveLedgerDir(workdir)
+		if strings.TrimSpace(ledgerDir) == "" {
+			return
+		}
+		if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
+			return
+		}
+		store, _, err := ledger.Open(ledger.Options{
+			Dir:   ledgerDir,
+			Fsync: ledger.FsyncCritical,
+		})
+		if err != nil {
+			return
+		}
+		defer func() { _ = store.Close() }()
+
+		payload := ledger.ApprovalResolvedPayload{
+			ApprovalID:        ap.ID,
+			Channel:           ap.Channel,
+			Action:            req.Action,
+			Resolution:        ap.Resolution,
+			ResolvedVia:       ap.ResolvedVia,
+			HeadSHA:           ap.HeadSHA,
+			BiometricVerified: req.BiometricVerified,
+		}
+		if p := ap.ResolvedPrincipal; p != nil {
+			payload.OrgID = p.EffectiveOrgID()
+			payload.UserID = p.UserID
+			payload.Email = p.Email
+			payload.Roles = append([]string(nil), p.Roles...)
+			payload.Groups = append([]string(nil), p.Groups...)
+		}
+		rawPayload, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		_, _ = store.Append(ledger.Envelope{
+			Type:    ledger.EventApprovalResolved,
+			Session: ap.Session,
+			Pane:    ap.BlockID,
+			Payload: rawPayload,
+		})
+	}
 }

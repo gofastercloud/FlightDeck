@@ -388,3 +388,38 @@ func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
 		t.Fatalf("expected YOLO to suppress escalation card and merge, got %+v", receipt)
 	}
 }
+
+func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
+	dir := t.TempDir()
+	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
+		Workdir:     dir,
+		PRNumber:    116,
+		MergePolicy: MergePolicyAuto,
+		ApprovedBy:  "Alice <alice@acme.io>",
+		Getenv:      func(string) string { return "" },
+		ViewPR: func(_ context.Context, _ string, pr int) (PRMetadata, error) {
+			return PRMetadata{
+				Number:      pr,
+				HeadRefName: "feat/approved-by",
+				HeadRefOid:  "deadbeef",
+				BaseRefName: "main",
+				State:       "OPEN",
+			}, nil
+		},
+		RunCritic: func(_ context.Context, opts CriticRunOptions) (CriticRunResult, error) {
+			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
+		},
+		Git: fakeVerifyLandGit{},
+		GH:  gh,
+		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
+			return nil, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunVerifyAndLand failed: %v", err)
+	}
+	if !receipt.Merged || len(gh.mergeCalls) != 1 || gh.mergeCalls[0].ApprovedBy != "Alice <alice@acme.io>" {
+		t.Fatalf("expected ApprovedBy propagated to MergePR, got %+v", gh.mergeCalls)
+	}
+}

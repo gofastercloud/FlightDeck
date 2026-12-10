@@ -47,6 +47,7 @@ type PolicyRequest struct {
 	GrantKeyPath      string
 	HomeDir           string
 	XDGStateHome      string
+	OrgForbiddenGlobs []string
 }
 
 // PolicyDecision is the deterministic outcome of EvaluatePolicy.
@@ -828,6 +829,11 @@ func checkBuilderWritePath(raw string, req PolicyRequest, home string) error {
 	for _, prot := range protectedControlPlaneGlobs {
 		if matchGlob(prot, relSlash) {
 			return fmt.Errorf("path %q matches protected control-plane pattern %q", relSlash, prot)
+		}
+	}
+	for _, orgGlob := range req.OrgForbiddenGlobs {
+		if matchGlob(orgGlob, relSlash) {
+			return fmt.Errorf("path %q matches org-pack forbidden_globs %q", relSlash, orgGlob)
 		}
 	}
 	for _, denied := range req.Grant.DeniedGlobs {

@@ -589,3 +589,49 @@ func TestPolicyBSQBinaryAndSensitivePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluatePolicy_OrgForbiddenGlobsCannotBeBypassed(t *testing.T) {
+	wt := t.TempDir()
+	grant := &WorktreeGrant{
+		Role:         RoleBuilder,
+		WorktreeRoot: wt,
+		AllowedGlobs: []string{"**"},
+	}
+	orgGlobs := []string{"infra/prod/**", "SECURITY.md"}
+
+	// Allowed file still passes.
+	if dec := EvaluatePolicy(PolicyRequest{
+		Role:              RoleBuilder,
+		Grant:             grant,
+		Cwd:               wt,
+		ToolName:          "write_file",
+		Args:              map[string]any{"Path": "pkg/app.go"},
+		OrgForbiddenGlobs: orgGlobs,
+	}); !dec.Allowed {
+		t.Fatalf("expected non-forbidden path to be allowed, got %q", dec.Reason)
+	}
+
+	// Org-forbidden paths are denied for both write_file and destructive shell targets.
+	for _, target := range []string{"infra/prod/main.tf", "SECURITY.md"} {
+		if dec := EvaluatePolicy(PolicyRequest{
+			Role:              RoleBuilder,
+			Grant:             grant,
+			Cwd:               wt,
+			ToolName:          "write_file",
+			Args:              map[string]any{"Path": target},
+			OrgForbiddenGlobs: orgGlobs,
+		}); dec.Allowed {
+			t.Fatalf("expected org-forbidden write to %q to be denied", target)
+		}
+		if dec := EvaluatePolicy(PolicyRequest{
+			Role:              RoleBuilder,
+			Grant:             grant,
+			Cwd:               wt,
+			ToolName:          "run_command",
+			Args:              map[string]any{"CommandLine": "rm -f " + target},
+			OrgForbiddenGlobs: orgGlobs,
+		}); dec.Allowed {
+			t.Fatalf("expected org-forbidden shell rm on %q to be denied", target)
+		}
+	}
+}

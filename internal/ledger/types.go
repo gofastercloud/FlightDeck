@@ -40,6 +40,7 @@ const (
 	EventPRMerged          EventType = "PR_MERGED"
 	EventPaneReset         EventType = "PANE_RESET"
 	EventEscalationOpened  EventType = "ESCALATION_OPENED"
+	EventApprovalResolved  EventType = "APPROVAL_RESOLVED"
 	EventSnapshotCompacted EventType = "SNAPSHOT_COMPACTED"
 	EventTurnCompleted     EventType = "TURN_COMPLETED"
 )
@@ -158,6 +159,24 @@ type EscalationInfo struct {
 	ID     string `json:"id"`
 	Pane   string `json:"pane,omitempty"`
 	Reason string `json:"reason,omitempty"`
+}
+
+// ApprovalResolvedPayload records an approval resolution stamped with the
+// approving human's Principal and biometric verification state.
+type ApprovalResolvedPayload struct {
+	ApprovalID        string   `json:"approval_id"`
+	Channel           string   `json:"channel,omitempty"`
+	Action            string   `json:"action"`
+	Resolution        string   `json:"resolution,omitempty"`
+	ResolvedVia       string   `json:"resolved_via,omitempty"`
+	HeadSHA           string   `json:"head_sha,omitempty"`
+	PRNumber          int      `json:"pr_number,omitempty"`
+	OrgID             string   `json:"org_id,omitempty"`
+	UserID            string   `json:"user_id,omitempty"`
+	Email             string   `json:"email,omitempty"`
+	Roles             []string `json:"roles,omitempty"`
+	Groups            []string `json:"groups,omitempty"`
+	BiometricVerified bool     `json:"biometric_verified"`
 }
 
 // SnapshotState is the materialised state folded from ledger events.

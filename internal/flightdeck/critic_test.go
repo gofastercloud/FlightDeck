@@ -1180,3 +1180,74 @@ func TestBuildAgyCriticCommand_IsolatedGeminiSettings(t *testing.T) {
 		t.Fatalf("personal HOME/.gemini/settings.json must not be created or mutated")
 	}
 }
+
+func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
+	repo, baseSHA := initTestGitRepo(t, map[string]string{
+		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
+	})
+	headSHA := commitFiles(t, repo, "implement widget", map[string]string{
+		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+	})
+	contract := sampleAcceptanceContract()
+	contract.TaskID = "t-org-pack"
+	contract.BaseRef = baseSHA
+	revertOff := false
+
+	orgPack := t.TempDir()
+	if err := os.WriteFile(filepath.Join(orgPack, "policy.json"), []byte(`{
+		"forbidden_globs": ["infra/**"],
+		"required_checks": ["org-check"]
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orgPack, "critic-rubric.md"), []byte("Org mandatory rule"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repoStateDir := ResolveRepoStatePath(repo, "")
+	if err := os.MkdirAll(repoStateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoStateDir, "critic-rubric.md"), []byte("Repo extra rule"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenChecks []string
+	var seenContract AcceptanceContract
+	var seenPrompt string
+	res, err := RunCritic(context.Background(), CriticRunOptions{
+		Workdir:    repo,
+		TaskID:     contract.TaskID,
+		BaseRef:    baseSHA,
+		HeadRef:    headSHA,
+		StateDir:   t.TempDir(),
+		OrgPackDir: orgPack,
+		Contract:   &contract,
+		Config:     CriticConfig{RevertCheck: &revertOff},
+		CheckRunner: func(_ context.Context, _ string, cmdStr string, _ []string) ([]byte, int, error) {
+			seenChecks = append(seenChecks, cmdStr)
+			return []byte("ok\n"), 0, nil
+		},
+		LLMRunner: func(_ context.Context, req CriticLLMRequest) (CriticVerdict, error) {
+			seenContract = req.Contract
+			seenPrompt = req.Prompt
+			return CriticVerdict{Verdict: VerdictPass, CriticModel: "gemini-4-neon-high"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunCritic error: %v", err)
+	}
+	if res.Verdict.Verdict != VerdictPass {
+		t.Fatalf("expected PASS, got %+v", res.Verdict)
+	}
+	if len(seenChecks) == 0 || seenChecks[0] != "org-check" {
+		t.Fatalf("expected org-check to run first, got %v", seenChecks)
+	}
+	if len(seenContract.ForbiddenPaths) == 0 || seenContract.ForbiddenPaths[0] != "infra/**" {
+		t.Fatalf("expected org forbidden glob merged into contract, got %v", seenContract.ForbiddenPaths)
+	}
+	orgIdx := strings.Index(seenPrompt, OrgRubricHeading)
+	repoIdx := strings.Index(seenPrompt, RepoRubricHeading)
+	if orgIdx < 0 || repoIdx < 0 || orgIdx >= repoIdx {
+		t.Fatalf("expected OrgRubricHeading before RepoRubricHeading in prompt (org=%d, repo=%d)", orgIdx, repoIdx)
+	}
+}
