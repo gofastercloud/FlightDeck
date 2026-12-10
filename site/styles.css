@@ -629,27 +629,6 @@ code {
   color: var(--muted);
 }
 
-/* Interactive Retro Telemetry Console */
-.retro-console {
-  margin-block-start: 2rem;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  overflow: hidden;
-}
-
-.retro-toolbar {
-  padding: 0.85rem 1.15rem;
-  border-block-end: 1px solid var(--border);
-  background: var(--surface-elev);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.85rem;
-}
-
-.retro-tabs,
 .policy-tabs,
 .qs-switch {
   position: relative;
@@ -660,7 +639,6 @@ code {
   max-inline-size: 100%;
 }
 
-.retro-tab,
 .policy-tab,
 .qs-tab {
   position: relative;
@@ -678,49 +656,15 @@ code {
   transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out);
 }
 
-.retro-tab:hover,
 .policy-tab:hover,
 .qs-tab:hover {
   color: var(--ink);
 }
 
-.retro-tab[aria-selected="true"],
 .policy-tab[aria-selected="true"],
 .qs-tab[aria-selected="true"] {
   color: var(--accent);
   background: var(--accent-soft);
-}
-
-/* Anchor-positioned animated tab underline with static border fallback */
-.retro-tabs::before {
-  content: "";
-  position: absolute;
-  position-anchor: --active-retro-tab;
-  inset-block-start: calc(anchor(self-end) - 2px);
-  inset-inline-start: anchor(self-start);
-  inset-inline-end: anchor(self-end);
-  border-block-end: 3px solid var(--accent);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .retro-tabs::before {
-    transition: inset 200ms var(--ease-out);
-  }
-}
-
-.retro-tab[aria-selected="true"] {
-  anchor-name: --active-retro-tab;
-}
-
-@supports not (position-anchor: --active-retro-tab) {
-  .retro-tabs::before {
-    content: none;
-  }
-
-  .retro-tab[aria-selected="true"] {
-    border-block-end: 3px solid var(--accent);
-  }
 }
 
 .policy-tab[aria-selected="true"]::after,
@@ -729,124 +673,6 @@ code {
   position: absolute;
   inset: auto 0 0;
   border-block-end: 3px solid var(--accent);
-}
-
-.retro-legend {
-  display: inline-flex;
-  gap: 1rem;
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
-.legend-dot {
-  display: inline-block;
-  inline-size: 9px;
-  block-size: 9px;
-  border-radius: 50%;
-  margin-inline-end: 0.35rem;
-  vertical-align: middle;
-}
-
-.dot-ok {
-  background: var(--emerald);
-}
-
-.dot-warn {
-  background: var(--amber);
-}
-
-/* Responsive @container table */
-.table-wrapper {
-  overflow: auto;
-  max-inline-size: 100%;
-  max-block-size: 27rem;
-  container-type: inline-size;
-}
-
-.responsive-table {
-  inline-size: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--text-sm);
-  text-align: start;
-}
-
-.responsive-table caption {
-  position: absolute;
-  clip-path: inset(50%);
-  inline-size: 1px;
-  block-size: 1px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.responsive-table th,
-.responsive-table td {
-  padding: 0.72rem 1rem;
-  border-block-end: 1px solid var(--border);
-  vertical-align: middle;
-  text-align: start;
-}
-
-.responsive-table thead th {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
-  background: var(--surface-elev);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
-}
-
-.responsive-table tbody th {
-  position: sticky;
-  inset-inline-start: 0;
-  background: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
-.responsive-table tbody tr[hidden] {
-  display: none;
-}
-
-.role-pill {
-  display: inline-block;
-  padding: 0.16rem 0.55rem;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  font-weight: 600;
-}
-
-.role-chief {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.role-cto {
-  background: var(--amber-soft);
-  color: var(--amber);
-}
-
-.role-worker {
-  background: var(--emerald-soft);
-  color: var(--emerald);
-}
-
-.ctx-cell {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  min-inline-size: 11rem;
-}
-
-.ctx-cell .mono {
-  inline-size: 3rem;
-  flex-shrink: 0;
 }
 
 .ctx-track {
@@ -885,52 +711,6 @@ code {
 .zero-ok {
   color: var(--emerald);
   font-weight: 700;
-}
-
-.retro-footnote {
-  margin: 0;
-  padding: 0.85rem 1.15rem;
-  font-size: var(--text-xs);
-  color: var(--muted);
-  background: var(--surface-elev);
-}
-
-@container (width < 640px) {
-  .responsive-table,
-  .responsive-table thead,
-  .responsive-table tbody,
-  .responsive-table tr,
-  .responsive-table th,
-  .responsive-table td {
-    display: block;
-  }
-
-  .responsive-table thead {
-    display: none;
-  }
-
-  .responsive-table tr {
-    margin: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-  }
-
-  .responsive-table tbody th {
-    position: static;
-    background: var(--surface-elev);
-    border-block-end: 1px solid var(--border);
-  }
-
-  .responsive-table td:last-child {
-    border-block-end: 0;
-  }
-
-  .retro-table td:nth-child(2)::before { content: "Role: "; font-weight: 600; color: var(--muted); }
-  .retro-table td:nth-child(3)::before { content: "Turns / Tools: "; font-weight: 600; color: var(--muted); }
-  .retro-table td:nth-child(4)::before { content: "Peak context: "; font-weight: 600; color: var(--muted); display: block; margin-block-end: 0.3rem; }
-  .retro-table td:nth-child(5)::before { content: "Cache hit: "; font-weight: 600; color: var(--muted); }
-  .retro-table td:nth-child(6)::before { content: "Compactions: "; font-weight: 600; color: var(--muted); }
 }
 
 /* Code Quality Pillars */

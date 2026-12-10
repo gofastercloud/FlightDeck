@@ -9,7 +9,7 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="BorderSquirrel | Parallel AI Engineering Teams in Rex">
   <meta property="og:description" content="Run parallel AI engineering teams that ship small, verified pull requests with zero compactions, 93% cache hits, adversarial Critic review, and lock-screen push approvals.">
-  <meta property="og:image" content="./media/bordersquirrel-logo.jpg">
+  <meta property="og:image" content="https://bordersquirrel.io/media/bordersquirrel-logo.jpg">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -249,7 +249,7 @@
           <div class="proof-panel">
             <div class="proof-head">
               <h3>Before vs. after Critic review</h3>
-              <span class="mono proof-tag">flightdeck retro · 8bc4c787</span>
+              <span class="mono proof-tag">bsq retro · 8bc4c787</span>
             </div>
             <p class="proof-lead">
               When CTOs stopped holding full PR diffs in their own context and handed fresh verification to a short-lived Critic, context stayed sharp across 16 consecutive epics.
@@ -282,7 +282,7 @@
           <div class="proof-panel">
             <div class="proof-head">
               <h3>Multi-repo fleet rollup</h3>
-              <span class="mono proof-tag">flightdeck fleet retro --project phasorlock</span>
+              <span class="mono proof-tag">bsq fleet retro --project phasorlock</span>
             </div>
             <p class="proof-lead">
               Six Rex sessions across five repositories (<code>FD-PM-phasorlock</code> plus <code>entityprobe</code>, <code>gridmap</code>, <code>phasorlock</code>, <code>qaudit</code>, and <code>secgraph-contracts</code>) coordinated via the hidden Fleet Board.
@@ -317,12 +317,12 @@
             <p>Set it per launch or in your repo config.</p>
 
             <div class="policy-tabs" role="tablist" aria-label="Select merge policy">
-              <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="true" data-policy="auto"><code>auto</code></button>
-              <button class="policy-tab" type="button" role="tab" id="pol-ci" aria-selected="false" data-policy="ci-green"><code>ci-green</code></button>
-              <button class="policy-tab" type="button" role="tab" id="pol-human" aria-selected="false" data-policy="human-approval"><code>human-approval</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-auto" aria-selected="true" aria-controls="policy-desc" data-policy="auto"><code>auto</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-ci" aria-selected="false" aria-controls="policy-desc" data-policy="ci-green"><code>ci-green</code></button>
+              <button class="policy-tab" type="button" role="tab" id="pol-human" aria-selected="false" aria-controls="policy-desc" data-policy="human-approval"><code>human-approval</code></button>
             </div>
 
-            <div class="policy-desc" id="policy-desc" aria-live="polite">
+            <div class="policy-desc" id="policy-desc" role="tabpanel" aria-labelledby="pol-auto" aria-live="polite">
               <strong><code>bsq up --merge-policy auto</code></strong>
               <p>Default mode. The CTO verifies diffs, Critic feedback, and local tests, merges routine in-scope PRs automatically, and escalates security, breaking API, or infrastructure changes.</p>
             </div>
@@ -417,7 +417,10 @@
               controls
               preload="metadata"
               playsinline
+              width="1352"
+              height="792"
               poster="./media/acorns-demo-poster.png"
+              aria-label="Local OSS Acorns demo walkthrough showing bsq acorn list, bsq acorn show threat-model, and deterministic verification with bsq acorn check"
             >
               <source src="./media/acorns-demo.webm" type="video/webm">
               <source src="./media/acorns-demo.mp4" type="video/mp4">
@@ -434,7 +437,7 @@
     <section class="section section-alt reveal" id="automation" aria-labelledby="automation-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Fleet operations through v0.10.0</p>
+          <p class="section-kicker">Fleet operations through v1.0.0-rc1</p>
           <h2 id="automation-heading">Always-on loops, polyglot standards, and executive visibility</h2>
           <p class="section-intro">
             Run BorderSquirrel unattended on a local workstation or Raspberry Pi (<code>hobby-pi</code>) with native GitHub App auth (or automatic <code>gh</code> CLI fallback), 6-language standards, and instant fleet rollups.
@@ -584,8 +587,8 @@ bsq up --backend claude</code></pre>
           </div>
 
           <div class="qs-switch" role="tablist" aria-label="Choose backend for quickstart commands">
-            <button class="qs-tab" type="button" role="tab" id="qs-agy" aria-selected="true" data-qs-backend="agy">Antigravity (<code>agy</code>)</button>
-            <button class="qs-tab" type="button" role="tab" id="qs-claude" aria-selected="false" data-qs-backend="claude">Claude Code</button>
+            <button class="qs-tab" type="button" role="tab" id="qs-agy" aria-selected="true" aria-controls="qs-panel" data-qs-backend="agy">Antigravity (<code>agy</code>)</button>
+            <button class="qs-tab" type="button" role="tab" id="qs-claude" aria-selected="false" aria-controls="qs-panel" data-qs-backend="claude">Claude Code</button>
           </div>
         </div>
 
@@ -594,27 +597,29 @@ bsq up --backend claude</code></pre>
           <code>rex 1.0+</code>, authenticated <code>gh</code> CLI, and either <code>agy</code> (v1.5+) or <code>claude</code> with Agent Teams enabled. (Or install via <code>go install github.com/gofastercloud/bordersquirrel/cmd/bsq@latest</code> with Go 1.24+.)
         </div>
 
-        <ol class="steps-grid">
-          <li class="step-card">
-            <span class="step-index">01</span>
-            <h3>Install BorderSquirrel</h3>
-            <p id="qs-desc-1">Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).</p>
-            <div class="code-block">
-              <pre><code id="qs-cmd-1">curl -fsSL https://bordersquirrel.io/install.sh | sh</code></pre>
-              <button class="copy-btn" type="button" data-copy-target="qs-cmd-1" aria-label="Copy install step">Copy</button>
-            </div>
-          </li>
+        <div id="qs-panel" role="tabpanel" aria-labelledby="qs-agy">
+          <ol class="steps-grid">
+            <li class="step-card">
+              <span class="step-index">01</span>
+              <h3>Install BorderSquirrel</h3>
+              <p id="qs-desc-1">Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).</p>
+              <div class="code-block">
+                <pre><code id="qs-cmd-1">curl -fsSL https://bordersquirrel.io/install.sh | sh</code></pre>
+                <button class="copy-btn" type="button" data-copy-target="qs-cmd-1" aria-label="Copy install step">Copy</button>
+              </div>
+            </li>
 
-          <li class="step-card">
-            <span class="step-index">02</span>
-            <h3>Launch your workspace</h3>
-            <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
-            <div class="code-block">
-              <pre><code id="qs-cmd-2">bsq up</code></pre>
-              <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy launch command">Copy</button>
-            </div>
-          </li>
-        </ol>
+            <li class="step-card">
+              <span class="step-index">02</span>
+              <h3>Launch your workspace</h3>
+              <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
+              <div class="code-block">
+                <pre><code id="qs-cmd-2">bsq up</code></pre>
+                <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy launch command">Copy</button>
+              </div>
+            </li>
+          </ol>
+        </div>
       </div>
     </section>
 
