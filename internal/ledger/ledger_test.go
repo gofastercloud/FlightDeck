@@ -587,3 +587,92 @@ func TestReconcile(t *testing.T) {
 		t.Fatalf("offline OutOfBandMergedPRs = %v, want [11]", offlineReport.OutOfBandMergedPRs)
 	}
 }
+
+func TestUsageAttributionRoundTripAndCRC32(t *testing.T) {
+	dir := t.TempDir()
+	store, _, err := Open(Options{Dir: dir, Fsync: FsyncNever})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer store.Close()
+
+	wantUsage := &UsageAttribution{
+		Backend:          "claude",
+		Provider:         "anthropic",
+		Model:            "claude-sonnet-4-6",
+		CredentialMode:   "local_sub",
+		InputTokens:      12_500,
+		CachedTokens:     40_000,
+		OutputTokens:     2_500,
+		EstCostMicrosUSD: 87_000,
+	}
+
+	ev, err := store.Append(Envelope{
+		Type:    EventTurnCompleted,
+		Session: "FD-Usage",
+		Pane:    "cto",
+		TaskID:  "task-97",
+		Usage:   wantUsage,
+	})
+	if err != nil {
+		t.Fatalf("Append with Usage: %v", err)
+	}
+	if ev.Usage == nil || *ev.Usage != *wantUsage {
+		t.Fatalf("appended Usage = %+v, want %+v", ev.Usage, wantUsage)
+	}
+
+	// Legacy envelope without Usage omits "usage" in JSON and preserves CRC compatibility.
+	legacyEv, err := store.Append(Envelope{
+		Type:    EventBuilderHeartbeat,
+		Session: "FD-Usage",
+	})
+	if err != nil {
+		t.Fatalf("Append without Usage: %v", err)
+	}
+	rawLegacy, err := json.Marshal(legacyEv)
+	if err != nil {
+		t.Fatalf("Marshal legacy: %v", err)
+	}
+	if bytes.Contains(rawLegacy, []byte(`"usage"`)) {
+		t.Fatalf("expected omitempty to omit usage when nil, got %s", rawLegacy)
+	}
+
+	events, diags, err := store.ReadAll()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want 2", len(events))
+	}
+	if events[0].Usage == nil || *events[0].Usage != *wantUsage {
+		t.Fatalf("round-tripped Usage = %+v, want %+v", events[0].Usage, wantUsage)
+	}
+	if events[1].Usage != nil {
+		t.Fatalf("expected nil Usage on legacy event, got %+v", events[1].Usage)
+	}
+
+	// Tampering with Usage on disk must trigger a CRC32 mismatch diagnostic.
+	ledgerPath := filepath.Join(dir, ledgerFileName)
+	content, err := os.ReadFile(ledgerPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	tampered := bytes.Replace(content, []byte(`"output_tokens":2500`), []byte(`"output_tokens":9999`), 1)
+	if bytes.Equal(content, tampered) {
+		t.Fatal("failed to tamper ledger content")
+	}
+	if err := os.WriteFile(ledgerPath, tampered, 0o640); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	validEvents, tamperDiags, err := store.ReadAll()
+	if err != nil {
+		t.Fatalf("ReadAll after tamper: %v", err)
+	}
+	if len(validEvents) != 1 || len(tamperDiags) != 1 {
+		t.Fatalf("expected 1 valid event and 1 CRC diagnostic after Usage tamper, got %d events, %d diags", len(validEvents), len(tamperDiags))
+	}
+}

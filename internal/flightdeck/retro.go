@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
+	"github.com/gofastercloud/FlightDeck/internal/ledger"
 )
 
 // RetroOptions configures swarm/team discovery and workspace scoping.
@@ -32,9 +33,10 @@ type RetroAgent struct {
 	AddedBy         string   `json:"added_by,omitempty"`
 	Turns           int      `json:"turns"`
 	Tools           int      `json:"tools"`
-	InputTokens     int64    `json:"input_tokens"`
-	CacheReadTokens int64    `json:"cache_read_tokens"`
-	OutputTokens    int64    `json:"output_tokens"`
+	InputTokens      int64    `json:"input_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	EstCostMicrosUSD int64    `json:"est_cost_micros_usd,omitempty"`
 	PeakContext     int64    `json:"peak_context"`
 	LastContext     int64    `json:"last_context"`
 	CachePct        int      `json:"cache_pct"`
@@ -76,8 +78,9 @@ type RetroSwarm struct {
 	Title         string              `json:"title,omitempty"`
 	UpdatedAt     time.Time           `json:"updated_at"`
 	BoardHead     int                 `json:"board_head"`
-	Agents        []RetroAgent        `json:"agents"`
-	CriticSummary *RetroCriticSummary `json:"critic_summary,omitempty"`
+	Agents           []RetroAgent        `json:"agents"`
+	EstCostMicrosUSD int64               `json:"est_cost_micros_usd,omitempty"`
+	CriticSummary    *RetroCriticSummary `json:"critic_summary,omitempty"`
 	MQSummary     *RetroMQSummary     `json:"mq_summary,omitempty"`
 }
 
@@ -266,11 +269,12 @@ func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (
 	})
 
 	return RetroSwarm{
-		CoordConvID: coordID,
-		Title:       strings.TrimSpace(mf.Title),
-		UpdatedAt:   updatedAt,
-		BoardHead:   boardHead,
-		Agents:      agents,
+		CoordConvID:      coordID,
+		Title:            strings.TrimSpace(mf.Title),
+		UpdatedAt:        updatedAt,
+		BoardHead:        boardHead,
+		Agents:           agents,
+		EstCostMicrosUSD: sumRetroAgentsCostMicros(agents),
 	}, true
 }
 
@@ -401,6 +405,7 @@ func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEn
 	}
 
 	agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
+	agent.EstCostMicrosUSD = EstimateCostMicrosUSD(agent.Model, agent.InputTokens, agent.CacheReadTokens, agent.OutputTokens)
 	agent.Flags = computeRetroFlags(agent)
 	agent.InfoFlags = computeRetroInfoFlags(agent)
 	return agent, mtime, touched
@@ -649,6 +654,9 @@ func RenderRetroWithOptions(swarms []RetroSwarm, opts RetroRenderOptions) string
 		}
 
 		renderPerCTOBreakdown(&b, s.Agents)
+		if s.EstCostMicrosUSD > 0 {
+			fmt.Fprintf(&b, "\nEstimated API-equivalent cost: %s\n", formatMicrosUSD(s.EstCostMicrosUSD))
+		}
 		renderCriticSummary(&b, s.CriticSummary)
 		renderMQSummary(&b, s.MQSummary)
 	}
@@ -700,12 +708,16 @@ func attachRepoRetroTelemetry(swarms []RetroSwarm, workdir string) {
 	}
 	cs := CollectCriticSummary(workdir)
 	mq := CollectMQSummary(workdir)
-	if cs == nil && mq == nil {
+	ledgerCost := CollectLedgerUsageCostMicros(workdir)
+	if cs == nil && mq == nil && ledgerCost == 0 {
 		return
 	}
 	for i := range swarms {
 		swarms[i].CriticSummary = cs
 		swarms[i].MQSummary = mq
+		if swarms[i].EstCostMicrosUSD == 0 && ledgerCost > 0 {
+			swarms[i].EstCostMicrosUSD = ledgerCost
+		}
 	}
 }
 
@@ -1172,6 +1184,7 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 			}
 		}
 		agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
+		agent.EstCostMicrosUSD = EstimateCostMicrosUSD(agent.Model, agent.InputTokens, agent.CacheReadTokens, agent.OutputTokens)
 		agent.Flags = computeRetroFlags(agent)
 		agent.InfoFlags = computeRetroInfoFlags(agent)
 		agents = append(agents, agent)
@@ -1199,11 +1212,12 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 	}
 
 	return RetroSwarm{
-		CoordConvID: coordID,
-		Title:       title,
-		UpdatedAt:   updatedAt,
-		BoardHead:   boardHead,
-		Agents:      agents,
+		CoordConvID:      coordID,
+		Title:            title,
+		UpdatedAt:        updatedAt,
+		BoardHead:        boardHead,
+		Agents:           agents,
+		EstCostMicrosUSD: sumRetroAgentsCostMicros(agents),
 	}, true
 }
 
@@ -1636,4 +1650,116 @@ func extractClaudeRetroToolPath(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+type modelTokenRates struct {
+	inputMicrosPer1M  int64
+	cachedMicrosPer1M int64
+	outputMicrosPer1M int64
+}
+
+func lookupModelTokenRates(model string) (modelTokenRates, bool) {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return modelTokenRates{}, false
+	}
+	switch {
+	case strings.Contains(m, "opus"):
+		return modelTokenRates{inputMicrosPer1M: 15_000_000, cachedMicrosPer1M: 1_500_000, outputMicrosPer1M: 75_000_000}, true
+	case strings.Contains(m, "sonnet"):
+		return modelTokenRates{inputMicrosPer1M: 3_000_000, cachedMicrosPer1M: 300_000, outputMicrosPer1M: 15_000_000}, true
+	case strings.Contains(m, "haiku"):
+		return modelTokenRates{inputMicrosPer1M: 800_000, cachedMicrosPer1M: 80_000, outputMicrosPer1M: 4_000_000}, true
+	case strings.Contains(m, "neon"), strings.Contains(m, "gemini-2.5-pro"), strings.Contains(m, "gemini-3"):
+		return modelTokenRates{inputMicrosPer1M: 1_250_000, cachedMicrosPer1M: 312_500, outputMicrosPer1M: 10_000_000}, true
+	case strings.Contains(m, "hydrogen"), strings.Contains(m, "flash"):
+		return modelTokenRates{inputMicrosPer1M: 300_000, cachedMicrosPer1M: 75_000, outputMicrosPer1M: 2_500_000}, true
+	case strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-5"):
+		return modelTokenRates{inputMicrosPer1M: 2_500_000, cachedMicrosPer1M: 1_250_000, outputMicrosPer1M: 10_000_000}, true
+	default:
+		return modelTokenRates{}, false
+	}
+}
+
+// EstimateCostMicrosUSD calculates an estimated API-equivalent cost in
+// micro-USD (1 USD = 1,000,000 micros) for the given model and token counts.
+// Returns 0 when the model is unrecognised or no positive token counts exist.
+func EstimateCostMicrosUSD(model string, inputTokens, cachedTokens, outputTokens int64) int64 {
+	rates, ok := lookupModelTokenRates(model)
+	if !ok {
+		return 0
+	}
+	var total int64
+	if inputTokens > 0 {
+		total += (inputTokens * rates.inputMicrosPer1M) / 1_000_000
+	}
+	if cachedTokens > 0 {
+		total += (cachedTokens * rates.cachedMicrosPer1M) / 1_000_000
+	}
+	if outputTokens > 0 {
+		total += (outputTokens * rates.outputMicrosPer1M) / 1_000_000
+	}
+	return total
+}
+
+// AggregateLedgerUsageCostMicros sums estimated API-equivalent costs from
+// ledger envelopes carrying UsageAttribution.
+func AggregateLedgerUsageCostMicros(events []ledger.Envelope) int64 {
+	var total int64
+	for _, ev := range events {
+		if ev.Usage == nil {
+			continue
+		}
+		if ev.Usage.EstCostMicrosUSD > 0 {
+			total += ev.Usage.EstCostMicrosUSD
+			continue
+		}
+		total += EstimateCostMicrosUSD(ev.Usage.Model, ev.Usage.InputTokens, ev.Usage.CachedTokens, ev.Usage.OutputTokens)
+	}
+	return total
+}
+
+// CollectLedgerUsageCostMicros reads .flightdeck/ledger.jsonl under workdir
+// (when present) and aggregates recorded UsageAttribution costs.
+func CollectLedgerUsageCostMicros(workdir string) int64 {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
+		return 0
+	}
+	ledgerPath := ResolveRepoStatePath(workdir, "ledger.jsonl")
+	if _, err := os.Stat(ledgerPath); err != nil {
+		return 0
+	}
+	store, _, err := ledger.Open(ledger.Options{
+		Dir:                filepath.Dir(ledgerPath),
+		Fsync:              ledger.FsyncNever,
+		DisableAutoCompact: true,
+	})
+	if err != nil {
+		return 0
+	}
+	defer store.Close()
+	events, _, err := store.ReadAll()
+	if err != nil {
+		return 0
+	}
+	return AggregateLedgerUsageCostMicros(events)
+}
+
+func sumRetroAgentsCostMicros(agents []RetroAgent) int64 {
+	var total int64
+	for _, a := range agents {
+		total += a.EstCostMicrosUSD
+	}
+	return total
+}
+
+func formatMicrosUSD(micros int64) string {
+	if micros <= 0 {
+		return "$0.00"
+	}
+	if micros < 10_000 {
+		return "<$0.01"
+	}
+	return fmt.Sprintf("$%.2f", float64(micros)/1_000_000)
 }
