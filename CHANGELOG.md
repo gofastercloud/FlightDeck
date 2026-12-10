@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-10
+
+### Changed
+- **Repository & Go Module Cutover to `gofastercloud/bordersquirrel` (`#141`)**:
+  - Completed the repository rename cutover from FlightDeck to `gofastercloud/bordersquirrel`, updating the Go module path, self-upgrade (`bsq upgrade`), release workflows, `site/install.sh`, `Makefile` (`BIN ?= bsq`, `./cmd/bsq`, `dist/bsq-linux-arm64`), GitHub Pages workflow, `site/index.html`, and repository documentation.
+  - Preserved full backwards compatibility for existing installations via the `flightdeck -> bsq` CLI symlink shim, `FLIGHTDECK_*` / `.flightdeck.env` dual-read configuration, and `FLIGHTDECK_VERSION` support in `site/install.sh`.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added
