@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>FlightDeck v0.5.1 | Introducing FlightDeck PM &amp; parallel engineering teams</title>
+  <title>FlightDeck | Parallel AI Engineering Teams in Rex</title>
   <meta name="description" content="Coordinate multi-repo architectures from one Pure PM conversation and ship small, tested pull requests in parallel with Google Antigravity CLI or Claude Code Agent Teams.">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -58,12 +58,12 @@
   </header>
 
   <main id="main">
-    <!-- Hero + Cinema Video Stage -->
+    <!-- Hero -->
     <section class="hero" id="top" aria-labelledby="hero-title">
       <div class="hero-backdrop" aria-hidden="true"></div>
       <div class="hero-shell">
         <div class="hero-eyebrow">
-          <span class="eyebrow-badge">v0.5.1 · Introducing FlightDeck PM</span>
+          <span class="eyebrow-badge">FlightDeck · Parallel Engineering Teams</span>
           <span class="eyebrow-badge">Google Antigravity (<code>agy</code>)</span>
           <span class="eyebrow-badge eyebrow-badge-emerald">Claude Code Agent Teams</span>
         </div>
@@ -85,57 +85,14 @@
           <code id="cmd-hero-pm">flightdeck up --pm --project my-app</code>
           <button class="copy-chip" type="button" data-copy-target="cmd-hero" aria-label="Copy flightdeck up command">Copy</button>
         </div>
-
-        <figure class="cinema-stage">
-          <div class="cinema-frame">
-            <video
-              id="demo-video"
-              controls
-              playsinline
-              width="1376"
-              height="816"
-              poster="./media/flightdeck-demo.png"
-              preload="metadata"
-              aria-describedby="demo-transcript"
-            >
-              <source src="./media/flightdeck-demo.webm" type="video/webm">
-              <source src="./media/flightdeck-demo.mp4" type="video/mp4">
-              <track src="./media/flightdeck-demo.vtt" kind="captions" srclang="en" label="English" default>
-            </video>
-          </div>
-
-          <div class="chapter-bar" role="group" aria-label="Jump to video chapter">
-            <button class="chapter-btn is-active" type="button" data-seek="0"><span>01</span> Overview</button>
-            <button class="chapter-btn" type="button" data-seek="6.45"><span>02</span> Plain brief</button>
-            <button class="chapter-btn" type="button" data-seek="14.13"><span>03</span> Parallel context</button>
-            <button class="chapter-btn" type="button" data-seek="25.02"><span>04</span> CTO review &amp; card</button>
-            <button class="chapter-btn" type="button" data-seek="37.17"><span>05</span> Live GridPulse</button>
-            <button class="chapter-btn" type="button" data-seek="50.78"><span>06</span> Launch</button>
-          </div>
-
-          <figcaption class="cinema-caption">
-            <span>Full run from one brief to a live multi-region failover simulator built across four parallel PRs.</span>
-            <details class="transcript-disclosure" id="demo-transcript">
-              <summary>Read transcript</summary>
-              <ol class="transcript-list">
-                <li>FlightDeck turns Google Antigravity and Claude Code into a parallel engineering team in one command.</li>
-                <li>Run flightdeck up and drop a plain-English brief. Your Chief of Staff scopes the spec and hands it to a dedicated CTO.</li>
-                <li>Your CTO splits the work across four isolated git worktrees. Each builder stays under seventy thousand tokens, hitting over ninety percent cache with zero compactions.</li>
-                <li>Builders open small, focused pull requests. The CTO verifies each diff against your tests, merges clean work, and raises a four-line approval card before anything risky lands.</li>
-                <li>Seconds later, GridPulse is live with passing tests. Knock out Europe West and traffic reroutes around the outage with zero dropped requests. Crank the surge slider to triple load, and the cluster absorbs it live.</li>
-                <li>Cleaner pull requests and real parallel speed, built on official Antigravity and Claude Code hooks. Run flightdeck up.</li>
-              </ol>
-            </details>
-          </figcaption>
-        </figure>
       </div>
     </section>
 
-    <!-- Introducing FlightDeck PM (v0.4.0) -->
+    <!-- Introducing FlightDeck PM -->
     <section class="section reveal" id="pm-launch" aria-labelledby="pm-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">New in v0.4.0 · Multi-repo coordination</p>
+          <p class="section-kicker">Multi-repo coordination</p>
           <h2 id="pm-heading">Introducing FlightDeck PM</h2>
           <p class="section-intro">
             Coordinate multi-repo architectures across local and remote machines from a single Pure PM conversation—one PM per project, zero code edits, and zero accidental coding agents.
@@ -179,42 +136,42 @@
     <section class="section section-alt reveal" id="telemetry-proof" aria-labelledby="retro-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Measured from real runs</p>
-          <h2 id="retro-heading">Context stays lean even across 15 shipped pull requests</h2>
+          <p class="section-kicker">Measured from real production runs</p>
+          <h2 id="retro-heading">Context stays lean across a 5-repo production build</h2>
           <p class="section-intro">
-            Long agent chats slow down and drop details once context grows past 150k tokens. In run <code>095cd493</code>, FlightDeck built its own Claude Code backend, transcript scanner, escalation banners, and merge-policy guardrails in two and a half hours. These numbers come straight from <code>flightdeck retro</code>.
+            Long agent chats slow down and drop details once context grows past 150k tokens. During the <code>phasorlock</code> multi-repo build (6 Rex sessions across 5 repositories measured via <code>flightdeck fleet retro --project phasorlock</code>), FlightDeck ran 48 agents across 2,184 tool calls at a 92% cache hit rate with zero compactions. Below is the agent-by-agent breakdown from the flagship <code>FD-phasorlock</code> session (run <code>e3fb8c1c</code>), which shipped 15 pull requests (<code>+15,717 / -210</code> lines across 57 files) from greenfield bootstrap to an embedded WebUI and MCP gateway in 2 hours 15 minutes.
           </p>
         </div>
 
-        <div class="kpi-strip" role="list" aria-label="Verified retro metrics from run 095cd493">
+        <div class="kpi-strip" role="list" aria-label="Verified retro metrics from FD-phasorlock run e3fb8c1c">
           <div class="kpi-card" role="listitem">
             <span class="kpi-value">15 PRs</span>
-            <span class="kpi-label">Merged in 2h 29m</span>
-            <span class="kpi-detail">+6,958 / -305 lines across 74 files</span>
+            <span class="kpi-label">Merged in 2h 15m</span>
+            <span class="kpi-detail">+15,717 / -210 lines across 57 files</span>
           </div>
           <div class="kpi-card kpi-card-emerald" role="listitem">
             <span class="kpi-value">0</span>
             <span class="kpi-label">Context compactions</span>
-            <span class="kpi-detail">Across 20 agents, 607 turns, 970 tool calls</span>
+            <span class="kpi-detail">Across 19 agents, 601 turns, 894 tool calls</span>
           </div>
           <div class="kpi-card" role="listitem">
-            <span class="kpi-value">59k</span>
+            <span class="kpi-value">60k</span>
             <span class="kpi-label">Median builder peak context</span>
-            <span class="kpi-detail">31k to 104k across 15 isolated worktrees</span>
+            <span class="kpi-detail">25k to 119k across 15 isolated worktrees</span>
           </div>
           <div class="kpi-card kpi-card-emerald" role="listitem">
             <span class="kpi-value">94%</span>
             <span class="kpi-label">Average CTO cache hit rate</span>
-            <span class="kpi-detail">93% to 95% across 4 clean epic rotations</span>
+            <span class="kpi-detail">92% to 96% across 3 clean epic rotations</span>
           </div>
         </div>
 
         <div class="retro-console">
           <div class="retro-toolbar">
             <div class="retro-tabs" role="tablist" aria-label="Filter retro telemetry by role">
-              <button class="retro-tab" type="button" role="tab" id="tab-all" aria-selected="true" data-retro-filter="all">All 20 agents</button>
+              <button class="retro-tab" type="button" role="tab" id="tab-all" aria-selected="true" data-retro-filter="all">All 19 agents</button>
               <button class="retro-tab" type="button" role="tab" id="tab-builders" aria-selected="false" data-retro-filter="worker">15 Builders</button>
-              <button class="retro-tab" type="button" role="tab" id="tab-ctos" aria-selected="false" data-retro-filter="cto">4 Rotated CTOs</button>
+              <button class="retro-tab" type="button" role="tab" id="tab-ctos" aria-selected="false" data-retro-filter="cto">3 Rotated CTOs</button>
               <button class="retro-tab" type="button" role="tab" id="tab-chief" aria-selected="false" data-retro-filter="chief">Chief of Staff</button>
             </div>
             <div class="retro-legend" aria-hidden="true">
@@ -225,7 +182,7 @@
 
           <div tabindex="0" role="region" aria-labelledby="retro-table-caption" class="table-wrapper">
             <table class="responsive-table retro-table">
-              <caption id="retro-table-caption">Verified telemetry from flightdeck retro (run 095cd493)</caption>
+              <caption id="retro-table-caption">Verified telemetry from flightdeck fleet retro --project phasorlock (FD-phasorlock, run e3fb8c1c)</caption>
               <thead>
                 <tr>
                   <th scope="col">Agent</th>
@@ -237,178 +194,170 @@
                 </tr>
               </thead>
               <tbody id="retro-tbody">
-                <!-- Populated statically & enhanced interactively from verified run 095cd493 -->
+                <!-- Populated statically & enhanced interactively from verified FD-phasorlock run e3fb8c1c -->
                 <tr data-role="chief">
                   <th scope="row">Chief of Staff</th>
                   <td><span class="role-pill role-chief">chief</span></td>
-                  <td class="mono">60 / 49</td>
-                  <td><div class="ctx-cell"><span class="mono">87k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:34.8%"></div></div></div></td>
-                  <td class="mono">81%</td>
+                  <td class="mono">59 / 45</td>
+                  <td><div class="ctx-cell"><span class="mono">100k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:40.1%"></div></div></div></td>
+                  <td class="mono">88%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="cto">
                   <th scope="row">cto</th>
                   <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">59 / 93</td>
-                  <td><div class="ctx-cell"><span class="mono">162k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:64.8%"></div></div></div></td>
-                  <td class="mono">93%</td>
+                  <td class="mono">75 / 104</td>
+                  <td><div class="ctx-cell"><span class="mono">206k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:82.6%"></div></div></div></td>
+                  <td class="mono">92%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="cto">
                   <th scope="row">cto-2</th>
                   <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">57 / 93</td>
-                  <td><div class="ctx-cell"><span class="mono">182k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:72.8%"></div></div></div></td>
-                  <td class="mono">94%</td>
+                  <td class="mono">46 / 80</td>
+                  <td><div class="ctx-cell"><span class="mono">180k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:72.1%"></div></div></div></td>
+                  <td class="mono">93%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="cto">
                   <th scope="row">cto-3</th>
                   <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">42 / 90</td>
-                  <td><div class="ctx-cell"><span class="mono">193k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:77.2%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="cto">
-                  <th scope="row">cto-4</th>
-                  <td><span class="role-pill role-cto">cto</span></td>
-                  <td class="mono">57 / 94</td>
-                  <td><div class="ctx-cell"><span class="mono">210k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:84.0%"></div></div></div></td>
-                  <td class="mono">95%</td>
+                  <td class="mono">52 / 97</td>
+                  <td><div class="ctx-cell"><span class="mono">222k</span><div class="ctx-track"><div class="ctx-bar ctx-warn" style="--pct:89.1%"></div></div></div></td>
+                  <td class="mono">96%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">backend-builder</th>
+                  <th scope="row">bootstrap-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">17 / 28</td>
-                  <td><div class="ctx-cell"><span class="mono">67k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:26.8%"></div></div></div></td>
-                  <td class="mono">89%</td>
+                  <td class="mono">15 / 19</td>
+                  <td><div class="ctx-cell"><span class="mono">27k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:11.1%"></div></div></div></td>
+                  <td class="mono">84%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">claude-scanner-builder</th>
+                  <th scope="row">bundle-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">40 / 44</td>
-                  <td><div class="ctx-cell"><span class="mono">67k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:26.8%"></div></div></div></td>
-                  <td class="mono">93%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">claude-teams-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">24 / 35</td>
-                  <td><div class="ctx-cell"><span class="mono">72k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:28.8%"></div></div></div></td>
-                  <td class="mono">91%</td>
+                  <td class="mono">26 / 30</td>
+                  <td><div class="ctx-cell"><span class="mono">61k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:24.5%"></div></div></div></td>
+                  <td class="mono">90%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
                   <th scope="row">cli-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">29 / 34</td>
-                  <td><div class="ctx-cell"><span class="mono">59k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:23.6%"></div></div></div></td>
-                  <td class="mono">91%</td>
+                  <td class="mono">34 / 49</td>
+                  <td><div class="ctx-cell"><span class="mono">85k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:34.3%"></div></div></div></td>
+                  <td class="mono">93%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">dash-builder</th>
+                  <th scope="row">deps-output-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">31 / 48</td>
-                  <td><div class="ctx-cell"><span class="mono">64k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:25.6%"></div></div></div></td>
-                  <td class="mono">92%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">docs-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">15 / 27</td>
-                  <td><div class="ctx-cell"><span class="mono">46k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:18.4%"></div></div></div></td>
+                  <td class="mono">16 / 28</td>
+                  <td><div class="ctx-cell"><span class="mono">58k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:23.6%"></div></div></div></td>
                   <td class="mono">88%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">doctor-retro-builder</th>
+                  <th scope="row">deps-store-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">22 / 47</td>
-                  <td><div class="ctx-cell"><span class="mono">104k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:41.6%"></div></div></div></td>
-                  <td class="mono">92%</td>
+                  <td class="mono">42 / 59</td>
+                  <td><div class="ctx-cell"><span class="mono">110k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:44.2%"></div></div></div></td>
+                  <td class="mono">94%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">escalation-builder</th>
+                  <th scope="row">foundation-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">46 / 87</td>
-                  <td><div class="ctx-cell"><span class="mono">93k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:37.2%"></div></div></div></td>
-                  <td class="mono">88%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">governance-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">10 / 19</td>
-                  <td><div class="ctx-cell"><span class="mono">34k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:13.6%"></div></div></div></td>
-                  <td class="mono">83%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">policy-cli-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">24 / 52</td>
-                  <td><div class="ctx-cell"><span class="mono">78k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:31.2%"></div></div></div></td>
-                  <td class="mono">91%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">prs-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">15 / 31</td>
-                  <td><div class="ctx-cell"><span class="mono">42k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:16.8%"></div></div></div></td>
-                  <td class="mono">81%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">rules-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">10 / 20</td>
-                  <td><div class="ctx-cell"><span class="mono">33k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:13.2%"></div></div></div></td>
-                  <td class="mono">72%</td>
-                  <td class="mono zero-ok">0</td>
-                </tr>
-                <tr data-role="worker">
-                  <th scope="row">signals-builder</th>
-                  <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">22 / 39</td>
-                  <td><div class="ctx-cell"><span class="mono">45k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:18.0%"></div></div></div></td>
+                  <td class="mono">29 / 40</td>
+                  <td><div class="ctx-cell"><span class="mono">56k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:22.4%"></div></div></div></td>
                   <td class="mono">89%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">site-builder</th>
+                  <th scope="row">kernel-ci-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">11 / 15</td>
-                  <td><div class="ctx-cell"><span class="mono">31k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:12.4%"></div></div></div></td>
-                  <td class="mono">83%</td>
+                  <td class="mono">9 / 15</td>
+                  <td><div class="ctx-cell"><span class="mono">41k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:16.7%"></div></div></div></td>
+                  <td class="mono">82%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
                 <tr data-role="worker">
-                  <th scope="row">telemetry-builder</th>
+                  <th scope="row">mcp-gateway-builder</th>
                   <td><span class="role-pill role-worker">builder</span></td>
-                  <td class="mono">16 / 25</td>
-                  <td><div class="ctx-cell"><span class="mono">43k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:17.2%"></div></div></div></td>
+                  <td class="mono">32 / 61</td>
+                  <td><div class="ctx-cell"><span class="mono">89k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:35.8%"></div></div></div></td>
+                  <td class="mono">93%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">output-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">16 / 27</td>
+                  <td><div class="ctx-cell"><span class="mono">54k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:21.7%"></div></div></div></td>
                   <td class="mono">88%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">pipeline-cli-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">33 / 72</td>
+                  <td><div class="ctx-cell"><span class="mono">119k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:47.6%"></div></div></div></td>
+                  <td class="mono">93%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">release-docs-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">20 / 32</td>
+                  <td><div class="ctx-cell"><span class="mono">60k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:24.1%"></div></div></div></td>
+                  <td class="mono">90%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">release-fix-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">8 / 10</td>
+                  <td><div class="ctx-cell"><span class="mono">25k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:10.1%"></div></div></div></td>
+                  <td class="mono">78%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">serve-daemon-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">45 / 50</td>
+                  <td><div class="ctx-cell"><span class="mono">118k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:47.3%"></div></div></div></td>
+                  <td class="mono">94%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">spec-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">15 / 25</td>
+                  <td><div class="ctx-cell"><span class="mono">47k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:19.1%"></div></div></div></td>
+                  <td class="mono">86%</td>
+                  <td class="mono zero-ok">0</td>
+                </tr>
+                <tr data-role="worker">
+                  <th scope="row">webui-release-builder</th>
+                  <td><span class="role-pill role-worker">builder</span></td>
+                  <td class="mono">29 / 51</td>
+                  <td><div class="ctx-cell"><span class="mono">103k</span><div class="ctx-track"><div class="ctx-bar ctx-ok" style="--pct:41.4%"></div></div></div></td>
+                  <td class="mono">93%</td>
                   <td class="mono zero-ok">0</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p class="retro-footnote" id="retro-summary">
-            All 20 agents from run 095cd493: 0 compactions, 0 Chief of Staff repo edits, and 0 worktree leaks. 10 of 15 builders finished with zero errors.
+            All 19 agents from FD-phasorlock (run e3fb8c1c): 93% overall cache hit rate, 0 compactions, 0 Chief of Staff repo edits, and 15 of 15 isolated worktree builders. 12 of 15 builders finished with zero errors.
           </p>
         </div>
 
-        <div class="prereq-bar" role="note" aria-label="Proactive PM stewardship and cross-project retrospectives in v0.5.1">
-          <strong>New in v0.5.1 · Proactive PM Stewardship &amp; Cross-Project Retrospectives:</strong>
-          Pure PM now runs proactive fleet check-ins by default while work is in flight, wakes stalled sessions, and auto-chains unblocked dependency waves in <code>--yolo</code> mode—paired with one-command cross-project retrospectives (<code>flightdeck fleet retro</code>) cleanly isolated from sibling orchestrator swarms. See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/README.md#pm-led-cross-project-retro-v050" rel="noopener">GitHub README</a> for details.
+        <div class="prereq-bar" role="note" aria-label="Multi-repo phasorlock fleet telemetry rollup">
+          <strong>Full Multi-Repo Fleet Telemetry (<code>phasorlock</code>):</strong>
+          Across all <strong>6 Rex sessions and 5 repositories</strong> (<code>FD-PM-phasorlock</code> Pure PM plus <code>phasorlock</code>, <code>gridmap</code>, <code>secgraph-contracts</code>, <code>qaudit</code>, and <code>entityprobe</code>), <code>flightdeck fleet retro --project phasorlock</code> recorded <strong>48 agents across 5 swarms</strong>, <strong>1,390 turns</strong>, <strong>2,184 tool calls</strong>, a <strong>92% overall cache hit rate</strong> (90–96% across CTOs; 91% token-weighted across builders), a <strong>61k median builder peak context</strong> (all 33 builders stayed under 150k: 25k to 126k), <strong>0 compactions</strong>, <strong>0 Chief of Staff repo edits</strong>, and <strong>18 Fleet Board messages</strong> (6 PM dispatches, 14 <code>[done]</code> reports, 0 blockers). See the <a href="https://github.com/gofastercloud/FlightDeck/blob/main/CHANGELOG.md" rel="noopener">CHANGELOG</a> for release history.
         </div>
       </div>
     </section>
@@ -664,7 +613,7 @@ rex -S hobby-pi cp dist/flightdeck-linux-arm64 hobby-pi:.local/bin/flightdeck</c
   <footer class="site-footer">
     <div class="footer-shell">
       <div class="footer-brand">
-        <strong>FlightDeck v0.5.1</strong>
+        <strong>FlightDeck</strong>
         <span>Open source under the MIT licence.</span>
       </div>
       <div class="footer-links">

@@ -89,43 +89,16 @@ if (
   }
 }
 
-// Cinema video chapter scrubber
-const video = document.getElementById("demo-video");
-const chapterBtns = Array.from(document.querySelectorAll(".chapter-btn"));
-
-function syncActiveChapter(currentTime) {
-  let activeIdx = 0;
-  chapterBtns.forEach((btn, idx) => {
-    const start = Number(btn.getAttribute("data-seek") || 0);
-    if (currentTime >= start - 0.15) activeIdx = idx;
-  });
-  chapterBtns.forEach((btn, idx) => {
-    btn.classList.toggle("is-active", idx === activeIdx);
-  });
-}
-
-if (video && chapterBtns.length) {
-  for (const btn of chapterBtns) {
-    btn.addEventListener("click", () => {
-      const seek = Number(btn.getAttribute("data-seek") || 0);
-      video.currentTime = seek;
-      video.play().catch(() => {});
-      syncActiveChapter(seek);
-    });
-  }
-  video.addEventListener("timeupdate", () => syncActiveChapter(video.currentTime));
-}
-
 // Interactive Retro Telemetry Filter Tabs
 const retroTabs = Array.from(document.querySelectorAll("[data-retro-filter]"));
 const retroRows = Array.from(document.querySelectorAll("#retro-tbody tr"));
 const retroSummary = document.getElementById("retro-summary");
 
 const RETRO_SUMMARIES = {
-  all: "All 20 agents from run 095cd493: 0 compactions, 0 Chief of Staff repo edits, and 0 worktree leaks. 10 of 15 builders finished with zero errors.",
-  worker: "15 isolated worktree builders: 59k median peak context (31k to 104k), 87.4% average cache hit rate, and 0 compactions. 10 finished with zero errors.",
-  cto: "4 cleanly rotated CTOs across separate epics (cto through cto-4): 162k to 210k peak context, 93.8% average prompt cache hit rate, and 0 compactions.",
-  chief: "Chief of Staff handled 60 turns and 15 shipped PRs at 87k peak context, 81% cache hit rate, 0 compactions, and 0 direct repository file edits."
+  all: "All 19 agents from FD-phasorlock (run e3fb8c1c): 93% overall cache hit rate, 0 compactions, 0 Chief of Staff repo edits, and 15 of 15 isolated worktree builders. 12 of 15 builders finished with zero errors.",
+  worker: "15 isolated worktree builders: 60k median peak context (25k to 119k), 92.5% token-weighted cache hit rate (78% to 94%), and 0 compactions. 12 finished with zero errors.",
+  cto: "3 cleanly rotated CTOs across separate epics (cto through cto-3): 180k to 222k peak context, 93.7% average cache hit rate (92% to 96%), and 0 compactions.",
+  chief: "Chief of Staff handled 59 turns and 15 shipped PRs at 100k peak context, 88% cache hit rate, 0 compactions, and 0 direct repository file edits."
 };
 
 function activateRetroTab(tab) {
