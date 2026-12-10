@@ -58,9 +58,11 @@ type hookDeps struct {
 	workdir    string
 	boardsDir  string
 	hooksDir        string
-	now             func() time.Time
-	approvalIPC     *ApprovalIPCStore
-	approvalTimeout time.Duration
+	now                   func() time.Time
+	approvalIPC           *ApprovalIPCStore
+	approvalTimeout       time.Duration
+	detectProjectRepos    func(project string, explicit []string, opts FleetOptions) []string
+	repoVisibilityFetcher RepoVisibilityFetcher
 }
 
 type pmReportHookState struct {
@@ -1296,10 +1298,15 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 			"FLIGHTDECK_ROLE=pm is ACTIVE (session: %s, project: %s). "+
 				"You are the Pure Project Manager (PM) — obey ~/.gemini/config/rules/flightdeck-pm.md strictly: "+
 				"NEVER write or edit repository files, NEVER run builds or test suites, and NEVER spawn `cto`, builders, `qa-builder`, or any `/swarm` workers (`swarm add` is strictly forbidden). "+
-				"You have full autonomy to create, update, label (`gh label`), milestone (`gh api` on `repos/<owner>/<repo>/milestones`), comment on, and close Master-repo GitHub Issues (`gh issue`, labels `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) without asking the human, and coordinate horizontally across project sessions via `flightdeck fleet status`, `flightdeck fleet dash`, `flightdeck fleet send <session> <message>`, `flightdeck fleet read --unread --mark-read`, and `flightdeck fleet retro --project $FLIGHTDECK_PROJECT`. "+
+				"Per-Repo Issue Sovereignty: every repository owns its own GitHub Issues and Milestones — ALWAYS create, update, label (`gh label`), milestone (`gh api` on `repos/<owner>/<repo>/milestones`), comment on, and close issues inside the repository they belong to (`gh issue ... -R <owner>/<repo>`, labels `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) without asking the human. "+
+				"HARD PRIVACY GUARDRAIL: NEVER store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones. "+
+				"Coordinate horizontally across project sessions via `flightdeck fleet status`, `flightdeck fleet dash`, `flightdeck fleet send <session> <message>`, `flightdeck fleet read --unread --mark-read`, and `flightdeck fleet retro --project $FLIGHTDECK_PROJECT`. "+
 				"%s",
 			session, project, stewardship,
 		)
+		if visWarn := pmMixedVisibilityHookWarning(project, env, deps); visWarn != "" {
+			msg += "\n\n" + visWarn
+		}
 		if _, unread := readUnreadFleetHookMessagesWithDeps(env, deps); unread != "" {
 			msg += "\n\n" + unread
 		}
@@ -1806,4 +1813,32 @@ fi
 exit 0
 `, binCmd)
 	return os.WriteFile(target, []byte(script), 0o755)
+}
+
+func pmMixedVisibilityHookWarning(project string, env func(string) string, deps hookDeps) string {
+	project = strings.TrimSpace(project)
+	if project == "" || strings.EqualFold(project, "default") {
+		return ""
+	}
+	workdir := strings.TrimSpace(deps.workdir)
+	if workdir == "" {
+		workdir = "."
+	}
+	configured := readConfiguredRepos(workdir, env)
+	detect := deps.detectProjectRepos
+	if detect == nil {
+		detect = DetectProjectRepos
+	}
+	repos := detect(project, configured, FleetOptions{})
+	if len(repos) < 2 {
+		return ""
+	}
+	fetcher := deps.repoVisibilityFetcher
+	if fetcher == nil {
+		fetcher = DefaultRepoVisibilityFetcher(workdir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	report := CheckMixedRepoVisibility(ctx, repos, fetcher)
+	return FormatMixedVisibilityWarning(project, report)
 }

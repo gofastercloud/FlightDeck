@@ -947,7 +947,11 @@ func FormatSummaryText(report SummaryReport) string {
 		for _, item := range report.Shipped {
 			ref := item.Tag
 			if item.Kind != "release" {
-				ref = fmt.Sprintf("#%d", item.Number)
+				if multiRepo && item.Repo != "" {
+					ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
+				} else {
+					ref = fmt.Sprintf("#%d", item.Number)
+				}
 			}
 			dateStr := ""
 			if !item.Timestamp.IsZero() {
@@ -973,6 +977,10 @@ func FormatSummaryText(report SummaryReport) string {
 		b.WriteString("  (none)\n")
 	} else {
 		for _, issue := range report.InFlight.Issues {
+			ref := fmt.Sprintf("#%d", issue.Number)
+			if multiRepo && issue.Repo != "" {
+				ref = fmt.Sprintf("%s#%d", shortRepoName(issue.Repo), issue.Number)
+			}
 			var tags []string
 			if multiRepo && issue.Repo != "" {
 				tags = append(tags, issue.Repo)
@@ -981,12 +989,16 @@ func FormatSummaryText(report SummaryReport) string {
 				tags = append(tags, issue.Milestone)
 			}
 			if len(tags) > 0 {
-				fmt.Fprintf(&b, "  - [issue] #%d %s (%s)\n", issue.Number, issue.Title, strings.Join(tags, ", "))
+				fmt.Fprintf(&b, "  - [issue] %s %s (%s)\n", ref, issue.Title, strings.Join(tags, ", "))
 			} else {
-				fmt.Fprintf(&b, "  - [issue] #%d %s\n", issue.Number, issue.Title)
+				fmt.Fprintf(&b, "  - [issue] %s %s\n", ref, issue.Title)
 			}
 		}
 		for _, pr := range report.InFlight.PRs {
+			ref := fmt.Sprintf("#%d", pr.Number)
+			if multiRepo && pr.Repo != "" {
+				ref = fmt.Sprintf("%s#%d", shortRepoName(pr.Repo), pr.Number)
+			}
 			var meta []string
 			if multiRepo && pr.Repo != "" {
 				meta = append(meta, pr.Repo)
@@ -998,9 +1010,9 @@ func FormatSummaryText(report SummaryReport) string {
 				meta = append(meta, "draft")
 			}
 			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [pr] #%d %s (%s)\n", pr.Number, pr.Title, strings.Join(meta, ", "))
+				fmt.Fprintf(&b, "  - [pr] %s %s (%s)\n", ref, pr.Title, strings.Join(meta, ", "))
 			} else {
-				fmt.Fprintf(&b, "  - [pr] #%d %s\n", pr.Number, pr.Title)
+				fmt.Fprintf(&b, "  - [pr] %s %s\n", ref, pr.Title)
 			}
 		}
 		for _, sess := range report.InFlight.Sessions {
@@ -1014,6 +1026,10 @@ func FormatSummaryText(report SummaryReport) string {
 		b.WriteString("  (none)\n")
 	} else {
 		for _, item := range report.UpNext {
+			ref := fmt.Sprintf("#%d", item.Number)
+			if multiRepo && item.Repo != "" {
+				ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
+			}
 			prio := item.Priority
 			if prio == "" {
 				prio = "-"
@@ -1029,9 +1045,9 @@ func FormatSummaryText(report SummaryReport) string {
 				meta = append(meta, "ready")
 			}
 			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [%s] #%d %s (%s)\n", prio, item.Number, item.Title, strings.Join(meta, ", "))
+				fmt.Fprintf(&b, "  - [%s] %s %s (%s)\n", prio, ref, item.Title, strings.Join(meta, ", "))
 			} else {
-				fmt.Fprintf(&b, "  - [%s] #%d %s\n", prio, item.Number, item.Title)
+				fmt.Fprintf(&b, "  - [%s] %s %s\n", prio, ref, item.Title)
 			}
 		}
 	}
@@ -1039,6 +1055,10 @@ func FormatSummaryText(report SummaryReport) string {
 	if len(report.Blocked) > 0 {
 		fmt.Fprintf(&b, "\nBlocked (%d)\n", len(report.Blocked))
 		for _, item := range report.Blocked {
+			ref := fmt.Sprintf("#%d", item.Number)
+			if multiRepo && item.Repo != "" {
+				ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
+			}
 			prio := item.Priority
 			if prio == "" {
 				prio = "-"
@@ -1051,9 +1071,9 @@ func FormatSummaryText(report SummaryReport) string {
 				meta = append(meta, strings.Join(item.Labels, ", "))
 			}
 			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [%s] #%d %s (%s)\n", prio, item.Number, item.Title, strings.Join(meta, "; "))
+				fmt.Fprintf(&b, "  - [%s] %s %s (%s)\n", prio, ref, item.Title, strings.Join(meta, "; "))
 			} else {
-				fmt.Fprintf(&b, "  - [%s] #%d %s\n", prio, item.Number, item.Title)
+				fmt.Fprintf(&b, "  - [%s] %s %s\n", prio, ref, item.Title)
 			}
 		}
 	}

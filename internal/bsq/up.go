@@ -175,9 +175,10 @@ type UpOptions struct {
 	RunID               string
 	PortLease           *PortLease
 	ScratchRoot         string
-	StateDir            string
-	HomeDir             string
-	Runner              UpRunner
+	StateDir              string
+	HomeDir               string
+	Runner                UpRunner
+	RepoVisibilityFetcher RepoVisibilityFetcher
 	Getenv              func(string) string
 	LookPath            func(string) (string, error)
 	IsTTY               func() bool
@@ -907,6 +908,19 @@ func RunUp(opts UpOptions) error {
 			_, _ = EnsurePMRules(home)
 		}
 		req = BuildPMSessionCreateRequest(opts, session, absDir, selfBin, cosModel, pmRulesPath, backend)
+		pmRepos := DetectProjectRepos(opts.Project, append(append([]string(nil), opts.Repos...), readConfiguredRepos(absDir, nil)...), FleetOptions{StateDir: opts.StateDir})
+		if len(pmRepos) >= 2 {
+			fetcher := opts.RepoVisibilityFetcher
+			if fetcher == nil {
+				fetcher = DefaultRepoVisibilityFetcher(absDir)
+			}
+			visCtx, visCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			visReport := CheckMixedRepoVisibility(visCtx, pmRepos, fetcher)
+			visCancel()
+			if warn := FormatMixedVisibilityWarning(opts.Project, visReport); warn != "" {
+				_, _ = fmt.Fprintln(stdout, "WARNING:", warn)
+			}
+		}
 	} else {
 		var cosRulesPath string
 		if backend == BackendClaude {
@@ -1533,7 +1547,7 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
 
 ## Project PM Reporting (` + "`FLIGHTDECK_PROJECT`" + `)
 Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`FD-PM-$FLIGHTDECK_PROJECT`" + `) via ` + "`flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`flightdeck fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`flightdeck fleet board`" + ` or leader ` + "`b`" + `):
-- **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, Master issue ` + "`#`" + ` (if any), PR ` + "`#`" + ` / tag, and verification summary.
+- **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, owning repo issue ` + "`#`" + ` (e.g. ` + "`repo#N`" + `, if any), PR ` + "`#`" + ` / tag, and verification summary.
 - **On blockers/escalations (` + "`[blocked]`" + ` / ` + "`[escalate]`" + `):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
 - **Periodic progress (` + "`[status]`" + `):** Relay terse, technical YAML ` + "`[status]`" + ` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on ` + "`@cto`" + ` status milestones; stop when idle — no idle heartbeat spam).
 

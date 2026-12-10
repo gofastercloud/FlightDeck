@@ -45,9 +45,12 @@ type DoctorOptions struct {
 	WebListenAddr  string
 	WebAuthEnabled bool
 	RemoteHost     string
-	Acorn          string
-	OrgPackDir     string
-	RemoteRunner      RemoteDoctorRunner
+	Acorn                 string
+	OrgPackDir            string
+	Project               string
+	DetectProjectRepos    func(project string, explicit []string, opts FleetOptions) []string
+	RepoVisibilityFetcher RepoVisibilityFetcher
+	RemoteRunner          RemoteDoctorRunner
 	Getenv            func(string) string
 	LookPath          func(string) (string, error)
 	RunCmd            func(name string, args ...string) ([]byte, error)
@@ -190,6 +193,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
+		results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 		return results
 	}
 
@@ -210,6 +214,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
+	results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 	return results
 }
 
@@ -1266,4 +1271,58 @@ func checkAcorn(opts DoctorOptions, workdir, home, xdgConfigHome string, getenv 
 		})
 	}
 	return results
+}
+
+func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(string) string) []CheckResult {
+	project, err := ResolveProject(opts.Project, workdir, getenv)
+	if err != nil {
+		return []CheckResult{{
+			Name:   "project-visibility",
+			Status: CheckWarn,
+			Detail: fmt.Sprintf("invalid project name: %v", err),
+		}}
+	}
+	if project == "" {
+		return nil
+	}
+	configured := readConfiguredRepos(workdir, getenv)
+	detect := opts.DetectProjectRepos
+	if detect == nil {
+		detect = DetectProjectRepos
+	}
+	repos := detect(project, configured, FleetOptions{StateDir: opts.StateDir})
+	if len(repos) < 2 {
+		return []CheckResult{{
+			Name:   "project-visibility",
+			Status: CheckPass,
+			Detail: fmt.Sprintf("project %q: %d repository discovered (no mixed-visibility risk)", project, len(repos)),
+		}}
+	}
+	fetcher := opts.RepoVisibilityFetcher
+	if fetcher == nil {
+		fetcher = DefaultRepoVisibilityFetcher(workdir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	vis := CheckMixedRepoVisibility(ctx, repos, fetcher)
+	if vis.Mixed {
+		return []CheckResult{{
+			Name:   "project-visibility",
+			Status: CheckWarn,
+			Detail: FormatMixedVisibilityWarning(project, vis),
+		}}
+	}
+	if len(vis.UnknownRepos) == len(repos) {
+		return []CheckResult{{
+			Name:   "project-visibility",
+			Status: CheckPass,
+			Detail: fmt.Sprintf("project %q: visibility check skipped (%d repo(s) unreachable/offline)", project, len(vis.UnknownRepos)),
+		}}
+	}
+	return []CheckResult{{
+		Name:   "project-visibility",
+		Status: CheckPass,
+		Detail: fmt.Sprintf("project %q: %d repo(s) uniform visibility (public=%d, private=%d, unknown=%d)",
+			project, len(repos), len(vis.PublicRepos), len(vis.PrivateRepos), len(vis.UnknownRepos)),
+	}}
 }

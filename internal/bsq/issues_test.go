@@ -320,3 +320,87 @@ func TestDefaultIssueFetcher_GHAppIntegration(t *testing.T) {
 		t.Fatalf("unexpected issues: %+v", items)
 	}
 }
+
+func TestRenderIssuesBoardWithWidth_MultiRepoAndDeduplication(t *testing.T) {
+	now := time.Date(2026, 12, 10, 5, 30, 0, 0, time.UTC)
+
+	t.Run("multi-repo formats repo#N and degrades gracefully on unreachable repo", func(t *testing.T) {
+		results := []RepoIssues{
+			{
+				Repo: "gofastercloud/bordersquirrel",
+				Issues: []IssueItem{
+					{
+						Number:    187,
+						Title:     "Per-repo issue sovereignty",
+						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/187",
+						Labels:    []IssueLabel{{Name: "P0"}, {Name: "ready"}},
+						UpdatedAt: now.Add(-5 * time.Minute),
+					},
+					{
+						Number:    187,
+						Title:     "Duplicate should be deduplicated",
+						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/187",
+						Labels:    []IssueLabel{{Name: "P0"}},
+						UpdatedAt: now.Add(-5 * time.Minute),
+					},
+				},
+			},
+			{
+				Repo: "org/api",
+				Issues: []IssueItem{
+					{
+						Number:    42,
+						Title:     "Private API task",
+						URL:       "https://github.com/org/api/issues/42",
+						Labels:    []IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
+						UpdatedAt: now.Add(-1 * time.Hour),
+					},
+				},
+			},
+			{
+				Repo: "org/offline",
+				Err:  "gh: network unreachable",
+			},
+		}
+
+		out := RenderIssuesBoardWithWidth(results, now, 100)
+		plain := stripTerminalEscapesForTest(out)
+		for _, want := range []string{
+			"OPEN ISSUES (2)",
+			"bordersquirrel#187",
+			"api#42",
+			"[org/offline]",
+			"Error: gh: network unreachable",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("multi-repo issues board missing %q in:\n%s", want, plain)
+			}
+		}
+		if strings.Contains(plain, "Duplicate should be deduplicated") {
+			t.Errorf("expected duplicate issue #187 to be deduplicated:\n%s", plain)
+		}
+	})
+
+	t.Run("RunIssuesBoard deduplicates duplicate repos", func(t *testing.T) {
+		var buf bytes.Buffer
+		var fetched []string
+		RunIssuesBoard(
+			[]string{"org/api", "org/api", "org/web"},
+			nil,
+			time.Second,
+			true,
+			&buf,
+			func(repo string) ([]IssueItem, error) {
+				fetched = append(fetched, repo)
+				return []IssueItem{{Number: 1, Title: "Task in " + repo, UpdatedAt: now}}, nil
+			},
+		)
+		if !slices.Equal(fetched, []string{"org/api", "org/web"}) {
+			t.Fatalf("fetched = %v, want deduplicated [org/api org/web]", fetched)
+		}
+		plain := stripTerminalEscapesForTest(buf.String())
+		if !strings.Contains(plain, "api#1") || !strings.Contains(plain, "web#1") {
+			t.Fatalf("expected repo#N labels in output:\n%s", plain)
+		}
+	})
+}

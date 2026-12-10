@@ -1,12 +1,17 @@
 package bsq
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
 
 // DerivePMSessionName computes FD-PM-<project> when explicit is empty.
@@ -111,7 +116,7 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		"FLIGHTDECK_ROLE":    "pm",
 	}
 
-	issuesCmd := []string{selfBin, "issues", "--project", opts.Project}
+	issuesCmd := []string{selfBin, "issues", "--project", opts.Project, "--all-repos"}
 	for _, repo := range opts.Repos {
 		if repo != "" {
 			issuesCmd = append(issuesCmd, "--repo", repo)
@@ -222,14 +227,15 @@ Coordinate work exclusively across the project's active FlightDeck sessions usin
 - ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
 - ` + "`flightdeck fleet retro --project $FLIGHTDECK_PROJECT`" + ` — run a unified cross-project retro across all CoS sessions on demand or at milestone close.
 
-## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `)
-Use GitHub Issues in the Master repo as the persistent, human-visible roadmap and dependency tracker (surviving PM restarts and context compaction):
-- **Full issue-tracking autonomy (without asking):** You have full autonomy to create, update, label (` + "`gh label`" + `), milestone (` + "`gh api`" + ` on ` + "`repos/<owner>/<repo>/milestones`" + `), comment on, and close GitHub issues (` + "`gh issue`" + `) without asking the human. Keep issue hygiene autonomous at all times — only dispatching the next Milestone or wave requires human confirmation in normal mode.
+## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `) — Per-Repo Issue Sovereignty
+Every repository owns its own GitHub Issues and Milestones (surviving PM restarts and context compaction):
+- **Per-Repo Issue Sovereignty (hard guardrail):** Always create, update, label, milestone, comment on, and close issues inside the repository they belong to (` + "`gh issue ... -R <owner>/<repo>`" + `). **NEVER** store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones.
+- **Full issue-tracking autonomy (without asking):** You have full autonomy to create, update, label (` + "`gh label`" + `), milestone (` + "`gh api`" + ` on ` + "`repos/<owner>/<repo>/milestones`" + `), comment on, and close GitHub issues (` + "`gh issue`" + `) within each owning repository without asking the human. Keep issue hygiene autonomous at all times — only dispatching the next Milestone or wave requires human confirmation in normal mode.
 - **Standard minimal labels:** ` + "`roadmap`" + ` (with GitHub Milestones for release grouping), priority (` + "`P0`" + ` / ` + "`P1`" + ` / ` + "`P2`" + `), target module (` + "`mod:<repo>`" + `), and lifecycle state (` + "`ready`" + ` → ` + "`dispatched`" + ` → ` + "`blocked`" + `).
-- **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the Master issue.
+- **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the owning repo's issue.
 
 ## Proactive Fleet Stewardship (Default)
-- **Check-in loop (10–15m ` + "`schedule`" + `):** Whenever at least one Master issue is ` + "`dispatched`" + ` or work is in flight, keep a 10–15 minute ` + "`schedule`" + ` check-in active (` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` + ` + "`flightdeck fleet read --unread --mark-read`" + `). Cancel the schedule immediately once all dispatched work is complete (zero idle spam).
+- **Check-in loop (10–15m ` + "`schedule`" + `):** Whenever at least one issue is ` + "`dispatched`" + ` or work is in flight, keep a 10–15 minute ` + "`schedule`" + ` check-in active (` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` + ` + "`flightdeck fleet read --unread --mark-read`" + `). Cancel the schedule immediately once all dispatched work is complete (zero idle spam).
 - **Wake stalled dispatches:** If any member CoS is ` + "`idle`" + ` while sitting on unread Fleet Board dispatches, wake it directly with ` + "`flightdeck fleet send --direct <session> \"<wake>\"`" + `.
 - **Normal mode vs ` + "`--yolo`" + ` (` + "`FLIGHTDECK_YOLO=1`" + `):** In normal mode, stay proactive on check-ins and wakes, and ask the human before dispatching the next Milestone or wave (distinct from GitHub issue tracking, which is always autonomous). When ` + "`FLIGHTDECK_YOLO=1`" + ` is active, automatically chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues or milestones).
 `
@@ -249,4 +255,123 @@ func EnsurePMRules(home string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+
+// RepoVisibilityFetcher resolves whether a GitHub repository (owner/repo) is private.
+type RepoVisibilityFetcher func(ctx context.Context, repo string) (bool, error)
+
+// MixedVisibilityReport summarises repository visibility across a multi-repo project.
+type MixedVisibilityReport struct {
+	PublicRepos  []string
+	PrivateRepos []string
+	UnknownRepos []string
+	Mixed        bool
+}
+
+// DefaultRepoVisibilityFetcher queries repository visibility via `gh repo view <owner>/<repo> --json isPrivate`
+// (or the configured GitHub App when present), degrading with an error when offline or unavailable.
+func DefaultRepoVisibilityFetcher(workdir string) RepoVisibilityFetcher {
+	return func(ctx context.Context, repo string) (bool, error) {
+		repo = strings.TrimSpace(repo)
+		if repo == "" {
+			return false, errors.New("empty repository")
+		}
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err == nil && ok {
+			owner, name, splitErr := splitOwnerRepo(repo)
+			if splitErr == nil {
+				ts := NewGHAppTokenSource(cfg)
+				client := NewGHClient(cfg.APIBaseURL, ts.For("pm", name), cfg.HTTPClient)
+				var meta struct {
+					Private bool `json:"private"`
+				}
+				if apiErr := client.doJSON(ctx, "GET", fmt.Sprintf("/repos/%s/%s", owner, name), nil, &meta); apiErr == nil {
+					return meta.Private, nil
+				}
+			}
+		}
+		cmd := exec.CommandContext(ctx, "gh", "repo", "view", repo, "--json", "isPrivate")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			msg := strings.TrimSpace(string(out))
+			if msg == "" {
+				msg = err.Error()
+			}
+			return false, errors.New(msg)
+		}
+		var payload struct {
+			IsPrivate bool `json:"isPrivate"`
+		}
+		if err := json.Unmarshal(out, &payload); err != nil {
+			return false, err
+		}
+		return payload.IsPrivate, nil
+	}
+}
+
+// CheckMixedRepoVisibility checks each repository's visibility and detects whether
+// a project mixes public and private repositories. Errors for individual repos
+// are recorded in UnknownRepos so offline/unauthenticated environments degrade gracefully.
+func CheckMixedRepoVisibility(ctx context.Context, repos []string, fetcher RepoVisibilityFetcher) MixedVisibilityReport {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+	}
+	if fetcher == nil {
+		fetcher = DefaultRepoVisibilityFetcher(".")
+	}
+	seen := make(map[string]struct{}, len(repos))
+	unique := make([]string, 0, len(repos))
+	for _, r := range repos {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		unique = append(unique, r)
+	}
+	sort.Strings(unique)
+
+	var report MixedVisibilityReport
+	for _, repo := range unique {
+		isPrivate, err := fetcher(ctx, repo)
+		if err != nil {
+			report.UnknownRepos = append(report.UnknownRepos, repo)
+			continue
+		}
+		if isPrivate {
+			report.PrivateRepos = append(report.PrivateRepos, repo)
+		} else {
+			report.PublicRepos = append(report.PublicRepos, repo)
+		}
+	}
+	report.Mixed = len(report.PublicRepos) > 0 && len(report.PrivateRepos) > 0
+	return report
+}
+
+// FormatMixedVisibilityWarning returns an actionable privacy guardrail warning when
+// a project mixes public and private repositories, or "" otherwise.
+func FormatMixedVisibilityWarning(project string, report MixedVisibilityReport) string {
+	if !report.Mixed {
+		return ""
+	}
+	scope := "project"
+	if p := strings.TrimSpace(project); p != "" {
+		scope = fmt.Sprintf("project %q", p)
+	}
+	return fmt.Sprintf(
+		"PRIVACY GUARDRAIL (%s mixes public and private repositories): "+
+			"public=[%s], private=[%s]. "+
+			"Per-Repo Issue Sovereignty: NEVER store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones; always file each repo's issues in its own owning repository (`gh issue ... -R <owner>/<repo>`).",
+		scope,
+		strings.Join(report.PublicRepos, ", "),
+		strings.Join(report.PrivateRepos, ", "),
+	)
 }

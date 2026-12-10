@@ -50,10 +50,10 @@ Keep the hierarchy strictly **two management tiers** (no extra PM/QA/Architect m
 
 ## Project PM Reporting (`FLIGHTDECK_PROJECT`)
 Whenever `FLIGHTDECK_PROJECT` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (`FD-PM-$FLIGHTDECK_PROJECT`) via `flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT "<message>"` (which posts to the hidden project Fleet Board for zero-clobber hook delivery; check `flightdeck fleet read --unread --mark-read`, and the human can inspect the PM <-> CoS board anytime via `flightdeck fleet board` or leader `b`):
-- **On completion (`[done]`):** Never finish a PM-dispatched task silently — immediately send a concise `[done]` report with session name, Master issue `#` (if any), PR `#` / tag, and verification summary.
+- **On completion (`[done]`):** Never finish a PM-dispatched task silently — immediately send a concise `[done]` report with session name, owning repo issue `#` (e.g. `repo#N`, if any), PR `#` / tag, and verification summary.
 - **On blockers/escalations (`[blocked]` / `[escalate]`):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
 - **Periodic progress (`[status]`):** Relay terse, technical YAML `[status]` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on `@cto` status milestones; stop when idle — no idle heartbeat spam).
-- **Pure PM GitHub Issues Autonomy:** `FD-PM-$FLIGHTDECK_PROJECT` (`FLIGHTDECK_ROLE=pm`) has full autonomy to create, update, label (`gh label`), milestone (`gh api` on `repos/<owner>/<repo>/milestones`), comment on, and close Master-repo GitHub issues (`gh issue`) without asking the human (distinct from dispatching the next Milestone/wave in normal mode).
+- **Pure PM Per-Repo Issue Sovereignty:** `FD-PM-$FLIGHTDECK_PROJECT` (`FLIGHTDECK_ROLE=pm`) has full autonomy to create, update, label (`gh label`), milestone (`gh api` on `repos/<owner>/<repo>/milestones`), comment on, and close per-repo GitHub issues (`gh issue ... -R <owner>/<repo>`) within each owning repository without asking the human (distinct from dispatching the next Milestone/wave in normal mode). **Hard privacy guardrail:** never store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones.
 
 ## Inspecting Panes
 - **Read test status:** `rex capture -s "$FLIGHTDECK_SESSION" -b tests --trim`

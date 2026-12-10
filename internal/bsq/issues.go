@@ -110,7 +110,7 @@ func fetchIssueList(args ...string) ([]IssueItem, error) {
 // ResolveIssuesRepos resolves target GitHub repositories for `flightdeck issues`:
 //   - explicit repos (from --repo or positional args) take precedence unless --all-repos is set
 //   - when --all-repos is set with a project (flag or FLIGHTDECK_PROJECT), all project repos are aggregated
-//   - in PM mode (--project <X> without --all-repos), defaults to the Master repo (current repo / FLIGHTDECK_REPOS)
+//   - in PM mode (--project <X> without --all-repos), uses the current repo (or FLIGHTDECK_REPOS)
 //     and falls back to project repos if no current repo is detected
 //   - otherwise uses DetectRepos(explicit)
 func ResolveIssuesRepos(project string, explicit []string, allRepos bool, fleetOpts FleetOptions) []string {
@@ -237,11 +237,14 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 		width = 80
 	}
 	total := 0
-	for _, r := range results {
+	deduped := make([]RepoIssues, len(results))
+	for i, r := range results {
+		deduped[i] = r
 		if r.Err != "" {
 			continue
 		}
-		total += len(r.Issues)
+		deduped[i].Issues = deduplicateIssues(r.Issues)
+		total += len(deduped[i].Issues)
 	}
 
 	var b strings.Builder
@@ -263,7 +266,8 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 		return b.String()
 	}
 
-	for _, r := range results {
+	multiRepo := len(deduped) > 1
+	for _, r := range deduped {
 		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
 		if r.Err != "" {
 			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
@@ -279,15 +283,56 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 		SortIssues(sorted)
 
 		for _, issue := range sorted {
-			b.WriteString(formatIssueRow(issue, now, width))
+			b.WriteString(formatIssueRow(r.Repo, multiRepo, issue, now, width))
 			b.WriteByte('\n')
 		}
 	}
 	return b.String()
 }
 
-func formatIssueRow(issue IssueItem, now time.Time, width int) string {
+func shortRepoName(repo string) string {
+	repo = strings.TrimSpace(repo)
+	if idx := strings.LastIndex(repo, "/"); idx >= 0 && idx+1 < len(repo) {
+		return repo[idx+1:]
+	}
+	return repo
+}
+
+func deduplicateIssues(items []IssueItem) []IssueItem {
+	seen := make(map[int]struct{}, len(items))
+	out := make([]IssueItem, 0, len(items))
+	for _, item := range items {
+		if _, ok := seen[item.Number]; ok {
+			continue
+		}
+		seen[item.Number] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+func deduplicateRepoList(repos []string) []string {
+	seen := make(map[string]struct{}, len(repos))
+	out := make([]string, 0, len(repos))
+	for _, r := range repos {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		if _, ok := seen[r]; ok {
+			continue
+		}
+		seen[r] = struct{}{}
+		out = append(out, r)
+	}
+	return out
+}
+
+func formatIssueRow(repo string, multiRepo bool, issue IssueItem, now time.Time, width int) string {
 	idText := fmt.Sprintf("#%d", issue.Number)
+	if multiRepo && strings.TrimSpace(repo) != "" {
+		idText = fmt.Sprintf("%s#%d", shortRepoName(repo), issue.Number)
+	}
 	idRunes := len([]rune(idText))
 	idWidth := maxInt(5, idRunes)
 	idCell := osc8(issue.URL, idText) + strings.Repeat(" ", idWidth-idRunes)
@@ -373,6 +418,7 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 		if len(currentRepos) == 0 && detectRepos != nil {
 			currentRepos = detectRepos()
 		}
+		currentRepos = deduplicateRepoList(currentRepos)
 		var results []RepoIssues
 		for _, repo := range currentRepos {
 			issues, err := fetcher(repo)
