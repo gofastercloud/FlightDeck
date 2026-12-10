@@ -1,9 +1,13 @@
 package flightdeck
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -524,5 +528,305 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 		if !strings.Contains(verboseMD, want) {
 			t.Errorf("verbose fleet retro missing %q:\n%s", want, verboseMD)
 		}
+	}
+}
+
+func TestFormatAndParseRetroStream(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	want := RetroReport{
+		GeneratedAt: now,
+		Backend:     "agy",
+		Workdir:     "/srv/repo",
+		Swarms: []RetroSwarm{
+			{
+				CoordConvID: "conv-1",
+				Title:       "Wave 1",
+				UpdatedAt:   now,
+				BoardHead:   12,
+				Agents: []RetroAgent{
+					{Name: "cto", Role: "cto", Tools: 5, InputTokens: 1000, CacheReadTokens: 4000, PeakContext: 5000},
+				},
+			},
+			{
+				CoordConvID: "conv-2",
+				Title:       "Wave 2",
+				UpdatedAt:   now,
+				BoardHead:   4,
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := FormatRetroJSONL(want, &buf); err != nil {
+		t.Fatalf("FormatRetroJSONL: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 JSONL lines (summary + 2 swarms), got %d:\n%s", len(lines), buf.String())
+	}
+
+	got, err := ParseRetroStream(&buf)
+	if err != nil {
+		t.Fatalf("ParseRetroStream(JSONL): %v", err)
+	}
+	if !got.GeneratedAt.Equal(want.GeneratedAt) || got.Backend != want.Backend || got.Workdir != want.Workdir {
+		t.Fatalf("metadata mismatch: got %+v, want %+v", got, want)
+	}
+	if len(got.Swarms) != 2 || got.Swarms[0].CoordConvID != "conv-1" || got.Swarms[1].CoordConvID != "conv-2" {
+		t.Fatalf("swarms mismatch: %+v", got.Swarms)
+	}
+
+	// Empty swarms JSONL (single summary line) must still parse cleanly.
+	var emptyBuf bytes.Buffer
+	if err := FormatRetroJSONL(RetroReport{GeneratedAt: now, Backend: "claude"}, &emptyBuf); err != nil {
+		t.Fatalf("FormatRetroJSONL(empty): %v", err)
+	}
+	gotEmpty, err := ParseRetroStream(&emptyBuf)
+	if err != nil {
+		t.Fatalf("ParseRetroStream(empty JSONL): %v", err)
+	}
+	if gotEmpty.Backend != "claude" || len(gotEmpty.Swarms) != 0 {
+		t.Fatalf("unexpected empty JSONL parse: %+v", gotEmpty)
+	}
+
+	// Backwards-compatible single-JSON RetroReport (compact and pretty-printed).
+	compactJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCompact, err := ParseRetroStream(bytes.NewReader(compactJSON))
+	if err != nil {
+		t.Fatalf("ParseRetroStream(compact JSON): %v", err)
+	}
+	if len(gotCompact.Swarms) != 2 || gotCompact.Swarms[0].Title != "Wave 1" {
+		t.Fatalf("compact JSON parse mismatch: %+v", gotCompact)
+	}
+
+	prettyJSON, err := json.MarshalIndent(want, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPretty, err := ParseRetroStream(bytes.NewReader(prettyJSON))
+	if err != nil {
+		t.Fatalf("ParseRetroStream(pretty JSON): %v", err)
+	}
+	if len(gotPretty.Swarms) != 2 || gotPretty.Swarms[1].Title != "Wave 2" {
+		t.Fatalf("pretty JSON parse mismatch: %+v", gotPretty)
+	}
+}
+
+func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	expectedReport := RetroReport{
+		GeneratedAt: now,
+		Backend:     "agy",
+		Workdir:     "/srv/app",
+		Swarms: []RetroSwarm{
+			{
+				CoordConvID: "remote-conv-1",
+				Title:       "Remote Epic",
+				UpdatedAt:   now,
+				Agents:      []RetroAgent{{Name: "cto", Role: "cto", Tools: 7}},
+			},
+		},
+	}
+
+	t.Run("jsonl_happy_path_no_leaked_tmp", func(t *testing.T) {
+		var jsonl bytes.Buffer
+		if err := FormatRetroJSONL(expectedReport, &jsonl); err != nil {
+			t.Fatal(err)
+		}
+
+		var cleanupSeen bool
+		var sawLeakedTmp bool
+		runner := &mockRexRunner{}
+		runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.Contains(script, "flightdeck-retro-") {
+					sawLeakedTmp = true
+				}
+				if strings.Contains(script, "rm -f /tmp/fd-rpc-retro1.") {
+					cleanupSeen = true
+					return nil, nil
+				}
+				if !strings.Contains(script, "--jsonl") {
+					t.Fatalf("expected --jsonl in remote command, got: %s", script)
+				}
+				return []byte("blk_retro_1\n"), nil
+			case slices.Contains(args, "cp"):
+				dst := args[len(args)-1]
+				if err := os.WriteFile(dst, jsonl.Bytes(), 0o600); err != nil {
+					return nil, err
+				}
+				return nil, nil
+			default:
+				return nil, nil
+			}
+		}
+
+		client := NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: runner,
+			IDGen:  func() string { return "retro1" },
+		})
+		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "FD-App", "/srv/app", "agy", 3)
+		if err != nil {
+			t.Fatalf("collectRemoteRetroWithClient: %v", err)
+		}
+		if sawLeakedTmp {
+			t.Fatal("must not use legacy /tmp/flightdeck-retro-*.json temp files")
+		}
+		if !cleanupSeen {
+			t.Fatal("expected best-effort rm -f /tmp/fd-rpc-retro1.* cleanup")
+		}
+		if len(got.Swarms) != 1 || got.Swarms[0].CoordConvID != "remote-conv-1" {
+			t.Fatalf("unexpected remote report: %+v", got)
+		}
+	})
+
+	t.Run("fallback_to_json_for_older_remote_binary", func(t *testing.T) {
+		legacyJSON, err := json.Marshal(expectedReport)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		seq := 0
+		var commands []string
+		runner := &mockRexRunner{}
+		runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					return nil, nil
+				}
+				commands = append(commands, script)
+				if strings.Contains(script, "--jsonl") {
+					return nil, mockExitError{code: 2, msg: "exit status 2"}
+				}
+				return []byte("blk_retro_2\n"), nil
+			case slices.Contains(args, "cp"):
+				src := args[len(args)-2]
+				dst := args[len(args)-1]
+				if strings.HasSuffix(src, ".err") {
+					return nil, os.WriteFile(dst, []byte("unknown flag: --jsonl\n"), 0o600)
+				}
+				if strings.HasSuffix(src, ".out") && strings.Contains(src, "r2") {
+					return nil, os.WriteFile(dst, legacyJSON, 0o600)
+				}
+				return nil, os.ErrNotExist
+			default:
+				return nil, nil
+			}
+		}
+
+		client := NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: runner,
+			IDGen: func() string {
+				seq++
+				if seq == 1 {
+					return "r1"
+				}
+				return "r2"
+			},
+		})
+		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "FD-App", "/srv/app", "agy", 2)
+		if err != nil {
+			t.Fatalf("expected --json fallback to succeed, got: %v", err)
+		}
+		if len(commands) != 2 || !strings.Contains(commands[0], "--jsonl") || !strings.Contains(commands[1], "--json") {
+			t.Fatalf("expected --jsonl followed by --json fallback, got: %v", commands)
+		}
+		if len(got.Swarms) != 1 || got.Swarms[0].CoordConvID != "remote-conv-1" {
+			t.Fatalf("unexpected fallback report: %+v", got)
+		}
+	})
+}
+
+func TestCollectFleetRetro_RemotePMRoleAdherenceViaRemoteClient(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Now().UTC().Truncate(time.Second)
+
+	pmViolationReport := RetroReport{
+		GeneratedAt: now,
+		Backend:     "agy",
+		Swarms: []RetroSwarm{
+			{
+				CoordConvID: "pm-bad-swarm",
+				UpdatedAt:   now,
+				Agents: []RetroAgent{
+					{Name: "coordinator", Role: "chief"},
+					{Name: "sneaky-builder", Role: "worker", Tools: 3},
+				},
+			},
+		},
+	}
+	var payload bytes.Buffer
+	if err := FormatRetroJSONL(pmViolationReport, &payload); err != nil {
+		t.Fatal(err)
+	}
+
+	rexRunner := &mockRexRunner{}
+	rexRunner.handler = func(_ context.Context, args []string) ([]byte, error) {
+		switch {
+		case slices.Contains(args, "run"):
+			script := args[len(args)-1]
+			if strings.Contains(script, "rm -f /tmp/fd-rpc-") {
+				return nil, nil
+			}
+			if !strings.Contains(script, "--all") {
+				t.Fatalf("expected remote PM check to pass --all, got: %s", script)
+			}
+			return []byte("blk_pm_1\n"), nil
+		case slices.Contains(args, "cp"):
+			dst := args[len(args)-1]
+			return nil, os.WriteFile(dst, payload.Bytes(), 0o600)
+		default:
+			return nil, nil
+		}
+	}
+
+	fleetRunner := &fakeFleetRunner{
+		hosts: []string{"hobby-pi"},
+		sessions: map[string][]RexSessionInfo{
+			"hobby-pi": {{SessionID: "s-pm", Label: "FD-PM-Gamma"}},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"hobby-pi": {
+				"FD-PM-Gamma": {
+					Session:   "FD-PM-Gamma",
+					Project:   "Gamma",
+					Role:      "pm",
+					Workspace: "/srv/gamma",
+					Backend:   "agy",
+				},
+			},
+		},
+	}
+
+	report, err := CollectFleetRetro(FleetRetroOptions{
+		Project: "Gamma",
+		Last:    3,
+		Runner:  fleetRunner,
+		RemoteClient: NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: rexRunner,
+			IDGen:  func() string { return "pm1" },
+		}),
+		StateDir:  t.TempDir(),
+		BrainDir:  t.TempDir(),
+		ClaudeDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("CollectFleetRetro: %v", err)
+	}
+	if len(report.Sessions) != 1 {
+		t.Fatalf("expected 1 session, got %+v", report.Sessions)
+	}
+	if !slices.Contains(report.Sessions[0].Flags, "pm-spawned-workers") {
+		t.Fatalf("expected remote PM to be flagged pm-spawned-workers, got flags=%v", report.Sessions[0].Flags)
 	}
 }

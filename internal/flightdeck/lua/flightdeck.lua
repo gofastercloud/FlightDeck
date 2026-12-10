@@ -241,6 +241,50 @@ local function trim_string(s)
   return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
 end
 
+local function normalise_remote_host(host)
+  local h = trim_string(host)
+  if h == "" or string.lower(h) == "local" then
+    return nil
+  end
+  return h
+end
+
+local function resolve_remote_host(view, ctx)
+  if view then
+    local h = normalise_remote_host(view.server) or normalise_remote_host(view.host)
+    if h then
+      return h
+    end
+  end
+  if ctx then
+    local h = normalise_remote_host(ctx.server) or normalise_remote_host(ctx.host)
+    if h then
+      return h
+    end
+  end
+  return normalise_remote_host(os.getenv("REX_SERVER"))
+end
+
+M.resolve_remote_host = resolve_remote_host
+
+local function build_rex_cmd(remote_host, session_label, inner_cmd)
+  if not remote_host then
+    return inner_cmd
+  end
+  local cmd = { "rex", "-S", remote_host, "--autostart=false", "run" }
+  if session_label and session_label ~= "" then
+    table.insert(cmd, "-s")
+    table.insert(cmd, session_label)
+  end
+  table.insert(cmd, "--focus=false")
+  table.insert(cmd, "--wait")
+  table.insert(cmd, "--")
+  for _, arg in ipairs(inner_cmd) do
+    table.insert(cmd, arg)
+  end
+  return cmd
+end
+
 local function format_exec_error(r, err)
   local parts = {}
   local err_str = trim_string(err)
@@ -267,12 +311,15 @@ local function format_exec_error(r, err)
   return table.concat(parts, " — ")
 end
 
-local function discover_repos(scan_root)
-  local root = expand_tilde(scan_root)
+local function discover_repos(scan_root, remote_host, session_label)
+  local root = scan_root
+  if not remote_host then
+    root = expand_tilde(scan_root)
+  end
   if root ~= "/" then
     root = string.gsub(root, "/+$", "")
   end
-  local r = rex.exec({
+  local find_cmd = {
     "find",
     root,
     "-maxdepth",
@@ -293,7 +340,8 @@ local function discover_repos(scan_root)
     ".git",
     "-prune",
     "-print",
-  }, { timeout = 5 })
+  }
+  local r = rex.exec(build_rex_cmd(remote_host, session_label, find_cmd), { timeout = 5 })
 
   local repos = {}
   if not r or not r.stdout or r.stdout == "" then
@@ -335,13 +383,17 @@ local function refresh_pane(label)
   end
 end
 
-local function launch_workspace(yolo)
+local function launch_workspace(yolo, ctx)
+  local view = rex.session.view{}
+  local remote_host = resolve_remote_host(view, ctx)
+  local session_label = (view and view.session_label) or (view and view.label)
   local scan_root = (current_resume_dir ~= nil and current_resume_dir ~= "") and current_resume_dir or "~/Code"
-  local items = discover_repos(scan_root)
+  local items = discover_repos(scan_root, remote_host, session_label)
+  local custom_subtitle = "Specify a repository path outside " .. (remote_host and scan_root or contract_tilde(expand_tilde(scan_root)))
   table.insert(items, {
     id = "__custom__",
     title = "Enter custom path…",
-    subtitle = "Specify a repository path outside " .. contract_tilde(expand_tilde(scan_root)),
+    subtitle = custom_subtitle,
     icon = "plus",
   })
 
@@ -363,8 +415,11 @@ local function launch_workspace(yolo)
     return
   end
 
-  dir = expand_tilde(dir)
-  local cmd = yolo and { flightdeck_bin, "up", "--yolo", dir } or { flightdeck_bin, "up", dir }
+  if not remote_host then
+    dir = expand_tilde(dir)
+  end
+  local inner_cmd = yolo and { flightdeck_bin, "up", "--yolo", dir } or { flightdeck_bin, "up", dir }
+  local cmd = build_rex_cmd(remote_host, session_label, inner_cmd)
   local r, err = rex.exec(cmd, { timeout = 30 })
   if not r or not r.ok then
     local detail = format_exec_error(r, err)
@@ -502,7 +557,7 @@ register_action({
   name = "flightdeck_workspaces",
   title = "FlightDeck: Launch or Switch Workspace…",
   category = "FlightDeck",
-  run = function()
+  run = function(ctx)
     local list = rex.call("session.list", {})
     local items = {}
     if list and list.sessions then
@@ -536,11 +591,11 @@ register_action({
     end
 
     if choice == "__new__" then
-      launch_workspace(false)
+      launch_workspace(false, ctx)
       return
     end
     if choice == "__new_yolo__" then
-      launch_workspace(true)
+      launch_workspace(true, ctx)
       return
     end
 
@@ -552,8 +607,8 @@ register_action({
   name = "flightdeck_launch_yolo",
   title = "FlightDeck: Launch YOLO Workspace…",
   category = "FlightDeck",
-  run = function()
-    launch_workspace(true)
+  run = function(ctx)
+    launch_workspace(true, ctx)
   end,
 })
 
@@ -704,11 +759,17 @@ register_action({
       return
     end
 
+    local remote_host = resolve_remote_host(view, ctx)
+    local session_label = (view and view.session_label) or (view and view.label)
+    if not remote_host and (not session_label or session_label == "") then
+      session_label = os.getenv("FLIGHTDECK_SESSION")
+    end
+
     local label = "clip"
     local cmd = { flightdeck_bin, "clip", "--view" }
-    if view and view.label and view.label ~= "" then
-      label = "clip:" .. view.label
-      cmd = { flightdeck_bin, "clip", "--view", "--session", view.label }
+    if session_label and session_label ~= "" then
+      label = "clip:" .. session_label
+      cmd = { flightdeck_bin, "clip", "--view", "--session", session_label }
     end
 
     local opts = {
@@ -788,11 +849,19 @@ register_action({
   category = "FlightDeck",
   run = function(ctx)
     local view = rex.session.view{}
+    local remote_host = resolve_remote_host(view, ctx)
     local cmd = { flightdeck_bin, "clip", "--last-response" }
-    local session_label = (view and view.session_label) or (view and view.label) or os.getenv("FLIGHTDECK_SESSION")
+    local session_label = (view and view.session_label) or (view and view.label)
+    if not remote_host and (not session_label or session_label == "") then
+      session_label = os.getenv("FLIGHTDECK_SESSION")
+    end
     if session_label and session_label ~= "" then
       table.insert(cmd, "--session")
       table.insert(cmd, session_label)
+    end
+    if remote_host then
+      table.insert(cmd, "--host")
+      table.insert(cmd, remote_host)
     end
     local pwd_block_id = find_block_by_label(view, "orchestrator") or (ctx and ctx.block_id)
     if pwd_block_id then
@@ -810,16 +879,20 @@ register_action({
   name = "flightdeck_reset_orchestrator",
   title = "FlightDeck: Reset Orchestrator Pane",
   category = "FlightDeck",
-  run = function()
+  run = function(ctx)
     local view = rex.session.view{}
-    local cmd = { flightdeck_bin, "reset" }
-    local session_label = (view and view.session_label) or (view and view.label) or os.getenv("FLIGHTDECK_SESSION")
-    if session_label and session_label ~= "" then
-      table.insert(cmd, "--session")
-      table.insert(cmd, session_label)
+    local remote_host = resolve_remote_host(view, ctx)
+    local inner_cmd = { flightdeck_bin, "reset" }
+    local session_label = (view and view.session_label) or (view and view.label)
+    if not remote_host and (not session_label or session_label == "") then
+      session_label = os.getenv("FLIGHTDECK_SESSION")
     end
-    table.insert(cmd, "orchestrator")
-    rex.exec(cmd, { timeout = 15 })
+    if session_label and session_label ~= "" then
+      table.insert(inner_cmd, "--session")
+      table.insert(inner_cmd, session_label)
+    end
+    table.insert(inner_cmd, "orchestrator")
+    rex.exec(build_rex_cmd(remote_host, session_label, inner_cmd), { timeout = 15 })
   end,
 })
 

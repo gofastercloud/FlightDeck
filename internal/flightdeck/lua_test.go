@@ -244,3 +244,55 @@ fd.set_leader("ctrl+cmd+d")
 		})
 	}
 }
+
+func TestRexLuaModuleRemoteServerRouting(t *testing.T) {
+	for _, needle := range []string{
+		`resolve_remote_host`,
+		`view.server`,
+		`view.host`,
+		`ctx.server`,
+		`ctx.host`,
+		`os.getenv("REX_SERVER")`,
+		`build_rex_cmd`,
+		`"rex", "-S", remote_host`,
+		`"--host"`,
+		`discover_repos(scan_root, remote_host`,
+		`launch_workspace(true, ctx)`,
+	} {
+		if !strings.Contains(RexLuaModule, needle) {
+			t.Errorf("RexLuaModule missing remote routing construct %s", needle)
+		}
+	}
+
+	// Ensure clip_last_response passes --host when remote_host is set.
+	clipLastIdx := strings.Index(RexLuaModule, `name = "flightdeck_clip_last_response"`)
+	resetIdx := strings.Index(RexLuaModule, `name = "flightdeck_reset_orchestrator"`)
+	if clipLastIdx < 0 || resetIdx <= clipLastIdx {
+		t.Fatal("failed to locate flightdeck_clip_last_response / flightdeck_reset_orchestrator blocks")
+	}
+	clipLastBlock := RexLuaModule[clipLastIdx:resetIdx]
+	if !strings.Contains(clipLastBlock, `resolve_remote_host(view, ctx)`) || !strings.Contains(clipLastBlock, `"--host"`) {
+		t.Errorf("flightdeck_clip_last_response must resolve remote host and pass --host:\n%s", clipLastBlock)
+	}
+
+	// Ensure reset_orchestrator routes through build_rex_cmd when remote.
+	shortcutsIdx := strings.Index(RexLuaModule, `local shortcuts = {`)
+	if shortcutsIdx <= resetIdx {
+		t.Fatal("failed to locate shortcuts table after flightdeck_reset_orchestrator")
+	}
+	resetBlock := RexLuaModule[resetIdx:shortcutsIdx]
+	if !strings.Contains(resetBlock, `resolve_remote_host(view, ctx)`) || !strings.Contains(resetBlock, `build_rex_cmd(remote_host, session_label, inner_cmd)`) {
+		t.Errorf("flightdeck_reset_orchestrator must route through build_rex_cmd when attached remotely:\n%s", resetBlock)
+	}
+
+	// Ensure launch_workspace does not expand_tilde locally when remote_host is set.
+	launchIdx := strings.Index(RexLuaModule, `local function launch_workspace(`)
+	handlersIdx := strings.Index(RexLuaModule, `local action_handlers = {}`)
+	if launchIdx < 0 || handlersIdx <= launchIdx {
+		t.Fatal("failed to locate launch_workspace function")
+	}
+	launchBlock := RexLuaModule[launchIdx:handlersIdx]
+	if !strings.Contains(launchBlock, `if not remote_host then`) || !strings.Contains(launchBlock, `build_rex_cmd(remote_host, session_label, inner_cmd)`) {
+		t.Errorf("launch_workspace must guard expand_tilde and route via build_rex_cmd when remote:\n%s", launchBlock)
+	}
+}

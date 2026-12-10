@@ -2,11 +2,13 @@ package flightdeck
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -456,4 +458,178 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	if out.String() != wantText {
 		t.Errorf("stdout = %q, want %q", out.String(), wantText)
 	}
+}
+
+func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
+	remoteSnippet := "git status && go test ./..."
+	remoteLastResp := "Remote assistant response line 1\nLine 2"
+
+	t.Run("remote_set_and_copy_with_latest_fallback", func(t *testing.T) {
+		var uploadedStdin string
+		var copiedPaths []string
+		runner := &mockRexRunner{}
+		runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "cp"):
+				src := args[len(args)-2]
+				dst := args[len(args)-1]
+				if strings.HasPrefix(dst, ":") {
+					// Upload (CopyTo) of stdin for SaveSnippet.
+					data, err := os.ReadFile(src)
+					if err != nil {
+						return nil, err
+					}
+					uploadedStdin = string(data)
+					return nil, nil
+				}
+				// Download (CopyFrom)
+				copiedPaths = append(copiedPaths, src)
+				if strings.HasSuffix(src, ".out") {
+					if strings.Contains(src, "s1") {
+						return nil, os.WriteFile(dst, []byte("/home/pi/.local/state/flightdeck/snippets/FD-Pi.txt\n"), 0o600)
+					}
+					return nil, os.WriteFile(dst, []byte("/home/pi/.local/state/flightdeck/snippets\n"), 0o600)
+				}
+				if strings.HasSuffix(src, "/FD-Pi.txt") {
+					// Simulate missing session file to exercise latest.txt fallback.
+					return nil, os.ErrNotExist
+				}
+				if strings.HasSuffix(src, "/latest.txt") {
+					return nil, os.WriteFile(dst, []byte(remoteSnippet), 0o600)
+				}
+				return nil, os.ErrNotExist
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					return nil, nil
+				}
+				return []byte("blk_clip_1\n"), nil
+			default:
+				return nil, nil
+			}
+		}
+
+		seq := 0
+		client := NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: runner,
+			IDGen: func() string {
+				seq++
+				return "s" + string(rune('0'+seq))
+			},
+		})
+
+		msg, err := RunClip(ClipOptions{
+			Action:       ClipSet,
+			Session:      "FD-Pi",
+			Host:         "hobby-pi",
+			SetValue:     remoteSnippet,
+			RemoteClient: client,
+		})
+		if err != nil {
+			t.Fatalf("RunClip(remote set): %v", err)
+		}
+		if uploadedStdin != remoteSnippet {
+			t.Fatalf("uploadedStdin = %q, want %q", uploadedStdin, remoteSnippet)
+		}
+		if !strings.Contains(msg, "FD-Pi") {
+			t.Fatalf("unexpected remote set confirmation: %q", msg)
+		}
+
+		var gotCopied string
+		msg, err = RunClip(ClipOptions{
+			Action:       ClipCopy,
+			Session:      "FD-Pi",
+			Host:         "hobby-pi",
+			RemoteClient: client,
+			GOOS:         "darwin",
+			LookPath:     func(name string) (string, error) { return "/usr/bin/" + name, nil },
+			RunClipboard: func(_ string, _ []string, content string) error {
+				gotCopied = content
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunClip(remote copy): %v", err)
+		}
+		if gotCopied != remoteSnippet {
+			t.Fatalf("gotCopied = %q, want %q", gotCopied, remoteSnippet)
+		}
+		if !strings.Contains(msg, "pbcopy") {
+			t.Fatalf("unexpected remote copy confirmation: %q", msg)
+		}
+		if !slices.Contains(copiedPaths, ":/home/pi/.local/state/flightdeck/snippets/latest.txt") {
+			t.Fatalf("expected latest.txt fallback copy, got %v", copiedPaths)
+		}
+	})
+
+	t.Run("remote_last_response_auto_resolves_host_from_fleet", func(t *testing.T) {
+		var remoteCmd string
+		runner := &mockRexRunner{}
+		runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					return nil, nil
+				}
+				remoteCmd = script
+				return []byte("blk_lr_1\n"), nil
+			case slices.Contains(args, "cp"):
+				dst := args[len(args)-1]
+				return nil, os.WriteFile(dst, []byte(remoteLastResp), 0o600)
+			default:
+				return nil, nil
+			}
+		}
+
+		client := NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: runner,
+			IDGen:  func() string { return "lr1" },
+		})
+
+		fleetRunner := &fakeFleetRunner{
+			hosts: []string{"hobby-pi"},
+			sessions: map[string][]RexSessionInfo{
+				"hobby-pi": {{SessionID: "s-pi", Label: "FD-PiApp"}},
+			},
+			remoteMeta: map[string]map[string]SessionMeta{
+				"hobby-pi": {
+					"FD-PiApp": {Session: "FD-PiApp", Project: "Pi", Role: "orchestrator", Workspace: "/home/pi/app"},
+				},
+			},
+		}
+
+		var gotCopied string
+		msg, err := RunClip(ClipOptions{
+			Action:       ClipLastResponse,
+			Session:      "FD-PiApp",
+			Backend:      "agy",
+			RemoteClient: client,
+			FleetRunner:  fleetRunner,
+			StateDir:     t.TempDir(),
+			GOOS:         "darwin",
+			LookPath:     func(name string) (string, error) { return "/usr/bin/" + name, nil },
+			RunClipboard: func(_ string, _ []string, content string) error {
+				gotCopied = content
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunClip(remote last-response): %v", err)
+		}
+		if gotCopied != remoteLastResp {
+			t.Fatalf("gotCopied = %q, want %q", gotCopied, remoteLastResp)
+		}
+		if !strings.Contains(msg, "hobby-pi") {
+			t.Fatalf("expected host in confirmation message, got %q", msg)
+		}
+		if !strings.Contains(remoteCmd, "flightdeck clip --last-response --stdout") || !strings.Contains(remoteCmd, "--session 'FD-PiApp'") {
+			t.Fatalf("unexpected remote command: %s", remoteCmd)
+		}
+		if strings.Contains(remoteCmd, "--workdir") {
+			t.Fatalf("must not pass local cwd as --workdir when Workdir is empty: %s", remoteCmd)
+		}
+	})
 }

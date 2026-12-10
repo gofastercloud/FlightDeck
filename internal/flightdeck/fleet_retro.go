@@ -1,12 +1,13 @@
 package flightdeck
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,17 +16,63 @@ import (
 	"github.com/gofastercloud/FlightDeck/internal/dash"
 )
 
-// FleetRetroRunner abstracts remote `flightdeck retro --json` invocation over Rex.
+// FleetRetroRunner abstracts remote `flightdeck retro` invocation over Rex.
 type FleetRetroRunner interface {
 	CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error)
 }
 
+type remoteRetroRunner struct {
+	client *RexRemoteClient
+}
+
+func (r *remoteRetroRunner) CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error) {
+	return collectRemoteRetroWithClient(r.client, host, session, workdir, backend, last)
+}
+
 func (r *rexFleetRunner) CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error) {
+	return collectRemoteRetroWithClient(nil, host, session, workdir, backend, last)
+}
+
+func collectRemoteRetroWithClient(client *RexRemoteClient, host, session, workdir, backend string, last int) (RetroReport, error) {
 	if last <= 0 {
 		last = int(ResolveInt64Config(0, workdir, EnvRetroLast, DefaultRetroLast, nil))
 	}
-	var cmdParts []string
-	cmdParts = append(cmdParts, "flightdeck", "retro", "--last", strconv.Itoa(last), "--json")
+	if client == nil {
+		client = NewRexRemoteClient(RexRemoteOptions{
+			Config: ResolveRexRemoteConfig(workdir, RexRemoteConfig{}, nil),
+		})
+	}
+
+	ctx := context.Background()
+	cmd := buildRemoteRetroCommand(workdir, backend, last, true)
+	res, err := client.Run(ctx, host, RemoteRunRequest{
+		Session: session,
+		Command: cmd,
+	})
+	if err != nil && isUnsupportedJSONLFlagError(err) {
+		fallbackCmd := buildRemoteRetroCommand(workdir, backend, last, false)
+		res, err = client.Run(ctx, host, RemoteRunRequest{
+			Session: session,
+			Command: fallbackCmd,
+		})
+	}
+	if err != nil {
+		return RetroReport{}, fmt.Errorf("remote retro on %s: %w", host, err)
+	}
+
+	report, err := ParseRetroStream(bytes.NewReader(res.Stdout))
+	if err != nil {
+		return RetroReport{}, fmt.Errorf("parse remote retro from %s: %w", host, err)
+	}
+	return report, nil
+}
+
+func buildRemoteRetroCommand(workdir, backend string, last int, jsonl bool) string {
+	formatFlag := "--json"
+	if jsonl {
+		formatFlag = "--jsonl"
+	}
+	cmdParts := []string{"flightdeck", "retro", "--last", strconv.Itoa(last), formatFlag}
 	if strings.TrimSpace(workdir) != "" {
 		cmdParts = append(cmdParts, "--cwd", shellQuotePosix(workdir))
 	} else {
@@ -34,41 +81,151 @@ func (r *rexFleetRunner) CollectRemoteRetro(host, session, workdir, backend stri
 	if strings.TrimSpace(backend) != "" {
 		cmdParts = append(cmdParts, "--backend", shellQuotePosix(backend))
 	}
+	return strings.Join(cmdParts, " ")
+}
 
-	remoteTmp := fmt.Sprintf("/tmp/flightdeck-retro-%d.json", time.Now().UnixNano())
-	shellCmd := strings.Join(cmdParts, " ") + " > " + shellQuotePosix(remoteTmp)
-
-	runTimeout := ResolveDurationConfig(nil, workdir, EnvRexRunTimeout, DefaultRexRunTimeout, false, nil)
-	runArgs := []string{"-S", host, "--timeout", runTimeout.String(), "--autostart=false", "run"}
-	if strings.TrimSpace(session) != "" {
-		runArgs = append(runArgs, "-s", session)
+func isUnsupportedJSONLFlagError(err error) bool {
+	var cmdErr *RemoteCommandError
+	if !errors.As(err, &cmdErr) {
+		return false
 	}
-	runArgs = append(runArgs, "--wait", "--", "sh", "-c", shellCmd)
-	runCmd := exec.Command("rex", runArgs...)
-	if out, err := runCmd.CombinedOutput(); err != nil {
-		return RetroReport{}, fmt.Errorf("remote retro on %s: %w", host, formatRexCmdErr(err, out))
-	}
+	lower := strings.ToLower(string(cmdErr.Stderr))
+	return strings.Contains(lower, "jsonl") ||
+		strings.Contains(lower, "unknown flag") ||
+		strings.Contains(lower, "not defined") ||
+		strings.Contains(lower, "unrecognized")
+}
 
-	tmpDir, err := os.MkdirTemp("", "flightdeck-fleet-retro-*")
+type retroStreamRecord struct {
+	Type        string      `json:"type"`
+	GeneratedAt time.Time   `json:"generated_at,omitempty"`
+	Backend     string      `json:"backend,omitempty"`
+	Workdir     string      `json:"workdir,omitempty"`
+	Swarm       *RetroSwarm `json:"swarm,omitempty"`
+}
+
+// FormatRetroJSONL encodes report as streaming JSON Lines (one summary record
+// followed by one record per swarm).
+func FormatRetroJSONL(report RetroReport, w io.Writer) error {
+	if w == nil {
+		return errors.New("output writer is required")
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(retroStreamRecord{
+		Type:        "summary",
+		GeneratedAt: report.GeneratedAt,
+		Backend:     report.Backend,
+		Workdir:     report.Workdir,
+	}); err != nil {
+		return fmt.Errorf("encode retro summary line: %w", err)
+	}
+	for i := range report.Swarms {
+		sw := report.Swarms[i]
+		if err := enc.Encode(retroStreamRecord{
+			Type:  "swarm",
+			Swarm: &sw,
+		}); err != nil {
+			return fmt.Errorf("encode retro swarm line %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// ParseRetroStream parses either a streaming JSONL retro payload or a
+// backwards-compatible single-JSON RetroReport payload.
+func ParseRetroStream(r io.Reader) (RetroReport, error) {
+	if r == nil {
+		return RetroReport{}, errors.New("input reader is required")
+	}
+	raw, err := io.ReadAll(r)
 	if err != nil {
-		return RetroReport{}, err
+		return RetroReport{}, fmt.Errorf("read retro stream: %w", err)
 	}
-	defer os.RemoveAll(tmpDir)
-
-	localTmp := filepath.Join(tmpDir, "retro.json")
-	cpTimeout := ResolveDurationConfig(nil, workdir, EnvRexCPTimeout, DefaultRexCPTimeout, false, nil)
-	cpCmd := exec.Command("rex", "-S", host, "--timeout", cpTimeout.String(), "--autostart=false", "cp", ":"+remoteTmp, localTmp)
-	if out, err := cpCmd.CombinedOutput(); err != nil {
-		return RetroReport{}, fmt.Errorf("copy remote retro from %s: %w", host, formatRexCmdErr(err, out))
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return RetroReport{}, errors.New("empty retro stream")
 	}
 
-	data, err := os.ReadFile(localTmp)
-	if err != nil {
-		return RetroReport{}, fmt.Errorf("read remote retro from %s: %w", host, err)
+	var lines []string
+	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return RetroReport{}, fmt.Errorf("scan retro stream: %w", err)
+	}
+
+	// Single-line payload: distinguish a JSONL record from a legacy RetroReport.
+	if len(lines) == 1 {
+		var probe struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &probe); err == nil && (probe.Type == "summary" || probe.Type == "swarm") {
+			return parseRetroJSONLLines(lines)
+		}
+		var report RetroReport
+		if err := json.Unmarshal(trimmed, &report); err != nil {
+			return RetroReport{}, err
+		}
+		return report, nil
+	}
+
+	// Multi-line payload: if line 0 is a complete JSON object, parse as JSONL;
+	// otherwise treat it as a pretty-printed single RetroReport JSON object.
+	if json.Valid([]byte(lines[0])) {
+		return parseRetroJSONLLines(lines)
 	}
 	var report RetroReport
-	if err := json.Unmarshal(data, &report); err != nil {
-		return RetroReport{}, fmt.Errorf("parse remote retro from %s: %w", host, err)
+	if err := json.Unmarshal(trimmed, &report); err != nil {
+		return RetroReport{}, err
+	}
+	return report, nil
+}
+
+func parseRetroJSONLLines(lines []string) (RetroReport, error) {
+	report := RetroReport{
+		Swarms: []RetroSwarm{},
+	}
+	for i, line := range lines {
+		var rec retroStreamRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return RetroReport{}, fmt.Errorf("parse retro JSONL line %d: %w", i+1, err)
+		}
+		switch rec.Type {
+		case "summary":
+			if !rec.GeneratedAt.IsZero() {
+				report.GeneratedAt = rec.GeneratedAt
+			}
+			if rec.Backend != "" {
+				report.Backend = rec.Backend
+			}
+			if rec.Workdir != "" {
+				report.Workdir = rec.Workdir
+			}
+		case "swarm":
+			if rec.Swarm != nil {
+				report.Swarms = append(report.Swarms, *rec.Swarm)
+			}
+		case "":
+			// Tolerate bare RetroSwarm or RetroReport lines if emitted without type.
+			var sw RetroSwarm
+			if err := json.Unmarshal([]byte(line), &sw); err == nil && sw.CoordConvID != "" {
+				report.Swarms = append(report.Swarms, sw)
+				continue
+			}
+			var legacy RetroReport
+			if err := json.Unmarshal([]byte(line), &legacy); err == nil && (len(legacy.Swarms) > 0 || !legacy.GeneratedAt.IsZero()) {
+				return legacy, nil
+			}
+			return RetroReport{}, fmt.Errorf("parse retro JSONL line %d: missing record type", i+1)
+		default:
+			return RetroReport{}, fmt.Errorf("parse retro JSONL line %d: unknown record type %q", i+1, rec.Type)
+		}
 	}
 	return report, nil
 }
@@ -84,14 +241,15 @@ func isCTOName(name string) bool {
 
 // FleetRetroOptions configures CollectFleetRetro.
 type FleetRetroOptions struct {
-	Project     string
-	Last        int
-	LocalOnly   bool
-	Runner      FleetRunner
-	RetroRunner FleetRetroRunner
-	StateDir    string
-	BrainDir    string
-	ClaudeDir   string
+	Project      string
+	Last         int
+	LocalOnly    bool
+	Runner       FleetRunner
+	RetroRunner  FleetRetroRunner
+	RemoteClient *RexRemoteClient
+	StateDir     string
+	BrainDir     string
+	ClaudeDir    string
 }
 
 // FleetRetroSession captures aggregated retro telemetry for one project session.
@@ -170,7 +328,9 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	}
 	retroRunner := opts.RetroRunner
 	if retroRunner == nil {
-		if rr, ok := runner.(FleetRetroRunner); ok {
+		if opts.RemoteClient != nil {
+			retroRunner = &remoteRetroRunner{client: opts.RemoteClient}
+		} else if rr, ok := runner.(FleetRetroRunner); ok {
 			retroRunner = rr
 		} else {
 			retroRunner = &rexFleetRunner{}
@@ -220,19 +380,26 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 			// Pure PM runs no coding swarms; check role adherence strictly by
 			// coordinator transcript session/role so sibling orchestrator swarms
 			// sharing the Master workspace never trigger a false positive.
-			if fs.Host == "local" && !strings.EqualFold(fs.Backend, string(BackendClaude)) {
-				pmSwarms, err := CollectRetroWithOptions(brainDir, RetroOptions{
-					Last:          last,
-					All:           true,
-					Session:       fs.Session,
-					Role:          "pm",
-					StrictSession: true,
-				})
-				if err == nil && hasPMWorkers(pmSwarms) {
-					entry.Flags = append(entry.Flags, "pm-spawned-workers")
-				}
-			} else if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
+			if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
 				entry.Flags = append(entry.Flags, "pm-spawned-workers")
+			} else if !strings.EqualFold(fs.Backend, string(BackendClaude)) {
+				if fs.Host == "local" {
+					pmSwarms, err := CollectRetroWithOptions(brainDir, RetroOptions{
+						Last:          last,
+						All:           true,
+						Session:       fs.Session,
+						Role:          "pm",
+						StrictSession: true,
+					})
+					if err == nil && hasPMWorkers(pmSwarms) {
+						entry.Flags = append(entry.Flags, "pm-spawned-workers")
+					}
+				} else {
+					remote, err := retroRunner.CollectRemoteRetro(fs.Host, fs.Session, "", fs.Backend, last)
+					if err == nil && hasPMWorkers(remote.Swarms) {
+						entry.Flags = append(entry.Flags, "pm-spawned-workers")
+					}
+				}
 			}
 		} else {
 			var swarms []RetroSwarm
