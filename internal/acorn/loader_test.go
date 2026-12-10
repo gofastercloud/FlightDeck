@@ -359,13 +359,16 @@ func TestListDeduplicationAndOrdering(t *testing.T) {
 		t.Fatalf("List() = %+v, want %+v", got, want)
 	}
 
-	// Default embedded cartridges FS should contain only .gitkeep and yield 0 summaries.
-	emptyBuiltin, err := List(LoadOptions{})
+	// A builtin FS containing only .gitkeep should yield 0 summaries.
+	emptyBuiltin, err := List(LoadOptions{
+		XDGConfigHome: filepath.Join(tmp, "empty-xdg"),
+		BuiltinFS:     fstest.MapFS{".gitkeep": {Data: []byte("")}},
+	})
 	if err != nil {
-		t.Fatalf("List(default) error: %v", err)
+		t.Fatalf("List(empty builtin) error: %v", err)
 	}
 	if len(emptyBuiltin) != 0 {
-		t.Fatalf("List(default) = %+v, want empty", emptyBuiltin)
+		t.Fatalf("List(empty builtin) = %+v, want empty", emptyBuiltin)
 	}
 }
 

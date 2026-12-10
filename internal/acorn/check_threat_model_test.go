@@ -1,0 +1,220 @@
+package acorn
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadBuiltinThreatModelCartridge(t *testing.T) {
+	a, err := Load("threat-model", LoadOptions{})
+	if err != nil {
+		t.Fatalf("Load(threat-model) error = %v", err)
+	}
+	if a == nil {
+		t.Fatal("Load(threat-model) returned nil")
+	}
+	if a.Source != SourceBuiltin {
+		t.Errorf("Source = %q, want %q", a.Source, SourceBuiltin)
+	}
+	if a.Manifest.Name != "threat-model" {
+		t.Errorf("Manifest.Name = %q, want threat-model", a.Manifest.Name)
+	}
+	if a.Manifest.Version != "0.9.0" {
+		t.Errorf("Manifest.Version = %q, want 0.9.0", a.Manifest.Version)
+	}
+	if a.Manifest.ArtifactMode != ArtifactModeDocument {
+		t.Errorf("Manifest.ArtifactMode = %q, want document", a.Manifest.ArtifactMode)
+	}
+	if !a.Manifest.GrantDefaults.ReadOnlyRepo {
+		t.Error("GrantDefaults.ReadOnlyRepo = false, want true")
+	}
+	if a.Manifest.GrantDefaults.AllowWebResearch {
+		t.Error("GrantDefaults.AllowWebResearch = true, want false")
+	}
+	if len(a.Manifest.GrantDefaults.AllowedWriteGlobs) != 1 || a.Manifest.GrantDefaults.AllowedWriteGlobs[0] != "security/**" {
+		t.Errorf("GrantDefaults.AllowedWriteGlobs = %v, want [security/**]", a.Manifest.GrantDefaults.AllowedWriteGlobs)
+	}
+	if a.Manifest.Verify.EffectiveRevertCheck(a.Manifest.ArtifactMode) {
+		t.Error("EffectiveRevertCheck = true, want false")
+	}
+	if len(a.Manifest.Verify.Layer1Commands) != 2 {
+		t.Fatalf("len(Layer1Commands) = %d, want 2", len(a.Manifest.Verify.Layer1Commands))
+	}
+	if a.Manifest.Verify.Layer1Commands[0].Name != "threat-model-check" || a.Manifest.Verify.Layer1Commands[0].Severity != "blocking" {
+		t.Errorf("Layer1Commands[0] = %+v", a.Manifest.Verify.Layer1Commands[0])
+	}
+	if a.Manifest.Verify.Layer1Commands[1].Name != "oscal-cli" || !a.Manifest.Verify.Layer1Commands[1].Optional || !a.Manifest.Verify.Layer1Commands[1].SkipIfMissing {
+		t.Errorf("Layer1Commands[1] = %+v", a.Manifest.Verify.Layer1Commands[1])
+	}
+
+	for _, role := range ValidPersonaRoles {
+		if strings.TrimSpace(a.Personas[role]) == "" {
+			t.Errorf("missing or empty persona %q", role)
+		}
+	}
+	if strings.TrimSpace(a.CriticRubric) == "" {
+		t.Error("missing or empty CriticRubric")
+	}
+	if len(a.Skills) != 2 {
+		t.Fatalf("len(Skills) = %d, want 2", len(a.Skills))
+	}
+	skillNames := map[string]bool{}
+	for _, s := range a.Skills {
+		skillNames[s.Name] = true
+		if len(s.Files["SKILL.md"]) == 0 {
+			t.Errorf("skill %q missing SKILL.md", s.Name)
+		}
+	}
+	if !skillNames["mermaid-dfd"] || !skillNames["agentic-threat-model"] {
+		t.Errorf("unexpected skill names: %v", skillNames)
+	}
+}
+
+func TestCheckThreatModel_NoSecurityDir(t *testing.T) {
+	dir := t.TempDir()
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected nil/empty diagnostics, got %v", diags)
+	}
+}
+
+func TestCheckThreatModel_ValidArtefacts(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "internal/auth/jwt.go"), "package auth\n\nfunc Verify() bool {\n\treturn true\n}\n")
+	writeTestFile(t, filepath.Join(dir, "security/threats/api.md"), `# API Threats
+- Anchor 1: `+"`internal/auth/jwt.go:3`"+`
+- Anchor 2: `+"`internal/auth/jwt.go:3-5`"+`
+- Anchor 3: [jwt.go](internal/auth/jwt.go#L1)
+- Anchor 4: [jwt.go](internal/auth/jwt.go#L2-L4)
+- MITRE ATT&CK: T1059
+- ATT&CK: T1059.001
+- MITRE ATLAS: AML.T0051
+- ATLAS: AML.T0051.000
+- Non-anchors ignored: https://example.com:8443/docs and meeting at 12:30 and `+"`localhost:8080`"+`
+`)
+	writeTestFile(t, filepath.Join(dir, "security/sarif/findings.sarif.json"), `{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "threat-model" } },
+      "results": [
+        { "ruleId": "ASI01", "message": { "text": "Prompt injection via untrusted input" } }
+      ]
+    }
+  ]
+}`)
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics, got: %v", diags)
+	}
+}
+
+func TestCheckThreatModel_SARIFViolations(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "security/sarif/bad_json.sarif"), `{not valid json`)
+	writeTestFile(t, filepath.Join(dir, "security/sarif/bad_schema.sarif.json"), `{
+  "version": "2.0.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "" } },
+      "results": [
+        { "ruleId": "", "message": { "text": "" } }
+      ]
+    }
+  ]
+}`)
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		"security/sarif/bad_json.sarif:1:1: blocking: invalid SARIF 2.1.0 JSON",
+		`security/sarif/bad_schema.sarif.json:1:1: blocking: SARIF version must be "2.1.0"`,
+		"security/sarif/bad_schema.sarif.json:1:1: blocking: SARIF runs[0].tool.driver.name must be a non-empty string",
+		"security/sarif/bad_schema.sarif.json:1:1: blocking: SARIF runs[0].results[0].ruleId must be a non-empty string",
+		"security/sarif/bad_schema.sarif.json:1:1: blocking: SARIF runs[0].results[0].message.text must be a non-empty string",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing diagnostic %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCheckThreatModel_MitreAndAnchorViolations(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "cmd/app/main.go"), "package main\nfunc main() {}\n")
+	writeTestFile(t, filepath.Join(dir, "security/threats/broken.md"), `# Broken
+Line 2: MITRE ATT&CK: T105
+Line 3: ATLAS: AML.T005
+Line 4: standalone AML.T99 token
+Line 5: missing file `+"`cmd/app/missing.go:10`"+`
+Line 6: out of bounds `+"`cmd/app/main.go:99`"+`
+Line 7: inverted range `+"`cmd/app/main.go:2-1`"+`
+Line 8: traversal `+"`../outside.go:1`"+`
+Line 9: link oob [main.go](cmd/app/main.go#L50)
+`)
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		`security/threats/broken.md:2:1: blocking: malformed MITRE ATT&CK technique ID "T105"`,
+		`security/threats/broken.md:3:1: blocking: malformed MITRE ATLAS technique ID "AML.T005"`,
+		`security/threats/broken.md:4:1: blocking: malformed MITRE ATLAS technique ID "AML.T99"`,
+		`security/threats/broken.md:5:1: blocking: code anchor "cmd/app/missing.go" references missing file`,
+		`security/threats/broken.md:6:1: blocking: code anchor cmd/app/main.go:99 out of bounds`,
+		`security/threats/broken.md:7:1: blocking: code anchor cmd/app/main.go:2-1 has inverted line range`,
+		`security/threats/broken.md:8:1: blocking: code anchor "../outside.go" escapes repository root`,
+		`security/threats/broken.md:9:1: blocking: code anchor cmd/app/main.go:50 out of bounds`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing diagnostic %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCheckThreatModel_RejectsSymlinkEscape(t *testing.T) {
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "secret.md")
+	writeTestFile(t, outsideFile, "secret")
+
+	dir := t.TempDir()
+	secDir := filepath.Join(dir, "security")
+	if err := os.MkdirAll(secDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(secDir, "escape.md")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	_, err := CheckThreatModel(dir)
+	if err == nil {
+		t.Fatal("expected error for symlink escaping workdir, got nil")
+	}
+	if !strings.Contains(err.Error(), "escapes workdir") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
