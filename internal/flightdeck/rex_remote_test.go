@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -460,6 +461,11 @@ func TestIsTransientTransportError(t *testing.T) {
 		{"deadline exceeded", context.DeadlineExceeded, true},
 		{"no such file", errors.New("open /tmp/x: no such file or directory"), false},
 		{"unknown command", errors.New(`unknown command "ls" for "rex server"`), false},
+		{"typeof false positive guard", errors.New("typeof error"), false},
+		{"io.EOF", io.EOF, true},
+		{"io.ErrUnexpectedEOF", io.ErrUnexpectedEOF, true},
+		{"bare eof", errors.New("EOF"), true},
+		{"colon eof", errors.New("read: EOF"), true},
 		{"connection refused", errors.New("dial tcp 100.64.0.1:443: connection refused"), true},
 		{"broken pipe", errors.New("write: broken pipe"), true},
 		{"unexpected eof", errors.New("unexpected EOF"), true},

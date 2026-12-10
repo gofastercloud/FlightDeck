@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,22 +15,7 @@ import (
 	"time"
 )
 
-const (
-	envRexTimeout           = "FLIGHTDECK_REX_TIMEOUT"
-	envRexCPTimeout         = "FLIGHTDECK_REX_CP_TIMEOUT"
-	envRexRunTimeout        = "FLIGHTDECK_REX_RUN_TIMEOUT"
-	envRexReconnectInterval = "FLIGHTDECK_REX_RECONNECT_INTERVAL"
-	envRexReconnectTimeout  = "FLIGHTDECK_REX_RECONNECT_TIMEOUT"
-	envClockSkewTolerance   = "FLIGHTDECK_CLOCK_SKEW_TOLERANCE"
-
-	defaultRexTimeout           = 5 * time.Second
-	defaultRexCPTimeout         = 15 * time.Second
-	defaultRexRunTimeout        = 30 * time.Second
-	defaultRexReconnectInterval = 5 * time.Second
-	defaultRexReconnectTimeout  = 30 * time.Second
-	defaultClockSkewTolerance   = 5 * time.Second
-	defaultRexFallbackSession   = "_fd_rpc"
-)
+const defaultRexFallbackSession = "_fd_rpc"
 
 var fallbackRPCIDSeq atomic.Uint64
 
@@ -73,12 +59,12 @@ func ResolveRexRemoteConfig(workdir string, explicit RexRemoteConfig, getenv fun
 	}
 
 	return RexRemoteConfig{
-		Timeout:            ResolveDurationConfig(durPtr(explicit.Timeout), workdir, envRexTimeout, defaultRexTimeout, false, getenv),
-		CPTimeout:          ResolveDurationConfig(durPtr(explicit.CPTimeout), workdir, envRexCPTimeout, defaultRexCPTimeout, false, getenv),
-		RunTimeout:         ResolveDurationConfig(durPtr(explicit.RunTimeout), workdir, envRexRunTimeout, defaultRexRunTimeout, false, getenv),
-		ReconnectInterval:  ResolveDurationConfig(durPtr(explicit.ReconnectInterval), workdir, envRexReconnectInterval, defaultRexReconnectInterval, false, getenv),
-		ReconnectTimeout:   ResolveDurationConfig(durPtr(explicit.ReconnectTimeout), workdir, envRexReconnectTimeout, defaultRexReconnectTimeout, false, getenv),
-		ClockSkewTolerance: ResolveDurationConfig(durPtr(explicit.ClockSkewTolerance), workdir, envClockSkewTolerance, defaultClockSkewTolerance, true, getenv),
+		Timeout:            ResolveDurationConfig(durPtr(explicit.Timeout), workdir, EnvRexTimeout, DefaultRexTimeout, false, getenv),
+		CPTimeout:          ResolveDurationConfig(durPtr(explicit.CPTimeout), workdir, EnvRexCPTimeout, DefaultRexCPTimeout, false, getenv),
+		RunTimeout:         ResolveDurationConfig(durPtr(explicit.RunTimeout), workdir, EnvRexRunTimeout, DefaultRexRunTimeout, false, getenv),
+		ReconnectInterval:  ResolveDurationConfig(durPtr(explicit.ReconnectInterval), workdir, EnvRexReconnectInterval, DefaultRexReconnectInterval, false, getenv),
+		ReconnectTimeout:   ResolveDurationConfig(durPtr(explicit.ReconnectTimeout), workdir, EnvRexReconnectTimeout, DefaultRexReconnectTimeout, false, getenv),
+		ClockSkewTolerance: ResolveDurationConfig(durPtr(explicit.ClockSkewTolerance), workdir, EnvClockSkewTolerance, DefaultClockSkewTolerance, true, getenv),
 		FallbackSession:    fallbackSession,
 	}
 }
@@ -435,7 +421,7 @@ func (c *RexRemoteClient) runWithReconnect(ctx context.Context, attemptTimeout t
 	start := c.now()
 	delay := c.cfg.ReconnectInterval
 	if delay <= 0 {
-		delay = defaultRexReconnectInterval
+		delay = DefaultRexReconnectInterval
 	}
 
 	for {
@@ -488,11 +474,11 @@ func IsTransientTransportError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 
-	msg := strings.ToLower(err.Error())
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
 	for _, nonTransient := range []string{
 		"no such file or directory",
 		"permission denied",
@@ -505,12 +491,16 @@ func IsTransientTransportError(err error) bool {
 		}
 	}
 
+	if msg == "eof" {
+		return true
+	}
+
 	for _, transient := range []string{
 		"connection refused",
 		"connection reset",
 		"broken pipe",
 		"unexpected eof",
-		"eof",
+		": eof",
 		"i/o timeout",
 		"network is unreachable",
 		"host is unreachable",
@@ -593,7 +583,7 @@ func parseBlockID(out []byte) string {
 
 func formatRexDuration(d time.Duration) string {
 	if d <= 0 {
-		return "5s"
+		return DefaultRexTimeout.String()
 	}
 	return d.String()
 }
