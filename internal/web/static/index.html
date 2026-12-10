@@ -24,6 +24,7 @@
         <span id="sse-pill" class="pill pill-muted">Connecting</span>
       </div>
       <div class="topbar-actions">
+        <button id="desktop-stats-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Stats</button>
         <button id="settings-toggle" class="icon-btn" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">
           <svg class="icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"></circle>
@@ -146,6 +147,31 @@
           </form>
         </div>
       </section>
+
+      <section id="tab-stats" class="pane pane-stats" aria-label="Engineering Metrics">
+        <header class="pane-header">
+          <h1 class="pane-title">Stats</h1>
+          <button id="stats-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </header>
+        <div class="stats-controls">
+          <div id="stats-scope-group" class="segmented" role="tablist" aria-label="Stats scope">
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-stats-scope="repo">Repo</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-scope="project">Project</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-scope="user">User</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-scope="team">Team</button>
+          </div>
+          <div id="stats-since-group" class="segmented" role="tablist" aria-label="Stats window">
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-since="24h">24h</button>
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-stats-since="7d">7d</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-since="30d">30d</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-stats-since="all">All</button>
+          </div>
+        </div>
+        <div id="stats-meta" class="stats-meta"></div>
+        <div id="stats-warnings" class="stats-warnings" role="status" hidden></div>
+        <div id="stats-kpis" class="stats-kpi-grid"></div>
+        <div id="stats-rollups" class="stats-rollups"></div>
+      </section>
     </main>
 
     <nav class="bottom-nav" aria-label="Primary navigation">
@@ -188,6 +214,16 @@
           </svg>
         </span>
         <span class="nav-label">CoS Chat</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="stats">
+        <span class="nav-icon-wrap">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+        </span>
+        <span class="nav-label">Stats</span>
       </button>
     </nav>
 

@@ -1,0 +1,294 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/flightdeck"
+)
+
+type stubStatsProvider struct {
+	lastOpts flightdeck.StatsOptions
+	calls    int
+	report   flightdeck.StatsReport
+	err      error
+}
+
+func (s *stubStatsProvider) Collect(_ context.Context, opts flightdeck.StatsOptions) (flightdeck.StatsReport, error) {
+	s.calls++
+	s.lastOpts = opts
+	if s.err != nil {
+		return flightdeck.StatsReport{}, s.err
+	}
+	return s.report, nil
+}
+
+type rejectAuthenticator struct{}
+
+func (rejectAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
+	return Principal{}, errors.New("denied")
+}
+
+func sampleStatsReport() flightdeck.StatsReport {
+	return flightdeck.StatsReport{
+		SchemaVersion: flightdeck.StatsSchemaVersion,
+		Scope:         flightdeck.StatsScopeRepo,
+		Window:        "7d",
+		Project:       "acorns",
+		Repos:         []string{"gofastercloud/bordersquirrel"},
+		GeneratedAt:   time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		Totals: flightdeck.StatsMetrics{
+			Delivery: flightdeck.StatsDelivery{
+				PRsOpened: 4,
+				PRsMerged: 3,
+				PRsClosed: 1,
+				Additions: 420,
+				Deletions: 120,
+				NetLoC:    300,
+				GrossLoC:  540,
+			},
+			Quality: flightdeck.StatsQuality{
+				PRsEvaluated:          3,
+				PRsRejected:           1,
+				CriticRounds:          4,
+				FirstPassApproved:     2,
+				FirstPassApprovalRate: 66.7,
+			},
+			CodeQuality: flightdeck.StatsCodeQuality{
+				ToolDiagnostics: map[string]flightdeck.ToolDiagCount{
+					"go_vet": {Errors: 0, Warnings: 2},
+				},
+				TotalErrors:   0,
+				TotalWarnings: 2,
+				LintRuns:      4,
+				LintPasses:    4,
+				LintPassRate:  100,
+				TestRuns:      4,
+				TestPasses:    3,
+				TestPassRate:  75,
+			},
+			Tokens: flightdeck.StatsTokens{
+				InputTokens:       120000,
+				CachedTokens:      90000,
+				OutputTokens:      15000,
+				CacheHitRate:      75,
+				EstCostUSD:        1.25,
+				TokensPerMergedPR: 45000,
+				TokensPerKLoC:     250000,
+			},
+		},
+		Rollups: []flightdeck.StatsRollupRow{
+			{
+				Key:   "gofastercloud/bordersquirrel",
+				Label: "gofastercloud/bordersquirrel",
+			},
+		},
+	}
+}
+
+func TestStatsEndpointsDefaultsAndBothRoutes(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/api/stats", "/api/v1/stats"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			stub := &stubStatsProvider{report: sampleStatsReport()}
+			srv := NewServer(Config{Project: "acorns"}, ServerDependencies{Stats: stub})
+
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s: status = %d, want %d (%s)", path, rec.Code, http.StatusOK, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("GET %s: Content-Type = %q, want application/json", path, ct)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+				t.Errorf("GET %s: Cache-Control = %q, want no-store", path, cc)
+			}
+			if stub.calls != 1 {
+				t.Fatalf("GET %s: Collect calls = %d, want 1", path, stub.calls)
+			}
+			if stub.lastOpts.Scope != flightdeck.StatsScopeRepo {
+				t.Errorf("GET %s: Scope = %q, want %q", path, stub.lastOpts.Scope, flightdeck.StatsScopeRepo)
+			}
+			if stub.lastOpts.Since != "7d" {
+				t.Errorf("GET %s: Since = %q, want 7d", path, stub.lastOpts.Since)
+			}
+			if stub.lastOpts.Project != "acorns" {
+				t.Errorf("GET %s: Project = %q, want acorns", path, stub.lastOpts.Project)
+			}
+
+			var got flightdeck.StatsReport
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("GET %s: invalid JSON: %v", path, err)
+			}
+			if got.Totals.Delivery.PRsMerged != 3 {
+				t.Errorf("GET %s: PRsMerged = %d, want 3", path, got.Totals.Delivery.PRsMerged)
+			}
+		})
+	}
+}
+
+func TestStatsEndpointsExplicitParams(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		query       string
+		wantScope   flightdeck.StatsScope
+		wantProject string
+		wantRepo    string
+		wantSince   string
+	}{
+		{
+			query:       "?scope=project&project=override&since=24h",
+			wantScope:   flightdeck.StatsScopeProject,
+			wantProject: "override",
+			wantSince:   "24h",
+		},
+		{
+			query:       "?scope=user&since=30d",
+			wantScope:   flightdeck.StatsScopeUser,
+			wantProject: "default-proj",
+			wantSince:   "30d",
+		},
+		{
+			query:       "?scope=team&repo=gofastercloud/bordersquirrel&since=all",
+			wantScope:   flightdeck.StatsScopeTeam,
+			wantProject: "default-proj",
+			wantRepo:    "gofastercloud/bordersquirrel",
+			wantSince:   "all",
+		},
+	}
+
+	for _, tc := range cases {
+		stub := &stubStatsProvider{report: sampleStatsReport()}
+		srv := NewServer(Config{Project: "default-proj"}, ServerDependencies{Stats: stub})
+
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stats"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/stats%s: status = %d, want 200 (%s)", tc.query, rec.Code, rec.Body.String())
+		}
+		if stub.lastOpts.Scope != tc.wantScope {
+			t.Errorf("%s: Scope = %q, want %q", tc.query, stub.lastOpts.Scope, tc.wantScope)
+		}
+		if stub.lastOpts.Project != tc.wantProject {
+			t.Errorf("%s: Project = %q, want %q", tc.query, stub.lastOpts.Project, tc.wantProject)
+		}
+		if stub.lastOpts.Repo != tc.wantRepo {
+			t.Errorf("%s: Repo = %q, want %q", tc.query, stub.lastOpts.Repo, tc.wantRepo)
+		}
+		if stub.lastOpts.Since != tc.wantSince {
+			t.Errorf("%s: Since = %q, want %q", tc.query, stub.lastOpts.Since, tc.wantSince)
+		}
+	}
+}
+
+func TestStatsEndpointsInvalidParams(t *testing.T) {
+	t.Parallel()
+
+	stub := &stubStatsProvider{report: sampleStatsReport()}
+	srv := NewServer(Config{}, ServerDependencies{Stats: stub})
+
+	for _, path := range []string{
+		"/api/stats?scope=invalid",
+		"/api/v1/stats?scope=org",
+		"/api/stats?since=notaduration",
+		"/api/v1/stats?since=-5h",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET %s: status = %d, want 400", path, rec.Code)
+		}
+		if stub.calls != 0 {
+			t.Errorf("GET %s: Collect called %d times on invalid input, want 0", path, stub.calls)
+		}
+		var payload map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || payload["error"] == "" {
+			t.Errorf("GET %s: expected JSON error payload, got %q", path, rec.Body.String())
+		}
+	}
+}
+
+func TestStatsEndpointsBasePathAuthMethodAndError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("base_path", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubStatsProvider{report: sampleStatsReport()}
+		srv := NewServer(Config{BasePath: "/bsq"}, ServerDependencies{Stats: stub})
+
+		for _, path := range []string{"/bsq/api/stats", "/bsq/api/v1/stats"} {
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s: status = %d, want 200", path, rec.Code)
+			}
+		}
+	})
+
+	t.Run("auth_rejected", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubStatsProvider{report: sampleStatsReport()}
+		srv := NewServer(Config{}, ServerDependencies{
+			Stats:         stub,
+			Authenticator: rejectAuthenticator{},
+		})
+
+		for _, path := range []string{"/api/stats", "/api/v1/stats"} {
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("GET %s: status = %d, want 401", path, rec.Code)
+			}
+		}
+		if stub.calls != 0 {
+			t.Errorf("Collect called %d times when unauthenticated, want 0", stub.calls)
+		}
+	})
+
+	t.Run("method_not_allowed", func(t *testing.T) {
+		t.Parallel()
+		srv := NewServer(Config{}, ServerDependencies{Stats: &stubStatsProvider{}})
+
+		for _, path := range []string{"/api/stats", "/api/v1/stats"} {
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, nil)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusMethodNotAllowed {
+				t.Errorf("POST %s: status = %d, want 405", path, rec.Code)
+			}
+		}
+	})
+
+	t.Run("provider_error_no_leak", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubStatsProvider{err: errors.New("secret-token-123 internal failure")}
+		srv := NewServer(Config{}, ServerDependencies{Stats: stub})
+
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stats", nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("GET /api/stats: status = %d, want 500", rec.Code)
+		}
+		body := rec.Body.String()
+		if strings.Contains(body, "secret-token-123") {
+			t.Errorf("GET /api/stats: leaked internal error in body: %q", body)
+		}
+	})
+}

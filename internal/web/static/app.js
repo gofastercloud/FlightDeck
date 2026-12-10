@@ -41,6 +41,12 @@
     swReg: null,
     vapidKeyBytes: null,
     pushSubscribed: false,
+    statsScope: 'repo',
+    statsSince: '7d',
+    statsReport: null,
+    statsLoading: false,
+    statsError: null,
+    lastNonStatsTab: 'inbox',
   };
 
   const dom = {};
@@ -1301,6 +1307,9 @@
 
   function setActiveTab(tab) {
     state.activeTab = tab;
+    if (tab !== 'stats') {
+      state.lastNonStatsTab = tab;
+    }
     if (tab !== 'chat') {
       stopChatPoll();
     }
@@ -1308,10 +1317,17 @@
     for (const btn of dom.navButtons) {
       btn.classList.toggle('is-active', btn.dataset.tab === tab);
     }
+    if (dom.desktopStatsToggle) {
+      const isStats = tab === 'stats';
+      dom.desktopStatsToggle.classList.toggle('is-active', isStats);
+      dom.desktopStatsToggle.setAttribute('aria-pressed', String(isStats));
+    }
     if (tab === 'browse') {
       setDetailMode('browse');
     } else if (tab === 'chat') {
       setDetailMode('chat');
+    } else if (tab === 'stats') {
+      fetchStats();
     }
   }
 
@@ -1364,6 +1380,244 @@
     } catch (err) {
       showToast(`Fleet fetch failed: ${err.message}`, true);
     }
+  }
+
+  function formatCount(n) {
+    const num = Number(n) || 0;
+    return num.toLocaleString();
+  }
+
+  function formatTokens(n) {
+    const num = Number(n) || 0;
+    if (num >= 1000000) {
+      return `${(num / 1000000).toFixed(2)}M`;
+    }
+    if (num >= 1000) {
+      return `${(num / 1000).toFixed(1)}k`;
+    }
+    return String(Math.round(num));
+  }
+
+  function formatPct(n) {
+    const num = Number(n) || 0;
+    return `${num.toFixed(1)}%`;
+  }
+
+  function formatUSD(n) {
+    const num = Number(n) || 0;
+    return `$${num.toFixed(2)}`;
+  }
+
+  function makeStatsKV(label, val) {
+    const row = el('div', 'stats-kv');
+    row.appendChild(el('span', 'stats-kv-label', label));
+    row.appendChild(el('span', 'stats-kv-val', val));
+    return row;
+  }
+
+  function makeStatsCard(title, primaryVal, kvs, extraNode) {
+    const card = el('article', 'stats-card');
+    card.appendChild(el('h2', 'stats-card-title', title));
+    card.appendChild(el('div', 'stats-card-primary', primaryVal));
+    const list = el('div', 'stats-kv-list');
+    for (const [k, v] of kvs) {
+      list.appendChild(makeStatsKV(k, v));
+    }
+    card.appendChild(list);
+    if (extraNode) {
+      card.appendChild(extraNode);
+    }
+    return card;
+  }
+
+  function setStatsScope(scope) {
+    state.statsScope = scope;
+    for (const btn of dom.statsScopeBtns) {
+      const active = btn.dataset.statsScope === scope;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    fetchStats();
+  }
+
+  function setStatsSince(since) {
+    state.statsSince = since;
+    for (const btn of dom.statsSinceBtns) {
+      const active = btn.dataset.statsSince === since;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    fetchStats();
+  }
+
+  async function fetchStats() {
+    if (!dom.statsKpis) return;
+    state.statsLoading = true;
+    state.statsError = null;
+    if (dom.statsRefreshBtn) {
+      dom.statsRefreshBtn.disabled = true;
+    }
+    if (!state.statsReport) {
+      renderStats();
+    }
+    try {
+      const url = `./api/stats?scope=${encodeURIComponent(state.statsScope)}&since=${encodeURIComponent(state.statsSince)}`;
+      const report = await apiGet(url);
+      state.statsReport = report || null;
+      state.statsError = null;
+    } catch (err) {
+      state.statsError = err.message || 'Failed to load stats';
+      showToast(`Stats fetch failed: ${state.statsError}`, true);
+    } finally {
+      state.statsLoading = false;
+      if (dom.statsRefreshBtn) {
+        dom.statsRefreshBtn.disabled = false;
+      }
+      renderStats();
+    }
+  }
+
+  function renderStats() {
+    if (!dom.statsKpis || !dom.statsRollups) return;
+    clearNode(dom.statsKpis);
+    clearNode(dom.statsRollups);
+    if (dom.statsWarnings) {
+      clearNode(dom.statsWarnings);
+      dom.statsWarnings.hidden = true;
+    }
+
+    if (state.statsLoading && !state.statsReport) {
+      if (dom.statsMeta) dom.statsMeta.textContent = 'Loading metrics…';
+      dom.statsRollups.appendChild(el('div', 'stats-empty', 'Collecting metrics…'));
+      return;
+    }
+
+    if (state.statsError && !state.statsReport) {
+      if (dom.statsMeta) dom.statsMeta.textContent = 'Metrics unavailable';
+      dom.statsRollups.appendChild(el('div', 'stats-empty', `Unable to load metrics: ${state.statsError}`));
+      return;
+    }
+
+    const rep = state.statsReport;
+    if (!rep) {
+      if (dom.statsMeta) dom.statsMeta.textContent = '';
+      dom.statsRollups.appendChild(el('div', 'stats-empty', 'No metrics collected yet for this window.'));
+      return;
+    }
+
+    const reposCount = Array.isArray(rep.repos) ? rep.repos.length : 0;
+    const genStr = rep.generated_at ? new Date(rep.generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    if (dom.statsMeta) {
+      const parts = [`Scope: ${rep.scope || state.statsScope}`, `Window: ${rep.window || state.statsSince}`];
+      if (rep.project) parts.push(`Project: ${rep.project}`);
+      parts.push(`Repos: ${reposCount}`);
+      if (genStr) parts.push(`Updated ${genStr}`);
+      dom.statsMeta.textContent = parts.join(' · ');
+    }
+
+    if (dom.statsWarnings && Array.isArray(rep.warnings) && rep.warnings.length > 0) {
+      dom.statsWarnings.hidden = false;
+      for (const w of rep.warnings) {
+        dom.statsWarnings.appendChild(el('div', '', w));
+      }
+    }
+
+    const totals = rep.totals || {};
+    const d = totals.delivery || {};
+    const q = totals.quality || {};
+    const cq = totals.code_quality || {};
+    const tk = totals.tokens || {};
+
+    dom.statsKpis.appendChild(makeStatsCard(
+      'Delivery',
+      `${formatCount(d.prs_merged)} merged`,
+      [
+        ['PRs opened / closed', `${formatCount(d.prs_opened)} / ${formatCount(d.prs_closed)}`],
+        ['Diff (+ / -)', `+${formatCount(d.additions)} / -${formatCount(d.deletions)}`],
+        ['Net / Gross LoC', `${formatCount(d.net_loc)} / ${formatCount(d.gross_loc)}`],
+      ],
+    ));
+
+    dom.statsKpis.appendChild(makeStatsCard(
+      'Quality & Rework',
+      formatPct(q.first_pass_approval_rate),
+      [
+        ['PRs evaluated', formatCount(q.prs_evaluated)],
+        ['Critic rejected / bounced', formatCount(q.prs_rejected)],
+        ['Critic bounce rounds', formatCount(q.critic_rounds)],
+        ['1st-pass approved', formatCount(q.first_pass_approved)],
+      ],
+    ));
+
+    let toolChips = null;
+    const diags = cq.tool_diagnostics || {};
+    const toolNames = Object.keys(diags).sort();
+    if (toolNames.length > 0) {
+      toolChips = el('div', 'stats-tool-chips');
+      for (const name of toolNames) {
+        const tc = diags[name] || {};
+        toolChips.appendChild(el('span', 'stats-tool-chip', `${name}: ${formatCount(tc.errors)}e/${formatCount(tc.warnings)}w`));
+      }
+    }
+    dom.statsKpis.appendChild(makeStatsCard(
+      'Automated Code Quality',
+      `${formatCount(cq.total_errors)} err · ${formatCount(cq.total_warnings)} warn`,
+      [
+        ['Lint pass rate', `${formatPct(cq.lint_pass_rate)} (${formatCount(cq.lint_passes)}/${formatCount(cq.lint_runs)})`],
+        ['Test pass rate', `${formatPct(cq.test_pass_rate)} (${formatCount(cq.test_passes)}/${formatCount(cq.test_runs)})`],
+      ],
+      toolChips,
+    ));
+
+    dom.statsKpis.appendChild(makeStatsCard(
+      'Tokens & Efficiency',
+      formatUSD(tk.est_cost_usd),
+      [
+        ['In / Cached / Out', `${formatTokens(tk.input_tokens)} / ${formatTokens(tk.cached_tokens)} / ${formatTokens(tk.output_tokens)}`],
+        ['Cache hit rate', formatPct(tk.cache_hit_rate)],
+        ['Tokens / merged PR', formatTokens(tk.tokens_per_merged_pr)],
+        ['Tokens / kLoC', formatTokens(tk.tokens_per_kloc)],
+      ],
+    ));
+
+    const rollups = Array.isArray(rep.rollups) ? rep.rollups : [];
+    dom.statsRollups.appendChild(el('h2', 'stats-section-title', `Rollup Breakdown (${rollups.length})`));
+    if (rollups.length === 0) {
+      dom.statsRollups.appendChild(el('div', 'stats-empty', 'No rollup activity recorded in this scope and window.'));
+      return;
+    }
+
+    const wrap = el('div', 'stats-table-wrap');
+    const table = el('table', 'stats-table');
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const col of ['Key', 'Merged', 'LoC (+ / -)', '1st-Pass', 'Lint E/W', 'Tokens', 'Cache Hit']) {
+      headRow.appendChild(el('th', '', col));
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const row of rollups) {
+      const m = row.metrics || {};
+      const rd = m.delivery || {};
+      const rq = m.quality || {};
+      const rcq = m.code_quality || {};
+      const rtk = m.tokens || {};
+      const totalTok = (Number(rtk.input_tokens) || 0) + (Number(rtk.output_tokens) || 0);
+      const tr = document.createElement('tr');
+      tr.appendChild(el('td', '', row.label || row.key || '—'));
+      tr.appendChild(el('td', '', formatCount(rd.prs_merged)));
+      tr.appendChild(el('td', '', `+${formatCount(rd.additions)} / -${formatCount(rd.deletions)}`));
+      tr.appendChild(el('td', '', formatPct(rq.first_pass_approval_rate)));
+      tr.appendChild(el('td', '', `${formatCount(rcq.total_errors)} / ${formatCount(rcq.total_warnings)}`));
+      tr.appendChild(el('td', '', formatTokens(totalTok)));
+      tr.appendChild(el('td', '', formatPct(rtk.cache_hit_rate)));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    dom.statsRollups.appendChild(wrap);
   }
 
   function setSSEStatus(connected) {
@@ -1625,6 +1879,24 @@
     }
 
     dom.fleetRefreshBtn.addEventListener('click', fetchFleet);
+    if (dom.statsRefreshBtn) {
+      dom.statsRefreshBtn.addEventListener('click', fetchStats);
+    }
+    if (dom.desktopStatsToggle) {
+      dom.desktopStatsToggle.addEventListener('click', () => {
+        if (state.activeTab === 'stats') {
+          setActiveTab(state.lastNonStatsTab || 'inbox');
+        } else {
+          setActiveTab('stats');
+        }
+      });
+    }
+    for (const btn of dom.statsScopeBtns) {
+      btn.addEventListener('click', () => setStatsScope(btn.dataset.statsScope));
+    }
+    for (const btn of dom.statsSinceBtns) {
+      btn.addEventListener('click', () => setStatsSince(btn.dataset.statsSince));
+    }
 
     for (const btn of dom.navButtons) {
       btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
@@ -1710,6 +1982,9 @@
       if (document.visibilityState === 'visible') {
         fetchApprovals();
         fetchFleet();
+        if (state.activeTab === 'stats') {
+          fetchStats();
+        }
         if (isChatActive()) {
           loadChatHistory();
         }
@@ -1766,6 +2041,14 @@
     dom.chatInput = document.getElementById('chat-input');
     dom.chatSendBtn = document.getElementById('chat-send-btn');
     dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
+    dom.desktopStatsToggle = document.getElementById('desktop-stats-toggle');
+    dom.statsRefreshBtn = document.getElementById('stats-refresh-btn');
+    dom.statsScopeBtns = Array.from(document.querySelectorAll('[data-stats-scope]'));
+    dom.statsSinceBtns = Array.from(document.querySelectorAll('[data-stats-since]'));
+    dom.statsMeta = document.getElementById('stats-meta');
+    dom.statsWarnings = document.getElementById('stats-warnings');
+    dom.statsKpis = document.getElementById('stats-kpis');
+    dom.statsRollups = document.getElementById('stats-rollups');
     dom.toastRegion = document.getElementById('toast-region');
   }
 

@@ -440,3 +440,56 @@ func TestStaticMobileApprovalResyncAndErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticStatsTabWiring(t *testing.T) {
+	t.Parallel()
+	index := fetchStatic(t, "/index.html")
+	for _, want := range []string{
+		`id="tab-stats"`,
+		`data-tab="stats"`,
+		`id="desktop-stats-toggle"`,
+		`data-stats-scope="repo"`,
+		`data-stats-scope="project"`,
+		`data-stats-scope="user"`,
+		`data-stats-scope="team"`,
+		`data-stats-since="24h"`,
+		`data-stats-since="7d"`,
+		`data-stats-since="30d"`,
+		`data-stats-since="all"`,
+		`id="stats-kpis"`,
+		`id="stats-rollups"`,
+		`id="stats-warnings"`,
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	css := fetchStatic(t, "/styles.css")
+	for _, want := range []string{
+		`[data-active-tab="stats"] .pane-stats`,
+		`grid-template-columns: repeat(5, 1fr)`,
+		`.stats-kpi-grid`,
+		`.stats-table`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
+	}
+
+	app := fetchStatic(t, "/app.js")
+	if strings.Contains(app, ".innerHTML") {
+		t.Error("app.js must not use .innerHTML")
+	}
+	for _, want := range []string{
+		`./api/stats?scope=`,
+		`function fetchStats(`,
+		`function renderStats(`,
+		`statsScope`,
+		`statsSince`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}
