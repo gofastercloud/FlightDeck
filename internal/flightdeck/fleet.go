@@ -65,6 +65,7 @@ type SessionMeta struct {
 	ParentSession       string    `json:"parent_session,omitempty"`
 	WindowID            string    `json:"window_id,omitempty"`
 	WindowName          string    `json:"window_name,omitempty"`
+	OrchestratorBlockID string    `json:"orchestrator_block_id,omitempty"`
 	Project             string    `json:"project,omitempty"`
 	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
 	Workspace           string    `json:"workspace,omitempty"`
@@ -768,13 +769,19 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 		if viewErr == nil && len(view.Windows) > 1 {
 			for winIdx := range view.Windows {
 				fs := discoverWindowSession(host, rs, view, winIdx, metaMap, remoteUnread, runner, brainDir, claudeDir)
+				persistDiscoveredSessionMeta(host, stateDir, metaMap, fs)
 				out = append(out, fs)
 			}
 			continue
 		}
 
 		blocks := map[string]string{}
+		var winID, winLabel string
 		if viewErr == nil {
+			if len(view.Windows) == 1 {
+				winID = view.Windows[0].WindowID
+				winLabel = view.Windows[0].Label
+			}
 			for _, win := range view.Windows {
 				for _, layer := range win.Layers {
 					for _, blk := range layer.Blocks {
@@ -785,7 +792,8 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 				}
 			}
 		}
-		fs := buildDiscoveredFleetSession(host, rs, rs.Label, "", "", "", blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, "prs")
+		fs := buildDiscoveredFleetSession(host, rs, rs.Label, "", winID, winLabel, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, "prs")
+		persistDiscoveredSessionMeta(host, stateDir, metaMap, fs)
 		out = append(out, fs)
 	}
 	return out, warnings, nil
@@ -834,6 +842,34 @@ func discoverWindowSession(
 		fs.Role = "pm"
 	}
 	return fs
+}
+
+func persistDiscoveredSessionMeta(host, stateDir string, metaMap map[string]SessionMeta, fs FleetSession) {
+	if host != "local" || stateDir == "" {
+		return
+	}
+	meta, ok := metaMap[fs.Session]
+	if !ok {
+		return
+	}
+	changed := false
+	if fs.OrchestratorBlockID != "" && meta.OrchestratorBlockID != fs.OrchestratorBlockID {
+		meta.OrchestratorBlockID = fs.OrchestratorBlockID
+		changed = true
+	}
+	if fs.WindowID != "" && meta.WindowID == "" {
+		meta.WindowID = fs.WindowID
+		changed = true
+	}
+	if fs.WindowName != "" && meta.WindowName == "" {
+		meta.WindowName = fs.WindowName
+		changed = true
+	}
+	if changed {
+		meta.UpdatedAt = time.Now().UTC()
+		metaMap[fs.Session] = meta
+		_ = writeSessionMetaToDir(stateDir, meta)
+	}
 }
 
 func resolveWindowMemberSession(rexSession, winID, winLabel string, hasPMBlocks bool, metaMap map[string]SessionMeta) string {
@@ -888,6 +924,9 @@ func buildDiscoveredFleetSession(
 	}
 	var backend string
 	if meta, ok := metaMap[memberSession]; ok {
+		if fs.OrchestratorBlockID == "" {
+			fs.OrchestratorBlockID = strings.TrimSpace(meta.OrchestratorBlockID)
+		}
 		fs.Project = meta.Project
 		if strings.TrimSpace(meta.Role) != "" {
 			fs.Role = meta.Role
@@ -1984,10 +2023,7 @@ func FleetSend(opts FleetSendOptions) error {
 
 	target := matches[0]
 	rexSession := target.RexSession()
-	blockTarget := "orchestrator"
-	if target.ParentSession != "" && target.OrchestratorBlockID != "" {
-		blockTarget = target.OrchestratorBlockID
-	}
+	blockTarget := resolveOrchestratorBlockTarget(runner, target, rexSession)
 	if opts.Direct {
 		return runner.SendToBlock(target.Host, rexSession, blockTarget, opts.Message)
 	}
@@ -2087,4 +2123,116 @@ func FleetSend(opts FleetSendOptions) error {
 		}
 	}
 	return nil
+}
+
+// resolveOrchestratorBlockTarget returns the exact Rex block ID for target's
+// orchestrator pane. When target.OrchestratorBlockID is empty (e.g. legacy
+// session metadata) and the Rex session has multiple "orchestrator" blocks across
+// tabs, it inspects the live session view to match target's tab deterministically,
+// falling back to "orchestrator" only when a single block exists or lookup fails.
+func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rexSession string) string {
+	if id := strings.TrimSpace(target.OrchestratorBlockID); id != "" {
+		return id
+	}
+	if runner == nil {
+		return "orchestrator"
+	}
+	view, err := runner.SessionView(target.Host, rexSession)
+	if err != nil || len(view.Windows) == 0 {
+		return "orchestrator"
+	}
+
+	type orchWindow struct {
+		windowID    string
+		label       string
+		orchBlockID string
+		hasPMBlocks bool
+	}
+	var candidates []orchWindow
+	for _, win := range view.Windows {
+		var orchID string
+		var hasPM bool
+		for _, layer := range win.Layers {
+			for _, blk := range layer.Blocks {
+				switch blk.Label {
+				case "orchestrator":
+					if orchID == "" && blk.BlockID != "" {
+						orchID = blk.BlockID
+					}
+				case "fleet", "issues":
+					hasPM = true
+				}
+			}
+		}
+		if orchID != "" {
+			candidates = append(candidates, orchWindow{
+				windowID:    win.WindowID,
+				label:       win.Label,
+				orchBlockID: orchID,
+				hasPMBlocks: hasPM,
+			})
+		}
+	}
+	if len(candidates) == 0 {
+		return "orchestrator"
+	}
+	if len(candidates) == 1 {
+		return candidates[0].orchBlockID
+	}
+
+	// Multiple orchestrator blocks exist across tabs: match deterministically.
+	if winID := strings.TrimSpace(target.WindowID); winID != "" {
+		var matched []string
+		for _, c := range candidates {
+			if c.windowID == winID {
+				matched = append(matched, c.orchBlockID)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0]
+		}
+	}
+	if winName := strings.TrimSpace(target.WindowName); winName != "" {
+		var matched []string
+		for _, c := range candidates {
+			if c.label == winName {
+				matched = append(matched, c.orchBlockID)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0]
+		}
+	}
+	if strings.TrimSpace(target.ParentSession) == "" {
+		var matched []string
+		for _, c := range candidates {
+			if c.label == rexSession || c.label == target.Session {
+				matched = append(matched, c.orchBlockID)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0]
+		}
+		matched = matched[:0]
+		for _, c := range candidates {
+			if c.hasPMBlocks {
+				matched = append(matched, c.orchBlockID)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0]
+		}
+	} else {
+		trimmed := strings.TrimPrefix(target.Session, "FD-")
+		var matched []string
+		for _, c := range candidates {
+			if c.label == target.Session || (trimmed != "" && c.label == trimmed) {
+				matched = append(matched, c.orchBlockID)
+			}
+		}
+		if len(matched) == 1 {
+			return matched[0]
+		}
+	}
+	return "orchestrator"
 }

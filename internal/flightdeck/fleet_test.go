@@ -1159,8 +1159,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		}
 		got := runner.sent[0]
 		wantPrompt := "New Fleet Board dispatch (#1) from FD-PM-Alpha — read and action it now."
-		if got.block != "orchestrator" || got.message != wantPrompt {
-			t.Fatalf("unexpected wake prompt: %+v, want %q", got, wantPrompt)
+		if got.block != "blk:orch" || got.message != wantPrompt {
+			t.Fatalf("unexpected wake prompt: %+v, want block %q and message %q", got, "blk:orch", wantPrompt)
 		}
 		if strings.Contains(got.message, "lots of details") {
 			t.Fatalf("wake prompt must not duplicate full body: %q", got.message)
@@ -1913,4 +1913,245 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 			t.Fatalf("must NOT wake target pane when replication fails, got %+v", runner.sent)
 		}
 	})
+}
+
+func makeMultiTabPMView() rexViewResponse {
+	var view rexViewResponse
+	raw := `{
+		"session_id": "s:pm",
+		"active_window_id": "win:pm",
+		"windows": [
+			{
+				"window_id": "win:pm",
+				"label": "FD-PM-alpha",
+				"layers": [{
+					"layer_id": "l:pm",
+					"kind": "tiled",
+					"blocks": [
+						{"block_id": "blk:pm-orch", "label": "orchestrator"},
+						{"block_id": "blk:pm-fleet", "label": "fleet"},
+						{"block_id": "blk:pm-prs", "label": "prs"}
+					]
+				}]
+			},
+			{
+				"window_id": "win:repo",
+				"label": "myrepo",
+				"layers": [{
+					"layer_id": "l:repo",
+					"kind": "tiled",
+					"blocks": [
+						{"block_id": "blk:repo-orch", "label": "orchestrator"},
+						{"block_id": "blk:repo-agents", "label": "agents"},
+						{"block_id": "blk:repo-prs", "label": "prs"}
+					]
+				}]
+			}
+		]
+	}`
+	if err := json.Unmarshal([]byte(raw), &view); err != nil {
+		panic(err)
+	}
+	return view
+}
+
+func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
+	stateDir := t.TempDir()
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{
+		Session: "FD-PM-alpha",
+		Project: "alpha",
+		Role:    "pm",
+	})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:       "FD-myrepo",
+		ParentSession: "FD-PM-alpha",
+		WindowID:      "win:repo",
+		WindowName:    "myrepo",
+		Project:       "alpha",
+		Role:          "orchestrator",
+	})
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {{SessionID: "s:pm", Label: "FD-PM-alpha"}},
+		},
+		views: map[string]rexViewResponse{
+			"local/FD-PM-alpha": makeMultiTabPMView(),
+		},
+	}
+
+	// 1. Multi-tab PM session (ParentSession == "") with --wake targets exact PM orchestrator block ID.
+	if err := FleetSend(FleetSendOptions{
+		Project:   "alpha",
+		Host:      "local",
+		Session:   "FD-PM-alpha",
+		From:      "FD-myrepo",
+		Message:   "[done] PR #42 merged",
+		ForceWake: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		Getenv:    func(string) string { return "" },
+	}); err != nil {
+		t.Fatalf("FleetSend --wake to PM failed: %v", err)
+	}
+	if len(runner.sent) != 1 || runner.sent[0].session != "FD-PM-alpha" || runner.sent[0].block != "blk:pm-orch" {
+		t.Fatalf("PM --wake sent = %+v, want session FD-PM-alpha block blk:pm-orch", runner.sent)
+	}
+
+	// 2. Multi-tab PM session with --direct also targets exact PM orchestrator block ID.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "alpha",
+		Host:     "local",
+		Session:  "FD-PM-alpha",
+		Message:  "direct ping to PM",
+		Direct:   true,
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend --direct to PM failed: %v", err)
+	}
+	if len(runner.sent) != 2 || runner.sent[1].session != "FD-PM-alpha" || runner.sent[1].block != "blk:pm-orch" {
+		t.Fatalf("PM --direct sent = %+v, want session FD-PM-alpha block blk:pm-orch", runner.sent)
+	}
+
+	// 3. Multi-tab member session (ParentSession != "") with --wake targets exact member orchestrator block ID.
+	if err := FleetSend(FleetSendOptions{
+		Project:   "alpha",
+		Host:      "local",
+		Session:   "FD-myrepo",
+		From:      "FD-PM-alpha",
+		Message:   "[dispatch] start task",
+		ForceWake: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		Getenv:    func(string) string { return "" },
+	}); err != nil {
+		t.Fatalf("FleetSend --wake to member failed: %v", err)
+	}
+	if len(runner.sent) != 3 || runner.sent[2].session != "FD-PM-alpha" || runner.sent[2].block != "blk:repo-orch" {
+		t.Fatalf("member --wake sent = %+v, want session FD-PM-alpha block blk:repo-orch", runner.sent)
+	}
+
+	// 4. Multi-tab member session with --direct targets exact member orchestrator block ID.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "alpha",
+		Host:     "local",
+		Session:  "FD-myrepo",
+		Message:  "direct ping to member",
+		Direct:   true,
+		Runner:   runner,
+		StateDir: stateDir,
+	}); err != nil {
+		t.Fatalf("FleetSend --direct to member failed: %v", err)
+	}
+	if len(runner.sent) != 4 || runner.sent[3].session != "FD-PM-alpha" || runner.sent[3].block != "blk:repo-orch" {
+		t.Fatalf("member --direct sent = %+v, want session FD-PM-alpha block blk:repo-orch", runner.sent)
+	}
+
+	// 5. Verify SessionMeta.OrchestratorBlockID was persisted for both PM and member sessions.
+	persisted := ReadSessionMetaDir(stateDir)
+	if got := persisted["FD-PM-alpha"].OrchestratorBlockID; got != "blk:pm-orch" {
+		t.Fatalf("persisted FD-PM-alpha OrchestratorBlockID = %q, want %q", got, "blk:pm-orch")
+	}
+	if got := persisted["FD-myrepo"].OrchestratorBlockID; got != "blk:repo-orch" {
+		t.Fatalf("persisted FD-myrepo OrchestratorBlockID = %q, want %q", got, "blk:repo-orch")
+	}
+}
+
+func TestResolveOrchestratorBlockTarget_MultiTabFallback(t *testing.T) {
+	runner := &fakeFleetRunner{
+		views: map[string]rexViewResponse{
+			"local/FD-PM-alpha": makeMultiTabPMView(),
+			"local/FD-Single": makeTestView("s:single", map[string]string{
+				"orchestrator": "blk:single-orch",
+			}),
+		},
+	}
+
+	tests := []struct {
+		name       string
+		target     FleetSession
+		rexSession string
+		want       string
+	}{
+		{
+			name: "PM target without OrchestratorBlockID resolves by PM session/blocks",
+			target: FleetSession{
+				Host:    "local",
+				Session: "FD-PM-alpha",
+				Role:    "pm",
+			},
+			rexSession: "FD-PM-alpha",
+			want:       "blk:pm-orch",
+		},
+		{
+			name: "PM target with custom label resolves via hasPMBlocks",
+			target: FleetSession{
+				Host:    "local",
+				Session: "FD-PM-custom",
+				Role:    "pm",
+			},
+			rexSession: "FD-PM-alpha",
+			want:       "blk:pm-orch",
+		},
+		{
+			name: "member target without OrchestratorBlockID resolves by WindowID",
+			target: FleetSession{
+				Host:          "local",
+				Session:       "FD-other",
+				ParentSession: "FD-PM-alpha",
+				WindowID:      "win:repo",
+			},
+			rexSession: "FD-PM-alpha",
+			want:       "blk:repo-orch",
+		},
+		{
+			name: "member target without OrchestratorBlockID resolves by WindowName",
+			target: FleetSession{
+				Host:          "local",
+				Session:       "FD-other",
+				ParentSession: "FD-PM-alpha",
+				WindowName:    "myrepo",
+			},
+			rexSession: "FD-PM-alpha",
+			want:       "blk:repo-orch",
+		},
+		{
+			name: "member target without OrchestratorBlockID resolves by FD-trimmed session name",
+			target: FleetSession{
+				Host:          "local",
+				Session:       "FD-myrepo",
+				ParentSession: "FD-PM-alpha",
+			},
+			rexSession: "FD-PM-alpha",
+			want:       "blk:repo-orch",
+		},
+		{
+			name: "single orchestrator block session resolves exact block ID",
+			target: FleetSession{
+				Host:    "local",
+				Session: "FD-Single",
+			},
+			rexSession: "FD-Single",
+			want:       "blk:single-orch",
+		},
+		{
+			name: "unavailable SessionView falls back to orchestrator",
+			target: FleetSession{
+				Host:    "local",
+				Session: "FD-Missing",
+			},
+			rexSession: "FD-Missing",
+			want:       "orchestrator",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveOrchestratorBlockTarget(runner, tc.target, tc.rexSession)
+			if got != tc.want {
+				t.Fatalf("resolveOrchestratorBlockTarget() = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

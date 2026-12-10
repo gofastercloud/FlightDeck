@@ -116,10 +116,14 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		return "", fmt.Errorf("source session %q has %d windows; expected a single-window CoS session", session, len(srcView.Windows))
 	}
 	srcWin := srcView.Windows[0]
+	var orchBlockID string
 	for _, layer := range srcWin.Layers {
 		for _, blk := range layer.Blocks {
 			if blk.Label == "fleet" || blk.Label == "issues" {
 				return "", fmt.Errorf("cannot promote PM session %q into a project", session)
+			}
+			if blk.Label == "orchestrator" && blk.BlockID != "" && orchBlockID == "" {
+				orchBlockID = blk.BlockID
 			}
 		}
 	}
@@ -204,6 +208,9 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	meta.ParentSession = pmSession
 	meta.WindowID = srcWin.WindowID
 	meta.WindowName = windowName
+	if orchBlockID != "" {
+		meta.OrchestratorBlockID = orchBlockID
+	}
 	meta.UpdatedAt = time.Now().UTC()
 	if err := writeSessionMetaToDir(stateDir, meta); err != nil {
 		return "", fmt.Errorf("update session metadata: %w", err)
