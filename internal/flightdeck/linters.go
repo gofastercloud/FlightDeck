@@ -204,7 +204,11 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 
 	var files []string
 	if len(opts.Files) > 0 {
-		files = normaliseFileList(workdir, opts.Files)
+		for _, f := range normaliseFileList(workdir, opts.Files) {
+			if fileExists(filepath.Join(workdir, f)) {
+				files = append(files, f)
+			}
+		}
 	} else if opts.ChangedOnly {
 		changed, chErr := gitChangedFiles(ctx, workdir)
 		if chErr == nil {
@@ -1030,8 +1034,8 @@ func parseJSONDiagnostics(linter string, defaultSev FindingSeverity, workdir, ra
 
 	out := make([]LinterDiagnostic, 0, len(items))
 	for _, it := range items {
-		file := firstNonEmpty(it.File, it.Path, it.Filename)
-		msg := firstNonEmpty(it.Message, it.Text)
+		file := firstNonEmptyTrimmed(it.File, it.Path, it.Filename)
+		msg := firstNonEmptyTrimmed(it.Message, it.Text)
 		if file == "" && msg == "" {
 			continue
 		}
@@ -1055,7 +1059,7 @@ func parseJSONDiagnostics(linter string, defaultSev FindingSeverity, workdir, ra
 			File:     normaliseDiagFile(workdir, file),
 			Line:     line,
 			Column:   col,
-			Code:     firstNonEmpty(it.Code, it.Rule),
+			Code:     firstNonEmptyTrimmed(it.Code, it.Rule),
 			Message:  strings.TrimSpace(msg),
 		})
 	}
@@ -1358,7 +1362,7 @@ func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
 	return files, nil
 }
 
-func firstNonEmpty(vals ...string) string {
+func firstNonEmptyTrimmed(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)

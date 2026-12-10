@@ -194,6 +194,12 @@ func TestBuiltinLanguageDetectionAndGracefulSkip(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(binDir, "eslint"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "src", "index.ts"), []byte("export const x = 1;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 
 		var ran []string
 		res, err := RunLinters(context.Background(), LinterRunOptions{
@@ -225,6 +231,9 @@ func TestBuiltinLanguageDetectionAndGracefulSkip(t *testing.T) {
 func TestGofmtAdapter_UnformattedFilesAdvisory(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res, err := RunLinters(context.Background(), LinterRunOptions{
@@ -294,6 +303,9 @@ func TestCustomLinterAdapter_ExecutionAndPolicies(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(repo, ".bsq", "linters.json"), []byte(`[
 			{"name": "sql-lint", "command": "sqlfluff", "args": ["lint"], "patterns": ["migrations/**"], "severity": "blocking"}
 		]`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# demo\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		res, err := RunLinters(context.Background(), LinterRunOptions{
@@ -370,6 +382,9 @@ func TestRunLinters_OrgPackUpgradesBuiltinLinterToBlocking(t *testing.T) {
 
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(repo, ".bsq"), 0o755); err != nil {
