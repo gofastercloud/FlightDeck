@@ -617,3 +617,86 @@ func TestRunUp_PMRequiresProject(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestCheckSinglePMGuardrail_RemotePMDetectedWhenMetaFails(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+
+	// Remote 3-pane PM has no "agents" block, only orchestrator + fleet + prs,
+	// and FetchRemoteMeta fails (remoteMeta not populated).
+	runner := &fakeFleetRunner{
+		hosts: []string{"hobby-pi"},
+		sessions: map[string][]RexSessionInfo{
+			"local":    {},
+			"hobby-pi": {{SessionID: "r1", Label: "FD-PM-alpha"}},
+		},
+		views: map[string]rexViewResponse{
+			"hobby-pi/FD-PM-alpha": makeTestView("r1", map[string]string{
+				"orchestrator": "blk:orch",
+				"fleet":        "blk:fleet",
+				"prs":          "blk:prs",
+			}),
+		},
+		blockMethod: map[string][]byte{
+			"hobby-pi/FD-PM-alpha/blk:fleet/program_resume_records": []byte(`{
+				"records": [{
+					"chosen": true,
+					"cwd": "/home/pi/workspace",
+					"command": ["/home/pi/.local/bin/flightdeck", "fleet", "dash", "--project", "alpha"],
+					"env": {"FLIGHTDECK_ROLE": "pm", "FLIGHTDECK_PROJECT": "alpha"}
+				}]
+			}`),
+		},
+	}
+
+	var warn bytes.Buffer
+	err := CheckSinglePMGuardrail("alpha", false, FleetOptions{
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	}, &warn)
+	if err == nil {
+		t.Fatal("expected CheckSinglePMGuardrail to refuse duplicate remote PM even when FetchRemoteMeta fails")
+	}
+	if !strings.Contains(err.Error(), "FD-PM-alpha") || !strings.Contains(err.Error(), "hobby-pi") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestBuildPMSessionCreateRequest_PreservesRoleAndProjectEnv(t *testing.T) {
+	req := BuildPMSessionCreateRequest(UpOptions{
+		Project: "alpha",
+		Repos:   []string{"org/api"},
+	}, "FD-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "gemini-4-neon-high", "/tmp/pm.md", BackendAgy)
+
+	blocks := map[string]RexBlockSpec{}
+	var walk func(n *RexLayoutNode)
+	walk = func(n *RexLayoutNode) {
+		if n == nil {
+			return
+		}
+		if n.Block != nil {
+			blocks[n.Block.Label] = *n.Block
+		}
+		if n.Split != nil {
+			walk(n.Split.Before)
+			walk(n.Split.After)
+		}
+	}
+	walk(&req.InitialWindows[0].Layout)
+
+	for _, name := range []string{"orchestrator", "fleet", "prs"} {
+		blk, ok := blocks[name]
+		if !ok {
+			t.Fatalf("missing %q block in PM layout", name)
+		}
+		if blk.Options.Env["FLIGHTDECK_ROLE"] != "pm" {
+			t.Errorf("block %q FLIGHTDECK_ROLE = %q, want pm", name, blk.Options.Env["FLIGHTDECK_ROLE"])
+		}
+		if blk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
+			t.Errorf("block %q FLIGHTDECK_PROJECT = %q, want alpha", name, blk.Options.Env["FLIGHTDECK_PROJECT"])
+		}
+	}
+}
