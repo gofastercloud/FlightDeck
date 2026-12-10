@@ -256,3 +256,112 @@ func TestStaticMobilePWAInvariants(t *testing.T) {
 		t.Error("app.js missing ./api/v1/push/test wiring")
 	}
 }
+
+func fetchStatic(t *testing.T, path string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	NewStaticHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: %d", path, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// funcBody returns the source of `function name(...) {...}` up to the next
+// top-level (2-space indented) function declaration.
+func funcBody(t *testing.T, src, name string) string {
+	t.Helper()
+	start := strings.Index(src, "function "+name+"(")
+	if start < 0 {
+		t.Fatalf("function %s not found", name)
+	}
+	rest := src[start+1:]
+	end := regexp.MustCompile(`\n  (async )?function `).FindStringIndex(rest)
+	if end == nil {
+		return rest
+	}
+	return rest[:end[0]]
+}
+
+func TestStaticNotificationTapNeverApproves(t *testing.T) {
+	t.Parallel()
+	sw := fetchStatic(t, "/sw.js")
+	app := fetchStatic(t, "/app.js")
+
+	clickIdx := strings.Index(sw, "'notificationclick'")
+	if clickIdx < 0 {
+		t.Fatal("notificationclick handler missing")
+	}
+	msgIdx := strings.Index(sw[clickIdx:], "addEventListener('message'")
+	click := sw[clickIdx:]
+	if msgIdx > 0 {
+		click = click[:msgIdx]
+	}
+	for _, banned := range []string{"fetch(", "resolve", "approve", "XMLHttpRequest", "method: 'POST'"} {
+		if strings.Contains(click, banned) {
+			t.Errorf("notificationclick handler must be navigation-only, found %q", banned)
+		}
+	}
+
+	for _, fn := range []string{"applyDeepLink", "scrollToHighlightedApproval"} {
+		body := funcBody(t, app, fn)
+		for _, banned := range []string{"resolveApproval", "apiPost", "/resolve", "'approve'"} {
+			if strings.Contains(body, banned) {
+				t.Errorf("%s must not auto-submit approvals, found %q", fn, banned)
+			}
+		}
+	}
+	// The navigate message handler only re-applies the deep link.
+	if idx := strings.Index(app, "'flightdeck.navigate'"); idx < 0 {
+		t.Fatal("navigate message handler missing")
+	} else if seg := app[idx : idx+400]; strings.Contains(seg, "resolveApproval") {
+		t.Error("navigate handler must not call resolveApproval")
+	}
+	// resolveApproval may only be invoked from the approval card's button
+	// handlers, never from load, deep-link, SSE or navigation paths.
+	card := funcBody(t, app, "renderApprovalCard")
+	if got, want := strings.Count(app, "resolveApproval("), strings.Count(card, "resolveApproval(")+1; got != want {
+		t.Errorf("resolveApproval called %d times, want only definition + %d in renderApprovalCard", got, want-1)
+	}
+}
+
+func TestStaticChatBubblesRenderMarkdownSafely(t *testing.T) {
+	t.Parallel()
+	app := fetchStatic(t, "/app.js")
+	feed := funcBody(t, app, "renderChatFeed")
+	if !strings.Contains(feed, "renderMarkdown(") {
+		t.Error("chat bubbles must use renderMarkdown")
+	}
+	if strings.Contains(feed, "innerHTML") {
+		t.Error("renderChatFeed must not use innerHTML")
+	}
+	inline := funcBody(t, app, "appendInlineMarkdown")
+	if !strings.Contains(inline, "https?:") || !strings.Contains(inline, "noopener noreferrer") {
+		t.Error("link rendering must validate http(s) and set rel=noopener noreferrer")
+	}
+	if strings.Contains(app, "innerHTML =") {
+		t.Error("app.js must not assign innerHTML")
+	}
+}
+
+func TestStaticHeaderHasNoIdentityPillAndSizesHumanReadable(t *testing.T) {
+	t.Parallel()
+	index := fetchStatic(t, "/index.html")
+	if strings.Contains(index, "identity-pill") {
+		t.Error("login pill must be removed from the top bar")
+	}
+	settings := index[strings.Index(index, `id="settings"`):]
+	if !strings.Contains(settings, `id="settings-identity"`) {
+		t.Error("settings sheet must show signed-in user")
+	}
+	app := fetchStatic(t, "/app.js")
+	size := funcBody(t, app, "formatDocSize")
+	for _, want := range []string{"1024", " B`", " KB`", " MB`"} {
+		if !strings.Contains(size, want) {
+			t.Errorf("formatDocSize missing %q", want)
+		}
+	}
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v4") {
+		t.Error("service worker cache must be flightdeck-shell-v4")
+	}
+}

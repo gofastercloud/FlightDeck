@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -182,5 +183,45 @@ func TestChatBridgeRingBufferBounds(t *testing.T) {
 	}
 	if msgs[0].ID != "m-15" {
 		t.Errorf("oldest retained ID = %q, want m-15", msgs[0].ID)
+	}
+}
+
+func TestChatBridgeOperatorMessageSurvivesRefetchWithEmptySource(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	bridge := NewChatBridge(&stubChatSource{}, &stubChatSender{}, nil, time.Minute, 64, func() time.Time { return now })
+	srv := NewServer(Config{}, ServerDependencies{Chat: bridge, Identity: TailscaleHeaderIdentity{}})
+
+	post := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:19501/api/v1/sessions/local/S1/chat", bytes.NewBufferString(`{"msg_id":"m-1","text":"**hello** world"}`))
+	post.Header.Set("Origin", "http://127.0.0.1:19501")
+	post.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, post)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for i := 0; i < 3; i++ {
+		get := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/S1/chat", nil)
+		grec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(grec, get)
+		var payload struct {
+			Messages []ChatMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(grec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Messages) != 1 || payload.Messages[0].ID != "m-1" || payload.Messages[0].Source != "web" || payload.Messages[0].Text != "**hello** world" {
+			t.Fatalf("refetch %d: %+v", i, payload.Messages)
+		}
+	}
+
+	// A different session must not see it.
+	other := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/S2/chat", nil)
+	orec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(orec, other)
+	if strings.Contains(orec.Body.String(), "m-1") {
+		t.Fatalf("message leaked across sessions: %s", orec.Body.String())
 	}
 }

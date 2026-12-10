@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.6.1] - 2026-12-10
+
+### Added
+- **iOS-grade PWA design polish (#99)**: native-feel layout, touch targets and styling for the iPhone PWA.
+- **Push test endpoint (#100)**: `POST /api/v1/push/test` and a Settings "Send Test Push" button for verifying delivery.
+
+### Fixed
+- **PTY approval confirm and Funnel status parsing (#100)**: fixed PTY approval confirmation and the Tailscale Funnel status parser.
+- **Notification taps never approve (#101)**: tapping a push notification only opens or focuses the PWA, switches to Inbox and highlights the approval card. Approving always needs an explicit tap on `Approve` (plus Face ID when enabled). Added regression tests.
+- **Apple-compatible VAPID subject (#101)**: the subject now resolves from explicit flag/env/`.flightdeck.env`, then `mailto:<git user.email>` (real domain only), then `https://<tailscale host>`. `mailto:flightdeck@localhost` is used only as a last resort, with a startup warning, because APNs rejects it.
+- **Header clutter (#101)**: moved the signed-in login out of the top bar into Settings so it no longer collides with the `Reconnecting` pill.
+- **Chat persistence (#101)**: operator bubbles persist across reloads and refreshes, and stale chat fetches can no longer overwrite newer state.
+- **Chat Markdown (#101)**: chat bubbles render headings, lists, code and tappable `http(s)` links through the safe DOM renderer.
+- **Browse sizes (#101)**: document sizes show as `B`, `KB` or `MB`.
+- Bumped the service worker cache to `flightdeck-shell-v4`.
+
 ## [v0.6.0] - 2026-12-10
 
 ### Added

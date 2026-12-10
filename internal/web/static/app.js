@@ -416,6 +416,20 @@
     for (const ap of recentResolved) {
       dom.inboxHistory.appendChild(renderApprovalCard(ap, true));
     }
+    scrollToHighlightedApproval();
+  }
+
+  // Deep-link landing is view-only: scroll to and highlight the card. Approval
+  // always needs an explicit tap on the Approve button.
+  function scrollToHighlightedApproval() {
+    if (!state.highlightedApprovalId || state.deepLinkScrolled === state.highlightedApprovalId) {
+      return;
+    }
+    const card = dom.inboxPending.querySelector('[data-approval-id="' + CSS.escape(state.highlightedApprovalId) + '"]');
+    if (card && typeof card.scrollIntoView === 'function') {
+      state.deepLinkScrolled = state.highlightedApprovalId;
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   }
 
   function approvalUrgencyClass(ap, isResolved) {
@@ -837,6 +851,13 @@
     dom.browseQuickPills.hidden = false;
   }
 
+  function formatDocSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
   async function loadDocsList() {
     const host = encodeURIComponent(state.selectedHost);
     const session = encodeURIComponent(state.selectedSession);
@@ -860,7 +881,7 @@
         const btn = el('button', 'doc-item');
         btn.type = 'button';
         btn.appendChild(el('span', null, doc.path));
-        btn.appendChild(el('span', 'doc-size', `${doc.size} B`));
+        btn.appendChild(el('span', 'doc-size', formatDocSize(doc.size)));
         btn.addEventListener('click', () => openDoc(doc.path));
         dom.browseList.appendChild(btn);
       }
@@ -1111,8 +1132,15 @@
   async function loadChatHistory() {
     const host = encodeURIComponent(state.selectedHost);
     const session = encodeURIComponent(state.selectedSession);
+    const reqKey = `${state.selectedHost}\u0000${state.selectedSession}`;
+    state.chatLoadSeq = (state.chatLoadSeq || 0) + 1;
+    const seq = state.chatLoadSeq;
     try {
       const data = await apiGet(`./api/v1/sessions/${host}/${session}/chat`);
+      // Ignore stale responses (session switched or a newer load started).
+      if (seq !== state.chatLoadSeq || reqKey !== `${state.selectedHost}\u0000${state.selectedSession}`) {
+        return;
+      }
       state.chatMessages = data.messages || [];
       state.seenChatIds = new Set(state.chatMessages.map((m) => m.id).filter(Boolean));
       for (const m of state.chatMessages) {
@@ -1169,7 +1197,9 @@
       metaRight.appendChild(el('span', null, formatTime(msg.timestamp)));
       head.appendChild(metaRight);
       box.appendChild(head);
-      box.appendChild(el('p', 'chat-msg-body', msg.text || ''));
+      const body = el('div', 'chat-msg-body chat-md');
+      renderMarkdown(body, String(msg.text || ''));
+      box.appendChild(body);
       dom.chatFeed.appendChild(box);
     }
     dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
@@ -1203,8 +1233,10 @@
     try {
       const health = await apiGet('./api/v1/health');
       if (health && health.identity && health.identity.login) {
-        dom.identityPill.textContent = health.identity.login;
-        dom.identityPill.hidden = false;
+        state.identityLogin = health.identity.login;
+        if (dom.identityLabel) {
+          dom.identityLabel.textContent = health.identity.login;
+        }
       }
     } catch (_err) {
       // Non-fatal on initial probe.
@@ -1512,7 +1544,7 @@
         source: 'web',
         host: targetHost,
         session: targetSession,
-        from: dom.identityPill.textContent || 'You',
+        from: state.identityLogin || 'You',
         to: targetSession,
         text,
         timestamp: new Date().toISOString(),
@@ -1573,7 +1605,7 @@
   function cacheDOM() {
     dom.shell = document.querySelector('.app-shell');
     dom.ssePill = document.getElementById('sse-pill');
-    dom.identityPill = document.getElementById('identity-pill');
+    dom.identityLabel = document.getElementById('settings-identity');
     dom.settingsToggle = document.getElementById('settings-toggle');
     dom.settingsCloseBtn = document.getElementById('settings-close-btn');
     dom.settingsPanel = document.getElementById('settings');
