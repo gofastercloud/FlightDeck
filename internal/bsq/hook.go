@@ -1,6 +1,7 @@
 package bsq
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +57,10 @@ type hookDeps struct {
 	claudeDir  string
 	workdir    string
 	boardsDir  string
-	hooksDir   string
-	now        func() time.Time
+	hooksDir        string
+	now             func() time.Time
+	approvalIPC     *ApprovalIPCStore
+	approvalTimeout time.Duration
 }
 
 type pmReportHookState struct {
@@ -937,6 +940,9 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 	}
 
 	if !dec.Allowed {
+		if maybeAwaitPreToolUseApprovalIPC(p, workdir, toolName, &dec, env, deps) {
+			goto allowed
+		}
 		if adapter == string(BackendClaude) {
 			_, _ = out.Write(FormatClaudePreToolUseOutput(dec, ""))
 			return
@@ -945,6 +951,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 		return
 	}
 
+allowed:
 	if adapter == string(BackendClaude) {
 		if updated := maybeInjectWorktreeEnvCommand(toolName, p.ToolInput, res.Grant, workdir, env); updated != "" {
 			_, _ = out.Write(formatClaudePreToolUseUpdatedInput(p.ToolInput, updated))
@@ -954,6 +961,93 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 	}
 
 	_, _ = out.Write(FormatAgyPreToolUseOutput(dec))
+}
+
+func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, dec *PolicyDecision, env func(string) string, deps hookDeps) bool {
+	if dec == nil || dec.Allowed {
+		return true
+	}
+	ipcEnabled := deps.approvalIPC != nil || ResolveBoolConfig(nil, workdir, "FLIGHTDECK_APPROVAL_IPC", false, env)
+	if !ipcEnabled {
+		return false
+	}
+
+	store := deps.approvalIPC
+	if store == nil {
+		var ledgerStore *ledger.Store
+		if ledgerDir := ResolveLedgerDir(workdir); ledgerDir != "" {
+			if ls, _, err := ledger.Open(ledger.Options{Dir: ledgerDir, Fsync: ledger.FsyncCritical}); err == nil {
+				ledgerStore = ls
+				defer func() { _ = ls.Close() }()
+			}
+		}
+		approvalsDir := ResolveApprovalsDir(workdir, env)
+		var err error
+		store, err = NewApprovalIPCStore(approvalsDir, ledgerStore)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = store.Close() }()
+	}
+
+	session := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_SESSION"))
+	if session == "" {
+		session = strings.TrimSpace(p.SessionID)
+	}
+	if session == "" {
+		session = strings.TrimSpace(p.ConversationID)
+	}
+	if session == "" {
+		session = strings.TrimSpace(p.ConversationIDSnake)
+	}
+	host := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_HOST"))
+	if host == "" {
+		host, _ = os.Hostname()
+	}
+	pane := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_BLOCK"))
+	reqID := strings.TrimSpace(p.ToolUseID)
+	if reqID == "" {
+		reqID = fmt.Sprintf("%s:%s", toolName, dec.Reason)
+	}
+
+	rec, _, err := store.OpenApproval(ApprovalIPCRequest{
+		Source:    "hook",
+		Host:      host,
+		Session:   session,
+		Pane:      pane,
+		Kind:      "permission",
+		RequestID: reqID,
+		Title:     fmt.Sprintf("PreToolUse %s", toolName),
+		Summary:   dec.Reason,
+	})
+	if err != nil {
+		return false
+	}
+
+	timeout := deps.approvalTimeout
+	if timeout <= 0 {
+		if raw := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_APPROVAL_TIMEOUT")); raw != "" {
+			if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed > 0 {
+				timeout = parsed
+			}
+		}
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+
+	res, err := store.WaitResolution(context.Background(), rec.ID, timeout)
+	if err != nil || !res.Approved {
+		if err != nil {
+			dec.Reason = fmt.Sprintf("%s (approval wait: %v)", dec.Reason, err)
+		} else if res.Note != "" {
+			dec.Reason = fmt.Sprintf("%s (denied: %s)", dec.Reason, res.Note)
+		}
+		return false
+	}
+
+	*dec = allowDecision()
+	return true
 }
 
 func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, grant *WorktreeGrant, workdir string, env func(string) string) string {

@@ -39,6 +39,12 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 	if state.OpenEscalations == nil {
 		state.OpenEscalations = make(map[string]EscalationInfo)
 	}
+	if state.OpenApprovals == nil {
+		state.OpenApprovals = make(map[string]ApprovalInfo)
+	}
+	if state.ResolvedApprovals == nil {
+		state.ResolvedApprovals = make(map[string]ApprovalResolvedPayload)
+	}
 	if state.PaneResets == nil {
 		state.PaneResets = make(map[string]int)
 	}
@@ -229,6 +235,51 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			ID:     id,
 			Pane:   pane,
 			Reason: p.Reason,
+		}
+
+	case EventApprovalOpened:
+		var info ApprovalInfo
+		_ = unmarshalPayload(ev.Payload, &info)
+		if info.ID == "" {
+			info.ID = ev.TaskID
+		}
+		if info.ID == "" {
+			info.ID = ev.Pane
+		}
+		if info.ID == "" {
+			info.ID = fmt.Sprintf("seq-%d", ev.Seq)
+		}
+		if info.Session == "" {
+			info.Session = ev.Session
+		}
+		if info.Pane == "" {
+			info.Pane = ev.Pane
+		}
+		if info.OpenedAt.IsZero() {
+			info.OpenedAt = ev.TS
+		}
+		if _, alreadyResolved := state.ResolvedApprovals[info.ID]; !alreadyResolved {
+			state.ApprovalRevision++
+			info.Revision = state.ApprovalRevision
+			state.OpenApprovals[info.ID] = info
+		}
+
+	case EventApprovalResolved:
+		var p ApprovalResolvedPayload
+		_ = unmarshalPayload(ev.Payload, &p)
+		id := p.ApprovalID
+		if id == "" {
+			id = ev.TaskID
+		}
+		if id == "" {
+			id = ev.Pane
+		}
+		if id != "" {
+			p.ApprovalID = id
+			state.ApprovalRevision++
+			delete(state.OpenApprovals, id)
+			delete(state.OpenEscalations, id)
+			state.ResolvedApprovals[id] = p
 		}
 
 	case EventSnapshotCompacted:

@@ -21,6 +21,7 @@ type ReconcileReport struct {
 	MissingWorktrees   []string `json:"missing_worktrees,omitempty"`
 	OrphanWorktrees    []string `json:"orphan_worktrees,omitempty"`
 	OutOfBandMergedPRs []int    `json:"out_of_band_merged_prs,omitempty"`
+	PendingApprovals   []string `json:"pending_approvals,omitempty"`
 	HasActiveWave      bool     `json:"has_active_wave"`
 }
 
@@ -114,6 +115,11 @@ func Reconcile(state SnapshotState, obs ObservedRuntime) ReconcileReport {
 		}
 	}
 	sort.Ints(report.OutOfBandMergedPRs)
+
+	for id := range state.OpenApprovals {
+		report.PendingApprovals = append(report.PendingApprovals, id)
+	}
+	sort.Strings(report.PendingApprovals)
 
 	return report
 }

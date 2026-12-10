@@ -743,3 +743,57 @@ func NewApprovalLedgerSink(resolver web.SessionWorkspaceResolver, fallbackWorkdi
 		})
 	}
 }
+
+// NewApprovalIPCStoreForWorkspace opens the durable ApprovalIPCStore and
+// optional workspace run ledger for ApprovalEngine wiring.
+func NewApprovalIPCStoreForWorkspace(workdir string, getenv func(string) string) (*bsq.ApprovalIPCStore, *ledger.Store, error) {
+	var ledgerStore *ledger.Store
+	if strings.TrimSpace(workdir) != "" {
+		ledgerDir := bsq.ResolveLedgerDir(workdir)
+		if err := os.MkdirAll(ledgerDir, 0o755); err == nil {
+			if ls, _, openErr := ledger.Open(ledger.Options{
+				Dir:   ledgerDir,
+				Fsync: ledger.FsyncCritical,
+			}); openErr == nil {
+				ledgerStore = ls
+			}
+		}
+	}
+	approvalsDir := bsq.ResolveApprovalsDir(workdir, getenv)
+	ipcStore, err := bsq.NewApprovalIPCStore(approvalsDir, ledgerStore)
+	if err != nil {
+		if ledgerStore != nil {
+			_ = ledgerStore.Close()
+		}
+		return nil, nil, err
+	}
+	return ipcStore, ledgerStore, nil
+}
+
+// NewApprovalEngineWithIPC constructs a web.ApprovalEngine wired to the
+// durable ApprovalIPCStore and run ledger alongside legacy Rex/Escalation adapters.
+func NewApprovalEngineWithIPC(
+	cfg web.ApprovalEngineConfig,
+	workdir string,
+	getenv func(string) string,
+	rex web.RexSource,
+	esc web.EscalationSource,
+	dispatcher web.ActionDispatcher,
+	push web.PushSender,
+	sse web.SSEBroadcaster,
+) (*web.ApprovalEngine, func(), error) {
+	ipcStore, ledgerStore, err := NewApprovalIPCStoreForWorkspace(workdir, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg.IPCStore = ipcStore
+	cfg.LedgerStore = ledgerStore
+	eng := web.NewApprovalEngine(cfg, rex, esc, dispatcher, push, sse)
+	cleanup := func() {
+		_ = ipcStore.Close()
+		if ledgerStore != nil {
+			_ = ledgerStore.Close()
+		}
+	}
+	return eng, cleanup, nil
+}

@@ -553,3 +553,36 @@ func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
 		t.Fatalf("unexpected ApprovalResolvedPayload: %+v", payload)
 	}
 }
+
+func TestNewApprovalEngineWithIPC(t *testing.T) {
+	ws := t.TempDir()
+	sse := web.NewSSEHub(0, 16)
+	defer sse.Close()
+
+	eng, cleanup, err := NewApprovalEngineWithIPC(
+		web.ApprovalEngineConfig{},
+		ws,
+		func(string) string { return "" },
+		nil, nil, nil, nil, sse,
+	)
+	if err != nil {
+		t.Fatalf("NewApprovalEngineWithIPC: %v", err)
+	}
+	defer cleanup()
+
+	ap, created, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
+		Source:    "hook",
+		Session:   "FD-wire",
+		RequestID: "req-wire-1",
+		Title:     "Approve edit",
+	})
+	if err != nil || !created {
+		t.Fatalf("OpenDirect: created=%v err=%v", created, err)
+	}
+	if _, err := eng.Resolve(context.Background(), ap.ID, web.ResolveRequest{Action: "approve", Actor: "dave"}); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if eng.Revision() != 2 {
+		t.Fatalf("Revision = %d, want 2", eng.Revision())
+	}
+}

@@ -997,3 +997,70 @@ func TestPromptMetaUsageExtraction(t *testing.T) {
 		t.Fatalf("PromptResult.Usage = %+v, want input=120 cached=30 output=45", res.Usage)
 	}
 }
+
+func TestACP_DirectApprovalIPC_PermissionFlow(t *testing.T) {
+	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(t.TempDir(), "approvals"), nil)
+	if err != nil {
+		t.Fatalf("NewApprovalIPCStore: %v", err)
+	}
+	defer func() { _ = ipcStore.Close() }()
+
+	root := t.TempDir()
+	key := make([]byte, 32)
+	grant, err := bsq.SignWorktreeGrant(bsq.WorktreeGrant{
+		Version:      bsq.WorktreeGrantVersion,
+		RunID:        "run-ipc",
+		Session:      "FD-acp-ipc",
+		Role:         "builder",
+		TaskID:       "t-ipc",
+		AgentID:      "b-ipc",
+		WorktreeRoot: root,
+		AllowedGlobs: []string{"internal/acp/**"},
+		IssuedAt:     time.Now().UTC().Add(-time.Minute).Format(time.RFC3339),
+		ExpiresAt:    time.Now().UTC().Add(time.Hour).Format(time.RFC3339),
+	}, key)
+	if err != nil {
+		t.Fatalf("SignWorktreeGrant: %v", err)
+	}
+
+	handler := NewGrantPolicyPermissionHandler(PolicyBridgeConfig{
+		Role:            "builder",
+		Grant:           &grant,
+		Cwd:             root,
+		Session:         "FD-acp-ipc",
+		ApprovalIPC:     ipcStore,
+		ApprovalTimeout: 2 * time.Second,
+	})
+
+	go func() {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			pending, listErr := ipcStore.ListPending()
+			if listErr == nil && len(pending) == 1 {
+				_, _ = ipcStore.ResolveApproval(pending[0].ID, "approve", "operator", "ok")
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	resp, err := handler(context.Background(), PermissionRequest{
+		SessionID: "FD-acp-ipc",
+		ToolCall: ToolCallInfo{
+			ToolCallID: "tc-ipc-1",
+			Kind:       "edit",
+			Title:      "Edit client.go",
+			Locations:  []ToolCallLocation{{Path: filepath.Join(root, "internal/acp/client.go")}},
+		},
+		Options: []PermissionOption{
+			{OptionID: "allow", Kind: "allow_once"},
+			{OptionID: "reject", Kind: "reject_once"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if resp.Outcome.OptionID != "allow" {
+		t.Fatalf("expected allow after IPC resolution, got %+v", resp)
+	}
+}

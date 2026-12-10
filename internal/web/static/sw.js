@@ -114,6 +114,7 @@ self.addEventListener('push', (event) => {
     icon: './icons/icon-192.png',
     badge: './icons/icon-180.png',
     tag: data.approval_id || notif.tag || 'bsq-approval',
+    renotify: false,
     data,
   };
 

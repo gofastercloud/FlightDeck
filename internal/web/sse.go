@@ -15,11 +15,12 @@ import (
 
 // SSE event type constants emitted on GET /api/v1/events.
 const (
-	EventFleetTick        = "fleet.tick"
-	EventApprovalOpened   = "approval.opened"
-	EventApprovalResolved = "approval.resolved"
-	EventChatMessage      = "chat.message"
-	EventMQUpdated        = "mq.updated"
+	EventFleetTick         = "fleet.tick"
+	EventApprovalOpened    = "approval.opened"
+	EventApprovalResolved  = "approval.resolved"
+	EventApprovalsSnapshot = "approvals.snapshot"
+	EventChatMessage       = "chat.message"
+	EventMQUpdated         = "mq.updated"
 )
 
 // SSEEvent represents a single Server-Sent Event broadcast to connected clients.
@@ -46,7 +47,8 @@ type SSEHub struct {
 	nextID  atomic.Uint64
 	seq     atomic.Uint64
 
-	tickHook atomic.Pointer[func()]
+	tickHook  atomic.Pointer[func()]
+	onConnect atomic.Pointer[func(send func(SSEEvent))]
 }
 
 // SetTickHook registers fn to run (synchronously, so it must return quickly
@@ -58,6 +60,17 @@ func (h *SSEHub) SetTickHook(fn func()) {
 		return
 	}
 	h.tickHook.Store(&fn)
+}
+
+// SetOnConnectHook registers fn to run immediately whenever a client connects
+// to GET /api/v1/events, allowing an authoritative initial snapshot to be sent
+// to that client without broadcasting to other clients.
+func (h *SSEHub) SetOnConnectHook(fn func(send func(SSEEvent))) {
+	if fn == nil {
+		h.onConnect.Store(nil)
+		return
+	}
+	h.onConnect.Store(&fn)
 }
 
 // NewSSEHub constructs an SSEHub with the given keepalive interval and per-client
@@ -186,6 +199,32 @@ func (h *SSEHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flusher.Flush()
+
+	if fn := h.onConnect.Load(); fn != nil {
+		writeErr := false
+		(*fn)(func(ev SSEEvent) {
+			if writeErr || ev.Type == "" {
+				return
+			}
+			id := ev.ID
+			if id == "" {
+				id = fmt.Sprintf("%d", h.seq.Add(1))
+			}
+			payload, err := json.Marshal(ev.Data)
+			if err != nil {
+				return
+			}
+			frame := []byte(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", id, ev.Type, payload))
+			if _, err := w.Write(frame); err != nil {
+				writeErr = true
+				return
+			}
+			flusher.Flush()
+		})
+		if writeErr {
+			return
+		}
+	}
 
 	ticker := time.NewTicker(h.keepalive)
 	defer ticker.Stop()

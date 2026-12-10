@@ -196,6 +196,19 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		auth:      auth,
 		webauthn:  deps.WebAuthn,
 	}
+	// Emit an authoritative approvals.snapshot immediately on SSE connect/reconnect.
+	sse.SetOnConnectHook(func(send func(SSEEvent)) {
+		items, rev := s.approvals.Snapshot()
+		s.enrichApprovalsForClient(items)
+		send(SSEEvent{
+			Type: EventApprovalsSnapshot,
+			Data: map[string]any{
+				"approvals": items,
+				"count":     len(items),
+				"revision":  rev,
+			},
+		})
+	})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
