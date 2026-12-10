@@ -2,6 +2,7 @@ package flightdeck
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,184 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 		plain := stripTerminalEscapesForTest(rawLine)
 		if w := utf8.RuneCountInString(plain); w > 80 {
 			t.Errorf("RunPRBoard line %d exceeds width 80 (got %d): %q", i+1, w, plain)
+		}
+	}
+}
+
+func TestPRItemJSONBackwardsCompatAndExtendedFields(t *testing.T) {
+	legacyJSON := `[{"number":10,"title":"Legacy","url":"https://example.com/10","headRefName":"feat/legacy","state":"OPEN"}]`
+	var legacy []PRItem
+	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
+		t.Fatalf("unmarshal legacy PRItem: %v", err)
+	}
+	if len(legacy) != 1 || legacy[0].Number != 10 || legacy[0].HeadRefOid != "" {
+		t.Fatalf("unexpected legacy PRItem: %+v", legacy)
+	}
+
+	extJSON := `[{
+		"number": 11,
+		"title": "Extended",
+		"url": "https://example.com/11",
+		"headRefName": "feat/ext",
+		"headRefOid": "deadbeef1234",
+		"baseRefName": "main",
+		"mergeStateStatus": "CLEAN",
+		"statusCheckRollup": [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+		"files": [{"path": "internal/flightdeck/prs.go", "additions": 10, "deletions": 2}],
+		"state": "OPEN"
+	}]`
+	var ext []PRItem
+	if err := json.Unmarshal([]byte(extJSON), &ext); err != nil {
+		t.Fatalf("unmarshal extended PRItem: %v", err)
+	}
+	if len(ext) != 1 || ext[0].HeadRefOid != "deadbeef1234" || ext[0].BaseRefName != "main" || ext[0].MergeStateStatus != "CLEAN" {
+		t.Fatalf("unexpected extended fields: %+v", ext[0])
+	}
+	if len(ext[0].StatusCheckRollup) != 1 || ext[0].StatusCheckRollup[0].Conclusion != "SUCCESS" {
+		t.Fatalf("unexpected statusCheckRollup: %+v", ext[0].StatusCheckRollup)
+	}
+	if len(ext[0].Files) != 1 || ext[0].Files[0].Path != "internal/flightdeck/prs.go" {
+		t.Fatalf("unexpected files: %+v", ext[0].Files)
+	}
+}
+
+func TestEnrichPRsWithTelemetry(t *testing.T) {
+	workdir := t.TempDir()
+	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+
+	// No artefacts yet -> no-op.
+	basePRs := []PRItem{
+		{Number: 101, Title: "Pass PR", HeadRefName: "feat/pass", HeadRefOid: "sha-pass-1", State: "OPEN"},
+		{Number: 102, Title: "Stale PR", HeadRefName: "feat/stale", HeadRefOid: "sha-new-2", State: "OPEN"},
+		{Number: 103, Title: "Fail PR", HeadRefName: "feat/fail", HeadRefOid: "sha-fail-3", State: "OPEN", Body: "FlightDeck-Task: task-fail"},
+		{Number: 104, Title: "Ejected PR", HeadRefName: "feat/eject", State: "OPEN"},
+		{Number: 105, Title: "Bisect PR", HeadRefName: "feat/bisect", State: "OPEN"},
+		{Number: 106, Title: "Landing PR", HeadRefName: "feat/land", State: "OPEN"},
+		{Number: 107, Title: "Merged PR", HeadRefName: "feat/merged", State: "MERGED"},
+	}
+	if got := EnrichPRsWithTelemetry(workdir, basePRs); got[0].CriticBadge != "" || got[0].MQBadge != "" {
+		t.Fatalf("expected empty badges when no artefacts exist, got %+v", got[0])
+	}
+
+	store := MQStore{
+		SchemaVersion: MQSchemaVersion,
+		BaseBranch:    "main",
+		UpdatedAt:     now,
+		Items: []MQItem{
+			{PRNumber: 101, TaskID: "task-pass", Branch: "feat/pass", State: MQStateQueued, UpdatedAt: now},
+			{PRNumber: 102, TaskID: "task-stale", Branch: "feat/stale", State: MQStateBatchVerify, UpdatedAt: now},
+			{PRNumber: 104, TaskID: "task-eject", Branch: "feat/eject", State: MQStateEjected, UpdatedAt: now},
+			{PRNumber: 105, TaskID: "task-bisect", Branch: "feat/bisect", State: MQStateBisecting, UpdatedAt: now},
+			{PRNumber: 106, TaskID: "task-land", Branch: "feat/land", State: MQStateLanding, UpdatedAt: now},
+			{PRNumber: 107, TaskID: "task-merged", Branch: "feat/merged", State: MQStateMerged, UpdatedAt: now},
+		},
+	}
+	if err := SaveMQStore(workdir, store); err != nil {
+		t.Fatalf("SaveMQStore: %v", err)
+	}
+
+	verdicts := []CriticVerdict{
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "task-pass",
+			Verdict:          VerdictPass,
+			Attempt:          1,
+			DiffSHA:          strings.Repeat("a", 40),
+			HeadSHA:          "sha-pass-1",
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       1200,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "ok"}},
+			BlockingFindings: []BlockingFinding{},
+			CreatedAt:        now,
+		},
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "task-stale",
+			Verdict:          VerdictPass,
+			Attempt:          1,
+			DiffSHA:          strings.Repeat("b", 40),
+			HeadSHA:          "sha-old-2",
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       900,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "ok"}},
+			BlockingFindings: []BlockingFinding{},
+			CreatedAt:        now,
+		},
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "task-fail",
+			Verdict:          VerdictFail,
+			Attempt:          2,
+			DiffSHA:          strings.Repeat("c", 40),
+			HeadSHA:          "sha-fail-3",
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       1500,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 1, Summary: "fail"}},
+			BlockingFindings: []BlockingFinding{{Code: FindingCheckFailed, File: "a.go", Line: 1, Message: "fail", Remediation: "fix"}},
+			CreatedAt:        now,
+		},
+	}
+	for _, v := range verdicts {
+		if err := WriteCriticVerdict(workdir, v); err != nil {
+			t.Fatalf("WriteCriticVerdict(%s): %v", v.TaskID, err)
+		}
+	}
+
+	enriched := EnrichPRsWithTelemetry(workdir, basePRs)
+	want := []struct {
+		critic string
+		mq     string
+	}{
+		{"CRITIC:PASS", "MQ:QUEUED"},
+		{"CRITIC:STALE", "MQ:BATCH"},
+		{"CRITIC:FAIL", ""},
+		{"", "MQ:EJECTED"},
+		{"", "MQ:BISECT"},
+		{"", "MQ:LANDING"},
+		{"", "MQ:MERGED"},
+	}
+	for i, w := range want {
+		if enriched[i].CriticBadge != w.critic {
+			t.Errorf("PR #%d CriticBadge = %q, want %q", enriched[i].Number, enriched[i].CriticBadge, w.critic)
+		}
+		if enriched[i].MQBadge != w.mq {
+			t.Errorf("PR #%d MQBadge = %q, want %q", enriched[i].Number, enriched[i].MQBadge, w.mq)
+		}
+	}
+}
+
+func TestRenderPRBoardWithWidth_BadgesRespectWidth(t *testing.T) {
+	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	results := []RepoPRs{
+		{
+			Repo: "gofastercloud/FlightDeck",
+			PRs: []PRItem{
+				{
+					Number:      201,
+					Title:       "Implement adversarial critic & merge queue telemetry badges cleanly",
+					URL:         "https://github.com/gofastercloud/FlightDeck/pull/201",
+					HeadRefName: "feat/wave5-pr4b-prs-review-retro",
+					State:       "OPEN",
+					UpdatedAt:   now.Add(-5 * time.Minute),
+					CriticBadge: "CRITIC:PASS",
+					MQBadge:     "MQ:BATCH",
+				},
+			},
+		},
+	}
+
+	wideOut := RenderPRBoardWithWidth(results, now, 120)
+	if !strings.Contains(wideOut, "CRITIC:PASS") || !strings.Contains(wideOut, "MQ:BATCH") {
+		t.Errorf("expected full badges at width 120:\n%s", wideOut)
+	}
+
+	for _, w := range []int{120, 80, 45} {
+		out := RenderPRBoardWithWidth(results, now, w)
+		for i, rawLine := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			plain := stripTerminalEscapesForTest(rawLine)
+			if rw := utf8.RuneCountInString(plain); rw > w {
+				t.Errorf("width %d line %d exceeds limit (got %d): %q", w, i+1, rw, plain)
+			}
 		}
 	}
 }

@@ -725,3 +725,143 @@ func TestRetroInheritReadOnlyVsReadWriteClaude(t *testing.T) {
 		t.Errorf("builder-rw: expected repo_edits=1, flags=[inherit(rw)], info_flags=[], got %+v", rw)
 	}
 }
+
+func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
+	workdir := t.TempDir()
+	if cs := CollectCriticSummary(workdir); cs != nil {
+		t.Fatalf("expected nil CriticSummary when no verdicts exist, got %+v", cs)
+	}
+	if mq := CollectMQSummary(workdir); mq != nil {
+		t.Fatalf("expected nil MQSummary when no MQ artefacts exist, got %+v", mq)
+	}
+
+	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	verdicts := []CriticVerdict{
+		// Task 1: passes on attempt 1
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "t1",
+			Verdict:          VerdictPass,
+			Attempt:          1,
+			DiffSHA:          strings.Repeat("a", 40),
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       1000,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "ok"}},
+			BlockingFindings: []BlockingFinding{},
+			CreatedAt:        now,
+		},
+		// Task 2: fails attempt 1 with anti-falsification catches, passes attempt 2
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "t2",
+			Verdict:          VerdictFail,
+			Attempt:          1,
+			DiffSHA:          strings.Repeat("b", 40),
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       1500,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 1, Summary: "fail"}},
+			BlockingFindings: []BlockingFinding{{Code: FindingOwnershipViolation, File: "a.go", Line: 1, Message: "o", Remediation: "r"}},
+			AntiFalsification: &AntiFalsificationSummary{
+				StaticViolations:    2,
+				OwnershipViolations: 1,
+				RevertCheckRan:      true,
+				RevertCheckPassed:   false,
+				RevertCheckOutcome:  RevertOutcomeFail,
+			},
+			CreatedAt: now,
+		},
+		{
+			SchemaVersion:    VerdictSchemaVersion,
+			TaskID:           "t2",
+			Verdict:          VerdictPass,
+			Attempt:          2,
+			DiffSHA:          strings.Repeat("c", 40),
+			CriticModel:      "gemini-4-neon-high",
+			DurationMs:       2000,
+			EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "ok"}},
+			BlockingFindings: []BlockingFinding{},
+			CreatedAt:        now.Add(time.Minute),
+		},
+	}
+	for _, v := range verdicts {
+		if err := WriteCriticVerdict(workdir, v); err != nil {
+			t.Fatalf("WriteCriticVerdict(%s): %v", v.TaskID, err)
+		}
+	}
+
+	cs := CollectCriticSummary(workdir)
+	if cs == nil {
+		t.Fatal("expected non-nil CriticSummary")
+	}
+	if cs.Runs != 3 || cs.PassCount != 2 || cs.FailCount != 1 {
+		t.Errorf("unexpected counts: %+v", cs)
+	}
+	if cs.FirstPassRatePct != 50.0 {
+		t.Errorf("FirstPassRatePct = %.1f, want 50.0", cs.FirstPassRatePct)
+	}
+	if cs.StaticViolations != 2 || cs.OwnershipViolations != 1 || cs.RevertCheckFailures != 1 {
+		t.Errorf("unexpected anti-falsification catches: %+v", cs)
+	}
+	if cs.TotalDurationMs != 4500 {
+		t.Errorf("TotalDurationMs = %d, want 4500", cs.TotalDurationMs)
+	}
+
+	store := MQStore{
+		SchemaVersion: MQSchemaVersion,
+		BaseBranch:    "main",
+		ActiveBatchID: "batch-2",
+		UpdatedAt:     now,
+		Items: []MQItem{
+			{PRNumber: 1, TaskID: "t1", Branch: "b1", State: MQStateMerged, BatchID: "batch-1", UpdatedAt: now},
+			{PRNumber: 2, TaskID: "t2", Branch: "b2", State: MQStateMerged, BatchID: "batch-1", UpdatedAt: now},
+			{PRNumber: 3, TaskID: "t3", Branch: "b3", State: MQStateEjected, BatchID: "batch-1", EjectReason: "bisect isolated failure", UpdatedAt: now},
+			{PRNumber: 4, TaskID: "t4", Branch: "b4", State: MQStateBatchVerify, BatchID: "batch-2", UpdatedAt: now},
+			{PRNumber: 5, TaskID: "t5", Branch: "b5", State: MQStateQueued, UpdatedAt: now},
+		},
+	}
+	if err := SaveMQStore(workdir, store); err != nil {
+		t.Fatalf("SaveMQStore: %v", err)
+	}
+	ledgerContent := strings.Join([]string{
+		`{"seq":1,"type":"MQ_ENQUEUED","payload":{"pr":1}}`,
+		`{"seq":2,"type":"MQ_FLAKY_RETRY","payload":{"pr":2,"flaky_retry":1}}`,
+		`{"seq":3,"type":"PR_MERGED","payload":{"pr":1}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck", "ledger.jsonl"), []byte(ledgerContent), 0o644); err != nil {
+		t.Fatalf("write ledger.jsonl: %v", err)
+	}
+
+	mq := CollectMQSummary(workdir)
+	if mq == nil {
+		t.Fatal("expected non-nil MQSummary")
+	}
+	if mq.TotalItems != 5 || mq.MergedCount != 2 || mq.EjectedCount != 1 || mq.QueuedCount != 1 {
+		t.Errorf("unexpected MQ counts: %+v", mq)
+	}
+	if mq.ActiveBatch != 1 || mq.MaxBatchSize != 3 || mq.BisectCount != 1 || mq.FlakyRetries != 1 {
+		t.Errorf("unexpected MQ batch/bisect/flaky metrics: %+v", mq)
+	}
+
+	// RenderRetroWithOptions: unchanged when nil, renders sections when populated.
+	baseSwarm := RetroSwarm{
+		CoordConvID: "12345678-abcd",
+		Title:       "Wave 5",
+		Agents: []RetroAgent{
+			{Name: "cto", Role: "cto", Model: "gemini-4-neon-high", Turns: 3, Tools: 5, PeakContext: 12000, CachePct: 80},
+		},
+	}
+	plainOut := RenderRetroWithOptions([]RetroSwarm{baseSwarm}, RetroRenderOptions{})
+	if strings.Contains(plainOut, "Critic Summary") || strings.Contains(plainOut, "Merge Queue Summary") {
+		t.Errorf("expected no Critic/MQ sections when nil:\n%s", plainOut)
+	}
+
+	withTelemetry := baseSwarm
+	withTelemetry.CriticSummary = cs
+	withTelemetry.MQSummary = mq
+	richOut := RenderRetroWithOptions([]RetroSwarm{withTelemetry}, RetroRenderOptions{})
+	for _, want := range []string{"### Critic Summary", "50.0%", "### Merge Queue Summary", "| 5 | 2 | 1 | 1 | 1 | 3 | 1 | 1 |"} {
+		if !strings.Contains(richOut, want) {
+			t.Errorf("expected %q in rendered retro:\n%s", want, richOut)
+		}
+	}
+}

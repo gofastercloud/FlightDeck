@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 type apiCall struct {
@@ -319,5 +320,171 @@ func TestRunReviewFallsBackToRexBlock(t *testing.T) {
 	}
 	if len(gotSessions) != 2 || gotSessions[0] != "block:abc-123" || gotSessions[1] != "block:abc-123" {
 		t.Fatalf("expected runner to receive REX_BLOCK as session, got %v", gotSessions)
+	}
+}
+
+func TestBuildReviewCommand_CriticAndMQModes(t *testing.T) {
+	lookPath := func(string) (string, error) { return "", errors.New("not found") }
+
+	// MQ mode
+	label, cmd, err := buildReviewCommand(ReviewOptions{
+		Mode:    ReviewModeMQ,
+		SelfBin: "/usr/local/bin/flightdeck",
+	}, lookPath)
+	if err != nil {
+		t.Fatalf("ReviewModeMQ failed: %v", err)
+	}
+	if label != "review:mq" {
+		t.Fatalf("ReviewModeMQ label = %q, want review:mq", label)
+	}
+	if !reflect.DeepEqual(cmd, []string{"/usr/local/bin/flightdeck", "mq", "status"}) {
+		t.Fatalf("ReviewModeMQ cmd = %v", cmd)
+	}
+
+	// Critic mode when no verdicts exist
+	emptyDir := t.TempDir()
+	label, cmd, err = buildReviewCommand(ReviewOptions{
+		Mode:    ReviewModeCritic,
+		Workdir: emptyDir,
+	}, lookPath)
+	if err != nil {
+		t.Fatalf("ReviewModeCritic empty failed: %v", err)
+	}
+	if label != "review:critic" || len(cmd) != 3 || !strings.Contains(cmd[2], "No critic verdicts found") {
+		t.Fatalf("unexpected empty critic cmd: label=%q cmd=%v", label, cmd)
+	}
+
+	// Critic mode with multiple verdicts -> picks newest
+	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	older := CriticVerdict{
+		SchemaVersion:    VerdictSchemaVersion,
+		TaskID:           "builder-1",
+		Verdict:          VerdictFail,
+		Attempt:          1,
+		DiffSHA:          strings.Repeat("a", 40),
+		HeadSHA:          "head-1",
+		CriticModel:      "gemini-4-neon-high",
+		DurationMs:       500,
+		EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 1, Summary: "fail"}},
+		BlockingFindings: []BlockingFinding{{Code: FindingCheckFailed, File: "x.go", Line: 10, Message: "boom", Remediation: "fix it"}},
+		CreatedAt:        now.Add(-time.Minute),
+	}
+	newer := CriticVerdict{
+		SchemaVersion:    VerdictSchemaVersion,
+		TaskID:           "builder-1",
+		Verdict:          VerdictPass,
+		Attempt:          2,
+		DiffSHA:          strings.Repeat("b", 40),
+		HeadSHA:          "head-2",
+		CriticModel:      "gemini-4-neon-high",
+		DurationMs:       800,
+		EvidenceCommands: []EvidenceCommand{{Command: "go test ./...", ExitCode: 0, Summary: "ok"}},
+		BlockingFindings: []BlockingFinding{},
+		AntiFalsification: &AntiFalsificationSummary{
+			StaticViolations:    0,
+			OwnershipViolations: 0,
+			RevertCheckRan:      true,
+			RevertCheckPassed:   true,
+			RevertCheckOutcome:  RevertOutcomePass,
+		},
+		CreatedAt: now,
+	}
+	if err := WriteCriticVerdict(emptyDir, older); err != nil {
+		t.Fatalf("WriteCriticVerdict older: %v", err)
+	}
+	if err := WriteCriticVerdict(emptyDir, newer); err != nil {
+		t.Fatalf("WriteCriticVerdict newer: %v", err)
+	}
+
+	label, cmd, err = buildReviewCommand(ReviewOptions{
+		Mode:    ReviewModeCritic,
+		Workdir: emptyDir,
+	}, lookPath)
+	if err != nil {
+		t.Fatalf("ReviewModeCritic failed: %v", err)
+	}
+	if label != "review:critic" {
+		t.Fatalf("label = %q, want review:critic", label)
+	}
+	if len(cmd) != 3 || !strings.Contains(cmd[2], "CRITIC VERDICT: PASS") || !strings.Contains(cmd[2], "attempt=2") {
+		t.Fatalf("expected latest verdict PASS in critic cmd, got %v", cmd)
+	}
+
+	// Builder mode with matching verdict -> surfaces verdict alongside git status/diff
+	bLabel, bCmd, err := buildReviewCommand(ReviewOptions{
+		Mode:    ReviewModeBuilder,
+		Builder: "builder-1",
+		Workdir: emptyDir,
+	}, lookPath)
+	if err != nil {
+		t.Fatalf("ReviewModeBuilder failed: %v", err)
+	}
+	if bLabel != "review:builder-builder-1" {
+		t.Fatalf("builder label = %q", bLabel)
+	}
+	if len(bCmd) != 3 || !strings.Contains(bCmd[2], "git status && git diff --stat") || !strings.Contains(bCmd[2], "CRITIC VERDICT: PASS") {
+		t.Fatalf("expected builder cmd with critic verdict, got %v", bCmd)
+	}
+
+	// Builder mode without verdict -> unchanged command
+	bLabel2, bCmd2, err := buildReviewCommand(ReviewOptions{
+		Mode:    ReviewModeBuilder,
+		Builder: "builder-no-verdict",
+		Workdir: emptyDir,
+	}, lookPath)
+	if err != nil {
+		t.Fatalf("ReviewModeBuilder without verdict failed: %v", err)
+	}
+	if bLabel2 != "review:builder-builder-no-verdict" || !reflect.DeepEqual(bCmd2, []string{"sh", "-c", "git status && git diff --stat"}) {
+		t.Fatalf("unexpected builder cmd without verdict: %v", bCmd2)
+	}
+}
+
+func TestFindReviewTarget_MatchesCriticAndMQ(t *testing.T) {
+	for _, lbl := range []string{"review:critic", "review:mq"} {
+		view := rexViewResponse{
+			ActiveWindowID: "win-1",
+			Windows: []struct {
+				WindowID string `json:"window_id"`
+				Layers   []struct {
+					LayerID string     `json:"layer_id"`
+					Kind    string     `json:"kind"`
+					State   string     `json:"state"`
+					Bounds  [4]float64 `json:"bounds"`
+					Blocks  []struct {
+						BlockID string `json:"block_id"`
+						Label   string `json:"label"`
+					} `json:"blocks"`
+				} `json:"layers"`
+			}{
+				{
+					WindowID: "win-1",
+					Layers: []struct {
+						LayerID string     `json:"layer_id"`
+						Kind    string     `json:"kind"`
+						State   string     `json:"state"`
+						Bounds  [4]float64 `json:"bounds"`
+						Blocks  []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						} `json:"blocks"`
+					}{
+						{
+							LayerID: "layer-float",
+							Kind:    "floating",
+							State:   "normal",
+							Blocks: []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							}{{BlockID: "b1", Label: lbl}},
+						},
+					},
+				},
+			},
+		}
+		winID, target := findReviewTarget(view)
+		if winID != "win-1" || target == nil || target.LayerID != "layer-float" {
+			t.Fatalf("findReviewTarget(%s) failed: winID=%q target=%+v", lbl, winID, target)
+		}
 	}
 }
