@@ -1,6 +1,7 @@
 package flightdeck
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -538,5 +539,64 @@ func TestCollectRetroPerCTOBreakdown(t *testing.T) {
 		if !strings.Contains(md, want) {
 			t.Errorf("rendered Markdown missing %q:\n%s", want, md)
 		}
+	}
+}
+
+func TestRetroReportJSONRoundTrip(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	want := RetroReport{
+		GeneratedAt: now,
+		Backend:     "agy",
+		Workdir:     "/tmp/repo-a",
+		Swarms: []RetroSwarm{
+			{
+				CoordConvID: "coord-123",
+				Title:       "Test Swarm",
+				UpdatedAt:   now,
+				BoardHead:   42,
+				Agents: []RetroAgent{
+					{
+						Name:            "cto",
+						Role:            "worker",
+						Model:           "gemini-4-neon-high",
+						WorkspaceMode:   "inherit",
+						AddedBy:         "coordinator",
+						Turns:           5,
+						Tools:           12,
+						InputTokens:     1000,
+						CacheReadTokens: 9000,
+						OutputTokens:    500,
+						PeakContext:     10000,
+						LastContext:     8000,
+						CachePct:        90,
+						Errors:          1,
+						Compactions:     0,
+						BoardPosts:      3,
+						RepoEdits:       0,
+						Flags:           []string{"high-errors"},
+					},
+				},
+			},
+		},
+	}
+
+	data, err := json.Marshal(want)
+	if err != nil {
+		t.Fatalf("json.Marshal(RetroReport): %v", err)
+	}
+	var got RetroReport
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("json.Unmarshal(RetroReport): %v", err)
+	}
+	if !got.GeneratedAt.Equal(want.GeneratedAt) || got.Backend != want.Backend || got.Workdir != want.Workdir {
+		t.Fatalf("top-level mismatch: got=%+v want=%+v", got, want)
+	}
+	if len(got.Swarms) != 1 || got.Swarms[0].CoordConvID != "coord-123" || len(got.Swarms[0].Agents) != 1 {
+		t.Fatalf("swarms mismatch: got=%+v", got.Swarms)
+	}
+	gotAgent := got.Swarms[0].Agents[0]
+	wantAgent := want.Swarms[0].Agents[0]
+	if gotAgent.Name != wantAgent.Name || gotAgent.CachePct != wantAgent.CachePct || len(gotAgent.Flags) != 1 || gotAgent.Flags[0] != "high-errors" {
+		t.Fatalf("agent mismatch: got=%+v want=%+v", gotAgent, wantAgent)
 	}
 }

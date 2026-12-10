@@ -348,6 +348,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck clip --set",
 		"flightdeck fleet read --unread --mark-read",
 		"flightdeck fleet board",
+		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
 		"leader `b`",
 		"zero-clobber",
 	} {
@@ -389,6 +390,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck clip --set",
 		"flightdeck fleet read --unread --mark-read",
 		"flightdeck fleet board",
+		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
 		"leader `b`",
 		"zero-clobber",
 	} {
@@ -436,6 +438,7 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"flightdeck fleet status",
 		"flightdeck fleet dash",
 		"flightdeck fleet send",
+		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
 		"Master-repo GitHub Issues",
 		"gh issue",
 		"roadmap",

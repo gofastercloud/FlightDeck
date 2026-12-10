@@ -490,6 +490,7 @@ func main() {
 		defaultCwd, _ := os.Getwd()
 		cwd := fs.String("cwd", defaultCwd, "scope retro to swarms touching this working directory")
 		all := fs.Bool("all", false, "include swarms across all workspaces (disables --cwd scoping)")
+		jsonOut := fs.Bool("json", false, "output RetroReport as JSON")
 		_ = fs.Parse(args)
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
 		if err != nil {
@@ -510,6 +511,28 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
 			os.Exit(1)
+		}
+		if *jsonOut {
+			if swarms == nil {
+				swarms = []flightdeck.RetroSwarm{}
+			}
+			workdir := *cwd
+			if *all {
+				workdir = ""
+			}
+			report := flightdeck.RetroReport{
+				GeneratedAt: time.Now().UTC(),
+				Backend:     string(backend),
+				Workdir:     workdir,
+				Swarms:      swarms,
+			}
+			data, err := json.MarshalIndent(report, "", "  ")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck retro: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
 		}
 		fmt.Print(flightdeck.RenderRetro(swarms))
 
@@ -753,7 +776,8 @@ Subcommands:
   send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
-  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)`)
+  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)
+  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only)`)
 }
 
 func runFleetCmd(args []string) {
@@ -791,6 +815,43 @@ func runFleetCmd(args []string) {
 			return
 		}
 		fmt.Print(flightdeck.RenderFleetStatus(report))
+
+	case "retro":
+		fs := flag.NewFlagSet("fleet retro", flag.ExitOnError)
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		lastFlag := fs.Int("last", 3, "number of recent swarms per session to include")
+		jsonOut := fs.Bool("json", false, "output FleetRetroReport as JSON")
+		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
+		_ = fs.Parse(rest)
+
+		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet retro: %v\n", err)
+			os.Exit(1)
+		}
+		if project == "" {
+			fmt.Fprintln(os.Stderr, "flightdeck fleet retro: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			os.Exit(1)
+		}
+		report, err := flightdeck.CollectFleetRetro(flightdeck.FleetRetroOptions{
+			Project:   project,
+			Last:      *lastFlag,
+			LocalOnly: *localOnly,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "flightdeck fleet retro: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonOut {
+			data, err := json.MarshalIndent(report, "", "  ")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "flightdeck fleet retro: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(string(data))
+			return
+		}
+		fmt.Print(flightdeck.RenderFleetRetro(report))
 
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)

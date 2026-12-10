@@ -347,6 +347,7 @@ type FleetSession struct {
 	SessionID      string   `json:"session_id,omitempty"`
 	Project        string   `json:"project,omitempty"`
 	Role           string   `json:"role"` // "orchestrator" or "pm"
+	Backend        string   `json:"backend,omitempty"`
 	Workspace      string   `json:"workspace,omitempty"`
 	Repos          []string `json:"repos,omitempty"`
 	State          string   `json:"state"` // approval_needed | error | working | bg-cmd | waiting | idle
@@ -534,6 +535,7 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 			}
 			fs.Workspace = meta.Workspace
 			fs.Repos = append([]string(nil), meta.Repos...)
+			fs.Backend = meta.Backend
 			backend = meta.Backend
 		}
 
@@ -555,6 +557,9 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 			if raw, err := runner.BlockMethod(host, rs.Label, agentsID, "program_resume_records"); err == nil {
 				applyResumeRecords(&fs, &backend, raw)
 			}
+		}
+		if fs.Backend == "" && backend != "" {
+			fs.Backend = backend
 		}
 
 		if host == "local" {

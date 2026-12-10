@@ -1,0 +1,278 @@
+package flightdeck
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeFleetRetroRunner struct {
+	reports map[string]RetroReport
+	errs    map[string]error
+	calls   []string
+}
+
+func (f *fakeFleetRetroRunner) CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error) {
+	key := host + "/" + session
+	f.calls = append(f.calls, key)
+	if err := f.errs[key]; err != nil {
+		return RetroReport{}, err
+	}
+	if rep, ok := f.reports[key]; ok {
+		return rep, nil
+	}
+	return RetroReport{}, nil
+}
+
+func TestCollectFleetRetro_RequiresProject(t *testing.T) {
+	_, err := CollectFleetRetro(FleetRetroOptions{})
+	if err == nil || !strings.Contains(err.Error(), "project is required") {
+		t.Fatalf("expected project required error, got %v", err)
+	}
+}
+
+func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+	repoCore := filepath.Join(t.TempDir(), "core")
+	repoUI := filepath.Join(t.TempDir(), "ui")
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Local sessions: PM (sharing repoCore) + CoS (FD-Core on repoCore).
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-PM-Alpha",
+		Project:   "Alpha",
+		Role:      "pm",
+		Workspace: repoCore,
+		Backend:   "agy",
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-Core",
+		Project:   "Alpha",
+		Role:      "orchestrator",
+		Workspace: repoCore,
+		Backend:   "agy",
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Local swarm under brainDir touching repoCore.
+	writeSwarmFixture(t, brainDir, "coord-core", `{
+  "title": "Core Epic",
+  "members": {
+    "coordinator": {"conversation_id": "coord-core", "role": "coordinator", "workspace_mode": "inherit"},
+    "cto": {"conversation_id": "cto-core-conv", "role": "worker", "applied_model": "gemini-4-neon-high", "added_by": "coordinator"},
+    "builder-1": {"conversation_id": "b1-core-conv", "role": "worker", "workspace_mode": "share", "workspace": "`+filepath.ToSlash(repoCore)+`", "added_by": "cto"}
+  }
+}`, "", now)
+	writeTranscriptFixture(t, brainDir, "cto-core-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":300,"tool_calls":[{"name":"swarm","args":{}}]}`, now)
+	writeTranscriptFixture(t, brainDir, "b1-core-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000,"output_tokens":500,"tool_calls":[{"name":"edit_file","args":{}},{"name":"run_command","args":{}}]}`, now)
+
+	// Fleet Board messages for Alpha.
+	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "Dispatch issue #1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-Core", "FD-PM-Alpha", "[status] on_track"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-UI", "FD-PM-Alpha", "[blocked] waiting on API"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendFleetMessage("Alpha", "FD-Core", "FD-PM-Alpha", "[done] PR #12 merged"); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"mac-studio", "offline-box"},
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s-pm", Label: "FD-PM-Alpha"},
+				{SessionID: "s-core", Label: "FD-Core"},
+			},
+			"mac-studio": {
+				{SessionID: "s-ui", Label: "FD-UI"},
+			},
+		},
+		sessionErr: map[string]error{
+			"offline-box": errors.New("dial tcp timeout"),
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"mac-studio": {
+				"FD-UI": {
+					Session:   "FD-UI",
+					Project:   "Alpha",
+					Role:      "orchestrator",
+					Workspace: repoUI,
+					Backend:   "claude",
+				},
+			},
+		},
+	}
+
+	retroRunner := &fakeFleetRetroRunner{
+		reports: map[string]RetroReport{
+			"mac-studio/FD-UI": {
+				GeneratedAt: now,
+				Backend:     "claude",
+				Workdir:     repoUI,
+				Swarms: []RetroSwarm{
+					{
+						CoordConvID: "ui-team",
+						UpdatedAt:   now,
+						Agents: []RetroAgent{
+							{
+								Name:            "cto-2",
+								Role:            "cto",
+								Tools:           4,
+								InputTokens:     5000,
+								CacheReadTokens: 15000,
+								PeakContext:     20000,
+								Errors:          1,
+								Compactions:     1,
+								Flags:           []string{"high-errors"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	report, err := CollectFleetRetro(FleetRetroOptions{
+		Project:     "Alpha",
+		Last:        3,
+		Runner:      runner,
+		RetroRunner: retroRunner,
+		StateDir:    stateDir,
+		BrainDir:    brainDir,
+		ClaudeDir:   claudeDir,
+	})
+	if err != nil {
+		t.Fatalf("CollectFleetRetro error: %v", err)
+	}
+
+	if report.Project != "Alpha" || report.Last != 3 {
+		t.Fatalf("unexpected header: %+v", report)
+	}
+	if len(report.Sessions) != 3 {
+		t.Fatalf("expected 3 sessions, got %d: %+v", len(report.Sessions), report.Sessions)
+	}
+
+	bySess := map[string]FleetRetroSession{}
+	for _, s := range report.Sessions {
+		bySess[s.Session] = s
+	}
+
+	// Pure PM must have 0 swarms/tools even though it shares repoCore with FD-Core.
+	pm := bySess["FD-PM-Alpha"]
+	if pm.Role != "pm" || pm.SwarmCount != 0 || pm.Tools != 0 {
+		t.Fatalf("PM session should have 0 swarms/tools (no sibling duplication): %+v", pm)
+	}
+
+	core := bySess["FD-Core"]
+	if core.SwarmCount != 1 || core.Tools != 3 || core.CachePct != 90 || core.PeakCTOCtx != 10000 {
+		t.Fatalf("unexpected FD-Core metrics: %+v", core)
+	}
+
+	ui := bySess["FD-UI"]
+	if ui.Host != "mac-studio" || ui.SwarmCount != 1 || ui.Tools != 4 || ui.Errors != 1 || ui.Compactions != 1 || ui.CachePct != 75 || ui.PeakCTOCtx != 20000 {
+		t.Fatalf("unexpected FD-UI metrics: %+v", ui)
+	}
+
+	// Rollup totals: 3 sessions, 2 swarms, 7 tools, 1 error, 1 compaction, peak CTO 20000, cache (27000+15000)/(30000+20000)=84%.
+	r := report.Rollup
+	if r.TotalSessions != 3 || r.TotalSwarms != 2 || r.TotalTools != 7 || r.TotalErrors != 1 || r.TotalCompactions != 1 || r.PeakCTOContext != 20000 || r.CachePct != 84 {
+		t.Fatalf("unexpected rollup: %+v", r)
+	}
+
+	// Fleet Board telemetry.
+	b := report.Board
+	if b.TotalMessages != 4 || b.PMDispatches != 1 || b.StatusCount != 1 || b.BlockedCount != 1 || b.DoneCount != 1 || b.UnreadForPM != 3 {
+		t.Fatalf("unexpected board telemetry: %+v", b)
+	}
+
+	// Unreachable host recorded.
+	if len(report.UnreachableHosts) != 1 || report.UnreachableHosts[0].Host != "offline-box" {
+		t.Fatalf("expected offline-box unreachable, got %+v", report.UnreachableHosts)
+	}
+
+	// Verify RenderFleetRetro output.
+	md := RenderFleetRetro(report)
+	for _, want := range []string{
+		"## FLEET RETRO — Alpha",
+		"3 sessions | 2 swarms | 7 tools | 1 errors | 84% cache | peak CTO ctx 20k | 1 compactions",
+		"| FD-PM-Alpha | local | pm | 0 | 0 | 0 | 0% | 0 | 0 | - |",
+		"| FD-Core | local | orchestrator | 1 | 3 | 0 | 90% | 10k | 0 | - |",
+		"| FD-UI | mac-studio | orchestrator | 1 | 4 | 1 | 75% | 20k | 1 | high-errors |",
+		"Total: 4 msgs | PM dispatches: 1 | [done]: 1 | [status]: 1 | [blocked]/[escalate]: 1 | Unread (PM): 3",
+		"### Notable Anomalies & Role-Adherence Flags",
+		"`FD-UI` (mac-studio): high-errors",
+		"### Unreachable Hosts",
+		"`offline-box`: dial tcp timeout",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderFleetRetro missing %q:\n%s", want, md)
+		}
+	}
+
+	// Verify JSON round-trip.
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal(FleetRetroReport): %v", err)
+	}
+	var decoded FleetRetroReport
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(FleetRetroReport): %v", err)
+	}
+	if decoded.Project != report.Project || len(decoded.Sessions) != 3 || decoded.Board.TotalMessages != 4 {
+		t.Fatalf("JSON round-trip mismatch: %+v", decoded)
+	}
+}
+
+func TestCollectFleetRetro_RemoteErrorDegradesGracefully(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	runner := &fakeFleetRunner{
+		hosts: []string{"mac-mini"},
+		sessions: map[string][]RexSessionInfo{
+			"mac-mini": {{SessionID: "s-api", Label: "FD-API"}},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"mac-mini": {
+				"FD-API": {Session: "FD-API", Project: "Beta", Role: "orchestrator", Workspace: "/srv/api"},
+			},
+		},
+	}
+	retroRunner := &fakeFleetRetroRunner{
+		errs: map[string]error{
+			"mac-mini/FD-API": errors.New("rex cp failed"),
+		},
+	}
+
+	report, err := CollectFleetRetro(FleetRetroOptions{
+		Project:     "Beta",
+		Runner:      runner,
+		RetroRunner: retroRunner,
+		StateDir:    t.TempDir(),
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("expected graceful degradation, got error: %v", err)
+	}
+	if len(report.Sessions) != 1 || !strings.Contains(report.Sessions[0].Error, "rex cp failed") {
+		t.Fatalf("expected session error recorded, got %+v", report.Sessions)
+	}
+	md := RenderFleetRetro(report)
+	if !strings.Contains(md, "retro collection failed: rex cp failed") {
+		t.Errorf("expected error in anomalies section:\n%s", md)
+	}
+}
