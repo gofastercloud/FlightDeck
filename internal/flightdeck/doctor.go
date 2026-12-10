@@ -1040,7 +1040,7 @@ func checkRexLuaModule(home, xdgConfigHome string) CheckResult {
 		return CheckResult{
 			Name:   "rex lua module",
 			Status: CheckWarn,
-			Detail: fmt.Sprintf("missing %s (optional; run flightdeck install)", path),
+			Detail: fmt.Sprintf("missing %s (optional; run bsq install)", path),
 		}
 	}
 	return CheckResult{Name: "rex lua module", Status: CheckPass, Detail: path}

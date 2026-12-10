@@ -72,7 +72,7 @@ func Render(s Snapshot, opts RenderOptions) string {
 func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	title := opts.Session
 	if title == "" {
-		title = "FlightDeck"
+		title = "BorderSquirrel"
 	}
 	if opts.YOLO && maxW < 45 {
 		title = truncate(title, maxInt(4, maxW-18))

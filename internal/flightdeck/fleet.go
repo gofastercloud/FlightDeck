@@ -1451,9 +1451,9 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 	var b strings.Builder
 	if len(report.Sessions) == 0 {
 		if report.Project != "" {
-			fmt.Fprintf(&b, "No active FlightDeck sessions for project %q.\n", report.Project)
+			fmt.Fprintf(&b, "No active BorderSquirrel sessions for project %q.\n", report.Project)
 		} else {
-			b.WriteString("No active FlightDeck sessions.\n")
+			b.WriteString("No active BorderSquirrel sessions.\n")
 		}
 		writeUnreachablePlain(&b, report.UnreachableHosts)
 		writeWarningsPlain(&b, report.Warnings)
@@ -1650,7 +1650,7 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 	b.WriteString("\033[2m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(report.Sessions) == 0 {
-		b.WriteString("\033[2m" + truncateFleetCol("No active FlightDeck sessions.", width) + "\033[0m\n")
+		b.WriteString("\033[2m" + truncateFleetCol("No active BorderSquirrel sessions.", width) + "\033[0m\n")
 	} else {
 		rowFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%s",
 			cols.host, cols.session, cols.role, cols.state, cols.agents, cols.prs, cols.tests)

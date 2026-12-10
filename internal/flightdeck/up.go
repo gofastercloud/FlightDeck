@@ -252,7 +252,7 @@ func ResolveUpBackend(opts BackendDetectOptions) (Backend, error) {
 	case !hasAgy && hasClaude:
 		return BackendClaude, nil
 	case !hasAgy && !hasClaude:
-		return "", errors.New("no supported agent CLI found in PATH: install Google Antigravity (agy) or Claude Code (claude) and re-run flightdeck up")
+		return "", errors.New("no supported agent CLI found in PATH: install Google Antigravity (agy) or Claude Code (claude) and re-run bsq up")
 	default:
 		// Both are installed.
 		if !isTTY() {
@@ -277,8 +277,8 @@ func ResolveUpBackend(opts BackendDetectOptions) (Backend, error) {
 }
 
 // RexInitLuaTip is the single-line tip printed when ~/.config/rex/init.lua
-// is missing or does not require("flightdeck").
-const RexInitLuaTip = `Tip: add require("flightdeck") to ~/.config/rex/init.lua and run rex config reload for ctrl+alt+d shortcuts`
+// is missing or does not require("bordersquirrel") (or legacy "flightdeck").
+const RexInitLuaTip = `Tip: add require("bordersquirrel") to ~/.config/rex/init.lua and run rex config reload for ctrl+alt+d shortcuts`
 
 // NeedsBackendInstall reports whether FlightDeck hooks, CoS/PM rules, or the
 // Rex Lua module are missing for the chosen backend.
@@ -342,7 +342,8 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 	}
 	initPath := filepath.Join(RexConfigDir(home, xdgConfigHome), "init.lua")
 	data, err := readFile(initPath)
-	if err != nil || !strings.Contains(string(data), "flightdeck") {
+	text := string(data)
+	if err != nil || (!strings.Contains(text, "bordersquirrel") && !strings.Contains(text, "flightdeck")) {
 		fmt.Fprintln(w, RexInitLuaTip)
 	}
 }
@@ -1328,9 +1329,9 @@ func RunListWithOptions(opts ListOptions) error {
 	}
 	if found == 0 {
 		if opts.Project != "" {
-			fmt.Printf("No active FlightDeck sessions for project %q.\n", opts.Project)
+			fmt.Printf("No active BorderSquirrel sessions for project %q.\n", opts.Project)
 		} else {
-			fmt.Println("No active FlightDeck sessions.")
+			fmt.Println("No active BorderSquirrel sessions.")
 		}
 	}
 	return nil
@@ -1389,8 +1390,8 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "FlightDeck Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
-		fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
+		fmt.Fprintf(stdout, "BorderSquirrel Claude Code hooks registered in %s (binary: %s)\n", filepath.Join(home, ".claude", "settings.json"), selfBin)
+		fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"bordersquirrel\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 		return nil
 	}
 
@@ -1458,8 +1459,8 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 		return err
 	}
 
-	fmt.Fprintf(stdout, "FlightDeck hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
-	fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"flightdeck\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
+	fmt.Fprintf(stdout, "BorderSquirrel hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
+	fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"bordersquirrel\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 	return nil
 }
 

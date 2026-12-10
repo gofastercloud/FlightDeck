@@ -16,57 +16,79 @@ func TestRexLuaModuleContents(t *testing.T) {
 	if strings.TrimSpace(RexLuaModule) == "" {
 		t.Fatal("embedded RexLuaModule is empty")
 	}
+	if strings.TrimSpace(RexLuaCompatModule) == "" {
+		t.Fatal("embedded RexLuaCompatModule is empty")
+	}
+	if !strings.Contains(RexLuaCompatModule, `return require("bordersquirrel")`) {
+		t.Fatal("RexLuaCompatModule must forward to bordersquirrel")
+	}
 
+	if !strings.Contains(RexLuaModule, `rex.set("resume.trust.bordersquirrel"`) {
+		t.Fatal("RexLuaModule missing resume.trust.bordersquirrel registration")
+	}
 	if !strings.Contains(RexLuaModule, `rex.set("resume.trust.flightdeck"`) {
 		t.Fatal("RexLuaModule missing resume.trust.flightdeck registration")
 	}
 
-	// Ensure all flags from rexosc.FlightDeckResumeTrustLua are present in flightdeck.lua.
+	// Ensure all flags from both BorderSquirrelResumeTrustLua and FlightDeckResumeTrustLua
+	// are present in bordersquirrel.lua.
 	flagRe := regexp.MustCompile(`\["(--[a-z0-9-]+)"\]`)
-	for _, m := range flagRe.FindAllStringSubmatch(rexosc.FlightDeckResumeTrustLua, -1) {
-		flag := m[1]
-		if !strings.Contains(RexLuaModule, `["`+flag+`"]`) {
-			t.Errorf("RexLuaModule missing resume trust flag %q from FlightDeckResumeTrustLua", flag)
+	for _, snippet := range []string{rexosc.BorderSquirrelResumeTrustLua, rexosc.FlightDeckResumeTrustLua} {
+		for _, m := range flagRe.FindAllStringSubmatch(snippet, -1) {
+			flag := m[1]
+			if !strings.Contains(RexLuaModule, `["`+flag+`"]`) {
+				t.Errorf("RexLuaModule missing resume trust flag %q", flag)
+			}
 		}
 	}
 
 	expectedActions := []string{
-		"flightdeck_escalations",
-		"flightdeck_workspaces",
-		"flightdeck_launch_yolo",
-		"flightdeck_refresh_tests",
-		"flightdeck_refresh_prs",
-		"flightdeck_refresh_issues",
-		"flightdeck_refresh_all",
-		"flightdeck_review_toggle",
-		"flightdeck_review_close",
-		"flightdeck_rotate_cto",
-		"flightdeck_clip_drawer",
-		"flightdeck_clip_last_response",
-		"flightdeck_fleet_board",
-		"flightdeck_reset_orchestrator",
-		"flightdeck_promote_project",
-		"flightdeck_shortcuts",
+		"bordersquirrel_escalations",
+		"bordersquirrel_workspaces",
+		"bordersquirrel_launch_yolo",
+		"bordersquirrel_refresh_tests",
+		"bordersquirrel_refresh_prs",
+		"bordersquirrel_refresh_issues",
+		"bordersquirrel_refresh_all",
+		"bordersquirrel_review_toggle",
+		"bordersquirrel_review_close",
+		"bordersquirrel_rotate_cto",
+		"bordersquirrel_clip_drawer",
+		"bordersquirrel_clip_last_response",
+		"bordersquirrel_fleet_board",
+		"bordersquirrel_reset_orchestrator",
+		"bordersquirrel_promote_project",
+		"bordersquirrel_shortcuts",
 	}
 	for _, action := range expectedActions {
 		if !strings.Contains(RexLuaModule, `name = "`+action+`"`) {
-			t.Errorf("RexLuaModule missing action %q", action)
+			t.Errorf("RexLuaModule missing canonical action %q", action)
+		}
+		legacy := strings.Replace(action, "bordersquirrel_", "flightdeck_", 1)
+		if !strings.Contains(RexLuaModule, `"`+legacy+`"`) {
+			t.Errorf("RexLuaModule missing legacy alias %q", legacy)
 		}
 	}
 
 	for _, needle := range []string{
+		`local bsq_bin = "bsq"`,
 		`["--project"]`,
 		`["--yolo"]`,
 		`"--yolo"`,
 		`"__new_yolo__"`,
-		`rex.bind("flightdeck/y", "flightdeck_launch_yolo")`,
-		`rex.bind("flightdeck/s", "flightdeck_clip_drawer")`,
-		`rex.bind("flightdeck/l", "flightdeck_clip_last_response")`,
-		`rex.bind("flightdeck/b", "flightdeck_fleet_board")`,
-		`rex.bind("flightdeck/i", "flightdeck_refresh_issues")`,
-		`rex.bind("flightdeck/o", "flightdeck_reset_orchestrator")`,
-		`rex.bind("flightdeck/h", "flightdeck_shortcuts")`,
-		`title = "FlightDeck: Keyboard Shortcuts…"`,
+		`category = "BorderSquirrel"`,
+		`title = "BorderSquirrel: Keyboard Shortcuts…"`,
+		`os.getenv("BSQ_SESSION")`,
+		`os.getenv("FLIGHTDECK_SESSION")`,
+		`rex.bind(mode_name .. "/y", "bordersquirrel_launch_yolo")`,
+		`rex.bind(mode_name .. "/s", "bordersquirrel_clip_drawer")`,
+		`rex.bind(mode_name .. "/l", "bordersquirrel_clip_last_response")`,
+		`rex.bind(mode_name .. "/b", "bordersquirrel_fleet_board")`,
+		`rex.bind(mode_name .. "/i", "bordersquirrel_refresh_issues")`,
+		`rex.bind(mode_name .. "/o", "bordersquirrel_reset_orchestrator")`,
+		`rex.bind(mode_name .. "/h", "bordersquirrel_shortcuts")`,
+		`bind_mode_keys("bordersquirrel")`,
+		`bind_mode_keys("flightdeck")`,
 		`current_resume_dir`,
 		`discover_repos`,
 		`"~/Code"`,
@@ -80,7 +102,9 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`r.ok`,
 		`r.stderr`,
 		`r.stdout`,
-		`"FlightDeck Launch Failed"`,
+		`"BorderSquirrel Launch Failed"`,
+		`"BorderSquirrel Promote Failed"`,
+		`"BorderSquirrel Workspaces"`,
 		`error(`,
 	} {
 		if !strings.Contains(RexLuaModule, needle) {
@@ -95,8 +119,8 @@ func TestRexLuaModuleContents(t *testing.T) {
 		t.Error(`RexLuaModule must not contain legacy default leader "alt+cmd+d"`)
 	}
 
-	if !strings.Contains(RexLuaModule, `rex.mode("flightdeck", { exclusive = true })`) {
-		t.Error(`RexLuaModule missing rex.mode("flightdeck", { exclusive = true })`)
+	if !strings.Contains(RexLuaModule, `rex.mode(mode_name, { exclusive = true })`) {
+		t.Error(`RexLuaModule missing rex.mode(mode_name, { exclusive = true })`)
 	}
 
 	for _, forbidden := range []string{"io.popen", "os.execute", "pcall(", "xpcall(", "com.superlogical.terminal.input", "prompt =", "default ="} {
@@ -134,12 +158,13 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 	home := t.TempDir()
 	xdg := filepath.Join(t.TempDir(), "xdg")
 
-	// Case 1: init.lua absent — InstallRexLuaModule must not create it.
+	// Case 1: init.lua absent — InstallRexLuaModule must install both
+	// bordersquirrel.lua and the flightdeck.lua compat shim without creating init.lua.
 	dst, err := InstallRexLuaModule(home, xdg)
 	if err != nil {
 		t.Fatalf("InstallRexLuaModule failed: %v", err)
 	}
-	wantDst := filepath.Join(xdg, "rex", "flightdeck.lua")
+	wantDst := filepath.Join(xdg, "rex", "bordersquirrel.lua")
 	if dst != wantDst {
 		t.Fatalf("dst = %q, want %q", dst, wantDst)
 	}
@@ -150,6 +175,16 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 	if string(got) != RexLuaModule {
 		t.Fatalf("installed module content mismatch")
 	}
+
+	compatDst := filepath.Join(xdg, "rex", "flightdeck.lua")
+	gotCompat, err := os.ReadFile(compatDst)
+	if err != nil {
+		t.Fatalf("read installed compat module: %v", err)
+	}
+	if string(gotCompat) != RexLuaCompatModule {
+		t.Fatalf("installed compat module content mismatch")
+	}
+
 	initPath := filepath.Join(xdg, "rex", "init.lua")
 	if _, err := os.Stat(initPath); !os.IsNotExist(err) {
 		t.Fatalf("InstallRexLuaModule must not create %s", initPath)
@@ -172,7 +207,7 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 	}
 }
 
-func TestRexConfigCheckFlightDeckLua(t *testing.T) {
+func TestRexConfigCheckBorderSquirrelLua(t *testing.T) {
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("rex binary not in PATH; skipping live rex config check")
 	}
@@ -182,16 +217,22 @@ func TestRexConfigCheckFlightDeckLua(t *testing.T) {
 		initLua string
 	}{
 		{
-			name: "default_leader",
-			initLua: `local fd = require("flightdeck")
-fd.set_resume_dir("~/Code")
+			name: "default_leader_bordersquirrel",
+			initLua: `local bsq = require("bordersquirrel")
+bsq.set_resume_dir("~/Code")
 `,
 		},
 		{
 			name: "custom_leader_override",
+			initLua: `local bsq = require("bordersquirrel")
+bsq.set_resume_dir("~/Code")
+bsq.set_leader("ctrl+cmd+d")
+`,
+		},
+		{
+			name: "legacy_flightdeck_compat_shim",
 			initLua: `local fd = require("flightdeck")
 fd.set_resume_dir("~/Code")
-fd.set_leader("ctrl+cmd+d")
 `,
 		},
 	}
@@ -229,14 +270,14 @@ fd.set_leader("ctrl+cmd+d")
 			if !report.Exists {
 				t.Fatal("expected exists=true")
 			}
-			if len(report.Actions) != 16 {
-				t.Errorf("expected 16 actions, got %d", len(report.Actions))
+			if len(report.Actions) != 32 {
+				t.Errorf("expected 32 actions (16 canonical + 16 legacy aliases), got %d", len(report.Actions))
 			}
-			if report.Modes != 1 {
-				t.Errorf("expected 1 mode, got %d", report.Modes)
+			if report.Modes != 2 {
+				t.Errorf("expected 2 modes (bordersquirrel + flightdeck), got %d", report.Modes)
 			}
-			if report.Bindings != 18 {
-				t.Errorf("expected 18 bindings, got %d", report.Bindings)
+			if report.Bindings != 35 {
+				t.Errorf("expected 35 bindings, got %d", report.Bindings)
 			}
 			if len(report.ResumeRulesOmitted) != 0 {
 				t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)
@@ -268,24 +309,24 @@ func TestRexLuaModuleRemoteServerRouting(t *testing.T) {
 	}
 
 	// Ensure clip_last_response passes --host when remote_host is set.
-	clipLastIdx := strings.Index(RexLuaModule, `name = "flightdeck_clip_last_response"`)
-	resetIdx := strings.Index(RexLuaModule, `name = "flightdeck_reset_orchestrator"`)
+	clipLastIdx := strings.Index(RexLuaModule, `name = "bordersquirrel_clip_last_response"`)
+	resetIdx := strings.Index(RexLuaModule, `name = "bordersquirrel_reset_orchestrator"`)
 	if clipLastIdx < 0 || resetIdx <= clipLastIdx {
-		t.Fatal("failed to locate flightdeck_clip_last_response / flightdeck_reset_orchestrator blocks")
+		t.Fatal("failed to locate bordersquirrel_clip_last_response / bordersquirrel_reset_orchestrator blocks")
 	}
 	clipLastBlock := RexLuaModule[clipLastIdx:resetIdx]
 	if !strings.Contains(clipLastBlock, `resolve_remote_host(view, ctx)`) || !strings.Contains(clipLastBlock, `"--host"`) {
-		t.Errorf("flightdeck_clip_last_response must resolve remote host and pass --host:\n%s", clipLastBlock)
+		t.Errorf("bordersquirrel_clip_last_response must resolve remote host and pass --host:\n%s", clipLastBlock)
 	}
 
 	// Ensure reset_orchestrator routes through build_rex_cmd when remote.
 	shortcutsIdx := strings.Index(RexLuaModule, `local shortcuts = {`)
 	if shortcutsIdx <= resetIdx {
-		t.Fatal("failed to locate shortcuts table after flightdeck_reset_orchestrator")
+		t.Fatal("failed to locate shortcuts table after bordersquirrel_reset_orchestrator")
 	}
 	resetBlock := RexLuaModule[resetIdx:shortcutsIdx]
 	if !strings.Contains(resetBlock, `resolve_remote_host(view, ctx)`) || !strings.Contains(resetBlock, `build_rex_cmd(remote_host, session_label, inner_cmd)`) {
-		t.Errorf("flightdeck_reset_orchestrator must route through build_rex_cmd when attached remotely:\n%s", resetBlock)
+		t.Errorf("bordersquirrel_reset_orchestrator must route through build_rex_cmd when attached remotely:\n%s", resetBlock)
 	}
 
 	// Ensure launch_workspace does not expand_tilde locally when remote_host is set.

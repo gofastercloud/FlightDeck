@@ -249,7 +249,7 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 		res.Output = checkRes.Output
 		if checkRes.TimedOut {
 			res.Status = "TIMEOUT"
-			res.Output = strings.TrimRight(res.Output, "\n") + fmt.Sprintf("\n[flightdeck] test command timed out after %s\n", timeout)
+			res.Output = strings.TrimRight(res.Output, "\n") + fmt.Sprintf("\n[bsq] test command timed out after %s\n", timeout)
 		} else if isNoGoPackagesOutput(res.Output) {
 			res.Status = "NONE"
 		} else if !checkRes.Passed {

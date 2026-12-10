@@ -3,28 +3,28 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "/ABS/PATH/TO/flightdeck hook session-start",
+        "command": "/ABS/PATH/TO/bsq hook session-start",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "/ABS/PATH/TO/flightdeck hook working",
+        "command": "/ABS/PATH/TO/bsq hook working",
         "timeout": 10
       }
     ],
     "PreToolUse": [
       {
         "type": "command",
-        "command": "/ABS/PATH/TO/flightdeck hook pre-tool-use",
+        "command": "/ABS/PATH/TO/bsq hook pre-tool-use",
         "timeout": 5
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "/ABS/PATH/TO/flightdeck hook stop",
+        "command": "/ABS/PATH/TO/bsq hook stop",
         "timeout": 10
       }
     ]
