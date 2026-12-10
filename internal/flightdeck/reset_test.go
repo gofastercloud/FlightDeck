@@ -535,7 +535,7 @@ func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
 		t.Errorf("expected Reset Attempt: #2 in second briefing, got:\n%s", string(data2))
 	}
 
-	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(workdir, ".flightdeck")})
+	store, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(workdir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}
@@ -659,7 +659,7 @@ func TestRunReset_PGIDOrphanReap_ProtectsRexBlocks(t *testing.T) {
 		t.Errorf("remaining lease slots = %v, want [2 3 4]", remainingSlots)
 	}
 
-	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(workdir, ".flightdeck")})
+	store, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(workdir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}

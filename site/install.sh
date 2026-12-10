@@ -3,7 +3,8 @@ set -eu
 
 REPO="gofastercloud/FlightDeck"
 INSTALL_DIR="${HOME}/.local/bin"
-BINARY_NAME="flightdeck"
+BINARY_NAME="bsq"
+SHIM_NAME="flightdeck"
 
 fail() {
   printf 'error: %s\n' "$1" >&2
@@ -34,10 +35,11 @@ case "$UNAME_M" in
   *)             fail "unsupported architecture: ${UNAME_M} (supported: arm64, aarch64, x86_64, amd64)" ;;
 esac
 
-if [ -n "${FLIGHTDECK_VERSION:-}" ]; then
-  RAW_VER="${FLIGHTDECK_VERSION#v}"
+REQ_VERSION="${BSQ_VERSION:-${FLIGHTDECK_VERSION:-}}"
+if [ -n "$REQ_VERSION" ]; then
+  RAW_VER="${REQ_VERSION#v}"
   RAW_VER="${RAW_VER#V}"
-  [ -n "$RAW_VER" ] || fail "FLIGHTDECK_VERSION is empty"
+  [ -n "$RAW_VER" ] || fail "BSQ_VERSION/FLIGHTDECK_VERSION is empty"
   TAG="v${RAW_VER}"
   VERSION="$RAW_VER"
 else
@@ -48,7 +50,7 @@ else
   VERSION="${VERSION#V}"
 fi
 
-ARCHIVE="flightdeck_${VERSION}_${OS}_${ARCH}.tar.gz"
+ARCHIVE="bsq_${VERSION}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
 WORK_DIR=$(mktemp -d)
@@ -81,8 +83,9 @@ tar -xzf "${WORK_DIR}/${ARCHIVE}" -C "$WORK_DIR" "$BINARY_NAME" || fail "failed 
 mkdir -p "$INSTALL_DIR"
 cp "${WORK_DIR}/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
 chmod +x "${INSTALL_DIR}/${BINARY_NAME}"
+ln -sfn "$BINARY_NAME" "${INSTALL_DIR}/${SHIM_NAME}"
 
-printf 'Installed %s %s to %s/%s\n' "$BINARY_NAME" "$TAG" "$INSTALL_DIR" "$BINARY_NAME"
+printf 'Installed %s %s to %s/%s (compatibility symlink: %s/%s -> %s)\n' "$BINARY_NAME" "$TAG" "$INSTALL_DIR" "$BINARY_NAME" "$INSTALL_DIR" "$SHIM_NAME" "$BINARY_NAME"
 
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;
@@ -92,4 +95,4 @@ case ":${PATH:-}:" in
     ;;
 esac
 
-printf '\nNext: run `flightdeck up` in any repository to launch your FlightDeck workspace.\n'
+printf '\nNext: run `bsq up` in any repository to launch your BorderSquirrel workspace.\n'

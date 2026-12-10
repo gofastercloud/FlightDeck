@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 )
 
 const (
@@ -41,18 +43,10 @@ type persistedVAPID struct {
 }
 
 // DefaultVAPIDPath returns the default path for persisted VAPID keys:
-// $XDG_STATE_HOME/flightdeck/webpush-vapid.json, falling back to
-// ~/.local/state/flightdeck/webpush-vapid.json.
+// $XDG_STATE_HOME/bsq/webpush-vapid.json, falling back to existing legacy
+// $XDG_STATE_HOME/flightdeck/webpush-vapid.json if present.
 func DefaultVAPIDPath() string {
-	stateHome := os.Getenv("XDG_STATE_HOME")
-	if stateHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return filepath.Join(os.TempDir(), "flightdeck", "webpush-vapid.json")
-		}
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(stateHome, "flightdeck", "webpush-vapid.json")
+	return flightdeck.ResolveStateFile(nil, "webpush-vapid.json")
 }
 
 // LoadOrCreateVAPIDKeys loads existing VAPID keys from path or generates and

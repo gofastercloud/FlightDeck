@@ -78,24 +78,10 @@ func generateFleetMsgID() string {
 }
 
 // FleetBoardDir returns the directory where project Fleet Boards and cursors
-// are stored ($XDG_STATE_HOME/flightdeck/boards or
-// ~/.local/state/flightdeck/boards).
+// are stored ($XDG_STATE_HOME/bsq/boards or legacy
+// $XDG_STATE_HOME/flightdeck/boards).
 func FleetBoardDir(getenv func(string) string) (string, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "flightdeck", "boards"), nil
-	}
-	home := strings.TrimSpace(getenv("HOME"))
-	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve home directory: %w", err)
-		}
-	}
-	return filepath.Join(home, ".local", "state", "flightdeck", "boards"), nil
+	return ResolveStateFile(getenv, "boards"), nil
 }
 
 // FleetBoardPath returns the JSONL file path for a project's Fleet Board.

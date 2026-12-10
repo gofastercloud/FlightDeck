@@ -9,9 +9,10 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 )
 
 // SubscriptionKeys holds the client-supplied Web Push encryption keys.
@@ -36,18 +37,10 @@ type persistedSubscriptions struct {
 }
 
 // DefaultStorePath returns the default path for persisted Web Push subscriptions:
-// $XDG_STATE_HOME/flightdeck/webpush-subs.json, falling back to
-// ~/.local/state/flightdeck/webpush-subs.json.
+// $XDG_STATE_HOME/bsq/webpush-subs.json, falling back to existing legacy
+// $XDG_STATE_HOME/flightdeck/webpush-subs.json if present.
 func DefaultStorePath() string {
-	stateHome := os.Getenv("XDG_STATE_HOME")
-	if stateHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return filepath.Join(os.TempDir(), "flightdeck", "webpush-subs.json")
-		}
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(stateHome, "flightdeck", "webpush-subs.json")
+	return flightdeck.ResolveStateFile(nil, "webpush-subs.json")
 }
 
 // Store manages persisted Web Push subscriptions under Flock coordination.

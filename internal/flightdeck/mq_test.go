@@ -402,7 +402,7 @@ func TestMQHumanApprovalPartitioning(t *testing.T) {
 	}
 
 	// Verify ESCALATION_OPENED and PR_MERGED in ledger.
-	lStore, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+	lStore, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}
@@ -776,14 +776,14 @@ func TestMQLandingTrailersCIGreenAndStaleVerdict(t *testing.T) {
 	if slices.Contains(mergeCall.Args, "--delete-branch") {
 		t.Fatalf("MUST NOT contain --delete-branch in %v", mergeCall.Args)
 	}
-	for _, tr := range []string{"FlightDeck-Run: run-42", "FlightDeck-Role: builder", "FlightDeck-Task: task-42", "FlightDeck-Critic: critic-7"} {
+	for _, tr := range []string{"BSQ-Run: run-42", "BSQ-Role: builder", "BSQ-Task: task-42", "BSQ-Critic: critic-7"} {
 		if !strings.Contains(mergeCall.Body, tr) {
 			t.Fatalf("expected trailer %q in merge body %q", tr, mergeCall.Body)
 		}
 	}
 
 	// Verify MQ_ENQUEUED and PR_MERGED in ledger.
-	lStore, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+	lStore, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
 	}

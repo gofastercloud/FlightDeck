@@ -8,9 +8,14 @@ case "$2" in
     ;;
 esac
 
-FD_BIN="${FLIGHTDECK_BIN:-flightdeck}"
-if command -v "$FD_BIN" >/dev/null 2>&1; then
-  "$FD_BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
+BIN="${BSQ_BIN:-}"
+if [ -z "$BIN" ] && command -v bsq >/dev/null 2>&1; then
+  BIN="bsq"
+elif [ -z "$BIN" ]; then
+  BIN="${FLIGHTDECK_BIN:-flightdeck}"
+fi
+if command -v "$BIN" >/dev/null 2>&1; then
+  "$BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
 fi
 
 if [ -n "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ] && [ -x "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ]; then

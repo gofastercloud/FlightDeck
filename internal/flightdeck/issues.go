@@ -108,7 +108,7 @@ func resolveIssuesReposWith(
 	p := strings.TrimSpace(project)
 	if allRepos {
 		if p == "" {
-			p = strings.TrimSpace(os.Getenv("FLIGHTDECK_PROJECT"))
+			p = LookupEnvDual(nil, "FLIGHTDECK_PROJECT")
 		}
 		if p != "" {
 			return detectProject(p, explicit, fleetOpts)

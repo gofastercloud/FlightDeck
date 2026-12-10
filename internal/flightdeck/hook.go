@@ -200,7 +200,7 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	if event == "stop" {
 		if reason := pmReportReminder(p, state, env, deps); reason != "" {
 			decision := "continue"
-			if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+			if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
 				decision = "block"
 			}
 			enc, _ := json.Marshal(map[string]string{
@@ -219,10 +219,10 @@ func pmReportReminder(p hookPayload, state string, env func(string) string, deps
 	if state != "done" {
 		return ""
 	}
-	if strings.TrimSpace(env("FLIGHTDECK_ROLE")) != "orchestrator" {
+	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
 		return ""
 	}
-	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
 	session := ResolveSessionEnv(env)
 	if project == "" || session == "" {
 		return ""
@@ -366,7 +366,7 @@ func countActiveHookWorkers(workdir, session string, now time.Time, env func(str
 }
 
 func scanHookSnapshot(workdir, session string, now time.Time, env func(string) string, deps hookDeps) dash.Snapshot {
-	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
 		claudeDir := deps.claudeDir
 		if claudeDir == "" {
 			claudeDir = dash.DefaultClaudeDir()
@@ -467,11 +467,11 @@ func readUnreadFleetHookMessage(env func(string) string) string {
 }
 
 func readUnreadFleetHookMessagesWithDeps(env func(string) string, deps hookDeps) ([]FleetBoardMessage, string) {
-	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
 	if role != "orchestrator" && role != "pm" {
 		return nil, ""
 	}
-	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
 	session := ResolveSessionEnv(env)
 	if project == "" || session == "" {
 		return nil, ""
@@ -543,7 +543,7 @@ func writeCTOCtxHookState(path string, st ctoCtxHookState) error {
 }
 
 func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) string {
-	if strings.TrimSpace(env("FLIGHTDECK_ROLE")) != "orchestrator" {
+	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
 		return ""
 	}
 	session := ResolveSessionEnv(env)
@@ -679,14 +679,14 @@ func deriveHookStateFromPayload(event string, p hookPayload) string {
 }
 
 func emitOSC7501Status(ttyPath, state string, env func(string) string) {
-	if strings.TrimSpace(env("FLIGHTDECK_NATIVE_OSC7501")) == "1" {
+	if LookupEnvDual(env, "FLIGHTDECK_NATIVE_OSC7501") == "1" {
 		return
 	}
 	if ttyPath == "" {
 		ttyPath = "/dev/tty"
 	}
 	app := "agy"
-	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
+	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
 		app = "claude"
 	}
 	if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
@@ -696,7 +696,7 @@ func emitOSC7501Status(ttyPath, state string, env func(string) string) {
 }
 
 func mirrorBlinktOrchestratorState(state string, env func(string) string) {
-	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
 	if session := ResolveSessionEnv(env); (role == "orchestrator" || role == "pm") && session != "" {
 		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
 		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
@@ -717,7 +717,7 @@ func detectHookAdapter(p hookPayload, env func(string) string) string {
 	if strings.TrimSpace(p.ToolName) != "" || p.HookEventName == "PreToolUse" {
 		return string(BackendClaude)
 	}
-	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) && strings.TrimSpace(p.ToolCall.Name) == "" {
+	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) && strings.TrimSpace(p.ToolCall.Name) == "" {
 		return string(BackendClaude)
 	}
 	return string(BackendAgy)
@@ -757,9 +757,9 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			Cwd:               workdir,
 			ToolName:          toolName,
 			Args:              args,
-			MergePolicy:       MergePolicy(strings.ToLower(strings.TrimSpace(env("FLIGHTDECK_MERGE_POLICY")))),
+			MergePolicy:       MergePolicy(strings.ToLower(LookupEnvDual(env, "FLIGHTDECK_MERGE_POLICY"))),
 			AllowWildcardBind: ResolveBoolConfig(nil, workdir, EnvAllowWildcardBind, DefaultAllowWildcardBind, env),
-			ScratchDir:        strings.TrimSpace(env("FLIGHTDECK_SCRATCH_DIR")),
+			ScratchDir:        LookupEnvDual(env, "FLIGHTDECK_SCRATCH_DIR"),
 			ArtifactDir:       artifactDir,
 			GrantKeyPath:      keyPath,
 			HomeDir:           strings.TrimSpace(env("HOME")),
@@ -791,7 +791,7 @@ func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, gr
 	if toolName != "Bash" || toolInput == nil {
 		return ""
 	}
-	if strings.TrimSpace(env("FLIGHTDECK_PORT_BASE")) != "" {
+	if LookupEnvDual(env, "FLIGHTDECK_PORT_BASE") != "" {
 		return ""
 	}
 	cmd, _ := toolInput["command"].(string)
@@ -935,7 +935,7 @@ func writeClaudeEnvFile(envFilePath string, vars map[string]string) error {
 }
 
 func readAndConsumeResetBriefing(env func(string) string, workdir string) string {
-	path := strings.TrimSpace(env("FLIGHTDECK_RESET_BRIEFING"))
+	path := LookupEnvDual(env, "FLIGHTDECK_RESET_BRIEFING")
 	if path == "" {
 		return ""
 	}
@@ -989,7 +989,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	resetBriefing := readAndConsumeResetBriefing(env, workdir)
 	portAd := formatPortAdvertisement(envVars)
 
-	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
+	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
 	if role != "orchestrator" && role != "pm" {
 		if extra := joinNonEmpty("\n\n", portAd, resetBriefing); extra != "" {
 			resp := map[string]any{
@@ -1013,7 +1013,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		session = "FlightDeck"
 	}
 	if role == "pm" {
-		project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+		project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
 		if project == "" {
 			project = "default"
 		}
@@ -1048,15 +1048,15 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		_, _ = fmt.Fprintln(out, string(enc))
 		return
 	}
-	ctoModel := strings.TrimSpace(env("FLIGHTDECK_CTO_MODEL"))
+	ctoModel := LookupEnvDual(env, "FLIGHTDECK_CTO_MODEL")
 	if ctoModel == "" {
 		ctoModel = "gemini-4-neon-high"
 	}
-	workerModel := strings.TrimSpace(env("FLIGHTDECK_WORKER_MODEL"))
+	workerModel := LookupEnvDual(env, "FLIGHTDECK_WORKER_MODEL")
 	if workerModel == "" {
 		workerModel = "gemini-4-hydrogen-medium"
 	}
-	mergePolicy := strings.ToLower(strings.TrimSpace(env("FLIGHTDECK_MERGE_POLICY")))
+	mergePolicy := strings.ToLower(LookupEnvDual(env, "FLIGHTDECK_MERGE_POLICY"))
 	if mergePolicy == "" {
 		mergePolicy = string(MergePolicyAuto)
 	}
@@ -1079,7 +1079,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		}
 	}
 
-	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
+	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
 	projectHeader := ""
 	projectDirective := ""
 	if project != "" {
@@ -1174,7 +1174,7 @@ func appendHookLedgerEventBestEffort(workdir string, evType ledger.EventType, se
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(workdir)
 	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
 		if session == "" {
 			return
@@ -1249,7 +1249,7 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 	envMap := map[string]string{
 		"FLIGHTDECK_WORKTREE_ROOT": canonicalWt,
 	}
-	if runID := strings.TrimSpace(env("FLIGHTDECK_RUN_ID")); runID != "" {
+	if runID := LookupEnvDual(env, "FLIGHTDECK_RUN_ID"); runID != "" {
 		envMap["FLIGHTDECK_RUN_ID"] = runID
 	}
 	if lease, err := AcquirePortLease(leaseOpts); err == nil {
@@ -1438,15 +1438,21 @@ func RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, cwd string, env f
 		key string
 		val string
 	}{
-		{"FlightDeck-Run", SanitiseTrailerValue(res.Grant.RunID)},
-		{"FlightDeck-Role", SanitiseTrailerValue(res.Grant.Role)},
-		{"FlightDeck-Task", SanitiseTrailerValue(res.Grant.TaskID)},
-		{"FlightDeck-Critic", SanitiseTrailerValue(res.Grant.CriticID)},
+		{"BSQ-Run", SanitiseTrailerValue(res.Grant.RunID)},
+		{"BSQ-Role", SanitiseTrailerValue(res.Grant.Role)},
+		{"BSQ-Task", SanitiseTrailerValue(res.Grant.TaskID)},
+		{"BSQ-Critic", SanitiseTrailerValue(res.Grant.CriticID)},
 	}
+	existingMsg, _ := os.ReadFile(commitMsgFile)
+	existingStr := string(existingMsg)
 	var trailerArgs []string
 	added := 0
 	for _, tr := range trailers {
 		if tr.val == "" {
+			continue
+		}
+		suffix := strings.TrimPrefix(tr.key, "BSQ-")
+		if strings.Contains(existingStr, "BSQ-"+suffix+":") || strings.Contains(existingStr, "FlightDeck-"+suffix+":") {
 			continue
 		}
 		trailerArgs = append(trailerArgs, "--trailer", tr.key+": "+tr.val)

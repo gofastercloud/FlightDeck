@@ -346,31 +346,102 @@ const (
 	DefaultWebBiometric = "off"
 )
 
-func flightdeckStatePath(getenv func(string) string, elem ...string) string {
+func stateRootForApp(getenv func(string) string, app string) string {
 	get := resolveGetenv(getenv)
-	var base string
 	if xdg := strings.TrimSpace(get("XDG_STATE_HOME")); xdg != "" {
-		base = filepath.Join(xdg, "flightdeck")
-	} else if home := strings.TrimSpace(get("HOME")); home != "" {
-		base = filepath.Join(home, ".local", "state", "flightdeck")
-	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		base = filepath.Join(home, ".local", "state", "flightdeck")
-	} else {
-		base = filepath.Join(os.TempDir(), "flightdeck")
+		return filepath.Join(xdg, app)
 	}
-	return filepath.Join(append([]string{base}, elem...)...)
+	if home := strings.TrimSpace(get("HOME")); home != "" {
+		return filepath.Join(home, ".local", "state", app)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".local", "state", app)
+	}
+	return filepath.Join(os.TempDir(), app)
+}
+
+// StateRootDir returns the host-scoped BorderSquirrel state directory
+// ($XDG_STATE_HOME/bsq or ~/.local/state/bsq).
+func StateRootDir(getenv func(string) string) string {
+	return stateRootForApp(getenv, "bsq")
+}
+
+// LegacyStateRootDir returns the legacy host-scoped FlightDeck state directory
+// ($XDG_STATE_HOME/flightdeck or ~/.local/state/flightdeck).
+func LegacyStateRootDir(getenv func(string) string) string {
+	return stateRootForApp(getenv, "flightdeck")
+}
+
+// ResolveStateFile resolves a host-scoped state path, preferring $XDG_STATE_HOME/bsq/<elem>
+// if it exists, falling back to $XDG_STATE_HOME/flightdeck/<elem> if that exists,
+// and otherwise returning the bsq path for fresh installs.
+func ResolveStateFile(getenv func(string) string, elem ...string) string {
+	bsqPath := filepath.Join(append([]string{StateRootDir(getenv)}, elem...)...)
+	if _, err := os.Stat(bsqPath); err == nil {
+		return bsqPath
+	}
+	legacyPath := filepath.Join(append([]string{LegacyStateRootDir(getenv)}, elem...)...)
+	if _, err := os.Stat(legacyPath); err == nil {
+		return legacyPath
+	}
+	return bsqPath
+}
+
+// RepoStateDir returns the canonical per-repo BorderSquirrel state directory (<workdir>/.bsq).
+func RepoStateDir(workdir string) string {
+	return filepath.Join(workdir, ".bsq")
+}
+
+// LegacyRepoStateDir returns the legacy per-repo FlightDeck state directory (<workdir>/.flightdeck).
+func LegacyRepoStateDir(workdir string) string {
+	return filepath.Join(workdir, ".flightdeck")
+}
+
+// ResolveRepoStatePath resolves a per-repo state path, preferring <workdir>/.bsq/<elem>
+// if it exists, falling back to <workdir>/.flightdeck/<elem> if that exists,
+// and otherwise returning the .bsq path for fresh installs.
+func ResolveRepoStatePath(workdir string, elem ...string) string {
+	bsqPath := filepath.Join(append([]string{RepoStateDir(workdir)}, elem...)...)
+	if _, err := os.Stat(bsqPath); err == nil {
+		return bsqPath
+	}
+	legacyPath := filepath.Join(append([]string{LegacyRepoStateDir(workdir)}, elem...)...)
+	if _, err := os.Stat(legacyPath); err == nil {
+		return legacyPath
+	}
+	return bsqPath
+}
+
+// ResolveLedgerDir resolves the per-repo run-ledger directory, preferring
+// <workdir>/.bsq when ledger.jsonl or ledger.snapshot.json exists there,
+// falling back to <workdir>/.flightdeck when either exists there, and
+// defaulting fresh repositories to <workdir>/.bsq.
+func ResolveLedgerDir(workdir string) string {
+	for _, dir := range []string{RepoStateDir(workdir), LegacyRepoStateDir(workdir)} {
+		for _, file := range []string{"ledger.jsonl", "ledger.snapshot.json"} {
+			if _, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				return dir
+			}
+		}
+	}
+	return RepoStateDir(workdir)
 }
 
 // DefaultGrantKeyPath returns the host-scoped path for the worktree grant HMAC signing key
-// ($XDG_STATE_HOME/flightdeck/grant.key or ~/.local/state/flightdeck/grant.key).
+// ($XDG_STATE_HOME/bsq/grant.key or legacy $XDG_STATE_HOME/flightdeck/grant.key).
 func DefaultGrantKeyPath(getenv func(string) string) string {
-	return flightdeckStatePath(getenv, "grant.key")
+	return ResolveStateFile(getenv, "grant.key")
 }
 
-// DefaultScratchRoot returns the host-scoped root directory for per-worktree scratch directories
-// ($XDG_STATE_HOME/flightdeck/scratch or ~/.local/state/flightdeck/scratch).
+// StateScratchDir returns the host-scoped root directory for per-worktree scratch directories
+// ($XDG_STATE_HOME/bsq/scratch or legacy $XDG_STATE_HOME/flightdeck/scratch).
+func StateScratchDir(getenv func(string) string) string {
+	return ResolveStateFile(getenv, "scratch")
+}
+
+// DefaultScratchRoot returns StateScratchDir(getenv).
 func DefaultScratchRoot(getenv func(string) string) string {
-	return flightdeckStatePath(getenv, "scratch")
+	return StateScratchDir(getenv)
 }
 
 func resolveGetenv(getenv func(string) string) func(string) string {
@@ -380,14 +451,42 @@ func resolveGetenv(getenv func(string) string) func(string) string {
 	return os.Getenv
 }
 
-// ReadFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
-// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
-// Returns "" if workdir is empty, the file is missing, or the key is absent.
-func ReadFlightdeckEnvKey(workdir, key string) string {
-	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+// DualEnvKeys returns the canonical BSQ_* key and legacy FLIGHTDECK_* key
+// for a given environment variable name.
+func DualEnvKeys(key string) (bsqKey, legacyKey string) {
+	key = strings.TrimSpace(key)
+	switch {
+	case strings.HasPrefix(key, "BSQ_"):
+		return key, "FLIGHTDECK_" + strings.TrimPrefix(key, "BSQ_")
+	case strings.HasPrefix(key, "FLIGHTDECK_"):
+		return "BSQ_" + strings.TrimPrefix(key, "FLIGHTDECK_"), key
+	default:
+		return key, ""
+	}
+}
+
+// LookupEnvDual reads key using getenv, preferring BSQ_* over FLIGHTDECK_*.
+func LookupEnvDual(getenv func(string) string, key string) string {
+	get := resolveGetenv(getenv)
+	bsqKey, legacyKey := DualEnvKeys(key)
+	if bsqKey != "" {
+		if v := strings.TrimSpace(get(bsqKey)); v != "" {
+			return v
+		}
+	}
+	if legacyKey != "" {
+		if v := strings.TrimSpace(get(legacyKey)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func readEnvFileKey(envPath, key string) string {
+	if strings.TrimSpace(key) == "" {
 		return ""
 	}
-	data, err := os.ReadFile(filepath.Join(workdir, ".flightdeck.env"))
+	data, err := os.ReadFile(envPath)
 	if err != nil {
 		return ""
 	}
@@ -411,6 +510,39 @@ func ReadFlightdeckEnvKey(workdir, key string) string {
 			val = val[1 : len(val)-1]
 		}
 		return strings.TrimSpace(val)
+	}
+	return ""
+}
+
+// ReadFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
+// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
+// Returns "" if workdir is empty, the file is missing, or the key is absent.
+func ReadFlightdeckEnvKey(workdir, key string) string {
+	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	return readEnvFileKey(filepath.Join(workdir, ".flightdeck.env"), key)
+}
+
+// ReadEnvKeyDual reads a setting from .bsq.env (preferring BSQ_* then FLIGHTDECK_*)
+// and falls back to .flightdeck.env (preferring BSQ_* then FLIGHTDECK_*).
+func ReadEnvKeyDual(workdir, key string) string {
+	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	bsqKey, legacyKey := DualEnvKeys(key)
+	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
+		path := filepath.Join(workdir, filename)
+		if bsqKey != "" {
+			if v := readEnvFileKey(path, bsqKey); v != "" {
+				return v
+			}
+		}
+		if legacyKey != "" {
+			if v := readEnvFileKey(path, legacyKey); v != "" {
+				return v
+			}
+		}
 	}
 	return ""
 }
@@ -484,20 +616,44 @@ func UpsertFlightdeckEnvKey(workdir, key, value string) error {
 	return nil
 }
 
-// ResolveStringConfig resolves a string setting with precedence:
-// explicit -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+func resolveDualCandidates(workdir, key string, getenv func(string) string, match func(string) bool) {
+	get := resolveGetenv(getenv)
+	bsqKey, legacyKey := DualEnvKeys(key)
+	if bsqKey != "" && match(get(bsqKey)) {
+		return
+	}
+	if legacyKey != "" && match(get(legacyKey)) {
+		return
+	}
+	if strings.TrimSpace(workdir) == "" {
+		return
+	}
+	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
+		path := filepath.Join(workdir, filename)
+		if bsqKey != "" && match(readEnvFileKey(path, bsqKey)) {
+			return
+		}
+		if legacyKey != "" && match(readEnvFileKey(path, legacyKey)) {
+			return
+		}
+	}
+}
+
+// ResolveStringConfig resolves a string setting with 6-tier precedence:
+// explicit -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
 func ResolveStringConfig(explicit, workdir, key, fallback string, getenv func(string) string) string {
 	if v := strings.TrimSpace(explicit); v != "" {
 		return v
 	}
-	get := resolveGetenv(getenv)
-	if v := strings.TrimSpace(get(key)); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key)); v != "" {
-		return v
-	}
-	return fallback
+	out := fallback
+	resolveDualCandidates(workdir, key, getenv, func(raw string) bool {
+		if v := strings.TrimSpace(raw); v != "" {
+			out = v
+			return true
+		}
+		return false
+	})
+	return out
 }
 
 func parseBoolConfig(raw string) (bool, bool) {
@@ -511,53 +667,56 @@ func parseBoolConfig(raw string) (bool, bool) {
 	}
 }
 
-// ResolveBoolConfig resolves a boolean setting with precedence:
-// explicit -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+// ResolveBoolConfig resolves a boolean setting with 6-tier precedence:
+// explicit -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
 // Accepts 1/true/yes/on and 0/false/no/off (case-insensitive); invalid values fall through.
 func ResolveBoolConfig(explicit *bool, workdir, key string, fallback bool, getenv func(string) string) bool {
 	if explicit != nil {
 		return *explicit
 	}
-	get := resolveGetenv(getenv)
-	if v, ok := parseBoolConfig(get(key)); ok {
-		return v
-	}
-	if v, ok := parseBoolConfig(ReadFlightdeckEnvKey(workdir, key)); ok {
-		return v
-	}
-	return fallback
+	out := fallback
+	resolveDualCandidates(workdir, key, getenv, func(raw string) bool {
+		if v, ok := parseBoolConfig(raw); ok {
+			out = v
+			return true
+		}
+		return false
+	})
+	return out
 }
 
-// ResolveInt64Config resolves a positive int64 setting with precedence:
-// explicit (> 0) -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+// ResolveInt64Config resolves a positive int64 setting with 6-tier precedence:
+// explicit (> 0) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
 func ResolveInt64Config(explicit int64, workdir, key string, fallback int64, getenv func(string) string) int64 {
 	if explicit > 0 {
 		return explicit
 	}
-	get := resolveGetenv(getenv)
-	if v, err := strconv.ParseInt(strings.TrimSpace(get(key)), 10, 64); err == nil && v > 0 {
-		return v
-	}
-	if v, err := strconv.ParseInt(strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key)), 10, 64); err == nil && v > 0 {
-		return v
-	}
-	return fallback
+	out := fallback
+	resolveDualCandidates(workdir, key, getenv, func(raw string) bool {
+		if v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && v > 0 {
+			out = v
+			return true
+		}
+		return false
+	})
+	return out
 }
 
-// ResolveNonNegativeInt64Config resolves a non-negative (>= 0) int64 setting with precedence:
-// explicit (>= 0) -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+// ResolveNonNegativeInt64Config resolves a non-negative (>= 0) int64 setting with 6-tier precedence:
+// explicit (>= 0) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
 func ResolveNonNegativeInt64Config(explicit *int64, workdir, key string, fallback int64, getenv func(string) string) int64 {
 	if explicit != nil && *explicit >= 0 {
 		return *explicit
 	}
-	get := resolveGetenv(getenv)
-	if v, err := strconv.ParseInt(strings.TrimSpace(get(key)), 10, 64); err == nil && v >= 0 {
-		return v
-	}
-	if v, err := strconv.ParseInt(strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key)), 10, 64); err == nil && v >= 0 {
-		return v
-	}
-	return fallback
+	out := fallback
+	resolveDualCandidates(workdir, key, getenv, func(raw string) bool {
+		if v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && v >= 0 {
+			out = v
+			return true
+		}
+		return false
+	})
+	return out
 }
 
 func isValidDuration(d time.Duration, allowZero bool) bool {
@@ -567,20 +726,21 @@ func isValidDuration(d time.Duration, allowZero bool) bool {
 	return d > 0
 }
 
-// ResolveDurationConfig resolves a duration setting with precedence:
-// explicit -> getenv(key) -> .flightdeck.env in workdir -> fallback.
+// ResolveDurationConfig resolves a duration setting with 6-tier precedence:
+// explicit -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
 func ResolveDurationConfig(explicit *time.Duration, workdir, key string, fallback time.Duration, allowZero bool, getenv func(string) string) time.Duration {
 	if explicit != nil && isValidDuration(*explicit, allowZero) {
 		return *explicit
 	}
-	get := resolveGetenv(getenv)
-	if d, err := time.ParseDuration(strings.TrimSpace(get(key))); err == nil && isValidDuration(d, allowZero) {
-		return d
-	}
-	if d, err := time.ParseDuration(strings.TrimSpace(ReadFlightdeckEnvKey(workdir, key))); err == nil && isValidDuration(d, allowZero) {
-		return d
-	}
-	return fallback
+	out := fallback
+	resolveDualCandidates(workdir, key, getenv, func(raw string) bool {
+		if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && isValidDuration(d, allowZero) {
+			out = d
+			return true
+		}
+		return false
+	})
+	return out
 }
 
 // WebConfig holds the resolved configuration for `flightdeck web`.

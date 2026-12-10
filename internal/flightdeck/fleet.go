@@ -35,22 +35,19 @@ func ValidateProjectName(name string) error {
 }
 
 // ResolveProject resolves the project tag with precedence:
-// explicit flag -> FLIGHTDECK_PROJECT env -> .flightdeck.env in workdir.
+// explicit flag -> BSQ_PROJECT / FLIGHTDECK_PROJECT env -> .bsq.env / .flightdeck.env in workdir.
 // Empty values are allowed and return ("", nil); non-empty values are validated.
 func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
-		raw = strings.TrimSpace(getenv("FLIGHTDECK_PROJECT"))
+		raw = LookupEnvDual(getenv, "FLIGHTDECK_PROJECT")
 	}
 	if raw == "" {
 		dir := workdir
 		if dir == "" {
 			dir = "."
 		}
-		raw = strings.TrimSpace(ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"))
+		raw = ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT")
 	}
 	if raw == "" {
 		return "", nil
@@ -83,15 +80,9 @@ type SessionMeta struct {
 }
 
 // SessionMetaDir returns the directory where per-session metadata JSON files
-// are persisted ($XDG_STATE_HOME/flightdeck/sessions or ~/.local/state/flightdeck/sessions).
+// are persisted ($XDG_STATE_HOME/bsq/sessions or legacy $XDG_STATE_HOME/flightdeck/sessions).
 func SessionMetaDir() string {
-	if xdg := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "flightdeck", "sessions")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".local", "state", "flightdeck", "sessions")
-	}
-	return filepath.Join(os.TempDir(), "flightdeck", "sessions")
+	return ResolveStateFile(nil, "sessions")
 }
 
 // WriteSessionMeta persists meta as <SessionMetaDir>/<session>.json.
@@ -340,7 +331,8 @@ func (r *rexFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, e
 	return disc.Meta, nil
 }
 
-const remoteHostProbeScript = `state_root="${XDG_STATE_HOME:-$HOME/.local/state}/flightdeck"
+const remoteHostProbeScript = `for app in flightdeck bsq; do
+state_root="${XDG_STATE_HOME:-$HOME/.local/state}/$app"
 if [ -d "$state_root/sessions" ]; then
   for f in "$state_root/sessions"/*.json; do
     [ -f "$f" ] || continue
@@ -366,7 +358,8 @@ if [ -d "$state_root/boards" ]; then
       printf '\n'
     done
   done
-fi`
+fi
+done`
 
 func (r *rexFleetRunner) ProbeRemoteHost(host string, sessions []RexSessionInfo) (RemoteHostDiscovery, error) {
 	session := ""

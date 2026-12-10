@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -99,7 +99,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		now := time.Now().UTC()
 		runID := strings.TrimSpace(*runFlag)
 		if runID == "" {
-			runID = strings.TrimSpace(os.Getenv("FLIGHTDECK_RUN_ID"))
+			runID = flightdeck.LookupEnvDual(nil, "FLIGHTDECK_RUN_ID")
 		}
 		if runID == "" {
 			runID = "run-" + strconv.FormatInt(now.UnixNano(), 10)

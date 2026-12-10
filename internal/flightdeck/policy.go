@@ -361,7 +361,7 @@ func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 	}
 	bin := filepath.Base(cmd.Args[0])
 	switch bin {
-	case "flightdeck", "rex":
+	case "bsq", "flightdeck", "rex":
 		return nil
 	case "gh":
 		if len(cmd.Args) >= 3 {
@@ -806,6 +806,7 @@ var protectedControlPlaneGlobs = []string{
 	".githooks/**",
 	".agents/**",
 	".claude/**",
+	".bsq/**",
 	".flightdeck/**",
 }
 
@@ -881,14 +882,18 @@ func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnv
 		}
 	}
 	if req.XDGStateHome != "" {
-		xdgKey := resolveTargetPath(filepath.Join(req.XDGStateHome, "flightdeck", "grant.key"), req.Cwd, home)
-		if target == xdgKey {
-			return true
+		for _, app := range []string{"bsq", "flightdeck"} {
+			xdgKey := resolveTargetPath(filepath.Join(req.XDGStateHome, app, "grant.key"), req.Cwd, home)
+			if target == xdgKey {
+				return true
+			}
 		}
 	} else if home != "" {
-		defaultKey := resolveTargetPath(filepath.Join(home, ".local", "state", "flightdeck", "grant.key"), req.Cwd, home)
-		if target == defaultKey {
-			return true
+		for _, app := range []string{"bsq", "flightdeck"} {
+			defaultKey := resolveTargetPath(filepath.Join(home, ".local", "state", app, "grant.key"), req.Cwd, home)
+			if target == defaultKey {
+				return true
+			}
 		}
 	}
 

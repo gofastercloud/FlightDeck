@@ -1519,11 +1519,23 @@ func resolveDashGetenv(getenv func(string) string) func(string) string {
 	return os.Getenv
 }
 
-func readFlightdeckEnvKey(workdir, key string) string {
-	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+func dualDashEnvKeys(key string) (bsqKey, legacyKey string) {
+	key = strings.TrimSpace(key)
+	switch {
+	case strings.HasPrefix(key, "BSQ_"):
+		return key, "FLIGHTDECK_" + strings.TrimPrefix(key, "BSQ_")
+	case strings.HasPrefix(key, "FLIGHTDECK_"):
+		return "BSQ_" + strings.TrimPrefix(key, "FLIGHTDECK_"), key
+	default:
+		return key, ""
+	}
+}
+
+func readDashEnvFileKey(envPath, key string) string {
+	if strings.TrimSpace(key) == "" {
 		return ""
 	}
-	data, err := os.ReadFile(filepath.Join(workdir, ".flightdeck.env"))
+	data, err := os.ReadFile(envPath)
 	if err != nil {
 		return ""
 	}
@@ -1551,36 +1563,64 @@ func readFlightdeckEnvKey(workdir, key string) string {
 	return ""
 }
 
-// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 4-tier precedence:
-// explicit (> 0) -> getenv(FLIGHTDECK_WATCHDOG_STALL_AFTER) -> .flightdeck.env in workdir -> DefaultWatchdogStallAfter.
+func resolveDashDualCandidates(workdir, key string, getenv func(string) string, match func(string) bool) {
+	get := resolveDashGetenv(getenv)
+	bsqKey, legacyKey := dualDashEnvKeys(key)
+	if bsqKey != "" && match(get(bsqKey)) {
+		return
+	}
+	if legacyKey != "" && match(get(legacyKey)) {
+		return
+	}
+	if strings.TrimSpace(workdir) == "" {
+		return
+	}
+	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
+		path := filepath.Join(workdir, filename)
+		if bsqKey != "" && match(readDashEnvFileKey(path, bsqKey)) {
+			return
+		}
+		if legacyKey != "" && match(readDashEnvFileKey(path, legacyKey)) {
+			return
+		}
+	}
+}
+
+// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 6-tier precedence:
+// explicit (> 0) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogStallAfter.
 func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
 	if explicit > 0 {
 		return explicit
 	}
-	get := resolveDashGetenv(getenv)
-	if d, err := time.ParseDuration(strings.TrimSpace(get(EnvWatchdogStallAfter))); err == nil && d > 0 {
-		return d
-	}
-	if d, err := time.ParseDuration(strings.TrimSpace(readFlightdeckEnvKey(workdir, EnvWatchdogStallAfter))); err == nil && d > 0 {
-		return d
-	}
-	return DefaultWatchdogStallAfter
+	out := DefaultWatchdogStallAfter
+	resolveDashDualCandidates(workdir, EnvWatchdogStallAfter, getenv, func(raw string) bool {
+		if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
+			out = d
+			return true
+		}
+		return false
+	})
+	return out
 }
 
-// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 4-tier precedence:
-// explicit (non-empty) -> getenv(FLIGHTDECK_WATCHDOG_ACTIVE_PROCS) -> .flightdeck.env in workdir -> DefaultWatchdogActiveProcs.
+// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 6-tier precedence:
+// explicit (non-empty) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogActiveProcs.
 func ResolveWatchdogActiveProcs(explicit []string, workdir string, getenv func(string) string) []string {
 	if len(explicit) > 0 {
 		if parsed := ParseActiveProcNames(strings.Join(explicit, ",")); len(parsed) > 0 {
 			return parsed
 		}
 	}
-	get := resolveDashGetenv(getenv)
-	if parsed := ParseActiveProcNames(get(EnvWatchdogActiveProcs)); len(parsed) > 0 {
-		return parsed
-	}
-	if parsed := ParseActiveProcNames(readFlightdeckEnvKey(workdir, EnvWatchdogActiveProcs)); len(parsed) > 0 {
-		return parsed
+	var out []string
+	resolveDashDualCandidates(workdir, EnvWatchdogActiveProcs, getenv, func(raw string) bool {
+		if parsed := ParseActiveProcNames(raw); len(parsed) > 0 {
+			out = parsed
+			return true
+		}
+		return false
+	})
+	if len(out) > 0 {
+		return out
 	}
 	return ParseActiveProcNames(DefaultWatchdogActiveProcs)
 }
@@ -1985,7 +2025,10 @@ func loadCriticStats(workdir string) *CriticStats {
 	if strings.TrimSpace(workdir) == "" {
 		return nil
 	}
-	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	verdictsDir := filepath.Join(workdir, ".bsq", "verdicts")
+	if _, err := os.Stat(verdictsDir); os.IsNotExist(err) {
+		verdictsDir = filepath.Join(workdir, ".flightdeck", "verdicts")
+	}
 	entries, err := os.ReadDir(verdictsDir)
 	if err != nil {
 		return nil
@@ -2040,7 +2083,11 @@ func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
 	if strings.TrimSpace(workdir) == "" {
 		return nil
 	}
-	raw, err := os.ReadFile(filepath.Join(workdir, ".flightdeck", "mq", "queue.json"))
+	queuePath := filepath.Join(workdir, ".bsq", "mq", "queue.json")
+	if _, err := os.Stat(queuePath); os.IsNotExist(err) {
+		queuePath = filepath.Join(workdir, ".flightdeck", "mq", "queue.json")
+	}
+	raw, err := os.ReadFile(queuePath)
 	if err != nil {
 		return nil
 	}

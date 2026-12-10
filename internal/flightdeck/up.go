@@ -32,7 +32,7 @@ const (
 func ResolveMergePolicy(explicit string) (MergePolicy, error) {
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("FLIGHTDECK_MERGE_POLICY"))
+		raw = LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY")
 	}
 	if raw == "" {
 		return MergePolicyAuto, nil
@@ -52,35 +52,26 @@ func ResolveMergePolicy(explicit string) (MergePolicy, error) {
 // ResolveSessionEnv returns the trimmed FLIGHTDECK_SESSION value, falling back
 // to the deprecated BUILDER_SESSION variable when FLIGHTDECK_SESSION is unset.
 func ResolveSessionEnv(getenv func(string) string) string {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if v := strings.TrimSpace(getenv("FLIGHTDECK_SESSION")); v != "" {
+	if v := LookupEnvDual(getenv, "FLIGHTDECK_SESSION"); v != "" {
 		return v
 	}
-	return strings.TrimSpace(getenv("BUILDER_SESSION"))
+	return strings.TrimSpace(resolveGetenv(getenv)("BUILDER_SESSION"))
 }
 
-// ResolveUpSessionEnv returns the default --session value for `flightdeck up`.
-// When invoked from inside an existing FlightDeck pane (FLIGHTDECK_ROLE is set),
+// ResolveUpSessionEnv returns the default --session value for `bsq up` / `flightdeck up`.
+// When invoked from inside an existing FlightDeck pane (BSQ_ROLE or FLIGHTDECK_ROLE is set),
 // it returns "" so nested invocations do not inherit the caller's session.
 func ResolveUpSessionEnv(getenv func(string) string) string {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if strings.TrimSpace(getenv("FLIGHTDECK_ROLE")) != "" {
+	if LookupEnvDual(getenv, "FLIGHTDECK_ROLE") != "" {
 		return ""
 	}
 	return ResolveSessionEnv(getenv)
 }
 
-// ResolveYOLOEnv reports whether FLIGHTDECK_YOLO is set to a truthy value
+// ResolveYOLOEnv reports whether BSQ_YOLO or FLIGHTDECK_YOLO is set to a truthy value
 // ("1", "true", "yes", or "on", case-insensitive).
 func ResolveYOLOEnv(getenv func(string) string) bool {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	switch strings.ToLower(strings.TrimSpace(getenv("FLIGHTDECK_YOLO"))) {
+	switch strings.ToLower(LookupEnvDual(getenv, "FLIGHTDECK_YOLO")) {
 	case "1", "true", "yes", "on":
 		return true
 	default:
@@ -225,7 +216,7 @@ func ResolveUpBackend(opts BackendDetectOptions) (Backend, error) {
 	if raw := strings.TrimSpace(opts.Explicit); raw != "" {
 		return ResolveBackend(raw)
 	}
-	if envRaw := strings.TrimSpace(getenv("FLIGHTDECK_BACKEND")); envRaw != "" {
+	if envRaw := LookupEnvDual(getenv, "FLIGHTDECK_BACKEND"); envRaw != "" {
 		return ResolveBackend(envRaw)
 	}
 
@@ -998,11 +989,12 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 	}
 	getenv := resolveGetenv(opts.Getenv)
 
-	// 1. Best-effort .flightdeck/ exclusion in Git info/exclude.
+	// 1. Best-effort .bsq/ and .flightdeck/ exclusion in Git info/exclude.
+	_ = EnsureGitInfoExclude(absDir, ".bsq/")
 	_ = EnsureGitInfoExclude(absDir, ".flightdeck/")
 
 	// 2. Open ledger Store, replay state, and record SESSION_STARTED.
-	ledgerDir := filepath.Join(absDir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(absDir)
 	res.LedgerDir = ledgerDir
 	fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", absDir, EnvLedgerFsync, DefaultLedgerFsync, getenv))
 	compactEvery := int(ResolveInt64Config(0, absDir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, getenv))

@@ -79,31 +79,27 @@ func ResolveWatchdogConfig(workdir string, getenv func(string) string) WatchdogC
 }
 
 func resolveWatchdogDuration(key string, fallback time.Duration, workdir string, get func(string) string) time.Duration {
-	if raw := strings.TrimSpace(get(key)); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			return d
+	out := fallback
+	resolveDashDualCandidates(workdir, key, get, func(raw string) bool {
+		if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
+			out = d
+			return true
 		}
-	}
-	if raw := strings.TrimSpace(readFlightdeckEnvKey(workdir, key)); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			return d
-		}
-	}
-	return fallback
+		return false
+	})
+	return out
 }
 
 func resolveWatchdogInt(key string, fallback int, workdir string, get func(string) string) int {
-	if raw := strings.TrimSpace(get(key)); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
-			return v
+	out := fallback
+	resolveDashDualCandidates(workdir, key, get, func(raw string) bool {
+		if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && v > 0 {
+			out = v
+			return true
 		}
-	}
-	if raw := strings.TrimSpace(readFlightdeckEnvKey(workdir, key)); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil && v > 0 {
-			return v
-		}
-	}
-	return fallback
+		return false
+	})
+	return out
 }
 
 // BackoffDuration computes exponential backoff BackoffBase * 2^(attempt-1), capped at 4 * BackoffBase.

@@ -29,7 +29,7 @@ func DetectTestCommand(workdir, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override)
 	}
-	if envCmd := ReadFlightdeckEnvKey(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
+	if envCmd := ReadEnvKeyDual(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
 		return envCmd
 	}
 	isExec := func(rel string) bool {
@@ -99,7 +99,7 @@ func RepoFingerprint(workdir string) string {
 	}
 
 	// Always hash key project trigger files so greenfield additions wake up the runner.
-	for _, rel := range []string{".flightdeck.env", "scripts/flightdeck_test.sh", "scripts/test.sh", "Makefile", "go.mod", "pyproject.toml", "package.json"} {
+	for _, rel := range []string{".bsq.env", ".flightdeck.env", "scripts/flightdeck_test.sh", "scripts/test.sh", "Makefile", "go.mod", "pyproject.toml", "package.json"} {
 		if info, err := os.Stat(filepath.Join(workdir, rel)); err == nil {
 			fmt.Fprintf(h, "key:%s:%d:%d:%d\n", rel, info.ModTime().UnixNano(), info.Size(), info.Mode())
 			wrote = true

@@ -345,14 +345,14 @@ func CriticVerdictJSONSchema() string {
 }`
 }
 
-// ContractPath returns `.flightdeck/contracts/<task-id>.json` under workdir.
+// ContractPath returns `.bsq/contracts/<task-id>.json` (or legacy `.flightdeck/contracts/<task-id>.json`) under workdir.
 func ContractPath(workdir, taskID string) string {
-	return filepath.Join(workdir, ".flightdeck", "contracts", taskID+".json")
+	return ResolveRepoStatePath(workdir, "contracts", taskID+".json")
 }
 
-// VerdictPath returns `.flightdeck/verdicts/<task-id>-attempt-<N>.json` under workdir.
+// VerdictPath returns `.bsq/verdicts/<task-id>-attempt-<N>.json` (or legacy `.flightdeck/verdicts/<task-id>-attempt-<N>.json`) under workdir.
 func VerdictPath(workdir, taskID string, attempt int) string {
-	return filepath.Join(workdir, ".flightdeck", "verdicts", fmt.Sprintf("%s-attempt-%d.json", taskID, attempt))
+	return ResolveRepoStatePath(workdir, "verdicts", fmt.Sprintf("%s-attempt-%d.json", taskID, attempt))
 }
 
 // WriteAcceptanceContract validates and atomically writes c to ContractPath(workdir, c.TaskID).
@@ -363,6 +363,7 @@ func WriteAcceptanceContract(workdir string, c AcceptanceContract) error {
 	if c.ForbiddenPaths == nil {
 		c.ForbiddenPaths = []string{}
 	}
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return writeJSONAtomic(ContractPath(workdir, c.TaskID), c, 0o644)
 }
@@ -397,6 +398,7 @@ func WriteCriticVerdict(workdir string, v CriticVerdict) error {
 	if v.BlockingFindings == nil {
 		v.BlockingFindings = []BlockingFinding{}
 	}
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return writeJSONAtomic(VerdictPath(workdir, v.TaskID, v.Attempt), v, 0o644)
 }
@@ -428,7 +430,7 @@ func ListCriticVerdicts(workdir, taskID string) ([]CriticVerdict, error) {
 	if !taskIDRe.MatchString(taskID) {
 		return nil, fmt.Errorf("invalid task_id %q", taskID)
 	}
-	dir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	dir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -573,10 +575,9 @@ const rubricTruncatedSuffix = "\n\n[truncated: custom critic rubric exceeded 16 
 // capping its size at MaxCriticRubricBytes (16 KB) and returning "" when missing.
 func LoadCriticRubric(workdir, rubricPath string) (string, error) {
 	p := strings.TrimSpace(rubricPath)
-	if p == "" {
-		p = DefaultCriticRubric
-	}
-	if !filepath.IsAbs(p) {
+	if p == "" || p == DefaultCriticRubric {
+		p = ResolveRepoStatePath(workdir, "critic-rubric.md")
+	} else if !filepath.IsAbs(p) {
 		p = filepath.Join(workdir, p)
 	}
 	f, err := os.Open(p)
@@ -1280,7 +1281,7 @@ func appendCriticLedgerEventBestEffort(workdir string, getenv func(string) strin
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(workdir)
 	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
 		if strings.TrimSpace(session) == "" {
 			return

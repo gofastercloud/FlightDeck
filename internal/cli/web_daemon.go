@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 )
 
 const (
@@ -100,26 +102,20 @@ func ResolveAbsoluteBinaryPath() (string, error) {
 }
 
 // WebLogPath returns the log file path for the background web daemon:
-// $XDG_STATE_HOME/flightdeck/web.log (falling back to ~/.local/state/flightdeck/web.log).
+// $XDG_STATE_HOME/bsq/web.log (falling back to existing legacy
+// $XDG_STATE_HOME/flightdeck/web.log if present).
 func WebLogPath(home string, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "flightdeck", "web.log")
-	}
-	if strings.TrimSpace(home) == "" {
-		home = strings.TrimSpace(getenv("HOME"))
-	}
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = h
+	wrapped := func(k string) string {
+		v := getenv(k)
+		if k == "HOME" && strings.TrimSpace(v) == "" && strings.TrimSpace(home) != "" {
+			return home
 		}
+		return v
 	}
-	if home == "" {
-		return filepath.Join(os.TempDir(), "flightdeck", "web.log")
-	}
-	return filepath.Join(home, ".local", "state", "flightdeck", "web.log")
+	return flightdeck.ResolveStateFile(wrapped, "web.log")
 }
 
 // LaunchdPlistPath returns ~/Library/LaunchAgents/dev.flightdeck.web.plist.

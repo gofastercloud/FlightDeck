@@ -148,7 +148,7 @@ func MergeApprovalLabel(pr PRItem) string {
 	return "Approved by Owner"
 }
 
-var flightDeckTaskTrailerRe = regexp.MustCompile(`(?m)^FlightDeck-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
+var flightDeckTaskTrailerRe = regexp.MustCompile(`(?m)^(?:BSQ|FlightDeck)-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
 
 // EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
 // repo-local .flightdeck/verdicts/*.json and .flightdeck/mq/queue.json.
@@ -218,7 +218,7 @@ func loadMQTelemetryMaps(workdir string) (map[int]MQItem, map[string]MQItem) {
 func loadCriticTelemetryMaps(workdir string) (map[string]CriticVerdict, map[string]CriticVerdict) {
 	byTask := make(map[string]CriticVerdict)
 	bySHA := make(map[string]CriticVerdict)
-	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	verdictsDir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(verdictsDir)
 	if err != nil {
 		return byTask, bySHA
@@ -414,7 +414,7 @@ func DetectRepos(args []string) []string {
 	if len(args) > 0 {
 		return args
 	}
-	if env := strings.TrimSpace(os.Getenv("FLIGHTDECK_REPOS")); env != "" {
+	if env := LookupEnvDual(nil, "FLIGHTDECK_REPOS"); env != "" {
 		return strings.Fields(env)
 	}
 	if env := strings.TrimSpace(os.Getenv("AGY_REPOS")); env != "" {

@@ -164,7 +164,7 @@ func BuildRecoveryBriefing(opts RecoveryBriefingOptions) RecoveryBriefing {
 // <workdir>/.flightdeck/reset-briefing-<sanitised-pane>.md.
 func BriefingPath(workdir, pane string) string {
 	sanitised := sanitisePaneName(pane)
-	return filepath.Join(workdir, ".flightdeck", "reset-briefing-"+sanitised+".md")
+	return ResolveRepoStatePath(workdir, "reset-briefing-"+sanitised+".md")
 }
 
 // WriteRecoveryBriefing atomically writes a RecoveryBriefing to
@@ -212,6 +212,7 @@ func WriteRecoveryBriefing(workdir, pane string, b RecoveryBriefing) (string, er
 	}
 	cleanup = false
 
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return target, nil
 }
@@ -318,7 +319,7 @@ func readContractSummaries(workdir string) string {
 	if strings.TrimSpace(workdir) == "" {
 		return ""
 	}
-	dir := filepath.Join(workdir, ".flightdeck", "contracts")
+	dir := ResolveRepoStatePath(workdir, "contracts")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""
@@ -446,7 +447,7 @@ func readLatestDiskVerdict(workdir string) (string, string) {
 	if strings.TrimSpace(workdir) == "" {
 		return "", ""
 	}
-	dir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	dir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", ""

@@ -217,7 +217,7 @@ func TestBuildRecoveryBriefing_UTF8SafeTruncation(t *testing.T) {
 func TestBriefingPath_SanitisesTraversal(t *testing.T) {
 	workdir := t.TempDir()
 	p := BriefingPath(workdir, "../../etc/passwd")
-	rel, err := filepath.Rel(filepath.Join(workdir, ".flightdeck"), p)
+	rel, err := filepath.Rel(RepoStateDir(workdir), p)
 	if err != nil {
 		t.Fatalf("filepath.Rel: %v", err)
 	}

@@ -455,7 +455,7 @@ func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) 
 	if strings.TrimSpace(workdir) == "" {
 		return "", CriticVerdict{}, os.ErrNotExist
 	}
-	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	verdictsDir := ResolveRepoStatePath(workdir, "verdicts")
 	entries, err := os.ReadDir(verdictsDir)
 	if err != nil {
 		return "", CriticVerdict{}, err

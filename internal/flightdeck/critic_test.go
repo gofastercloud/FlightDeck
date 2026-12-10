@@ -644,7 +644,7 @@ func TestRunCriticEndToEnd(t *testing.T) {
 		}
 
 		// Verify ledger EventCriticVerdict recorded.
-		store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+		store, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 		if err != nil {
 			t.Fatalf("ledger.Open: %v", err)
 		}
@@ -796,7 +796,7 @@ func TestRunCriticEndToEnd(t *testing.T) {
 			}
 		}
 
-		store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".flightdeck")})
+		store, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(dir)})
 		if err != nil {
 			t.Fatalf("ledger.Open: %v", err)
 		}

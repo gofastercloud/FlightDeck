@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 )
 
 // WebAuthn protocol and security constants.
@@ -158,18 +160,10 @@ type WebAuthnGate struct {
 	stepUpNonces  map[string]stepUpChallengeEntry
 }
 
-// DefaultWebAuthnCredsPath returns $XDG_STATE_HOME/flightdeck/webauthn-creds.json,
-// falling back to ~/.local/state/flightdeck/webauthn-creds.json.
+// DefaultWebAuthnCredsPath returns $XDG_STATE_HOME/bsq/webauthn-creds.json,
+// falling back to existing legacy $XDG_STATE_HOME/flightdeck/webauthn-creds.json if present.
 func DefaultWebAuthnCredsPath() string {
-	stateHome := strings.TrimSpace(os.Getenv("XDG_STATE_HOME"))
-	if stateHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil || home == "" {
-			return filepath.Join(os.TempDir(), "flightdeck", "webauthn-creds.json")
-		}
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(stateHome, "flightdeck", "webauthn-creds.json")
+	return flightdeck.ResolveStateFile(nil, "webauthn-creds.json")
 }
 
 // NewWebAuthnGate constructs a WebAuthnGate with validated defaults.

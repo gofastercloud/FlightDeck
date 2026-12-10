@@ -43,11 +43,11 @@ func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
 	if got := ResolveGrantKeyPath("", workdir, getenvEmpty); got != "/from/dotenv/grant.key" {
 		t.Fatalf("dotenv precedence = %q, want /from/dotenv/grant.key", got)
 	}
-	if got := ResolveGrantKeyPath("", "", getenvXDG); got != filepath.Join(xdg, "flightdeck", "grant.key") {
+	if got := ResolveGrantKeyPath("", "", getenvXDG); got != filepath.Join(xdg, "bsq", "grant.key") {
 		t.Fatalf("default precedence = %q", got)
 	}
 
-	keyPath := filepath.Join(xdg, "flightdeck", "grant.key")
+	keyPath := filepath.Join(xdg, "bsq", "grant.key")
 	key1, err := LoadOrCreateGrantKey(keyPath)
 	if err != nil {
 		t.Fatalf("LoadOrCreateGrantKey create: %v", err)

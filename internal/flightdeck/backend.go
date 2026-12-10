@@ -24,7 +24,7 @@ const (
 func ResolveBackend(explicit string) (Backend, error) {
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("FLIGHTDECK_BACKEND"))
+		raw = LookupEnvDual(nil, "FLIGHTDECK_BACKEND")
 	}
 	if raw == "" {
 		return BackendAgy, nil

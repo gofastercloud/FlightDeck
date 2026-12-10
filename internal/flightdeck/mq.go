@@ -90,13 +90,14 @@ type MQConfig struct {
 	BaseBranch    string
 }
 
-// MQStorePath returns the path to the merge-queue state file (<workdir>/.flightdeck/mq/queue.json).
+// MQStorePath returns the path to the merge-queue state file
+// (<workdir>/.bsq/mq/queue.json or legacy <workdir>/.flightdeck/mq/queue.json).
 func MQStorePath(workdir string) string {
-	return filepath.Join(workdir, ".flightdeck", "mq", "queue.json")
+	return ResolveRepoStatePath(workdir, "mq", "queue.json")
 }
 
 func mqLockPath(workdir string) string {
-	return filepath.Join(workdir, ".flightdeck", "mq", "queue.json.lock")
+	return MQStorePath(workdir) + ".lock"
 }
 
 // ResolveMQConfig resolves merge-queue configuration using 4-tier precedence:
@@ -233,6 +234,7 @@ func saveMQStoreUnlocked(workdir string, store MQStore) error {
 	if store.UpdatedAt.IsZero() {
 		store.UpdatedAt = time.Now().UTC()
 	}
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return writeJSONAtomic(MQStorePath(workdir), store, 0o644)
 }
@@ -863,34 +865,42 @@ func (DefaultMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHM
 	return nil
 }
 
-// ExtractCommitTrailers extracts and sanitises FlightDeck-* trailers from commit messages,
-// falling back to item metadata when any trailer is absent.
+// ExtractCommitTrailers extracts and sanitises BSQ-* and legacy FlightDeck-*
+// trailers from commit messages, emitting canonical BSQ-* trailers and falling
+// back to item metadata when any trailer is absent.
 func ExtractCommitTrailers(logText string, item MQItem) string {
-	keys := []string{"FlightDeck-Run", "FlightDeck-Role", "FlightDeck-Task", "FlightDeck-Critic"}
-	found := make(map[string]string, len(keys))
+	suffixes := []string{"Run", "Role", "Task", "Critic"}
+	found := make(map[string]string, len(suffixes))
 	for _, rawLine := range strings.Split(logText, "\n") {
 		line := strings.TrimSpace(rawLine)
-		for _, k := range keys {
-			prefix := k + ":"
-			if strings.HasPrefix(line, prefix) {
-				val := SanitiseTrailerValue(strings.TrimPrefix(line, prefix))
-				if val != "" {
-					found[k] = val
+		for _, suffix := range suffixes {
+			canonicalKey := "BSQ-" + suffix
+			if strings.HasPrefix(line, canonicalKey+":") {
+				if val := SanitiseTrailerValue(strings.TrimPrefix(line, canonicalKey+":")); val != "" {
+					found[canonicalKey] = val
+				}
+				continue
+			}
+			legacyKey := "FlightDeck-" + suffix
+			if found[canonicalKey] == "" && strings.HasPrefix(line, legacyKey+":") {
+				if val := SanitiseTrailerValue(strings.TrimPrefix(line, legacyKey+":")); val != "" {
+					found[canonicalKey] = val
 				}
 			}
 		}
 	}
-	if found["FlightDeck-Task"] == "" && strings.TrimSpace(item.TaskID) != "" {
-		found["FlightDeck-Task"] = SanitiseTrailerValue(item.TaskID)
+	if found["BSQ-Task"] == "" && strings.TrimSpace(item.TaskID) != "" {
+		found["BSQ-Task"] = SanitiseTrailerValue(item.TaskID)
 	}
-	if found["FlightDeck-Role"] == "" {
-		found["FlightDeck-Role"] = "builder"
+	if found["BSQ-Role"] == "" {
+		found["BSQ-Role"] = "builder"
 	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "Merged PR #%d (%s)", item.PRNumber, item.Branch)
 	hasTrailer := false
-	for _, k := range keys {
+	for _, suffix := range suffixes {
+		k := "BSQ-" + suffix
 		if v := found[k]; v != "" {
 			if !hasTrailer {
 				b.WriteString("\n\n")
@@ -1441,7 +1451,7 @@ func appendMQLedgerEventBestEffort(workdir string, getenv func(string) string, e
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	ledgerDir := ResolveLedgerDir(workdir)
 	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
 		if err := os.MkdirAll(ledgerDir, 0o755); err != nil {
 			return

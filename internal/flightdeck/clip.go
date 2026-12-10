@@ -99,23 +99,9 @@ func SanitiseSessionName(session string) string {
 	return out
 }
 
-// ClipStateDir returns the directory where FlightDeck command snippets are stored.
+// ClipStateDir returns the directory where BorderSquirrel command snippets are stored.
 func ClipStateDir(getenv func(string) string) (string, error) {
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "flightdeck", "snippets"), nil
-	}
-	home := strings.TrimSpace(getenv("HOME"))
-	if home == "" {
-		var err error
-		home, err = os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve home directory: %w", err)
-		}
-	}
-	return filepath.Join(home, ".local", "state", "flightdeck", "snippets"), nil
+	return ResolveStateFile(getenv, "snippets"), nil
 }
 
 // ClipSnippetPath returns the file path for a session's saved snippet.
@@ -172,7 +158,7 @@ func resolveRemoteClipDir(ctx context.Context, client *RexRemoteClient, host, se
 	}
 	res, err := client.Run(ctx, host, RemoteRunRequest{
 		Session: session,
-		Command: `printf '%s/flightdeck/snippets' "${XDG_STATE_HOME:-$HOME/.local/state}"`,
+		Command: `base="${XDG_STATE_HOME:-$HOME/.local/state}"; if [ -d "$base/bsq/snippets" ]; then printf '%s/bsq/snippets' "$base"; elif [ -d "$base/flightdeck/snippets" ]; then printf '%s/flightdeck/snippets' "$base"; else printf '%s/bsq/snippets' "$base"; fi`,
 	})
 	if err != nil {
 		return "", fmt.Errorf("resolve remote snippet directory on %s: %w", host, err)
@@ -193,7 +179,7 @@ func saveRemoteSnippet(opts ClipOptions, host, session, content string) (string,
 	if s := strings.TrimSpace(opts.StateDir); s != "" {
 		dirExpr = shellQuotePosix(s)
 	} else {
-		dirExpr = `"${XDG_STATE_HOME:-$HOME/.local/state}/flightdeck/snippets"`
+		dirExpr = `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; if [ -d "$base/bsq/snippets" ]; then printf '%s/bsq/snippets' "$base"; elif [ -d "$base/flightdeck/snippets" ]; then printf '%s/flightdeck/snippets' "$base"; else printf '%s/bsq/snippets' "$base"; fi)"`
 	}
 	sessionFile := sanitised + ".txt"
 	cmd := fmt.Sprintf(
