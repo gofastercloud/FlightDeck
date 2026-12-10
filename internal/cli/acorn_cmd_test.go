@@ -147,6 +147,8 @@ func TestRunAcornCmdErrors(t *testing.T) {
 		{name: "unknown subcommand", args: []string{"bogus"}, wantCode: 2},
 		{name: "show missing name", args: []string{"show"}, wantCode: 2},
 		{name: "show unknown cartridge", args: []string{"show", "does-not-exist"}, wantCode: 1},
+		{name: "check missing name", args: []string{"check"}, wantCode: 2},
+		{name: "check unknown name", args: []string{"check", "bogus"}, wantCode: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,4 +159,108 @@ func TestRunAcornCmdErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunAcornCmdCheck(t *testing.T) {
+	t.Run("threat-model pass", func(t *testing.T) {
+		dir := t.TempDir()
+		secDir := filepath.Join(dir, "security")
+		if err := os.MkdirAll(secDir, 0o755); err != nil {
+			t.Fatalf("mkdir security: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+			t.Fatalf("write main.go: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(secDir, "threat-model.md"), []byte("See `main.go:1-2` and ATT&CK: T1190.\n"), 0o644); err != nil {
+			t.Fatalf("write threat-model.md: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "threat-model", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("threat-model fail", func(t *testing.T) {
+		dir := t.TempDir()
+		secDir := filepath.Join(dir, "security")
+		if err := os.MkdirAll(secDir, 0o755); err != nil {
+			t.Fatalf("mkdir security: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(secDir, "threat-model.md"), []byte("Broken `missing.go:10` and ATT&CK: BADID.\n"), 0o644); err != nil {
+			t.Fatalf("write threat-model.md: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "threat-model", dir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "security/threat-model.md:1:1: blocking:") {
+			t.Fatalf("expected diagnostic on stdout, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("studio-density pass", func(t *testing.T) {
+		dir := t.TempDir()
+		slidesDir := filepath.Join(dir, "slides")
+		if err := os.MkdirAll(slidesDir, 0o755); err != nil {
+			t.Fatalf("mkdir slides: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(slidesDir, "01-intro.md"), []byte("# Intro\n\n- Crisp point one\n- Crisp point two\n"), 0o644); err != nil {
+			t.Fatalf("write slide: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "studio-density", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("studio-density fail", func(t *testing.T) {
+		dir := t.TempDir()
+		slidesDir := filepath.Join(dir, "slides")
+		if err := os.MkdirAll(slidesDir, 0o755); err != nil {
+			t.Fatalf("mkdir slides: %v", err)
+		}
+		content := "# Crowded\n\n- One\n- Two\n- Three\n- Four\n- Five\n- Six\n"
+		if err := os.WriteFile(filepath.Join(slidesDir, "01-crowded.md"), []byte(content), 0o644); err != nil {
+			t.Fatalf("write slide: %v", err)
+		}
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "studio-density", dir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(out.String(), "slides/01-crowded.md:") || !strings.Contains(out.String(), "blocking:") {
+			t.Fatalf("expected density diagnostic on stdout, got:\n%s", out.String())
+		}
+	})
+
+	t.Run("studio-overflow graceful skip without url", func(t *testing.T) {
+		t.Setenv("BSQ_PORT_HTTP", "")
+		t.Setenv("FLIGHTDECK_PORT_HTTP", "")
+		dir := t.TempDir()
+
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "studio-overflow", dir}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("studio-overflow rejects non-loopback url", func(t *testing.T) {
+		dir := t.TempDir()
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"check", "studio-overflow", "--url", "https://example.com:8080", dir}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		}
+		if !strings.Contains(errBuf.String(), "loopback") {
+			t.Fatalf("expected loopback error on stderr, got:\n%s", errBuf.String())
+		}
+	})
 }

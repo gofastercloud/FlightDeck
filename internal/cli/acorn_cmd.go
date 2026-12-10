@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -19,7 +21,8 @@ func acornUsage(w io.Writer) {
 
 Subcommands:
   list    List available Acorn domain cartridges (--json, --org-pack <dir>)
-  show    Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])`)
+  show    Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
+  check   Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow> [workdir] [--url <loopback-url>])`)
 }
 
 func runAcornCmd(args []string, stdout, stderr io.Writer) int {
@@ -40,6 +43,8 @@ func runAcornCmd(args []string, stdout, stderr io.Writer) int {
 		return runAcornListCmd(rest, stdout, stderr)
 	case "show":
 		return runAcornShowCmd(rest, stdout, stderr)
+	case "check":
+		return runAcornCheckCmd(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		acornUsage(stdout)
 		return 0
@@ -249,4 +254,93 @@ func formatListOrNone(items []string) string {
 		return "none"
 	}
 	return strings.Join(items, ", ")
+}
+
+func acornCheckUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow> [workdir] [--url <loopback-url>]")
+}
+
+func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	urlFlag := fs.String("url", "", "loopback preview URL for studio-overflow")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() == 0 {
+		acornCheckUsage(stderr)
+		return 2
+	}
+
+	checkName := strings.TrimSpace(fs.Arg(0))
+	remaining := fs.Args()[1:]
+	if len(remaining) > 0 {
+		fs2 := flag.NewFlagSet("acorn check", flag.ContinueOnError)
+		fs2.SetOutput(stderr)
+		urlFlag2 := fs2.String("url", *urlFlag, "loopback preview URL for studio-overflow")
+		if err := fs2.Parse(remaining); err != nil {
+			return 2
+		}
+		*urlFlag = *urlFlag2
+		remaining = fs2.Args()
+	}
+
+	if len(remaining) > 1 {
+		acornCheckUsage(stderr)
+		return 2
+	}
+	workdir := "."
+	if len(remaining) == 1 && strings.TrimSpace(remaining[0]) != "" {
+		workdir = remaining[0]
+	}
+
+	var (
+		diags []string
+		err   error
+	)
+	switch checkName {
+	case "threat-model":
+		diags, err = acorn.CheckThreatModel(workdir)
+	case "studio-density":
+		diags, err = acorn.CheckStudioDensity(workdir)
+	case "studio-overflow":
+		previewURL := resolveStudioOverflowURL(*urlFlag, os.Getenv)
+		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
+	default:
+		fmt.Fprintf(stderr, "bsq acorn check: unknown check %q\n", checkName)
+		acornCheckUsage(stderr)
+		return 2
+	}
+
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+		return 1
+	}
+	if len(diags) > 0 {
+		for _, d := range diags {
+			fmt.Fprintln(stdout, d)
+		}
+		return 1
+	}
+	return 0
+}
+
+func resolveStudioOverflowURL(flagURL string, getenv func(string) string) string {
+	if trimmed := strings.TrimSpace(flagURL); trimmed != "" {
+		return trimmed
+	}
+	if getenv == nil {
+		return ""
+	}
+	for _, key := range []string{"BSQ_PORT_HTTP", "FLIGHTDECK_PORT_HTTP"} {
+		raw := strings.TrimSpace(getenv(key))
+		if raw == "" {
+			continue
+		}
+		port, err := strconv.Atoi(raw)
+		if err == nil && port >= 1 && port <= 65535 {
+			return fmt.Sprintf("http://127.0.0.1:%d", port)
+		}
+	}
+	return ""
 }
