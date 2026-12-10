@@ -1,10 +1,12 @@
 package flightdeck
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -808,5 +810,192 @@ func TestCheckTailscaleFunnel(t *testing.T) {
 		if res.Status != CheckFail {
 			t.Fatalf("expected FAIL when a Funnel-on block targets web port, got %+v", res)
 		}
+	})
+}
+
+func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UnixNano()
+	baseOut := fmt.Sprintf(
+		"OS=Linux\nARCH=aarch64\nNPROC=4\nMEM=2048\nGIT=git version 2.43.0\nGO=go version go1.24.0 linux/arm64\nGH=gh version 2.50.0\nGH_AUTH=1\nAGENT=/home/pi/.local/bin/agy\nFD=/home/pi/.local/bin/bsq\nTS_NS=%d\nNOFILE=8192\n",
+		now,
+	)
+
+	t.Run("prepends PATH, checks bsq then flightdeck, and isolates race probe timeout", func(t *testing.T) {
+		t.Parallel()
+
+		var runScripts []string
+		var runDeadlines []time.Duration
+		callIdx := 0
+
+		runner := &mockRexRunner{}
+		runner.handler = func(ctx context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "ls"):
+				return []byte("[]"), nil
+			case slices.Contains(args, "status"):
+				return []byte("version: 1.0.1\napi: revision 31\n"), nil
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					return nil, nil
+				}
+				if dl, ok := ctx.Deadline(); ok {
+					runDeadlines = append(runDeadlines, time.Until(dl))
+				}
+				runScripts = append(runScripts, script)
+				callIdx++
+				if callIdx == 2 {
+					// Simulate -race probe timing out on a cold ARM64 compile.
+					return nil, mockExitError{code: 124, msg: "command timed out"}
+				}
+				return []byte("blk_probe_01\n"), nil
+			case slices.Contains(args, "cp"):
+				dst := args[len(args)-1]
+				if err := os.WriteFile(dst, []byte(baseOut), 0o600); err != nil {
+					return nil, err
+				}
+				return nil, nil
+			default:
+				return nil, fmt.Errorf("unexpected rex args: %v", args)
+			}
+		}
+
+		cfg := ResolveRexRemoteConfig("", RexRemoteConfig{
+			Timeout:    DefaultRexTimeout,
+			RunTimeout: DefaultRexRunTimeout,
+		}, nil)
+		dr := &rexRemoteDoctorRunner{
+			backend: BackendAgy,
+			client: NewRexRemoteClient(RexRemoteOptions{
+				Config: cfg,
+				Runner: runner,
+				IDGen:  func() string { return "probe01" },
+				Sleep:  func(context.Context, time.Duration) error { return nil },
+			}),
+		}
+
+		probe, err := dr.ProbeHost("hobby-pi", DefaultRexTimeout)
+		if err != nil {
+			t.Fatalf("expected base ProbeHost to succeed when -race times out, got %v", err)
+		}
+		if len(runScripts) != 2 {
+			t.Fatalf("expected 2 run scripts (base + race), got %d", len(runScripts))
+		}
+
+		baseScript := runScripts[0]
+		if !strings.Contains(baseScript, `export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"`) {
+			t.Errorf("base probe script missing PATH prepend: %s", baseScript)
+		}
+		if !strings.Contains(baseScript, `command -v bsq 2>/dev/null || command -v flightdeck 2>/dev/null || true`) {
+			t.Errorf("base probe script missing bsq->flightdeck fallback: %s", baseScript)
+		}
+		if strings.Contains(baseScript, "go run -race") {
+			t.Errorf("base probe script must not run go run -race")
+		}
+
+		raceScript := runScripts[1]
+		if !strings.Contains(raceScript, `export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"`) {
+			t.Errorf("race probe script missing PATH prepend: %s", raceScript)
+		}
+		if !strings.Contains(raceScript, "go run -race") || !strings.Contains(raceScript, "timeout ") {
+			t.Errorf("race probe script missing bounded go run -race: %s", raceScript)
+		}
+
+		// Verify context budget was not truncated to timeout*4 (20s) when RunTimeout is 30s.
+		for i, rem := range runDeadlines {
+			if rem < 25*time.Second {
+				t.Errorf("run %d context deadline %s unexpectedly truncated below RunTimeout", i, rem)
+			}
+		}
+
+		// Verify base probe fields remain intact despite -race failure.
+		if !probe.FSAvailable || probe.OS != "Linux" || probe.FlightDeckBin != "/home/pi/.local/bin/bsq" || probe.GoVersion == "" {
+			t.Fatalf("base probe fields poisoned by -race failure: %+v", probe)
+		}
+		if probe.RaceSupported {
+			t.Errorf("expected RaceSupported=false when -race probe timed out")
+		}
+		if probe.RaceProbeError == "" {
+			t.Errorf("expected RaceProbeError to be recorded when -race probe failed")
+		}
+
+		// Verify RunRemoteDoctor reports PASS on non-race checks and WARN on go-race.
+		results := RunRemoteDoctor(RemoteDoctorOptions{
+			Host:    "hobby-pi",
+			Backend: BackendAgy,
+			Runner:  fakeRemoteDoctorRunner{probe: probe},
+		})
+		byName := map[string]CheckResult{}
+		for _, r := range results {
+			byName[r.Name] = r
+		}
+		if byName["flightdeck-remote"].Status != CheckPass {
+			t.Errorf("expected flightdeck-remote PASS, got %+v", byName["flightdeck-remote"])
+		}
+		if byName["go-race"].Status != CheckWarn {
+			t.Errorf("expected go-race WARN, got %+v", byName["go-race"])
+		}
+	})
+
+	t.Run("surfaces base probe RPC error instead of returning empty zero-values", func(t *testing.T) {
+		t.Parallel()
+
+		runner := &mockRexRunner{}
+		runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+			switch {
+			case slices.Contains(args, "ls"):
+				return []byte("[]"), nil
+			case slices.Contains(args, "status"):
+				return []byte("version: 1.0.1\napi: revision 31\n"), nil
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					return nil, nil
+				}
+				return nil, mockExitError{code: 42, msg: "rex run failed"}
+			case slices.Contains(args, "cp"):
+				return nil, errors.New("cp failed")
+			default:
+				return nil, nil
+			}
+		}
+
+		dr := &rexRemoteDoctorRunner{
+			backend: BackendAgy,
+			client: NewRexRemoteClient(RexRemoteOptions{
+				Runner: runner,
+				IDGen:  func() string { return "probeerr" },
+			}),
+		}
+
+		_, err := dr.ProbeHost("hobby-pi", DefaultRexTimeout)
+		if err == nil {
+			t.Fatalf("expected ProbeHost to surface base RPC error, got nil")
+		}
+		if !strings.Contains(err.Error(), "remote probe on hobby-pi failed") {
+			t.Errorf("expected diagnostic error prefix, got %v", err)
+		}
+	})
+
+	t.Run("flightdeck-remote failure mentions bsq/flightdeck", func(t *testing.T) {
+		t.Parallel()
+
+		results := RunRemoteDoctor(RemoteDoctorOptions{
+			Host: "hobby-pi",
+			Runner: fakeRemoteDoctorRunner{
+				probe: RemoteHostProbe{RexAPIRecv: 31, FSAvailable: true},
+			},
+		})
+		for _, r := range results {
+			if r.Name == "flightdeck-remote" {
+				if r.Status != CheckFail || !strings.Contains(r.Detail, "bsq/flightdeck binary missing on remote host") {
+					t.Fatalf("unexpected flightdeck-remote result: %+v", r)
+				}
+				return
+			}
+		}
+		t.Fatalf("flightdeck-remote check missing from results")
 	})
 }
