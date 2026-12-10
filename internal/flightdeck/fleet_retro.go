@@ -107,9 +107,10 @@ type FleetRetroSession struct {
 	Errors      int          `json:"errors"`
 	CachePct    int          `json:"cache_pct"`
 	PeakCTOCtx  int64        `json:"peak_cto_ctx"`
-	Compactions int          `json:"compactions"`
-	Flags       []string     `json:"flags,omitempty"`
-	Error       string       `json:"error,omitempty"`
+	Compactions     int          `json:"compactions"`
+	Flags           []string     `json:"flags,omitempty"`
+	ReadOnlyInherit []string     `json:"read_only_inherit,omitempty"`
+	Error           string       `json:"error,omitempty"`
 }
 
 // FleetBoardTelemetry summarises Fleet Board communication for a project.
@@ -266,6 +267,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 
 		var sessIn, sessCache int64
 		sessFlags := make(map[string]struct{})
+		roInherit := make(map[string]struct{})
 		for _, fl := range entry.Flags {
 			sessFlags[fl] = struct{}{}
 		}
@@ -284,6 +286,9 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 				for _, fl := range ag.Flags {
 					sessFlags[fl] = struct{}{}
 				}
+				if isReadOnlyInheritAgent(ag) && ag.Name != "" {
+					roInherit[ag.Name] = struct{}{}
+				}
 			}
 		}
 		entry.SwarmCount = len(entry.Swarms)
@@ -297,6 +302,13 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 				rollupFlags[fl] = struct{}{}
 			}
 			sort.Strings(entry.Flags)
+		}
+		if len(roInherit) > 0 {
+			entry.ReadOnlyInherit = make([]string, 0, len(roInherit))
+			for name := range roInherit {
+				entry.ReadOnlyInherit = append(entry.ReadOnlyInherit, name)
+			}
+			sort.Strings(entry.ReadOnlyInherit)
 		}
 
 		totalIn += sessIn
@@ -355,8 +367,18 @@ func collectFleetBoardTelemetry(project string) FleetBoardTelemetry {
 	return bt
 }
 
+// FleetRetroRenderOptions configures RenderFleetRetroWithOptions.
+type FleetRetroRenderOptions struct {
+	Verbose bool
+}
+
 // RenderFleetRetro formats a FleetRetroReport as a concise Markdown executive summary.
 func RenderFleetRetro(report FleetRetroReport) string {
+	return RenderFleetRetroWithOptions(report, FleetRetroRenderOptions{})
+}
+
+// RenderFleetRetroWithOptions formats a FleetRetroReport as a concise Markdown executive summary.
+func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderOptions) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "## FLEET RETRO — %s\n\n", report.Project)
@@ -436,6 +458,21 @@ func RenderFleetRetro(report FleetRetroReport) string {
 		}
 	}
 
+	if opts.Verbose {
+		var roLines []string
+		for _, s := range report.Sessions {
+			if len(s.ReadOnlyInherit) > 0 {
+				roLines = append(roLines, fmt.Sprintf("- `%s` (%s): %s", s.Session, s.Host, strings.Join(s.ReadOnlyInherit, ", ")))
+			}
+		}
+		if len(roLines) > 0 {
+			b.WriteString("\n### Read-Only Inherited Workers (Informational)\n\n")
+			for _, line := range roLines {
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+
 	if len(report.UnreachableHosts) > 0 {
 		b.WriteString("\n### Unreachable Hosts\n\n")
 		for _, h := range report.UnreachableHosts {
@@ -444,6 +481,18 @@ func RenderFleetRetro(report FleetRetroReport) string {
 	}
 
 	return b.String()
+}
+
+func isReadOnlyInheritAgent(ag RetroAgent) bool {
+	if ag.Role == "worker" && strings.EqualFold(ag.WorkspaceMode, "inherit") && ag.RepoEdits == 0 {
+		return true
+	}
+	for _, fl := range ag.InfoFlags {
+		if fl == "inherit(ro)" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasPMWorkers(swarms []RetroSwarm) bool {

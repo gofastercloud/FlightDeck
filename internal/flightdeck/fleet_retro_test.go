@@ -400,3 +400,129 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 		t.Fatalf("expected FD-phasorlock to still have 1 swarm, got %d", orch2.SwarmCount)
 	}
 }
+
+func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+	t.Setenv("FLIGHTDECK_STATE_DIR", stateDir)
+
+	now := time.Now()
+	repoRO := "/repo/gridmap"
+	repoRW := "/repo/core"
+
+	// Session 1: FD-gridmap has ONLY a read-only inherit worker (qa-verifier).
+	writeSwarmFixture(t, brainDir, "coord-grid", `{
+  "title": "Gridmap QA",
+  "members": {
+    "coordinator": {"conversation_id": "coord-grid", "role": "coordinator", "workspace_mode": "inherit"},
+    "cto": {"conversation_id": "cto-grid", "role": "cto", "workspace_mode": "inherit", "added_by": "coordinator"},
+    "qa-verifier": {"conversation_id": "qa-grid", "role": "worker", "workspace_mode": "inherit", "workspace": "`+filepath.ToSlash(repoRO)+`", "added_by": "cto"}
+  }
+}`, "", now)
+	writeTranscriptFixture(t, brainDir, "coord-grid", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
+	writeTranscriptFixture(t, brainDir, "cto-grid", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
+	writeTranscriptFixture(t, brainDir, "qa-grid", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"\"`+filepath.ToSlash(filepath.Join(repoRO, "main.go"))+`\""}},{"name":"run_command","args":{}}]}`, now)
+
+	// Session 2: FD-core has a write-active inherit worker (rogue-editor) and a read-only inherit worker (qa-core).
+	writeSwarmFixture(t, brainDir, "coord-core", `{
+  "title": "Core Build",
+  "members": {
+    "coordinator": {"conversation_id": "coord-core", "role": "coordinator", "workspace_mode": "inherit"},
+    "cto": {"conversation_id": "cto-core", "role": "cto", "workspace_mode": "inherit", "added_by": "coordinator"},
+    "qa-core": {"conversation_id": "qa-core", "role": "worker", "workspace_mode": "inherit", "workspace": "`+filepath.ToSlash(repoRW)+`", "added_by": "cto"},
+    "rogue-editor": {"conversation_id": "rogue-core", "role": "worker", "workspace_mode": "inherit", "workspace": "`+filepath.ToSlash(repoRW)+`", "added_by": "cto"}
+  }
+}`, "", now)
+	writeTranscriptFixture(t, brainDir, "coord-core", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
+	writeTranscriptFixture(t, brainDir, "cto-core", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
+	writeTranscriptFixture(t, brainDir, "qa-core", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"\"`+filepath.ToSlash(filepath.Join(repoRW, "lib.go"))+`\""}}]}`, now)
+	writeTranscriptFixture(t, brainDir, "rogue-core", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"edit_file","args":{"Path":"\"`+filepath.ToSlash(filepath.Join(repoRW, "lib.go"))+`\""}}]}`, now)
+
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-gridmap",
+		Project:   "Beta",
+		Role:      "orchestrator",
+		Workspace: repoRO,
+		Backend:   "agy",
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "FD-core",
+		Project:   "Beta",
+		Role:      "orchestrator",
+		Workspace: repoRW,
+		Backend:   "agy",
+		UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s-grid", Label: "FD-gridmap"},
+				{SessionID: "s-core", Label: "FD-core"},
+			},
+		},
+	}
+
+	report, err := CollectFleetRetro(FleetRetroOptions{
+		Project:   "Beta",
+		Last:      3,
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+	if err != nil {
+		t.Fatalf("CollectFleetRetro error: %v", err)
+	}
+
+	if strings.Join(report.Rollup.Flags, ",") != "inherit(rw)" {
+		t.Fatalf("expected rollup flags [inherit(rw)], got %v", report.Rollup.Flags)
+	}
+
+	bySess := map[string]FleetRetroSession{}
+	for _, s := range report.Sessions {
+		bySess[s.Session] = s
+	}
+
+	grid := bySess["FD-gridmap"]
+	if len(grid.Flags) != 0 {
+		t.Errorf("FD-gridmap should have zero anomaly flags, got %v", grid.Flags)
+	}
+	if strings.Join(grid.ReadOnlyInherit, ",") != "qa-verifier" {
+		t.Errorf("FD-gridmap expected read_only_inherit=[qa-verifier], got %v", grid.ReadOnlyInherit)
+	}
+
+	core := bySess["FD-core"]
+	if strings.Join(core.Flags, ",") != "inherit(rw)" {
+		t.Errorf("FD-core expected flags=[inherit(rw)], got %v", core.Flags)
+	}
+	if strings.Join(core.ReadOnlyInherit, ",") != "qa-core" {
+		t.Errorf("FD-core expected read_only_inherit=[qa-core], got %v", core.ReadOnlyInherit)
+	}
+
+	defaultMD := RenderFleetRetro(report)
+	if !strings.Contains(defaultMD, "- `FD-core` (local): inherit(rw)") {
+		t.Errorf("default fleet retro should flag FD-core inherit(rw):\n%s", defaultMD)
+	}
+	if strings.Contains(defaultMD, "FD-gridmap` (local):") || strings.Contains(defaultMD, "qa-verifier") || strings.Contains(defaultMD, "Read-Only Inherited Workers") {
+		t.Errorf("default fleet retro must omit read-only inherit workers:\n%s", defaultMD)
+	}
+
+	verboseMD := RenderFleetRetroWithOptions(report, FleetRetroRenderOptions{Verbose: true})
+	for _, want := range []string{
+		"### Read-Only Inherited Workers (Informational)",
+		"- `FD-gridmap` (local): qa-verifier",
+		"- `FD-core` (local): qa-core",
+	} {
+		if !strings.Contains(verboseMD, want) {
+			t.Errorf("verbose fleet retro missing %q:\n%s", want, verboseMD)
+		}
+	}
+}

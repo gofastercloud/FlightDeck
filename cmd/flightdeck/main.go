@@ -491,6 +491,7 @@ func main() {
 		cwd := fs.String("cwd", defaultCwd, "scope retro to swarms touching this working directory")
 		all := fs.Bool("all", false, "include swarms across all workspaces (disables --cwd scoping)")
 		jsonOut := fs.Bool("json", false, "output RetroReport as JSON")
+		verbose := fs.Bool("verbose", false, "include informational flags (e.g. inherit(ro))")
 		_ = fs.Parse(args)
 		backend, err := flightdeck.ResolveBackend(*backendFlag)
 		if err != nil {
@@ -534,7 +535,7 @@ func main() {
 			fmt.Println(string(data))
 			return
 		}
-		fmt.Print(flightdeck.RenderRetro(swarms))
+		fmt.Print(flightdeck.RenderRetroWithOptions(swarms, flightdeck.RetroRenderOptions{Verbose: *verbose}))
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(Version))
@@ -777,7 +778,7 @@ Subcommands:
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
   board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view)
-  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only)`)
+  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)`)
 }
 
 func runFleetCmd(args []string) {
@@ -822,6 +823,7 @@ func runFleetCmd(args []string) {
 		lastFlag := fs.Int("last", 3, "number of recent swarms per session to include")
 		jsonOut := fs.Bool("json", false, "output FleetRetroReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
+		verbose := fs.Bool("verbose", false, "include informational sections (e.g. read-only inherited workers)")
 		_ = fs.Parse(rest)
 
 		project, err := flightdeck.ResolveProject(*projectFlag, ".", os.Getenv)
@@ -851,7 +853,7 @@ func runFleetCmd(args []string) {
 			fmt.Println(string(data))
 			return
 		}
-		fmt.Print(flightdeck.RenderFleetRetro(report))
+		fmt.Print(flightdeck.RenderFleetRetroWithOptions(report, flightdeck.FleetRetroRenderOptions{Verbose: *verbose}))
 
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
