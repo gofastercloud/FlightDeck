@@ -2,6 +2,7 @@ package flightdeck
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -35,6 +37,7 @@ const (
 // ClipOptions configures `flightdeck clip` operations.
 type ClipOptions struct {
 	Session      string
+	Host         string
 	Action       ClipAction
 	SetValue     string
 	Workdir      string
@@ -51,6 +54,8 @@ type ClipOptions struct {
 	LookPath     func(string) (string, error)
 	RunClipboard func(name string, args []string, content string) error
 	Runner       RexAPIRunner
+	RemoteClient *RexRemoteClient
+	FleetRunner  FleetRunner
 	In           io.Reader
 	Out          io.Writer
 }
@@ -128,6 +133,126 @@ func resolveClipDir(opts ClipOptions) (string, error) {
 	return ClipStateDir(opts.Getenv)
 }
 
+func resolveClipRemoteHost(opts ClipOptions, session string) string {
+	h := strings.TrimSpace(opts.Host)
+	if h != "" {
+		if strings.EqualFold(h, "local") {
+			return ""
+		}
+		return h
+	}
+	if opts.FleetRunner != nil && session != "" && session != "default" {
+		fleetReport := DiscoverFleet(FleetOptions{
+			Runner:   opts.FleetRunner,
+			StateDir: opts.StateDir,
+		})
+		for _, fs := range fleetReport.Sessions {
+			if fs.Session == session && fs.Host != "" && !strings.EqualFold(fs.Host, "local") {
+				return fs.Host
+			}
+		}
+	}
+	return ""
+}
+
+func resolveClipRemoteClient(opts ClipOptions) *RexRemoteClient {
+	if opts.RemoteClient != nil {
+		return opts.RemoteClient
+	}
+	return NewRexRemoteClient(RexRemoteOptions{
+		Config: ResolveRexRemoteConfig(opts.Workdir, RexRemoteConfig{}, opts.Getenv),
+	})
+}
+
+func resolveRemoteClipDir(ctx context.Context, client *RexRemoteClient, host, session, explicitStateDir string) (string, error) {
+	if s := strings.TrimSpace(explicitStateDir); s != "" {
+		return s, nil
+	}
+	res, err := client.Run(ctx, host, RemoteRunRequest{
+		Session: session,
+		Command: `printf '%s/flightdeck/snippets' "${XDG_STATE_HOME:-$HOME/.local/state}"`,
+	})
+	if err != nil {
+		return "", fmt.Errorf("resolve remote snippet directory on %s: %w", host, err)
+	}
+	dir := strings.TrimSpace(string(res.Stdout))
+	if dir == "" {
+		return "", fmt.Errorf("resolve remote snippet directory on %s: empty path", host)
+	}
+	return dir, nil
+}
+
+func saveRemoteSnippet(opts ClipOptions, host, session, content string) (string, string, error) {
+	client := resolveClipRemoteClient(opts)
+	ctx := context.Background()
+	sanitised := SanitiseSessionName(session)
+
+	var dirExpr string
+	if s := strings.TrimSpace(opts.StateDir); s != "" {
+		dirExpr = shellQuotePosix(s)
+	} else {
+		dirExpr = `"${XDG_STATE_HOME:-$HOME/.local/state}/flightdeck/snippets"`
+	}
+	sessionFile := sanitised + ".txt"
+	cmd := fmt.Sprintf(
+		`dir=%s && mkdir -p "$dir" && cat > "$dir/%s" && cp "$dir/%s" "$dir/latest.txt" && printf '%%s' "$dir/%s"`,
+		dirExpr, sessionFile, sessionFile, sessionFile,
+	)
+	res, err := client.Run(ctx, host, RemoteRunRequest{
+		Session: session,
+		Command: cmd,
+		Stdin:   []byte(content),
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("save remote snippet on %s: %w", host, err)
+	}
+	remotePath := strings.TrimSpace(string(res.Stdout))
+	if remotePath == "" {
+		remotePath = path.Join(sanitised + ".txt")
+	}
+	return remotePath, session, nil
+}
+
+func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, bool, error) {
+	client := resolveClipRemoteClient(opts)
+	ctx := context.Background()
+	remoteDir, err := resolveRemoteClipDir(ctx, client, host, session, opts.StateDir)
+	if err != nil {
+		return "", session, false, err
+	}
+
+	tmpDir, err := os.MkdirTemp("", "fd-clip-pull-*")
+	if err != nil {
+		return "", session, false, fmt.Errorf("create temp dir for remote snippet: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	localPath := filepath.Join(tmpDir, "snippet.txt")
+	remoteSessionPath := path.Join(remoteDir, SanitiseSessionName(session)+".txt")
+	if err := client.CopyFrom(ctx, host, remoteSessionPath, localPath); err == nil {
+		data, readErr := os.ReadFile(localPath)
+		if readErr != nil {
+			return "", session, false, fmt.Errorf("read fetched snippet: %w", readErr)
+		}
+		return string(data), session, true, nil
+	} else if IsTransientTransportError(err) {
+		return "", session, false, fmt.Errorf("copy remote snippet from %s: %w", host, err)
+	}
+
+	remoteLatestPath := path.Join(remoteDir, "latest.txt")
+	if err := client.CopyFrom(ctx, host, remoteLatestPath, localPath); err == nil {
+		data, readErr := os.ReadFile(localPath)
+		if readErr != nil {
+			return "", session, false, fmt.Errorf("read fetched latest snippet: %w", readErr)
+		}
+		return string(data), session, true, nil
+	} else if IsTransientTransportError(err) {
+		return "", session, false, fmt.Errorf("copy remote latest snippet from %s: %w", host, err)
+	}
+
+	return "", session, false, nil
+}
+
 // SaveSnippet writes the exact unwrapped command(s) to both the session
 // snippet file and latest.txt.
 func SaveSnippet(opts ClipOptions, content string) (path string, session string, err error) {
@@ -135,6 +260,9 @@ func SaveSnippet(opts ClipOptions, content string) (path string, session string,
 		return "", "", errors.New("snippet content cannot be empty")
 	}
 	session = ResolveClipSession(opts.Session, opts.Getenv)
+	if host := resolveClipRemoteHost(opts, session); host != "" {
+		return saveRemoteSnippet(opts, host, session, content)
+	}
 	dir, err := resolveClipDir(opts)
 	if err != nil {
 		return "", "", err
@@ -156,6 +284,9 @@ func SaveSnippet(opts ClipOptions, content string) (path string, session string,
 // to latest.txt when the session file does not exist.
 func LoadSnippet(opts ClipOptions) (content string, session string, found bool, err error) {
 	session = ResolveClipSession(opts.Session, opts.Getenv)
+	if host := resolveClipRemoteHost(opts, session); host != "" {
+		return loadRemoteSnippet(opts, host, session)
+	}
 	dir, err := resolveClipDir(opts)
 	if err != nil {
 		return "", session, false, err
@@ -319,48 +450,80 @@ func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
 	if session == "" {
 		session = ResolveSessionEnv(getenv)
 	}
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			workdir = cwd
-		}
-	} else if abs, err := filepath.Abs(workdir); err == nil {
-		workdir = abs
-	}
 
-	res, err := dash.ExtractLastAssistantResponse(dash.LastResponseOptions{
-		Session:   session,
-		Workdir:   workdir,
-		Backend:   opts.Backend,
-		BrainDir:  opts.BrainDir,
-		ClaudeDir: opts.ClaudeDir,
-	})
-	if err != nil {
-		return "", err
+	var responseText string
+	var sourceBackend string
+	host := resolveClipRemoteHost(opts, session)
+	if host != "" {
+		client := resolveClipRemoteClient(opts)
+		cmdParts := []string{"flightdeck", "clip", "--last-response", "--stdout"}
+		if session != "" {
+			cmdParts = append(cmdParts, "--session", shellQuotePosix(session))
+		}
+		if wd := strings.TrimSpace(opts.Workdir); wd != "" {
+			cmdParts = append(cmdParts, "--workdir", shellQuotePosix(wd))
+		}
+		if be := strings.TrimSpace(opts.Backend); be != "" {
+			cmdParts = append(cmdParts, "--backend", shellQuotePosix(be))
+		}
+		res, err := client.Run(context.Background(), host, RemoteRunRequest{
+			Session: session,
+			Command: strings.Join(cmdParts, " "),
+		})
+		if err != nil {
+			return "", fmt.Errorf("remote clip last-response on %s: %w", host, err)
+		}
+		responseText = string(res.Stdout)
+		sourceBackend = opts.Backend
+	} else {
+		workdir := strings.TrimSpace(opts.Workdir)
+		if workdir == "" {
+			if cwd, err := os.Getwd(); err == nil {
+				workdir = cwd
+			}
+		} else if abs, err := filepath.Abs(workdir); err == nil {
+			workdir = abs
+		}
+
+		res, err := dash.ExtractLastAssistantResponse(dash.LastResponseOptions{
+			Session:   session,
+			Workdir:   workdir,
+			Backend:   opts.Backend,
+			BrainDir:  opts.BrainDir,
+			ClaudeDir: opts.ClaudeDir,
+		})
+		if err != nil {
+			return "", err
+		}
+		responseText = res.Text
+		sourceBackend = res.Backend
 	}
 
 	if opts.Stdout {
-		if _, err := io.WriteString(out, res.Text); err != nil {
+		if _, err := io.WriteString(out, responseText); err != nil {
 			return "", fmt.Errorf("write last response to stdout: %w", err)
 		}
 		return "", nil
 	}
 
 	if opts.View {
-		if _, _, err := SaveSnippet(opts, res.Text); err != nil {
+		if _, _, err := SaveSnippet(opts, responseText); err != nil {
 			return "", err
 		}
 		return "", RunClipView(opts)
 	}
 
-	if _, err := CopyToClipboard(opts, res.Text); err != nil {
+	if _, err := CopyToClipboard(opts, responseText); err != nil {
 		return "", err
 	}
 	sourceLabel := session
 	if sourceLabel == "" {
-		sourceLabel = res.Backend
+		sourceLabel = sourceBackend
 	}
-	return fmt.Sprintf("Copied last response (%d chars) from %s to clipboard", len(res.Text), sourceLabel), nil
+	if host != "" {
+		return fmt.Sprintf("Copied last response (%d chars) from %s@%s to clipboard", len(responseText), sourceLabel, host), nil
+	}
+	return fmt.Sprintf("Copied last response (%d chars) from %s to clipboard", len(responseText), sourceLabel), nil
 }
 
 // RunClipDrawer opens, toggles, or closes the full-width floating Rex clip
