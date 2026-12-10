@@ -16,6 +16,13 @@ const (
 	// DefaultFleetAutoWake is the default auto-wake behaviour when neither CLI flags,
 	// environment variables, nor .flightdeck.env override it.
 	DefaultFleetAutoWake = true
+
+	// EnvTestsStaleAfter configures the age threshold after which a failing or timed-out
+	// test result is marked stale in `flightdeck fleet status` and `flightdeck fleet dash`.
+	EnvTestsStaleAfter = "FLIGHTDECK_TESTS_STALE_AFTER"
+
+	// DefaultTestsStaleAfter is the default staleness threshold for test results.
+	DefaultTestsStaleAfter = 30 * time.Minute
 )
 
 func resolveGetenv(getenv func(string) string) func(string) string {
