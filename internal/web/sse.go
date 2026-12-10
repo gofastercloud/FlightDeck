@@ -45,6 +45,19 @@ type SSEHub struct {
 	closed  bool
 	nextID  atomic.Uint64
 	seq     atomic.Uint64
+
+	tickHook atomic.Pointer[func()]
+}
+
+// SetTickHook registers fn to run (synchronously, so it must return quickly
+// or spawn its own work) after every fleet.tick broadcast. Passing nil clears
+// the hook.
+func (h *SSEHub) SetTickHook(fn func()) {
+	if fn == nil {
+		h.tickHook.Store(nil)
+		return
+	}
+	h.tickHook.Store(&fn)
 }
 
 // NewSSEHub constructs an SSEHub with the given keepalive interval and per-client
@@ -123,8 +136,8 @@ func (h *SSEHub) Broadcast(ev SSEEvent) {
 	frame := []byte(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", ev.ID, ev.Type, payload))
 
 	h.mu.RLock()
-	defer h.mu.RUnlock()
 	if h.closed {
+		h.mu.RUnlock()
 		return
 	}
 	for _, ch := range h.clients {
@@ -132,6 +145,13 @@ func (h *SSEHub) Broadcast(ev SSEEvent) {
 		case ch <- frame:
 		default:
 			// Drop for slow consumer so publishers never block.
+		}
+	}
+	h.mu.RUnlock()
+
+	if ev.Type == EventFleetTick {
+		if fn := h.tickHook.Load(); fn != nil {
+			(*fn)()
 		}
 	}
 }
