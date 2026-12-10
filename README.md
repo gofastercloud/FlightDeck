@@ -51,6 +51,7 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 | `flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>` | Post to the Fleet Board by default (`--direct` for raw `rex send` delivery). |
 | `flightdeck fleet status [--project <X>] [--json] [--local-only]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts. |
 | `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard (with `<N> unread` Fleet Board badge). |
+| `flightdeck fleet retro [--project <X>] [--last N] [--json] [--local-only]` | Generate a unified cross-project retrospective across local and remote sessions. |
 
 ### Master-Repo GitHub Issues Roadmap & CoS → PM Reporting
 
@@ -58,12 +59,22 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 - **Wave Sequencing:** Once an issue's dependencies are satisfied, the PM flips its label to `dispatched`, sends the issue URL and acceptance criteria to the target repository's CoS via `flightdeck fleet send`, and links the resulting PR or tag before closing the Master issue.
 - **Mandatory CoS → PM Reporting Loop:** Whenever `FLIGHTDECK_PROJECT` is set on a member CoS (`FLIGHTDECK_ROLE=orchestrator`), standing rules require it to report back to `FD-PM-$FLIGHTDECK_PROJECT` with `[done]` (session, Master issue `#`, PR `#`/tag, verification summary), `[blocked]`/`[escalate]` on cross-repo blockers, and periodic YAML `[status]` updates while work is in flight.
 
+### PM-Led Cross-Project Retro (`v0.5.0`)
+
+At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single command to audit velocity, context pressure, cache efficiency, role adherence, and Fleet Board flow across every repository in the project:
+
+- **Structured Single-Session JSON (`flightdeck retro --json`):** Emits a machine-readable `RetroReport` payload summarising scoped swarms (`--cwd`, `--all`, `--last N`, `--backend agy|claude`), per-agent token/cache metrics, tool calls, errors, compactions, peak CTO context, and role-adherence flags.
+- **Cross-Project Fleet Aggregation (`flightdeck fleet retro [--project <X>] [--last N] [--json] [--local-only]`):** Discovers all sessions tagged with `--project <X>` (or inferred from `FLIGHTDECK_PROJECT` / `.flightdeck.env`) and aggregates their retrospectives into an executive Markdown/terminal table (or JSON with `--json`).
+- **Local In-Process vs Remote Rex Host Collection:** Local sessions are collected in-process via the local transcript scanner (`RetroReport`), while sessions running on remote Rex hosts are queried over Rex host execution (`flightdeck retro --json --cwd <workdir> --last <N>`) unless `--local-only` is passed.
+- **Cross-Project Rollups & Fleet Board Telemetry:** Computes project-wide totals and averages for tool calls, errors, compactions, cache hit %, peak CTO context, and role-adherence flags (`[!edit]`, `[inherit]`), alongside Fleet Board communication telemetry (total posts, `[done]`, `[blocked]`/`[escalate]`, `[status]` updates, and unread counts).
+- **Pure PM Milestone-Close Usage:** Pure PM standing rules instruct `FD-PM-<project>` to run `flightdeck fleet retro --project $FLIGHTDECK_PROJECT` when closing a release milestone or delivery wave to surface bottlenecks, context-rotation hotspots, and communication gaps without touching any repository code.
+
 ## Key Features
 
 - **Zero-Dependency Go Binary (`flightdeck`):** Single static executable (`up`, `dash`, `prs`, `tests`, `review`, `reset`, `clip`, `hook`, `ls`, `fleet`, `install`, `doctor`, `retro`, `version`/`--version`/`-v`) with no `jq`, `curl`, or `python3` required at runtime.
 - **3-Tier Responsive Dashboard (`flightdeck dash`):** Adapts automatically to `wide`, `medium`, and `compact` terminal widths on live `SIGWINCH` resizes, uses the alternate screen buffer for zero scrollback leaks, scopes cleanly to the active session and working directory (`--session`, `--workdir`), tracks `bg-cmd` (background command) state, supports `--once --json` structured output, indents builders beneath `cto`, caps killed worker rows (`+N more killed`), surfaces meaningful finished-worker board summaries, tracks true per-turn context-window telemetry (`input + cache_read` tokens, flagging amber `>=150k` and red `>=250k` with `[ctx ...]` badges) so it is obvious when to rotate `cto`, and shows inline role-adherence badges (`[!edit]` when Chief of Staff edits a repo file; `[inherit]` when a live builder is not isolated in a worktree/share workspace).
 - **Structured Escalation Cards & Live Approval Banner:** When `cto` escalates a PR or decision to `@coordinator`, it uses a mandatory **4-line Escalation Card** (`1. Why this needs your approval`, `2. Blast radius`, `3. Verification status`, `4. Decision needed & CTO recommendation`) prefixed with `[escalate]` or `[approval]` (cleared by `[resolved]`, `[approved]`, or `[done]`). `flightdeck dash` renders a live amber/red `▲ APPROVAL NEEDED:` banner directly above `SWARM BOARD` across `wide`, `medium`, and `compact` layouts for both `agy` `/swarm` and `claude` Agent Teams.
-- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, or `--all` across all workspaces) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
+- **Swarm Board, Telemetry & Diagnostics (`doctor` / `retro`):** Reads local Antigravity brain transcripts or Claude Code Agent Teams transcripts/inboxes directly from disk. `flightdeck doctor` verifies binaries, GitHub auth, hooks/settings, CoS rules, Rex skill, and Blinkt!, while `flightdeck retro` scopes to the current workspace by default (`--cwd`, `--all`, `--last N`, `--json` for `RetroReport`) and summarises recent runs, per-CTO breakdowns, token/cache efficiency, errors, compactions, and role adherence. Across multi-repo projects, `flightdeck fleet retro` aggregates local and remote `RetroReport` data alongside Fleet Board telemetry. For `agy`, `dash` also reports 5-hour / weekly quota burn rate; for `claude`, telemetry is strictly local with no private quota scraping.
 - **Greenfield-Ready `tests` & `prs` Panes:**
   - `flightdeck tests` fingerprints unborn repos (no initial commit required), respects `--cmd` / `FLIGHTDECK_TEST_CMD` → `.flightdeck.env` → `./scripts/flightdeck_test.sh` → `./scripts/test.sh` → `Makefile` → `go.mod` (`go test -timeout 2m ./...`) → `pytest` → `package.json`, renders an amber `TIMEOUT` badge when runs exceed `--timeout`, and defaults to `5m` on `arm64` (`3m` elsewhere).
   - `flightdeck prs` dynamically re-probes `gh repo view` on refresh and poll ticks when started before a GitHub remote exists, supports `--project <X>` to aggregate PRs across all repositories in a project, and retains recently merged PRs for 5 minutes with a `MERGED` status plus `Approved by CTO` / `Approved by Owner` attribution (driven by CTO's `Approved by CTO` PR comment).
@@ -187,7 +198,10 @@ flightdeck prs --project myproj --once
 flightdeck --version
 flightdeck doctor
 flightdeck retro --last 2
+flightdeck retro --last 2 --json
 flightdeck retro --all --last 2
+flightdeck fleet retro --project myproj --last 2
+flightdeck fleet retro --project myproj --json --local-only
 
 # Store, copy, or open unwrapped command snippets in the floating Rex drawer
 flightdeck clip --set "go test -race -count=1 ./..."

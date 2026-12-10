@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.0] - 2026-12-10
+
+### Added
+- **PM-Led Cross-Project Retro (`flightdeck fleet retro`)**:
+  - Unified retrospective across all project sessions (local and remote Rex hosts) with cross-project rollups for tool calls, errors, compactions, cache hit %, peak CTO context, and role-adherence flags (`[!edit]`, `[inherit]`).
+  - Fleet Board communication telemetry aggregation (total messages, `[done]`, `[blocked]`/`[escalate]`, `[status]` updates, and unread state).
+  - Executive Markdown/terminal table and `--json` output formats (`--project <X>`, `--last N`, `--json`, `--local-only`).
+  - Pure PM rule integration (`pm.go`, `AGENTS.md`) for milestone-close cross-project retrospectives from `FD-PM-<project>`.
+- **Structured Retro JSON (`flightdeck retro --json`)**:
+  - Machine-readable `RetroReport` payload for local and remote retrospective aggregation.
+
 ## [v0.4.3] - 2026-12-10
 
 ### Fixed
