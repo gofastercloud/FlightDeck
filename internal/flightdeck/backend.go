@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -233,9 +234,17 @@ func EnsureClaudePMRules(home string) (string, error) {
 }
 
 // MergeClaudeSettings non-destructively merges FlightDeck's Agent Teams env
-// var and UserPromptSubmit/Stop hooks into an existing Claude Code
-// settings.json payload.
+// var and default RFC-001 lifecycle hooks into an existing Claude Code
+// settings.json payload (omitting WorktreeCreate/WorktreeRemove by default).
 func MergeClaudeSettings(existing []byte, selfBin string) ([]byte, error) {
+	return MergeClaudeSettingsWithWorktreeHooks(existing, selfBin, false)
+}
+
+// MergeClaudeSettingsWithWorktreeHooks non-destructively merges FlightDeck's
+// Agent Teams env var and Claude Code hooks into an existing settings.json
+// payload. When manageWorktrees is true, opt-in WorktreeCreate and
+// WorktreeRemove hooks are also registered.
+func MergeClaudeSettingsWithWorktreeHooks(existing []byte, selfBin string, manageWorktrees bool) ([]byte, error) {
 	root := map[string]any{}
 	if len(strings.TrimSpace(string(existing))) > 0 {
 		if err := json.Unmarshal(existing, &root); err != nil {
@@ -257,11 +266,34 @@ func MergeClaudeSettings(existing []byte, selfBin string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := upsertClaudeHook(hooksMap, "UserPromptSubmit", "working", selfBin+" hook working"); err != nil {
-		return nil, err
+
+	type hookSpec struct {
+		eventName   string
+		hookSub     string
+		withMatcher bool
 	}
-	if err := upsertClaudeHook(hooksMap, "Stop", "stop", selfBin+" hook stop"); err != nil {
-		return nil, err
+	specs := []hookSpec{
+		// Matcher-supporting events:
+		{eventName: "SessionStart", hookSub: "session-start", withMatcher: true},
+		{eventName: "PreToolUse", hookSub: "pre-tool-use", withMatcher: true},
+		{eventName: "StopFailure", hookSub: "stop-failure", withMatcher: true},
+		{eventName: "SubagentStart", hookSub: "subagent-start", withMatcher: true},
+		// Events without matcher support:
+		{eventName: "UserPromptSubmit", hookSub: "working", withMatcher: false},
+		{eventName: "Stop", hookSub: "stop", withMatcher: false},
+		{eventName: "TeammateIdle", hookSub: "teammate-idle", withMatcher: false},
+		{eventName: "CwdChanged", hookSub: "env-sync", withMatcher: false},
+	}
+	if manageWorktrees {
+		specs = append(specs,
+			hookSpec{eventName: "WorktreeCreate", hookSub: "worktree-create", withMatcher: false},
+			hookSpec{eventName: "WorktreeRemove", hookSub: "worktree-remove", withMatcher: false},
+		)
+	}
+	for _, s := range specs {
+		if err := upsertClaudeHook(hooksMap, s.eventName, s.hookSub, selfBin+" hook "+s.hookSub, s.withMatcher); err != nil {
+			return nil, err
+		}
 	}
 	root["hooks"] = hooksMap
 
@@ -284,15 +316,17 @@ func ensureStringKeyMap(parent map[string]any, key string) (map[string]any, erro
 	return m, nil
 }
 
-func upsertClaudeHook(hooksMap map[string]any, eventName, hookSub, command string) error {
+func upsertClaudeHook(hooksMap map[string]any, eventName, hookSub, command string, withMatcher bool) error {
 	desired := map[string]any{
-		"matcher": "",
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
 				"command": command,
 			},
 		},
+	}
+	if withMatcher {
+		desired["matcher"] = ""
 	}
 
 	var entries []any
@@ -349,7 +383,17 @@ func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 		return errors.New("empty home directory")
 	}
 	if selfBin == "" {
-		selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+		if exe, err := os.Executable(); err == nil && exe != "" {
+			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+				selfBin = resolved
+			} else {
+				selfBin = exe
+			}
+		} else {
+			selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+		}
+	} else if resolved, err := filepath.EvalSymlinks(selfBin); err == nil {
+		selfBin = resolved
 	}
 
 	claudeDir := filepath.Join(home, ".claude")
@@ -405,6 +449,13 @@ func BuildUpOrchestratorArgs(session, absDir string, backend Backend, cosModel, 
 // launching the Chief of Staff orchestrator pane, adding YOLO env propagation
 // and auto-approve flags when yolo is true.
 func BuildUpOrchestratorArgsWithYOLO(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy MergePolicy, yolo bool) []string {
+	return BuildUpOrchestratorArgsWithEnv(session, absDir, backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath, mergePolicy, yolo, nil)
+}
+
+// BuildUpOrchestratorArgsWithEnv builds the `rex new ...` argument slice for
+// launching the Chief of Staff orchestrator pane with optional extra non-secret
+// environment variables (sorted deterministically by key).
+func BuildUpOrchestratorArgsWithEnv(session, absDir string, backend Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy MergePolicy, yolo bool, extraEnv map[string]string) []string {
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = MergePolicyAuto
 	}
@@ -426,6 +477,18 @@ func BuildUpOrchestratorArgsWithYOLO(session, absDir string, backend Backend, co
 	}
 	if yolo {
 		args = append(args, "--env", "FLIGHTDECK_YOLO=1")
+	}
+	if len(extraEnv) > 0 {
+		keys := make([]string, 0, len(extraEnv))
+		for k := range extraEnv {
+			if strings.TrimSpace(k) != "" {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			args = append(args, "--env", k+"="+extraEnv[k])
+		}
 	}
 	if backend == BackendClaude {
 		args = append(args, "--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")

@@ -330,9 +330,21 @@ func TestRunPRBoardDynamicDetect(t *testing.T) {
 
 func TestRunHookGuard(t *testing.T) {
 	var out bytes.Buffer
-	RunHook("guard", strings.NewReader(`{"conversationId":"any","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`), &out, "", func(string) string { return "orchestrator" })
+	env := func(k string) string {
+		if k == "FLIGHTDECK_ROLE" {
+			return "orchestrator"
+		}
+		return ""
+	}
+	RunHook("guard", strings.NewReader(`{"conversationId":"any","toolCall":{"name":"edit_file","args":{"Path":"/repo/main.go"}}}`), &out, "", env)
+	if !strings.Contains(out.String(), `"decision":"deny"`) {
+		t.Fatalf("expected CoS repo write to be denied, got %q", out.String())
+	}
+
+	out.Reset()
+	RunHook("guard", strings.NewReader(`{"conversationId":"any","artifactDirectoryPath":"/tmp/artifacts","toolCall":{"name":"edit_file","args":{"Path":"/tmp/artifacts/plan.md"}}}`), &out, "", env)
 	if strings.TrimSpace(out.String()) != "{}" {
-		t.Fatalf("expected pass-through allow, got %q", out.String())
+		t.Fatalf("expected CoS artifact write to be allowed, got %q", out.String())
 	}
 }
 

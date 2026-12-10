@@ -212,8 +212,9 @@ func TestMergeClaudeSettings(t *testing.T) {
 		t.Fatalf("unexpected env map: %+v", mEnv)
 	}
 	mHooks := m["hooks"].(map[string]any)
-	if len(mHooks["PreToolUse"].([]any)) != 1 {
-		t.Fatalf("expected PreToolUse preserved, got %+v", mHooks["PreToolUse"])
+	preTool := mHooks["PreToolUse"].([]any)
+	if len(preTool) != 2 {
+		t.Fatalf("expected 2 PreToolUse entries (user + flightdeck), got %d: %+v", len(preTool), preTool)
 	}
 	ups := mHooks["UserPromptSubmit"].([]any)
 	if len(ups) != 2 {
@@ -226,6 +227,56 @@ func TestMergeClaudeSettings(t *testing.T) {
 	stops := mHooks["Stop"].([]any)
 	if len(stops) != 2 {
 		t.Fatalf("expected 2 Stop entries, got %d: %+v", len(stops), stops)
+	}
+
+	// Verify all 8 default hooks and matcher rules (omitting WorktreeCreate/WorktreeRemove).
+	withMatcher := []string{"SessionStart", "PreToolUse", "StopFailure", "SubagentStart"}
+	for _, ev := range withMatcher {
+		entries, ok := mHooks[ev].([]any)
+		if !ok || len(entries) == 0 {
+			t.Fatalf("missing hook %s", ev)
+		}
+		last := entries[len(entries)-1].(map[string]any)
+		if val, has := last["matcher"]; !has || val != "" {
+			t.Fatalf("expected %s to have matcher:\"\", got %+v", ev, last)
+		}
+	}
+	withoutMatcher := []string{"UserPromptSubmit", "Stop", "TeammateIdle", "CwdChanged"}
+	for _, ev := range withoutMatcher {
+		entries, ok := mHooks[ev].([]any)
+		if !ok || len(entries) == 0 {
+			t.Fatalf("missing hook %s", ev)
+		}
+		last := entries[len(entries)-1].(map[string]any)
+		if _, has := last["matcher"]; has {
+			t.Fatalf("expected %s to omit matcher key, got %+v", ev, last)
+		}
+	}
+	if _, has := mHooks["WorktreeCreate"]; has {
+		t.Fatalf("did not expect WorktreeCreate in default MergeClaudeSettings")
+	}
+	if _, has := mHooks["WorktreeRemove"]; has {
+		t.Fatalf("did not expect WorktreeRemove in default MergeClaudeSettings")
+	}
+
+	// 2b. Opt-in worktree hooks.
+	wtMerged, err := MergeClaudeSettingsWithWorktreeHooks(nil, "/new/bin/flightdeck", true)
+	if err != nil {
+		t.Fatalf("MergeClaudeSettingsWithWorktreeHooks failed: %v", err)
+	}
+	var wtParsed map[string]any
+	if err := json.Unmarshal(wtMerged, &wtParsed); err != nil {
+		t.Fatalf("unmarshal wtMerged: %v", err)
+	}
+	wtHooks := wtParsed["hooks"].(map[string]any)
+	for _, ev := range []string{"WorktreeCreate", "WorktreeRemove"} {
+		entries, ok := wtHooks[ev].([]any)
+		if !ok || len(entries) != 1 {
+			t.Fatalf("expected 1 %s entry, got %+v", ev, wtHooks[ev])
+		}
+		if _, has := entries[0].(map[string]any)["matcher"]; has {
+			t.Fatalf("expected %s to omit matcher key", ev)
+		}
 	}
 
 	// 3. Refuses invalid JSON.
@@ -423,5 +474,59 @@ func TestClaudeCosRulesYOLO(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("claude cos rules missing %q", want)
 		}
+	}
+}
+
+func TestInstallClaudeSymlinkResolution(t *testing.T) {
+	home := t.TempDir()
+	binDir := t.TempDir()
+	realBin := filepath.Join(binDir, "flightdeck-real")
+	if err := os.WriteFile(realBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symBin := filepath.Join(binDir, "flightdeck-link")
+	if err := os.Symlink(realBin, symBin); err != nil {
+		t.Fatal(err)
+	}
+	resolvedReal, err := filepath.EvalSymlinks(realBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := InstallClaude(home, symBin, func() {}); err != nil {
+		t.Fatalf("InstallClaude error = %v", err)
+	}
+	settingsBytes, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(settingsBytes), resolvedReal+" hook pre-tool-use") {
+		t.Fatalf("expected symlinked selfBin to resolve to %q in settings.json, got:\n%s", resolvedReal, string(settingsBytes))
+	}
+}
+
+func TestBuildUpOrchestratorArgsWithEnv(t *testing.T) {
+	args := BuildUpOrchestratorArgsWithEnv(
+		"FD-Demo",
+		"/tmp/repo",
+		BackendClaude,
+		"sonnet",
+		"opus",
+		"haiku",
+		"",
+		"/tmp/cos.md",
+		MergePolicyAuto,
+		false,
+		map[string]string{
+			"FLIGHTDECK_PORT_BASE":   "41000",
+			"FLIGHTDECK_SCRATCH_DIR": "/tmp/scratch",
+		},
+	)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--env FLIGHTDECK_PORT_BASE=41000") {
+		t.Fatalf("missing FLIGHTDECK_PORT_BASE in %v", args)
+	}
+	if !strings.Contains(joined, "--env FLIGHTDECK_SCRATCH_DIR=/tmp/scratch") {
+		t.Fatalf("missing FLIGHTDECK_SCRATCH_DIR in %v", args)
 	}
 }
