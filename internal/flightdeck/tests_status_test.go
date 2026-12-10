@@ -392,11 +392,12 @@ func TestRunCheck_OutputTruncationTailPreserved(t *testing.T) {
 func TestRunCheck_TimeoutAndProcessGroupCleanup(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
-	cmd := "sleep 30 & echo $! > " + pidFile + "; wait"
+	pidTmp := pidFile + ".tmp"
+	cmd := "sleep 30 & pid=$!; echo \"$pid\" > " + strconv.Quote(pidTmp) + " && mv " + strconv.Quote(pidTmp) + " " + strconv.Quote(pidFile) + "; wait"
 
 	res := RunCheck(context.Background(), cmd, CheckRunOptions{
 		Workdir: dir,
-		Timeout: 120 * time.Millisecond,
+		Timeout: 1 * time.Second,
 	})
 	if res.Passed || !res.TimedOut || res.ExitCode != 124 {
 		t.Fatalf("unexpected timeout result: %+v", res)
