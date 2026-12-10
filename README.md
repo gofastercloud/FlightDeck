@@ -87,7 +87,7 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
 - **Hierarchical OSC 7501 Status:** `flightdeck dash` and `flightdeck tests` emit structured `program_status` records so Rex surfaces active working/waiting counts and `approval` / `blocked` escalations directly in session metadata.
 - **OSC 7577 Program Resume:** `dash`, `prs`, and `tests` emit signed Program Resume records so Rex can restore utility panes cleanly across restarts.
 - **Atomic `session.create`, In-Place Pane Reset, Floating Review & Clip Drawers (`flightdeck review`, `flightdeck reset`, `flightdeck clip`):** `flightdeck up` provisions the 4-pane workspace atomically, `flightdeck reset [orchestrator|agents|fleet|prs|tests]` cleanly replaces a single crashed or stale pane in-place without disturbing sibling panes, `flightdeck review` opens, toggles, or closes a floating review layer (`gh pr diff`, `lazygit`, `flightdeck retro`, or a custom command), and `flightdeck clip` opens a full-width floating command snippet / copy drawer (`[c]` to copy via `pbcopy`/`wl-copy`/`xclip`/OSC 52, `[q]` to close) or copies the last orchestrator response directly from the session transcript (`--last-response`) so long or multi-line Markdown never wraps inside narrow panes.
-- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 13 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, and `flightdeck_reset_orchestrator`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
+- **Optional Rex Lua Module (`flightdeck.lua`):** `flightdeck install` writes `flightdeck.lua` to `$XDG_CONFIG_HOME/rex/flightdeck.lua` (default `~/.config/rex/flightdeck.lua`) without modifying `~/.config/rex/init.lua`. Opt in by adding `require("flightdeck")` (optionally calling `fd.set_resume_dir("~/Code")` or `fd.set_leader("ctrl+alt+d")`) and running `rex config reload` to enable `resume.trust.flightdeck`, 14 Command Palette actions (including `flightdeck_clip_drawer`, `flightdeck_clip_last_response`, `flightdeck_fleet_board`, `flightdeck_reset_orchestrator`, and `flightdeck_shortcuts`), and the exclusive `flightdeck` leader key mode (`ctrl+alt+d`):
 
   | Leader Sequence | Command Palette Action | Description |
   | :--- | :--- | :--- |
@@ -104,6 +104,7 @@ At milestone or wave close, a Pure PM (`FD-PM-<project>`) can run a single comma
   | `ctrl+alt+d` then `l` | `flightdeck_clip_last_response` | Copy Last Orchestrator Response (`flightdeck clip --last-response`) |
   | `ctrl+alt+d` then `b` | `flightdeck_fleet_board` | Open Hidden Fleet Board Drawer (`flightdeck fleet board --drawer`) |
   | `ctrl+alt+d` then `o` | `flightdeck_reset_orchestrator` | Reset Orchestrator Pane in-place (`flightdeck reset orchestrator`) |
+  | `ctrl+alt+d` then `h` | `flightdeck_shortcuts` | Open interactive keyboard shortcuts cheat sheet |
 
 ### YOLO Mode (`--yolo` / `FLIGHTDECK_YOLO=1`)
 
