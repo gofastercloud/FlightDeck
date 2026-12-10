@@ -464,3 +464,177 @@ func TestHelperACPServer(t *testing.T) {
 		}
 	}
 }
+
+func TestACPAuthenticateSkipAndExplicitMethodAndPromptTextAndSetModel(t *testing.T) {
+	t.Parallel()
+
+	clientInR, clientInW := io.Pipe()
+	serverOutR, serverOutW := io.Pipe()
+
+	var mu sync.Mutex
+	var methods []string
+	var authMethodID string
+	var setModelParams SetModelParams
+
+	go func() {
+		defer serverOutW.Close()
+		br := bufio.NewReader(clientInR)
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req rpcMessage
+			if err := json.Unmarshal(line, &req); err != nil {
+				continue
+			}
+			mu.Lock()
+			methods = append(methods, req.Method)
+			mu.Unlock()
+
+			switch req.Method {
+			case "initialize":
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result": map[string]any{
+						"protocolVersion": 1,
+						"authMethods": []map[string]any{
+							{"id": "opencode-login", "name": "OpenCode Login"},
+						},
+					},
+				})
+				_, _ = fmt.Fprintln(serverOutW, string(resp))
+			case "authenticate":
+				var p AuthenticateParams
+				_ = json.Unmarshal(req.Params, &p)
+				mu.Lock()
+				authMethodID = p.MethodID
+				mu.Unlock()
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result":  map[string]any{"authenticated": true},
+				})
+				_, _ = fmt.Fprintln(serverOutW, string(resp))
+			case "session/new":
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result":  map[string]any{"sessionId": "sess-opencode"},
+				})
+				_, _ = fmt.Fprintln(serverOutW, string(resp))
+			case "session/set_model":
+				var p SetModelParams
+				_ = json.Unmarshal(req.Params, &p)
+				mu.Lock()
+				setModelParams = p
+				mu.Unlock()
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"error":   map[string]any{"code": -32601, "message": "method not found"},
+				})
+				_, _ = fmt.Fprintln(serverOutW, string(resp))
+			case "session/prompt":
+				for _, chunk := range []string{"STAGE_", "A_OK"} {
+					upd, _ := json.Marshal(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "sess-opencode",
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk",
+								"content":       map[string]any{"type": "text", "text": chunk},
+							},
+						},
+					})
+					_, _ = fmt.Fprintln(serverOutW, string(upd))
+				}
+				resp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      json.RawMessage(req.ID),
+					"result":  map[string]any{"stopReason": "end_turn"},
+				})
+				_, _ = fmt.Fprintln(serverOutW, string(resp))
+			}
+		}
+	}()
+
+	var streamed strings.Builder
+	client := NewClientFromStreams(serverOutR, clientInW, ClientOptions{
+		OnUpdate: func(u SessionUpdate) {
+			if u.SessionUpdate == "agent_message_chunk" && u.Content != nil {
+				streamed.WriteString(u.Content.Text)
+			}
+		},
+	})
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	initRes, err := client.Initialize(ctx, InitializeParams{})
+	if err != nil {
+		t.Fatalf("Initialize failed: %v", err)
+	}
+	if len(initRes.AuthMethods) != 1 || initRes.AuthMethods[0].ID != "opencode-login" {
+		t.Fatalf("unexpected AuthMethods: %+v", initRes.AuthMethods)
+	}
+
+	// Empty MethodID must skip authenticate RPC even when server advertised authMethods.
+	authRes, err := client.Authenticate(ctx, AuthenticateParams{})
+	if err != nil || !authRes.Authenticated {
+		t.Fatalf("Authenticate with empty MethodID failed: res=%+v err=%v", authRes, err)
+	}
+	mu.Lock()
+	for _, m := range methods {
+		if m == "authenticate" {
+			mu.Unlock()
+			t.Fatalf("Authenticate with empty MethodID must not send authenticate RPC")
+		}
+	}
+	mu.Unlock()
+
+	// Explicit MethodID must send authenticate RPC with methodId.
+	authRes, err = client.Authenticate(ctx, AuthenticateParams{MethodID: "opencode-login"})
+	if err != nil || !authRes.Authenticated {
+		t.Fatalf("Authenticate with explicit MethodID failed: res=%+v err=%v", authRes, err)
+	}
+	mu.Lock()
+	gotAuthMethod := authMethodID
+	mu.Unlock()
+	if gotAuthMethod != "opencode-login" {
+		t.Fatalf("authenticate methodId = %q, want opencode-login", gotAuthMethod)
+	}
+
+	sessRes, err := client.NewSession(ctx, NewSessionParams{Cwd: "/tmp/wt"})
+	if err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
+
+	// SetModel must send session/set_model and ignore -32601 gracefully.
+	if err := client.SetModel(ctx, sessRes.SessionID, "gemini-2.5-pro"); err != nil {
+		t.Fatalf("SetModel should ignore -32601, got: %v", err)
+	}
+	mu.Lock()
+	gotSetModel := setModelParams
+	mu.Unlock()
+	if gotSetModel.SessionID != "sess-opencode" || gotSetModel.ModelID != "gemini-2.5-pro" {
+		t.Fatalf("unexpected SetModel params: %+v", gotSetModel)
+	}
+
+	promptRes, err := client.Prompt(ctx, PromptParams{
+		SessionID: sessRes.SessionID,
+		Prompt:    []ContentBlock{{Type: "text", Text: "ping"}},
+	})
+	if err != nil {
+		t.Fatalf("Prompt failed: %v", err)
+	}
+	if promptRes.Text != "STAGE_A_OK" {
+		t.Fatalf("PromptResult.Text = %q, want STAGE_A_OK", promptRes.Text)
+	}
+	if streamed.String() != "STAGE_A_OK" {
+		t.Fatalf("streamed OnUpdate text = %q, want STAGE_A_OK", streamed.String())
+	}
+}

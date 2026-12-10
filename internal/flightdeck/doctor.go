@@ -395,12 +395,14 @@ func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (R
 		timeout = DefaultRexTimeout
 	}
 
-	// 1. Verify reachability via `rex -S <host> ls --json`.
+	// 1. Verify reachability via `rex -S <host> ls --json` and pick a live target session.
 	lsCtx, lsCancel := context.WithTimeout(context.Background(), timeout)
 	defer lsCancel()
-	if _, err := r.client.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"}); err != nil {
-		return RemoteHostProbe{}, fmt.Errorf("rex -S %s ls --json failed: %w", host, err)
+	lsOut, err := r.client.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"})
+	if err != nil {
+		return RemoteHostProbe{}, fmt.Errorf("rex -S %s ls --json failed: %w", host, formatRexCmdErr(err, lsOut))
 	}
+	targetSession := selectRemoteDoctorSession(lsOut)
 
 	probe := RemoteHostProbe{}
 
@@ -462,11 +464,15 @@ printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%
 	baseCtx, baseCancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer baseCancel()
 	res, runErr := r.client.Run(baseCtx, host, RemoteRunRequest{
+		Session:         targetSession,
 		Command:         baseScript,
 		CheckBlockChurn: true,
 	})
 	probe.LocalUnixNano = time.Now().UnixNano()
 	if runErr != nil {
+		if errMsg := strings.TrimSpace(string(res.Stderr)); errMsg != "" && !strings.Contains(runErr.Error(), errMsg) {
+			return RemoteHostProbe{}, fmt.Errorf("remote probe on %s failed: %w: %s", host, runErr, errMsg)
+		}
 		return RemoteHostProbe{}, fmt.Errorf("remote probe on %s failed: %w", host, runErr)
 	}
 	probe.FSAvailable = true
@@ -498,6 +504,7 @@ printf 'RACE=%%s\n' "$race_ok"
 `, raceSecs)
 
 		raceRes, raceErr := r.client.Run(raceCtx, host, RemoteRunRequest{
+			Session:         targetSession,
 			Command:         raceScript,
 			CheckBlockChurn: true,
 		})
@@ -510,6 +517,36 @@ printf 'RACE=%%s\n' "$race_ok"
 	}
 
 	return probe, nil
+}
+
+// selectRemoteDoctorSession parses `rex ls --json` output and chooses an
+// existing live session for doctor probes, preferring any `FD-*` session and
+// otherwise falling back to the first live session. Returns "" when no live
+// sessions exist.
+func selectRemoteDoctorSession(lsOut []byte) string {
+	var resp struct {
+		Sessions []RexSessionInfo `json:"sessions"`
+	}
+	if err := json.Unmarshal(lsOut, &resp); err != nil {
+		return ""
+	}
+	var fallback string
+	for _, s := range resp.Sessions {
+		name := strings.TrimSpace(s.Label)
+		if name == "" {
+			name = strings.TrimSpace(s.SessionID)
+		}
+		if name == "" {
+			continue
+		}
+		if strings.HasPrefix(name, "FD-") {
+			return name
+		}
+		if fallback == "" {
+			fallback = name
+		}
+	}
+	return fallback
 }
 
 func parseRemoteProbeOutput(probe *RemoteHostProbe, stdout string) {

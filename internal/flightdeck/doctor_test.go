@@ -998,4 +998,92 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 		}
 		t.Fatalf("flightdeck-remote check missing from results")
 	})
+
+	t.Run("parses ls --json and targets live session instead of _fd_rpc", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name        string
+			lsJSON      string
+			wantSession string
+		}{
+			{
+				name:        "falls back to first live non-FD session such as devops",
+				lsJSON:      `{"sessions":[{"session_id":"sess-1","label":"devops"}]}`,
+				wantSession: "devops",
+			},
+			{
+				name:        "prefers FD-* session over non-FD session",
+				lsJSON:      `{"sessions":[{"session_id":"sess-1","label":"devops"},{"session_id":"sess-2","label":"FD-main"}]}`,
+				wantSession: "FD-main",
+			},
+		}
+
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var runSessions []string
+				runner := &mockRexRunner{}
+				runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+					switch {
+					case slices.Contains(args, "ls"):
+						return []byte(tc.lsJSON), nil
+					case slices.Contains(args, "status"):
+						return []byte("version: 1.0.1\napi: revision 31\n"), nil
+					case slices.Contains(args, "run"):
+						script := args[len(args)-1]
+						if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+							return nil, nil
+						}
+						for i := 0; i+1 < len(args); i++ {
+							if args[i] == "-s" {
+								runSessions = append(runSessions, args[i+1])
+								break
+							}
+						}
+						return []byte("blk_live_01\n"), nil
+					case slices.Contains(args, "cp"):
+						dst := args[len(args)-1]
+						payload := baseOut
+						if len(runSessions) > 1 {
+							payload = "RACE=1\n"
+						}
+						if err := os.WriteFile(dst, []byte(payload), 0o600); err != nil {
+							return nil, err
+						}
+						return nil, nil
+					default:
+						return nil, fmt.Errorf("unexpected rex args: %v", args)
+					}
+				}
+
+				dr := &rexRemoteDoctorRunner{
+					backend: BackendAgy,
+					client: NewRexRemoteClient(RexRemoteOptions{
+						Runner: runner,
+						IDGen:  func() string { return "livesess" },
+						Sleep:  func(context.Context, time.Duration) error { return nil },
+					}),
+				}
+
+				probe, err := dr.ProbeHost("hobby-pi", DefaultRexTimeout)
+				if err != nil {
+					t.Fatalf("ProbeHost failed: %v", err)
+				}
+				if !probe.FSAvailable || !probe.RaceSupported {
+					t.Fatalf("unexpected probe result: %+v", probe)
+				}
+				if len(runSessions) != 2 {
+					t.Fatalf("expected 2 run calls (base + race), got %d (%v)", len(runSessions), runSessions)
+				}
+				for i, sess := range runSessions {
+					if sess != tc.wantSession {
+						t.Errorf("run call %d targeted session %q, want %q", i, sess, tc.wantSession)
+					}
+				}
+			})
+		}
+	})
 }

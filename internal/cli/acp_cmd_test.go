@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gofastercloud/FlightDeck/internal/flightdeck"
 	"github.com/gofastercloud/FlightDeck/internal/runtime"
 )
 
@@ -53,14 +54,14 @@ func (m *mockHeadlessDriver) TransferFile(_ context.Context, _, _ string) error 
 	return nil
 }
 
-func TestLoad0600EnvFilePermissionsAndParsing(t *testing.T) {
+func TestLoadSecretEnvPermissionsAndParsing(t *testing.T) {
 	dir := t.TempDir()
 	badPath := filepath.Join(dir, "bad.env")
 	if err := os.WriteFile(badPath, []byte("GEMINI_API_KEY=secret\n"), 0o644); err != nil {
 		t.Fatalf("write bad.env: %v", err)
 	}
-	if _, err := load0600EnvFile(badPath); err == nil || !strings.Contains(err.Error(), "0600") {
-		t.Fatalf("expected 0600 permission error, got: %v", err)
+	if _, err := flightdeck.LoadSecretEnv(badPath); err == nil || !strings.Contains(err.Error(), "insecure permissions") {
+		t.Fatalf("expected insecure permissions error, got: %v", err)
 	}
 
 	goodPath := filepath.Join(dir, "good.env")
@@ -68,12 +69,29 @@ func TestLoad0600EnvFilePermissionsAndParsing(t *testing.T) {
 	if err := os.WriteFile(goodPath, []byte(content), 0o600); err != nil {
 		t.Fatalf("write good.env: %v", err)
 	}
-	pairs, err := load0600EnvFile(goodPath)
+	bundle, err := flightdeck.LoadSecretEnv(goodPath)
 	if err != nil {
-		t.Fatalf("load0600EnvFile failed: %v", err)
+		t.Fatalf("LoadSecretEnv failed: %v", err)
 	}
-	if len(pairs) != 2 || pairs[0] != "GEMINI_API_KEY=sk-test-123" || pairs[1] != "CUSTOM_VAR=hello" {
+	defer bundle.Scrub()
+	pairs := bundle.ApplyToEnv(nil)
+	if len(pairs) != 2 || pairs[0] != "CUSTOM_VAR=hello" || pairs[1] != "GEMINI_API_KEY=sk-test-123" {
 		t.Fatalf("unexpected pairs: %v", pairs)
+	}
+}
+
+func TestInjectGeminiEnvAlias(t *testing.T) {
+	secret := "sk-gemini-alias-secret"
+	env := injectGeminiEnvAlias([]string{"GEMINI_API_KEY=" + secret}, func(string) string { return "" })
+	if len(env) != 2 || env[1] != "GOOGLE_GENERATIVE_AI_API_KEY="+secret {
+		t.Fatalf("expected GOOGLE_GENERATIVE_AI_API_KEY alias, got %v", env)
+	}
+
+	// Do not overwrite an explicit GOOGLE_GENERATIVE_AI_API_KEY.
+	explicit := []string{"GEMINI_API_KEY=" + secret, "GOOGLE_GENERATIVE_AI_API_KEY=explicit-val"}
+	gotExplicit := injectGeminiEnvAlias(explicit, func(string) string { return "" })
+	if len(gotExplicit) != 2 || gotExplicit[1] != "GOOGLE_GENERATIVE_AI_API_KEY=explicit-val" {
+		t.Fatalf("expected explicit GOOGLE_GENERATIVE_AI_API_KEY preserved, got %v", gotExplicit)
 	}
 }
 
@@ -91,6 +109,7 @@ func TestRunHeadlessACP_EndToEndAndNoSecretLeak(t *testing.T) {
 	code := runHeadlessACP(context.Background(), headlessACPOptions{
 		Session:        "FD-TestHeadless",
 		Workdir:        dir,
+		Model:          "gemini-2.5-pro",
 		Prompt:         "say ok",
 		EnvFile:        envPath,
 		UseHeadlessPTY: true,
@@ -138,6 +157,9 @@ func TestHelperCLIACPServer(t *testing.T) {
 	if os.Getenv("GEMINI_API_KEY") != "sk-headless-secret-xyz" {
 		return
 	}
+	if os.Getenv("GOOGLE_GENERATIVE_AI_API_KEY") != "sk-headless-secret-xyz" {
+		return
+	}
 	br := bufio.NewReader(os.Stdin)
 	for {
 		line, err := br.ReadBytes('\n')
@@ -158,8 +180,17 @@ func TestHelperCLIACPServer(t *testing.T) {
 				"id":      req.ID,
 				"result": map[string]any{
 					"protocolVersion": 1,
-					"authMethods":     []any{},
+					"authMethods": []map[string]any{
+						{"id": "opencode-login", "name": "OpenCode Login"},
+					},
 				},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "authenticate":
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"error":   map[string]any{"code": -32602, "message": "Invalid params"},
 			})
 			fmt.Fprintln(os.Stdout, string(resp))
 		case "session/new":
@@ -167,6 +198,13 @@ func TestHelperCLIACPServer(t *testing.T) {
 				"jsonrpc": "2.0",
 				"id":      req.ID,
 				"result":  map[string]any{"sessionId": "cli-sess-1"},
+			})
+			fmt.Fprintln(os.Stdout, string(resp))
+		case "session/set_model":
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"error":   map[string]any{"code": -32601, "message": "method not found"},
 			})
 			fmt.Fprintln(os.Stdout, string(resp))
 		case "session/prompt":
