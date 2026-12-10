@@ -28,7 +28,7 @@ func acornUsage(w io.Writer) {
 Subcommands:
   list     List available Acorn domain cartridges (--json, --org-pack <dir>)
   show     Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check    Run deterministic Layer-1 Acorn checks (<threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])
+  check    Run deterministic Layer-1 Acorn checks (<threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json])
   install  Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
   remove   Remove an installed user-tier Acorn cartridge (<name> [--json])
   verify   Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])`)
@@ -293,42 +293,30 @@ func formatListOrNone(items []string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency> [workdir] [--url <loopback-url>] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	urlFlag := fs.String("url", "", "loopback preview URL for studio-overflow")
-	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster)")
-	if err := fs.Parse(args); err != nil {
+	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster, web-agency, software-architect)")
+	fs.Usage = func() { acornCheckUsage(stdout) }
+
+	positional, err := parseFlagsMixed(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() == 0 {
+	if len(positional) == 0 {
 		acornCheckUsage(stderr)
 		return 2
 	}
 
-	checkName := strings.TrimSpace(fs.Arg(0))
-	remaining := fs.Args()[1:]
-	if len(remaining) > 0 {
-		fs2 := flag.NewFlagSet("acorn check", flag.ContinueOnError)
-		fs2.SetOutput(stderr)
-		urlFlag2 := fs2.String("url", *urlFlag, "loopback preview URL for studio-overflow")
-		jsonFlag2 := fs2.Bool("json", *jsonFlag, "output JSON report (hostmaster)")
-		if err := fs2.Parse(remaining); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return 0
-			}
-			return 2
-		}
-		*urlFlag = *urlFlag2
-		*jsonFlag = *jsonFlag2
-		remaining = fs2.Args()
-	}
+	checkName := strings.TrimSpace(positional[0])
+	remaining := positional[1:]
 
 	if len(remaining) > 1 {
 		acornCheckUsage(stderr)
@@ -339,13 +327,19 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		workdir = remaining[0]
 	}
 
-	var (
-		diags []string
-		err   error
-	)
+	var diags []string
 	switch checkName {
 	case "threat-model":
 		diags, err = acorn.CheckThreatModel(workdir)
+	case "software-architect":
+		diags, err = acorn.CheckSoftwareArchitect(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
 	case "studio-density":
 		diags, err = acorn.CheckStudioDensity(workdir)
 	case "studio-overflow":
@@ -369,6 +363,35 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		for _, d := range diags {
 			fmt.Fprintln(stdout, d)
 		}
+		return 1
+	}
+	return 0
+}
+
+type lineCheckJSONReport struct {
+	Check       string   `json:"check"`
+	Workdir     string   `json:"workdir"`
+	Passed      bool     `json:"passed"`
+	Diagnostics []string `json:"diagnostics"`
+}
+
+func writeLineCheckJSON(checkName, workdir string, diags []string, stdout, stderr io.Writer) int {
+	if diags == nil {
+		diags = []string{}
+	}
+	report := lineCheckJSONReport{
+		Check:       checkName,
+		Workdir:     workdir,
+		Passed:      len(diags) == 0,
+		Diagnostics: diags,
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(report); err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check %s: encode json: %v\n", checkName, err)
+		return 1
+	}
+	if !report.Passed {
 		return 1
 	}
 	return 0
