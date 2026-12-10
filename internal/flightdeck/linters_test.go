@@ -460,3 +460,181 @@ func TestRunLinters_ChangedOnlySkipsDeletedFiles(t *testing.T) {
 		t.Fatalf("expected ruff to receive only existing changed file [check keep.py], got %v", ruffArgs)
 	}
 }
+
+func TestBuiltinRustAndJavaLinters(t *testing.T) {
+	t.Run("rust repo runs cargo-check blocking, cargo-clippy advisory, and rustfmt-check advisory", func(t *testing.T) {
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \"demo\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "src", "main.rs"), []byte("fn main() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var commands []string
+		res, err := RunLinters(context.Background(), LinterRunOptions{
+			Workdir: repo,
+			Files:   []string{"src/main.rs"},
+			LookPath: func(bin string) (string, error) {
+				if bin == "cargo" {
+					return "/usr/local/bin/cargo", nil
+				}
+				return "", errors.New("not found")
+			},
+			CmdRunner: func(_ context.Context, _, bin string, args []string) ([]byte, int, error) {
+				commands = append(commands, filepath.Base(bin)+" "+strings.Join(args, " "))
+				if len(args) > 0 && args[0] == "clippy" {
+					return []byte("src/main.rs:1:1: warning: unused\n"), 1, errors.New("exit 1")
+				}
+				return nil, 0, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunLinters: %v", err)
+		}
+		if !res.Passed {
+			t.Fatalf("expected Passed=true when only advisory clippy fails, got %+v", res)
+		}
+		if len(res.AdvisoryFindings) != 1 || res.AdvisoryFindings[0].File != "src/main.rs" {
+			t.Fatalf("expected 1 advisory clippy finding, got %+v", res.AdvisoryFindings)
+		}
+		if len(commands) != 3 {
+			t.Fatalf("expected 3 rust commands, got %v", commands)
+		}
+	})
+
+	t.Run("rust standalone file without Cargo.toml falls back to rustfmt --check", func(t *testing.T) {
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "lib.rs"), []byte("pub fn f() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var ran string
+		res, err := RunLinters(context.Background(), LinterRunOptions{
+			Workdir: repo,
+			LookPath: func(bin string) (string, error) {
+				if bin == "rustfmt" {
+					return "/usr/local/bin/rustfmt", nil
+				}
+				return "", errors.New("not found")
+			},
+			CmdRunner: func(_ context.Context, _, bin string, args []string) ([]byte, int, error) {
+				ran = filepath.Base(bin) + " " + strings.Join(args, " ")
+				return nil, 0, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunLinters: %v", err)
+		}
+		if !res.Passed || ran != "rustfmt --check lib.rs" {
+			t.Fatalf("unexpected standalone rustfmt result: passed=%v ran=%q", res.Passed, ran)
+		}
+	})
+
+	t.Run("java repo prefers mvnw/gradlew wrappers and runs checkstyle + spotbugs", func(t *testing.T) {
+		repo := t.TempDir()
+		if err := os.WriteFile(filepath.Join(repo, "pom.xml"), []byte("<project/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "build.gradle.kts"), []byte("plugins {}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "mvnw"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "gradlew"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, "config", "checkstyle"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "config", "checkstyle", "checkstyle.xml"), []byte("<module/>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(repo, "src", "main", "java"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "src", "main", "java", "App.java"), []byte("class App {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var bins []string
+		res, err := RunLinters(context.Background(), LinterRunOptions{
+			Workdir: repo,
+			LookPath: func(bin string) (string, error) {
+				if bin == "checkstyle" || bin == "spotbugs" {
+					return "/usr/local/bin/" + bin, nil
+				}
+				return "", errors.New("not found")
+			},
+			CmdRunner: func(_ context.Context, _, bin string, _ []string) ([]byte, int, error) {
+				bins = append(bins, filepath.Base(bin))
+				return nil, 0, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunLinters: %v", err)
+		}
+		if !res.Passed {
+			t.Fatalf("expected Passed=true, got %+v", res)
+		}
+		gotBins := strings.Join(bins, ",")
+		if gotBins != "mvnw,gradlew,checkstyle,spotbugs" {
+			t.Fatalf("expected [mvnw gradlew checkstyle spotbugs], got %v", bins)
+		}
+	})
+}
+
+func TestDetectLanguageLSPs_AllSixLanguages(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname=\"x\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "node_modules", ".bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "node_modules", ".bin", "typescript-language-server"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "tsconfig.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	statuses := DetectLanguageLSPs(repo, func(bin string) (string, error) {
+		switch bin {
+		case "gopls", "pyright-langserver", "rust-analyzer":
+			return "/usr/local/bin/" + bin, nil
+		default:
+			return "", errors.New("not found")
+		}
+	})
+
+	if len(statuses) != 6 {
+		t.Fatalf("expected 6 language LSP statuses, got %d", len(statuses))
+	}
+	byLang := make(map[string]LanguageLSPStatus, len(statuses))
+	for _, s := range statuses {
+		byLang[s.Language] = s
+	}
+
+	if !byLang["go"].Detected || !byLang["go"].Available || byLang["go"].LSPBinary != "gopls" {
+		t.Fatalf("unexpected go LSP status: %+v", byLang["go"])
+	}
+	if byLang["python"].Detected || !byLang["python"].Available || byLang["python"].LSPBinary != "pyright-langserver" {
+		t.Fatalf("unexpected python LSP status: %+v", byLang["python"])
+	}
+	if !byLang["typescript"].Detected || !byLang["typescript"].Available {
+		t.Fatalf("unexpected typescript LSP status: %+v", byLang["typescript"])
+	}
+	if !byLang["rust"].Detected || !byLang["rust"].Available || byLang["rust"].LSPBinary != "rust-analyzer" {
+		t.Fatalf("unexpected rust LSP status: %+v", byLang["rust"])
+	}
+	if byLang["java"].Detected || byLang["java"].Available || byLang["java"].LSPBinary != "jdtls" {
+		t.Fatalf("unexpected java LSP status: %+v", byLang["java"])
+	}
+}
