@@ -206,7 +206,14 @@ func TestStaticMobilePWAInvariants(t *testing.T) {
 		t.Fatalf("GET /index.html: status %d", idxRec.Code)
 	}
 	html := idxRec.Body.String()
-	for _, want := range []string{`viewport-fit=cover`, `id="session-select"`, `id="chat-form"`} {
+	for _, want := range []string{
+		`viewport-fit=cover`,
+		`id="session-select"`,
+		`id="chat-form"`,
+		`id="test-push-btn"`,
+		`id="test-push-status"`,
+		`id="browse-quick-pills"`,
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing %q", want)
 		}
@@ -224,9 +231,28 @@ func TestStaticMobilePWAInvariants(t *testing.T) {
 		`overflow-x: hidden`,
 		`overflow-wrap: anywhere`,
 		`min-height: 44px`,
+		`touch-action: manipulation`,
+		`backdrop-filter: blur(20px)`,
+		`-webkit-backdrop-filter: blur(20px)`,
+		`font-variant-numeric: tabular-nums`,
+		`prefers-reduced-motion: reduce`,
+		`font-size: 16px`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css missing %q", want)
 		}
+	}
+
+	jsRec := httptest.NewRecorder()
+	h.ServeHTTP(jsRec, httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if jsRec.Code != http.StatusOK {
+		t.Fatalf("GET /app.js: status %d", jsRec.Code)
+	}
+	js := jsRec.Body.String()
+	if strings.Contains(js, ".innerHTML") {
+		t.Error("app.js must not use .innerHTML (XSS / CSP hygiene)")
+	}
+	if !strings.Contains(js, "./api/v1/push/test") {
+		t.Error("app.js missing ./api/v1/push/test wiring")
 	}
 }
