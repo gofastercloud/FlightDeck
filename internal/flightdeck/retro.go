@@ -43,6 +43,7 @@ type RetroAgent struct {
 	BoardPosts      int      `json:"board_posts"`
 	RepoEdits       int      `json:"repo_edits"`
 	Flags           []string `json:"flags,omitempty"`
+	InfoFlags       []string `json:"info_flags,omitempty"`
 }
 
 // RetroSwarm summarises one historical or active /swarm run.
@@ -374,6 +375,7 @@ func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEn
 
 	agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
 	agent.Flags = computeRetroFlags(agent)
+	agent.InfoFlags = computeRetroInfoFlags(agent)
 	return agent, mtime, touched
 }
 
@@ -470,21 +472,36 @@ func parseRetroTranscript(path, brainDir, convID, normWorkdir string, agent *Ret
 
 		for _, tc := range e.ToolCalls {
 			agent.Tools++
-			target := unquoteJSONArg(tc.Args["Path"])
-			if target == "" {
-				target = unquoteJSONArg(tc.Args["path"])
-			}
+			target := extractAgyRetroToolPath(tc.Args)
 			if normWorkdir != "" && !touched && target != "" && pathTouchesWorkdir(target, normWorkdir) {
 				touched = true
 			}
-			if tc.Name == "edit_file" || tc.Name == "write_file" {
-				if dash.IsRepoEditPath(target, brainDir, convID) {
+			if isAgyRetroWriteTool(tc.Name) {
+				if target != "" && dash.IsRepoEditPath(target, brainDir, convID) {
 					agent.RepoEdits++
 				}
 			}
 		}
 	}
 	return touched
+}
+
+func isAgyRetroWriteTool(name string) bool {
+	switch name {
+	case "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "delete_file":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractAgyRetroToolPath(args map[string]string) string {
+	for _, key := range []string{"Path", "path", "TargetFile", "AbsolutePath", "file_path"} {
+		if target := unquoteJSONArg(args[key]); target != "" {
+			return target
+		}
+	}
+	return ""
 }
 
 func unquoteJSONArg(s string) string {
@@ -526,8 +543,8 @@ func computeRetroFlags(a RetroAgent) []string {
 	if a.Role == "chief" && a.RepoEdits > 0 {
 		flags = append(flags, fmt.Sprintf("!edit(%d)", a.RepoEdits))
 	}
-	if a.Role == "worker" && strings.EqualFold(a.WorkspaceMode, "inherit") {
-		flags = append(flags, "inherit")
+	if a.Role == "worker" && strings.EqualFold(a.WorkspaceMode, "inherit") && a.RepoEdits > 0 {
+		flags = append(flags, "inherit(rw)")
 	}
 	if a.PeakContext >= 250_000 {
 		flags = append(flags, "ctx>=250k")
@@ -537,8 +554,25 @@ func computeRetroFlags(a RetroAgent) []string {
 	return flags
 }
 
+func computeRetroInfoFlags(a RetroAgent) []string {
+	if a.Role == "worker" && strings.EqualFold(a.WorkspaceMode, "inherit") && a.RepoEdits == 0 {
+		return []string{"inherit(ro)"}
+	}
+	return nil
+}
+
+// RetroRenderOptions configures RenderRetroWithOptions.
+type RetroRenderOptions struct {
+	Verbose bool
+}
+
 // RenderRetro formats collected swarms as Markdown tables.
 func RenderRetro(swarms []RetroSwarm) string {
+	return RenderRetroWithOptions(swarms, RetroRenderOptions{})
+}
+
+// RenderRetroWithOptions formats collected swarms as Markdown tables with rendering options.
+func RenderRetroWithOptions(swarms []RetroSwarm, opts RetroRenderOptions) string {
 	if len(swarms) == 0 {
 		return "No swarm runs found.\n"
 	}
@@ -565,9 +599,13 @@ func RenderRetro(swarms []RetroSwarm) string {
 			if model == "" {
 				model = "-"
 			}
+			displayFlags := a.Flags
+			if opts.Verbose && len(a.InfoFlags) > 0 {
+				displayFlags = append(append([]string(nil), a.Flags...), a.InfoFlags...)
+			}
 			flags := "-"
-			if len(a.Flags) > 0 {
-				flags = strings.Join(a.Flags, ", ")
+			if len(displayFlags) > 0 {
+				flags = strings.Join(displayFlags, ", ")
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %s | %d%% | %d | %d | %d | %s |\n",
 				a.Name,
@@ -889,6 +927,7 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 		}
 		agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
 		agent.Flags = computeRetroFlags(agent)
+		agent.InfoFlags = computeRetroInfoFlags(agent)
 		agents = append(agents, agent)
 	}
 

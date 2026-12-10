@@ -140,8 +140,11 @@ func TestCollectRetroOrderingAndTelemetry(t *testing.T) {
 	}
 
 	wInherit := s.Agents[2]
-	if strings.Join(wInherit.Flags, ",") != "inherit" {
-		t.Errorf("expected worker-inherit flags [inherit], got %v", wInherit.Flags)
+	if len(wInherit.Flags) != 0 {
+		t.Errorf("expected read-only worker-inherit to have no anomaly flags, got %v", wInherit.Flags)
+	}
+	if strings.Join(wInherit.InfoFlags, ",") != "inherit(ro)" {
+		t.Errorf("expected worker-inherit info_flags [inherit(ro)], got %v", wInherit.InfoFlags)
 	}
 
 	wShare := s.Agents[3]
@@ -158,11 +161,19 @@ func TestCollectRetroOrderingAndTelemetry(t *testing.T) {
 		"## Doctor & Retro (coord-ne)",
 		"| Agent | Role | Model | Turns | Tools | Peak Ctx | Cache | Errors | Compactions | Posts | Flags |",
 		"| Chief of Staff | chief | gemini-4-neon-high | 1 | 2 | 100k | 90% | 0 | 0 | 1 | !edit(1) |",
+		"| worker-inherit | worker | gemini-4-hydrogen-medium | 0 | 0 | 0 | 0% | 0 | 0 | 0 | - |",
 		"| worker-share | worker | gemini-4-hydrogen-medium | 4 | 2 | 260k | 77% | 1 | 2 | 2 | ctx>=250k |",
 	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("rendered Markdown missing %q:\n%s", want, md)
 		}
+	}
+	if strings.Contains(md, "inherit(ro)") {
+		t.Errorf("default Markdown should not contain inherit(ro):\n%s", md)
+	}
+	verboseMD := RenderRetroWithOptions(swarms, RetroRenderOptions{Verbose: true})
+	if !strings.Contains(verboseMD, "| worker-inherit | worker | gemini-4-hydrogen-medium | 0 | 0 | 0 | 0% | 0 | 0 | 0 | inherit(ro) |") {
+		t.Errorf("verbose Markdown missing inherit(ro) for worker-inherit:\n%s", verboseMD)
 	}
 
 	// Verify last=2 returns both swarms newest-first.
@@ -353,8 +364,8 @@ func TestCollectRetroClaudeOrderingAndTelemetry(t *testing.T) {
 	}
 
 	wInh := s.Agents[2]
-	if wInh.WorkspaceMode != "inherit" || strings.Join(wInh.Flags, ",") != "inherit" {
-		t.Errorf("expected worker-inherit to flag inherit, got %+v", wInh)
+	if wInh.WorkspaceMode != "inherit" || len(wInh.Flags) != 0 || strings.Join(wInh.InfoFlags, ",") != "inherit(ro)" {
+		t.Errorf("expected read-only worker-inherit to have no anomaly flags and info_flags=[inherit(ro)], got %+v", wInh)
 	}
 
 	wWt := s.Agents[3]
@@ -574,6 +585,7 @@ func TestRetroReportJSONRoundTrip(t *testing.T) {
 						BoardPosts:      3,
 						RepoEdits:       0,
 						Flags:           []string{"high-errors"},
+						InfoFlags:       []string{"inherit(ro)"},
 					},
 				},
 			},
@@ -596,7 +608,120 @@ func TestRetroReportJSONRoundTrip(t *testing.T) {
 	}
 	gotAgent := got.Swarms[0].Agents[0]
 	wantAgent := want.Swarms[0].Agents[0]
-	if gotAgent.Name != wantAgent.Name || gotAgent.CachePct != wantAgent.CachePct || len(gotAgent.Flags) != 1 || gotAgent.Flags[0] != "high-errors" {
+	if gotAgent.Name != wantAgent.Name || gotAgent.CachePct != wantAgent.CachePct || len(gotAgent.Flags) != 1 || gotAgent.Flags[0] != "high-errors" || len(gotAgent.InfoFlags) != 1 || gotAgent.InfoFlags[0] != "inherit(ro)" {
 		t.Fatalf("agent mismatch: got=%+v want=%+v", gotAgent, wantAgent)
+	}
+}
+
+func TestRetroInheritReadOnlyVsReadWriteAgy(t *testing.T) {
+	brainDir := t.TempDir()
+	now := time.Now()
+
+	writeSwarmFixture(t, brainDir, "coord-rw", `{
+  "title": "Inherit Differentiation",
+  "members": {
+    "coordinator": {"conversation_id": "coord-rw", "role": "coordinator", "workspace_mode": "inherit"},
+    "qa-ro": {"conversation_id": "qa-ro-conv", "role": "worker", "workspace_mode": "inherit"},
+    "brain-only": {"conversation_id": "brain-only-conv", "role": "worker", "workspace_mode": "inherit"},
+    "builder-rw": {"conversation_id": "builder-rw-conv", "role": "worker", "workspace_mode": "inherit"},
+    "builder-rfc": {"conversation_id": "builder-rfc-conv", "role": "worker", "workspace_mode": "inherit"}
+  }
+}`, "", now)
+
+	writeTranscriptFixture(t, brainDir, "coord-rw", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
+	// qa-ro: read_file + run_command only -> inherit(ro), zero anomaly flags.
+	writeTranscriptFixture(t, brainDir, "qa-ro-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/main.go\""}},{"name":"run_command","args":{}}]}`, now)
+	// brain-only: writes only to brainDir / tmp -> still inherit(ro), zero repo edits.
+	writeTranscriptFixture(t, brainDir, "brain-only-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"write_file","args":{"Path":"\"`+filepath.Join(brainDir, "brain-only-conv", "notes.md")+`\""}},{"name":"edit_file","args":{"Path":"\"/tmp/scratch.txt\""}}]}`, now)
+	// builder-rw: edit_file on repo file -> inherit(rw) anomaly.
+	writeTranscriptFixture(t, brainDir, "builder-rw-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/main.go\""}}]}`, now)
+	// builder-rfc: replace_file_content via TargetFile on repo file -> inherit(rw) anomaly.
+	writeTranscriptFixture(t, brainDir, "builder-rfc-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"replace_file_content","args":{"TargetFile":"\"/repo/util.go\""}}]}`, now)
+
+	swarms, err := CollectRetro(brainDir, 1)
+	if err != nil {
+		t.Fatalf("CollectRetro error: %v", err)
+	}
+	if len(swarms) != 1 {
+		t.Fatalf("expected 1 swarm, got %d", len(swarms))
+	}
+
+	byName := map[string]RetroAgent{}
+	for _, a := range swarms[0].Agents {
+		byName[a.Name] = a
+	}
+
+	for _, roName := range []string{"qa-ro", "brain-only"} {
+		a := byName[roName]
+		if a.RepoEdits != 0 || len(a.Flags) != 0 || strings.Join(a.InfoFlags, ",") != "inherit(ro)" {
+			t.Errorf("%s: expected repo_edits=0, flags=[], info_flags=[inherit(ro)], got %+v", roName, a)
+		}
+	}
+	for _, rwName := range []string{"builder-rw", "builder-rfc"} {
+		a := byName[rwName]
+		if a.RepoEdits != 1 || strings.Join(a.Flags, ",") != "inherit(rw)" || len(a.InfoFlags) != 0 {
+			t.Errorf("%s: expected repo_edits=1, flags=[inherit(rw)], info_flags=[], got %+v", rwName, a)
+		}
+	}
+
+	defaultMD := RenderRetro(swarms)
+	if strings.Contains(defaultMD, "inherit(ro)") {
+		t.Errorf("default Markdown must omit inherit(ro):\n%s", defaultMD)
+	}
+	if !strings.Contains(defaultMD, "inherit(rw)") {
+		t.Errorf("default Markdown must include inherit(rw):\n%s", defaultMD)
+	}
+
+	verboseMD := RenderRetroWithOptions(swarms, RetroRenderOptions{Verbose: true})
+	if !strings.Contains(verboseMD, "inherit(ro)") || !strings.Contains(verboseMD, "inherit(rw)") {
+		t.Errorf("verbose Markdown must include both inherit(ro) and inherit(rw):\n%s", verboseMD)
+	}
+}
+
+func TestRetroInheritReadOnlyVsReadWriteClaude(t *testing.T) {
+	claudeDir := t.TempDir()
+	now := time.Now()
+	leadCwd := "/repo/flightdeck"
+
+	writeClaudeTeamFixture(t, claudeDir, "team-rw", `{
+  "name": "Claude Inherit RW",
+  "leadAgentId": "team-lead@team-rw",
+  "leadSessionId": "sess-lead-rw",
+  "members": [
+    {"agentId": "team-lead@team-rw", "name": "team-lead", "agentType": "team-lead", "model": "sonnet", "cwd": "`+leadCwd+`"},
+    {"agentId": "qa-ro@team-rw", "name": "qa-ro", "agentType": "general-purpose", "model": "sonnet", "cwd": "`+leadCwd+`", "sessionId": "sess-qa-ro"},
+    {"agentId": "builder-rw@team-rw", "name": "builder-rw", "agentType": "general-purpose", "model": "sonnet", "cwd": "`+leadCwd+`", "sessionId": "sess-builder-rw"}
+  ]
+}`, nil, now)
+
+	writeClaudeTranscriptFixture(t, claudeDir, leadCwd, "sess-lead-rw",
+		`{"type":"assistant","sessionId":"sess-lead-rw","cwd":"`+leadCwd+`","message":{"id":"ml","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}}}`, now)
+	// qa-ro: Read + Write to .claude/ dir only -> inherit(ro).
+	writeClaudeTranscriptFixture(t, claudeDir, leadCwd, "sess-qa-ro",
+		`{"type":"assistant","sessionId":"sess-qa-ro","cwd":"`+leadCwd+`","message":{"id":"mq","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100},"content":[{"type":"tool_use","id":"tq-1","name":"Read","input":{"file_path":"/repo/flightdeck/main.go"}},{"type":"tool_use","id":"tq-2","name":"Write","input":{"file_path":"`+filepath.Join(claudeDir, "notes.md")+`"}}]}}`, now)
+	// builder-rw: Edit on repo file -> inherit(rw).
+	writeClaudeTranscriptFixture(t, claudeDir, leadCwd, "sess-builder-rw",
+		`{"type":"assistant","sessionId":"sess-builder-rw","cwd":"`+leadCwd+`","message":{"id":"mb","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100},"content":[{"type":"tool_use","id":"tb-1","name":"Edit","input":{"file_path":"/repo/flightdeck/main.go"}}]}}`, now)
+
+	swarms, err := CollectRetroClaude(claudeDir, 1)
+	if err != nil {
+		t.Fatalf("CollectRetroClaude error: %v", err)
+	}
+	if len(swarms) != 1 {
+		t.Fatalf("expected 1 swarm, got %d", len(swarms))
+	}
+
+	byName := map[string]RetroAgent{}
+	for _, a := range swarms[0].Agents {
+		byName[a.Name] = a
+	}
+
+	ro := byName["qa-ro"]
+	if ro.RepoEdits != 0 || len(ro.Flags) != 0 || strings.Join(ro.InfoFlags, ",") != "inherit(ro)" {
+		t.Errorf("qa-ro: expected repo_edits=0, flags=[], info_flags=[inherit(ro)], got %+v", ro)
+	}
+	rw := byName["builder-rw"]
+	if rw.RepoEdits != 1 || strings.Join(rw.Flags, ",") != "inherit(rw)" || len(rw.InfoFlags) != 0 {
+		t.Errorf("builder-rw: expected repo_edits=1, flags=[inherit(rw)], info_flags=[], got %+v", rw)
 	}
 }
