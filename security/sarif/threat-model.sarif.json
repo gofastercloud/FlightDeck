@@ -102,7 +102,7 @@
             {
               "id": "TM-HCP-002",
               "name": "TmpfsSecretSymlinkAndLeakage",
-              "shortDescription": { "text": "Hosted 0600 tmpfs secret mount symlink race or child process exfiltration (ASI03, T1552.001)" }
+              "shortDescription": { "text": "Ephemeral 0600 tmpfs secret mount symlink race or child process exfiltration (ASI03, T1552.001)" }
             },
             {
               "id": "TM-HCP-003",
@@ -128,7 +128,7 @@
         {
           "ruleId": "TM-ACP-003",
           "level": "error",
-          "message": { "text": "High (Residual: Medium) — Headless Linux PTY child env inheritance and OSC/CSI escape sequences (ASI05). Mitigated by explicit buildBlockEnv allowlist and SanitiseExcerpt ANSI/secret stripping." },
+          "message": { "text": "High (Residual: Medium) — Headless Linux PTY child env inheritance and OSC/CSI escape sequences (ASI05). Mitigated by filterBlockBaseEnv allowlist in internal/runtime/env_filter.go and SanitiseExcerpt ANSI/secret stripping." },
           "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/runtime/pty_linux.go" }, "region": { "startLine": 109 } } }]
         },
         {
@@ -200,7 +200,7 @@
         {
           "ruleId": "TM-EXT-001",
           "level": "error",
-          "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, pathWithinRoot, and non-weakening policy merges." },
+          "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, validateSkillTree, pathWithinRoot, and non-weakening policy merges." },
           "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/org_pack.go" }, "region": { "startLine": 53 } } }]
         },
         {
@@ -224,7 +224,7 @@
         {
           "ruleId": "TM-HCP-002",
           "level": "error",
-          "message": { "text": "High (Residual: Low) — Hosted 0600 tmpfs secret mount symlink race or child exfiltration (ASI03). Mitigated by Lstat + O_NOFOLLOW + SameFile + 0600 mode check in LoadSecretEnv." },
+          "message": { "text": "High (Residual: Low) — Ephemeral 0600 tmpfs secret mount symlink race or child exfiltration (ASI03). Mitigated by Lstat + O_NOFOLLOW + SameFile + 0600 mode check in LoadSecretEnv." },
           "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/secrets.go" }, "region": { "startLine": 201 } } }]
         },
         {

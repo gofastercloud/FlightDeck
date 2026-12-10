@@ -2,21 +2,21 @@
 
 This directory contains the code-grounded threat model for `gofastercloud/bordersquirrel`, produced using the `--acorn threat-model` cartridge across **STRIDE**, **OWASP Agentic Top 10 2026 (`ASI01`–`ASI10`)**, **CSA MAESTRO**, **MITRE ATT&CK**, and **MITRE ATLAS**.
 
-> **OSS Local & Fleet Principle:** All local, `hobby-pi`, and Tailscale OSS workflows remain first-class, complete, and unrestricted. Hosted control-plane boundaries (`X-BSQ-Principal`, `0600` tmpfs secret mounts, `--runtime headless`, `--backend acp`, `--org-pack`) are modelled architecturally against public `gofastercloud/bordersquirrel` anchors without exposing proprietary control-plane source or secrets.
+> **OSS Local & Fleet Principle:** All local, `hobby-pi`, and Tailscale OSS workflows remain first-class, complete, and unrestricted. Reverse-proxy, headless ACP, and ephemeral secret-mount boundaries (`X-BSQ-Principal`, `0600` tmpfs secret mounts, `--runtime headless`, `--backend acp`, `--org-pack`) are modelled against public `gofastercloud/bordersquirrel` anchors.
 
 ## Artefacts
 
 ### Data Flow Diagrams (`security/dfd/`)
-1. [01-system-context.mmd](dfd/01-system-context.mmd) — Full BorderSquirrel system context: Operator CLI, Tailscale PWA, local/hosted control plane, isolated agent worktrees, GitHub API, AI providers, and Web Push.
+1. [01-system-context.mmd](dfd/01-system-context.mmd) — Full BorderSquirrel system context: Operator CLI, Tailscale PWA, local/reverse-proxy control plane, isolated agent worktrees, GitHub API, AI providers, and Web Push.
 2. [02-pwa-auth-push.mmd](dfd/02-pwa-auth-push.mmd) — Local/Tailscale PWA, `HardeningMiddleware`, `AuthMiddleware`, `WebAuthnGate` step-up, `ApprovalEngine`, `DocBackend` file browse, and `webpush.Sender`.
-3. [03-agent-headless-governance.mmd](dfd/03-agent-headless-governance.mmd) — Headless ACP + Linux PTY runtime, `WorktreeGrant` (`PreToolUse` hooks), `RunCritic` + Merge Queue, `OrgPack`, and hosted `0600` tmpfs secret mounts.
+3. [03-agent-headless-governance.mmd](dfd/03-agent-headless-governance.mmd) — Headless ACP + Linux PTY runtime, `WorktreeGrant` (`PreToolUse` hooks), `RunCritic` + Merge Queue, `OrgPack`, and ephemeral `0600` tmpfs secret mounts.
 
 ### Sharded Threat Specifications (`security/threats/`)
 - [01-agent-orchestration-acp.yaml](threats/01-agent-orchestration-acp.yaml) — ACP JSON-RPC, PTY runtime, Run Ledger, and Fleet Board (`TM-ACP-001` to `TM-ACP-005`).
 - [02-grants-hooks-governance.yaml](threats/02-grants-hooks-governance.yaml) — `WorktreeGrant` HMAC signing, `EvaluatePolicy`, `PreToolUse` hooks, Critic, and Merge Queue (`TM-GOV-001` to `TM-GOV-004`).
 - [03-pwa-webauthn-push.yaml](threats/03-pwa-webauthn-push.yaml) — Web Console hardening, WebAuthn step-up, Approvals, File Browse, and Web Push (`TM-WEB-001` to `TM-WEB-005`).
 - [04-github-orgpack-remote.yaml](threats/04-github-orgpack-remote.yaml) — GitHub App auth, Org Policy Packs, and Remote Rex RPC (`TM-EXT-001` to `TM-EXT-003`).
-- [05-hosted-control-plane-boundary.yaml](threats/05-hosted-control-plane-boundary.yaml) — Hosted `X-BSQ-Principal`, `0600` tmpfs secret mounts, and Tailscale Funnel exposure (`TM-HCP-001` to `TM-HCP-003`).
+- [05-reverse-proxy-secret-boundary.yaml](threats/05-reverse-proxy-secret-boundary.yaml) — Upstream OIDC/reverse-proxy `X-BSQ-Principal`, ephemeral `0600` tmpfs secret mounts, and Tailscale Funnel exposure (`TM-HCP-001` to `TM-HCP-003`).
 
 ### Machine-Readable Output (`security/sarif/`)
 - [threat-model.sarif.json](sarif/threat-model.sarif.json) — SARIF 2.1.0 report (`tool.driver.name: "bordersquirrel-threat-model"`) mapping all 20 findings to verified repository locations.
@@ -43,7 +43,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 | `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/bsq/gh_app.go:536-560` | Low |
 | `TM-EXT-003` | Remote Rex RPC Command Injection | High | `ASI05` | `internal/bsq/rex_remote.go:564-578` | Medium |
 | `TM-HCP-001` | Principal Header Spoofing (`X-BSQ-Principal`) | Critical | `ASI03` | `internal/web/auth.go:89-132` | Low |
-| `TM-HCP-002` | Hosted `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/bsq/secrets.go:201-240` | Low |
+| `TM-HCP-002` | Ephemeral `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/bsq/secrets.go:201-240` | Low |
 | `TM-HCP-003` | Public Tailscale Funnel with Local Noop Auth | Critical | `ASI10` | `internal/bsq/doctor.go:1069-1142` | Low |
 
 ## Framework Coverage

@@ -5,8 +5,8 @@ flowchart LR
     ext_sw(["Service Worker Push Receiver"])
   end
 
-  subgraph tb_tailscale_proxy["Trust Boundary: Tailscale Serve / Hosted Ingress"]
-    proc_ts_proxy("Tailscale Serve / Cloud Reverse Proxy")
+  subgraph tb_tailscale_proxy["Trust Boundary: Tailscale Serve / Reverse Proxy"]
+    proc_ts_proxy("Tailscale Serve / Reverse Proxy")
   end
 
   subgraph tb_web_console["Trust Boundary: bsq Web Console (internal/web & internal/webpush)"]

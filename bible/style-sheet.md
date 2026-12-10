@@ -50,6 +50,6 @@ This manuscript documents the **open-source BorderSquirrel (`bsq`) local and Tai
 
 ## 5. Citation & Grounding Rules
 
-- **Zero Invented Claims:** Every CLI subcommand, flag, environment variable, configuration precedence tier, port number, and architectural guarantee must be grounded in `README.md`, `CHANGELOG.md`, `internal/acorn/`, or `internal/flightdeck/` as of `v0.9.2`.
+- **Zero Invented Claims:** Every CLI subcommand, flag, environment variable, configuration precedence tier, port number, and architectural guarantee must be grounded in `README.md`, `CHANGELOG.md`, `internal/acorn/`, or `internal/bsq/` as of `v0.9.2`.
 - **No Unverified Benchmarks:** Do not invent latency numbers, cost savings, or throughput figures. Only cite quantified behaviours documented in the repository (e.g. `~3×` peak CTO context reduction in `README.md`, `<~500` lines PR target, `<=5` bullets / `<=45` words per slide in `studio-density`).
 - **Terminology Lock:** Every capitalised or domain-specific term must match `bible/glossary.yaml` verbatim.

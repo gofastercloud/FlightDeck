@@ -1,6 +1,6 @@
 flowchart LR
-  subgraph tb_hosted_boundary["Trust Boundary: Hosted Control-Plane Boundary (Architectural)"]
-    ext_cloud_orch(["Hosted Control-Plane (--runtime headless --backend acp --org-pack)"])
+  subgraph tb_headless_boundary["Trust Boundary: Headless ACP / Reverse-Proxy Boundary"]
+    ext_headless_orch(["Headless Orchestrator (--runtime headless --backend acp --org-pack)"])
   end
 
   subgraph tb_control_plane["Trust Boundary: FlightDeck Control Plane & Governance"]
@@ -24,7 +24,7 @@ flowchart LR
     db_ledger[("Run Ledger (.flightdeck/ledger.jsonl)")]
   end
 
-  ext_cloud_orch -->|"F01: Tmpfs Mount + CLI Args / 0600 Mode + O_NOFOLLOW / Kernel Memory"| db_tmpfs
+  ext_headless_orch -->|"F01: Tmpfs Mount + CLI Args / 0600 Mode + O_NOFOLLOW / Kernel Memory"| db_tmpfs
   agent_cto -->|"F02: bsq grant issue / HMAC-SHA256 Signed Manifest / Local File I/O"| db_grant
   agent_cto -->|"F03: Spawn / Inherited Env + Workdir / Local OS Process"| proc_pty
   agent_cto -->|"F04: Spawn / stdio JSON-RPC / Plaintext Pipe"| proc_acp
