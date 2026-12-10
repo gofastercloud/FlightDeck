@@ -239,6 +239,8 @@ All FlightDeck configuration follows a single precedence order: `CLI flag → en
 - `FLIGHTDECK_PM_REPORT_COOLDOWN`: Minimum interval between PM reporting reminders for the same dispatch and before reminding while workers are active (default: `15m`, `0s` disables cooldown; also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
+- `FLIGHTDECK_CTO_WARN_CTX`: CTO context-token threshold that triggers a proactive rotation warning in `flightdeck hook` and at incoming PM `[dispatch]` epic boundaries (default: `150000`, also read from `.flightdeck.env`)
+- `FLIGHTDECK_CTO_ROTATE_CTX`: CTO context-token threshold that triggers a mandatory rotation directive in `flightdeck hook` (default: `200000`, also read from `.flightdeck.env`)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `arm64`, `3m` elsewhere)

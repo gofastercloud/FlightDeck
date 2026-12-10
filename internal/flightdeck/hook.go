@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +50,10 @@ type hookDeps struct {
 type pmReportHookState struct {
 	LastDispatchSeq int64     `json:"last_dispatch_seq"`
 	LastRemindedAt  time.Time `json:"last_reminded_at"`
+}
+
+type ctoCtxHookState struct {
+	Fired map[string]bool `json:"fired"`
 }
 
 // HookStateDir returns the directory where hook state files are stored
@@ -112,19 +117,23 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	}
 
 	raw, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	var p hookPayload
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		_ = json.Unmarshal(raw, &p)
+	}
 	if event == "guard" {
 		runGuardHook(raw, out, env)
 		return
 	}
 	if event == "session-start" {
-		runSessionStartHook(raw, out, env)
+		runSessionStartHookWithDeps(p, out, env, deps)
 		return
 	}
-	if isIdlePromptNotification(event, raw) {
+	if isIdlePromptPayload(event, p) {
 		_, _ = fmt.Fprintln(out, "{}")
 		return
 	}
-	state := deriveHookState(event, raw)
+	state := deriveHookStateFromPayload(event, p)
 
 	// Emit OSC 7501 to /dev/tty if writable, unless native OSC 7501 is enabled.
 	if strings.TrimSpace(env("FLIGHTDECK_NATIVE_OSC7501")) != "1" {
@@ -156,15 +165,18 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	}
 
 	if event == "working" {
-		if unread := readUnreadFleetHookMessage(env); unread != "" {
-			enc, _ := json.Marshal(map[string]string{"systemMessage": unread})
+		msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
+		dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
+		ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
+		if joined := joinNonEmpty("\n\n", unread, ctoNotice); joined != "" {
+			enc, _ := json.Marshal(map[string]string{"systemMessage": joined})
 			_, _ = fmt.Fprintln(out, string(enc))
 			return
 		}
 	}
 
 	if event == "stop" {
-		if reason := pmReportReminder(raw, state, env, deps); reason != "" {
+		if reason := pmReportReminder(p, state, env, deps); reason != "" {
 			decision := "continue"
 			if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
 				decision = "block"
@@ -181,7 +193,7 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	_, _ = fmt.Fprintln(out, "{}")
 }
 
-func pmReportReminder(raw []byte, state string, env func(string) string, deps hookDeps) string {
+func pmReportReminder(p hookPayload, state string, env func(string) string, deps hookDeps) string {
 	if state != "done" {
 		return ""
 	}
@@ -194,8 +206,6 @@ func pmReportReminder(raw []byte, state string, env func(string) string, deps ho
 		return ""
 	}
 
-	var p hookPayload
-	_ = json.Unmarshal(raw, &p)
 	if p.ContinuationActive || p.StopHookActive {
 		return ""
 	}
@@ -330,6 +340,10 @@ func inspectDispatchReplies(msgs []FleetBoardMessage, dispatchSeq int64, session
 }
 
 func countActiveHookWorkers(workdir, session string, now time.Time, env func(string) string, deps hookDeps) int {
+	return scanHookSnapshot(workdir, session, now, env, deps).ActiveWorkers
+}
+
+func scanHookSnapshot(workdir, session string, now time.Time, env func(string) string, deps hookDeps) dash.Snapshot {
 	if strings.EqualFold(strings.TrimSpace(env("FLIGHTDECK_BACKEND")), string(BackendClaude)) {
 		claudeDir := deps.claudeDir
 		if claudeDir == "" {
@@ -341,14 +355,14 @@ func countActiveHookWorkers(workdir, session string, now time.Time, env func(str
 			Now:       now,
 		}
 		if deps.scanClaude != nil {
-			return deps.scanClaude(opts).ActiveWorkers
+			return deps.scanClaude(opts)
 		}
 		if claudeDir != "" {
 			if info, err := os.Stat(claudeDir); err == nil && info.IsDir() {
-				return dash.ScanClaude(opts).ActiveWorkers
+				return dash.ScanClaude(opts)
 			}
 		}
-		return 0
+		return dash.Snapshot{}
 	}
 
 	brainDir := deps.brainDir
@@ -364,14 +378,14 @@ func countActiveHookWorkers(workdir, session string, now time.Time, env func(str
 		Now:           now,
 	}
 	if deps.scanBrain != nil {
-		return deps.scanBrain(opts).ActiveWorkers
+		return deps.scanBrain(opts)
 	}
 	if brainDir != "" {
 		if info, err := os.Stat(brainDir); err == nil && info.IsDir() {
-			return dash.ScanBrain(opts).ActiveWorkers
+			return dash.ScanBrain(opts)
 		}
 	}
-	return 0
+	return dash.Snapshot{}
 }
 
 func readPMReportHookState(path string) (pmReportHookState, bool) {
@@ -398,32 +412,214 @@ func writePMReportHookState(path string, st pmReportHookState) error {
 }
 
 func readUnreadFleetHookMessage(env func(string) string) string {
+	_, formatted := readUnreadFleetHookMessagesWithDeps(env, hookDeps{})
+	return formatted
+}
+
+func readUnreadFleetHookMessagesWithDeps(env func(string) string, deps hookDeps) ([]FleetBoardMessage, string) {
 	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
 	if role != "orchestrator" && role != "pm" {
-		return ""
+		return nil, ""
 	}
 	project := strings.TrimSpace(env("FLIGHTDECK_PROJECT"))
 	session := ResolveSessionEnv(env)
 	if project == "" || session == "" {
-		return ""
+		return nil, ""
 	}
-	dir, err := FleetBoardDir(env)
-	if err != nil {
-		return ""
+	dir := deps.boardsDir
+	if dir == "" {
+		var err error
+		dir, err = FleetBoardDir(env)
+		if err != nil {
+			return nil, ""
+		}
 	}
 	msgs, err := readUnreadFleetMessagesInDir(dir, project, session, true)
 	if err != nil || len(msgs) == 0 {
-		return ""
+		return nil, ""
 	}
-	return FormatFleetUnreadHookMessage(project, msgs)
+	return msgs, FormatFleetUnreadHookMessage(project, msgs)
 }
 
-func deriveHookState(event string, raw []byte) string {
+// NextCTORosterName returns the next sequential CTO roster name (e.g. "cto" -> "cto-2",
+// "cto-2" -> "cto-3"). Empty or unrecognised names fall back to "cto-2".
+func NextCTORosterName(current string) string {
+	lower := strings.ToLower(strings.TrimSpace(current))
+	if lower == "cto" {
+		return "cto-2"
+	}
+	if strings.HasPrefix(lower, "cto-") {
+		if n, err := strconv.Atoi(strings.TrimPrefix(lower, "cto-")); err == nil && n >= 1 {
+			return fmt.Sprintf("cto-%d", n+1)
+		}
+	}
+	return "cto-2"
+}
+
+func effectiveAgentContextTokens(a dash.AgentSummary) int64 {
+	if a.LastContextTokens > 0 {
+		return a.LastContextTokens
+	}
+	return a.MaxContextTokens
+}
+
+func latestIncomingDispatchSeq(msgs []FleetBoardMessage, session string) int64 {
+	var maxSeq int64
+	for _, m := range msgs {
+		if strings.EqualFold(m.From, session) || !IsDispatchMessage(m.Text) {
+			continue
+		}
+		if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	return maxSeq
+}
+
+func readCTOCtxHookState(path string) ctoCtxHookState {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ctoCtxHookState{Fired: make(map[string]bool)}
+	}
+	var st ctoCtxHookState
+	if err := json.Unmarshal(raw, &st); err != nil || st.Fired == nil {
+		return ctoCtxHookState{Fired: make(map[string]bool)}
+	}
+	return st
+}
+
+func writeCTOCtxHookState(path string, st ctoCtxHookState) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) string {
+	if strings.TrimSpace(env("FLIGHTDECK_ROLE")) != "orchestrator" {
+		return ""
+	}
+	session := ResolveSessionEnv(env)
+	if session == "" {
+		return ""
+	}
+
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	warnThreshold := ResolveInt64Config(0, workdir, EnvCTOWarnCtx, DefaultCTOWarnCtx, env)
+	rotateThreshold := ResolveInt64Config(0, workdir, EnvCTORotateCtx, DefaultCTORotateCtx, env)
+
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
+	snap := scanHookSnapshot(workdir, session, now, env, deps)
+
+	var ctos []dash.AgentSummary
+	for _, a := range snap.Agents {
+		if a.State == dash.StateKilled {
+			continue
+		}
+		if strings.EqualFold(a.Role, "chief") || strings.EqualFold(a.Role, "pm") {
+			continue
+		}
+		if strings.EqualFold(a.Role, "cto") || isCTOName(a.Name) {
+			ctos = append(ctos, a)
+		}
+	}
+	if len(ctos) == 0 {
+		return ""
+	}
+
+	sort.SliceStable(ctos, func(i, j int) bool {
+		ci := effectiveAgentContextTokens(ctos[i])
+		cj := effectiveAgentContextTokens(ctos[j])
+		if ci != cj {
+			return ci > cj
+		}
+		return ctos[i].LastActivity.After(ctos[j].LastActivity)
+	})
+
+	hooksDir := deps.hooksDir
+	if hooksDir == "" {
+		var err error
+		hooksDir, err = HookStateDir(env)
+		if err != nil {
+			return ""
+		}
+	}
+	statePath := filepath.Join(hooksDir, SanitiseSessionName(session)+"-cto-ctx.json")
+	state := readCTOCtxHookState(statePath)
+
+	for _, a := range ctos {
+		ctxTokens := effectiveAgentContextTokens(a)
+		nextCTO := NextCTORosterName(a.Name)
+		nameLower := strings.ToLower(strings.TrimSpace(a.Name))
+
+		var key, msg string
+		if dispatchSeq > 0 {
+			switch {
+			case ctxTokens >= rotateThreshold:
+				key = fmt.Sprintf("%s:dispatch:%d", nameLower, dispatchSeq)
+				msg = fmt.Sprintf(
+					"EPIC BOUNDARY — MANDATORY CTO ROTATION: New PM [dispatch] (#%d) received while %s is at %dk context tokens (>=%dk limit). Rotate BEFORE starting the new epic: run swarm kill %s and swarm add %s with a fresh brief for this dispatch.",
+					dispatchSeq, a.Name, ctxTokens/1000, rotateThreshold/1000, a.Name, nextCTO,
+				)
+			case ctxTokens >= warnThreshold:
+				key = fmt.Sprintf("%s:dispatch:%d", nameLower, dispatchSeq)
+				msg = fmt.Sprintf(
+					"EPIC BOUNDARY — PROACTIVE CTO ROTATION RECOMMENDED: New PM [dispatch] (#%d) received while %s is at %dk context tokens (>=%dk warning threshold). Rotate BEFORE starting this new epic: run swarm kill %s and swarm add %s so the new epic starts with clean context.",
+					dispatchSeq, a.Name, ctxTokens/1000, warnThreshold/1000, a.Name, nextCTO,
+				)
+			default:
+				continue
+			}
+		} else {
+			switch {
+			case ctxTokens >= rotateThreshold:
+				key = nameLower + ":mandatory"
+				msg = fmt.Sprintf(
+					"MANDATORY CTO ROTATION: %s has reached %dk context tokens (>=%dk limit). Do NOT assign new work to %s. Once any in-flight builder/PR completes (or immediately if waiting), run swarm kill %s and swarm add %s with a concise handover brief.",
+					a.Name, ctxTokens/1000, rotateThreshold/1000, a.Name, a.Name, nextCTO,
+				)
+			case ctxTokens >= warnThreshold:
+				key = nameLower + ":warn"
+				msg = fmt.Sprintf(
+					"CTO CONTEXT WARNING: %s is at %dk tokens (>=%dk threshold) — plan rotation to %s at the next milestone/epic boundary.",
+					a.Name, ctxTokens/1000, warnThreshold/1000, nextCTO,
+				)
+			default:
+				continue
+			}
+		}
+
+		if state.Fired[key] {
+			continue
+		}
+		state.Fired[key] = true
+		_ = writeCTOCtxHookState(statePath, state)
+		return msg
+	}
+	return ""
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, sep)
+}
+
+func deriveHookStateFromPayload(event string, p hookPayload) string {
 	if event != "stop" {
 		return "working"
 	}
-	var p hookPayload
-	_ = json.Unmarshal(raw, &p)
 
 	if p.TerminationReason == "USER_CANCELED" {
 		return "idle"
@@ -446,23 +642,16 @@ func runGuardHook(raw []byte, out io.Writer, env func(string) string) {
 	_, _ = fmt.Fprintln(out, "{}")
 }
 
-func isIdlePromptNotification(event string, raw []byte) bool {
+func isIdlePromptPayload(event string, p hookPayload) bool {
 	if strings.EqualFold(strings.TrimSpace(event), "idle_prompt") {
 		return true
-	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return false
-	}
-	var p hookPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(p.NotificationType), "idle_prompt") ||
 		strings.EqualFold(strings.TrimSpace(p.NotificationTypeCamel), "idle_prompt") ||
 		strings.EqualFold(strings.TrimSpace(p.Type), "idle_prompt")
 }
 
-func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
+func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
 	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
 	if role != "orchestrator" && role != "pm" {
 		_, _ = fmt.Fprintln(out, "{}")
@@ -489,7 +678,7 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 				"%s",
 			session, project, stewardship,
 		)
-		if unread := readUnreadFleetHookMessage(env); unread != "" {
+		if _, unread := readUnreadFleetHookMessagesWithDeps(env, deps); unread != "" {
 			msg += "\n\n" + unread
 		}
 		resp := map[string]any{
@@ -555,8 +744,11 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s",
 		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, projectDirective,
 	)
-	if unread := readUnreadFleetHookMessage(env); unread != "" {
-		msg += "\n\n" + unread
+	msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
+	dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
+	ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
+	if extra := joinNonEmpty("\n\n", unread, ctoNotice); extra != "" {
+		msg += "\n\n" + extra
 	}
 	resp := map[string]any{
 		"injectSteps": []map[string]any{

@@ -25,6 +25,8 @@ func TestDeriveSessionName(t *testing.T) {
 }
 
 func TestRunHookAndBlinkt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	type call struct {
 		method string
 		path   string

@@ -38,6 +38,21 @@ const (
 
 	// DefaultTestsStaleAfter is the default staleness threshold for test results.
 	DefaultTestsStaleAfter = 30 * time.Minute
+
+	// EnvCTOWarnCtx configures the CTO context-token threshold that triggers a
+	// proactive rotation warning in `flightdeck hook` and at incoming PM `[dispatch]`
+	// epic boundaries.
+	EnvCTOWarnCtx = "FLIGHTDECK_CTO_WARN_CTX"
+
+	// DefaultCTOWarnCtx is the default CTO context-token warning threshold.
+	DefaultCTOWarnCtx int64 = 150_000
+
+	// EnvCTORotateCtx configures the CTO context-token threshold that triggers a
+	// mandatory rotation directive in `flightdeck hook`.
+	EnvCTORotateCtx = "FLIGHTDECK_CTO_ROTATE_CTX"
+
+	// DefaultCTORotateCtx is the default CTO context-token mandatory rotation threshold.
+	DefaultCTORotateCtx int64 = 200_000
 )
 
 func resolveGetenv(getenv func(string) string) func(string) string {
