@@ -927,8 +927,47 @@ func RenderFleetStatus(report FleetReport) string {
 	return b.String()
 }
 
+// FleetWorkerSummary aggregates worker counts across all discovered fleet sessions.
+type FleetWorkerSummary struct {
+	Working int `json:"working"`
+	Waiting int `json:"waiting"`
+	Active  int `json:"active"`
+	Total   int `json:"total"`
+}
+
+// AggregateFleetWorkers sums active, waiting, and total worker counts across all sessions in report.
+func AggregateFleetWorkers(report FleetReport) FleetWorkerSummary {
+	var sum FleetWorkerSummary
+	for _, s := range report.Sessions {
+		sum.Working += s.ActiveWorkers
+		sum.Waiting += s.WaitingWorkers
+		sessionActive := s.ActiveWorkers + s.WaitingWorkers
+		sessionTotal := s.TotalWorkers
+		if sessionTotal < sessionActive {
+			sessionTotal = sessionActive
+		}
+		sum.Total += sessionTotal
+	}
+	sum.Active = sum.Working + sum.Waiting
+	return sum
+}
+
+// FleetDashRenderOptions configures RenderFleetDashWithOptions.
+type FleetDashRenderOptions struct {
+	Width   int
+	Backend Backend
+	Quota   *dash.QuotaSnapshot
+}
+
 // RenderFleetDash renders a 1-row-per-session ANSI dashboard for `flightdeck fleet dash`.
 func RenderFleetDash(report FleetReport, width int) string {
+	return RenderFleetDashWithOptions(report, FleetDashRenderOptions{Width: width})
+}
+
+// RenderFleetDashWithOptions renders a 1-row-per-session ANSI dashboard with a consolidated
+// worker summary header and optional agy quota/burn-rate lines.
+func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions) string {
+	width := opts.Width
 	if width <= 0 {
 		width = 100
 	}
@@ -956,7 +995,42 @@ func RenderFleetDash(report FleetReport, width int) string {
 	if maxProj >= 3 {
 		projLabel = truncateFleetCol(projLabel, maxProj)
 	}
-	fmt.Fprintf(&b, "\033[1mFLEET\033[0m  \033[36m%s\033[0m  \033[2m(%s)\033[0m\n", projLabel, headerRight)
+	titleLine := fmt.Sprintf("\033[1mFLEET\033[0m  \033[36m%s\033[0m  \033[2m(%s)\033[0m", projLabel, headerRight)
+	b.WriteString(dash.ClipVisible(titleLine, width) + "\n")
+
+	summary := AggregateFleetWorkers(report)
+	workersLine := formatFleetWorkersLine(summary, width)
+
+	var quotaLines []string
+	quotaMaxW := width
+	var leftW, rightW int
+	sideBySide := false
+	if opts.Backend != BackendClaude && opts.Quota != nil {
+		if width >= 96 {
+			rightW = 46
+			leftW = width - 3 - rightW
+			quotaMaxW = rightW
+			sideBySide = true
+		}
+		quotaLines = dash.RenderQuotaLinesCompact(opts.Quota, quotaMaxW)
+	}
+
+	if len(quotaLines) > 0 && sideBySide {
+		for i, ql := range quotaLines {
+			left := ""
+			if i == 0 {
+				left = workersLine
+			}
+			row := dash.PadVisible(left, leftW) + "\033[2m │ \033[0m" + dash.ClipVisible(ql, rightW)
+			b.WriteString(dash.ClipVisible(row, width) + "\n")
+		}
+	} else {
+		b.WriteString(dash.ClipVisible(workersLine, width) + "\n")
+		for _, ql := range quotaLines {
+			b.WriteString(dash.ClipVisible(ql, width) + "\n")
+		}
+	}
+
 	b.WriteString("\033[2m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(report.Sessions) == 0 {
@@ -964,7 +1038,7 @@ func RenderFleetDash(report FleetReport, width int) string {
 	} else {
 		rowFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%s",
 			cols.host, cols.session, cols.role, cols.state, cols.agents, cols.prs, cols.tests)
-		fmt.Fprintf(&b, "\033[2m"+rowFmt+"\033[0m\n",
+		headerRow := fmt.Sprintf("\033[2m"+rowFmt+"\033[0m",
 			truncateFleetCol("HOST", cols.host),
 			truncateFleetCol("SESSION", cols.session),
 			truncateFleetCol("ROLE", cols.role),
@@ -974,7 +1048,8 @@ func RenderFleetDash(report FleetReport, width int) string {
 			truncateFleetCol("TESTS", cols.tests),
 			truncateFleetCol("STATUS / ALERT", cols.status),
 		)
-		dataFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s %%-%ds %%-%ds %%s %%s\n",
+		b.WriteString(dash.ClipVisible(headerRow, width) + "\n")
+		dataFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s %%-%ds %%-%ds %%s %%s",
 			cols.host, cols.session, cols.role, cols.agents, cols.prs)
 		for _, s := range report.Sessions {
 			agents := truncateFleetCol(formatAgentsSummary(s), cols.agents)
@@ -995,7 +1070,7 @@ func RenderFleetDash(report FleetReport, width int) string {
 			} else if s.UnreadMessages > 0 {
 				detail = "\033[36m" + detail + "\033[0m"
 			}
-			fmt.Fprintf(&b, dataFmt,
+			dataRow := fmt.Sprintf(dataFmt,
 				truncateFleetCol(s.Host, cols.host),
 				truncateFleetCol(s.Session, cols.session),
 				truncateFleetCol(s.Role, cols.role),
@@ -1005,14 +1080,38 @@ func RenderFleetDash(report FleetReport, width int) string {
 				testsCell,
 				detail,
 			)
+			b.WriteString(dash.ClipVisible(dataRow, width) + "\n")
 		}
 	}
 
 	if names := sortedOfflineHostNames(report.UnreachableHosts); len(names) > 0 {
 		offlineLine := truncateFleetCol(fmt.Sprintf("Offline (%d): %s", len(names), strings.Join(names, ", ")), width)
-		fmt.Fprintf(&b, "\n\033[2m%s\033[0m\n", offlineLine)
+		b.WriteString("\n" + dash.ClipVisible("\033[2m"+offlineLine+"\033[0m", width) + "\n")
 	}
 	return b.String()
+}
+
+func formatFleetWorkersLine(summary FleetWorkerSummary, width int) string {
+	workingColour := "\033[2m"
+	if summary.Working > 0 {
+		workingColour = "\033[32m"
+	}
+	waitingColour := "\033[2m"
+	if summary.Waiting > 0 {
+		waitingColour = "\033[33m"
+	}
+	if width < 60 {
+		return fmt.Sprintf("\033[2mWorkers:\033[0m %s%dw\033[0m · %s%d wait\033[0m · \033[1m%d act\033[0m",
+			workingColour, summary.Working,
+			waitingColour, summary.Waiting,
+			summary.Active,
+		)
+	}
+	return fmt.Sprintf("\033[2mWorkers:\033[0m %s%d working\033[0m · %s%d waiting\033[0m · \033[1m%d active\033[0m",
+		workingColour, summary.Working,
+		waitingColour, summary.Waiting,
+		summary.Active,
+	)
 }
 
 type fleetCols struct {

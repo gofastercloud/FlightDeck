@@ -50,7 +50,7 @@ Instead of injecting raw keystrokes into an active `orchestrator` prompt, PM ↔
 | `flightdeck fleet board [--project <X>] [--drawer] [--close] [--limit N]` | Render the Fleet Board in the terminal or toggle/close its full-width floating Rex drawer. |
 | `flightdeck fleet send [--project <X>] [--host <H>] [--direct] <session> <message...>` | Post to the Fleet Board by default (`--direct` for raw `rex send` delivery). |
 | `flightdeck fleet status [--project <X>] [--json] [--local-only]` | Discover and inspect active FlightDeck sessions across local and remote Rex hosts. |
-| `flightdeck fleet dash [--project <X>] [--interval 5s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard (with `<N> unread` Fleet Board badge). |
+| `flightdeck fleet dash [--project <X>] [--backend <agy\|claude>] [--interval 5s] [--quota-interval 60s] [--once] [--local-only]` | Live 1-row-per-session fleet dashboard with consolidated worker totals, `agy` quota/burn-rate summary, and `<N> unread` Fleet Board badge. |
 | `flightdeck fleet retro [--project <X>] [--last N] [--json] [--local-only]` | Generate a unified cross-project retrospective across local and remote sessions. |
 
 ### Master-Repo GitHub Issues Roadmap & CoS → PM Reporting

@@ -827,6 +827,11 @@ func visibleWidth(s string) int {
 	return n
 }
 
+// ClipVisible truncates s to at most maxW visible columns while preserving ANSI CSI codes.
+func ClipVisible(s string, maxW int) string {
+	return clipVisible(s, maxW)
+}
+
 // clipVisible truncates s to at most maxW visible columns while preserving ANSI CSI codes.
 // If truncated or if a CSI sequence was opened, it appends ansiReset so colors never bleed.
 func clipVisible(s string, maxW int) string {
@@ -871,6 +876,11 @@ func clipVisible(s string, maxW int) string {
 	return b.String()
 }
 
+// PadVisible clips s to width visible columns and pads trailing spaces to exact width.
+func PadVisible(s string, width int) string {
+	return padVisible(s, width)
+}
+
 // padVisible clips s to width visible columns and pads trailing spaces to exact width.
 func padVisible(s string, width int) string {
 	if width <= 0 {
@@ -882,6 +892,11 @@ func padVisible(s string, width int) string {
 		return clipped + strings.Repeat(" ", width-vw)
 	}
 	return clipped
+}
+
+// RenderQuotaLinesCompact renders compact quota and burn-rate lines clipped to maxW visible columns.
+func RenderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
+	return renderQuotaLinesCompact(q, maxW)
 }
 
 func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
