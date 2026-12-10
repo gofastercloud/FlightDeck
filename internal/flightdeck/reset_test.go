@@ -11,7 +11,9 @@ import (
 
 type fakeResetRunner struct {
 	blocks      []RexBlockInfo
+	inspectJSON map[string]string
 	listErr     error
+	inspectErr  error
 	spawnErr    error
 	closeErr    error
 	listedSess  string
@@ -26,6 +28,16 @@ func (f *fakeResetRunner) ListBlocks(session string) ([]RexBlockInfo, error) {
 		return nil, f.listErr
 	}
 	return f.blocks, nil
+}
+
+func (f *fakeResetRunner) InspectBlock(session, blockID string) (string, error) {
+	if f.inspectErr != nil {
+		return "", f.inspectErr
+	}
+	if f.inspectJSON != nil {
+		return f.inspectJSON[blockID], nil
+	}
+	return "", nil
 }
 
 func (f *fakeResetRunner) SpawnBlock(args []string) error {
@@ -264,6 +276,14 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 					t.Errorf("cmd %v missing %q", cmd, part)
 				}
 			}
+			if tc.block == "agents" {
+				if slices.Contains(cmd, "--since-now") {
+					t.Errorf("agents reset must not use --since-now: %v", cmd)
+				}
+				if !slices.Contains(cmd, "--lookback") || !slices.Contains(cmd, "2h") {
+					t.Errorf("agents reset must pass --lookback 2h: %v", cmd)
+				}
+			}
 		})
 	}
 }
@@ -284,6 +304,7 @@ func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
 		StateDir: stateDir,
 		HomeDir:  homeDir,
 		SelfBin:  "flightdeck",
+		Env:      func(string) string { return "" },
 		Runner:   runner,
 	}); err != nil {
 		t.Fatalf("RunReset legacy: %v", err)
@@ -304,6 +325,89 @@ func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
 	if !slices.Equal(cmd, wantCmd) {
 		t.Errorf("cmd = %v, want %v", cmd, wantCmd)
 	}
+}
+
+func TestRunReset_LegacySessionPreservesYOLOFromEnvOrInspect(t *testing.T) {
+	t.Run("from caller env", func(t *testing.T) {
+		stateDir := t.TempDir()
+		homeDir := t.TempDir()
+		if err := writeSessionMetaToDir(stateDir, SessionMeta{
+			Session: "FD-LegacyEnv",
+			Role:    "orchestrator",
+			Backend: "agy",
+			Yolo:    false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runner := &fakeResetRunner{
+			blocks: []RexBlockInfo{{BlockID: "block:orch", Label: "orchestrator"}},
+		}
+		err := RunReset(ResetOptions{
+			Session:  "FD-LegacyEnv",
+			Block:    "orchestrator",
+			StateDir: stateDir,
+			HomeDir:  homeDir,
+			SelfBin:  "flightdeck",
+			Env: func(k string) string {
+				if k == "FLIGHTDECK_YOLO" {
+					return "1"
+				}
+				return ""
+			},
+			Runner: runner,
+		})
+		if err != nil {
+			t.Fatalf("RunReset: %v", err)
+		}
+		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
+		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
+			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		}
+		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
+			t.Errorf("expected --dangerously-skip-permissions in cmd: %v", cmd)
+		}
+	})
+
+	t.Run("from block inspect metadata", func(t *testing.T) {
+		stateDir := t.TempDir()
+		homeDir := t.TempDir()
+		if err := writeSessionMetaToDir(stateDir, SessionMeta{
+			Session: "FD-LegacyInspect",
+			Role:    "orchestrator",
+			Backend: "agy",
+			Yolo:    false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runner := &fakeResetRunner{
+			blocks: []RexBlockInfo{{BlockID: "block:agents", Label: "agents"}},
+			inspectJSON: map[string]string{
+				"block:agents": `{"command":["flightdeck","dash","--session","FD-LegacyInspect","--yolo"]}`,
+			},
+		}
+		err := RunReset(ResetOptions{
+			Session:  "FD-LegacyInspect",
+			Block:    "agents",
+			StateDir: stateDir,
+			HomeDir:  homeDir,
+			SelfBin:  "flightdeck",
+			Env:      func(string) string { return "" },
+			Runner:   runner,
+		})
+		if err != nil {
+			t.Fatalf("RunReset: %v", err)
+		}
+		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
+		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
+			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		}
+		if !slices.Contains(cmd, "--yolo") {
+			t.Errorf("expected --yolo in agents cmd: %v", cmd)
+		}
+		if !slices.Contains(cmd, "--lookback") || !slices.Contains(cmd, "2h") {
+			t.Errorf("expected --lookback 2h in agents cmd: %v", cmd)
+		}
+	})
 }
 
 func TestRunReset_Errors(t *testing.T) {

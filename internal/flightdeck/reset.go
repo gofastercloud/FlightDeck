@@ -22,6 +22,7 @@ type RexBlockInfo struct {
 // live Rex server.
 type ResetRunner interface {
 	ListBlocks(session string) ([]RexBlockInfo, error)
+	InspectBlock(session, blockID string) (string, error)
 	SpawnBlock(args []string) error
 	CloseBlock(session, blockID string) error
 }
@@ -40,6 +41,14 @@ func (r *rexResetRunner) ListBlocks(session string) ([]RexBlockInfo, error) {
 		return nil, fmt.Errorf("parse rex block ls output: %w", err)
 	}
 	return resp.Blocks, nil
+}
+
+func (r *rexResetRunner) InspectBlock(session, blockID string) (string, error) {
+	out, err := exec.Command("rex", "block", "inspect", "-s", session, blockID, "--json").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("rex block inspect %s failed: %w: %s", blockID, err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 func (r *rexResetRunner) SpawnBlock(args []string) error {
@@ -66,6 +75,7 @@ type ResetOptions struct {
 	HomeDir  string
 	SelfBin  string
 	Workdir  string // optional fallback when SessionMeta has no workspace
+	Env      func(string) string
 	Runner   ResetRunner
 }
 
@@ -88,9 +98,13 @@ func RunReset(opts ResetOptions) error {
 		return fmt.Errorf("invalid block %q: must be one of orchestrator, agents, fleet, prs, tests", block)
 	}
 
+	env := opts.Env
+	if env == nil {
+		env = os.Getenv
+	}
 	session := strings.TrimSpace(opts.Session)
 	if session == "" {
-		session = ResolveSessionEnv(os.Getenv)
+		session = ResolveSessionEnv(env)
 	}
 	if session == "" {
 		return errors.New("session name is required (pass --session or set FLIGHTDECK_SESSION)")
@@ -168,6 +182,39 @@ func RunReset(opts ResetOptions) error {
 		workerModel = defWorker
 	}
 
+	if !isBlockInRoleLayout(role, block) {
+		return fmt.Errorf("block %q is not part of %s session %q", block, role, session)
+	}
+
+	runner := opts.Runner
+	if runner == nil {
+		runner = &rexResetRunner{}
+	}
+
+	blocks, err := runner.ListBlocks(session)
+	if err != nil {
+		return err
+	}
+	var oldBlockID string
+	for _, blk := range blocks {
+		if blk.Label == block && blk.BlockID != "" {
+			oldBlockID = blk.BlockID
+			break
+		}
+	}
+	if oldBlockID == "" {
+		return fmt.Errorf("block %q not found in Rex session %q", block, session)
+	}
+
+	yolo := meta.Yolo
+	if !yolo {
+		if ResolveYOLOEnv(env) {
+			yolo = true
+		} else if raw, err := runner.InspectBlock(session, oldBlockID); err == nil && inspectHasYOLO(raw) {
+			yolo = true
+		}
+	}
+
 	upOpts := UpOptions{
 		Session:     session,
 		Project:     project,
@@ -180,7 +227,7 @@ func RunReset(opts ResetOptions) error {
 		CosModel:    cosModel,
 		CtoModel:    ctoModel,
 		WorkerModel: workerModel,
-		YOLO:        meta.Yolo,
+		YOLO:        yolo,
 		SelfBin:     selfBin,
 	}
 
@@ -217,24 +264,8 @@ func RunReset(opts ResetOptions) error {
 		return fmt.Errorf("block %q is not part of %s session %q", block, role, session)
 	}
 
-	runner := opts.Runner
-	if runner == nil {
-		runner = &rexResetRunner{}
-	}
-
-	blocks, err := runner.ListBlocks(session)
-	if err != nil {
-		return err
-	}
-	var oldBlockID string
-	for _, blk := range blocks {
-		if blk.Label == block && blk.BlockID != "" {
-			oldBlockID = blk.BlockID
-			break
-		}
-	}
-	if oldBlockID == "" {
-		return fmt.Errorf("block %q not found in Rex session %q", block, session)
+	if block == "agents" {
+		spec.Options.Command = replaceSinceNowWithLookback(spec.Options.Command, "2h")
 	}
 
 	spawnArgs := buildResetSpawnArgs(session, oldBlockID, block, spec)
@@ -285,6 +316,29 @@ func findBlockSpec(node *RexLayoutNode, label string) *RexBlockSpec {
 		}
 	}
 	return nil
+}
+
+func isBlockInRoleLayout(role, block string) bool {
+	if role == "pm" {
+		return block == "orchestrator" || block == "agents" || block == "fleet"
+	}
+	return block == "orchestrator" || block == "agents" || block == "prs" || block == "tests"
+}
+
+func inspectHasYOLO(raw string) bool {
+	return strings.Contains(raw, "--yolo") || strings.Contains(raw, "FLIGHTDECK_YOLO=1")
+}
+
+func replaceSinceNowWithLookback(cmd []string, lookback string) []string {
+	out := make([]string, 0, len(cmd)+1)
+	for _, arg := range cmd {
+		if arg == "--since-now" {
+			out = append(out, "--lookback", lookback)
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
 }
 
 func buildResetSpawnArgs(session, oldBlockID, label string, spec *RexBlockSpec) []string {

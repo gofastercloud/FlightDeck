@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.5.2] - 2026-12-10
+
+### Added
+- **Deterministic Hook-Enforced CTO Rotation (`flightdeck hook`, `up.go`, `backend.go`, `AGENTS.md`)**:
+  - Added `NextCTORosterName` (`cto` -> `cto-2`, `cto-2` -> `cto-3`, etc.) and live CTO context monitoring during `orchestrator` `session-start` and `working` hook events (explicitly skipped for `pm`).
+  - Injects a `CTO CONTEXT WARNING` at `>=150k` tokens (`FLIGHTDECK_CTO_WARN_CTX`) and a `MANDATORY CTO ROTATION` directive at `>=200k` tokens (`FLIGHTDECK_CTO_ROTATE_CTX`), persisted with per-`(cto, level)` deduplication under `$XDG_STATE_HOME/flightdeck/hooks/<session>-cto-ctx.json` so each threshold fires once per CTO.
+  - Updated Chief of Staff standing rules (`up.go`, `backend.go`, `AGENTS.md`) to mandate immediate CTO rotation at `>=200k` context tokens with a concise handover brief.
+
+### Fixed
+- **Zero-Swarm `fleet retro` Rows (`fleet_retro.go`)**: Render `-` instead of `0%` and `0` for `Cache %` and `Peak CTO ctx` on sessions with zero swarms (such as Pure PM rows).
+- **In-Place `flightdeck reset` Polish (`reset.go`)**:
+  - Pass `--lookback 2h` instead of `--since-now` when resetting the `agents` pane so the live dashboard populates immediately rather than starting blank.
+  - Preserve YOLO mode when resetting legacy pre-`v0.4.2` sessions (`SessionMeta.Yolo == false`) if `FLIGHTDECK_YOLO=1` is set in the caller environment or the existing block's inspect metadata already contains `--yolo` or `FLIGHTDECK_YOLO=1`.
+
 ## [v0.5.1] - 2026-12-10
 
 ### Fixed

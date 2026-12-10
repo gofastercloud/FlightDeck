@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gofastercloud/FlightDeck/internal/dash"
@@ -35,6 +38,10 @@ type hookPayload struct {
 // For "guard", it blocks Chief of Staff edits to repository files while
 // allowing artifact writes and allowing CTO/Builder /swarm workers.
 func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string) {
+	runHookWithDeps(event, stdin, out, ttyPath, env, ctoRotationDeps{})
+}
+
+func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath string, env func(string) string, deps ctoRotationDeps) {
 	if event == "" {
 		event = "working"
 	}
@@ -51,7 +58,7 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 		return
 	}
 	if event == "session-start" {
-		runSessionStartHook(raw, out, env)
+		runSessionStartHookWithDeps(raw, out, env, deps)
 		return
 	}
 	if isIdlePromptNotification(event, raw) {
@@ -90,14 +97,257 @@ func RunHook(event string, stdin io.Reader, out io.Writer, ttyPath string, env f
 	}
 
 	if event == "working" {
+		var parts []string
 		if unread := readUnreadFleetHookMessage(env); unread != "" {
-			enc, _ := json.Marshal(map[string]string{"systemMessage": unread})
+			parts = append(parts, unread)
+		}
+		if ctoNotice := checkCTORotationHookMessageWithDeps(env, deps); ctoNotice != "" {
+			parts = append(parts, ctoNotice)
+		}
+		if len(parts) > 0 {
+			enc, _ := json.Marshal(map[string]string{"systemMessage": strings.Join(parts, "\n\n")})
 			_, _ = fmt.Fprintln(out, string(enc))
 			return
 		}
 	}
 
 	_, _ = fmt.Fprintln(out, "{}")
+}
+
+const (
+	defaultCTOWarnCtxTokens   int64 = 150_000
+	defaultCTORotateCtxTokens int64 = 200_000
+)
+
+// NextCTORosterName returns the next sequential CTO roster name (e.g. "cto" -> "cto-2",
+// "cto-2" -> "cto-3", "cto-10" -> "cto-11"). Empty or unrecognised names fall back to "cto-2".
+func NextCTORosterName(current string) string {
+	s := strings.TrimSpace(current)
+	if strings.EqualFold(s, "cto") {
+		return "cto-2"
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "cto-") {
+		if n, err := strconv.Atoi(s[4:]); err == nil && n >= 1 {
+			return fmt.Sprintf("cto-%d", n+1)
+		}
+	}
+	return "cto-2"
+}
+
+// HookStateDir returns the directory where FlightDeck hook dedupe state is persisted
+// ($XDG_STATE_HOME/flightdeck/hooks or ~/.local/state/flightdeck/hooks).
+func HookStateDir(getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "flightdeck", "hooks"), nil
+	}
+	home := strings.TrimSpace(getenv("HOME"))
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory: %w", err)
+		}
+	}
+	return filepath.Join(home, ".local", "state", "flightdeck", "hooks"), nil
+}
+
+type ctoRotationDeps struct {
+	scanBrain  func(dash.ScanOptions) dash.Snapshot
+	scanClaude func(dash.ClaudeScanOptions) dash.Snapshot
+	brainDir   string
+	claudeDir  string
+	workdir    string
+	hooksDir   string
+}
+
+type ctoCtxHookState struct {
+	Fired map[string]bool `json:"fired"`
+}
+
+func checkCTORotationHookMessage(env func(string) string) string {
+	return checkCTORotationHookMessageWithDeps(env, ctoRotationDeps{})
+}
+
+func checkCTORotationHookMessageWithDeps(env func(string) string, deps ctoRotationDeps) string {
+	if env == nil {
+		env = os.Getenv
+	}
+	if strings.TrimSpace(env("FLIGHTDECK_ROLE")) != "orchestrator" {
+		return ""
+	}
+	session := ResolveSessionEnv(env)
+	if session == "" {
+		return ""
+	}
+
+	warnThreshold := parsePositiveInt64Env(env("FLIGHTDECK_CTO_WARN_CTX"), defaultCTOWarnCtxTokens)
+	rotateThreshold := parsePositiveInt64Env(env("FLIGHTDECK_CTO_ROTATE_CTX"), defaultCTORotateCtxTokens)
+
+	workdir := strings.TrimSpace(deps.workdir)
+	if workdir == "" {
+		if wd, err := os.Getwd(); err == nil {
+			workdir = wd
+		}
+	}
+
+	var snap dash.Snapshot
+	backend := strings.ToLower(strings.TrimSpace(env("FLIGHTDECK_BACKEND")))
+	if backend == string(BackendClaude) {
+		scanClaude := deps.scanClaude
+		if scanClaude == nil {
+			scanClaude = dash.ScanClaude
+		}
+		claudeDir := strings.TrimSpace(deps.claudeDir)
+		if claudeDir == "" {
+			claudeDir = dash.DefaultClaudeDir()
+		}
+		if claudeDir == "" {
+			return ""
+		}
+		snap = scanClaude(dash.ClaudeScanOptions{
+			ClaudeDir: claudeDir,
+			Workdir:   workdir,
+		})
+	} else {
+		scanBrain := deps.scanBrain
+		if scanBrain == nil {
+			scanBrain = dash.ScanBrain
+		}
+		brainDir := strings.TrimSpace(deps.brainDir)
+		if brainDir == "" {
+			brainDir = dash.DefaultBrainDir()
+		}
+		if brainDir == "" {
+			return ""
+		}
+		snap = scanBrain(dash.ScanOptions{
+			BrainDir:      brainDir,
+			Session:       session,
+			Workdir:       workdir,
+			Role:          "orchestrator",
+			StrictSession: true,
+		})
+	}
+
+	var ctoAgents []dash.AgentSummary
+	for _, a := range snap.Agents {
+		if a.State == dash.StateKilled || strings.EqualFold(a.Role, "chief") {
+			continue
+		}
+		if strings.EqualFold(a.Role, "cto") || isCTOName(a.Name) {
+			ctoAgents = append(ctoAgents, a)
+		}
+	}
+	if len(ctoAgents) == 0 {
+		return ""
+	}
+	// Prefer highest context first so the most urgent live CTO is checked first.
+	sort.SliceStable(ctoAgents, func(i, j int) bool {
+		ci := effectiveAgentContextTokens(ctoAgents[i])
+		cj := effectiveAgentContextTokens(ctoAgents[j])
+		if ci != cj {
+			return ci > cj
+		}
+		return ctoAgents[i].LastActivity.After(ctoAgents[j].LastActivity)
+	})
+
+	hooksDir := strings.TrimSpace(deps.hooksDir)
+	if hooksDir == "" {
+		var err error
+		hooksDir, err = HookStateDir(env)
+		if err != nil {
+			hooksDir = ""
+		}
+	}
+	var statePath string
+	if hooksDir != "" {
+		statePath = filepath.Join(hooksDir, SanitiseSessionName(session)+"-cto-ctx.json")
+	}
+	state := loadCTOCtxHookState(statePath)
+
+	for _, a := range ctoAgents {
+		ctxTokens := effectiveAgentContextTokens(a)
+		var level, msg string
+		nextCTO := NextCTORosterName(a.Name)
+		switch {
+		case ctxTokens >= rotateThreshold:
+			level = "mandatory"
+			msg = fmt.Sprintf(
+				"MANDATORY CTO ROTATION: %s has reached %dk context tokens (>=%dk limit). Do NOT assign new work to %s. Once any in-flight builder/PR completes (or immediately if waiting), run swarm kill %s and swarm add %s with a concise handover brief.",
+				a.Name, ctxTokens/1000, rotateThreshold/1000, a.Name, a.Name, nextCTO,
+			)
+		case ctxTokens >= warnThreshold:
+			level = "warn"
+			msg = fmt.Sprintf(
+				"CTO CONTEXT WARNING: %s is at %dk tokens — plan rotation to %s at the next milestone/epic boundary.",
+				a.Name, ctxTokens/1000, nextCTO,
+			)
+		default:
+			continue
+		}
+
+		key := strings.ToLower(strings.TrimSpace(a.Name)) + ":" + level
+		if state.Fired[key] {
+			continue
+		}
+		state.Fired[key] = true
+		saveCTOCtxHookState(statePath, state)
+		return msg
+	}
+	return ""
+}
+
+func effectiveAgentContextTokens(a dash.AgentSummary) int64 {
+	if a.LastContextTokens > 0 {
+		return a.LastContextTokens
+	}
+	return a.MaxContextTokens
+}
+
+func parsePositiveInt64Env(raw string, fallback int64) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func loadCTOCtxHookState(path string) ctoCtxHookState {
+	state := ctoCtxHookState{Fired: make(map[string]bool)}
+	if path == "" {
+		return state
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return state
+	}
+	var loaded ctoCtxHookState
+	if err := json.Unmarshal(data, &loaded); err != nil || loaded.Fired == nil {
+		return state
+	}
+	return loaded
+}
+
+func saveCTOCtxHookState(path string, state ctoCtxHookState) {
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(path, data, 0o644)
 }
 
 func readUnreadFleetHookMessage(env func(string) string) string {
@@ -165,7 +415,7 @@ func isIdlePromptNotification(event string, raw []byte) bool {
 		strings.EqualFold(strings.TrimSpace(p.Type), "idle_prompt")
 }
 
-func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
+func runSessionStartHookWithDeps(raw []byte, out io.Writer, env func(string) string, deps ctoRotationDeps) {
 	role := strings.TrimSpace(env("FLIGHTDECK_ROLE"))
 	if role != "orchestrator" && role != "pm" {
 		_, _ = fmt.Fprintln(out, "{}")
@@ -260,6 +510,9 @@ func runSessionStartHook(raw []byte, out io.Writer, env func(string) string) {
 	)
 	if unread := readUnreadFleetHookMessage(env); unread != "" {
 		msg += "\n\n" + unread
+	}
+	if ctoNotice := checkCTORotationHookMessageWithDeps(env, deps); ctoNotice != "" {
+		msg += "\n\n" + ctoNotice
 	}
 	resp := map[string]any{
 		"injectSteps": []map[string]any{

@@ -210,7 +210,7 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 	for _, want := range []string{
 		"## FLEET RETRO — Alpha",
 		"3 sessions | 2 swarms | 7 tools | 1 errors | 84% cache | peak CTO ctx 20k | 1 compactions",
-		"| FD-PM-Alpha | local | pm | 0 | 0 | 0 | 0% | 0 | 0 | - |",
+		"| FD-PM-Alpha | local | pm | 0 | 0 | 0 | - | - | 0 | - |",
 		"| FD-Core | local | orchestrator | 1 | 3 | 0 | 90% | 10k | 0 | - |",
 		"| FD-UI | mac-studio | orchestrator | 1 | 4 | 1 | 75% | 20k | 1 | high-errors |",
 		"Total: 4 msgs | PM dispatches: 1 | [done]: 1 | [status]: 1 | [blocked]/[escalate]: 1 | Unread (PM): 3",

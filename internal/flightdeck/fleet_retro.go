@@ -394,15 +394,21 @@ func RenderFleetRetro(report FleetRetroReport) string {
 					flagsStr += ", error"
 				}
 			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d%% | %s | %d | %s |\n",
+			cacheStr := "-"
+			peakCTOStr := "-"
+			if s.SwarmCount > 0 {
+				cacheStr = fmt.Sprintf("%d%%", s.CachePct)
+				peakCTOStr = formatRetroTokens(s.PeakCTOCtx)
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %s | %s | %d | %s |\n",
 				s.Session,
 				s.Host,
 				s.Role,
 				s.SwarmCount,
 				s.Tools,
 				s.Errors,
-				s.CachePct,
-				formatRetroTokens(s.PeakCTOCtx),
+				cacheStr,
+				peakCTOStr,
 				s.Compactions,
 				flagsStr,
 			)

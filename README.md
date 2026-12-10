@@ -233,6 +233,8 @@ flightdeck tests --once .
 - `FLIGHTDECK_PROJECT`: Default project tag for `up`, `dash`, and `fleet` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_COS_MODEL`: Interactive Chief of Staff model (default: `Gemini 4 Neon (Medium)` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_CTO_MODEL`: Persistent CTO model (default: `gemini-4-neon-high` on `agy`, `opus` on `claude`)
+- `FLIGHTDECK_CTO_WARN_CTX`: Per-turn CTO context warning threshold in tokens for `flightdeck hook` (default: `150000`)
+- `FLIGHTDECK_CTO_ROTATE_CTX`: Mandatory CTO rotation context threshold in tokens for `flightdeck hook` (default: `200000`, injecting a `MANDATORY CTO ROTATION` directive once per CTO)
 - `FLIGHTDECK_WORKER_MODEL`: Default Builder model (default: `gemini-4-hydrogen-medium` on `agy`, `sonnet` on `claude`)
 - `FLIGHTDECK_TEST_CMD`: Override auto-detected test command in `flightdeck tests` (also read from `.flightdeck.env`)
 - `FLIGHTDECK_TEST_TIMEOUT`: Max duration for a single test run in `flightdeck tests` (default: `5m` on `arm64`, `3m` elsewhere)
