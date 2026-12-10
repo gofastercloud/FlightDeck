@@ -372,6 +372,11 @@ func TestInstallClaude(t *testing.T) {
 		"ARM64",
 		".githooks/pre-push",
 		"flightdeck clip --set",
+		"Lean-CTO & Adversarial Reviewer (Critic)",
+		"architecture, worker recruitment/briefing, and final approval/merge ONLY",
+		"zero-context Critics",
+		`workspace: "inherit"`,
+		"gh pr diff",
 	} {
 		if !strings.Contains(cosText, want) {
 			t.Errorf("flightdeck-cos.md missing %q", want)

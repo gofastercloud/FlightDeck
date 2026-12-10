@@ -644,3 +644,27 @@ func TestParseBoardEventTag_CriticAndMQ(t *testing.T) {
 		t.Fatalf("expected active escalation seq 1 preserved, got %+v", esc)
 	}
 }
+
+func TestIsCTOName(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"cto", true},
+		{"CTO", true},
+		{" cto-2 ", true},
+		{"cto-15", true},
+		{"cto-rotation-builder", false},
+		{"cto-helper", false},
+		{"cto-", false},
+		{"cto-2-fix", false},
+		{"cto_1", false},
+		{"builder-1", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := isCTOName(tc.name); got != tc.want {
+			t.Errorf("isCTOName(%q) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -785,9 +785,25 @@ func recordAgent(snap *Snapshot, a AgentSummary) {
 	}
 }
 
+// isCTOName reports whether name matches ^cto(-\d+)?$ (case-insensitive).
 func isCTOName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	return lower == "cto" || strings.HasPrefix(lower, "cto-") || strings.HasPrefix(lower, "cto_")
+	if lower == "cto" {
+		return true
+	}
+	if !strings.HasPrefix(lower, "cto-") {
+		return false
+	}
+	suffix := strings.TrimPrefix(lower, "cto-")
+	if suffix == "" {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func roleRank(role string) int {
