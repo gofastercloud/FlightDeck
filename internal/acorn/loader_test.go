@@ -336,7 +336,7 @@ func TestListDeduplicationAndOrdering(t *testing.T) {
 	writeCartridge(t, filepath.Join(xdgDir, "bsq", "acorns", "alpha"), `{"name":"alpha","version":"user"}`)
 
 	builtin := fstest.MapFS{
-		".gitkeep":        {Data: []byte("")},
+		".gitkeep":         {Data: []byte("")},
 		"alpha/acorn.json": {Data: []byte(`{"name":"alpha","version":"builtin"}`)},
 		"beta/acorn.json":  {Data: []byte(`{"name":"beta","version":"builtin"}`)},
 	}
@@ -529,6 +529,56 @@ func TestManifestValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadBackfillSpecValidation(t *testing.T) {
+	t.Run("valid backfill spec", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"gov/acorn.json": {
+				Data: []byte(`{
+					"name": "gov",
+					"backfill": {
+						"description": "Infer docs",
+						"artifacts": ["docs/requirements/functional/FR-*.md"],
+						"inputs": ["git log"],
+						"provenance": ["source: backfill", "inferred: true"],
+						"guardrails": ["never clobber existing docs"],
+						"prompt": "Infer FR docs with provenance."
+					}
+				}`),
+			},
+		}
+		a, err := Load("gov", LoadOptions{BuiltinFS: fsys})
+		if err != nil {
+			t.Fatalf("Load error = %v", err)
+		}
+		if a.Manifest.Backfill == nil {
+			t.Fatal("expected non-nil Manifest.Backfill")
+		}
+		if a.Manifest.Backfill.Prompt != "Infer FR docs with provenance." {
+			t.Errorf("Backfill.Prompt = %q", a.Manifest.Backfill.Prompt)
+		}
+		if len(a.Manifest.Backfill.Artifacts) != 1 || a.Manifest.Backfill.Artifacts[0] != "docs/requirements/functional/FR-*.md" {
+			t.Errorf("Backfill.Artifacts = %v", a.Manifest.Backfill.Artifacts)
+		}
+	})
+
+	t.Run("empty backfill prompt rejected", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"gov-bad/acorn.json": {
+				Data: []byte(`{
+					"name": "gov-bad",
+					"backfill": {
+						"description": "Missing prompt",
+						"prompt": "   "
+					}
+				}`),
+			},
+		}
+		if _, err := Load("gov-bad", LoadOptions{BuiltinFS: fsys}); err == nil {
+			t.Fatal("expected error for empty backfill.prompt, got nil")
+		}
+	})
 }
 
 func writeCartridge(t *testing.T, dir, manifest string) {

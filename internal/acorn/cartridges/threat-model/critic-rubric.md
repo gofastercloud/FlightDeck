@@ -23,6 +23,11 @@ Evaluate all threat modelling artefacts under `security/**` independently agains
 - Any emitted SARIF 2.1.0 (`security/sarif/*.sarif.json` / `*.sarif`) must be valid against the SARIF 2.1.0 schema (`version: "2.1.0"`, non-nil `runs`, `tool.driver.name`, and valid `results[].ruleId` + `message.text`).
 - Any emitted NIST OSCAL v1.2.1 documents under `security/oscal/` must be structurally valid (`BLOCKING` if malformed JSON/YAML; `ADVISORY` for optional schema warnings when `oscal-cli` is absent).
 
-## 5. Actionable Mitigations & Residual Risk (`BLOCKING` / `ADVISORY`)
+## 5. Security Decision Records (SDRs), Backfill Provenance & Per-Repo Sovereignty (`BLOCKING`)
+- Every `docs/decisions/sdr/SDR-NNNN-<slug>.md` must include valid YAML frontmatter (`id` matching filename prefix, `title`, `status`, `date`, non-empty `owners`, non-empty `threats` and `controls`, valid `risk_level` when present, and cross-links to security NFRs where applicable).
+- Backfilled SDRs (`inferred: true` or `source: backfill`) must set `source: backfill`, `inferred: true`, `confidence` (`high` | `medium` | `low`), non-empty `evidence` anchors, and `status: proposed` (claiming `accepted` without review is `BLOCKING`).
+- Enforce Per-Repo Sovereignty: all SDRs and security NFRs live strictly in the owning repository with zero cross-repo leakage of private details.
+
+## 6. Actionable Mitigations & Residual Risk (`BLOCKING` / `ADVISORY`)
 - `BLOCKING`: Every High/Critical threat must pair with a concrete, implementable control (referencing specific code/config surfaces) and an explicit residual risk rating.
 - `ADVISORY`: Style improvements, diagram layout polish, or additional defence-in-depth hardening suggestions for Low-severity findings.

@@ -34,10 +34,11 @@ var (
 )
 
 // CheckSoftwareArchitect runs deterministic Layer-1 verification on
-// architecture artefacts under <workdir>/architecture. It returns
-// deterministically sorted blocking diagnostics in
+// architecture artefacts under <workdir>/architecture and canonical governance
+// documents under <workdir>/docs/{requirements/functional,requirements/non-functional,decisions/adr}.
+// It returns deterministically sorted blocking diagnostics in
 // `<rel-file>:<line>:1: blocking: <message>` format, or (nil, nil) when
-// architecture/ does not exist or has zero violations.
+// neither directory exists or there are zero violations.
 func CheckSoftwareArchitect(workdir string) ([]string, error) {
 	trimmed := strings.TrimSpace(workdir)
 	if trimmed == "" {
@@ -55,6 +56,26 @@ func CheckSoftwareArchitect(workdir string) ([]string, error) {
 		return nil, fmt.Errorf("canonicalise workdir %q: %w", absWorkdir, err)
 	}
 
+	var diags []string
+	archDiags, err := checkArchitectureDir(canonWorkdir)
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, archDiags...)
+	diags = append(diags, checkGovernanceDocTypes(canonWorkdir, []GovernanceDocType{
+		GovDocFR,
+		GovDocNFR,
+		GovDocADR,
+	})...)
+
+	if len(diags) == 0 {
+		return nil, nil
+	}
+	sort.Strings(diags)
+	return diags, nil
+}
+
+func checkArchitectureDir(canonWorkdir string) ([]string, error) {
 	archDir := filepath.Join(canonWorkdir, "architecture")
 	archInfo, err := os.Lstat(archDir)
 	if err != nil {
@@ -82,11 +103,11 @@ func CheckSoftwareArchitect(workdir string) ([]string, error) {
 	}
 
 	var (
-		diags           []string
-		hasReadme       bool
-		hasDiagram      bool
-		hasADR          bool
-		lineCountCache  = make(map[string]int)
+		diags          []string
+		hasReadme      bool
+		hasDiagram     bool
+		hasADR         bool
+		lineCountCache = make(map[string]int)
 	)
 
 	walkErr := filepath.WalkDir(resolvedArchDir, func(p string, d fs.DirEntry, wErr error) error {
@@ -159,7 +180,6 @@ func CheckSoftwareArchitect(workdir string) ([]string, error) {
 	if len(diags) == 0 {
 		return nil, nil
 	}
-	sort.Strings(diags)
 	return diags, nil
 }
 

@@ -33,8 +33,18 @@ func TestLoadBuiltinThreatModelCartridge(t *testing.T) {
 	if a.Manifest.GrantDefaults.AllowWebResearch {
 		t.Error("GrantDefaults.AllowWebResearch = true, want false")
 	}
-	if len(a.Manifest.GrantDefaults.AllowedWriteGlobs) != 1 || a.Manifest.GrantDefaults.AllowedWriteGlobs[0] != "security/**" {
-		t.Errorf("GrantDefaults.AllowedWriteGlobs = %v, want [security/**]", a.Manifest.GrantDefaults.AllowedWriteGlobs)
+	wantGlobs := []string{"security/**", "docs/decisions/sdr/**", "docs/requirements/non-functional/**"}
+	if len(a.Manifest.GrantDefaults.AllowedWriteGlobs) != len(wantGlobs) {
+		t.Errorf("GrantDefaults.AllowedWriteGlobs = %v, want %v", a.Manifest.GrantDefaults.AllowedWriteGlobs, wantGlobs)
+	} else {
+		for i := range wantGlobs {
+			if a.Manifest.GrantDefaults.AllowedWriteGlobs[i] != wantGlobs[i] {
+				t.Errorf("GrantDefaults.AllowedWriteGlobs[%d] = %q, want %q", i, a.Manifest.GrantDefaults.AllowedWriteGlobs[i], wantGlobs[i])
+			}
+		}
+	}
+	if a.Manifest.Backfill == nil || strings.TrimSpace(a.Manifest.Backfill.Prompt) == "" {
+		t.Error("expected non-nil BackfillSpec with non-empty Prompt on threat-model")
 	}
 	if a.Manifest.Verify.EffectiveRevertCheck(a.Manifest.ArtifactMode) {
 		t.Error("EffectiveRevertCheck = true, want false")
@@ -351,6 +361,40 @@ func TestCheckThreatModel_SARIFPhysicalLocations(t *testing.T) {
 		`security/sarif/broken.sarif.json:1:1: blocking: code anchor internal/auth/jwt.go:2-99 out of bounds`,
 		`security/sarif/broken.sarif.json:1:1: blocking: code anchor internal/auth/jwt.go:4-2 has inverted line range`,
 		`security/sarif/broken.sarif.json:1:1: blocking: code anchor "../outside.go" escapes repository root`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing diagnostic %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCheckThreatModel_ValidatesSDRDocs(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "auth.go"), "package auth\nfunc Verify() {}\n")
+
+	writeTestFile(t, filepath.Join(dir, "docs/decisions/sdr/SDR-0001-jwt.md"),
+		"---\nid: SDR-0001\ntitle: JWT Signing\nstatus: accepted\ndate: 2026-12-11\nowners: [sec]\nrisk_level: high\nthreats: [STRIDE:S, T1078]\ncontrols: [ed25519-verify]\nlinks: [NFR-001]\n---\nVerified in `auth.go:2`.\n")
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics for valid SDR, got:\n%s", strings.Join(diags, "\n"))
+	}
+
+	// Add invalid SDR missing threats/controls
+	writeTestFile(t, filepath.Join(dir, "docs/decisions/sdr/SDR-0002-bad.md"),
+		"---\nid: SDR-0002\ntitle: Bad SDR\nstatus: proposed\ndate: 2026-12-11\nowners: [sec]\n---\nMissing threats.\n")
+
+	diags, err = CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		`docs/decisions/sdr/SDR-0002-bad.md:1:1: blocking: SDR missing required frontmatter field "threats"`,
+		`docs/decisions/sdr/SDR-0002-bad.md:1:1: blocking: SDR missing required frontmatter field "controls"`,
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing diagnostic %q in:\n%s", want, joined)

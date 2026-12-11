@@ -82,6 +82,16 @@ type RuntimeConfig struct {
 	DoctorBinaries      []DoctorBinary `json:"doctor_binaries,omitempty"`
 }
 
+// BackfillSpec configures declarative governance document backfilling for an Acorn.
+type BackfillSpec struct {
+	Description string   `json:"description,omitempty"`
+	Artifacts   []string `json:"artifacts,omitempty"`
+	Inputs      []string `json:"inputs,omitempty"`
+	Provenance  []string `json:"provenance,omitempty"`
+	Guardrails  []string `json:"guardrails,omitempty"`
+	Prompt      string   `json:"prompt,omitempty"`
+}
+
 // Manifest represents the parsed acorn.json cartridge manifest.
 type Manifest struct {
 	Name          string        `json:"name"`
@@ -91,6 +101,7 @@ type Manifest struct {
 	GrantDefaults GrantDefaults `json:"grant_defaults,omitempty"`
 	Verify        VerifyConfig  `json:"verify,omitempty"`
 	Runtime       RuntimeConfig `json:"runtime,omitempty"`
+	Backfill      *BackfillSpec `json:"backfill,omitempty"`
 }
 
 // Skill represents a cartridge-bundled skill directory.
