@@ -105,6 +105,11 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`"BorderSquirrel Launch Failed"`,
 		`"BorderSquirrel Promote Failed"`,
 		`"BorderSquirrel Workspaces"`,
+		`is_managed_session`,
+		`"BS-"`,
+		`"FD-"`,
+		`"BS-PM-"`,
+		`"FD-PM-"`,
 		`error(`,
 	} {
 		if !strings.Contains(RexLuaModule, needle) {

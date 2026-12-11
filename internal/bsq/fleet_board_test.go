@@ -437,3 +437,32 @@ func TestRunFleetBoard_IngestJSON(t *testing.T) {
 		t.Fatalf("expected idempotent ack seq 1, got %+v", ackDup)
 	}
 }
+
+func TestReadUnreadFleetMessages_MixedPMCompatibility(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := appendFleetMessageInDir(dir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendFleetMessageInDir(dir, "Alpha", "FD-Web", "FD-PM-Alpha", "[done] PR #2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendFleetMessageInDir(dir, "Alpha", "FD-PM-Alpha", "BS-Core", "[dispatch] PR #3"); err != nil {
+		t.Fatal(err)
+	}
+
+	pmMsgs, err := readUnreadFleetMessagesInDir(dir, "Alpha", "FD-PM-Alpha", false)
+	if err != nil {
+		t.Fatalf("readUnreadFleetMessagesInDir(FD-PM-Alpha): %v", err)
+	}
+	if len(pmMsgs) != 2 {
+		t.Fatalf("expected 2 PM messages (BS-PM-Alpha + FD-PM-Alpha), got %d: %+v", len(pmMsgs), pmMsgs)
+	}
+
+	coreMsgs, err := readUnreadFleetMessagesInDir(dir, "Alpha", "BS-Core", false)
+	if err != nil {
+		t.Fatalf("readUnreadFleetMessagesInDir(BS-Core): %v", err)
+	}
+	if len(coreMsgs) != 1 || coreMsgs[0].To != "BS-Core" {
+		t.Fatalf("expected 1 message for BS-Core, got %+v", coreMsgs)
+	}
+}

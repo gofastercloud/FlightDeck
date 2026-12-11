@@ -16,14 +16,14 @@ func TestDerivePMSessionName(t *testing.T) {
 	if got := DerivePMSessionName("custom-pm", "alpha"); got != "custom-pm" {
 		t.Fatalf("explicit override = %q, want custom-pm", got)
 	}
-	if got := DerivePMSessionName("", "alpha"); got != "FD-PM-alpha" {
-		t.Fatalf("default = %q, want FD-PM-alpha", got)
+	if got := DerivePMSessionName("", "alpha"); got != "BS-PM-alpha" {
+		t.Fatalf("default = %q, want BS-PM-alpha", got)
 	}
-	if got := DerivePMSessionName("  ", "my-proj_1.0"); got != "FD-PM-my-proj_1.0" {
-		t.Fatalf("sanitised = %q, want FD-PM-my-proj_1.0", got)
+	if got := DerivePMSessionName("  ", "my-proj_1.0"); got != "BS-PM-my-proj_1.0" {
+		t.Fatalf("sanitised = %q, want BS-PM-my-proj_1.0", got)
 	}
-	if got := DerivePMSessionName("", ""); got != "FD-PM-workspace" {
-		t.Fatalf("empty fallback = %q, want FD-PM-workspace", got)
+	if got := DerivePMSessionName("", ""); got != "BS-PM-workspace" {
+		t.Fatalf("empty fallback = %q, want BS-PM-workspace", got)
 	}
 }
 
@@ -589,8 +589,8 @@ func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
 	withProject := runWithProject("alpha")
 	for _, needle := range []string{
 		"session: FD-worker, project: alpha,",
-		"FD-PM-alpha",
-		"flightdeck fleet send --project alpha FD-PM-alpha",
+		"BS-PM-alpha",
+		"bsq fleet send --project alpha BS-PM-alpha",
 		"[done]",
 		"[blocked]",
 		"[escalate]",
@@ -605,7 +605,9 @@ func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
 	withoutProject := runWithProject("")
 	for _, unwanted := range []string{
 		"project:",
+		"BS-PM-",
 		"FD-PM-",
+		"bsq fleet send",
 		"flightdeck fleet send",
 	} {
 		if strings.Contains(withoutProject, unwanted) {

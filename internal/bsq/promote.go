@@ -23,10 +23,10 @@ type PromoteOptions struct {
 	Getenv   func(string) string
 }
 
-// RunPromote converts a live standalone FD-<repo> Chief of Staff session into a
-// named tab inside FD-PM-<project>, persisting FLIGHTDECK_PROJECT=<project> in
-// <repo>/.flightdeck.env, launching FD-PM-<project> if needed (inheriting YOLO),
-// and transferring the live window via Rex `session.transfer_window` without
+// RunPromote converts a live standalone BS-<repo> (or legacy FD-<repo>) Chief of Staff session into a
+// named tab inside BS-PM-<project> (falling back to a live legacy FD-PM-<project> session if present),
+// persisting FLIGHTDECK_PROJECT=<project> in <repo>/.flightdeck.env, launching BS-PM-<project> if needed
+// (inheriting YOLO), and transferring the live window via Rex `session.transfer_window` without
 // restarting running agents.
 func RunPromote(opts PromoteOptions) (string, error) {
 	project := strings.TrimSpace(opts.Project)
@@ -54,13 +54,15 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	if session == "" {
 		session = ResolveSessionEnv(getenv)
 	}
+	derivedFromWorkdir := false
 	if session == "" && workdir != "" {
 		session = DeriveSessionName("", workdir, nil)
+		derivedFromWorkdir = true
 	}
 	if session == "" {
 		return "", errors.New("source session is required (--session, FLIGHTDECK_SESSION, or current repo)")
 	}
-	if strings.HasPrefix(session, "FD-PM-") {
+	if IsPMSessionName(session) {
 		return "", fmt.Errorf("cannot promote PM session %q into a project", session)
 	}
 
@@ -97,6 +99,21 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	sessions, err := runner.ListSessions()
 	if err != nil {
 		return "", fmt.Errorf("list Rex sessions: %w", err)
+	}
+	if !hasRexSession(sessions, session) && derivedFromWorkdir {
+		legacy := LegacySessionName(TrimManagedSessionPrefix(session))
+		if hasRexSession(sessions, legacy) {
+			session = legacy
+			meta, hasMeta = metaMap[session]
+			if hasMeta {
+				if strings.EqualFold(strings.TrimSpace(meta.Role), "pm") {
+					return "", fmt.Errorf("cannot promote PM session %q into a project", session)
+				}
+				if strings.TrimSpace(meta.ParentSession) != "" {
+					return "", fmt.Errorf("session %q is already a tab in %q", session, meta.ParentSession)
+				}
+			}
+		}
 	}
 	if !hasRexSession(sessions, session) {
 		return "", fmt.Errorf("source Rex session %q is not live", session)
@@ -138,7 +155,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		return "", err
 	}
 
-	pmSession := DerivePMSessionName("", project)
+	pmSession := ResolveActivePMSession(sessions, project)
 	if !hasRexSession(sessions, pmSession) {
 		if err := RunUp(UpOptions{
 			Project:  project,

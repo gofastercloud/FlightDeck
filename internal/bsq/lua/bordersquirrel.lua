@@ -13,6 +13,10 @@ local bsq_bin = "bsq"
 local current_leader = "ctrl+alt+d"
 local current_resume_dir = nil
 
+local function is_managed_session(lbl)
+  return type(lbl) == "string" and (string.sub(lbl, 1, 3) == "BS-" or string.sub(lbl, 1, 3) == "FD-")
+end
+
 local function build_resume_trust_cfg(bin, dir)
   local cfg = {
     command = { bin, { "dash", "fleet", "issues", "prs", "tests" } },
@@ -427,12 +431,20 @@ local function launch_workspace(yolo, ctx)
   local base = string.match(dir, "([^/]+)/*$")
   local updated = rex.call("session.list", {})
   if updated and updated.sessions then
+    local fallback_sid = nil
     for _, s in ipairs(updated.sessions) do
       local lbl = s.label or ""
-      if base and lbl == ("FD-" .. base) then
+      if base and lbl == ("BS-" .. base) then
         rex.client.queue("session.select", { session_id = s.session_id })
         return
       end
+      if base and lbl == ("FD-" .. base) and not fallback_sid then
+        fallback_sid = s.session_id
+      end
+    end
+    if fallback_sid then
+      rex.client.queue("session.select", { session_id = fallback_sid })
+      return
     end
   end
 end
@@ -472,7 +484,7 @@ register_action({
       if list and list.sessions then
         for _, s in ipairs(list.sessions) do
           local lbl = s.label or ""
-          if string.sub(lbl, 1, 3) == "FD-" then
+          if is_managed_session(lbl) then
             local sview = rex.call("session.view", { session_id = s.session_id })
             if sview and sview.windows then
               for _, win in ipairs(sview.windows) do
@@ -569,7 +581,7 @@ register_action({
     if list and list.sessions then
       for _, s in ipairs(list.sessions) do
         local lbl = s.label or ""
-        if string.sub(lbl, 1, 3) == "FD-" then
+        if is_managed_session(lbl) then
           table.insert(items, {
             id = s.session_id,
             title = lbl,
@@ -783,10 +795,12 @@ register_action({
     local active_win = active_window(view)
     local snippet_session = session_label
     if active_win and active_win.label and active_win.label ~= "" and active_win.label ~= session_label then
-      if string.sub(active_win.label, 1, 3) == "FD-" then
+      if is_managed_session(active_win.label) then
         snippet_session = active_win.label
-      else
+      elseif type(session_label) == "string" and string.sub(session_label, 1, 3) == "FD-" then
         snippet_session = "FD-" .. active_win.label
+      else
+        snippet_session = "BS-" .. active_win.label
       end
     end
 
@@ -974,9 +988,11 @@ register_action({
 
     local updated = rex.call("session.list", {})
     if updated and updated.sessions then
-      local pm_label = "FD-PM-" .. project
+      local bs_pm_label = "BS-PM-" .. project
+      local fd_pm_label = "FD-PM-" .. project
       for _, s in ipairs(updated.sessions) do
-        if (s.label or "") == pm_label then
+        local lbl = s.label or ""
+        if lbl == bs_pm_label or lbl == fd_pm_label then
           rex.client.queue("session.select", { session_id = s.session_id })
           return
         end

@@ -527,9 +527,8 @@ func collectFleetBoardTelemetry(project string) FleetBoardTelemetry {
 	msgs, err := ReadFleetMessages(project, 0, "")
 	if err == nil {
 		bt.TotalMessages = len(msgs)
-		pmName := "FD-PM-" + project
 		for _, m := range msgs {
-			if strings.EqualFold(m.From, pmName) {
+			if IsPMSessionForProject(m.From, project) {
 				bt.PMDispatches++
 			}
 			lower := strings.ToLower(m.Text)
@@ -544,7 +543,7 @@ func collectFleetBoardTelemetry(project string) FleetBoardTelemetry {
 			}
 		}
 	}
-	if unread, err := ReadUnreadFleetMessages(project, "FD-PM-"+project, false); err == nil {
+	if unread, err := ReadUnreadFleetMessages(project, PMSessionName(project), false); err == nil {
 		bt.UnreadForPM = len(unread)
 	}
 	return bt

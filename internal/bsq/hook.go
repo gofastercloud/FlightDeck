@@ -307,10 +307,11 @@ func pmReportReminder(p hookPayload, state string, env func(string) string, deps
 		LastRemindedAt:  now,
 	})
 
+	pmTarget := PMSessionName(project)
 	return fmt.Sprintf(
-		"[FlightDeck PM Reminder] You read PM dispatch #%d without posting a [done] or [blocked] reply to FD-PM-%s. "+
-			"Before going idle, report completion or current status via: flightdeck fleet send --project %s FD-PM-%s \"[done] <summary>\" (or \"[status] ...\" if work is still in progress).",
-		dispatch.Seq, project, project, project,
+		"[FlightDeck PM Reminder] You read PM dispatch #%d without posting a [done] or [blocked] reply to %s. "+
+			"Before going idle, report completion or current status via: bsq fleet send --project %s %s \"[done] <summary>\" (or \"[status] ...\" if work is still in progress).",
+		dispatch.Seq, pmTarget, project, pmTarget,
 	)
 }
 
@@ -1362,9 +1363,10 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	projectDirective := ""
 	if project != "" {
 		projectHeader = fmt.Sprintf(", project: %s", project)
+		pmTarget := PMSessionName(project)
 		projectDirective = fmt.Sprintf(
-			" Project PM reporting is ACTIVE: report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `FD-PM-%s` via `flightdeck fleet send --project %s FD-PM-%s \"<message>\"` (posts to the shared Fleet Board without clobbering prompts; never finish PM-dispatched tasks silently).",
-			project, project, project,
+			" Project PM reporting is ACTIVE: report `[done]`, `[blocked]`/`[escalate]`, and periodic `[status]` updates back to `%s` via `bsq fleet send --project %s %s \"<message>\"` (posts to the shared Fleet Board without clobbering prompts; never finish PM-dispatched tasks silently).",
+			pmTarget, project, pmTarget,
 		)
 	}
 

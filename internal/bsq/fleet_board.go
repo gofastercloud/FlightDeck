@@ -376,7 +376,7 @@ func readFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter 
 		if m.Seq <= sinceSeq {
 			continue
 		}
-		if toFilter != "" && m.To != toFilter && m.To != "@all" {
+		if !matchesFleetRecipient(m.To, toFilter) {
 			continue
 		}
 		msgs = append(msgs, m)
@@ -385,6 +385,21 @@ func readFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter 
 		return nil, fmt.Errorf("scan fleet board: %w", err)
 	}
 	return msgs, nil
+}
+
+func matchesFleetRecipient(msgTo, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	if msgTo == filter || msgTo == "@all" {
+		return true
+	}
+	if p1, ok1 := TrimPMSessionPrefix(msgTo); ok1 {
+		if p2, ok2 := TrimPMSessionPrefix(filter); ok2 && p1 == p2 {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadUnreadFleetMessages reads messages with seq > cursor addressed to session

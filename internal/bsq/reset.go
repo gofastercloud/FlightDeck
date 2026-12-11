@@ -176,7 +176,7 @@ func RunReset(opts ResetOptions) error {
 
 	role := strings.TrimSpace(meta.Role)
 	if role == "" {
-		if strings.HasPrefix(session, "FD-PM-") {
+		if IsPMSessionName(session) {
 			role = "pm"
 		} else {
 			role = "orchestrator"
@@ -184,8 +184,10 @@ func RunReset(opts ResetOptions) error {
 	}
 
 	project := strings.TrimSpace(meta.Project)
-	if project == "" && role == "pm" && strings.HasPrefix(session, "FD-PM-") {
-		project = strings.TrimPrefix(session, "FD-PM-")
+	if project == "" && role == "pm" {
+		if p, ok := TrimPMSessionPrefix(session); ok {
+			project = p
+		}
 	}
 
 	workdir := strings.TrimSpace(meta.Workspace)

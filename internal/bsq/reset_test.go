@@ -681,3 +681,38 @@ func TestRunReset_PGIDOrphanReap_ProtectsRexBlocks(t *testing.T) {
 		t.Errorf("reaped_slots = %v, want [1]", payload.ReapedSlots)
 	}
 }
+
+func TestRunReset_PMInferenceWithoutMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		session     string
+		wantProject string
+	}{
+		{name: "canonical_bs_pm", session: "BS-PM-Gamma", wantProject: "Gamma"},
+		{name: "legacy_fd_pm", session: "FD-PM-Delta", wantProject: "Delta"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			runner := &fakeResetRunner{
+				blocks: []RexBlockInfo{{BlockID: "block:pm-orch", Label: "orchestrator"}},
+			}
+			if err := RunReset(ResetOptions{
+				Session:  tc.session,
+				StateDir: t.TempDir(),
+				HomeDir:  t.TempDir(),
+				SelfBin:  "bsq",
+				Runner:   runner,
+				Getenv:   func(string) string { return "" },
+			}); err != nil {
+				t.Fatalf("RunReset(%s): %v", tc.session, err)
+			}
+			flags, _ := splitCmdFromArgs(runner.spawnArgs)
+			if !slices.Contains(flags, "FLIGHTDECK_ROLE=pm") {
+				t.Errorf("expected FLIGHTDECK_ROLE=pm in flags: %v", flags)
+			}
+			if !slices.Contains(flags, "FLIGHTDECK_PROJECT="+tc.wantProject) {
+				t.Errorf("expected FLIGHTDECK_PROJECT=%s in flags: %v", tc.wantProject, flags)
+			}
+		})
+	}
+}
