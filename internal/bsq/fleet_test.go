@@ -2463,3 +2463,122 @@ func TestFleetStalledBadge_StatusAndDash(t *testing.T) {
 		t.Fatalf("RenderFleetDashWithOptions missing STALLED badge:\n%s", dashOut)
 	}
 }
+
+func TestDiscoverFleet_LocalPermissionErrorNotOffline(t *testing.T) {
+	cases := []struct {
+		name      string
+		hostsErr  error
+		localErr  error
+		remoteErr error
+	}{
+		{
+			name:     "local syscall EPERM on ListSessions",
+			localErr: fmt.Errorf("dial unix /tmp/rex.sock: %w", os.ErrPermission),
+		},
+		{
+			name:     "local wrapped subprocess operation not permitted",
+			localErr: errors.New("rex: dial unix /tmp/rex.sock: operation not permitted"),
+		},
+		{
+			name:     "local permission denied on ListHosts",
+			hostsErr: errors.New("rex: hosts list: permission denied"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeFleetRunner{
+				hostsErr: tc.hostsErr,
+				sessionErr: map[string]error{
+					"local": tc.localErr,
+				},
+			}
+			report := DiscoverFleet(FleetOptions{
+				LocalOnly: tc.hostsErr == nil,
+				Runner:    runner,
+				StateDir:  t.TempDir(),
+				BrainDir:  t.TempDir(),
+				ClaudeDir: t.TempDir(),
+			})
+			if report.LocalError() == nil {
+				t.Fatalf("expected non-nil LocalError(), got nil")
+			}
+			if !IsPermissionError(report.LocalError()) {
+				t.Fatalf("expected IsPermissionError(LocalError()) == true, got %v", report.LocalError())
+			}
+			if len(report.UnreachableHosts) != 0 {
+				t.Fatalf("expected 0 UnreachableHosts for local permission error, got %+v", report.UnreachableHosts)
+			}
+		})
+	}
+}
+
+func TestDiscoverFleet_RemotePermissionDeniedStaysOffline(t *testing.T) {
+	runner := &fakeFleetRunner{
+		hosts: []string{"hobby-pi"},
+		sessionErr: map[string]error{
+			"hobby-pi": errors.New("ssh: Permission denied (publickey)."),
+		},
+	}
+	report := DiscoverFleet(FleetOptions{
+		Runner:    runner,
+		StateDir:  t.TempDir(),
+		BrainDir:  t.TempDir(),
+		ClaudeDir: t.TempDir(),
+	})
+	if report.LocalError() != nil {
+		t.Fatalf("expected nil LocalError() for remote SSH error, got %v", report.LocalError())
+	}
+	if len(report.UnreachableHosts) != 1 || report.UnreachableHosts[0].Host != "hobby-pi" {
+		t.Fatalf("expected hobby-pi in UnreachableHosts, got %+v", report.UnreachableHosts)
+	}
+}
+
+func TestReadSessionMetaDirErr_ENOENTvsEACCES(t *testing.T) {
+	// ENOENT returns empty map and nil error.
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+	m, err := ReadSessionMetaDirErr(missing)
+	if err != nil {
+		t.Fatalf("ReadSessionMetaDirErr(missing) error = %v, want nil", err)
+	}
+	if len(m) != 0 {
+		t.Fatalf("ReadSessionMetaDirErr(missing) len = %d, want 0", len(m))
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("skipping chmod 000 test as root")
+	}
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatalf("chmod 000: %v", err)
+	}
+	defer os.Chmod(locked, 0o755)
+
+	if _, err := ReadSessionMetaDirErr(locked); err == nil || !IsPermissionError(err) {
+		t.Fatalf("ReadSessionMetaDirErr(locked) = %v, want permission error", err)
+	}
+}
+
+func TestFleetSend_PropagatesLocalPermissionError(t *testing.T) {
+	runner := &fakeFleetRunner{
+		sessionErr: map[string]error{
+			"local": errors.New("rex: dial unix /tmp/rex.sock: operation not permitted"),
+		},
+	}
+	err := FleetSend(FleetSendOptions{
+		Project:  "demo",
+		Host:     "local",
+		Session:  "BS-PM-demo",
+		Message:  "hello",
+		Runner:   runner,
+		StateDir: t.TempDir(),
+		BoardDir: t.TempDir(),
+		Getenv:   func(string) string { return "" },
+	})
+	if err == nil || !IsPermissionError(err) {
+		t.Fatalf("FleetSend error = %v, want permission error", err)
+	}
+	if strings.Contains(err.Error(), "not a live session") {
+		t.Fatalf("FleetSend misreported permission error as session-not-found: %v", err)
+	}
+}

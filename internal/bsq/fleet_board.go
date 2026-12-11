@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -64,7 +65,7 @@ type FleetBoardOptions struct {
 }
 
 var (
-	fleetBoardMu    sync.Mutex
+	fleetBoardMu       sync.Mutex
 	fleetMsgIDFallback atomic.Uint64
 )
 
@@ -347,7 +348,7 @@ func readFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter 
 
 	f, err := os.Open(boardPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("open fleet board: %w", err)
@@ -432,7 +433,7 @@ func readUnreadFleetMessagesInDir(boardsDir, project, session string, markRead b
 		if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); parseErr == nil && parsed > 0 {
 			cursor = parsed
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !os.IsNotExist(err) && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("read fleet board cursor: %w", err)
 	}
 
@@ -959,5 +960,3 @@ func RunFleetBoardView(opts FleetBoardOptions) error {
 		}
 	}
 }
-
-
