@@ -63,7 +63,7 @@ For multi-repository projects, BorderSquirrel launches a **Pure PM** coordinator
   - `bsq repomap` generates a deterministic AST/symbol repository map (`--budget`, `--lang`, `--prefix`, `--json`) tailored for immutable prompt prefixes.
 - **Cache-Hit Regression Alerting:** `bsq dash` and `bsq stats` monitor per-turn prompt-cache hit rates against `BSQ_CACHE_HIT_MIN_PCT` (default `65%`) and flag regressions once a session has an established baseline (`>= 70%`).
 - **Mechanical `PreToolUse` Grants (`bsq grant`):** Host-signed `.bsq/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (logged in the Critic receipt). Customise per-repo rules with `.bsq/critic-rubric.md` or `BSQ_CRITIC_RUBRIC`. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
+- **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (logged in the Critic receipt). Customise per-repo rules with `.bsq/critic-rubric.md` or `BSQ_CRITIC_RUBRIC`. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, the `visual-reviewer` headless Playwright UI/UX gate (`--visual[=auto|on|off]`, desktop `1440x900` & mobile `390x844`), bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
 - **Crash-Durable Run Ledger, Stall Watchdog & Auto-Resume (`bsq ledger`):** Append-only CRC32-verified `.bsq/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings and post-reset auto-resume on `bsq reset`, stall detection (`BSQ_STALL_TIMEOUT`) with bounded auto-nudge, and per-worktree ephemeral port leases (`BSQ_PORT_*`) reaped by `PGID`.
 - **Pluggable 6-Language Linters (`bsq lint`) & Unified Standards (`bsq standards`):** Auto-detected adapters for Go, Python, JS/TS, Rust, and Java plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push` (with smart test caching). Run `bsq standards init|analyze|show [--mode code|publishing|auto]` to generate `.bsq/standards.md`, `.bsq/publishing-standards.md`, and optional `.bsq/linters.json` / `.vale.ini` (4-tier monotonic loader: `org > repo > user > built-in`), backed by 15 embedded `SKILL.md` packs.
@@ -77,6 +77,7 @@ BorderSquirrel organises domain cartridges into **four tiers** (`--acorn <name>`
   - `security` *(alias: `threat-model`)* — STRIDE, OWASP Agentic Top 10 (`ASI01`–`ASI10`), CSA MAESTRO, Mermaid DFDs, SARIF 2.1.0 / OSCAL, SDRs (`security/**`, `docs/decisions/sdr/**`)
   - `devops` — IaC (Terraform/OpenTofu/CDK), Cloudflare, Fly.io/Vercel/Railway, lean CI & `pre-push` hooks, rollback runbooks
   - `web-designer` *(aliases: `web-agency`, `hostmaster`)* — Design systems, static sites & publishing with WCAG 2.2 a11y, CWV/link checks, and monotonic publishing standards
+  - `visual-reviewer` — Autonomous UI/UX visual inspection, responsive layout verification (`1440x900` desktop & `390x844` mobile), WCAG 2.2 colour contrast and focus checks, and headless Playwright browser diagnostics
   - `technical-writer` — In-repo docs, quickstarts, tutorials, changelogs, and API references with deterministic link/heading/fence checks
   - `proof` — Mathematical and formal verification (TLA+/Lean/Coq/Alloy models and proof-hygiene checks)
   - `qa-engineer` — End-to-end testing, exploratory QA, regression suites, and flake triage with `revert_check` enabled
@@ -86,12 +87,13 @@ BorderSquirrel organises domain cartridges into **four tiers** (`--acorn <name>`
   - `studio` — Executive decks and visual explainers (`slides/NN-<section>.md`, `charts/*.svg`, `studio-density` & `studio-overflow`)
 - **Tier 4 (Third-Party & Custom):** User-installed (`bsq acorn install`) and scaffolded (`bsq acorn init <name>`) cartridges.
 
-**Per-Acorn Model Defaults & Precedence:** Cartridges can declare `models.{cos,cto,worker,critic}` in `acorn.json` (e.g. Neon defaults for `architect`, `security`, `proof`, `qa-engineer`, `devops`). Models resolve in strict 4-tier precedence (`CLI flag → team roster / bsq.env → Acorn manifest → global env / backend default`), with backend gating so Agy Gemini Acorn defaults are skipped when `--backend claude` or `--backend acp` is active.
+**Per-Acorn Model Defaults & Precedence:** Cartridges can declare `models.{cos,cto,worker,critic}` in `acorn.json` (e.g. Neon defaults for `architect`, `security`, `proof`, `qa-engineer`, `devops`, `visual-reviewer`). Models resolve in strict 4-tier precedence (`CLI flag → team roster / bsq.env → Acorn manifest → global env / backend default`), with backend gating so Agy Gemini Acorn defaults are skipped when `--backend claude` or `--backend acp` is active.
 
 ```bash
 bsq acorn list [--all] [--tier 1|2|3|4|all]        # list cartridges (Tier 1 by default)
 bsq acorn show architect                          # inspect persona overlays, models, grants, and checks
 bsq acorn check technical-writer .                # run deterministic Layer-1 cartridge checks
+bsq acorn check visual-reviewer .                 # run UI/UX & headless Playwright viewport checks
 bsq acorn init my-acorn --mode code               # scaffold a new Tier 4 custom cartridge
 bsq acorn install <git-url|path>@v1.0.0           # fail-closed third-party install (tag/SHA pinned)
 bsq acorn verify <name|path>                      # validate manifest, grants, and skills
@@ -180,7 +182,7 @@ bsq acorn <list|show|check|init|install|verify|remove>
 bsq backfill --acorn <name> [--workdir <dir>] [--org-pack <dir>] [--dry-run] [--json]
 bsq standards <init|analyze|show> [--mode code|publishing|auto]
 bsq grant <init-key|issue|verify|show>
-bsq verify-and-land <PR#> [--dry-run]
+bsq verify-and-land <PR#> [--visual[=auto|on|off]] [--visual-cmd CMD] [--visual-url URL] [--dry-run]
 bsq mq <enqueue|status|run|eject|pause|resume>
 bsq ledger <tail|snapshot|compact|replay>
 bsq lint [--workdir .] [--org-pack DIR] [--changed-only] [--skip-builtin] [--json]

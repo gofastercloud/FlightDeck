@@ -8,7 +8,7 @@ BorderSquirrel organises Acorns into four tiers (`tier` in `acorn.json`):
 
 | Tier | Category | Built-In / Usage |
 | :--- | :--- | :--- |
-| **Tier 1** | **Software Core** | Shown by default in `bsq acorn list`: `architect` *(alias `software-architect`)*, `devops`, `proof`, `qa-engineer`, `security` *(alias `threat-model`)*, `technical-writer`, `web-designer` *(aliases `web-agency`, `hostmaster`)*. |
+| **Tier 1** | **Software Core** | Shown by default in `bsq acorn list`: `architect` *(alias `software-architect`)*, `devops`, `proof`, `qa-engineer`, `security` *(alias `threat-model`)*, `technical-writer`, `visual-reviewer`, `web-designer` *(aliases `web-agency`, `hostmaster`)*. |
 | **Tier 2** | **Business & Product** | Reserved for product and business domain cartridges (via `--org-pack` or user install). |
 | **Tier 3** | **Externals & Publishing** | Shown with `bsq acorn list --all` or `--tier 3`: `press` (long-form books & whitepapers) and `studio` (executive decks & visual explainers). |
 | **Tier 4** | **Third-Party & Custom** | Default tier for `bsq acorn init <name>` and user-installed cartridges (`bsq acorn install`). |
@@ -140,8 +140,13 @@ Standards compose monotonically with your Acorn's `critic-rubric.md` and `person
 bsq acorn verify ./my-acorn
 
 # Run deterministic Layer-1 cartridge checks (e.g. architect, security, devops,
-# qa-engineer, web-designer, technical-writer, proof, studio-density, studio-overflow)
+# qa-engineer, web-designer, visual-reviewer, technical-writer, proof,
+# studio-density, studio-overflow)
 bsq acorn check technical-writer .
+bsq acorn check visual-reviewer . [--url http://127.0.0.1:4173] [--skip-playwright]
+
+# Run the headless Playwright desktop (1440x900) & mobile (390x844) UI/UX gate on a PR
+bsq verify-and-land <PR#> --visual
 
 # Launch a session with the cartridge active
 bsq up --acorn my-acorn
