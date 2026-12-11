@@ -259,23 +259,41 @@ func SanitiseUntrustedText(raw string, maxBytes int) string {
 }
 
 func escapeUntrustedTagSequences(s string) string {
-	lower := strings.ToLower(s)
 	const openPat = "<untrusted_external_content"
 	const closePat = "</untrusted_external_content"
 
 	var b strings.Builder
 	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		if strings.HasPrefix(lower[i:], closePat) || strings.HasPrefix(lower[i:], openPat) {
+	for i := 0; i < len(s); i++ {
+		if hasASCIIPrefixFold(s[i:], closePat) || hasASCIIPrefixFold(s[i:], openPat) {
 			b.WriteString("&lt;")
-			i++
 			continue
 		}
 		b.WriteByte(s[i])
-		i++
 	}
 	return b.String()
+}
+
+func hasASCIIPrefixFold(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		a, b := s[i], prefix[i]
+		if a == b {
+			continue
+		}
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
 }
 
 func sanitiseUntrustedAttr(raw string) string {

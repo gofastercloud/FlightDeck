@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1060,8 +1061,14 @@ func (s *ghCLIWatchSource) ListIssueTimeline(ctx context.Context, owner, repo st
 }
 
 func (s *ghCLIWatchSource) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return GHPullRequest{}, err
+	}
+	if number <= 0 {
+		return GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
+	}
 	out, err := s.runGH(ctx, "api", "-H", "Accept: "+ghClientAcceptHeader,
-		fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number))
+		fmt.Sprintf("repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number))
 	if err != nil {
 		return GHPullRequest{}, err
 	}
