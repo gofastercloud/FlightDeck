@@ -45,6 +45,7 @@ type WorktreeGrant struct {
 	TaskID       string   `json:"task_id"`
 	AgentID      string   `json:"agent_id"`
 	CriticID     string   `json:"critic_id,omitempty"`
+	SpecDigest   string   `json:"spec_digest,omitempty"`
 	WorktreeRoot string   `json:"worktree_root"` // canonical filepath.EvalSymlinks path
 	AllowedGlobs []string `json:"allowed_globs"`
 	DeniedGlobs  []string `json:"denied_globs"`

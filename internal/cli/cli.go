@@ -15,6 +15,7 @@
 //	bsq mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
 //	bsq ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
 //	bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
+//	bsq spec <subcommand> [flags]      Initialise, check, show, or verify-diff pre-build spec contracts
 //	bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
 //	bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //	bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
@@ -82,6 +83,7 @@ Subcommands:
   verify-and-land  Run Critic bounce loop, MQ verify, CI check, and landing for a PR (<PR#>)
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
+  spec     Manage pre-build spec contracts (init, check, show, verify-diff)
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
   orders   List or run declarative recurring maintenance orders (list, run, daemon, history)
@@ -544,6 +546,9 @@ func Main(argv []string, version string) int {
 
 	case "grant":
 		return runGrantCmd(args, os.Stdout, os.Stderr)
+
+	case "spec":
+		return runSpecCmd(args, os.Stdout, os.Stderr)
 
 	case "web":
 		return runWebCmd(args, os.Stdout, os.Stderr)

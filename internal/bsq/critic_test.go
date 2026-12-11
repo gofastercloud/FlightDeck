@@ -1380,3 +1380,121 @@ func TestRunCritic_Layer1LinterIntegration(t *testing.T) {
 		}
 	})
 }
+
+func TestRunCriticSpecContractInjectionAndOutOfScopeCheck(t *testing.T) {
+	t.Run("injects spec contract into prompt when valid spec exists", func(t *testing.T) {
+		repo, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
+		})
+		headSHA := commitFiles(t, repo, "implement widget", map[string]string{
+			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return s != \"\" }\n",
+		})
+		specJSON := `{
+  "version": 1,
+  "task_id": "widget-spec-1",
+  "goal": "Validate widget inputs",
+  "owned_globs": ["internal/widget/**"],
+  "denied_globs": ["internal/secret/**"],
+  "interfaces": [{"name": "Valid", "signature": "func Valid(s string) bool"}],
+  "non_goals": ["Do not modify CLI"],
+  "verify_commands": ["go test ./internal/widget/..."],
+  "digest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}`
+		specPath := filepath.Join(repo, ".bsq", "spec.json")
+		if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(specPath, []byte(specJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		contract := sampleAcceptanceContract()
+		contract.TaskID = "t-spec-inject"
+		contract.BaseRef = baseSHA
+		revertOff := false
+		var capturedPrompt string
+
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir:     repo,
+			TaskID:      contract.TaskID,
+			BaseRef:     baseSHA,
+			HeadRef:     headSHA,
+			StateDir:    t.TempDir(),
+			Contract:    &contract,
+			SkipLinters: true,
+			Config:      CriticConfig{RevertCheck: &revertOff},
+			CheckRunner: func(_ context.Context, _, _ string, _ []string) ([]byte, int, error) {
+				return []byte("ok\n"), 0, nil
+			},
+			LLMRunner: func(_ context.Context, req CriticLLMRequest) (CriticVerdict, error) {
+				capturedPrompt = req.Prompt
+				return CriticVerdict{Verdict: VerdictPass, CriticModel: "gemini-4-neon-high"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if res.Verdict.Verdict != VerdictPass {
+			t.Fatalf("expected PASS, got %+v", res.Verdict)
+		}
+		if !strings.Contains(capturedPrompt, "## Pre-Build Spec Contract") || !strings.Contains(capturedPrompt, "widget-spec-1") {
+			t.Fatalf("expected Pre-Build Spec Contract in Critic prompt, got:\n%s", capturedPrompt)
+		}
+	})
+
+	t.Run("flags out-of-scope file against spec.json", func(t *testing.T) {
+		repo, baseSHA := initTestGitRepo(t, map[string]string{
+			"internal/widget/widget.go": "package widget\n",
+			"internal/other/other.go":   "package other\n",
+		})
+		headSHA := commitFiles(t, repo, "touch other", map[string]string{
+			"internal/other/other.go": "package other\nfunc X() {}\n",
+		})
+		specPath := filepath.Join(t.TempDir(), "spec.json")
+		specJSON := `{
+  "version": 1,
+  "task_id": "widget-spec-2",
+  "goal": "Only touch widget",
+  "owned_globs": ["internal/widget/**"],
+  "non_goals": ["Do not touch other"],
+  "verify_commands": ["go test ./internal/widget/..."]
+}`
+		if err := os.WriteFile(specPath, []byte(specJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		contract := sampleAcceptanceContract()
+		contract.TaskID = "t-spec-scope"
+		contract.BaseRef = baseSHA
+		contract.OwnedPaths = []string{"internal/**"}
+		revertOff := false
+
+		res, err := RunCritic(context.Background(), CriticRunOptions{
+			Workdir:     repo,
+			TaskID:      contract.TaskID,
+			BaseRef:     baseSHA,
+			HeadRef:     headSHA,
+			SpecPath:    specPath,
+			StateDir:    t.TempDir(),
+			Contract:    &contract,
+			SkipLinters: true,
+			Config:      CriticConfig{RevertCheck: &revertOff},
+			CheckRunner: func(_ context.Context, _, _ string, _ []string) ([]byte, int, error) {
+				return []byte("ok\n"), 0, nil
+			},
+			LLMRunner: func(_ context.Context, _ CriticLLMRequest) (CriticVerdict, error) {
+				t.Fatal("LLMRunner should not be called when spec file-scope check fails")
+				return CriticVerdict{}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunCritic: %v", err)
+		}
+		if res.Verdict.Verdict != VerdictFail {
+			t.Fatalf("expected FAIL for out-of-scope spec file, got %+v", res.Verdict)
+		}
+		if res.Verdict.AntiFalsification == nil || res.Verdict.AntiFalsification.OwnershipViolations == 0 {
+			t.Fatalf("expected ownership violation in anti_falsification, got %+v", res.Verdict.AntiFalsification)
+		}
+	})
+}
