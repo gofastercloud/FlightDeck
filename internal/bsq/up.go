@@ -29,11 +29,11 @@ const (
 )
 
 // ResolveMergePolicy resolves the merge policy from an explicit flag value,
-// falling back to FLIGHTDECK_MERGE_POLICY and defaulting to MergePolicyAuto ("auto").
+// falling back to BSQ_MERGE_POLICY and defaulting to MergePolicyAuto ("auto").
 func ResolveMergePolicy(explicit string) (MergePolicy, error) {
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
-		raw = LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY")
+		raw = LookupEnv(nil, "BSQ_MERGE_POLICY")
 	}
 	if raw == "" {
 		return MergePolicyAuto, nil
@@ -50,29 +50,29 @@ func ResolveMergePolicy(explicit string) (MergePolicy, error) {
 	}
 }
 
-// ResolveSessionEnv returns the trimmed FLIGHTDECK_SESSION value, falling back
-// to the deprecated BUILDER_SESSION variable when FLIGHTDECK_SESSION is unset.
+// ResolveSessionEnv returns the trimmed BSQ_SESSION value, falling back
+// to the deprecated BUILDER_SESSION variable when BSQ_SESSION is unset.
 func ResolveSessionEnv(getenv func(string) string) string {
-	if v := LookupEnvDual(getenv, "FLIGHTDECK_SESSION"); v != "" {
+	if v := LookupEnv(getenv, "BSQ_SESSION"); v != "" {
 		return v
 	}
 	return strings.TrimSpace(resolveGetenv(getenv)("BUILDER_SESSION"))
 }
 
-// ResolveUpSessionEnv returns the default --session value for `bsq up` / `flightdeck up`.
-// When invoked from inside an existing FlightDeck pane (BSQ_ROLE or FLIGHTDECK_ROLE is set),
+// ResolveUpSessionEnv returns the default --session value for `bsq up`.
+// When invoked from inside an existing BorderSquirrel pane (BSQ_ROLE is set),
 // it returns "" so nested invocations do not inherit the caller's session.
 func ResolveUpSessionEnv(getenv func(string) string) string {
-	if LookupEnvDual(getenv, "FLIGHTDECK_ROLE") != "" {
+	if LookupEnv(getenv, "BSQ_ROLE") != "" {
 		return ""
 	}
 	return ResolveSessionEnv(getenv)
 }
 
-// ResolveYOLOEnv reports whether BSQ_YOLO or FLIGHTDECK_YOLO is set to a truthy value
+// ResolveYOLOEnv reports whether BSQ_YOLO is set to a truthy value
 // ("1", "true", "yes", or "on", case-insensitive).
 func ResolveYOLOEnv(getenv func(string) string) bool {
-	switch strings.ToLower(LookupEnvDual(getenv, "FLIGHTDECK_YOLO")) {
+	switch strings.ToLower(LookupEnv(getenv, "BSQ_YOLO")) {
 	case "1", "true", "yes", "on":
 		return true
 	default:
@@ -86,7 +86,7 @@ func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
 		return nil
 	}
 	if policy != "" && policy != MergePolicyAuto {
-		return fmt.Errorf("cannot combine --yolo (FLIGHTDECK_YOLO=1) with --merge-policy=%s: YOLO mode merges verified PRs immediately with zero escalations (omit --merge-policy or use %q)", policy, MergePolicyAuto)
+		return fmt.Errorf("cannot combine --yolo (BSQ_YOLO=1) with --merge-policy=%s: YOLO mode merges verified PRs immediately with zero escalations (omit --merge-policy or use %q)", policy, MergePolicyAuto)
 	}
 	return nil
 }
@@ -225,7 +225,7 @@ func ResolveUpBackend(opts BackendDetectOptions) (Backend, error) {
 	if raw := strings.TrimSpace(opts.Explicit); raw != "" {
 		return ResolveBackend(raw)
 	}
-	if envRaw := LookupEnvDual(getenv, "FLIGHTDECK_BACKEND"); envRaw != "" {
+	if envRaw := LookupEnv(getenv, "BSQ_BACKEND"); envRaw != "" {
 		return ResolveBackend(envRaw)
 	}
 
@@ -304,8 +304,8 @@ func NeedsBackendInstall(home, xdgConfigHome string, backend Backend, stat func(
 	}
 
 	if backend == BackendClaude {
-		cosPath := filepath.Join(home, ".claude", "flightdeck-cos.md")
-		pmPath := filepath.Join(home, ".claude", "flightdeck-pm.md")
+		cosPath := filepath.Join(home, ".claude", "bsq-cos.md")
+		pmPath := filepath.Join(home, ".claude", "bsq-pm.md")
 		settingsPath := filepath.Join(home, ".claude", "settings.json")
 		if _, err := stat(cosPath); err != nil {
 			return true
@@ -314,14 +314,14 @@ func NeedsBackendInstall(home, xdgConfigHome string, backend Backend, stat func(
 			return true
 		}
 		data, err := readFile(settingsPath)
-		if err != nil || !strings.Contains(string(data), "flightdeck hook") {
+		if err != nil || !strings.Contains(string(data), "bsq hook") {
 			return true
 		}
 		return false
 	}
 
-	cosPath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md")
-	pmPath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-pm.md")
+	cosPath := filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md")
+	pmPath := filepath.Join(home, ".gemini", "config", "rules", "bsq-pm.md")
 	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
 	if _, err := stat(cosPath); err != nil {
 		return true
@@ -348,7 +348,7 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 	initPath := filepath.Join(RexConfigDir(home, xdgConfigHome), "init.lua")
 	data, err := readFile(initPath)
 	text := string(data)
-	if err != nil || (!strings.Contains(text, "bordersquirrel") && !strings.Contains(text, "flightdeck")) {
+	if err != nil || !strings.Contains(text, "bordersquirrel") {
 		fmt.Fprintln(w, RexInitLuaTip)
 	}
 }
@@ -356,45 +356,33 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 const (
 	// DefaultSessionPrefix is the canonical Rex session prefix for BorderSquirrel workspaces.
 	DefaultSessionPrefix = "BS-"
-	// LegacySessionPrefix is the legacy FlightDeck Rex session prefix retained for backwards compatibility.
-	LegacySessionPrefix = "FD-"
 	// DefaultPMSessionPrefix is the canonical Rex session prefix for BorderSquirrel Pure PM workspaces.
 	DefaultPMSessionPrefix = "BS-PM-"
-	// LegacyPMSessionPrefix is the legacy FlightDeck Pure PM Rex session prefix retained for backwards compatibility.
-	LegacyPMSessionPrefix = "FD-PM-"
 )
 
-// IsManagedSessionName reports whether name carries a BorderSquirrel (BS-*) or
-// legacy FlightDeck (FD-*) Rex session prefix.
+// IsManagedSessionName reports whether name carries a BorderSquirrel (BS-*) Rex session prefix.
 func IsManagedSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultSessionPrefix) || strings.HasPrefix(name, LegacySessionPrefix)
+	return strings.HasPrefix(name, DefaultSessionPrefix)
 }
 
-// IsPMSessionName reports whether name carries a Pure PM session prefix
-// (BS-PM-* or legacy FD-PM-*).
+// IsPMSessionName reports whether name carries a Pure PM session prefix (BS-PM-*).
 func IsPMSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultPMSessionPrefix) || strings.HasPrefix(name, LegacyPMSessionPrefix)
+	return strings.HasPrefix(name, DefaultPMSessionPrefix)
 }
 
-// TrimManagedSessionPrefix strips a leading BS- or FD- prefix from name, if present.
+// TrimManagedSessionPrefix strips a leading BS- prefix from name, if present.
 func TrimManagedSessionPrefix(name string) string {
 	if strings.HasPrefix(name, DefaultSessionPrefix) {
 		return strings.TrimPrefix(name, DefaultSessionPrefix)
 	}
-	if strings.HasPrefix(name, LegacySessionPrefix) {
-		return strings.TrimPrefix(name, LegacySessionPrefix)
-	}
 	return name
 }
 
-// TrimPMSessionPrefix strips a leading BS-PM- or FD-PM- prefix from name and
+// TrimPMSessionPrefix strips a leading BS-PM- prefix from name and
 // reports whether a PM prefix was present.
 func TrimPMSessionPrefix(name string) (string, bool) {
 	if strings.HasPrefix(name, DefaultPMSessionPrefix) {
 		return strings.TrimPrefix(name, DefaultPMSessionPrefix), true
-	}
-	if strings.HasPrefix(name, LegacyPMSessionPrefix) {
-		return strings.TrimPrefix(name, LegacyPMSessionPrefix), true
 	}
 	return "", false
 }
@@ -404,17 +392,7 @@ func PMSessionName(project string) string {
 	return DefaultPMSessionPrefix + project
 }
 
-// LegacyPMSessionName returns the legacy FD-PM-<project> session name.
-func LegacyPMSessionName(project string) string {
-	return LegacyPMSessionPrefix + project
-}
-
-// LegacySessionName returns the legacy FD-<name> session name.
-func LegacySessionName(name string) string {
-	return LegacySessionPrefix + name
-}
-
-// IsPMSessionForProject reports whether name matches BS-PM-<project> or FD-PM-<project> (case-insensitive).
+// IsPMSessionForProject reports whether name matches BS-PM-<project> (case-insensitive).
 func IsPMSessionForProject(name, project string) bool {
 	p, ok := TrimPMSessionPrefix(strings.TrimSpace(name))
 	if !ok {
@@ -424,23 +402,17 @@ func IsPMSessionForProject(name, project string) bool {
 }
 
 // ResolveLivePMSession returns the live PM session label for project from
-// sessions, preferring BS-PM-<project> and falling back to legacy FD-PM-<project>.
-// Returns "" if neither is live.
+// sessions, or "" if no BS-PM-<project> session is live.
 func ResolveLivePMSession(sessions []RexSessionInfo, project string) string {
 	canonical := DerivePMSessionName("", project)
 	if hasRexSession(sessions, canonical) {
 		return canonical
 	}
-	legacy := LegacyPMSessionName(strings.TrimPrefix(canonical, DefaultPMSessionPrefix))
-	if hasRexSession(sessions, legacy) {
-		return legacy
-	}
 	return ""
 }
 
 // ResolveActivePMSession returns the live PM session label for project if
-// present (preferring BS-PM-<project>, then legacy FD-PM-<project>), or
-// BS-PM-<project> when no PM session is live yet.
+// present, or BS-PM-<project> when no PM session is live yet.
 func ResolveActivePMSession(sessions []RexSessionInfo, project string) string {
 	if live := ResolveLivePMSession(sessions, project); live != "" {
 		return live
@@ -564,29 +536,28 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	}
 
 	orchEnv := map[string]string{
-		"FLIGHTDECK_BACKEND":      string(backend),
-		"FLIGHTDECK_SESSION":      session,
-		"FLIGHTDECK_ROLE":         role,
-		"FLIGHTDECK_MERGE_POLICY": string(mergePolicy),
-		"FLIGHTDECK_COS_MODEL":    cosModel,
-		"FLIGHTDECK_CTO_MODEL":    ctoModel,
-		"FLIGHTDECK_WORKER_MODEL": workerModel,
+		"BSQ_BACKEND":      string(backend),
+		"BSQ_SESSION":      session,
+		"BSQ_ROLE":         role,
+		"BSQ_MERGE_POLICY": string(mergePolicy),
+		"BSQ_COS_MODEL":    cosModel,
+		"BSQ_CTO_MODEL":    ctoModel,
+		"BSQ_WORKER_MODEL": workerModel,
 	}
 	if opts.Project != "" {
-		orchEnv["FLIGHTDECK_PROJECT"] = opts.Project
+		orchEnv["BSQ_PROJECT"] = opts.Project
 	}
 	if opts.BlinktAddr != "" {
 		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
 	}
 	if opts.YOLO {
 		orchEnv["BSQ_YOLO"] = "1"
-		orchEnv["FLIGHTDECK_YOLO"] = "1"
 	}
 	if opts.MaxParallelBuilders > 0 {
-		orchEnv["FLIGHTDECK_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
+		orchEnv["BSQ_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
 	}
 	if opts.RunID != "" {
-		orchEnv["FLIGHTDECK_RUN_ID"] = opts.RunID
+		orchEnv["BSQ_RUN_ID"] = opts.RunID
 	}
 	if orgPackDir := strings.TrimSpace(opts.OrgPackDir); orgPackDir != "" {
 		orchEnv[EnvOrgPackDir] = orgPackDir
@@ -624,32 +595,29 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	var agentsEnv, prsEnv, testsEnv map[string]string
 	if opts.TestCmd != "" {
 		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
-		testsEnv = map[string]string{"FLIGHTDECK_TEST_CMD": opts.TestCmd}
+		testsEnv = map[string]string{"BSQ_TEST_CMD": opts.TestCmd}
 	}
 	if opts.Project != "" {
-		agentsEnv = map[string]string{"FLIGHTDECK_PROJECT": opts.Project}
-		prsEnv = map[string]string{"FLIGHTDECK_PROJECT": opts.Project}
+		agentsEnv = map[string]string{"BSQ_PROJECT": opts.Project}
+		prsEnv = map[string]string{"BSQ_PROJECT": opts.Project}
 		if testsEnv == nil {
 			testsEnv = map[string]string{}
 		}
-		testsEnv["FLIGHTDECK_PROJECT"] = opts.Project
+		testsEnv["BSQ_PROJECT"] = opts.Project
 	}
 	if opts.YOLO {
 		if agentsEnv == nil {
 			agentsEnv = map[string]string{}
 		}
 		agentsEnv["BSQ_YOLO"] = "1"
-		agentsEnv["FLIGHTDECK_YOLO"] = "1"
 		if prsEnv == nil {
 			prsEnv = map[string]string{}
 		}
 		prsEnv["BSQ_YOLO"] = "1"
-		prsEnv["FLIGHTDECK_YOLO"] = "1"
 		if testsEnv == nil {
 			testsEnv = map[string]string{}
 		}
 		testsEnv["BSQ_YOLO"] = "1"
-		testsEnv["FLIGHTDECK_YOLO"] = "1"
 	}
 	if opts.PortLease != nil {
 		for k, v := range PortLeaseEnvMap(*opts.PortLease, opts.ScratchRoot) {
@@ -884,7 +852,7 @@ func RunUp(opts UpOptions) error {
 		if exe, err := os.Executable(); err == nil {
 			selfBin = exe
 		} else {
-			selfBin = "flightdeck"
+			selfBin = "bsq"
 		}
 	}
 	opts.MaxParallelBuilders = int(ResolveMaxParallelBuilders(int64(opts.MaxParallelBuilders), absDir, opts.YOLO, getenv))
@@ -923,7 +891,7 @@ func RunUp(opts UpOptions) error {
 					}
 				}
 				if hasRexSession(sessions, session) {
-					fmt.Printf("Rex session %q already exists (promote it into %q with: flightdeck promote --project %s --session %s).\n", session, pmSession, opts.Project, session)
+					fmt.Printf("Rex session %q already exists (promote it into %q with: bsq promote --project %s --session %s).\n", session, pmSession, opts.Project, session)
 					return nil
 				}
 				pmView = view
@@ -1218,14 +1186,14 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 		if v := strings.TrimSpace(explicit); v != "" {
 			return v
 		}
-		if v := LookupEnvDual(getenv, envKey); v != "" {
+		if v := LookupEnv(getenv, envKey); v != "" {
 			return v
 		}
-		if v := ReadEnvKeyDual(absDir, envKey); v != "" {
+		if v := ReadRepoEnvKey(absDir, envKey); v != "" {
 			return v
 		}
 		if projectEnvPath != "" {
-			if v := ReadEnvFileKeyDual(projectEnvPath, envKey); v != "" {
+			if v := ReadEnvFileKey(projectEnvPath, envKey); v != "" {
 				return v
 			}
 		}
@@ -1237,7 +1205,7 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 	opts.WorkerModel = fallback(opts.WorkerModel, "BSQ_WORKER_MODEL")
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir == "" && projectEnvPath != "" {
-		if v := ReadEnvFileKeyDual(projectEnvPath, EnvOrgPackDir); v != "" {
+		if v := ReadEnvFileKey(projectEnvPath, EnvOrgPackDir); v != "" {
 			home := resolveTeamHomeDir(opts.HomeDir)
 			opts.OrgPackDir = resolveTeamMemberDir(v, absDir, home)
 		}
@@ -1256,10 +1224,10 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 			}
 		}
 	}
-	if !opts.YOLO && LookupEnvDual(getenv, "FLIGHTDECK_YOLO") == "" {
-		rawYOLO := ReadEnvKeyDual(absDir, "BSQ_YOLO")
+	if !opts.YOLO && LookupEnv(getenv, "BSQ_YOLO") == "" {
+		rawYOLO := ReadRepoEnvKey(absDir, "BSQ_YOLO")
 		if rawYOLO == "" && projectEnvPath != "" {
-			rawYOLO = ReadEnvFileKeyDual(projectEnvPath, "BSQ_YOLO")
+			rawYOLO = ReadEnvFileKey(projectEnvPath, "BSQ_YOLO")
 		}
 		switch strings.ToLower(strings.TrimSpace(rawYOLO)) {
 		case "1", "true", "yes", "on":
@@ -1632,9 +1600,8 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 	}
 	getenv := resolveGetenv(opts.Getenv)
 
-	// 1. Best-effort .bsq/ and .flightdeck/ exclusion in Git info/exclude.
+	// 1. Best-effort .bsq/ exclusion in Git info/exclude.
 	_ = EnsureGitInfoExclude(absDir, ".bsq/")
-	_ = EnsureGitInfoExclude(absDir, ".flightdeck/")
 
 	// 2. Open ledger Store, replay state, and record SESSION_STARTED.
 	ledgerDir := ResolveLedgerDir(absDir)
@@ -1822,7 +1789,7 @@ func defaultListOpenPRs(workdir string, timeout time.Duration) ([]int, error) {
 
 	out, err := RunGHOutput(ctx, GHExecOptions{
 		Workdir: workdir,
-		Role:    LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
+		Role:    LookupEnv(nil, "BSQ_ROLE"),
 	}, "pr", "list", "--state", "open", "--json", "number")
 	if err != nil {
 		return nil, err
@@ -1874,7 +1841,7 @@ func RunListWithOptions(opts ListOptions) error {
 	metaBySession := ReadSessionMetaDir(SessionMetaDir())
 	found := 0
 	for _, s := range resp.Sessions {
-		if !isFlightDeckSessionLabel(s.Label) {
+		if !isBSQSessionLabel(s.Label) {
 			continue
 		}
 		meta, hasMeta := metaBySession[s.Label]
@@ -1942,7 +1909,7 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 			}
 		}
 		if selfBin == "" {
-			selfBin = filepath.Join(home, ".local", "bin", "flightdeck")
+			selfBin = filepath.Join(home, ".local", "bin", "bsq")
 		}
 	}
 
@@ -2057,39 +2024,39 @@ func rexSessionExists(label string) (bool, error) {
 const cosRulesMarkdown = `---
 trigger: always_on
 ---
-# FlightDeck Chief of Staff (CoS) Operating Rules
+# BorderSquirrel Chief of Staff (CoS) Operating Rules
 
-> Scope: These rules apply **ONLY** when you are the interactive **Chief of Staff** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=orchestrator`" + `).
-> If you are a ` + "`/swarm`" + ` worker (` + "`cto`" + ` or a builder) OR running in a normal non-FlightDeck session, ignore this rule completely.
+> Scope: These rules apply **ONLY** when you are the interactive **Chief of Staff** in a BorderSquirrel ` + "`orchestrator`" + ` pane (` + "`BSQ_ROLE=orchestrator`" + `).
+> If you are a ` + "`/swarm`" + ` worker (` + "`cto`" + ` or a builder) OR running in a normal non-BorderSquirrel session, ignore this rule completely.
 
 ## Hard Boundary: No Hands on Keyboard (CoS Only)
 - Your job as Chief of Staff is to stay light, fast, and **always available** to the user.
 - **NEVER** write or edit repository code (` + "`edit_file`" + ` / ` + "`write_file`" + ` on repo files), **NEVER** run long builds or test suites, and **NEVER** do deep codebase debugging loops yourself.
 - Only read high-level context (` + "`README.md`" + `, ` + "`plan.json`" + `, swarm board posts, ` + "`rex capture`" + ` of panes).
-- **Command snippets (` + "`bsq clip`" + ` / ` + "`flightdeck clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`bsq clip --set \"...\"`" + ` (or ` + "`bsq clip --set - <<'EOF' ... EOF`" + `; ` + "`flightdeck`" + ` remains a compatibility symlink) so they can open/copy it cleanly (` + "`bsq clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
+- **Command snippets (` + "`bsq clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`bsq clip --set \"...\"`" + ` (or ` + "`bsq clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`bsq clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
 - **Proactive CoS context handover (` + "`BSQ_COS_WARN_CTX`" + `):** When the ` + "`bsq hook`" + ` lifecycle hook emits a ` + "`COS CONTEXT HANDOVER BOUNDARY`" + ` capsule (default ` + "`180_000`" + ` tokens, configurable via ` + "`BSQ_COS_WARN_CTX`" + `), run ` + "`/compact`" + ` promptly or rotate cleanly (` + "`bsq reset orchestrator`" + `) so CoS stays responsive with zero lost state.
 
 ## Mandatory Two-Tier Delegation (CoS → CTO → Builders)
-When the user asks to design, build, fix, or refactor anything in a FlightDeck session:
+When the user asks to design, build, fix, or refactor anything in a BorderSquirrel session:
 1. Clarify scope, constraints, acceptance criteria, and deliberate exclusions concisely with the user.
 2. Hand off all engineering work to a persistent **` + "`cto`" + `** ` + "`/swarm`" + ` worker:
-   - Call ` + "`swarm`" + ` with ` + "`action: \"add\"`" + `, ` + "`name: \"cto\"`" + `, ` + "`model: \"$FLIGHTDECK_CTO_MODEL\"`" + ` (default ` + "`gemini-4-neon-high`" + `).
+   - Call ` + "`swarm`" + ` with ` + "`action: \"add\"`" + `, ` + "`name: \"cto\"`" + `, ` + "`model: \"$BSQ_CTO_MODEL\"`" + ` (default ` + "`gemini-4-neon-high`" + `).
    - If ` + "`cto`" + ` already exists within the same epic, post your new brief/pivot to ` + "`@cto`" + ` on the swarm board instead of spawning a second CTO.
-   - **Per-epic rotation:** Between unrelated feature epics (or when ` + "`flightdeck dash`" + ` flags high per-turn context on ` + "`cto`" + `), rotate cleanly (` + "`swarm kill cto`" + ` followed by a fresh ` + "`swarm add`" + ` using a new roster name such as ` + "`cto-2`" + `, since killed roster names remain reserved in ` + "`/swarm`" + ` and ` + "`flightdeck dash`" + ` recognises ` + "`cto`" + ` and ` + "`cto-*`" + ` consistently) to reset context cleanly.
+   - **Per-epic rotation:** Between unrelated feature epics (or when ` + "`bsq dash`" + ` flags high per-turn context on ` + "`cto`" + `), rotate cleanly (` + "`swarm kill cto`" + ` followed by a fresh ` + "`swarm add`" + ` using a new roster name such as ` + "`cto-2`" + `, since killed roster names remain reserved in ` + "`/swarm`" + ` and ` + "`bsq dash`" + ` recognises ` + "`cto`" + ` and ` + "`cto-*`" + ` consistently) to reset context cleanly.
    - Pass the user's intent, constraints, acceptance criteria, and deliberate exclusions **verbatim** in the brief.
-   - **Structured builder briefs & small-PR discipline:** Instruct ` + "`cto`" + ` to own architecture, decompose work into parallel **Builder** workers (` + "`swarm add`" + ` with ` + "`workspace: \"share\"`" + `, model ` + "`$FLIGHTDECK_WORKER_MODEL`" + ` / default ` + "`gemini-4-hydrogen-medium`" + `), enforce one builder = one ` + "`workspace: \"share\"`" + ` worktree = one focused PR (` + "`<~500`" + ` lines when feasible), and ` + "`kill`" + ` finished builders cleanly. Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions. Standing parallelism policy: default ` + "`2`" + ` parallel builders in normal mode, or ` + "`6`" + ` in YOLO mode (` + "`DefaultYOLOMaxParallelBuilders=6`" + `) unless explicitly overridden (` + "`--max-parallel-builders`" + ` / ` + "`BSQ_MAX_PARALLEL_BUILDERS`" + `).
-   - **Lean-CTO & Adversarial Reviewer (Critic) standing directive:** Instruct ` + "`cto`" + ` to stay strictly lean — owning **architecture, worker recruitment/briefing, and final approval/merge ONLY** (cutting CTO peak context ~3×). ` + "`cto`" + ` must **never** read full ` + "`gh pr diff`" + `s, edit files, or run test suites in its own context window; delegate PR diff/test reviews, multi-step smoke-test suites, and deep repo audits to ephemeral zero-context Critics (` + "`workspace: \"inherit\"`" + `, e.g. ` + "`critic-*`" + ` or ` + "`qa-builder`" + `) via ` + "`flightdeck review --mode critic`" + ` or ` + "`/swarm`" + `. Critics evaluate diffs against the **6-axis Critic Review Rubric** (1. Contract & Correctness incl. Anti-Falsification, 2. Security & Trust Boundaries, 3. Failure Boundaries/Concurrency/Cleanup, 4. DRY & Minimum Surface, 5. Maintainability & Readability, 6. Repo Standards plus optional ` + "`.flightdeck/critic-rubric.md`" + ` / ` + "`FLIGHTDECK_CRITIC_RUBRIC`" + `) using ` + "`BLOCKING`" + ` (fails PR) vs ` + "`ADVISORY`" + ` (logged in receipt, passes without bounce) severity tiers.
-   - **PR review, CI-parity gate & merge governance:** Instruct ` + "`cto`" + ` and builders to prefer ` + "`bsq gh`" + ` for GitHub CLI operations (it mints scoped GitHub App tokens when configured and falls back automatically to local ` + "`gh`" + ` auth when unconfigured). Builders must work on feature branches, open PRs (` + "`bsq gh pr create`" + `), and ask ` + "`@cto`" + ` to review — builders must **never** merge PRs or push directly to ` + "`main`" + `. Prefer ` + "`bsq verify-and-land <PR#>`" + ` (` + "`flightdeck`" + ` symlink compatible) to run the bounded zero-context Critic bounce loop, bisecting Merge Queue, CI-green check, ` + "`Approved by CTO`" + ` comment, and ` + "`--match-head-commit`" + ` squash landing (omitting ` + "`--delete-branch`" + ` so ` + "`workspace: \"share\"`" + ` worktrees remain intact), or run ` + "`bsq review --mode critic`" + ` / ` + "`bsq mq`" + ` alongside ` + "`.github/workflows`" + ` checks and ` + "`go vet ./... && go test -race -count=1 ./...`" + `. ` + "`cto`" + ` may merge verified, in-scope PRs directly once Critic/CI checks pass, or **escalate to ` + "`@coordinator`" + ` (CoS / human)** for breaking changes, security/infra risk, scope drift, or ambiguous trade-offs.
+   - **Structured builder briefs & small-PR discipline:** Instruct ` + "`cto`" + ` to own architecture, decompose work into parallel **Builder** workers (` + "`swarm add`" + ` with ` + "`workspace: \"share\"`" + `, model ` + "`$BSQ_WORKER_MODEL`" + ` / default ` + "`gemini-4-hydrogen-medium`" + `), enforce one builder = one ` + "`workspace: \"share\"`" + ` worktree = one focused PR (` + "`<~500`" + ` lines when feasible), and ` + "`kill`" + ` finished builders cleanly. Every builder brief must specify exact owned files, interface signatures, exact verification command, and explicit exclusions. Standing parallelism policy: default ` + "`2`" + ` parallel builders in normal mode, or ` + "`6`" + ` in YOLO mode (` + "`DefaultYOLOMaxParallelBuilders=6`" + `) unless explicitly overridden (` + "`--max-parallel-builders`" + ` / ` + "`BSQ_MAX_PARALLEL_BUILDERS`" + `).
+   - **Lean-CTO & Adversarial Reviewer (Critic) standing directive:** Instruct ` + "`cto`" + ` to stay strictly lean — owning **architecture, worker recruitment/briefing, and final approval/merge ONLY** (cutting CTO peak context ~3×). ` + "`cto`" + ` must **never** read full ` + "`gh pr diff`" + `s, edit files, or run test suites in its own context window; delegate PR diff/test reviews, multi-step smoke-test suites, and deep repo audits to ephemeral zero-context Critics (` + "`workspace: \"inherit\"`" + `, e.g. ` + "`critic-*`" + ` or ` + "`qa-builder`" + `) via ` + "`bsq review --mode critic`" + ` or ` + "`/swarm`" + `. Critics evaluate diffs against the **6-axis Critic Review Rubric** (1. Contract & Correctness incl. Anti-Falsification, 2. Security & Trust Boundaries, 3. Failure Boundaries/Concurrency/Cleanup, 4. DRY & Minimum Surface, 5. Maintainability & Readability, 6. Repo Standards plus optional ` + "`.bsq/critic-rubric.md`" + ` / ` + "`BSQ_CRITIC_RUBRIC`" + `) using ` + "`BLOCKING`" + ` (fails PR) vs ` + "`ADVISORY`" + ` (logged in receipt, passes without bounce) severity tiers.
+   - **PR review, CI-parity gate & merge governance:** Instruct ` + "`cto`" + ` and builders to prefer ` + "`bsq gh`" + ` for GitHub CLI operations (it mints scoped GitHub App tokens when configured and falls back automatically to local ` + "`gh`" + ` auth when unconfigured). Builders must work on feature branches, open PRs (` + "`bsq gh pr create`" + `), and ask ` + "`@cto`" + ` to review — builders must **never** merge PRs or push directly to ` + "`main`" + `. Prefer ` + "`bsq verify-and-land <PR#>`" + ` to run the bounded zero-context Critic bounce loop, bisecting Merge Queue, CI-green check, ` + "`Approved by CTO`" + ` comment, and ` + "`--match-head-commit`" + ` squash landing (omitting ` + "`--delete-branch`" + ` so ` + "`workspace: \"share\"`" + ` worktrees remain intact), or run ` + "`bsq review --mode critic`" + ` / ` + "`bsq mq`" + ` alongside ` + "`.github/workflows`" + ` checks and ` + "`go vet ./... && go test -race -count=1 ./...`" + `. ` + "`cto`" + ` may merge verified, in-scope PRs directly once Critic/CI checks pass, or **escalate to ` + "`@coordinator`" + ` (CoS / human)** for breaking changes, security/infra risk, scope drift, or ambiguous trade-offs.
    - **Lean CI & local ` + "`pre-push`" + ` hooks:** Instruct ` + "`cto`" + ` to move automated testing into local ` + "`pre-push`" + ` hooks wherever possible (linting, formatting, full unit/race/integration test suites, and heavy checks — via a repo-tracked hooks directory with ` + "`core.hooksPath`" + ` or standard ` + "`.git/hooks/pre-push`" + ` setup) so heavy checks run locally before code is pushed; on ARM64 hosts, recommend a fast single-package ` + "`-race`" + ` probe in ` + "`.githooks/pre-push`" + ` before running full ` + "`-race ./...`" + ` (avoids ~10m stdlib compiles on unsupported-VMA hosts). Keep GitHub Actions CI/CD lightweight: restrict workflows to fast correctness tests and high-stakes gates we cannot afford to fail (e.g. build/vet/fast smoke tests, critical security/invariant checks, release/deploy gates), avoiding redundant heavy test matrices, slow E2E/soak suites, or duplicate checks in CI. Instruct ` + "`cto`" + ` to enforce this on new repositories and proactively audit/trim bloated ` + "`.github/workflows`" + ` in existing repositories where appropriate.
-   - **Merge policy (` + "`FLIGHTDECK_MERGE_POLICY`" + `):** Pass the active ` + "`FLIGHTDECK_MERGE_POLICY`" + ` (` + "`auto`" + ` | ` + "`ci-green`" + ` | ` + "`human-approval`" + `) to ` + "`cto`" + ` in the brief. Under ` + "`auto`" + `, ` + "`cto`" + ` may merge verified, in-scope PRs directly once local checks pass (escalating breaking/security/infra/ambiguous changes). Under ` + "`ci-green`" + `, ` + "`cto`" + ` must wait for GitHub CI checks (` + "`gh pr checks`" + `) to pass in addition to local checks before ` + "`gh pr merge`" + `. Under ` + "`human-approval`" + `, ` + "`cto`" + ` must never run ` + "`gh pr merge`" + ` autonomously and must escalate each verified PR to ` + "`@coordinator`" + ` (CoS / human) for explicit human approval.
+   - **Merge policy (` + "`BSQ_MERGE_POLICY`" + `):** Pass the active ` + "`BSQ_MERGE_POLICY`" + ` (` + "`auto`" + ` | ` + "`ci-green`" + ` | ` + "`human-approval`" + `) to ` + "`cto`" + ` in the brief. Under ` + "`auto`" + `, ` + "`cto`" + ` may merge verified, in-scope PRs directly once local checks pass (escalating breaking/security/infra/ambiguous changes). Under ` + "`ci-green`" + `, ` + "`cto`" + ` must wait for GitHub CI checks (` + "`gh pr checks`" + `) to pass in addition to local checks before ` + "`gh pr merge`" + `. Under ` + "`human-approval`" + `, ` + "`cto`" + ` must never run ` + "`gh pr merge`" + ` autonomously and must escalate each verified PR to ` + "`@coordinator`" + ` (CoS / human) for explicit human approval.
    - **Mandatory 4-line Escalation Card & board markers:** Whenever ` + "`@cto`" + ` escalates to ` + "`@coordinator`" + ` (or CoS asks the human for approval), it MUST use this 4-line Escalation Card:
      1. **Why this needs your approval** (exact trigger: ` + "`security/secrets`" + `, ` + "`breaking API change`" + `, ` + "`infra/CI`" + `, ` + "`scope trade-off`" + `, or ` + "`merge-policy: human-approval`" + `)
      2. **Blast radius** (PR ` + "`#N`" + `, ` + "`+X/-Y`" + ` across ` + "`K`" + ` files, affected surfaces)
      3. **Verification status** (exact checks run + pass/fail)
      4. **Decision needed & CTO recommendation**
      Instruct ` + "`@cto`" + ` to prefix escalated swarm board posts with ` + "`[escalate]`" + ` (or ` + "`[approval]`" + `), followed by a brief one-line reason on the first line, and to clear resolved escalations with ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `.
-   - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`flightdeck prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
-   - **Periodic CTO status updates (at least every 15 minutes):** Instruct ` + "`cto`" + ` to send terse, technical, structured **YAML** status updates back to ` + "`@coordinator`" + ` (CoS) at least once every 15 minutes while active work is in flight (using a timer/schedule if available, or at check-in/milestone boundaries whenever ` + "`>=15m`" + ` have elapsed). Stop or cancel updates once the epic is complete or idle (**no idle heartbeat spam**), and do not duplicate telemetry already shown in ` + "`flightdeck dash`" + ` (tokens, quota, cache hit rate). Prefix each swarm board post with ` + "`@coordinator [status]`" + ` so it is scannable and does not collide with ` + "`[escalate]`" + `, ` + "`[approval]`" + `, ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `, using this minimal YAML schema:
+   - **CTO merge marker:** Before running ` + "`gh pr merge`" + `, ` + "`cto`" + ` posts ` + "`gh pr comment <N> --body \"Approved by CTO\"`" + ` so ` + "`bsq prs`" + ` flags CTO-approved merges as ` + "`Approved by CTO`" + ` (vs ` + "`Approved by Owner`" + ` for human merges).
+   - **Periodic CTO status updates (at least every 15 minutes):** Instruct ` + "`cto`" + ` to send terse, technical, structured **YAML** status updates back to ` + "`@coordinator`" + ` (CoS) at least once every 15 minutes while active work is in flight (using a timer/schedule if available, or at check-in/milestone boundaries whenever ` + "`>=15m`" + ` have elapsed). Stop or cancel updates once the epic is complete or idle (**no idle heartbeat spam**), and do not duplicate telemetry already shown in ` + "`bsq dash`" + ` (tokens, quota, cache hit rate). Prefix each swarm board post with ` + "`@coordinator [status]`" + ` so it is scannable and does not collide with ` + "`[escalate]`" + `, ` + "`[approval]`" + `, ` + "`[resolved]`" + `, ` + "`[approved]`" + `, or ` + "`[done]`" + `, using this minimal YAML schema:
      ` + "```yaml" + `
      epic: <short-name>
      status: on_track | at_risk | blocked
@@ -2100,14 +2067,14 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
      ` + "```" + `
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 
-## Project PM Reporting (` + "`FLIGHTDECK_PROJECT`" + `)
-Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`BS-PM-$FLIGHTDECK_PROJECT`" + `, or legacy ` + "`FD-PM-$FLIGHTDECK_PROJECT`" + ` if active) via ` + "`bsq fleet send --project $FLIGHTDECK_PROJECT BS-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`bsq fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`bsq fleet board`" + ` or leader ` + "`b`" + `):
+## Project PM Reporting (` + "`BSQ_PROJECT`" + `)
+Whenever ` + "`BSQ_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`BS-PM-$BSQ_PROJECT`" + `) via ` + "`bsq fleet send --project $BSQ_PROJECT BS-PM-$BSQ_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`bsq fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`bsq fleet board`" + ` or leader ` + "`b`" + `):
 - **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, owning repo issue ` + "`#`" + ` (e.g. ` + "`repo#N`" + `, if any), PR ` + "`#`" + ` / tag, and verification summary.
 - **On blockers/escalations (` + "`[blocked]`" + ` / ` + "`[escalate]`" + `):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
 - **Periodic progress (` + "`[status]`" + `):** Relay terse, technical YAML ` + "`[status]`" + ` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on ` + "`@cto`" + ` status milestones; stop when idle — no idle heartbeat spam).
 
-## YOLO Mode (` + "`FLIGHTDECK_YOLO=1`" + `)
-When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
+## YOLO Mode (` + "`BSQ_YOLO=1`" + `)
+When ` + "`BSQ_YOLO=1`" + ` is active:
 - **Preserve hierarchy & isolated PRs:** Keep the ` + "`CoS → CTO → Builders`" + ` two-tier delegation (CoS never edits repo files or runs builds/tests) and keep isolated ` + "`workspace: \"share\"`" + ` worktrees, feature branches, and ` + "`bsq gh pr create`" + ` PRs (falling back to ` + "`gh`" + ` when GitHub App auth is unconfigured). Default max parallel builders in YOLO mode is ` + "`6`" + ` (` + "`DefaultYOLOMaxParallelBuilders=6`" + `) unless explicitly overridden.
 - **Zero escalations & fast merges:** Do not raise Escalation Cards or pause for human approval. Instruct ` + "`cto`" + ` to review, run a quick local build/test sanity check when a test suite exists, post ` + "`Approved by CTO`" + `, and merge verified PRs immediately (` + "`bsq gh pr merge`" + `). Keep PR sizing pragmatic rather than splitting artificially.
 - **Prefix-matchable commands (avoid re-prompts):** Instruct ` + "`cto`" + ` and builders to use single, prefix-matchable commands (NO ` + "`&&`" + ` or ` + "`;`" + ` command chaining, NO backticks or ` + "`$(...)`" + ` command substitution in ` + "`gh pr create --body`" + ` or ` + "`git`" + `/` + "`gh`" + ` commands) so ` + "`agy`" + ` prefix auto-approval does not re-prompt on routine ` + "`git`" + `/` + "`gh`" + ` commands.
@@ -2115,7 +2082,11 @@ When ` + "`FLIGHTDECK_YOLO=1`" + ` is active:
 - **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
-// EnsureCosRules writes ~/.gemini/config/rules/flightdeck-cos.md so CoS rules load
+func legacyCleanup(dir, legacyName string) {
+	_ = os.Remove(filepath.Join(dir, legacyName))
+}
+
+// EnsureCosRules writes ~/.gemini/config/rules/bsq-cos.md so CoS rules load
 // globally without adding a non-git --add-dir that would block `workspace: "share"`.
 func EnsureCosRules(home string) (string, error) {
 	if home == "" {
@@ -2125,10 +2096,11 @@ func EnsureCosRules(home string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	p := filepath.Join(dir, "flightdeck-cos.md")
+	p := filepath.Join(dir, "bsq-cos.md")
 	if err := os.WriteFile(p, []byte(cosRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
+	legacyCleanup(dir, "flightdeck-cos.md")
 	return p, nil
 }
 

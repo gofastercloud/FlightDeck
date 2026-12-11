@@ -164,18 +164,18 @@ func TestCriticContractAndVerdictValidationAndRoundTrip(t *testing.T) {
 
 func TestResolveCriticConfigPrecedence(t *testing.T) {
 	dir := t.TempDir()
-	envFile := filepath.Join(dir, ".flightdeck.env")
+	envFile := filepath.Join(dir, ".bsq.env")
 	err := os.WriteFile(envFile, []byte(strings.Join([]string{
-		"FLIGHTDECK_CRITIC_ENABLED=false",
-		"FLIGHTDECK_CRITIC_MAX_ATTEMPTS=5",
-		"FLIGHTDECK_CRITIC_BACKEND=claude",
-		"FLIGHTDECK_CRITIC_MODEL=file-model",
-		"FLIGHTDECK_CRITIC_EFFORT=medium",
-		"FLIGHTDECK_CRITIC_TIMEOUT=90s",
-		"FLIGHTDECK_CRITIC_REVERT_CHECK=false",
+		"BSQ_CRITIC_ENABLED=false",
+		"BSQ_CRITIC_MAX_ATTEMPTS=5",
+		"BSQ_CRITIC_BACKEND=claude",
+		"BSQ_CRITIC_MODEL=file-model",
+		"BSQ_CRITIC_EFFORT=medium",
+		"BSQ_CRITIC_TIMEOUT=90s",
+		"BSQ_CRITIC_REVERT_CHECK=false",
 	}, "\n")+"\n"), 0o600)
 	if err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+		t.Fatalf("write .bsq.env: %v", err)
 	}
 
 	// 1. Defaults when no explicit, no env, no file.
@@ -186,7 +186,7 @@ func TestResolveCriticConfigPrecedence(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", defCfg)
 	}
 
-	// 2. .flightdeck.env tier.
+	// 2. .bsq.env tier.
 	fileCfg := ResolveCriticConfig(dir, CriticConfig{}, func(string) string { return "" })
 	if fileCfg.IsEnabled() || fileCfg.MaxAttempts != 5 || fileCfg.Backend != "claude" ||
 		fileCfg.Model != "file-model" || fileCfg.Effort != "medium" ||
@@ -194,7 +194,7 @@ func TestResolveCriticConfigPrecedence(t *testing.T) {
 		t.Fatalf("unexpected file config: %+v", fileCfg)
 	}
 
-	// 3. Env overrides .flightdeck.env.
+	// 3. Env overrides .bsq.env.
 	envMap := map[string]string{
 		EnvCriticEnabled:     "true",
 		EnvCriticMaxAttempts: "4",
@@ -230,7 +230,7 @@ func TestResolveCriticConfigPrecedence(t *testing.T) {
 }
 
 func TestBuildCriticCommands(t *testing.T) {
-	t.Setenv("FLIGHTDECK_ROLE", "builder")
+	t.Setenv("BSQ_ROLE", "builder")
 	cfg := CriticConfig{
 		Model:   "claude-sonnet-4-6",
 		Effort:  "high",
@@ -254,8 +254,8 @@ func TestBuildCriticCommands(t *testing.T) {
 	if !slices.Equal(agyCmd.Args, wantAgyArgs) {
 		t.Fatalf("BuildAgyCriticCommand Args =\n  %v\nwant\n  %v", agyCmd.Args, wantAgyArgs)
 	}
-	if !slices.Contains(agyCmd.Env, "FLIGHTDECK_ROLE=critic") || slices.Contains(agyCmd.Env, "FLIGHTDECK_ROLE=builder") {
-		t.Fatalf("agyCmd.Env did not override FLIGHTDECK_ROLE=critic: %v", agyCmd.Env)
+	if !slices.Contains(agyCmd.Env, "BSQ_ROLE=critic") || slices.Contains(agyCmd.Env, "BSQ_ROLE=builder") {
+		t.Fatalf("agyCmd.Env did not override BSQ_ROLE=critic: %v", agyCmd.Env)
 	}
 
 	// Amendment 1.4 strict Claude invocation + context timeout enforcement.
@@ -277,8 +277,8 @@ func TestBuildCriticCommands(t *testing.T) {
 	if !slices.Equal(claudeCmd.Args, wantClaudeArgs) {
 		t.Fatalf("BuildClaudeCriticCommand Args =\n  %v\nwant\n  %v", claudeCmd.Args, wantClaudeArgs)
 	}
-	if !slices.Contains(claudeCmd.Env, "FLIGHTDECK_ROLE=critic") || slices.Contains(claudeCmd.Env, "FLIGHTDECK_ROLE=builder") {
-		t.Fatalf("claudeCmd.Env did not override FLIGHTDECK_ROLE=critic: %v", claudeCmd.Env)
+	if !slices.Contains(claudeCmd.Env, "BSQ_ROLE=critic") || slices.Contains(claudeCmd.Env, "BSQ_ROLE=builder") {
+		t.Fatalf("claudeCmd.Env did not override BSQ_ROLE=critic: %v", claudeCmd.Env)
 	}
 
 	// Verify exec.CommandContext actually cancels a sleeping process on timeout.
@@ -296,8 +296,8 @@ func TestCheckPathOwnership(t *testing.T) {
 		"internal/widget/validator_test.go",
 		"cmd/flightdeck/main.go",
 		"internal/other/file.go",
-		".flightdeck/contracts/task-123.json",
-		".flightdeck/verdicts/task-123-attempt-1.json",
+		".bsq/contracts/task-123.json",
+		".bsq/verdicts/task-123-attempt-1.json",
 	}
 	findings := CheckPathOwnership(changed, contract)
 	if len(findings) != 4 {
@@ -574,7 +574,7 @@ func TestRunRevertCheckAllOutcomes(t *testing.T) {
 
 func TestRunCriticEndToEnd(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	ctx := context.Background()
 
 	t.Run("Layer 2 PASS with detached worktree cleanup, zero-context prompt, and ledger event", func(t *testing.T) {
@@ -587,10 +587,10 @@ func TestRunCriticEndToEnd(t *testing.T) {
 			"internal/widget/widget_test.go": "package widget\nfunc testHelper() {}\n",
 		})
 		// Create decoy transcript/board files that must never be included in prompt.
-		if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, ".bsq"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(dir, ".flightdeck", "board.jsonl"), []byte("SECRET_BOARD_TRANSCRIPT\n"), 0o600)
+		_ = os.WriteFile(filepath.Join(dir, ".bsq", "board.jsonl"), []byte("SECRET_BOARD_TRANSCRIPT\n"), 0o600)
 
 		contract := sampleAcceptanceContract()
 		contract.BaseRef = baseSHA
@@ -843,7 +843,7 @@ func TestBuildCriticPromptIncludes6AxisRubricAndTiers(t *testing.T) {
 
 func TestCriticSeverityTiersBlockingVsAdvisory(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	diffSHA := strings.Repeat("0123456789abcdef", 4)
 
 	t.Run("parseCriticLLMOutput allows PASS with advisory_findings and normalises severity", func(t *testing.T) {
@@ -1008,7 +1008,7 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 		}
 	})
 
-	t.Run("loads default .flightdeck/critic-rubric.md", func(t *testing.T) {
+	t.Run("loads default .bsq/critic-rubric.md", func(t *testing.T) {
 		dir := t.TempDir()
 		rubricPath := filepath.Join(dir, DefaultCriticRubric)
 		if err := os.MkdirAll(filepath.Dir(rubricPath), 0o755); err != nil {
@@ -1046,7 +1046,7 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 		}
 	})
 
-	t.Run("FLIGHTDECK_CRITIC_RUBRIC overrides default in RunCritic prompt", func(t *testing.T) {
+	t.Run("BSQ_CRITIC_RUBRIC overrides default in RunCritic prompt", func(t *testing.T) {
 		dir, baseSHA := initTestGitRepo(t, map[string]string{
 			"internal/widget/widget.go":      "package widget\nfunc Valid(s string) bool { return false }\n",
 			"internal/widget/widget_test.go": "package widget\n",
@@ -1062,7 +1062,7 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 		}
 
 		// Write both default and custom override files.
-		if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, ".bsq"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, DefaultCriticRubric), []byte("DEFAULT_RUBRIC_RULE"), 0o644); err != nil {
@@ -1107,14 +1107,14 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 			t.Fatalf("expected custom rubric in prompt:\n%s", capturedPrompt)
 		}
 		if strings.Contains(capturedPrompt, "DEFAULT_RUBRIC_RULE") {
-			t.Fatalf("did not expect default rubric when FLIGHTDECK_CRITIC_RUBRIC overrides it")
+			t.Fatalf("did not expect default rubric when BSQ_CRITIC_RUBRIC overrides it")
 		}
 	})
 }
 
 func TestRunCriticDetachedWorktreeUnderStateDir(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	repo, baseSHA := initTestGitRepo(t, map[string]string{
 		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
 	})
@@ -1189,7 +1189,7 @@ func TestBuildAgyCriticCommand_IsolatedGeminiSettings(t *testing.T) {
 
 func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	repo, baseSHA := initTestGitRepo(t, map[string]string{
 		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
 	})
@@ -1262,7 +1262,7 @@ func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
 
 func TestRunCritic_Layer1LinterIntegration(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	t.Run("blocking linter failure fast-fails Layer 1 with LINTER_FAILED", func(t *testing.T) {
 		repo, baseSHA := initTestGitRepo(t, map[string]string{
 			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",

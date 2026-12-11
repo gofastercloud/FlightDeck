@@ -31,9 +31,8 @@ const (
 	// WorktreeLeaseVersion is the current schema version for signed worktree leases.
 	WorktreeLeaseVersion = 1
 	// WorktreeLeaseRelPath is the worktree-relative path to the signed worktree lease.
-	WorktreeLeaseRelPath       = ".bsq/worktree-lease.json"
-	LegacyWorktreeLeaseRelPath = ".flightdeck/worktree-lease.json"
-	DefaultWorktreeLeaseTTL    = 2 * time.Hour
+	WorktreeLeaseRelPath    = ".bsq/worktree-lease.json"
+	DefaultWorktreeLeaseTTL = 2 * time.Hour
 
 	// EnvCleanupThreshold configures the worktree/branch count threshold that
 	// triggers an automatic cleanup sweep.
@@ -983,11 +982,9 @@ func ReleaseWorktreeLease(_ WorktreeLeaseOptions, worktreePath string) error {
 	if canonWT == "" {
 		return errors.New("worktree path is required")
 	}
-	for _, rel := range []string{WorktreeLeaseRelPath, LegacyWorktreeLeaseRelPath} {
-		p := filepath.Join(canonWT, rel)
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove worktree lease %q: %w", p, err)
-		}
+	p := filepath.Join(canonWT, WorktreeLeaseRelPath)
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove worktree lease %q: %w", p, err)
 	}
 	return nil
 }
@@ -997,22 +994,19 @@ func readSignedWorktreeLease(worktreePath string) (WorktreeLease, bool, error) {
 	if canonWT == "" {
 		return WorktreeLease{}, false, nil
 	}
-	for _, rel := range []string{WorktreeLeaseRelPath, LegacyWorktreeLeaseRelPath} {
-		p := filepath.Join(canonWT, rel)
-		data, err := os.ReadFile(p)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return WorktreeLease{}, false, err
+	p := filepath.Join(canonWT, WorktreeLeaseRelPath)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return WorktreeLease{}, false, nil
 		}
-		var lease WorktreeLease
-		if err := json.Unmarshal(data, &lease); err != nil {
-			return WorktreeLease{}, false, err
-		}
-		return lease, true, nil
+		return WorktreeLease{}, false, err
 	}
-	return WorktreeLease{}, false, nil
+	var lease WorktreeLease
+	if err := json.Unmarshal(data, &lease); err != nil {
+		return WorktreeLease{}, false, err
+	}
+	return lease, true, nil
 }
 
 // ListActiveWorktreeLeases inspects all git worktrees in opts.Workdir and returns
@@ -1064,7 +1058,7 @@ func hasActiveSignedWorktreeLease(worktreePath string, opts PostMergeCleanupOpti
 }
 
 // ResolveCleanupThreshold resolves the worktree/branch count threshold from
-// BSQ_CLEANUP_THRESHOLD -> .bsq.env/.flightdeck.env -> DefaultCleanupThreshold (20).
+// BSQ_CLEANUP_THRESHOLD -> bsq.env/.bsq.env -> DefaultCleanupThreshold (20).
 func ResolveCleanupThreshold(workdir string, getenv func(string) string) int {
 	val := int(ResolveInt64Config(0, workdir, EnvCleanupThreshold, DefaultCleanupThreshold, getenv))
 	if val <= 0 {

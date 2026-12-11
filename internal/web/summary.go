@@ -55,6 +55,16 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		project = s.cfg.Project
 	}
 	repo := strings.TrimSpace(q.Get("repo"))
+	if project == "" && repo == "" && s.fleet != nil {
+		if _, _, err := bsq.ResolveGitHubRepo("."); err != nil {
+			rep := s.fleet.Discover(r.Context(), "")
+			if p := autoDetectFleetProject(rep); p != "" {
+				project = p
+			} else if discoveredRepo := autoDetectFleetRepo(rep); discoveredRepo != "" {
+				repo = discoveredRepo
+			}
+		}
+	}
 
 	report, err := s.summary.Collect(r.Context(), bsq.SummaryOptions{
 		Limit:   limit,

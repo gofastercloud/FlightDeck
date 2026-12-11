@@ -139,8 +139,45 @@ func xmlEscape(s string) string {
 	return b.String()
 }
 
+func renderLaunchdEnvBlock(home, pathEnv string) string {
+	var b strings.Builder
+	b.WriteString("  <key>EnvironmentVariables</key>\n  <dict>\n")
+	if h := strings.TrimSpace(home); h != "" {
+		fmt.Fprintf(&b, "    <key>HOME</key>\n    <string>%s</string>\n", xmlEscape(h))
+	}
+	if p := strings.TrimSpace(pathEnv); p != "" {
+		fmt.Fprintf(&b, "    <key>PATH</key>\n    <string>%s</string>\n", xmlEscape(p))
+	}
+	b.WriteString("  </dict>\n")
+	return b.String()
+}
+
+func systemdEnvValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
+}
+
+func renderSystemdEnvBlock(home, pathEnv string) string {
+	var b strings.Builder
+	if h := strings.TrimSpace(home); h != "" {
+		fmt.Fprintf(&b, "Environment=\"HOME=%s\"\n", systemdEnvValue(h))
+	}
+	if p := strings.TrimSpace(pathEnv); p != "" {
+		fmt.Fprintf(&b, "Environment=\"PATH=%s\"\n", systemdEnvValue(p))
+	}
+	return b.String()
+}
+
 // RenderLaunchdPlist renders the macOS launchd user agent plist.
 func RenderLaunchdPlist(binPath, logPath string) string {
+	home, _ := os.UserHomeDir()
+	return RenderLaunchdPlistWithEnv(binPath, logPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderLaunchdPlistWithEnv renders the macOS launchd user agent plist with
+// explicit HOME and PATH environment variables.
+func RenderLaunchdPlistWithEnv(binPath, logPath, home, pathEnv string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -153,7 +190,7 @@ func RenderLaunchdPlist(binPath, logPath string) string {
     <string>web</string>
     <string>serve</string>
   </array>
-  <key>RunAtLoad</key>
+%s  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
@@ -163,24 +200,31 @@ func RenderLaunchdPlist(binPath, logPath string) string {
   <string>%s</string>
 </dict>
 </plist>
-`, launchdServiceLabel, xmlEscape(binPath), xmlEscape(logPath), xmlEscape(logPath))
+`, launchdServiceLabel, xmlEscape(binPath), renderLaunchdEnvBlock(home, pathEnv), xmlEscape(logPath), xmlEscape(logPath))
 }
 
 // RenderSystemdUnit renders the Linux systemd --user service unit.
 func RenderSystemdUnit(binPath string) string {
+	home, _ := os.UserHomeDir()
+	return RenderSystemdUnitWithEnv(binPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderSystemdUnitWithEnv renders the Linux systemd --user service unit with
+// explicit HOME and PATH environment variables.
+func RenderSystemdUnitWithEnv(binPath, home, pathEnv string) string {
 	return fmt.Sprintf(`[Unit]
 Description=BorderSquirrel Web Console
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%s web serve
+%sExecStart=%s web serve
 Restart=always
 RestartSec=%d
 
 [Install]
 WantedBy=default.target
-`, binPath, systemdRestartSec)
+`, renderSystemdEnvBlock(home, pathEnv), binPath, systemdRestartSec)
 }
 
 func resolveDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unitPath, content, logPath string, err error) {
@@ -203,13 +247,15 @@ func resolveDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unitPath,
 		xdgConfig = strings.TrimSpace(getenv("XDG_CONFIG_HOME"))
 	}
 
+	daemonPATH := bsq.BuildDaemonPATH(home, binPath, getenv("PATH"))
+
 	switch targetOS {
 	case "darwin":
 		unitPath = LaunchdPlistPath(home)
-		content = RenderLaunchdPlist(binPath, logPath)
+		content = RenderLaunchdPlistWithEnv(binPath, logPath, home, daemonPATH)
 	case "linux":
 		unitPath = SystemdUnitPath(home, xdgConfig)
-		content = RenderSystemdUnit(binPath)
+		content = RenderSystemdUnitWithEnv(binPath, home, daemonPATH)
 	default:
 		return "", "", "", "", "", "", fmt.Errorf("unsupported OS %q for daemon management (supported: darwin, linux)", targetOS)
 	}

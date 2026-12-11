@@ -21,8 +21,8 @@ func TestFilterBlockBaseEnvStripsSecretsAndPreservesAllowlist(t *testing.T) {
 		"LC_CTYPE=UTF-8",
 		"XDG_CONFIG_HOME=/home/alice/.config",
 		"XDG_RUNTIME_DIR=/run/user/1000",
+		"BSQ_ROLE=builder",
 		"BSQ_SESSION=dev",
-		"FLIGHTDECK_ROLE=builder",
 		"GITHUB_TOKEN=ghp_secret",
 		"GH_TOKEN=gho_secret",
 		"AWS_SECRET_ACCESS_KEY=aws_secret",
@@ -34,8 +34,8 @@ func TestFilterBlockBaseEnvStripsSecretsAndPreservesAllowlist(t *testing.T) {
 
 	got := filterBlockBaseEnv(environ)
 	want := []string{
+		"BSQ_ROLE=builder",
 		"BSQ_SESSION=dev",
-		"FLIGHTDECK_ROLE=builder",
 		"HOME=/home/alice",
 		"LANG=en_AU.UTF-8",
 		"LC_ALL=en_AU.UTF-8",

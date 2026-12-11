@@ -44,7 +44,7 @@ func TestClipStateDirAndSanitise(t *testing.T) {
 	cases := map[string]string{
 		"":              "default",
 		"  ":            "default",
-		"FD-FlightDeck": "FD-FlightDeck",
+		"BS-FlightDeck": "BS-FlightDeck",
 		"a/b:c d":       "a_b_c_d",
 		"..":            "default",
 		"latest":        "session-latest",
@@ -62,8 +62,8 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 		switch k {
 		case "XDG_STATE_HOME":
 			return xdg
-		case "FLIGHTDECK_SESSION":
-			return "FD-Alpha"
+		case "BSQ_SESSION":
+			return "BS-Alpha"
 		default:
 			return ""
 		}
@@ -78,11 +78,11 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunClip(set): %v", err)
 	}
-	if !strings.Contains(msg, "FD-Alpha") {
+	if !strings.Contains(msg, "BS-Alpha") {
 		t.Fatalf("unexpected set confirmation: %q", msg)
 	}
 
-	sessionPath := filepath.Join(xdg, "bsq", "snippets", "FD-Alpha.txt")
+	sessionPath := filepath.Join(xdg, "bsq", "snippets", "BS-Alpha.txt")
 	gotSession, err := os.ReadFile(sessionPath)
 	if err != nil {
 		t.Fatalf("read session snippet: %v", err)
@@ -102,14 +102,14 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 
 	// Loading a different session falls back to latest.txt.
 	loaded, session, found, err := LoadSnippet(ClipOptions{
-		Session: "FD-Beta",
+		Session: "BS-Beta",
 		Getenv:  env,
 	})
 	if err != nil {
 		t.Fatalf("LoadSnippet fallback: %v", err)
 	}
-	if !found || session != "FD-Beta" || loaded != longCmd {
-		t.Fatalf("LoadSnippet fallback = (%q, %q, %v), want (%q, %q, true)", loaded, session, found, longCmd, "FD-Beta")
+	if !found || session != "BS-Beta" || loaded != longCmd {
+		t.Fatalf("LoadSnippet fallback = (%q, %q, %v), want (%q, %q, true)", loaded, session, found, longCmd, "BS-Beta")
 	}
 }
 
@@ -124,7 +124,7 @@ func TestClipSetFromStdinAndEmptyError(t *testing.T) {
 
 	multi := "echo one\necho two --very-long-flag=value\n"
 	_, err := RunClip(ClipOptions{
-		Session:  "FD-Stdin",
+		Session:  "BS-Stdin",
 		Action:   ClipSet,
 		SetValue: "-",
 		In:       strings.NewReader(multi),
@@ -134,7 +134,7 @@ func TestClipSetFromStdinAndEmptyError(t *testing.T) {
 		t.Fatalf("RunClip(set -): %v", err)
 	}
 
-	got, _, found, err := LoadSnippet(ClipOptions{Session: "FD-Stdin", Getenv: env})
+	got, _, found, err := LoadSnippet(ClipOptions{Session: "BS-Stdin", Getenv: env})
 	if err != nil || !found {
 		t.Fatalf("LoadSnippet: found=%v err=%v", found, err)
 	}
@@ -188,11 +188,11 @@ func TestClipboardSelectionAndOSC52Fallback(t *testing.T) {
 		return ""
 	}
 	longCmd := strings.Repeat("a", 120) + " --flag"
-	if _, _, err := SaveSnippet(ClipOptions{Session: "FD-Copy", Getenv: env}, longCmd); err != nil {
+	if _, _, err := SaveSnippet(ClipOptions{Session: "BS-Copy", Getenv: env}, longCmd); err != nil {
 		t.Fatal(err)
 	}
 	msg, err := RunClip(ClipOptions{
-		Session: "FD-Copy",
+		Session: "BS-Copy",
 		Action:  ClipCopy,
 		Getenv:  env,
 		GOOS:    "darwin",
@@ -218,7 +218,7 @@ func TestClipboardSelectionAndOSC52Fallback(t *testing.T) {
 	// Fallback to OSC 52 when no clipboard binary exists.
 	var out bytes.Buffer
 	msg, err = RunClip(ClipOptions{
-		Session:  "FD-Copy",
+		Session:  "BS-Copy",
 		Action:   ClipCopy,
 		Getenv:   env,
 		GOOS:     "linux",
@@ -245,15 +245,15 @@ func TestRunClipViewInteractive(t *testing.T) {
 		}
 		return ""
 	}
-	cmd := "rex capture -s FD-FlightDeck -b tests --trim"
-	if _, _, err := SaveSnippet(ClipOptions{Session: "FD-View", Getenv: env}, cmd); err != nil {
+	cmd := "rex capture -s BS-FlightDeck -b tests --trim"
+	if _, _, err := SaveSnippet(ClipOptions{Session: "BS-View", Getenv: env}, cmd); err != nil {
 		t.Fatal(err)
 	}
 
 	var copied string
 	var out bytes.Buffer
 	err := RunClipView(ClipOptions{
-		Session: "FD-View",
+		Session: "BS-View",
 		Getenv:  env,
 		GOOS:    "darwin",
 		LookPath: func(bin string) (string, error) {
@@ -277,7 +277,7 @@ func TestRunClipViewInteractive(t *testing.T) {
 	}
 	rendered := out.String()
 	for _, want := range []string{
-		"COMMAND SNIPPET — FD-View",
+		"COMMAND SNIPPET — BS-View",
 		cmd,
 		"[c] copy to clipboard",
 		"[q] close",
@@ -297,8 +297,8 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 
 	// 1. Open new floating clip drawer when none exists.
 	msg, err := RunClipDrawer(ClipOptions{
-		Session: "FD-Clip",
-		SelfBin: "/usr/local/bin/flightdeck",
+		Session: "BS-Clip",
+		SelfBin: "/usr/local/bin/bsq",
 		Workdir: "/tmp/repo",
 		Runner: func(session, method string, payload []byte) ([]byte, error) {
 			calls = append(calls, method)
@@ -319,10 +319,10 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunClipDrawer(open): %v", err)
 	}
-	if !strings.Contains(msg, "layer-clip-1") || newLayerReq.Layout.Block.Label != "clip:FD-Clip" {
+	if !strings.Contains(msg, "layer-clip-1") || newLayerReq.Layout.Block.Label != "clip:BS-Clip" {
 		t.Fatalf("unexpected open result: msg=%q req=%+v", msg, newLayerReq)
 	}
-	if got := strings.Join(newLayerReq.Layout.Block.Options.Command, " "); got != "/usr/local/bin/flightdeck clip --view --session FD-Clip" {
+	if got := strings.Join(newLayerReq.Layout.Block.Options.Command, " "); got != "/usr/local/bin/bsq clip --view --session BS-Clip" {
 		t.Fatalf("unexpected drawer command: %q", got)
 	}
 	if newLayerReq.Bounds != DefaultClipBounds {
@@ -331,11 +331,11 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 
 	// 2. Toggle existing normal drawer -> minimised (never passes focus).
 	msg, err = RunClipDrawer(ClipOptions{
-		Session: "FD-Clip",
+		Session: "BS-Clip",
 		Runner: func(session, method string, payload []byte) ([]byte, error) {
 			switch method {
 			case "session.view":
-				return []byte(`{"session_id":"sid-1","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[{"layer_id":"layer-clip-1","kind":"floating","state":"normal","blocks":[{"block_id":"blk-1","label":"clip:FD-Clip"}]}]}]}`), nil
+				return []byte(`{"session_id":"sid-1","active_window_id":"win-1","windows":[{"window_id":"win-1","layers":[{"layer_id":"layer-clip-1","kind":"floating","state":"normal","blocks":[{"block_id":"blk-1","label":"clip:BS-Clip"}]}]}]}`), nil
 			case "session.set_layer_state":
 				if err := json.Unmarshal(payload, &stateReq); err != nil {
 					t.Fatal(err)
@@ -356,7 +356,7 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 
 	// 3. Close existing drawer with --close.
 	msg, err = RunClipDrawer(ClipOptions{
-		Session: "FD-Clip",
+		Session: "BS-Clip",
 		Action:  ClipClose,
 		Runner: func(session, method string, payload []byte) ([]byte, error) {
 			switch method {
@@ -390,7 +390,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	ts := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
 	wantText := "## Plan\n\nRun `go test ./...` without wrapping."
 	transcript := strings.Join([]string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-ClipLast)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: BS-ClipLast)"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts + `","model":"gemini-4-neon-high","content":"## Plan\n\nRun ` + "`go test ./...`" + ` without wrapping."}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(logsDir, "transcript.jsonl"), []byte(transcript), 0o644); err != nil {
@@ -404,7 +404,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	var copiedName, copiedContent string
 	msg, err := RunClip(ClipOptions{
 		Action:    ClipLastResponse,
-		Session:   "FD-ClipLast",
+		Session:   "BS-ClipLast",
 		Backend:   "agy",
 		BrainDir:  brainDir,
 		ClaudeDir: t.TempDir(),
@@ -430,7 +430,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	if copiedContent != wantText {
 		t.Errorf("copiedContent = %q, want %q", copiedContent, wantText)
 	}
-	if !strings.Contains(msg, "FD-ClipLast") || !strings.Contains(msg, "to clipboard") {
+	if !strings.Contains(msg, "BS-ClipLast") || !strings.Contains(msg, "to clipboard") {
 		t.Errorf("unexpected confirmation message: %q", msg)
 	}
 
@@ -438,7 +438,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	var out bytes.Buffer
 	msg, err = RunClip(ClipOptions{
 		Action:    ClipLastResponse,
-		Session:   "FD-ClipLast",
+		Session:   "BS-ClipLast",
 		Backend:   "agy",
 		BrainDir:  brainDir,
 		ClaudeDir: t.TempDir(),
@@ -486,11 +486,11 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 				copiedPaths = append(copiedPaths, src)
 				if strings.HasSuffix(src, ".out") {
 					if strings.Contains(src, "s1") {
-						return nil, os.WriteFile(dst, []byte("/home/pi/.local/state/flightdeck/snippets/FD-Pi.txt\n"), 0o600)
+						return nil, os.WriteFile(dst, []byte("/home/pi/.local/state/flightdeck/snippets/BS-Pi.txt\n"), 0o600)
 					}
 					return nil, os.WriteFile(dst, []byte("/home/pi/.local/state/flightdeck/snippets\n"), 0o600)
 				}
-				if strings.HasSuffix(src, "/FD-Pi.txt") {
+				if strings.HasSuffix(src, "/BS-Pi.txt") {
 					// Simulate missing session file to exercise latest.txt fallback.
 					return nil, os.ErrNotExist
 				}
@@ -521,7 +521,7 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 
 		msg, err := RunClip(ClipOptions{
 			Action:       ClipSet,
-			Session:      "FD-Pi",
+			Session:      "BS-Pi",
 			Host:         "hobby-pi",
 			SetValue:     remoteSnippet,
 			RemoteClient: client,
@@ -532,14 +532,14 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 		if uploadedStdin != remoteSnippet {
 			t.Fatalf("uploadedStdin = %q, want %q", uploadedStdin, remoteSnippet)
 		}
-		if !strings.Contains(msg, "FD-Pi") {
+		if !strings.Contains(msg, "BS-Pi") {
 			t.Fatalf("unexpected remote set confirmation: %q", msg)
 		}
 
 		var gotCopied string
 		msg, err = RunClip(ClipOptions{
 			Action:       ClipCopy,
-			Session:      "FD-Pi",
+			Session:      "BS-Pi",
 			Host:         "hobby-pi",
 			RemoteClient: client,
 			GOOS:         "darwin",
@@ -592,11 +592,11 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 		fleetRunner := &fakeFleetRunner{
 			hosts: []string{"hobby-pi"},
 			sessions: map[string][]RexSessionInfo{
-				"hobby-pi": {{SessionID: "s-pi", Label: "FD-PiApp"}},
+				"hobby-pi": {{SessionID: "s-pi", Label: "BS-PiApp"}},
 			},
 			remoteMeta: map[string]map[string]SessionMeta{
 				"hobby-pi": {
-					"FD-PiApp": {Session: "FD-PiApp", Project: "Pi", Role: "orchestrator", Workspace: "/home/pi/app"},
+					"BS-PiApp": {Session: "BS-PiApp", Project: "Pi", Role: "orchestrator", Workspace: "/home/pi/app"},
 				},
 			},
 		}
@@ -604,7 +604,7 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 		var gotCopied string
 		msg, err := RunClip(ClipOptions{
 			Action:       ClipLastResponse,
-			Session:      "FD-PiApp",
+			Session:      "BS-PiApp",
 			Backend:      "agy",
 			RemoteClient: client,
 			FleetRunner:  fleetRunner,
@@ -625,7 +625,7 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 		if !strings.Contains(msg, "hobby-pi") {
 			t.Fatalf("expected host in confirmation message, got %q", msg)
 		}
-		if !strings.Contains(remoteCmd, "flightdeck clip --last-response --stdout") || !strings.Contains(remoteCmd, "--session 'FD-PiApp'") {
+		if !strings.Contains(remoteCmd, "bsq clip --last-response --stdout") || !strings.Contains(remoteCmd, "--session 'BS-PiApp'") {
 			t.Fatalf("unexpected remote command: %s", remoteCmd)
 		}
 		if strings.Contains(remoteCmd, "--workdir") {

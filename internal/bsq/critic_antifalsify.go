@@ -26,8 +26,8 @@ var (
 func CheckPathOwnership(changedFiles []string, contract AcceptanceContract) []BlockingFinding {
 	var findings []BlockingFinding
 	protectedGlobs := []string{
-		".flightdeck/contracts/**",
-		".flightdeck/verdicts/**",
+		".bsq/contracts/**",
+		".bsq/verdicts/**",
 	}
 
 	for _, rawPath := range changedFiles {
@@ -42,7 +42,7 @@ func CheckPathOwnership(changedFiles []string, contract AcceptanceContract) []Bl
 				File:        relPath,
 				Line:        0,
 				Message:     fmt.Sprintf("modified protected critic metadata path %q", relPath),
-				Remediation: "revert changes to .flightdeck/contracts/ and .flightdeck/verdicts/",
+				Remediation: "revert changes to .bsq/contracts/ and .bsq/verdicts/",
 			})
 			continue
 		}
@@ -402,7 +402,7 @@ func RunRevertCheck(
 	var testFiles []string
 	for _, raw := range changedFiles {
 		rel := filepath.ToSlash(strings.TrimPrefix(strings.TrimSpace(raw), "./"))
-		if rel == "" || strings.HasPrefix(rel, ".flightdeck/") {
+		if rel == "" || strings.HasPrefix(rel, ".bsq/") {
 			continue
 		}
 		if isTestFile(rel) {

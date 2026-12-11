@@ -168,18 +168,7 @@ func SecretEnvPath(session string, getenv func(string) string) (string, error) {
 	if runtimeDir == "" {
 		return "", errors.New("XDG_RUNTIME_DIR is not set")
 	}
-	bsqPath := filepath.Join(runtimeDir, "bsq", "secrets", cleanSession+".env")
-	if _, err := os.Lstat(bsqPath); err == nil {
-		return bsqPath, nil
-	} else if !os.IsNotExist(err) {
-		return bsqPath, nil
-	}
-
-	legacyPath := filepath.Join(runtimeDir, "flightdeck", "secrets", cleanSession+".env")
-	if _, err := os.Lstat(legacyPath); err == nil {
-		return legacyPath, nil
-	}
-	return bsqPath, nil
+	return filepath.Join(runtimeDir, "bsq", "secrets", cleanSession+".env"), nil
 }
 
 // LoadSessionSecrets loads secrets from explicitPath when non-empty, or from

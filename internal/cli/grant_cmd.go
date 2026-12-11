@@ -21,7 +21,7 @@ func grantUsage(w io.Writer) {
 
 Subcommands:
   init-key  Initialise or verify the host-scoped HMAC signing key (--key <path>, --workdir <dir>)
-  issue     Sign and write .flightdeck/worktree-grant.json (--worktree <dir> --role <builder|critic|cto> --task <id> --agent <id>)
+  issue     Sign and write .bsq/worktree-grant.json (--worktree <dir> --role <builder|critic|cto> --task <id> --agent <id>)
   verify    Verify a signed worktree grant (--worktree <dir>, --cwd <dir>, --key <path>, --json)
   show      Display a worktree grant manifest (--worktree <dir>, --json)`)
 }
@@ -53,7 +53,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 
 		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), strings.TrimSpace(*workdirFlag), os.Getenv)
 		if _, err := bsq.LoadOrCreateGrantKey(keyPath); err != nil {
-			fmt.Fprintf(stderr, "flightdeck grant init-key: %v\n", err)
+			fmt.Fprintf(stderr, "bsq grant init-key: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "Grant key ready: %s\n", keyPath)
@@ -66,8 +66,8 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		roleFlag := fs.String("role", "", "agent role: builder, critic, or cto (required)")
 		taskFlag := fs.String("task", "", "task ID (required)")
 		agentFlag := fs.String("agent", "", "agent ID (required)")
-		runFlag := fs.String("run", "", "run ID (defaults to FLIGHTDECK_RUN_ID or generated ID)")
-		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session name")
+		runFlag := fs.String("run", "", "run ID (defaults to BSQ_RUN_ID or generated ID)")
+		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "BorderSquirrel session name")
 		criticFlag := fs.String("critic", "", "optional critic ID")
 		allowFlag := fs.String("allow", "", "comma-separated allowed file globs")
 		denyFlag := fs.String("deny", "", "comma-separated denied file globs")
@@ -82,24 +82,24 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		taskID := strings.TrimSpace(*taskFlag)
 		agentID := strings.TrimSpace(*agentFlag)
 		if worktree == "" || role == "" || taskID == "" || agentID == "" {
-			fmt.Fprintln(stderr, "flightdeck grant issue: --worktree, --role, --task, and --agent are required")
+			fmt.Fprintln(stderr, "bsq grant issue: --worktree, --role, --task, and --agent are required")
 			return 2
 		}
 		switch role {
 		case bsq.RoleBuilder, bsq.RoleCritic, bsq.RoleCTO:
 		default:
-			fmt.Fprintf(stderr, "flightdeck grant issue: invalid role %q (want builder, critic, or cto)\n", role)
+			fmt.Fprintf(stderr, "bsq grant issue: invalid role %q (want builder, critic, or cto)\n", role)
 			return 2
 		}
 		if *ttlFlag <= 0 {
-			fmt.Fprintln(stderr, "flightdeck grant issue: --ttl must be > 0")
+			fmt.Fprintln(stderr, "bsq grant issue: --ttl must be > 0")
 			return 2
 		}
 
 		now := time.Now().UTC()
 		runID := strings.TrimSpace(*runFlag)
 		if runID == "" {
-			runID = bsq.LookupEnvDual(nil, "FLIGHTDECK_RUN_ID")
+			runID = bsq.LookupEnv(nil, "BSQ_RUN_ID")
 		}
 		if runID == "" {
 			runID = "run-" + strconv.FormatInt(now.UnixNano(), 10)
@@ -112,7 +112,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktree, os.Getenv)
 		key, err := bsq.LoadOrCreateGrantKey(keyPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "flightdeck grant issue: %v\n", err)
+			fmt.Fprintf(stderr, "bsq grant issue: %v\n", err)
 			return 1
 		}
 
@@ -131,7 +131,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		grantPath, err := bsq.WriteWorktreeGrant(worktree, grant, key)
 		if err != nil {
-			fmt.Fprintf(stderr, "flightdeck grant issue: %v\n", err)
+			fmt.Fprintf(stderr, "bsq grant issue: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "Issued grant: %s (role=%s task=%s agent=%s)\n", grantPath, role, taskID, agentID)
@@ -198,16 +198,16 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		grantPath, ok := bsq.FindWorktreeGrant(searchDir)
 		if !ok {
-			fmt.Fprintf(stderr, "flightdeck grant show: no %s found from %q\n", bsq.WorktreeGrantRelPath, searchDir)
+			fmt.Fprintf(stderr, "bsq grant show: no %s found from %q\n", bsq.WorktreeGrantRelPath, searchDir)
 			return 1
 		}
 		grant, err := readGrantFile(grantPath)
 		if err != nil {
-			fmt.Fprintf(stderr, "flightdeck grant show: %v\n", err)
+			fmt.Fprintf(stderr, "bsq grant show: %v\n", err)
 			return 1
 		}
 		if *jsonOut {
-			return writeJSON(stdout, stderr, "flightdeck grant show", grant)
+			return writeJSON(stdout, stderr, "bsq grant show", grant)
 		}
 		fmt.Fprintf(stdout, "Grant: %s\nRole: %s\nTask: %s\nAgent: %s\nSession: %s\nRun: %s\nWorktree: %s\nAllowed: %s\nDenied: %s\nExpires: %s\n",
 			grantPath, grant.Role, grant.TaskID, grant.AgentID, grant.Session, grant.RunID,
@@ -271,7 +271,7 @@ func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath str
 		if verifyErr != nil {
 			payload.Error = verifyErr.Error()
 		}
-		code := writeJSON(stdout, stderr, "flightdeck grant verify", payload)
+		code := writeJSON(stdout, stderr, "bsq grant verify", payload)
 		if code != 0 {
 			return code
 		}
@@ -281,7 +281,7 @@ func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath str
 		return 0
 	}
 	if verifyErr != nil {
-		fmt.Fprintf(stderr, "flightdeck grant verify: INVALID: %v\n", verifyErr)
+		fmt.Fprintf(stderr, "bsq grant verify: INVALID: %v\n", verifyErr)
 		return 1
 	}
 	fmt.Fprintf(stdout, "Grant valid: %s (role=%s task=%s agent=%s expires=%s)\n",

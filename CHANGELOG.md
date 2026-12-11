@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-11
+
+### Added
+- **Default Pure PM Mode & Codified Project Teams (`#203`)**:
+  - Switched `bsq up` to default to Pure PM mode (`--pm=true`, launching `BS-PM-<project>` with `orchestrator`, `fleet`, and 50/50 `prs | issues`), while keeping `--standalone` / `--pm=false` / `BSQ_UP_STANDALONE=true` for standalone `BS-<repo>` sessions.
+  - Added codified project team rosters (`~/.config/bsq/projects/<project>.env` with `BSQ_TEAM_<N>`, `mode=always_on|on_demand`, `acorn`, and project-wide defaults) plus idempotent restore and safe non-agent pane refresh (`bsq up --refresh`).
+- **GitHub App Auth Everywhere & `bsq gh` (`#204`)**:
+  - Extended scoped GitHub App token minting across all GitHub operations and added `bsq gh` and `bsq git-credential`, falling back automatically to local `gh` CLI auth when unconfigured.
+- **Declarative `bsq backfill` & PWA Governance Viewer (`#205`)**:
+  - Added `bsq backfill --acorn <name>` for Acorn-guided `FR`/`NFR`/`ADR`/`SDR` documentation backfill and a read-only **Governance** viewer (`/api/governance` & `/api/governance/doc`) in the PWA.
+- **Event-Driven Rex & On-Demand Specialists (`#201`)**:
+  - Added event-driven `rex events --json` subscriptions in `bsq dash` with automatic `--interval` polling fallback, plus milestone-driven summon (`bsq up --member <name>`) and idempotent tab retirement for `on_demand` specialists.
+- **Mechanical Post-Merge Cleanup & Signed Leases (`#212`)**:
+  - Added signed worktree leases and mechanical post-merge cleanup for completed builder worktrees and branches.
+- **Stall Detection, Bounded Auto-Nudge & Post-Reset Auto-Resume (`#222`)**:
+  - Added `BSQ_STALL_TIMEOUT` stall detection with bounded auto-nudge for stalled workers and post-reset auto-resume following `bsq reset`.
+
+### Changed
+- **Clean BSQ Cutover (`#209`)**:
+  - Completed the clean cutover to `bsq`, `BSQ_*`, `bsq.env`, `.bsq/`, `BS-` / `BS-PM-`, `bsq-cos.md` / `bsq-pm.md`, and `bordersquirrel.lua` exclusively, removing legacy `flightdeck` runtime shims, `flightdeck.lua`, and `flightdeck_*` Rex palette aliases.
+
+### Migration Note (`v1.1.0`)
+- Re-run `bsq install` to switch to `bsq-cos.md` / `bsq-pm.md` and remove legacy rules.
+- Rename `.flightdeck.env` to `bsq.env` in repositories.
+- Remove stale `~/.local/state/flightdeck`, `~/.config/flightdeck`, `.flightdeck/`, and `.env.flightdeck` directories/files.
+- Update `~/.config/rex/init.lua` to `require("bordersquirrel")` (stale `flightdeck.lua` shims are removed automatically by `bsq install`).
+
 ## [1.0.0-rc2] - 2026-12-10
 
 ### Added

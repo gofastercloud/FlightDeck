@@ -155,7 +155,7 @@ func TestHookSessionStart_AcornPersonaOverlayAndZeroPollution(t *testing.T) {
 	// Zero-pollution when BSQ_ACORN unset (builder role -> "{}").
 	var outZero bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &outZero, "/dev/null", testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": "builder",
+		"BSQ_ROLE": "builder",
 	}))
 	if outZero.String() != "{}\n" {
 		t.Fatalf("expected \"{}\" when BSQ_ACORN unset, got %q", outZero.String())
@@ -164,8 +164,8 @@ func TestHookSessionStart_AcornPersonaOverlayAndZeroPollution(t *testing.T) {
 	// Orchestrator (CoS) receives "cos" persona overlay.
 	var outCoS bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &outCoS, "/dev/null", testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
 		EnvOrgPackDir:        orgDir,
 		EnvAcorn:             "doc-writer",
 	}))
@@ -176,7 +176,7 @@ func TestHookSessionStart_AcornPersonaOverlayAndZeroPollution(t *testing.T) {
 	// Builder receives "builder" persona overlay.
 	var outBuilder bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &outBuilder, "/dev/null", testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": "builder",
+		"BSQ_ROLE": "builder",
 		EnvOrgPackDir:     orgDir,
 		EnvAcorn:          "doc-writer",
 	}))
@@ -187,7 +187,7 @@ func TestHookSessionStart_AcornPersonaOverlayAndZeroPollution(t *testing.T) {
 	// Missing persona for CTO is silently ignored ("{}").
 	var outCTO bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &outCTO, "/dev/null", testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": "cto",
+		"BSQ_ROLE": "cto",
 		EnvOrgPackDir:     orgDir,
 		EnvAcorn:          "doc-writer",
 	}))
@@ -198,7 +198,7 @@ func TestHookSessionStart_AcornPersonaOverlayAndZeroPollution(t *testing.T) {
 	// Failed acorn load emits warning note.
 	var outWarn bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &outWarn, "/dev/null", testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": "builder",
+		"BSQ_ROLE": "builder",
 		EnvAcorn:          "nonexistent-acorn",
 	}))
 	if !strings.Contains(outWarn.String(), "Warning: Acorn cartridge") {

@@ -5,7 +5,6 @@
 --   local bsq = require("bordersquirrel")
 --   bsq.set_resume_dir("~/Code")
 --   bsq.set_leader("ctrl+alt+d")
--- Legacy require("flightdeck") is also supported via the compatibility shim.
 
 local M = {}
 
@@ -14,7 +13,7 @@ local current_leader = "ctrl+alt+d"
 local current_resume_dir = nil
 
 local function is_managed_session(lbl)
-  return type(lbl) == "string" and (string.sub(lbl, 1, 3) == "BS-" or string.sub(lbl, 1, 3) == "FD-")
+  return type(lbl) == "string" and string.sub(lbl, 1, 3) == "BS-"
 end
 
 local function build_resume_trust_cfg(bin, dir)
@@ -51,7 +50,6 @@ end
 
 local function apply_resume_trust(dir)
   rex.set("resume.trust.bordersquirrel", build_resume_trust_cfg("bsq", dir))
-  rex.set("resume.trust.flightdeck", build_resume_trust_cfg("flightdeck", dir))
 end
 
 -- Initialise Program Resume trust rules on module load.
@@ -85,7 +83,7 @@ local function resolve_session_env()
   if s ~= nil and s ~= "" then
     return s
   end
-  return os.getenv("FLIGHTDECK_SESSION")
+  return nil
 end
 
 local function active_window(view)
@@ -431,40 +429,23 @@ local function launch_workspace(yolo, ctx)
   local base = string.match(dir, "([^/]+)/*$")
   local updated = rex.call("session.list", {})
   if updated and updated.sessions then
-    local fallback_sid = nil
     for _, s in ipairs(updated.sessions) do
       local lbl = s.label or ""
       if base and lbl == ("BS-" .. base) then
         rex.client.queue("session.select", { session_id = s.session_id })
         return
       end
-      if base and lbl == ("FD-" .. base) and not fallback_sid then
-        fallback_sid = s.session_id
-      end
-    end
-    if fallback_sid then
-      rex.client.queue("session.select", { session_id = fallback_sid })
-      return
     end
   end
 end
 
 local action_handlers = {}
 
-local function register_action(spec, legacy_name)
+local function register_action(spec)
   if spec and spec.name and spec.run then
     action_handlers[spec.name] = spec.run
   end
   rex.action(spec)
-  if legacy_name and legacy_name ~= "" then
-    action_handlers[legacy_name] = spec.run
-    rex.action({
-      name = legacy_name,
-      title = spec.title .. " (Legacy Alias)",
-      category = "FlightDeck (Legacy)",
-      run = spec.run,
-    })
-  end
 end
 
 register_action({
@@ -569,7 +550,7 @@ register_action({
       end
     end
   end,
-}, "flightdeck_escalations")
+})
 
 register_action({
   name = "bordersquirrel_workspaces",
@@ -619,7 +600,7 @@ register_action({
 
     rex.client.queue("session.select", { session_id = choice })
   end,
-}, "flightdeck_workspaces")
+})
 
 register_action({
   name = "bordersquirrel_launch_yolo",
@@ -628,7 +609,7 @@ register_action({
   run = function(ctx)
     launch_workspace(true, ctx)
   end,
-}, "flightdeck_launch_yolo")
+})
 
 register_action({
   name = "bordersquirrel_refresh_tests",
@@ -637,7 +618,7 @@ register_action({
   run = function()
     refresh_pane("tests")
   end,
-}, "flightdeck_refresh_tests")
+})
 
 register_action({
   name = "bordersquirrel_refresh_prs",
@@ -646,7 +627,7 @@ register_action({
   run = function()
     refresh_pane("prs")
   end,
-}, "flightdeck_refresh_prs")
+})
 
 register_action({
   name = "bordersquirrel_refresh_issues",
@@ -655,7 +636,7 @@ register_action({
   run = function()
     refresh_pane("issues")
   end,
-}, "flightdeck_refresh_issues")
+})
 
 register_action({
   name = "bordersquirrel_refresh_all",
@@ -666,7 +647,7 @@ register_action({
     refresh_pane("prs")
     refresh_pane("issues")
   end,
-}, "flightdeck_refresh_all")
+})
 
 register_action({
   name = "bordersquirrel_review_toggle",
@@ -731,7 +712,7 @@ register_action({
       },
     })
   end,
-}, "flightdeck_review_toggle")
+})
 
 register_action({
   name = "bordersquirrel_review_close",
@@ -744,7 +725,7 @@ register_action({
       rex.session.close_layer({ layer_id = layer.layer_id })
     end
   end,
-}, "flightdeck_review_close")
+})
 
 register_action({
   name = "bordersquirrel_rotate_cto",
@@ -768,7 +749,7 @@ register_action({
     local msg = "Rotate the CTO worker cleanly: kill the current cto worker and spawn a fresh " .. next_cto .. " worker."
     send_terminal_input(nil, orch_id, msg)
   end,
-}, "flightdeck_rotate_cto")
+})
 
 register_action({
   name = "bordersquirrel_clip_drawer",
@@ -797,8 +778,6 @@ register_action({
     if active_win and active_win.label and active_win.label ~= "" and active_win.label ~= session_label then
       if is_managed_session(active_win.label) then
         snippet_session = active_win.label
-      elseif type(session_label) == "string" and string.sub(session_label, 1, 3) == "FD-" then
-        snippet_session = "FD-" .. active_win.label
       else
         snippet_session = "BS-" .. active_win.label
       end
@@ -836,7 +815,7 @@ register_action({
       },
     })
   end,
-}, "flightdeck_clip_drawer")
+})
 
 register_action({
   name = "bordersquirrel_fleet_board",
@@ -880,7 +859,7 @@ register_action({
       },
     })
   end,
-}, "flightdeck_fleet_board")
+})
 
 register_action({
   name = "bordersquirrel_clip_last_response",
@@ -912,7 +891,7 @@ register_action({
     end
     rex.exec(cmd, { timeout = 10 })
   end,
-}, "flightdeck_clip_last_response")
+})
 
 register_action({
   name = "bordersquirrel_reset_orchestrator",
@@ -938,7 +917,7 @@ register_action({
     table.insert(inner_cmd, "orchestrator")
     rex.exec(build_rex_cmd(remote_host, session_label, inner_cmd), { timeout = 15 })
   end,
-}, "flightdeck_reset_orchestrator")
+})
 
 register_action({
   name = "bordersquirrel_promote_project",
@@ -989,17 +968,16 @@ register_action({
     local updated = rex.call("session.list", {})
     if updated and updated.sessions then
       local bs_pm_label = "BS-PM-" .. project
-      local fd_pm_label = "FD-PM-" .. project
       for _, s in ipairs(updated.sessions) do
         local lbl = s.label or ""
-        if lbl == bs_pm_label or lbl == fd_pm_label then
+        if lbl == bs_pm_label then
           rex.client.queue("session.select", { session_id = s.session_id })
           return
         end
       end
     end
   end,
-}, "flightdeck_promote_project")
+})
 
 local shortcuts = {
   { key = "a", action = "bordersquirrel_escalations", desc = "Review / approve escalations", icon = "star" },
@@ -1044,7 +1022,7 @@ register_action({
       handler(ctx)
     end
   end,
-}, "flightdeck_shortcuts")
+})
 
 local function bind_mode_keys(mode_name)
   rex.mode(mode_name, { exclusive = true })
@@ -1067,9 +1045,8 @@ local function bind_mode_keys(mode_name)
   rex.bind(mode_name .. "/escape", "client.mode.exit")
 end
 
--- Exclusive leader key mode for BorderSquirrel actions (plus legacy flightdeck mode).
+-- Exclusive leader key mode for BorderSquirrel actions.
 bind_mode_keys("bordersquirrel")
 rex.bind(current_leader, "client.mode.enter", { name = "bordersquirrel", once = true })
-bind_mode_keys("flightdeck")
 
 return M

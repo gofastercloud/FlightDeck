@@ -19,7 +19,7 @@ import (
 const (
 	portLeasesFileName = "port-leases.json"
 	portLeasesLockName = "port-leases.lock"
-	envFlightdeckFile  = ".env.flightdeck"
+	envBSQFile         = ".env.bsq"
 )
 
 // PortLease records a contiguous TCP port-block lease and associated scratch
@@ -155,7 +155,7 @@ func isProtectedPGID(pgid int, protected []int) bool {
 
 func withPortLeasesLock(stateDir string, how int, fn func(leasesPath string) error) error {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
-		return fmt.Errorf("create flightdeck state dir %q: %w", stateDir, err)
+		return fmt.Errorf("create bsq state dir %q: %w", stateDir, err)
 	}
 	lockPath := filepath.Join(stateDir, portLeasesLockName)
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
@@ -433,16 +433,16 @@ func ScratchDirForLease(lease PortLease, scratchRoot string) string {
 	return filepath.Join(root, SanitiseSessionName(lease.Session), strconv.Itoa(lease.Slot))
 }
 
-// PortLeaseEnvMap builds the canonical FlightDeck port and scratch environment
+// PortLeaseEnvMap builds the canonical BorderSquirrel port and scratch environment
 // map for a leased worktree slot.
 func PortLeaseEnvMap(lease PortLease, scratchRoot string) map[string]string {
 	return map[string]string{
-		"FLIGHTDECK_WORKTREE_SLOT": strconv.Itoa(lease.Slot),
-		"FLIGHTDECK_PORT_BASE":     strconv.Itoa(lease.BasePort),
-		"FLIGHTDECK_PORT_HTTP":     strconv.Itoa(lease.BasePort + 0),
-		"FLIGHTDECK_PORT_MCP":      strconv.Itoa(lease.BasePort + 1),
-		"FLIGHTDECK_PORT_METRICS":  strconv.Itoa(lease.BasePort + 2),
-		"FLIGHTDECK_SCRATCH_DIR":   ScratchDirForLease(lease, scratchRoot),
+		"BSQ_WORKTREE_SLOT": strconv.Itoa(lease.Slot),
+		"BSQ_PORT_BASE":     strconv.Itoa(lease.BasePort),
+		"BSQ_PORT_HTTP":     strconv.Itoa(lease.BasePort + 0),
+		"BSQ_PORT_MCP":      strconv.Itoa(lease.BasePort + 1),
+		"BSQ_PORT_METRICS":  strconv.Itoa(lease.BasePort + 2),
+		"BSQ_SCRATCH_DIR":   ScratchDirForLease(lease, scratchRoot),
 	}
 }
 
@@ -451,7 +451,7 @@ func shellSingleQuote(val string) string {
 }
 
 // FormatClaudeEnvExports renders envMap as deterministic POSIX `export KEY='val'`
-// lines suitable for $CLAUDE_ENV_FILE and .env.flightdeck.
+// lines suitable for $CLAUDE_ENV_FILE and .env.bsq.
 func FormatClaudeEnvExports(envMap map[string]string) string {
 	if len(envMap) == 0 {
 		return ""
@@ -473,14 +473,14 @@ func FormatClaudeEnvExports(envMap map[string]string) string {
 	return b.String()
 }
 
-// WriteWorktreeEnvFile writes <worktreeRoot>/.env.flightdeck with 0640 permissions
-// and registers .env.flightdeck in Git's info/exclude via `git rev-parse --git-path info/exclude`.
+// WriteWorktreeEnvFile writes <worktreeRoot>/.env.bsq with 0640 permissions
+// and registers .env.bsq in Git's info/exclude via `git rev-parse --git-path info/exclude`.
 func WriteWorktreeEnvFile(worktreeRoot string, envMap map[string]string) (string, error) {
 	root := strings.TrimSpace(worktreeRoot)
 	if root == "" {
 		return "", fmt.Errorf("worktreeRoot must not be empty")
 	}
-	envPath := filepath.Join(root, envFlightdeckFile)
+	envPath := filepath.Join(root, envBSQFile)
 	content := FormatClaudeEnvExports(envMap)
 
 	if err := os.WriteFile(envPath, []byte(content), 0640); err != nil {
@@ -489,7 +489,7 @@ func WriteWorktreeEnvFile(worktreeRoot string, envMap map[string]string) (string
 	if err := os.Chmod(envPath, 0640); err != nil {
 		return "", fmt.Errorf("chmod %q: %w", envPath, err)
 	}
-	if err := ensureEnvGitExclude(root, envFlightdeckFile); err != nil {
+	if err := ensureEnvGitExclude(root, envBSQFile); err != nil {
 		return "", err
 	}
 	return envPath, nil

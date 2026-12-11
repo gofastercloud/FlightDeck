@@ -161,15 +161,15 @@ func BuildRecoveryBriefing(opts RecoveryBriefingOptions) RecoveryBriefing {
 }
 
 // BriefingPath returns the worktree-local path for a pane's recovery briefing:
-// <workdir>/.flightdeck/reset-briefing-<sanitised-pane>.md.
+// <workdir>/.bsq/reset-briefing-<sanitised-pane>.md.
 func BriefingPath(workdir, pane string) string {
 	sanitised := sanitisePaneName(pane)
 	return ResolveRepoStatePath(workdir, "reset-briefing-"+sanitised+".md")
 }
 
 // WriteRecoveryBriefing atomically writes a RecoveryBriefing to
-// <workdir>/.flightdeck/reset-briefing-<sanitised-pane>.md (mode 0640) and
-// best-effort excludes .flightdeck/ via git info/exclude.
+// <workdir>/.bsq/reset-briefing-<sanitised-pane>.md (mode 0640) and
+// best-effort excludes .bsq/ via git info/exclude.
 func WriteRecoveryBriefing(workdir, pane string, b RecoveryBriefing) (string, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return "", fmt.Errorf("workdir is required to write recovery briefing")
@@ -213,7 +213,7 @@ func WriteRecoveryBriefing(workdir, pane string, b RecoveryBriefing) (string, er
 	cleanup = false
 
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	return target, nil
 }
 

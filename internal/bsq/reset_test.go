@@ -84,7 +84,7 @@ func TestRunReset_DefaultsToOrchestrator_AgyCoSYOLO(t *testing.T) {
 		Session:  "FD-Demo",
 		StateDir: stateDir,
 		HomeDir:  homeDir,
-		SelfBin:  "/usr/local/bin/flightdeck",
+		SelfBin:  "/usr/local/bin/bsq",
 		Runner:   runner,
 	})
 	if err != nil {
@@ -105,15 +105,15 @@ func TestRunReset_DefaultsToOrchestrator_AgyCoSYOLO(t *testing.T) {
 		}
 	}
 	for _, wantEnv := range []string{
-		"FLIGHTDECK_BACKEND=agy",
-		"FLIGHTDECK_COS_MODEL=custom-cos",
-		"FLIGHTDECK_CTO_MODEL=custom-cto",
-		"FLIGHTDECK_MERGE_POLICY=auto",
-		"FLIGHTDECK_PROJECT=DemoProj",
-		"FLIGHTDECK_ROLE=orchestrator",
-		"FLIGHTDECK_SESSION=FD-Demo",
-		"FLIGHTDECK_WORKER_MODEL=custom-worker",
-		"FLIGHTDECK_YOLO=1",
+		"BSQ_BACKEND=agy",
+		"BSQ_COS_MODEL=custom-cos",
+		"BSQ_CTO_MODEL=custom-cto",
+		"BSQ_MERGE_POLICY=auto",
+		"BSQ_PROJECT=DemoProj",
+		"BSQ_ROLE=orchestrator",
+		"BSQ_SESSION=FD-Demo",
+		"BSQ_WORKER_MODEL=custom-worker",
+		"BSQ_YOLO=1",
 	} {
 		if !slices.Contains(flags, wantEnv) {
 			t.Errorf("spawn flags missing env %q: %v", wantEnv, flags)
@@ -150,7 +150,7 @@ func TestRunReset_ClaudeCoSAndPM(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset: %v", err)
@@ -196,15 +196,15 @@ func TestRunReset_ClaudeCoSAndPM(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset pm orchestrator: %v", err)
 		}
 
 		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
-		if !slices.Contains(flags, "FLIGHTDECK_ROLE=pm") {
-			t.Errorf("expected FLIGHTDECK_ROLE=pm in flags: %v", flags)
+		if !slices.Contains(flags, "BSQ_ROLE=pm") {
+			t.Errorf("expected BSQ_ROLE=pm in flags: %v", flags)
 		}
 		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
 			t.Errorf("expected --dangerously-skip-permissions in claude PM cmd: %v", cmd)
@@ -262,8 +262,8 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 				t.Errorf("utility block %s must spawn with --focus=false: %v", tc.block, flags)
 			}
 			for _, f := range flags {
-				if strings.HasPrefix(f, "FLIGHTDECK_RESET_BRIEFING=") {
-					t.Errorf("utility block %s must not inject FLIGHTDECK_RESET_BRIEFING: %v", tc.block, flags)
+				if strings.HasPrefix(f, "BSQ_RESET_BRIEFING=") || strings.HasPrefix(f, "BSQ_RESET_BRIEFING=") {
+					t.Errorf("utility block %s must not inject BSQ_RESET_BRIEFING: %v", tc.block, flags)
 				}
 			}
 			if !slices.Contains(flags, "--label") || !slices.Contains(flags, tc.block) {
@@ -280,13 +280,13 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 
 func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
 	for _, k := range []string{
-		"FLIGHTDECK_YOLO", "BSQ_YOLO",
-		"FLIGHTDECK_ACORN", "BSQ_ACORN",
-		"FLIGHTDECK_BACKEND", "BSQ_BACKEND",
-		"FLIGHTDECK_MERGE_POLICY", "BSQ_MERGE_POLICY",
-		"FLIGHTDECK_COS_MODEL", "BSQ_COS_MODEL",
-		"FLIGHTDECK_CTO_MODEL", "BSQ_CTO_MODEL",
-		"FLIGHTDECK_WORKER_MODEL", "BSQ_WORKER_MODEL",
+		"BSQ_YOLO",
+		"BSQ_ACORN",
+		"BSQ_BACKEND",
+		"BSQ_MERGE_POLICY",
+		"BSQ_COS_MODEL",
+		"BSQ_CTO_MODEL",
+		"BSQ_WORKER_MODEL",
 	} {
 		t.Setenv(k, "")
 	}
@@ -312,22 +312,22 @@ func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
 	}
 
 	flags, cmd := splitCmdFromArgs(runner.spawnArgs)
-	if !slices.Contains(flags, "FLIGHTDECK_BACKEND=agy") {
+	if !slices.Contains(flags, "BSQ_BACKEND=agy") {
 		t.Errorf("expected default agy backend in flags: %v", flags)
 	}
 	defCos, _, _ := DefaultModelsForBackend(BackendAgy)
-	if !slices.Contains(flags, "FLIGHTDECK_COS_MODEL="+defCos) {
+	if !slices.Contains(flags, "BSQ_COS_MODEL="+defCos) {
 		t.Errorf("expected default CoS model %q in flags: %v", defCos, flags)
 	}
-	if !slices.Contains(flags, "FLIGHTDECK_MERGE_POLICY=auto") {
+	if !slices.Contains(flags, "BSQ_MERGE_POLICY=auto") {
 		t.Errorf("expected default merge policy auto in flags: %v", flags)
 	}
 	wantCmd := []string{"agy", "--model", defCos}
 	if !slices.Equal(cmd, wantCmd) {
 		t.Errorf("cmd = %v, want %v", cmd, wantCmd)
 	}
-	if slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
-		t.Errorf("legacy metadata without yolo should not set FLIGHTDECK_YOLO=1: %v", flags)
+	if slices.Contains(flags, "BSQ_YOLO=1") {
+		t.Errorf("legacy metadata without yolo should not set BSQ_YOLO=1: %v", flags)
 	}
 }
 
@@ -359,25 +359,25 @@ func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset agy pm: %v", err)
 		}
 
 		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
-		if !slices.Contains(flags, "FLIGHTDECK_ROLE=pm") {
-			t.Errorf("expected FLIGHTDECK_ROLE=pm in flags: %v", flags)
+		if !slices.Contains(flags, "BSQ_ROLE=pm") {
+			t.Errorf("expected BSQ_ROLE=pm in flags: %v", flags)
 		}
-		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
-			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		if !slices.Contains(flags, "BSQ_YOLO=1") {
+			t.Errorf("expected BSQ_YOLO=1 in flags: %v", flags)
 		}
 		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
 			t.Errorf("expected --dangerously-skip-permissions in agy PM cmd: %v", cmd)
 		}
 	})
 
-	t.Run("legacy metadata combined with FLIGHTDECK_YOLO env", func(t *testing.T) {
+	t.Run("legacy metadata combined with BSQ_YOLO env", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 		stateDir := t.TempDir()
 		homeDir := t.TempDir()
@@ -393,10 +393,10 @@ func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
 			Session:  "FD-Legacy",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 			Getenv: func(k string) string {
-				if k == "FLIGHTDECK_YOLO" {
+				if k == "BSQ_YOLO" {
 					return "1"
 				}
 				return ""
@@ -406,8 +406,8 @@ func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
 		}
 
 		flags, cmd := splitCmdFromArgs(runner.spawnArgs)
-		if !slices.Contains(flags, "FLIGHTDECK_YOLO=1") {
-			t.Errorf("expected FLIGHTDECK_YOLO=1 in flags: %v", flags)
+		if !slices.Contains(flags, "BSQ_YOLO=1") {
+			t.Errorf("expected BSQ_YOLO=1 in flags: %v", flags)
 		}
 		if !slices.Contains(cmd, "--dangerously-skip-permissions") {
 			t.Errorf("expected --dangerously-skip-permissions in cmd: %v", cmd)
@@ -424,7 +424,8 @@ func TestRunReset_Errors(t *testing.T) {
 	})
 
 	t.Run("missing session", func(t *testing.T) {
-		t.Setenv("FLIGHTDECK_SESSION", "")
+		t.Setenv("BSQ_SESSION", "")
+		t.Setenv("BSQ_SESSION", "")
 		err := RunReset(ResetOptions{})
 		if err == nil || !strings.Contains(err.Error(), "session name is required") {
 			t.Fatalf("expected missing session error, got %v", err)
@@ -500,7 +501,7 @@ func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
 		StateDir:     stateDir,
 		PortStateDir: portStateDir,
 		HomeDir:      homeDir,
-		SelfBin:      "flightdeck",
+		SelfBin:      "bsq",
 		Runner:       runner,
 		Reason:       "manual_reset",
 		WaveID:       "wave-3",
@@ -530,8 +531,8 @@ func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
 	}
 
 	flags, _ := splitCmdFromArgs(runner.spawnArgs)
-	if !slices.Contains(flags, "FLIGHTDECK_RESET_BRIEFING="+wantPath) {
-		t.Errorf("expected FLIGHTDECK_RESET_BRIEFING=%s in spawn flags: %v", wantPath, flags)
+	if !slices.Contains(flags, "BSQ_RESET_BRIEFING="+wantPath) {
+		t.Errorf("expected BSQ_RESET_BRIEFING=%s in spawn flags: %v", wantPath, flags)
 	}
 
 	// Second reset should increment attempt to #2 via ledger replay.
@@ -634,7 +635,7 @@ func TestRunReset_PGIDOrphanReap_ProtectsRexBlocks(t *testing.T) {
 		StateDir:     stateDir,
 		PortStateDir: portStateDir,
 		HomeDir:      homeDir,
-		SelfBin:      "flightdeck",
+		SelfBin:      "bsq",
 		Runner:       runner,
 		SkipBriefing: true,
 		Reaper: func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error) {
@@ -700,7 +701,7 @@ func TestRunReset_PMInferenceWithoutMetadata(t *testing.T) {
 		wantProject string
 	}{
 		{name: "canonical_bs_pm", session: "BS-PM-Gamma", wantProject: "Gamma"},
-		{name: "legacy_fd_pm", session: "FD-PM-Delta", wantProject: "Delta"},
+		{name: "canonical_bs_pm_delta", session: "BS-PM-Delta", wantProject: "Delta"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -718,11 +719,11 @@ func TestRunReset_PMInferenceWithoutMetadata(t *testing.T) {
 				t.Fatalf("RunReset(%s): %v", tc.session, err)
 			}
 			flags, _ := splitCmdFromArgs(runner.spawnArgs)
-			if !slices.Contains(flags, "FLIGHTDECK_ROLE=pm") {
-				t.Errorf("expected FLIGHTDECK_ROLE=pm in flags: %v", flags)
+			if !slices.Contains(flags, "BSQ_ROLE=pm") {
+				t.Errorf("expected BSQ_ROLE=pm in flags: %v", flags)
 			}
-			if !slices.Contains(flags, "FLIGHTDECK_PROJECT="+tc.wantProject) {
-				t.Errorf("expected FLIGHTDECK_PROJECT=%s in flags: %v", tc.wantProject, flags)
+			if !slices.Contains(flags, "BSQ_PROJECT="+tc.wantProject) {
+				t.Errorf("expected BSQ_PROJECT=%s in flags: %v", tc.wantProject, flags)
 			}
 		})
 	}

@@ -14,8 +14,8 @@ import (
 
 func runWorkingHookForTest(t *testing.T, payload string, env map[string]string, deps hookDeps) map[string]string {
 	t.Helper()
-	if _, ok := env["FLIGHTDECK_NATIVE_OSC7501"]; !ok {
-		env["FLIGHTDECK_NATIVE_OSC7501"] = "1"
+	if _, ok := env["BSQ_NATIVE_OSC7501"]; !ok {
+		env["BSQ_NATIVE_OSC7501"] = "1"
 	}
 	if deps.brainDir == "" {
 		deps.brainDir = t.TempDir()
@@ -34,8 +34,8 @@ func runWorkingHookForTest(t *testing.T, payload string, env map[string]string, 
 
 func runSessionStartHookForTest(t *testing.T, payload string, env map[string]string, deps hookDeps) string {
 	t.Helper()
-	if _, ok := env["FLIGHTDECK_NATIVE_OSC7501"]; !ok {
-		env["FLIGHTDECK_NATIVE_OSC7501"] = "1"
+	if _, ok := env["BSQ_NATIVE_OSC7501"]; !ok {
+		env["BSQ_NATIVE_OSC7501"] = "1"
 	}
 	if deps.brainDir == "" {
 		deps.brainDir = t.TempDir()
@@ -99,8 +99,8 @@ func TestCTORotationWorkingHook_ThresholdsAndDedupe(t *testing.T) {
 		},
 	}
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
 	}
 
 	// Below warn threshold -> {}
@@ -152,9 +152,9 @@ func TestCTORotationWorkingHook_EpicBoundaryDispatch(t *testing.T) {
 		},
 	}
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
-		"FLIGHTDECK_PROJECT": "Proj",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
+		"BSQ_PROJECT": "Proj",
 	}
 
 	// Fire normal cto:warn first during previous epic.
@@ -211,9 +211,9 @@ func TestCTORotationWorkingHook_EpicBoundaryDispatch(t *testing.T) {
 
 func TestCTORotation_FlightdeckEnvAndEnvPrecedence(t *testing.T) {
 	repoDir := t.TempDir()
-	envFile := filepath.Join(repoDir, ".flightdeck.env")
-	if err := os.WriteFile(envFile, []byte("FLIGHTDECK_CTO_WARN_CTX=100000\nFLIGHTDECK_CTO_ROTATE_CTX=140000\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	envFile := filepath.Join(repoDir, "bsq.env")
+	if err := os.WriteFile(envFile, []byte("BSQ_CTO_WARN_CTX=100000\nBSQ_CTO_ROTATE_CTX=140000\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 
 	payloadBytes, _ := json.Marshal(map[string]string{"cwd": repoDir})
@@ -232,27 +232,27 @@ func TestCTORotation_FlightdeckEnvAndEnvPrecedence(t *testing.T) {
 		},
 	}
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
 	}
 
-	// .flightdeck.env lowers warn threshold to 100k -> 110k triggers warning for cto-2 -> cto-3.
+	// bsq.env lowers warn threshold to 100k -> 110k triggers warning for cto-2 -> cto-3.
 	resp := runWorkingHookForTest(t, payload, env, deps)
 	if !strings.Contains(resp["systemMessage"], "CTO CONTEXT WARNING") || !strings.Contains(resp["systemMessage"], "cto-3") {
-		t.Fatalf("expected .flightdeck.env warn threshold to trigger at 110k, got %q", resp["systemMessage"])
+		t.Fatalf("expected bsq.env warn threshold to trigger at 110k, got %q", resp["systemMessage"])
 	}
 
-	// .flightdeck.env lowers rotate threshold to 140k -> 145k triggers mandatory rotation.
+	// bsq.env lowers rotate threshold to 140k -> 145k triggers mandatory rotation.
 	ctoCtx = 145_000
 	resp = runWorkingHookForTest(t, payload, env, deps)
 	if !strings.Contains(resp["systemMessage"], "MANDATORY CTO ROTATION") {
-		t.Fatalf("expected .flightdeck.env rotate threshold to trigger at 145k, got %q", resp["systemMessage"])
+		t.Fatalf("expected bsq.env rotate threshold to trigger at 145k, got %q", resp["systemMessage"])
 	}
 
-	// Env vars override .flightdeck.env (raise thresholds back above 145k -> no prompt).
+	// Env vars override bsq.env (raise thresholds back above 145k -> no prompt).
 	deps.hooksDir = t.TempDir()
-	env["FLIGHTDECK_CTO_WARN_CTX"] = "160000"
-	env["FLIGHTDECK_CTO_ROTATE_CTX"] = "220000"
+	env["BSQ_CTO_WARN_CTX"] = "160000"
+	env["BSQ_CTO_ROTATE_CTX"] = "220000"
 	resp = runWorkingHookForTest(t, payload, env, deps)
 	if len(resp) != 0 {
 		t.Fatalf("expected env var override to suppress prompt at 145k, got %+v", resp)
@@ -279,9 +279,9 @@ func TestCTORotation_SessionStartHook(t *testing.T) {
 		},
 	}
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
-		"FLIGHTDECK_PROJECT": "Proj",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
+		"BSQ_PROJECT": "Proj",
 	}
 
 	msg := runSessionStartHookForTest(t, `{}`, env, deps)
@@ -312,14 +312,14 @@ func TestCTORotation_IgnoresKilledAndChiefAndSupportsClaudeBackend(t *testing.T)
 		},
 	}
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Test",
-		"FLIGHTDECK_BACKEND": "claude",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Test",
+		"BSQ_BACKEND": "claude",
 	}
 
 	resp := runWorkingHookForTest(t, `{}`, env, deps)
 	if !claudeCalled {
-		t.Fatal("expected scanClaude to be called when FLIGHTDECK_BACKEND=claude")
+		t.Fatal("expected scanClaude to be called when BSQ_BACKEND=claude")
 	}
 	if !strings.Contains(resp["systemMessage"], "cto-2") || !strings.Contains(resp["systemMessage"], "cto-3") {
 		t.Fatalf("expected warning for live cto-2 -> cto-3 (ignoring killed/chief/pm), got %q", resp["systemMessage"])

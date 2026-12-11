@@ -22,7 +22,6 @@ const (
 
 	// WorktreeGrantRelPath is the worktree-relative path to the signed grant manifest.
 	WorktreeGrantRelPath = ".bsq/worktree-grant.json"
-	LegacyWorktreeGrantRelPath = ".flightdeck/worktree-grant.json"
 
 	// RolePM is the pure Project Manager role.
 	RolePM = "pm"
@@ -64,7 +63,7 @@ type RoleResolution struct {
 }
 
 // ResolveGrantKeyPath resolves the host-scoped HMAC signing key path using
-// unified config precedence: explicit -> FLIGHTDECK_GRANT_KEY_PATH -> .flightdeck.env -> DefaultGrantKeyPath.
+// unified config precedence: explicit -> BSQ_GRANT_KEY_PATH -> bsq.env -> .bsq.env -> DefaultGrantKeyPath.
 func ResolveGrantKeyPath(explicit, workdir string, getenv func(string) string) string {
 	return ResolveStringConfig(explicit, workdir, EnvGrantKeyPath, DefaultGrantKeyPath(getenv), getenv)
 }
@@ -256,9 +255,9 @@ func VerifyWorktreeGrant(g WorktreeGrant, canonicalCwd string, key []byte, now t
 	return nil
 }
 
-// WriteWorktreeGrant signs and atomically writes <worktreeRoot>/.flightdeck/worktree-grant.json
+// WriteWorktreeGrant signs and atomically writes <worktreeRoot>/.bsq/worktree-grant.json
 // with 0444 permissions (cleanly replacing any existing 0444 manifest) and registers
-// .flightdeck/ in the repository's git info/exclude via `git rev-parse --git-path info/exclude`.
+// .bsq/ in the repository's git info/exclude via `git rev-parse --git-path info/exclude`.
 func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (string, error) {
 	canonicalRoot, err := canonicaliseExistingPath(worktreeRoot)
 	if err != nil {
@@ -312,9 +311,6 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	cleanup = false
 
 	if err := EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
-		return "", err
-	}
-	if err := EnsureGitInfoExclude(canonicalRoot, ".flightdeck/"); err != nil {
 		return "", err
 	}
 	return targetPath, nil
@@ -373,7 +369,7 @@ func EnsureGitInfoExclude(worktreeRoot, pattern string) error {
 
 // FindWorktreeGrant walks upward from canonicalised startDir, bounded by a .git
 // entry (file or directory) or the filesystem root, returning the first
-// .flightdeck/worktree-grant.json found.
+// .bsq/worktree-grant.json found.
 func FindWorktreeGrant(startDir string) (string, bool) {
 	dir, err := canonicalisePathOrAncestor(startDir)
 	if err != nil || dir == "" {
@@ -381,11 +377,9 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 	}
 
 	for {
-		for _, rel := range []string{WorktreeGrantRelPath, LegacyWorktreeGrantRelPath} {
-			candidate := filepath.Join(dir, rel)
-			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				return candidate, true
-			}
+		candidate := filepath.Join(dir, WorktreeGrantRelPath)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, true
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return "", false
@@ -400,11 +394,11 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 
 // ResolveEffectiveRole resolves the caller's role following RFC-001 Section 3.2 precedence:
 //  1. Canonicalise cwd (cwd -> workspacePaths[0] -> os.Getwd()).
-//  2. Walk upward for .flightdeck/worktree-grant.json.
+//  2. Walk upward for .bsq/worktree-grant.json.
 //  3. Valid grant -> grant.Role + *WorktreeGrant.
 //  4. Invalid / tampered / expired / out-of-root grant -> FailClosed: true.
-//  5. No grant + FLIGHTDECK_ROLE in {"pm","orchestrator","cos"} -> "pm" or "cos".
-//  6. No grant + FLIGHTDECK_ROLE == "" -> non-FlightDeck session (Role: "", allow).
+//  5. No grant + BSQ_ROLE in {"pm","orchestrator","cos"} -> "pm" or "cos".
+//  6. No grant + BSQ_ROLE == "" -> non-BorderSquirrel session (Role: "", allow).
 func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(string) string, key []byte, now time.Time) RoleResolution {
 	get := resolveGetenv(getenv)
 
@@ -461,7 +455,7 @@ func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(strin
 		}
 	}
 
-	envRole := strings.ToLower(LookupEnvDual(get, "FLIGHTDECK_ROLE"))
+	envRole := strings.ToLower(LookupEnv(get, "BSQ_ROLE"))
 	switch envRole {
 	case "":
 		return RoleResolution{Role: ""}
@@ -472,7 +466,7 @@ func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(strin
 	default:
 		return RoleResolution{
 			FailClosed: true,
-			DenyReason: fmt.Sprintf("ungranted FLIGHTDECK_ROLE=%q requires a signed worktree grant", envRole),
+			DenyReason: fmt.Sprintf("ungranted BSQ_ROLE=%q requires a signed worktree grant", envRole),
 		}
 	}
 }

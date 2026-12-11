@@ -167,7 +167,7 @@ func resolveVAPIDSubject(explicit, gitEmail, origin string) (subject, warn strin
 		return s, ""
 	}
 	return bsq.DefaultWebVAPIDSubject, "VAPID subject defaulted to " + bsq.DefaultWebVAPIDSubject +
-		"; Apple APNs will reject it. Set --vapid-subject, FLIGHTDECK_WEB_VAPID_SUBJECT, " +
+		"; Apple APNs will reject it. Set --vapid-subject, BSQ_WEB_VAPID_SUBJECT, " +
 		"or git config user.email."
 }
 
@@ -204,7 +204,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 
 	basePath, err := bsq.NormalizeWebBasePath(cfg.BasePath)
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web serve: %v\n", err)
 		return 1
 	}
 	cfg.BasePath = basePath
@@ -213,17 +213,17 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	subject, warn := resolveVAPIDSubject(explicitSubject, resolveGitEmail(deps), cfg.PublicOrigin)
 	cfg.VAPIDSubject = subject
 	if warn != "" {
-		fmt.Fprintf(stderr, "flightdeck web serve: warning: %s\n", warn)
+		fmt.Fprintf(stderr, "bsq web serve: warning: %s\n", warn)
 	}
 
 	srv, _, _, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web serve: %v\n", err)
 		return 1
 	}
 
 	if err := srv.ValidateBindAddress(); err != nil {
-		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web serve: %v\n", err)
 		return 1
 	}
 
@@ -263,14 +263,14 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	if listenPath == "/" {
 		listenPath = ""
 	}
-	fmt.Fprintf(stdout, "flightdeck web listening on http://%s%s", cfg.ListenAddr, listenPath)
+	fmt.Fprintf(stdout, "bsq web listening on http://%s%s", cfg.ListenAddr, listenPath)
 	if pubURL := formatPublicWebURL(cfg.PublicOrigin, cfg.BasePath); pubURL != "" {
 		fmt.Fprintf(stdout, " (origin %s)", pubURL)
 	}
 	fmt.Fprintln(stdout)
 
 	if err := srv.ListenAndServe(ctx); err != nil {
-		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web serve: %v\n", err)
 		return 1
 	}
 	return 0
@@ -432,7 +432,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 
 	basePath, err := bsq.NormalizeWebBasePath(cfg.BasePath)
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web status: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web status: %v\n", err)
 		return 1
 	}
 
@@ -527,7 +527,7 @@ func runWebInit(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) in
 	}
 	keys, err := webpush.LoadOrCreateVAPIDKeys(vapidPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web init: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web init: %v\n", err)
 		return 1
 	}
 	store := webpush.NewStore(*subsFlag)
@@ -570,7 +570,7 @@ func runWebDaemon(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 		modeCount++
 	}
 	if modeCount != 1 {
-		fmt.Fprintln(stderr, "flightdeck web daemon: specify exactly one of --install, --uninstall, or --print")
+		fmt.Fprintln(stderr, "bsq web daemon: specify exactly one of --install, --uninstall, or --print")
 		return 2
 	}
 
@@ -598,7 +598,7 @@ func runWebDaemon(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 		err = UninstallDaemon(context.Background(), opts)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "flightdeck web daemon: %v\n", err)
+		fmt.Fprintf(stderr, "bsq web daemon: %v\n", err)
 		return 1
 	}
 	return 0

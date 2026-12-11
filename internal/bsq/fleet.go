@@ -35,19 +35,19 @@ func ValidateProjectName(name string) error {
 }
 
 // ResolveProject resolves the project tag with precedence:
-// explicit flag -> BSQ_PROJECT / FLIGHTDECK_PROJECT env -> bsq.env / .bsq.env / .flightdeck.env in workdir.
+// explicit flag -> BSQ_PROJECT env -> bsq.env / .bsq.env in workdir.
 // Empty values are allowed and return ("", nil); non-empty values are validated.
 func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
-		raw = LookupEnvDual(getenv, "FLIGHTDECK_PROJECT")
+		raw = LookupEnv(getenv, "BSQ_PROJECT")
 	}
 	if raw == "" {
 		dir := workdir
 		if dir == "" {
 			dir = "."
 		}
-		raw = ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT")
+		raw = ReadRepoEnvKey(dir, "BSQ_PROJECT")
 	}
 	if raw == "" {
 		return "", nil
@@ -574,7 +574,9 @@ type FleetSession struct {
 	Workspace           string     `json:"workspace,omitempty"`
 	Repos               []string   `json:"repos,omitempty"`
 	MaxParallelBuilders int        `json:"max_parallel_builders,omitempty"`
-	State               string     `json:"state"` // approval_needed | error | working | bg-cmd | waiting | idle
+	State               string     `json:"state"` // approval_needed | error | stalled | working | bg-cmd | waiting | idle
+	Stalled             bool       `json:"stalled,omitempty"`
+	StalledWorkers      []string   `json:"stalled_workers,omitempty"`
 	ActiveWorkers       int        `json:"active_workers"`
 	WaitingWorkers      int        `json:"waiting_workers"`
 	TotalWorkers        int        `json:"total_workers"`
@@ -723,7 +725,7 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 	return report
 }
 
-func isFlightDeckSessionLabel(label string) bool {
+func isBSQSessionLabel(label string) bool {
 	return IsManagedSessionName(label) || label == "builder"
 }
 
@@ -735,7 +737,7 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 
 	var fdSessions []RexSessionInfo
 	for _, s := range rawSessions {
-		if isFlightDeckSessionLabel(s.Label) {
+		if isBSQSessionLabel(s.Label) {
 			fdSessions = append(fdSessions, s)
 		}
 	}
@@ -894,17 +896,7 @@ func resolveWindowMemberSession(rexSession, winID, winLabel string, hasPMBlocks 
 	}
 	cand := winLabel
 	if cand != "" && !IsManagedSessionName(cand) {
-		bsCand := DefaultSessionPrefix + cand
-		legacyCand := LegacySessionName(cand)
-		if m, ok := metaMap[bsCand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
-			cand = bsCand
-		} else if m, ok := metaMap[legacyCand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
-			cand = legacyCand
-		} else if strings.HasPrefix(rexSession, LegacySessionPrefix) {
-			cand = legacyCand
-		} else {
-			cand = bsCand
-		}
+		cand = DefaultSessionPrefix + cand
 	}
 	if cand != "" {
 		if m, ok := metaMap[cand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
@@ -1148,13 +1140,13 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 		fs.Workspace = strings.TrimSpace(rec.Cwd)
 	}
 	if len(rec.Env) > 0 {
-		if role := strings.TrimSpace(rec.Env["FLIGHTDECK_ROLE"]); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
+		if role := strings.TrimSpace(rec.Env["BSQ_ROLE"]); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
 			fs.Role = role
 		}
-		if proj := strings.TrimSpace(rec.Env["FLIGHTDECK_PROJECT"]); proj != "" && fs.Project == "" {
+		if proj := strings.TrimSpace(rec.Env["BSQ_PROJECT"]); proj != "" && fs.Project == "" {
 			fs.Project = proj
 		}
-		if be := strings.TrimSpace(rec.Env["FLIGHTDECK_BACKEND"]); be != "" && *backend == "" {
+		if be := strings.TrimSpace(rec.Env["BSQ_BACKEND"]); be != "" && *backend == "" {
 			*backend = be
 		}
 	}
@@ -1235,8 +1227,11 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 			}
 			continue
 		}
-		if rec.ID == "" && rec.App == "flightdeck" {
+		if rec.ID == "" && (rec.App == "flightdeck" || rec.App == "bsq") {
 			rootState = rec.State
+			if rec.State == "stalled" {
+				fs.Stalled = true
+			}
 			if m := activeCountRe.FindStringSubmatch(rec.Msg); len(m) == 2 {
 				if n, err := strconv.Atoi(m[1]); err == nil {
 					fs.ActiveWorkers = n
@@ -1261,6 +1256,12 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 				workerActive++
 			case "idle", "waiting":
 				workerWaiting++
+			case "stalled":
+				fs.Stalled = true
+				workerName := strings.TrimPrefix(rec.ID, "cto/")
+				if workerName != "" {
+					fs.StalledWorkers = append(fs.StalledWorkers, workerName)
+				}
 			}
 		}
 	}
@@ -1271,8 +1272,11 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 	}
 	if fs.State != "approval_needed" {
 		switch rootState {
-		case "error", "working", "bg-cmd", "waiting", "idle":
+		case "error", "stalled", "working", "bg-cmd", "waiting", "idle":
 			fs.State = rootState
+		}
+		if fs.Stalled && fs.State != "error" {
+			fs.State = "stalled"
 		}
 	}
 }
@@ -1292,7 +1296,10 @@ func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
 			}
 			return
 		}
-		if rec.State == "error" || rec.State == "working" {
+		if rec.State == "stalled" {
+			fs.Stalled = true
+			fs.State = "stalled"
+		} else if rec.State == "error" || rec.State == "working" {
 			fs.State = rec.State
 		}
 	}
@@ -1519,13 +1526,17 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 			prs = strconv.Itoa(s.OpenPRs)
 		}
 		gitSummary := formatFleetGitSummary(s)
+		stateText := s.State
+		if (s.Stalled || s.State == "stalled") && s.State != "approval_needed" {
+			stateText = "STALLED"
+		}
 		detail := formatStatusOrAlert(s)
 		fmt.Fprintf(&b, rowFmt,
 			truncateFleetCol(s.Host, 12),
 			truncateFleetCol(s.Session, 18),
 			truncateFleetCol(proj, 14),
 			truncateFleetCol(s.Role, 12),
-			truncateFleetCol(s.State, 15),
+			truncateFleetCol(stateText, 15),
 			agents,
 			prs,
 			gitSummary,
@@ -1717,7 +1728,11 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 				}
 				extraTestAlert = testsTexts[i]
 			}
-			stateCell := formatANSIState(s.State, cols.state)
+			effectiveState := s.State
+			if (s.Stalled || s.State == "stalled") && s.State != "approval_needed" {
+				effectiveState = "stalled"
+			}
+			stateCell := formatANSIState(effectiveState, cols.state)
 			testsCell := formatANSITests(testsDisplay, s.TestsStatus, testsStale[i], cols.tests)
 			alertText := formatStatusOrAlert(s)
 			if extraTestAlert != "" {
@@ -1883,6 +1898,16 @@ func formatStatusOrAlert(s FleetSession) string {
 		} else {
 			base = "▲ APPROVAL NEEDED"
 		}
+	} else if s.Stalled || s.State == "stalled" {
+		badge := "STALLED"
+		if len(s.StalledWorkers) > 0 {
+			badge = "STALLED (" + strings.Join(s.StalledWorkers, ", ") + ")"
+		}
+		if s.LatestStatus != "" {
+			base = badge + " · " + singleLineSummary(s.LatestStatus, 50)
+		} else {
+			base = badge
+		}
 	} else if s.LatestStatus != "" {
 		base = singleLineSummary(s.LatestStatus, 60)
 	}
@@ -1905,6 +1930,9 @@ func formatANSIState(state string, width int) string {
 	switch state {
 	case "approval_needed":
 		label = "▲ APPROVAL NEEDED"
+		colour = "\033[1;31m"
+	case "stalled":
+		label = "STALLED"
 		colour = "\033[1;31m"
 	case "error":
 		colour = "\033[31m"
@@ -2045,22 +2073,6 @@ func FleetSend(opts FleetSendOptions) error {
 			continue
 		}
 		matches = append(matches, s)
-	}
-
-	if len(matches) == 0 && IsPMSessionForProject(session, project) {
-		altSession := PMSessionName(project)
-		if session == altSession {
-			altSession = LegacyPMSessionName(project)
-		}
-		for _, s := range report.Sessions {
-			if s.Session != altSession {
-				continue
-			}
-			if opts.Host != "" && s.Host != opts.Host {
-				continue
-			}
-			matches = append(matches, s)
-		}
 	}
 
 	if len(matches) == 0 {

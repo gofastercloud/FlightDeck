@@ -62,7 +62,7 @@ func TestResolveUpBackend(t *testing.T) {
 	t.Run("env overrides detection", func(t *testing.T) {
 		got, err := ResolveUpBackend(BackendDetectOptions{
 			Getenv: func(k string) string {
-				if k == "FLIGHTDECK_BACKEND" {
+				if k == "BSQ_BACKEND" {
 					return "claude"
 				}
 				return ""
@@ -176,10 +176,10 @@ func TestRunUpAutoInstallAndInitLuaTip(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(geminiDir, "rules"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(geminiDir, "rules", "flightdeck-cos.md"), []byte("cos"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(geminiDir, "rules", "bsq-cos.md"), []byte("cos"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(geminiDir, "rules", "flightdeck-pm.md"), []byte("pm"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(geminiDir, "rules", "bsq-pm.md"), []byte("pm"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(geminiDir, "hooks.json"), []byte(`{"rex-osc7501":{}}`), 0o644); err != nil {
@@ -240,7 +240,7 @@ func TestRunUpAutoInstallAndInitLuaTip(t *testing.T) {
 
 		setupCompleteAgy(t, home, xdg)
 		initPath := filepath.Join(RexConfigDir(home, xdg), "init.lua")
-		if err := os.WriteFile(initPath, []byte(`require("flightdeck")`+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(initPath, []byte(`require("bordersquirrel")`+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -417,7 +417,7 @@ exit 1
 	t.Setenv("BSQ_GH_APP_INSTALLATION_ID", "")
 	t.Setenv("BSQ_GH_APP_PRIVATE_KEY_PATH", "")
 	t.Setenv("BSQ_GH_APP_CONFIG_DIR", t.TempDir())
-	t.Setenv("FLIGHTDECK_GH_APP_CONFIG_DIR", "")
+	t.Setenv("BSQ_GH_APP_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 

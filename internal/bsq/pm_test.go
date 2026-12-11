@@ -40,13 +40,13 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 	}
 
 	writeMeta(SessionMeta{
-		Session: "FD-Api",
+		Session: "BS-Api",
 		Project: "alpha",
 		Role:    "orchestrator",
 		Repos:   []string{"org/api"},
 	})
 	writeMeta(SessionMeta{
-		Session: "FD-PM-beta",
+		Session: "BS-PM-beta",
 		Project: "beta",
 		Role:    "pm",
 	})
@@ -55,8 +55,8 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		runner := &fakeFleetRunner{
 			sessions: map[string][]RexSessionInfo{
 				"local": {
-					{SessionID: "s1", Label: "FD-Api"},
-					{SessionID: "s2", Label: "FD-PM-beta"},
+					{SessionID: "s1", Label: "BS-Api"},
+					{SessionID: "s2", Label: "BS-PM-beta"},
 				},
 			},
 		}
@@ -78,7 +78,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 	t.Run("existing local PM refused even with force", func(t *testing.T) {
 		localPMState := t.TempDir()
 		if err := writeSessionMetaToDir(localPMState, SessionMeta{
-			Session: "FD-PM-alpha",
+			Session: "BS-PM-alpha",
 			Project: "alpha",
 			Role:    "pm",
 		}); err != nil {
@@ -86,7 +86,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		}
 		runner := &fakeFleetRunner{
 			sessions: map[string][]RexSessionInfo{
-				"local": {{SessionID: "s1", Label: "FD-PM-alpha"}},
+				"local": {{SessionID: "s1", Label: "BS-PM-alpha"}},
 			},
 		}
 		for _, force := range []bool{false, true} {
@@ -100,7 +100,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 			if err == nil {
 				t.Fatalf("force=%v: expected error for existing local PM, got nil", force)
 			}
-			if !strings.Contains(err.Error(), "FD-PM-alpha") || !strings.Contains(err.Error(), "local") {
+			if !strings.Contains(err.Error(), "BS-PM-alpha") || !strings.Contains(err.Error(), "local") {
 				t.Fatalf("force=%v: error %q should name session and host", force, err.Error())
 			}
 		}
@@ -111,12 +111,12 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 			hosts: []string{"mac-studio"},
 			sessions: map[string][]RexSessionInfo{
 				"local":      {},
-				"mac-studio": {{SessionID: "r1", Label: "FD-PM-alpha"}},
+				"mac-studio": {{SessionID: "r1", Label: "BS-PM-alpha"}},
 			},
 			remoteMeta: map[string]map[string]SessionMeta{
 				"mac-studio": {
-					"FD-PM-alpha": {
-						Session: "FD-PM-alpha",
+					"BS-PM-alpha": {
+						Session: "BS-PM-alpha",
 						Project: "alpha",
 						Role:    "pm",
 					},
@@ -134,7 +134,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 			if err == nil {
 				t.Fatalf("force=%v: expected error for existing remote PM, got nil", force)
 			}
-			if !strings.Contains(err.Error(), "FD-PM-alpha") || !strings.Contains(err.Error(), "mac-studio") {
+			if !strings.Contains(err.Error(), "BS-PM-alpha") || !strings.Contains(err.Error(), "mac-studio") {
 				t.Fatalf("force=%v: error %q should name session and host", force, err.Error())
 			}
 		}
@@ -144,7 +144,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"offline-box"},
 			sessions: map[string][]RexSessionInfo{
-				"local": {{SessionID: "s1", Label: "FD-Api"}},
+				"local": {{SessionID: "s1", Label: "BS-Api"}},
 			},
 			sessionErr: map[string]error{
 				"offline-box": errors.New("connection timed out"),
@@ -172,7 +172,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"offline-box"},
 			sessions: map[string][]RexSessionInfo{
-				"local": {{SessionID: "s1", Label: "FD-Api"}},
+				"local": {{SessionID: "s1", Label: "BS-Api"}},
 			},
 			sessionErr: map[string]error{
 				"offline-box": errors.New("connection timed out"),
@@ -196,7 +196,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 	t.Run("existing PM still refused with force and unreachable host", func(t *testing.T) {
 		localPMState := t.TempDir()
 		if err := writeSessionMetaToDir(localPMState, SessionMeta{
-			Session: "FD-PM-alpha",
+			Session: "BS-PM-alpha",
 			Project: "alpha",
 			Role:    "pm",
 		}); err != nil {
@@ -205,7 +205,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"offline-box"},
 			sessions: map[string][]RexSessionInfo{
-				"local": {{SessionID: "s1", Label: "FD-PM-alpha"}},
+				"local": {{SessionID: "s1", Label: "BS-PM-alpha"}},
 			},
 			sessionErr: map[string]error{
 				"offline-box": errors.New("connection timed out"),
@@ -221,7 +221,7 @@ func TestCheckSinglePMGuardrail(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for existing PM even with force=true")
 		}
-		if !strings.Contains(err.Error(), "FD-PM-alpha") {
+		if !strings.Contains(err.Error(), "BS-PM-alpha") {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -236,9 +236,9 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 	}
 
 	t.Run("agy backend", func(t *testing.T) {
-		req := BuildPMSessionCreateRequest(opts, "FD-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "Gemini 4 Neon (Medium)", "", BackendAgy)
-		if req.Label != "FD-PM-alpha" {
-			t.Fatalf("Label = %q, want FD-PM-alpha", req.Label)
+		req := BuildPMSessionCreateRequest(opts, "BS-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "Gemini 4 Neon (Medium)", "", BackendAgy)
+		if req.Label != "BS-PM-alpha" {
+			t.Fatalf("Label = %q, want BS-PM-alpha", req.Label)
 		}
 		root := req.InitialWindows[0].Layout.Split
 		if root == nil || root.Direction != "horizontal" || root.Ratio != 0.45 {
@@ -248,7 +248,7 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if orch == nil || orch.Label != "orchestrator" {
 			t.Fatalf("unexpected left block: %+v", orch)
 		}
-		if orch.Options.Env["FLIGHTDECK_ROLE"] != "pm" || orch.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
+		if orch.Options.Env["BSQ_ROLE"] != "pm" || orch.Options.Env["BSQ_PROJECT"] != "alpha" {
 			t.Fatalf("unexpected orch env: %+v", orch.Options.Env)
 		}
 		if _, ok := orch.Options.Env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"]; ok {
@@ -271,7 +271,7 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if !slices.Equal(fleetBlk.Options.Command, wantFleetCmd) {
 			t.Fatalf("fleet cmd = %v, want %v", fleetBlk.Options.Command, wantFleetCmd)
 		}
-		if fleetBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || fleetBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || fleetBlk.Options.Env["FLIGHTDECK_BACKEND"] != string(BackendAgy) {
+		if fleetBlk.Options.Env["BSQ_ROLE"] != "pm" || fleetBlk.Options.Env["BSQ_PROJECT"] != "alpha" || fleetBlk.Options.Env["BSQ_BACKEND"] != string(BackendAgy) {
 			t.Fatalf("unexpected fleet env: %+v", fleetBlk.Options.Env)
 		}
 
@@ -288,7 +288,7 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if !slices.Equal(prsBlk.Options.Command, wantPRsCmd) {
 			t.Fatalf("prs cmd = %v, want %v", prsBlk.Options.Command, wantPRsCmd)
 		}
-		if prsBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || prsBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || prsBlk.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+		if prsBlk.Options.Env["BSQ_ROLE"] != "pm" || prsBlk.Options.Env["BSQ_PROJECT"] != "alpha" || prsBlk.Options.Env["BSQ_YOLO"] != "1" {
 			t.Fatalf("unexpected prs env: %+v", prsBlk.Options.Env)
 		}
 
@@ -300,13 +300,13 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 		if !slices.Equal(issuesBlk.Options.Command, wantIssuesCmd) {
 			t.Fatalf("issues cmd = %v, want %v", issuesBlk.Options.Command, wantIssuesCmd)
 		}
-		if issuesBlk.Options.Env["FLIGHTDECK_ROLE"] != "pm" || issuesBlk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" || issuesBlk.Options.Env["FLIGHTDECK_YOLO"] != "1" {
+		if issuesBlk.Options.Env["BSQ_ROLE"] != "pm" || issuesBlk.Options.Env["BSQ_PROJECT"] != "alpha" || issuesBlk.Options.Env["BSQ_YOLO"] != "1" {
 			t.Fatalf("unexpected issues env: %+v", issuesBlk.Options.Env)
 		}
 	})
 
 	t.Run("claude backend zero Agent Teams", func(t *testing.T) {
-		req := BuildPMSessionCreateRequest(opts, "FD-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "sonnet", "/home/user/.claude/flightdeck-pm.md", BackendClaude)
+		req := BuildPMSessionCreateRequest(opts, "BS-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "sonnet", "/home/user/.claude/bsq-pm.md", BackendClaude)
 		orch := req.InitialWindows[0].Layout.Split.Before.Block
 		if _, ok := orch.Options.Env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"]; ok {
 			t.Fatal("Claude PM must NOT set CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")
@@ -320,14 +320,14 @@ func TestBuildPMSessionCreateRequest(t *testing.T) {
 			"claude",
 			"--model", "sonnet",
 			"--disallowedTools", "Edit,Write,NotebookEdit",
-			"--append-system-prompt-file", "/home/user/.claude/flightdeck-pm.md",
+			"--append-system-prompt-file", "/home/user/.claude/bsq-pm.md",
 			"--dangerously-skip-permissions",
 		}
 		if !slices.Equal(orch.Options.Command, wantCmd) {
 			t.Fatalf("claude PM cmd = %v, want %v", orch.Options.Command, wantCmd)
 		}
 		fleetBlk := req.InitialWindows[0].Layout.Split.After.Split.Before.Block
-		if fleetBlk == nil || fleetBlk.Options.Env["FLIGHTDECK_BACKEND"] != string(BackendClaude) {
+		if fleetBlk == nil || fleetBlk.Options.Env["BSQ_BACKEND"] != string(BackendClaude) {
 			t.Fatalf("unexpected claude fleet env: %+v", fleetBlk)
 		}
 	})
@@ -340,7 +340,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsurePMRules: %v", err)
 	}
-	if agyPath != filepath.Join(home, ".gemini", "config", "rules", "flightdeck-pm.md") {
+	if agyPath != filepath.Join(home, ".gemini", "config", "rules", "bsq-pm.md") {
 		t.Fatalf("unexpected agy rules path: %q", agyPath)
 	}
 	agyBytes, err := os.ReadFile(agyPath)
@@ -349,13 +349,13 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 	}
 	agyText := string(agyBytes)
 	for _, needle := range []string{
-		"FLIGHTDECK_ROLE=pm",
+		"BSQ_ROLE=pm",
 		"NEVER",
 		"cto",
 		"/swarm",
-		"flightdeck fleet status",
-		"flightdeck fleet dash",
-		"flightdeck fleet send",
+		"bsq fleet status",
+		"bsq fleet dash",
+		"bsq fleet send",
 		"GitHub Issues Roadmap & Backlog",
 		"Per-Repo Issue Sovereignty",
 		"bsq gh",
@@ -375,26 +375,26 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"dispatched",
 		"blocked",
 		"acceptance criteria",
-		"flightdeck clip --set",
-		"flightdeck fleet read --unread --mark-read",
-		"flightdeck fleet board",
-		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
+		"bsq clip --set",
+		"bsq fleet read --unread --mark-read",
+		"bsq fleet board",
+		"bsq fleet retro --project $BSQ_PROJECT",
 		"leader `b`",
 		"zero-clobber",
 		"Proactive Fleet Stewardship (Default)",
 		"10–15 minute `schedule`",
 		"zero idle spam",
-		"flightdeck fleet send --direct",
-		"FLIGHTDECK_YOLO=1",
+		"bsq fleet send --direct",
+		"BSQ_YOLO=1",
 		"unblocked dependency waves",
 	} {
 		if !strings.Contains(agyText, needle) {
-			t.Errorf("flightdeck-pm.md missing %q", needle)
+			t.Errorf("bsq-pm.md missing %q", needle)
 		}
 	}
 	for _, forbidden := range []string{"Master repo", "Master issue", "Master-repo"} {
 		if strings.Contains(agyText, forbidden) {
-			t.Errorf("flightdeck-pm.md must not contain %q", forbidden)
+			t.Errorf("bsq-pm.md must not contain %q", forbidden)
 		}
 	}
 
@@ -402,7 +402,7 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureClaudePMRules: %v", err)
 	}
-	if claudePath != filepath.Join(home, ".claude", "flightdeck-pm.md") {
+	if claudePath != filepath.Join(home, ".claude", "bsq-pm.md") {
 		t.Fatalf("unexpected claude rules path: %q", claudePath)
 	}
 	claudeBytes, err := os.ReadFile(claudePath)
@@ -411,12 +411,12 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 	}
 	claudeText := string(claudeBytes)
 	for _, needle := range []string{
-		"FLIGHTDECK_ROLE=pm",
+		"BSQ_ROLE=pm",
 		"NEVER",
 		"cto",
-		"flightdeck fleet status",
-		"flightdeck fleet dash",
-		"flightdeck fleet send",
+		"bsq fleet status",
+		"bsq fleet dash",
+		"bsq fleet send",
 		"GitHub Issues Roadmap & Backlog",
 		"Per-Repo Issue Sovereignty",
 		"gh issue ... -R <owner>/<repo>",
@@ -435,26 +435,26 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"dispatched",
 		"blocked",
 		"acceptance criteria",
-		"flightdeck clip --set",
-		"flightdeck fleet read --unread --mark-read",
-		"flightdeck fleet board",
-		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
+		"bsq clip --set",
+		"bsq fleet read --unread --mark-read",
+		"bsq fleet board",
+		"bsq fleet retro --project $BSQ_PROJECT",
 		"leader `b`",
 		"zero-clobber",
 		"Proactive Fleet Stewardship (Default)",
 		"10–15 minute `schedule`",
 		"zero idle spam",
-		"flightdeck fleet send --direct",
-		"FLIGHTDECK_YOLO=1",
+		"bsq fleet send --direct",
+		"BSQ_YOLO=1",
 		"unblocked dependency waves",
 	} {
 		if !strings.Contains(claudeText, needle) {
-			t.Errorf("claude flightdeck-pm.md missing %q", needle)
+			t.Errorf("claude bsq-pm.md missing %q", needle)
 		}
 	}
 	for _, forbidden := range []string{"Master repo", "Master issue", "Master-repo"} {
 		if strings.Contains(claudeText, forbidden) {
-			t.Errorf("claude flightdeck-pm.md must not contain %q", forbidden)
+			t.Errorf("claude bsq-pm.md must not contain %q", forbidden)
 		}
 	}
 }
@@ -463,11 +463,11 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	var out bytes.Buffer
 	env := func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "pm"
-		case "FLIGHTDECK_SESSION":
-			return "FD-PM-alpha"
-		case "FLIGHTDECK_PROJECT":
+		case "BSQ_SESSION":
+			return "BS-PM-alpha"
+		case "BSQ_PROJECT":
 			return "alpha"
 		default:
 			return ""
@@ -490,14 +490,14 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	}
 	msg := resp.InjectSteps[0].SystemMessage.SystemMessage
 	for _, needle := range []string{
-		"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-PM-alpha, project: alpha)",
+		"BSQ_ROLE=pm is ACTIVE (session: BS-PM-alpha, project: alpha)",
 		"NEVER write or edit repository files",
 		"NEVER spawn `cto`",
 		"/swarm",
-		"flightdeck fleet status",
-		"flightdeck fleet dash",
-		"flightdeck fleet send",
-		"flightdeck fleet retro --project $FLIGHTDECK_PROJECT",
+		"bsq fleet status",
+		"bsq fleet dash",
+		"bsq fleet send",
+		"bsq fleet retro --project $BSQ_PROJECT",
 		"Per-Repo Issue Sovereignty",
 		"HARD PRIVACY GUARDRAIL",
 		"gh issue ... -R <owner>/<repo>",
@@ -505,7 +505,7 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"roadmap",
 		"dispatched",
 		"10–15m `schedule` check-ins",
-		"flightdeck fleet send --direct",
+		"bsq fleet send --direct",
 		"ask the human before dispatching the next Milestone/wave",
 	} {
 		if !strings.Contains(msg, needle) {
@@ -522,7 +522,7 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	// YOLO PM session-start hook enables auto-chaining of unblocked dependency waves.
 	var outYOLO bytes.Buffer
 	envYOLO := func(k string) string {
-		if k == "FLIGHTDECK_YOLO" {
+		if k == "BSQ_YOLO" {
 			return "1"
 		}
 		return env(k)
@@ -543,9 +543,9 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	}
 	msgYOLO := respYOLO.InjectSteps[0].SystemMessage.SystemMessage
 	for _, needle := range []string{
-		"YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
+		"YOLO MODE ACTIVE (BSQ_YOLO=1)",
 		"10–15m `schedule` check-ins",
-		"flightdeck fleet send --direct",
+		"bsq fleet send --direct",
 		"auto-chain unblocked dependency waves",
 	} {
 		if !strings.Contains(msgYOLO, needle) {
@@ -560,11 +560,11 @@ func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
 		var out bytes.Buffer
 		env := func(k string) string {
 			switch k {
-			case "FLIGHTDECK_ROLE":
+			case "BSQ_ROLE":
 				return "orchestrator"
-			case "FLIGHTDECK_SESSION":
-				return "FD-worker"
-			case "FLIGHTDECK_PROJECT":
+			case "BSQ_SESSION":
+				return "BS-worker"
+			case "BSQ_PROJECT":
 				return project
 			default:
 				return ""
@@ -589,7 +589,7 @@ func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
 
 	withProject := runWithProject("alpha")
 	for _, needle := range []string{
-		"session: FD-worker, project: alpha,",
+		"session: BS-worker, project: alpha,",
 		"BS-PM-alpha",
 		"bsq fleet send --project alpha BS-PM-alpha",
 		"[done]",
@@ -607,9 +607,9 @@ func TestRunSessionStartHook_OrchestratorWithProject(t *testing.T) {
 	for _, unwanted := range []string{
 		"project:",
 		"BS-PM-",
-		"FD-PM-",
+		"BS-PM-",
 		"bsq fleet send",
-		"flightdeck fleet send",
+		"bsq fleet send",
 	} {
 		if strings.Contains(withoutProject, unwanted) {
 			t.Errorf("orchestrator without project unexpectedly contained %q in %q", unwanted, withoutProject)
@@ -623,9 +623,9 @@ func TestDetectProjectRepos(t *testing.T) {
 	claudeDir := t.TempDir()
 
 	for _, m := range []SessionMeta{
-		{Session: "FD-Api", Project: "alpha", Role: "orchestrator", Repos: []string{"org/api", "org/shared"}},
-		{Session: "FD-Web", Project: "alpha", Role: "orchestrator", Repos: []string{"org/web", "org/shared"}},
-		{Session: "FD-Other", Project: "beta", Role: "orchestrator", Repos: []string{"org/beta"}},
+		{Session: "BS-Api", Project: "alpha", Role: "orchestrator", Repos: []string{"org/api", "org/shared"}},
+		{Session: "BS-Web", Project: "alpha", Role: "orchestrator", Repos: []string{"org/web", "org/shared"}},
+		{Session: "BS-Other", Project: "beta", Role: "orchestrator", Repos: []string{"org/beta"}},
 	} {
 		if err := writeSessionMetaToDir(stateDir, m); err != nil {
 			t.Fatal(err)
@@ -635,9 +635,9 @@ func TestDetectProjectRepos(t *testing.T) {
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s1", Label: "FD-Api"},
-				{SessionID: "s2", Label: "FD-Web"},
-				{SessionID: "s3", Label: "FD-Other"},
+				{SessionID: "s1", Label: "BS-Api"},
+				{SessionID: "s2", Label: "BS-Web"},
+				{SessionID: "s3", Label: "BS-Other"},
 			},
 		},
 	}
@@ -656,7 +656,7 @@ func TestDetectProjectRepos(t *testing.T) {
 
 func TestRunUp_PMRequiresProject(t *testing.T) {
 	t.Setenv("BSQ_PROJECT", "")
-	t.Setenv("FLIGHTDECK_PROJECT", "")
+	t.Setenv("BSQ_PROJECT", "")
 
 	tmpRoot := t.TempDir()
 	workdir := filepath.Join(tmpRoot, "my-app")
@@ -723,22 +723,22 @@ func TestCheckSinglePMGuardrail_RemotePMDetectedWhenMetaFails(t *testing.T) {
 		hosts: []string{"hobby-pi"},
 		sessions: map[string][]RexSessionInfo{
 			"local":    {},
-			"hobby-pi": {{SessionID: "r1", Label: "FD-PM-alpha"}},
+			"hobby-pi": {{SessionID: "r1", Label: "BS-PM-alpha"}},
 		},
 		views: map[string]rexViewResponse{
-			"hobby-pi/FD-PM-alpha": makeTestView("r1", map[string]string{
+			"hobby-pi/BS-PM-alpha": makeTestView("r1", map[string]string{
 				"orchestrator": "blk:orch",
 				"fleet":        "blk:fleet",
 				"prs":          "blk:prs",
 			}),
 		},
 		blockMethod: map[string][]byte{
-			"hobby-pi/FD-PM-alpha/blk:fleet/program_resume_records": []byte(`{
+			"hobby-pi/BS-PM-alpha/blk:fleet/program_resume_records": []byte(`{
 				"records": [{
 					"chosen": true,
 					"cwd": "/home/pi/workspace",
 					"command": ["/home/pi/.local/bin/flightdeck", "fleet", "dash", "--project", "alpha"],
-					"env": {"FLIGHTDECK_ROLE": "pm", "FLIGHTDECK_PROJECT": "alpha"}
+					"env": {"BSQ_ROLE": "pm", "BSQ_PROJECT": "alpha"}
 				}]
 			}`),
 		},
@@ -754,7 +754,7 @@ func TestCheckSinglePMGuardrail_RemotePMDetectedWhenMetaFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected CheckSinglePMGuardrail to refuse duplicate remote PM even when FetchRemoteMeta fails")
 	}
-	if !strings.Contains(err.Error(), "FD-PM-alpha") || !strings.Contains(err.Error(), "hobby-pi") {
+	if !strings.Contains(err.Error(), "BS-PM-alpha") || !strings.Contains(err.Error(), "hobby-pi") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -763,7 +763,7 @@ func TestBuildPMSessionCreateRequest_PreservesRoleAndProjectEnv(t *testing.T) {
 	req := BuildPMSessionCreateRequest(UpOptions{
 		Project: "alpha",
 		Repos:   []string{"org/api"},
-	}, "FD-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "gemini-4-neon-high", "/tmp/pm.md", BackendAgy)
+	}, "BS-PM-alpha", "/tmp/alpha", "/usr/local/bin/flightdeck", "gemini-4-neon-high", "/tmp/pm.md", BackendAgy)
 
 	blocks := map[string]RexBlockSpec{}
 	var walk func(n *RexLayoutNode)
@@ -786,11 +786,11 @@ func TestBuildPMSessionCreateRequest_PreservesRoleAndProjectEnv(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing %q block in PM layout", name)
 		}
-		if blk.Options.Env["FLIGHTDECK_ROLE"] != "pm" {
-			t.Errorf("block %q FLIGHTDECK_ROLE = %q, want pm", name, blk.Options.Env["FLIGHTDECK_ROLE"])
+		if blk.Options.Env["BSQ_ROLE"] != "pm" {
+			t.Errorf("block %q BSQ_ROLE = %q, want pm", name, blk.Options.Env["BSQ_ROLE"])
 		}
-		if blk.Options.Env["FLIGHTDECK_PROJECT"] != "alpha" {
-			t.Errorf("block %q FLIGHTDECK_PROJECT = %q, want alpha", name, blk.Options.Env["FLIGHTDECK_PROJECT"])
+		if blk.Options.Env["BSQ_PROJECT"] != "alpha" {
+			t.Errorf("block %q BSQ_PROJECT = %q, want alpha", name, blk.Options.Env["BSQ_PROJECT"])
 		}
 	}
 }
@@ -909,7 +909,7 @@ exit 1
 	t.Setenv("BSQ_GH_APP_INSTALLATION_ID", "")
 	t.Setenv("BSQ_GH_APP_PRIVATE_KEY_PATH", "")
 	t.Setenv("BSQ_GH_APP_CONFIG_DIR", t.TempDir())
-	t.Setenv("FLIGHTDECK_GH_APP_CONFIG_DIR", "")
+	t.Setenv("BSQ_GH_APP_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 

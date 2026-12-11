@@ -258,8 +258,8 @@ func TestResolveIssuesRepos(t *testing.T) {
 		}
 	})
 
-	t.Run("all-repos uses FLIGHTDECK_PROJECT env when flag omitted", func(t *testing.T) {
-		t.Setenv("FLIGHTDECK_PROJECT", "alpha")
+	t.Run("all-repos uses BSQ_PROJECT env when flag omitted", func(t *testing.T) {
+		t.Setenv("BSQ_PROJECT", "alpha")
 		got := resolveIssuesReposWith("", nil, true, FleetOptions{}, detectCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/api", "org/master", "org/web"}) {
 			t.Fatalf("got %v, want all project repos from env", got)

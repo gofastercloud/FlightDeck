@@ -63,7 +63,7 @@ type ClipOptions struct {
 }
 
 // ResolveClipSession resolves the snippet session name from an explicit flag,
-// FLIGHTDECK_SESSION, or "default".
+// BSQ_SESSION, or "default".
 func ResolveClipSession(session string, getenv func(string) string) string {
 	if s := strings.TrimSpace(session); s != "" {
 		return s
@@ -158,7 +158,7 @@ func resolveRemoteClipDir(ctx context.Context, client *RexRemoteClient, host, se
 	}
 	res, err := client.Run(ctx, host, RemoteRunRequest{
 		Session: session,
-		Command: `base="${XDG_STATE_HOME:-$HOME/.local/state}"; if [ -d "$base/bsq/snippets" ]; then printf '%s/bsq/snippets' "$base"; elif [ -d "$base/flightdeck/snippets" ]; then printf '%s/flightdeck/snippets' "$base"; else printf '%s/bsq/snippets' "$base"; fi`,
+		Command: `base="${XDG_STATE_HOME:-$HOME/.local/state}"; printf '%s/bsq/snippets' "$base"`,
 	})
 	if err != nil {
 		return "", fmt.Errorf("resolve remote snippet directory on %s: %w", host, err)
@@ -179,7 +179,7 @@ func saveRemoteSnippet(opts ClipOptions, host, session, content string) (string,
 	if s := strings.TrimSpace(opts.StateDir); s != "" {
 		dirExpr = shellQuotePosix(s)
 	} else {
-		dirExpr = `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; if [ -d "$base/bsq/snippets" ]; then printf '%s/bsq/snippets' "$base"; elif [ -d "$base/flightdeck/snippets" ]; then printf '%s/flightdeck/snippets' "$base"; else printf '%s/bsq/snippets' "$base"; fi)"`
+		dirExpr = `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; printf '%s/bsq/snippets' "$base")"`
 	}
 	sessionFile := sanitised + ".txt"
 	cmd := fmt.Sprintf(
@@ -444,7 +444,7 @@ func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
 	host := resolveClipRemoteHost(opts, session)
 	if host != "" {
 		client := resolveClipRemoteClient(opts)
-		cmdParts := []string{"flightdeck", "clip", "--last-response", "--stdout"}
+		cmdParts := []string{"bsq", "clip", "--last-response", "--stdout"}
 		if session != "" {
 			cmdParts = append(cmdParts, "--session", shellQuotePosix(session))
 		}
@@ -529,7 +529,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		session = strings.TrimSpace(getenv("REX_BLOCK"))
 	}
 	if session == "" {
-		return "", errors.New("no Rex session specified: pass --session, set FLIGHTDECK_SESSION, or run inside a Rex pane")
+		return "", errors.New("no Rex session specified: pass --session, set BSQ_SESSION, or run inside a Rex pane")
 	}
 
 	bounds := opts.Bounds
@@ -617,7 +617,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		if exe, err := os.Executable(); err == nil {
 			selfBin = exe
 		} else {
-			selfBin = "flightdeck"
+			selfBin = "bsq"
 		}
 	}
 

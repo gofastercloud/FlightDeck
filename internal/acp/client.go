@@ -1,6 +1,6 @@
 // Package acp implements a pure-stdlib ACP v1 (Agent Client Protocol)
 // JSON-RPC 2.0 client over newline-delimited stdio, plus a policy bridge
-// connecting ACP permission requests to FlightDeck's in-process WorktreeGrant
+// connecting ACP permission requests to BorderSquirrel's in-process WorktreeGrant
 // policy engine.
 package acp
 

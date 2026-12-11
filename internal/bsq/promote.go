@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// PromoteOptions configures `flightdeck promote`.
+// PromoteOptions configures `bsq promote`.
 type PromoteOptions struct {
 	Project  string
 	Session  string
@@ -25,7 +25,7 @@ type PromoteOptions struct {
 
 // RunPromote converts a live standalone BS-<repo> (or legacy FD-<repo>) Chief of Staff session into a
 // named tab inside BS-PM-<project> (falling back to a live legacy FD-PM-<project> session if present),
-// persisting FLIGHTDECK_PROJECT=<project> in <repo>/bsq.env (or existing legacy env file), launching BS-PM-<project> if needed
+// persisting BSQ_PROJECT=<project> in <repo>/bsq.env (or .bsq.env), launching BS-PM-<project> if needed
 // (inheriting YOLO), and transferring the live window via Rex `session.transfer_window` without
 // restarting running agents.
 func RunPromote(opts PromoteOptions) (string, error) {
@@ -60,7 +60,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		derivedFromWorkdir = true
 	}
 	if session == "" {
-		return "", errors.New("source session is required (--session, FLIGHTDECK_SESSION, or current repo)")
+		return "", errors.New("source session is required (--session, BSQ_SESSION, or current repo)")
 	}
 	if IsPMSessionName(session) {
 		return "", fmt.Errorf("cannot promote PM session %q into a project", session)
@@ -101,19 +101,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		return "", fmt.Errorf("list Rex sessions: %w", err)
 	}
 	if !hasRexSession(sessions, session) && derivedFromWorkdir {
-		legacy := LegacySessionName(TrimManagedSessionPrefix(session))
-		if hasRexSession(sessions, legacy) {
-			session = legacy
-			meta, hasMeta = metaMap[session]
-			if hasMeta {
-				if strings.EqualFold(strings.TrimSpace(meta.Role), "pm") {
-					return "", fmt.Errorf("cannot promote PM session %q into a project", session)
-				}
-				if strings.TrimSpace(meta.ParentSession) != "" {
-					return "", fmt.Errorf("session %q is already a tab in %q", session, meta.ParentSession)
-				}
-			}
-		}
+		_ = hasMeta
 	}
 	if !hasRexSession(sessions, session) {
 		return "", fmt.Errorf("source Rex session %q is not live", session)
@@ -145,7 +133,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		}
 	}
 
-	if err := UpsertFlightdeckEnvKey(absDir, "FLIGHTDECK_PROJECT", project); err != nil {
+	if err := UpsertRepoEnvKey(absDir, "BSQ_PROJECT", project); err != nil {
 		return "", fmt.Errorf("update bsq.env: %w", err)
 	}
 

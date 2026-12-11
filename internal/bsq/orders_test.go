@@ -28,11 +28,11 @@ func TestLoadOrdersDefaultsAndLegacyFallback(t *testing.T) {
 		t.Fatalf("unexpected default path %q", path)
 	}
 
-	// Legacy .flightdeck/orders.json fallback.
-	if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+	// Legacy .bsq/orders.json fallback.
+	if err := os.MkdirAll(filepath.Join(dir, ".bsq"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	legacyPath := filepath.Join(dir, ".flightdeck", "orders.json")
+	legacyPath := filepath.Join(dir, ".bsq", "orders.json")
 	if err := os.WriteFile(legacyPath, []byte(`{"orders":[{"name":"nightly","kind":"retro-summary","interval":"12h"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -74,7 +74,7 @@ func TestPolicyCredentialDenylistAllRolesAndEnvFlightdeckException(t *testing.T)
 		filepath.Join(wt, "certs", "private.key"),
 		filepath.Join(home, ".config", "gh", "hosts.yml"),
 		filepath.Join(home, ".netrc"),
-		filepath.Join(xdg, "flightdeck", "grant.key"),
+		filepath.Join(xdg, "bsq", "grant.key"),
 	}
 
 	for _, role := range []string{RolePM, RoleCoS, RoleBuilder, RoleCritic, RoleCTO} {
@@ -93,8 +93,8 @@ func TestPolicyCredentialDenylistAllRolesAndEnvFlightdeckException(t *testing.T)
 			}
 		}
 
-		// .env.flightdeck MUST be allowed for read and source per Section 3.6.
-		envFD := filepath.Join(wt, ".env.flightdeck")
+		// .env.bsq MUST be allowed for read and source per Section 3.6.
+		envFD := filepath.Join(wt, ".env.bsq")
 		if dec := EvaluatePolicy(PolicyRequest{
 			Role:         role,
 			Grant:        grant,
@@ -104,20 +104,20 @@ func TestPolicyCredentialDenylistAllRolesAndEnvFlightdeckException(t *testing.T)
 			ToolName:     "Read",
 			Args:         map[string]any{"file_path": envFD},
 		}); !dec.Allowed {
-			t.Fatalf("role %s should be allowed to read .env.flightdeck, got deny: %s", role, dec.Reason)
+			t.Fatalf("role %s should be allowed to read .env.bsq, got deny: %s", role, dec.Reason)
 		}
 	}
 
-	// Builder sourcing .env.flightdeck in shell is allowed.
+	// Builder sourcing .env.bsq in shell is allowed.
 	if dec := EvaluatePolicy(PolicyRequest{
 		Role:     RoleBuilder,
 		Grant:    grant,
 		Cwd:      wt,
 		HomeDir:  home,
 		ToolName: "Bash",
-		Args:     map[string]any{"command": `. "` + filepath.Join(wt, ".env.flightdeck") + `" && go test ./...`},
+		Args:     map[string]any{"command": `. "` + filepath.Join(wt, ".env.bsq") + `" && go test ./...`},
 	}); !dec.Allowed {
-		t.Fatalf("builder sourcing .env.flightdeck should be allowed, got: %s", dec.Reason)
+		t.Fatalf("builder sourcing .env.bsq should be allowed, got: %s", dec.Reason)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
 		".githooks/pre-push",
 		".agents/skills/foo.md",
 		".claude/settings.json",
-		".flightdeck/worktree-grant.json",
+		".bsq/worktree-grant.json",
 	} {
 		if dec := EvaluatePolicy(PolicyRequest{
 			Role:     RoleBuilder,
@@ -369,8 +369,8 @@ func TestPolicyDualAdapterOutputFormatters(t *testing.T) {
 	}
 
 	// Claude allow with updatedCommand -> hookSpecificOutput.updatedInput.
-	upd := FormatClaudePreToolUseOutput(allowDecision(), `. "/wt/.env.flightdeck" && go test ./...`)
-	if !strings.Contains(string(upd), `"updatedInput"`) || !strings.Contains(string(upd), `.env.flightdeck`) {
+	upd := FormatClaudePreToolUseOutput(allowDecision(), `. "/wt/.env.bsq" && go test ./...`)
+	if !strings.Contains(string(upd), `"updatedInput"`) || !strings.Contains(string(upd), `.env.bsq`) {
 		t.Fatalf("unexpected claude updatedInput payload: %s", string(upd))
 	}
 
@@ -578,9 +578,9 @@ func TestPolicyBSQBinaryAndSensitivePaths(t *testing.T) {
 	}
 	for _, target := range []string{
 		filepath.Join(xdg, "bsq", "grant.key"),
-		filepath.Join(xdg, "flightdeck", "grant.key"),
+		filepath.Join(xdg, "bsq", "grant.key"),
 		filepath.Join(wt, ".bsq", "worktree-grant.json"),
-		filepath.Join(wt, ".flightdeck", "worktree-grant.json"),
+		filepath.Join(wt, ".bsq", "worktree-grant.json"),
 	} {
 		dec := EvaluatePolicy(PolicyRequest{
 			Role:         RoleBuilder,

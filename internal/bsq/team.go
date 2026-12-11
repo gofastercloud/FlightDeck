@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	bsqTeamEnvPrefix        = "BSQ_TEAM_"
-	flightdeckTeamEnvPrefix = "FLIGHTDECK_TEAM_"
+	bsqTeamEnvPrefix = "BSQ_TEAM_"
 )
 
 // TeamMemberMode controls whether a codified team tab is started on default
@@ -167,7 +166,7 @@ func DeriveDefaultProjectName(workdir string) string {
 	return sanitised
 }
 
-// ParseTeamRosterFile parses BSQ_TEAM_<N> (and legacy FLIGHTDECK_TEAM_<N>)
+// ParseTeamRosterFile parses BSQ_TEAM_<N>
 // entries from an env file, resolving relative dirs against baseDir and ~
 // prefixes against homeDir.
 func ParseTeamRosterFile(path, baseDir, homeDir string) (TeamRoster, error) {
@@ -206,16 +205,6 @@ func ParseTeamRosterFile(path, baseDir, homeDir string) (TeamRoster, error) {
 			if _, exists := bsqEntries[idx]; exists {
 				return TeamRoster{}, fmt.Errorf("%s:%d: duplicate %s entry", path, lineNum+1, key)
 			}
-		case strings.HasPrefix(key, flightdeckTeamEnvPrefix):
-			suffix := strings.TrimPrefix(key, flightdeckTeamEnvPrefix)
-			idx, err = parseTeamIndex(key, suffix)
-			if err != nil {
-				return TeamRoster{}, fmt.Errorf("%s:%d: %w", path, lineNum+1, err)
-			}
-			if _, exists := legacyEntries[idx]; exists {
-				return TeamRoster{}, fmt.Errorf("%s:%d: duplicate %s entry", path, lineNum+1, key)
-			}
-			isLegacy = true
 		default:
 			continue
 		}
@@ -360,7 +349,7 @@ func LoadTeamRoster(opts TeamLoadOptions) (TeamRoster, error) {
 		}
 	}
 
-	for _, filename := range []string{"bsq.env", ".bsq.env", ".flightdeck.env"} {
+	for _, filename := range []string{"bsq.env", ".bsq.env"} {
 		candidate := filepath.Join(workdir, filename)
 		roster, found, err := loadFromPath(candidate)
 		if err != nil || found {
@@ -508,7 +497,7 @@ func envFileHasTeamEntries(path string) (bool, error) {
 		if !ok {
 			continue
 		}
-		if strings.HasPrefix(key, bsqTeamEnvPrefix) || strings.HasPrefix(key, flightdeckTeamEnvPrefix) {
+		if strings.HasPrefix(key, bsqTeamEnvPrefix) {
 			return true, nil
 		}
 	}

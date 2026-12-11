@@ -941,7 +941,7 @@ func TestEstimateCostMicrosUSDAndRender(t *testing.T) {
 
 func TestCollectLedgerUsageCostMicros(t *testing.T) {
 	workdir := t.TempDir()
-	stateDir := filepath.Join(workdir, ".flightdeck")
+	stateDir := filepath.Join(workdir, ".bsq")
 	store, _, err := ledger.Open(ledger.Options{Dir: stateDir, Fsync: ledger.FsyncNever})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)

@@ -30,7 +30,7 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	scopeFlag := fs.String("scope", string(bsq.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
-	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT / FLIGHTDECK_PROJECT)")
+	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
 	workdirFlag := fs.String("workdir", ".", "working directory for repo, ledger, and bsq.env resolution")
 	sinceFlag := fs.String("since", bsq.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
