@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
 
 // AgentScanner discovers active/waiting/stalled agents (CTO and /swarm builders)
@@ -60,7 +61,8 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) 
 		if name == "" {
 			continue
 		}
-		role := normaliseAgentRole(a.Role, name)
+		badge := classifyWebAgent(sess.Session, a.Role, name)
+		role := string(badge.Kind)
 		isStalled := a.State == dash.StateStalled || stalledSet[strings.ToLower(name)]
 		if isStalled {
 			stateStr = "stalled"
@@ -77,6 +79,7 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) 
 			ID:         a.ID,
 			Name:       name,
 			Role:       role,
+			RoleBadge:  &badge,
 			State:      stateStr,
 			Model:      strings.TrimSpace(a.Model),
 			Task:       strings.TrimSpace(a.Task),
@@ -103,28 +106,26 @@ func stalledFallbackAgents(sess bsq.FleetSession, seen map[string]bool) []FleetA
 		if seen != nil && seen[strings.ToLower(name)] {
 			continue
 		}
+		badge := roles.Classify(name, "worker", "")
 		out = append(out, FleetAgentNode{
-			ID:      name,
-			Name:    name,
-			Role:    normaliseAgentRole("worker", name),
-			State:   "stalled",
-			Stalled: true,
+			ID:        name,
+			Name:      name,
+			Role:      string(badge.Kind),
+			RoleBadge: &badge,
+			State:     "stalled",
+			Stalled:   true,
 		})
 	}
 	return out
 }
 
-func normaliseAgentRole(rawRole, name string) string {
-	lowerName := strings.ToLower(strings.TrimSpace(name))
-	if lowerName == "cto" || strings.HasPrefix(lowerName, "cto-") {
-		return "cto"
+func classifyWebAgent(session, rawRole, name string) roles.Badge {
+	lowerRole := strings.ToLower(strings.TrimSpace(rawRole))
+	if (lowerRole == "chief" || lowerRole == "cos" || lowerRole == "orchestrator" || lowerRole == "pm") &&
+		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(session)), "BS-PM-") {
+		return roles.Classify(session, rawRole, "")
 	}
-	switch strings.ToLower(strings.TrimSpace(rawRole)) {
-	case "chief", "cos", "pm":
-		return strings.ToLower(strings.TrimSpace(rawRole))
-	default:
-		return "worker"
-	}
+	return roles.Classify(name, rawRole, "")
 }
 
 func sortFleetAgents(agents []FleetAgentNode) {
@@ -134,8 +135,12 @@ func sortFleetAgents(agents []FleetAgentNode) {
 			return 0
 		case "cto":
 			return 1
-		default:
+		case "acorn_sme":
 			return 2
+		case "critic":
+			return 3
+		default:
+			return 4
 		}
 	}
 	sort.Slice(agents, func(i, j int) bool {
@@ -149,21 +154,23 @@ func sortFleetAgents(agents []FleetAgentNode) {
 
 // FleetAgentNode represents a CTO or /swarm worker inside a session.
 type FleetAgentNode struct {
-	ID         string  `json:"id,omitempty"`
-	Name       string  `json:"name"`
-	Role       string  `json:"role"`
-	State      string  `json:"state"`
-	Model      string  `json:"model,omitempty"`
-	Task       string  `json:"task,omitempty"`
-	LastAction string  `json:"last_action,omitempty"`
-	ContextPct float64 `json:"context_pct,omitempty"`
-	Stalled    bool    `json:"stalled,omitempty"`
+	ID         string       `json:"id,omitempty"`
+	Name       string       `json:"name"`
+	Role       string       `json:"role"`
+	RoleBadge  *roles.Badge `json:"role_badge,omitempty"`
+	State      string       `json:"state"`
+	Model      string       `json:"model,omitempty"`
+	Task       string       `json:"task,omitempty"`
+	LastAction string       `json:"last_action,omitempty"`
+	ContextPct float64      `json:"context_pct,omitempty"`
+	Stalled    bool         `json:"stalled,omitempty"`
 }
 
 // FleetSessionNode represents a BorderSquirrel session with nested agents.
 type FleetSessionNode struct {
 	bsq.FleetSession
-	Agents []FleetAgentNode `json:"agents,omitempty"`
+	RoleBadge *roles.Badge     `json:"role_badge,omitempty"`
+	Agents    []FleetAgentNode `json:"agents,omitempty"`
 }
 
 // FleetProjectNode groups sessions under a top-level project (PM-level).
@@ -203,8 +210,16 @@ func buildFleetAPIResponse(ctx context.Context, report bsq.FleetReport, scanner 
 			projectOrder = append(projectOrder, proj)
 		}
 		agents := scanner.ScanAgents(ctx, sess)
+		for i := range agents {
+			if agents[i].RoleBadge == nil {
+				b := classifyWebAgent(sess.Session, agents[i].Role, agents[i].Name)
+				agents[i].RoleBadge = &b
+			}
+		}
+		sessBadge := roles.Classify(sess.Session, sess.Role, "")
 		grouped[proj] = append(grouped[proj], FleetSessionNode{
 			FleetSession: sess,
+			RoleBadge:    &sessBadge,
 			Agents:       agents,
 		})
 	}

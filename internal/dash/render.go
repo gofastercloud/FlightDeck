@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
 
 const (
@@ -137,6 +139,24 @@ func agentDisplayName(a AgentSummary, hasCTO bool) string {
 		return "  " + a.Name
 	}
 	return a.Name
+}
+
+func classifyAgentBadge(a AgentSummary, session string) roles.Badge {
+	lowerRole := strings.ToLower(strings.TrimSpace(a.Role))
+	if (lowerRole == "chief" || lowerRole == "cos" || lowerRole == "orchestrator" || lowerRole == "pm") &&
+		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(session)), "BS-PM-") {
+		return roles.Classify(session, a.Role, "")
+	}
+	return roles.Classify(a.Name, a.Role, "")
+}
+
+func renderAgentNameCell(a AgentSummary, b roles.Badge, hasCTO bool, width int) string {
+	displayName := truncate(agentDisplayName(a, hasCTO), width)
+	return padVisible(roles.FormatNameANSI(b, displayName), width)
+}
+
+func renderAgentRoleCell(b roles.Badge, width int) string {
+	return padVisible(roles.FormatBadgeANSI(b), width)
 }
 
 func countStalledAgents(s Snapshot) int {
@@ -413,12 +433,14 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
 		switch {
 		case rightW >= 78:
-			actionW := rightW - 56
-			right = append(right, clipVisible(fmt.Sprintf("%s%-14s %-10s %-11s %5s %6s %-*s %4s%s",
-				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
+			actionW := rightW - 69
+			right = append(right, clipVisible(fmt.Sprintf("%s%-14s %-12s %-10s %-11s %5s %6s %-*s %4s%s",
+				ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset), rightW))
 			for _, a := range visibleAgents {
-				line := fmt.Sprintf("%-14s %s %-11s %5d %s %s %4s",
-					truncate(agentDisplayName(a, hasCTO), 14),
+				b := classifyAgentBadge(a, opts.Session)
+				line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %4s",
+					renderAgentNameCell(a, b, hasCTO, 14),
+					renderAgentRoleCell(b, 12),
 					renderStateBadge(a.State),
 					truncate(friendlyModel(a.Model), 11),
 					a.ToolCalls,
@@ -429,14 +451,15 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 				right = append(right, clipVisible(line, rightW))
 			}
 		case rightW >= 62:
-			actionW := rightW - 49
-			right = append(right, clipVisible(fmt.Sprintf("%s%-13s %-10s %-11s %6s %-*s %4s%s",
-				ansiDim, "AGENT", "STATE", "MODEL", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset), rightW))
+			actionW := maxInt(9, rightW-47)
+			right = append(right, clipVisible(fmt.Sprintf("%s%-13s %-8s %-10s %6s %-*s %4s%s",
+				ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset), rightW))
 			for _, a := range visibleAgents {
-				line := fmt.Sprintf("%-13s %s %-11s %s %s %4s",
-					truncate(agentDisplayName(a, hasCTO), 13),
+				b := classifyAgentBadge(a, opts.Session)
+				line := fmt.Sprintf("%s %s %s %s %s %4s",
+					renderAgentNameCell(a, b, hasCTO, 13),
+					renderAgentRoleCell(b, 8),
 					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 11),
 					renderAgentTokens(a, 6),
 					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
@@ -444,14 +467,15 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 				right = append(right, clipVisible(line, rightW))
 			}
 		default:
-			actionW := maxInt(6, rightW-41)
-			right = append(right, clipVisible(fmt.Sprintf("%s%-12s %-10s %-10s %-*s %4s%s",
-				ansiDim, "AGENT", "STATE", "MODEL", actionW, "ACTION", "AGE", ansiReset), rightW))
+			actionW := maxInt(9, rightW-39)
+			right = append(right, clipVisible(fmt.Sprintf("%s%-12s %-8s %-10s %-*s %4s%s",
+				ansiDim, "AGENT", "ROLE", "STATE", actionW, "ACTION", "AGE", ansiReset), rightW))
 			for _, a := range visibleAgents {
-				line := fmt.Sprintf("%-12s %s %-10s %s %4s",
-					truncate(agentDisplayName(a, hasCTO), 12),
+				b := classifyAgentBadge(a, opts.Session)
+				line := fmt.Sprintf("%s %s %s %s %4s",
+					renderAgentNameCell(a, b, hasCTO, 12),
+					renderAgentRoleCell(b, 8),
 					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 10),
 					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
@@ -587,30 +611,33 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 		hasCTO := hasCTOAgent(s.Agents)
 		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
 		if w >= 84 {
-			fmt.Fprintf(&b, "%s%-15s %-10s %-14s %5s %7s %-22s %5s%s\n",
-				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", "LAST ACTION", "AGE", ansiReset)
+			actionW := maxInt(12, w-72)
+			fmt.Fprintf(&b, "%s%-15s %-12s %-10s %-11s %5s %7s %-*s %5s%s\n",
+				ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset)
 			for _, a := range visibleAgents {
-				line := fmt.Sprintf("%-15s %s %-14s %5d %s %s %5s",
-					truncate(agentDisplayName(a, hasCTO), 15),
+				badge := classifyAgentBadge(a, opts.Session)
+				line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %5s",
+					renderAgentNameCell(a, badge, hasCTO, 15),
+					renderAgentRoleCell(badge, 12),
 					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 14),
+					truncate(friendlyModel(a.Model), 11),
 					a.ToolCalls,
 					renderAgentTokens(a, 7),
-					renderAgentActionAt(a, 22, s.GeneratedAt),
+					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),
 				)
 				b.WriteString(clipVisible(line, w) + "\n")
 			}
 		} else {
-			actionW := maxInt(16, w-57)
-			fmt.Fprintf(&b, "%s%-15s %-10s %-11s %5s %6s %-*s %4s%s\n",
-				ansiDim, "AGENT", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "LAST ACTION", "AGE", ansiReset)
+			actionW := maxInt(16, w-46)
+			fmt.Fprintf(&b, "%s%-12s %-8s %-10s %6s %-*s %4s%s\n",
+				ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset)
 			for _, a := range visibleAgents {
-				line := fmt.Sprintf("%-15s %s %-11s %5d %s %s %4s",
-					truncate(agentDisplayName(a, hasCTO), 15),
+				badge := classifyAgentBadge(a, opts.Session)
+				line := fmt.Sprintf("%s %s %s %s %s %4s",
+					renderAgentNameCell(a, badge, hasCTO, 12),
+					renderAgentRoleCell(badge, 8),
 					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 11),
-					a.ToolCalls,
 					renderAgentTokens(a, 6),
 					renderAgentActionAt(a, actionW, s.GeneratedAt),
 					formatAge(s.GeneratedAt, a.LastActivity),

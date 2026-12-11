@@ -657,9 +657,25 @@ func TestStaticPWAPolishFeaturesAndMobileHeader(t *testing.T) {
 		`browse-folder`,
 		`Partial / degraded data`,
 		`bsq backfill`,
+		`renderRolePill`,
+		`classifyRoleFallback`,
+		`role-acorn-sme`,
 	} {
 		if !strings.Contains(app, want) {
 			t.Errorf("app.js missing %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.role-pill`,
+		`.role-pm`,
+		`.role-cos`,
+		`.role-cto`,
+		`.role-acorn-sme`,
+		`.role-critic`,
+		`.role-builder`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
 		}
 	}
 }

@@ -119,3 +119,44 @@ func TestRender_StalledAlertAndBadge(t *testing.T) {
 		}
 	}
 }
+
+func TestRender_RoleBadgesAndColors(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt:   now,
+		TotalWorkers:  5,
+		ActiveWorkers: 5,
+		Agents: []AgentSummary{
+			{ID: "cos", Name: "Chief of Staff", Role: "chief", State: StateWorking, LastActivity: now},
+			{ID: "cto", Name: "cto-3", Role: "worker", State: StateWorking, LastActivity: now},
+			{ID: "sme", Name: "builder-acorn-devops", Role: "worker", State: StateWorking, LastActivity: now},
+			{ID: "critic", Name: "critic-244", Role: "worker", State: StateWorking, LastActivity: now},
+			{ID: "bldr", Name: "builder-244", Role: "worker", State: StateWorking, LastActivity: now},
+		},
+	}
+
+	for _, width := range []int{140, 90} {
+		out := Render(snap, RenderOptions{Session: "BS-bordersquirrel", Width: width})
+		plain := stripANSI(out)
+		for _, want := range []string{"[CoS]", "[CTO]", "[SME:devops]", "[CRITIC]", "[BLDR]"} {
+			if !strings.Contains(plain, want) {
+				t.Errorf("width=%d missing badge %q in plain output:\n%s", width, want, plain)
+			}
+		}
+		if !strings.Contains(out, "\033[1m") {
+			t.Errorf("width=%d expected bold ANSI styling for leadership/specialists", width)
+		}
+	}
+
+	// PM session should classify chief as [PM].
+	pmSnap := Snapshot{
+		GeneratedAt: now,
+		Agents: []AgentSummary{
+			{ID: "pm", Name: "Chief of Staff", Role: "chief", State: StateWaiting, LastActivity: now},
+		},
+	}
+	pmOut := stripANSI(Render(pmSnap, RenderOptions{Session: "BS-PM-bordersquirrel", Width: 100}))
+	if !strings.Contains(pmOut, "[PM]") {
+		t.Errorf("expected [PM] badge for BS-PM session, got:\n%s", pmOut)
+	}
+}

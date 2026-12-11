@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
 
 var validProjectRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
@@ -1788,8 +1789,8 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 			truncateFleetCol("STATUS / ALERT", cols.status),
 		)
 		b.WriteString(dash.ClipVisible(headerRow, width) + "\n")
-		dataFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s %%-%ds %%-%ds %%s %%s",
-			cols.host, cols.session, cols.role, cols.agents, cols.prs)
+		dataFmt := fmt.Sprintf("%%-%ds %%s %%s %%s %%-%ds %%-%ds %%s %%s",
+			cols.host, cols.agents, cols.prs)
 		for i, s := range report.Sessions {
 			agents := truncateFleetCol(formatAgentsSummary(s), cols.agents)
 			prs := "-"
@@ -1830,10 +1831,13 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 			} else if s.UnreadMessages > 0 {
 				detail = "\033[36m" + detail + "\033[0m"
 			}
+			roleBadge := roles.Classify(s.Session, s.Role, "")
+			sessionCell := dash.PadVisible(roles.FormatNameANSI(roleBadge, truncateFleetCol(s.Session, cols.session)), cols.session)
+			roleCell := dash.PadVisible(roles.FormatBadgeANSI(roleBadge), cols.role)
 			dataRow := fmt.Sprintf(dataFmt,
 				truncateFleetCol(s.Host, cols.host),
-				truncateFleetCol(s.Session, cols.session),
-				truncateFleetCol(s.Role, cols.role),
+				sessionCell,
+				roleCell,
 				stateCell,
 				agents,
 				prs,
