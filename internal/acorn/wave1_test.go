@@ -20,20 +20,20 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 		gotNames = append(gotNames, s.Name)
 	}
 
-	wantNames := []string{"devops", "hostmaster", "press", "software-architect", "studio", "threat-model", "web-agency"}
+	wantNames := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "web-designer"}
 	if !slices.Equal(gotNames, wantNames) {
-		t.Fatalf("List(wave1) names = %v, want %v", gotNames, wantNames)
+		t.Fatalf("List(builtin) names = %v, want %v", gotNames, wantNames)
 	}
 
-	for _, parked := range []string{"proof", "scout"} {
+	for _, parked := range []string{"scout", "visual-reviewer"} {
 		if slices.Contains(gotNames, parked) {
-			t.Fatalf("List(wave1) unexpectedly contains Wave 2 cartridge %q", parked)
+			t.Fatalf("List(builtin) unexpectedly contains parked/future cartridge %q", parked)
 		}
 	}
 }
 
 func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
-	wave1 := []string{"devops", "threat-model", "press", "studio", "hostmaster", "software-architect", "web-agency"}
+	wave1 := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "web-designer"}
 	for _, name := range wave1 {
 		t.Run(name, func(t *testing.T) {
 			opts := LoadOptions{XDGConfigHome: t.TempDir()}
@@ -45,14 +45,18 @@ func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
 				t.Errorf("Source = %q, want %q", a.Source, SourceBuiltin)
 			}
 			wantMode := ArtifactModeDocument
-			if name == "web-agency" || name == "devops" {
+			switch name {
+			case "web-designer", "devops", "qa-engineer":
 				wantMode = ArtifactModeCode
+			case "proof":
+				wantMode = ArtifactModeProof
 			}
 			if a.Manifest.ArtifactMode != wantMode {
 				t.Errorf("ArtifactMode = %q, want %q", a.Manifest.ArtifactMode, wantMode)
 			}
-			if a.Manifest.Verify.EffectiveRevertCheck(wantMode) {
-				t.Errorf("EffectiveRevertCheck(%s) = true, want false", wantMode)
+			wantRevert := name == "qa-engineer"
+			if a.Manifest.Verify.EffectiveRevertCheck(wantMode) != wantRevert {
+				t.Errorf("EffectiveRevertCheck(%s) = %v, want %v", wantMode, a.Manifest.Verify.EffectiveRevertCheck(wantMode), wantRevert)
 			}
 			for _, role := range ValidPersonaRoles {
 				if strings.TrimSpace(a.Personas[role]) == "" {
@@ -62,7 +66,7 @@ func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
 			if strings.TrimSpace(a.CriticRubric) == "" {
 				t.Errorf("CriticRubric is empty")
 			}
-			if len(a.Skills) == 0 {
+			if name != "qa-engineer" && name != "technical-writer" && name != "proof" && len(a.Skills) == 0 {
 				t.Fatalf("len(Skills) = 0, want > 0")
 			}
 

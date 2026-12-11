@@ -551,3 +551,16 @@ func TestRexSpecialistLifecycleHooksErrors(t *testing.T) {
 		t.Fatal("expected Summon error")
 	}
 }
+
+func TestMemberMatchesStageCanonicalAndLegacy(t *testing.T) {
+	for _, role := range []string{"architect", "security", "software-architect", "threat-model"} {
+		if !memberMatchesStage(TeamMember{Acorn: role}, StageReviewGate) {
+			t.Errorf("expected %q to match StageReviewGate", role)
+		}
+	}
+	for _, role := range []string{"press", "technical-writer"} {
+		if !memberMatchesStage(TeamMember{Acorn: role}, StageDocumentation) {
+			t.Errorf("expected %q to match StageDocumentation", role)
+		}
+	}
+}

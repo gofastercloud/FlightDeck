@@ -1,0 +1,73 @@
+{
+  "name": "technical-writer",
+  "version": "1.0.0",
+  "tier": 1,
+  "description": "Technical documentation and DevRel factory covering in-repo docs, quickstarts, tutorials, sample repos, changelogs, and API references with deterministic link/code-anchor checks and a blind Documentation Critic.",
+  "artifact_mode": "document",
+  "models": {
+    "cto": "gemini-4-neon-high",
+    "worker": "gemini-4-neon-medium",
+    "critic": "gemini-4-neon-medium"
+  },
+  "grant_defaults": {
+    "read_only_repo": false,
+    "allowed_write_globs": [
+      "README.md",
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "docs/**",
+      "examples/**",
+      "tutorials/**"
+    ],
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "technical-writer-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "technical-writer",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "README.md",
+          "CHANGELOG.md",
+          "docs/**/*.md",
+          "examples/**",
+          "tutorials/**"
+        ]
+      },
+      {
+        "name": "vale",
+        "command": "vale",
+        "args": [
+          "docs"
+        ],
+        "severity": "advisory",
+        "optional": true,
+        "skip_if_missing": true,
+        "patterns": [
+          "docs/**/*.md"
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "vale"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "vale",
+        "required": false,
+        "install": "brew install vale (optional prose style linter)"
+      }
+    ]
+  }
+}

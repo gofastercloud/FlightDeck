@@ -18,8 +18,11 @@ func TestLoadBuiltinThreatModelCartridge(t *testing.T) {
 	if a.Source != SourceBuiltin {
 		t.Errorf("Source = %q, want %q", a.Source, SourceBuiltin)
 	}
-	if a.Manifest.Name != "threat-model" {
-		t.Errorf("Manifest.Name = %q, want threat-model", a.Manifest.Name)
+	if a.Manifest.Name != "security" {
+		t.Errorf("Manifest.Name = %q, want security", a.Manifest.Name)
+	}
+	if a.LoadedViaAlias != "threat-model" {
+		t.Errorf("LoadedViaAlias = %q, want threat-model", a.LoadedViaAlias)
 	}
 	if a.Manifest.Version != "0.9.0" {
 		t.Errorf("Manifest.Version = %q, want 0.9.0", a.Manifest.Version)
@@ -52,7 +55,7 @@ func TestLoadBuiltinThreatModelCartridge(t *testing.T) {
 	if len(a.Manifest.Verify.Layer1Commands) != 2 {
 		t.Fatalf("len(Layer1Commands) = %d, want 2", len(a.Manifest.Verify.Layer1Commands))
 	}
-	if a.Manifest.Verify.Layer1Commands[0].Name != "threat-model-check" || a.Manifest.Verify.Layer1Commands[0].Severity != "blocking" {
+	if a.Manifest.Verify.Layer1Commands[0].Name != "security-check" || a.Manifest.Verify.Layer1Commands[0].Severity != "blocking" {
 		t.Errorf("Layer1Commands[0] = %+v", a.Manifest.Verify.Layer1Commands[0])
 	}
 	if a.Manifest.Verify.Layer1Commands[1].Name != "oscal-cli" || !a.Manifest.Verify.Layer1Commands[1].Optional || !a.Manifest.Verify.Layer1Commands[1].SkipIfMissing {

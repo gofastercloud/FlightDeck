@@ -35,9 +35,12 @@ const (
 )
 
 const (
+	acornRoleArchitect         = "architect"
+	acornRoleSecurity          = "security"
 	acornRoleSoftwareArchitect = "software-architect"
 	acornRoleThreatModel       = "threat-model"
 	acornRolePress             = "press"
+	acornRoleTechnicalWriter   = "technical-writer"
 )
 
 // SpecialistTriggerEvent describes a milestone or specialist-completion event
@@ -502,9 +505,10 @@ func memberMatchesStage(m TeamMember, stage SpecialistStage) bool {
 	role := strings.ToLower(strings.TrimSpace(m.Acorn))
 	switch stage {
 	case StageReviewGate:
-		return role == acornRoleSoftwareArchitect || role == acornRoleThreatModel
+		return role == acornRoleArchitect || role == acornRoleSecurity ||
+			role == acornRoleSoftwareArchitect || role == acornRoleThreatModel
 	case StageDocumentation:
-		return role == acornRolePress
+		return role == acornRolePress || role == acornRoleTechnicalWriter
 	default:
 		return false
 	}

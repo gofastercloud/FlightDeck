@@ -16,8 +16,11 @@ func TestSoftwareArchitectCartridgeLoads(t *testing.T) {
 	if a == nil {
 		t.Fatal("Load(software-architect) returned nil")
 	}
-	if a.Manifest.Name != "software-architect" {
-		t.Errorf("Manifest.Name = %q, want software-architect", a.Manifest.Name)
+	if a.Manifest.Name != "architect" {
+		t.Errorf("Manifest.Name = %q, want architect", a.Manifest.Name)
+	}
+	if a.LoadedViaAlias != "software-architect" {
+		t.Errorf("LoadedViaAlias = %q, want software-architect", a.LoadedViaAlias)
 	}
 	if a.Manifest.ArtifactMode != ArtifactModeDocument {
 		t.Errorf("ArtifactMode = %q, want %q", a.Manifest.ArtifactMode, ArtifactModeDocument)
@@ -46,7 +49,7 @@ func TestSoftwareArchitectCartridgeLoads(t *testing.T) {
 	if a.Manifest.Verify.EffectiveRevertCheck(ArtifactModeDocument) {
 		t.Error("EffectiveRevertCheck = true, want false")
 	}
-	if len(a.Manifest.Verify.Layer1Commands) == 0 || a.Manifest.Verify.Layer1Commands[0].Name != "software-architect-check" {
+	if len(a.Manifest.Verify.Layer1Commands) == 0 || a.Manifest.Verify.Layer1Commands[0].Name != "architect-check" {
 		t.Errorf("unexpected Layer1Commands: %+v", a.Manifest.Verify.Layer1Commands)
 	}
 

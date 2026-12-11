@@ -205,66 +205,36 @@ func VerifyPath(dir string) (VerifyReport, error) {
 // VerifyInstalled locates an Acorn cartridge across org, user, and built-in tiers
 // and returns its verification report.
 func VerifyInstalled(name string, opts LoadOptions) (VerifyReport, error) {
-	if err := ValidateName(name); err != nil {
-		return VerifyReport{}, err
+	if strings.TrimSpace(name) == "" {
+		return VerifyReport{}, ValidateName(name)
 	}
-
-	if orgBase, ok, err := resolveOrgTierBase(opts); err != nil {
-		return VerifyReport{}, err
-	} else if ok {
-		a, found, err := loadFromFSDir(orgBase, name, SourceOrg)
-		if err != nil {
-			return VerifyReport{}, err
-		}
-		if found {
-			rep, vErr := VerifyPath(a.RootDir)
-			rep.Source = SourceOrg
-			return rep, vErr
-		}
-	}
-
-	if userBase := resolveUserTierBase(opts); userBase != "" {
-		a, found, err := loadFromFSDir(userBase, name, SourceUser)
-		if err != nil {
-			return VerifyReport{}, err
-		}
-		if found {
-			rep, vErr := VerifyPath(a.RootDir)
-			rep.Source = SourceUser
-			return rep, vErr
-		}
-	}
-
-	builtinFS := opts.BuiltinFS
-	if builtinFS == nil {
-		builtinFS = DefaultBuiltinFS()
-	}
-	a, found, err := loadFromBuiltinFS(builtinFS, name)
+	a, err := Load(name, opts)
 	if err != nil {
 		return VerifyReport{}, err
 	}
-	if found {
-		rep := VerifyReport{
-			Name:         a.Manifest.Name,
-			Version:      a.Manifest.Version,
-			Source:       SourceBuiltin,
-			Path:         "builtin://" + a.Manifest.Name,
-			PersonaCount: len(a.Personas),
-			SkillCount:   len(a.Skills),
-		}
-		checkManifestSecurity(a.Manifest, func(code, relPath, msg string) {
-			rep.Issues = append(rep.Issues, VerifyIssue{
-				Severity: SeverityBlocking,
-				Code:     code,
-				Path:     relPath,
-				Message:  msg,
-			})
-		})
-		rep.Passed = !hasBlockingIssues(rep.Issues)
-		return rep, nil
+	if a.Source == SourceOrg || a.Source == SourceUser {
+		rep, vErr := VerifyPath(a.RootDir)
+		rep.Source = a.Source
+		return rep, vErr
 	}
-
-	return VerifyReport{}, fmt.Errorf("acorn %q not found", name)
+	rep := VerifyReport{
+		Name:         a.Manifest.Name,
+		Version:      a.Manifest.Version,
+		Source:       SourceBuiltin,
+		Path:         "builtin://" + a.Manifest.Name,
+		PersonaCount: len(a.Personas),
+		SkillCount:   len(a.Skills),
+	}
+	checkManifestSecurity(a.Manifest, func(code, relPath, msg string) {
+		rep.Issues = append(rep.Issues, VerifyIssue{
+			Severity: SeverityBlocking,
+			Code:     code,
+			Path:     relPath,
+			Message:  msg,
+		})
+	})
+	rep.Passed = !hasBlockingIssues(rep.Issues)
+	return rep, nil
 }
 
 // Install verifies and installs a third-party Acorn cartridge from a local directory

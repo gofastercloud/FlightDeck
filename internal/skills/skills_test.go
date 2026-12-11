@@ -9,16 +9,17 @@ import (
 	"unicode/utf8"
 )
 
-func TestEmbeddedCatalog_All16PacksValidAndOSSOnly(t *testing.T) {
+func TestEmbeddedCatalog_All17PacksValidAndOSSOnly(t *testing.T) {
 	packs := List()
-	if len(packs) != 16 {
-		t.Fatalf("expected 16 embedded skill packs, got %d", len(packs))
+	if len(packs) != 17 {
+		t.Fatalf("expected 17 embedded skill packs, got %d", len(packs))
 	}
 
 	expected := map[string]Category{
 		"acorn-builder":       CategoryMeta,
 		"astro":               CategoryFramework,
 		"axum":                CategoryFramework,
+		"create-acorn":        CategoryMeta,
 		"fastapi":             CategoryFramework,
 		"go":                  CategoryLanguage,
 		"hono-express":        CategoryFramework,

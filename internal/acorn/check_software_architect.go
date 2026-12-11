@@ -32,6 +32,13 @@ var (
 	adrHeadingPrefixRe    = regexp.MustCompile(`^(?:\d+[.)]\s*)?(.+?)\s*:?\s*$`)
 )
 
+// CheckArchitect runs deterministic Layer-1 verification on architecture
+// artefacts under <workdir>/architecture and canonical governance documents
+// under <workdir>/docs/{requirements/functional,requirements/non-functional,decisions/adr}.
+func CheckArchitect(workdir string) ([]string, error) {
+	return CheckSoftwareArchitect(workdir)
+}
+
 // CheckSoftwareArchitect runs deterministic Layer-1 verification on
 // architecture artefacts under <workdir>/architecture and canonical governance
 // documents under <workdir>/docs/{requirements/functional,requirements/non-functional,decisions/adr}.

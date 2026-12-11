@@ -1,6 +1,7 @@
 {
   "name": "devops",
   "version": "0.1.0",
+  "tier": 1,
   "description": "Infrastructure-as-Code, CI/CD, container hardening, developer platform deployment, and SRE rollback guardrails with a blind SRE & Security Critic.",
   "artifact_mode": "code",
   "models": {

@@ -18,9 +18,9 @@ func TestBuildBackfillPlan_BuiltinAcorns(t *testing.T) {
 		wantContains []string
 	}{
 		{
-			name: "software-architect",
+			name: "architect",
 			wantContains: []string{
-				"software-architect",
+				"architect",
 				"source: backfill",
 				"inferred: true",
 				"confidence",
@@ -28,13 +28,13 @@ func TestBuildBackfillPlan_BuiltinAcorns(t *testing.T) {
 				"status: proposed",
 				"Per-Repo Sovereignty",
 				"Never overwrite or clobber",
-				"bsq acorn check software-architect .",
+				"bsq acorn check architect .",
 			},
 		},
 		{
-			name: "threat-model",
+			name: "security",
 			wantContains: []string{
-				"threat-model",
+				"security",
 				"source: backfill",
 				"inferred: true",
 				"confidence",
@@ -42,7 +42,7 @@ func TestBuildBackfillPlan_BuiltinAcorns(t *testing.T) {
 				"status: proposed",
 				"Per-Repo Sovereignty",
 				"Never overwrite or clobber",
-				"bsq acorn check threat-model .",
+				"bsq acorn check security .",
 			},
 		},
 	}
@@ -145,8 +145,8 @@ func TestBuildBackfillPlan_ResolvesFromEnvAndBsqEnv(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildBackfillPlan via BSQ_ACORN error: %v", err)
 		}
-		if plan.Acorn != "threat-model" {
-			t.Errorf("plan.Acorn = %q, want threat-model", plan.Acorn)
+		if plan.Acorn != "security" {
+			t.Errorf("plan.Acorn = %q, want security", plan.Acorn)
 		}
 	})
 
@@ -164,8 +164,8 @@ func TestBuildBackfillPlan_ResolvesFromEnvAndBsqEnv(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildBackfillPlan via .bsq.env error: %v", err)
 		}
-		if plan.Acorn != "software-architect" {
-			t.Errorf("plan.Acorn = %q, want software-architect", plan.Acorn)
+		if plan.Acorn != "architect" {
+			t.Errorf("plan.Acorn = %q, want architect", plan.Acorn)
 		}
 	})
 }
@@ -200,7 +200,7 @@ func TestBuildBackfillPlan_Errors(t *testing.T) {
 		if !strings.Contains(msg, `acorn "press" does not define a declarative backfill spec`) {
 			t.Errorf("unexpected error message: %s", msg)
 		}
-		if !strings.Contains(msg, "software-architect") || !strings.Contains(msg, "threat-model") {
+		if !strings.Contains(msg, "architect") || !strings.Contains(msg, "security") {
 			t.Errorf("expected supported acorns hint in error, got: %s", msg)
 		}
 	})
@@ -275,7 +275,7 @@ func TestRunBackfill_DispatchDryRunAndJSON(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 			t.Fatalf("unmarshal JSON output: %v", err)
 		}
-		if decoded.Acorn != "software-architect" || decoded.DispatchedTo != "BS-test-session" {
+		if decoded.Acorn != "architect" || decoded.DispatchedTo != "BS-test-session" {
 			t.Errorf("decoded JSON = %+v", decoded)
 		}
 	})
@@ -306,7 +306,7 @@ func TestRunBackfill_DispatchDryRunAndJSON(t *testing.T) {
 		if plan.DispatchedTo != "" {
 			t.Errorf("plan.DispatchedTo = %q, want empty", plan.DispatchedTo)
 		}
-		if !strings.Contains(out.String(), "# Acorn Backfill: threat-model") {
+		if !strings.Contains(out.String(), "# Acorn Backfill: security") {
 			t.Errorf("expected markdown output, got: %s", out.String())
 		}
 	})

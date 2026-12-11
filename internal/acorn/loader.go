@@ -86,9 +86,35 @@ func (m *ModelDefaults) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+var deprecatedAliases = map[string]string{
+	"threat-model":       "security",
+	"software-architect": "architect",
+	"web-agency":         "web-designer",
+	"hostmaster":         "web-designer",
+}
+
+// ResolveAlias maps deprecated Acorn cartridge names to their canonical name.
+func ResolveAlias(name string) (canonical string, deprecated bool) {
+	trimmed := strings.TrimSpace(name)
+	if target, ok := deprecatedAliases[trimmed]; ok {
+		return target, true
+	}
+	return name, false
+}
+
+// FormatTierLabel formats a numeric Acorn tier (1..4) as a CLI label (e.g. "tier-1").
+func FormatTierLabel(tier int) string {
+	if tier < TierCore || tier > TierCustom {
+		return "tier-?"
+	}
+	return fmt.Sprintf("tier-%d", tier)
+}
+
 // Load discovers and loads an Acorn cartridge by name using 3-tier precedence:
 // org -> user -> builtin. When name is empty or whitespace, it returns (nil, nil)
-// with zero side effects.
+// with zero side effects. Exact org/user overrides take precedence over aliases;
+// otherwise deprecated aliases resolve to canonical org, user, or built-in
+// cartridges with LoadedViaAlias populated.
 func Load(name string, opts LoadOptions) (*Acorn, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, nil
@@ -97,16 +123,19 @@ func Load(name string, opts LoadOptions) (*Acorn, error) {
 		return nil, err
 	}
 
-	if orgBase, ok, err := resolveOrgTierBase(opts); err != nil {
+	orgBase, hasOrg, err := resolveOrgTierBase(opts)
+	if err != nil {
 		return nil, err
-	} else if ok {
+	}
+	if hasOrg {
 		a, found, err := loadFromFSDir(orgBase, name, SourceOrg)
 		if err != nil || found {
 			return a, err
 		}
 	}
 
-	if userBase := resolveUserTierBase(opts); userBase != "" {
+	userBase := resolveUserTierBase(opts)
+	if userBase != "" {
 		a, found, err := loadFromFSDir(userBase, name, SourceUser)
 		if err != nil || found {
 			return a, err
@@ -117,13 +146,47 @@ func Load(name string, opts LoadOptions) (*Acorn, error) {
 	if builtinFS == nil {
 		builtinFS = DefaultBuiltinFS()
 	}
-	a, found, err := loadFromBuiltinFS(builtinFS, name)
-	if err != nil {
-		return nil, err
+
+	canon, deprecated := ResolveAlias(name)
+	if deprecated {
+		if hasOrg {
+			a, found, err := loadFromFSDir(orgBase, canon, SourceOrg)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				a.LoadedViaAlias = name
+				return a, nil
+			}
+		}
+		if userBase != "" {
+			a, found, err := loadFromFSDir(userBase, canon, SourceUser)
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				a.LoadedViaAlias = name
+				return a, nil
+			}
+		}
+		a, found, err := loadFromBuiltinFS(builtinFS, canon)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			a.LoadedViaAlias = name
+			return a, nil
+		}
+	} else {
+		a, found, err := loadFromBuiltinFS(builtinFS, name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return a, nil
+		}
 	}
-	if found {
-		return a, nil
-	}
+
 	return nil, fmt.Errorf("acorn %q not found", name)
 }
 
@@ -280,6 +343,9 @@ func loadFromFSDir(tierBase, name string, source SourceKind) (*Acorn, bool, erro
 	if err != nil {
 		return nil, false, err
 	}
+	if manifest.Tier == 0 {
+		manifest.Tier = TierCustom
+	}
 
 	personas, err := loadFSPersonas(canonRoot)
 	if err != nil {
@@ -415,6 +481,9 @@ func loadFromBuiltinFS(fsys fs.FS, name string) (*Acorn, bool, error) {
 	manifest, err := parseManifest(name, rawManifest)
 	if err != nil {
 		return nil, false, err
+	}
+	if manifest.Tier == 0 {
+		manifest.Tier = TierCore
 	}
 
 	personas := make(map[string]string)
@@ -588,6 +657,8 @@ func summaryFromAcorn(a *Acorn) Summary {
 	return Summary{
 		Name:         a.Manifest.Name,
 		Version:      a.Manifest.Version,
+		Tier:         a.Manifest.Tier,
+		Aliases:      a.Manifest.Aliases,
 		Description:  a.Manifest.Description,
 		ArtifactMode: a.Manifest.ArtifactMode,
 		Source:       a.Source,
@@ -610,6 +681,15 @@ func parseManifest(expectedName string, raw []byte) (Manifest, error) {
 		m.Name = expectedName
 	} else if m.Name != expectedName {
 		return Manifest{}, fmt.Errorf("acorn %q manifest name %q does not match directory name", expectedName, m.Name)
+	}
+
+	if m.Tier != 0 && (m.Tier < TierCore || m.Tier > TierCustom) {
+		return Manifest{}, fmt.Errorf("acorn %q invalid tier %d: must be between %d and %d", expectedName, m.Tier, TierCore, TierCustom)
+	}
+	for _, alias := range m.Aliases {
+		if err := ValidateName(alias); err != nil {
+			return Manifest{}, fmt.Errorf("acorn %q invalid alias %q: %w", expectedName, alias, err)
+		}
 	}
 
 	if m.ArtifactMode == "" {

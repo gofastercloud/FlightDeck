@@ -1,6 +1,7 @@
 {
   "name": "studio",
   "version": "0.9.0",
+  "tier": 3,
   "description": "Executive deck & visual explainer factory with locked theme, sharded slides/charts/panels, deterministic density budget, BSQ_PORT_HTTP preview, and Pyramid Principle Critic",
   "artifact_mode": "document",
   "models": {

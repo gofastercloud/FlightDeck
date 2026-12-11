@@ -721,3 +721,105 @@ func TestRunAcornCheckDevOps(t *testing.T) {
 		t.Fatalf("expected failed report with diagnostics, got %+v", failRep)
 	}
 }
+
+func TestAcornListTierFilteringAndJSON(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	// Default list hides Tier 3 built-ins (press, studio) and includes all 7 Tier 1 built-ins.
+	var outDef, errDef bytes.Buffer
+	if code := runAcornCmd([]string{"list", "--json"}, &outDef, &errDef); code != 0 {
+		t.Fatalf("list --json code = %d, stderr=%s", code, errDef.String())
+	}
+	var defViews []acornSummaryView
+	if err := json.Unmarshal(outDef.Bytes(), &defViews); err != nil {
+		t.Fatalf("unmarshal default list: %v", err)
+	}
+	names := make(map[string]acornSummaryView, len(defViews))
+	for _, v := range defViews {
+		names[v.Name] = v
+		if v.TierLabel != "tier-1" {
+			t.Errorf("default list item %q has tier_label=%q, want tier-1", v.Name, v.TierLabel)
+		}
+	}
+	for _, want := range []string{"architect", "devops", "proof", "qa-engineer", "security", "technical-writer", "web-designer"} {
+		if _, ok := names[want]; !ok {
+			t.Errorf("default list missing Tier 1 cartridge %q", want)
+		}
+	}
+	for _, hidden := range []string{"press", "studio"} {
+		if _, ok := names[hidden]; ok {
+			t.Errorf("default list unexpectedly included Tier 3 cartridge %q", hidden)
+		}
+	}
+
+	// --all includes Tier 3 cartridges.
+	var outAll, errAll bytes.Buffer
+	if code := runAcornCmd([]string{"list", "--all", "--json"}, &outAll, &errAll); code != 0 {
+		t.Fatalf("list --all --json code = %d, stderr=%s", code, errAll.String())
+	}
+	var allViews []acornSummaryView
+	if err := json.Unmarshal(outAll.Bytes(), &allViews); err != nil {
+		t.Fatalf("unmarshal --all list: %v", err)
+	}
+	allNames := make(map[string]bool, len(allViews))
+	for _, v := range allViews {
+		allNames[v.Name] = true
+	}
+	if !allNames["press"] || !allNames["studio"] {
+		t.Fatalf("list --all missing press or studio: %+v", allViews)
+	}
+
+	// --tier 3 filters to Tier 3 only.
+	var outT3, errT3 bytes.Buffer
+	if code := runAcornCmd([]string{"list", "--tier", "3"}, &outT3, &errT3); code != 0 {
+		t.Fatalf("list --tier 3 code = %d, stderr=%s", code, errT3.String())
+	}
+	if !strings.Contains(outT3.String(), "TIER") || !strings.Contains(outT3.String(), "tier-3") || !strings.Contains(outT3.String(), "press") {
+		t.Fatalf("unexpected --tier 3 output:\n%s", outT3.String())
+	}
+}
+
+func TestAcornShowDeprecationAndInitAndNewChecks(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	// Deprecated alias emits warning to stderr while keeping --json stdout valid.
+	var showOut, showErr bytes.Buffer
+	if code := runAcornCmd([]string{"show", "--json", "threat-model"}, &showOut, &showErr); code != 0 {
+		t.Fatalf("show --json threat-model code = %d, stderr=%s", code, showErr.String())
+	}
+	if !strings.Contains(showErr.String(), "deprecated") {
+		t.Errorf("expected deprecation warning on stderr, got %q", showErr.String())
+	}
+	var detail acornDetailView
+	if err := json.Unmarshal(showOut.Bytes(), &detail); err != nil {
+		t.Fatalf("unmarshal show json: %v\n%s", err, showOut.String())
+	}
+	if detail.Name != "security" || detail.Tier != 1 || detail.TierLabel != "tier-1" {
+		t.Fatalf("unexpected detail view: %+v", detail)
+	}
+
+	// bsq acorn init scaffolds a Tier 4 cartridge that passes verify.
+	initDir := filepath.Join(t.TempDir(), "my-custom-acorn")
+	var initOut, initErr bytes.Buffer
+	if code := runAcornCmd([]string{"init", "my-custom-acorn", "--dir", initDir, "--mode", "document", "--tier", "4", "--json"}, &initOut, &initErr); code != 0 {
+		t.Fatalf("acorn init code = %d, stderr=%s", code, initErr.String())
+	}
+	var initRes acornInitResult
+	if err := json.Unmarshal(initOut.Bytes(), &initRes); err != nil {
+		t.Fatalf("unmarshal init json: %v", err)
+	}
+	if initRes.Name != "my-custom-acorn" || initRes.Tier != 4 || !initRes.Report.Passed {
+		t.Fatalf("unexpected init result: %+v", initRes)
+	}
+
+	// New Tier 1 checks: qa-engineer, technical-writer, proof, web-designer.
+	workDir := t.TempDir()
+	for _, checkName := range []string{"qa-engineer", "technical-writer", "proof", "web-designer"} {
+		var chkOut, chkErr bytes.Buffer
+		if code := runAcornCmd([]string{"check", checkName, workDir, "--json"}, &chkOut, &chkErr); code != 0 {
+			t.Fatalf("check %s empty dir code = %d, out=%s err=%s", checkName, code, chkOut.String(), chkErr.String())
+		}
+	}
+}
