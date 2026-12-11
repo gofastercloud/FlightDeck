@@ -69,11 +69,12 @@ func TestRunStatsCmdJSONAndText(t *testing.T) {
 		"--workdir", "/tmp/demo",
 		"--since", "30d",
 		"--json",
+		"--no-cache",
 	}, &out, &errBuf, stub)
 	if code != 0 {
 		t.Fatalf("--json exit = %d, want 0 (stderr=%s)", code, errBuf.String())
 	}
-	if gotOpts.Scope != bsq.StatsScopeProject || gotOpts.Project != "demo" || gotOpts.Repo != "gofastercloud/bordersquirrel" || gotOpts.Workdir != "/tmp/demo" || gotOpts.Since != "30d" || !gotOpts.JSON {
+	if gotOpts.Scope != bsq.StatsScopeProject || gotOpts.Project != "demo" || gotOpts.Repo != "gofastercloud/bordersquirrel" || gotOpts.Workdir != "/tmp/demo" || gotOpts.Since != "30d" || !gotOpts.JSON || !gotOpts.NoCache {
 		t.Fatalf("unexpected forwarded opts: %+v", gotOpts)
 	}
 

@@ -109,6 +109,18 @@ func collectTranscriptUsageWithAlerts(
 	ledgerSessionsWithUsage map[string]bool,
 	minCachePct float64,
 ) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
+	return collectTranscriptUsageWithCache(brainDir, claudeDir, workdirs, since, ledgerSessionsWithUsage, minCachePct, nil)
+}
+
+func collectTranscriptUsageWithCache(
+	brainDir string,
+	claudeDir string,
+	workdirs []string,
+	since *time.Time,
+	ledgerSessionsWithUsage map[string]bool,
+	minCachePct float64,
+	cache *statsTranscriptCache,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	normWorkdirs := normaliseWorkdirList(workdirs)
 	if len(normWorkdirs) == 0 {
 		return ledger.UsageAttribution{}, nil
@@ -117,7 +129,7 @@ func collectTranscriptUsageWithAlerts(
 	var total ledger.UsageAttribution
 	var worstAlert *dash.CacheRegressionAlert
 	if strings.TrimSpace(brainDir) != "" {
-		agy, agyAlert := collectAgyTranscriptUsage(brainDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct)
+		agy, agyAlert := collectAgyTranscriptUsageWithCache(brainDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct, cache)
 		total.InputTokens += agy.InputTokens
 		total.CachedTokens += agy.CachedTokens
 		total.OutputTokens += agy.OutputTokens
@@ -125,12 +137,15 @@ func collectTranscriptUsageWithAlerts(
 		worstAlert = pickWorstCacheAlert(worstAlert, agyAlert)
 	}
 	if strings.TrimSpace(claudeDir) != "" {
-		cl, clAlert := collectClaudeTranscriptUsage(claudeDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct)
+		cl, clAlert := collectClaudeTranscriptUsageWithCache(claudeDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct, cache)
 		total.InputTokens += cl.InputTokens
 		total.CachedTokens += cl.CachedTokens
 		total.OutputTokens += cl.OutputTokens
 		total.EstCostMicrosUSD += cl.EstCostMicrosUSD
 		worstAlert = pickWorstCacheAlert(worstAlert, clAlert)
+	}
+	if cache != nil {
+		cache.pruneMissingAndSave()
 	}
 	return total, worstAlert
 }
@@ -160,6 +175,17 @@ func collectAgyTranscriptUsage(
 	since *time.Time,
 	ledgerSessionsWithUsage map[string]bool,
 	minCachePct float64,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
+	return collectAgyTranscriptUsageWithCache(brainDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct, nil)
+}
+
+func collectAgyTranscriptUsageWithCache(
+	brainDir string,
+	normWorkdirs []string,
+	since *time.Time,
+	ledgerSessionsWithUsage map[string]bool,
+	minCachePct float64,
+	cache *statsTranscriptCache,
 ) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
@@ -236,7 +262,7 @@ func collectAgyTranscriptUsage(
 				continue
 			}
 			tPath := filepath.Join(brainDir, m.convID, ".system_generated", "logs", "transcript.jsonl")
-			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, m.convID, normWorkdirs, since, minCachePct)
+			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, m.convID, normWorkdirs, since, minCachePct, cache)
 			if parsed.touched {
 				swarmTouched = true
 			}
@@ -272,7 +298,7 @@ func collectAgyTranscriptUsage(
 			continue
 		}
 		tPath := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
-		parsed := parseAgyTranscriptUsage(tPath, "", convID, normWorkdirs, since, minCachePct)
+		parsed := parseAgyTranscriptUsage(tPath, "", convID, normWorkdirs, since, minCachePct, cache)
 		if !parsed.touched {
 			continue
 		}
@@ -286,7 +312,7 @@ func collectAgyTranscriptUsage(
 	return total, worstAlert
 }
 
-func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs []string, since *time.Time, minCachePct float64) agyParsedUsage {
+func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache) agyParsedUsage {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return agyParsedUsage{}
@@ -296,18 +322,78 @@ func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs
 		return agyParsedUsage{}
 	}
 
-	f, err := os.Open(path)
+	canonPath := filepath.Clean(path)
+	mtimeNs := info.ModTime().UnixNano()
+	size := info.Size()
+
+	entry, hit := cache.get(canonPath, transcriptKindAgy, mtimeNs, size)
+	if !hit {
+		var ok bool
+		entry, ok = parseAgyTranscriptFile(canonPath, mtimeNs, size, cache)
+		if !ok {
+			return agyParsedUsage{}
+		}
+		cache.put(canonPath, entry)
+	}
+
+	var out agyParsedUsage
+	for _, p := range entry.Paths {
+		if pathTouchesAnyWorkdir(p, normWorkdirs) {
+			out.touched = true
+			break
+		}
+	}
+
+	var samples []dash.TurnCacheSample
+	model := defaultModel
+	for _, t := range entry.Turns {
+		if model == "" && t.Model != "" {
+			model = t.Model
+		}
+		var ts time.Time
+		if t.TSUnixNano != 0 {
+			ts = time.Unix(0, t.TSUnixNano).UTC()
+		}
+		if !inStatsWindow(ts, since) {
+			continue
+		}
+		turnModel := t.Model
+		if turnModel == "" {
+			turnModel = model
+		}
+		out.usage.InputTokens += t.InputTokens
+		out.usage.CachedTokens += t.CachedTokens
+		out.usage.OutputTokens += t.OutputTokens
+		out.usage.EstCostMicrosUSD += EstimateCostMicrosUSD(turnModel, t.InputTokens, t.CachedTokens, t.OutputTokens)
+		samples = append(samples, dash.TurnCacheSample{
+			Agent:           agentLabel,
+			InputTokens:     t.InputTokens,
+			CacheReadTokens: t.CachedTokens,
+		})
+	}
+
+	out.alert = dash.DetectCacheRegression(samples, agentLabel, minCachePct)
+	return out
+}
+
+func parseAgyTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache) (cachedTranscriptEntry, bool) {
+	cache.notifyParse(canonPath)
+	f, err := os.Open(canonPath)
 	if err != nil {
-		return agyParsedUsage{}
+		return cachedTranscriptEntry{}, false
 	}
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
-	var out agyParsedUsage
-	var samples []dash.TurnCacheSample
-	model := defaultModel
+	entry := cachedTranscriptEntry{
+		Path:      canonPath,
+		Kind:      transcriptKindAgy,
+		MtimeNano: mtimeNs,
+		Size:      size,
+	}
+	pathSeen := make(map[string]struct{})
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -321,41 +407,30 @@ func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs
 		if e.Type != "PLANNER_RESPONSE" {
 			continue
 		}
-		if model == "" && strings.TrimSpace(e.Model) != "" {
-			model = strings.TrimSpace(e.Model)
-		}
 
 		for _, tc := range e.ToolCalls {
-			if !out.touched {
-				target := extractAgyRetroToolPath(tc.Args)
-				if target != "" && pathTouchesAnyWorkdir(target, normWorkdirs) {
-					out.touched = true
+			target := extractAgyRetroToolPath(tc.Args)
+			if target != "" {
+				if _, ok := pathSeen[target]; !ok {
+					pathSeen[target] = struct{}{}
+					entry.Paths = append(entry.Paths, target)
 				}
 			}
 		}
 
-		ts, _ := time.Parse(time.RFC3339Nano, e.CreatedAt)
-		if !inStatsWindow(ts, since) {
-			continue
+		var tsNs int64
+		if ts, err := time.Parse(time.RFC3339Nano, e.CreatedAt); err == nil && !ts.IsZero() {
+			tsNs = ts.UnixNano()
 		}
-
-		turnModel := strings.TrimSpace(e.Model)
-		if turnModel == "" {
-			turnModel = model
-		}
-		out.usage.InputTokens += e.InputTokens
-		out.usage.CachedTokens += e.CacheReadTokens
-		out.usage.OutputTokens += e.OutputTokens
-		out.usage.EstCostMicrosUSD += EstimateCostMicrosUSD(turnModel, e.InputTokens, e.CacheReadTokens, e.OutputTokens)
-		samples = append(samples, dash.TurnCacheSample{
-			Agent:           agentLabel,
-			InputTokens:     e.InputTokens,
-			CacheReadTokens: e.CacheReadTokens,
+		entry.Turns = append(entry.Turns, cachedTranscriptTurn{
+			TSUnixNano:   tsNs,
+			Model:        strings.TrimSpace(e.Model),
+			InputTokens:  e.InputTokens,
+			CachedTokens: e.CacheReadTokens,
+			OutputTokens: e.OutputTokens,
 		})
 	}
-
-	out.alert = dash.DetectCacheRegression(samples, agentLabel, minCachePct)
-	return out
+	return entry, true
 }
 
 func collectClaudeTranscriptUsage(
@@ -364,6 +439,17 @@ func collectClaudeTranscriptUsage(
 	since *time.Time,
 	ledgerSessionsWithUsage map[string]bool,
 	minCachePct float64,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
+	return collectClaudeTranscriptUsageWithCache(claudeDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct, nil)
+}
+
+func collectClaudeTranscriptUsageWithCache(
+	claudeDir string,
+	normWorkdirs []string,
+	since *time.Time,
+	ledgerSessionsWithUsage map[string]bool,
+	minCachePct float64,
+	cache *statsTranscriptCache,
 ) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	projectsDir := filepath.Join(claudeDir, "projects")
 	projEntries, err := os.ReadDir(projectsDir)
@@ -415,7 +501,7 @@ func collectClaudeTranscriptUsage(
 		if since != nil && !since.IsZero() && info.ModTime().Before(*since) {
 			continue
 		}
-		u, alert := parseClaudeTranscriptUsage(p, sessionID, normWorkdirs, since, minCachePct)
+		u, alert := parseClaudeTranscriptUsage(p, info, sessionID, normWorkdirs, since, minCachePct, cache)
 		total.InputTokens += u.InputTokens
 		total.CachedTokens += u.CachedTokens
 		total.OutputTokens += u.OutputTokens
@@ -425,10 +511,66 @@ func collectClaudeTranscriptUsage(
 	return total, worstAlert
 }
 
-func parseClaudeTranscriptUsage(path, sessionID string, normWorkdirs []string, since *time.Time, minCachePct float64) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
-	f, err := os.Open(path)
-	if err != nil {
+func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
+	canonPath := filepath.Clean(path)
+	var mtimeNs, size int64
+	if info != nil {
+		mtimeNs = info.ModTime().UnixNano()
+		size = info.Size()
+	} else if st, err := os.Stat(canonPath); err == nil {
+		mtimeNs = st.ModTime().UnixNano()
+		size = st.Size()
+	}
+
+	entry, hit := cache.get(canonPath, transcriptKindClaude, mtimeNs, size)
+	if !hit {
+		var ok bool
+		entry, ok = parseClaudeTranscriptFile(canonPath, mtimeNs, size, cache)
+		if !ok {
+			return ledger.UsageAttribution{}, nil
+		}
+		cache.put(canonPath, entry)
+	}
+
+	touched := false
+	for _, p := range entry.Paths {
+		if pathTouchesAnyWorkdir(p, normWorkdirs) {
+			touched = true
+			break
+		}
+	}
+	if !touched {
 		return ledger.UsageAttribution{}, nil
+	}
+
+	var out ledger.UsageAttribution
+	var samples []dash.TurnCacheSample
+	for _, t := range entry.Turns {
+		var ts time.Time
+		if t.TSUnixNano != 0 {
+			ts = time.Unix(0, t.TSUnixNano).UTC()
+		}
+		if !inStatsWindow(ts, since) {
+			continue
+		}
+		out.InputTokens += t.InputTokens
+		out.CachedTokens += t.CachedTokens
+		out.OutputTokens += t.OutputTokens
+		out.EstCostMicrosUSD += EstimateCostMicrosUSD(t.Model, t.InputTokens, t.CachedTokens, t.OutputTokens)
+		samples = append(samples, dash.TurnCacheSample{
+			Agent:           sessionID,
+			InputTokens:     t.InputTokens,
+			CacheReadTokens: t.CachedTokens,
+		})
+	}
+	return out, dash.DetectCacheRegression(samples, sessionID, minCachePct)
+}
+
+func parseClaudeTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache) (cachedTranscriptEntry, bool) {
+	cache.notifyParse(canonPath)
+	f, err := os.Open(canonPath)
+	if err != nil {
+		return cachedTranscriptEntry{}, false
 	}
 	defer f.Close()
 
@@ -439,7 +581,17 @@ func parseClaudeTranscriptUsage(path, sessionID string, normWorkdirs []string, s
 
 	var turns []*claudeTimedTurn
 	turnByMsgID := map[string]*claudeTimedTurn{}
-	touched := false
+	pathSeen := make(map[string]struct{})
+	var paths []string
+	addPath := func(p string) {
+		if p == "" {
+			return
+		}
+		if _, ok := pathSeen[p]; !ok {
+			pathSeen[p] = struct{}{}
+			paths = append(paths, p)
+		}
+	}
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -453,9 +605,7 @@ func parseClaudeTranscriptUsage(path, sessionID string, normWorkdirs []string, s
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			continue
 		}
-		if !touched && e.Cwd != "" && pathTouchesAnyWorkdir(e.Cwd, normWorkdirs) {
-			touched = true
-		}
+		addPath(e.Cwd)
 		if e.Type != "assistant" || e.Message == nil {
 			continue
 		}
@@ -484,41 +634,35 @@ func parseClaudeTranscriptUsage(path, sessionID string, normWorkdirs []string, s
 		if msg.Usage != nil {
 			tt.turn.usage = mergeClaudeRetroUsage(tt.turn.usage, *msg.Usage)
 		}
-		if !touched {
-			for _, block := range extractClaudeRetroBlocks(msg.Content) {
-				if block.Type != "tool_use" {
-					continue
-				}
-				if target := extractClaudeRetroToolPath(block.Input); target != "" && pathTouchesAnyWorkdir(target, normWorkdirs) {
-					touched = true
-					break
-				}
+		for _, block := range extractClaudeRetroBlocks(msg.Content) {
+			if block.Type != "tool_use" {
+				continue
 			}
+			addPath(extractClaudeRetroToolPath(block.Input))
 		}
 	}
 
-	if !touched {
-		return ledger.UsageAttribution{}, nil
-	}
-
-	var out ledger.UsageAttribution
-	var samples []dash.TurnCacheSample
+	cachedTurns := make([]cachedTranscriptTurn, 0, len(turns))
 	for _, tt := range turns {
-		if !inStatsWindow(tt.ts, since) {
-			continue
+		var tsNs int64
+		if !tt.ts.IsZero() {
+			tsNs = tt.ts.UnixNano()
 		}
-		uncachedIn := tt.turn.usage.InputTokens + tt.turn.usage.CacheCreationInputTokens
-		cached := tt.turn.usage.CacheReadInputTokens
-		output := tt.turn.usage.OutputTokens
-		out.InputTokens += uncachedIn
-		out.CachedTokens += cached
-		out.OutputTokens += output
-		out.EstCostMicrosUSD += EstimateCostMicrosUSD(tt.turn.model, uncachedIn, cached, output)
-		samples = append(samples, dash.TurnCacheSample{
-			Agent:           sessionID,
-			InputTokens:     uncachedIn,
-			CacheReadTokens: cached,
+		cachedTurns = append(cachedTurns, cachedTranscriptTurn{
+			TSUnixNano:   tsNs,
+			Model:        tt.turn.model,
+			InputTokens:  tt.turn.usage.InputTokens + tt.turn.usage.CacheCreationInputTokens,
+			CachedTokens: tt.turn.usage.CacheReadInputTokens,
+			OutputTokens: tt.turn.usage.OutputTokens,
 		})
 	}
-	return out, dash.DetectCacheRegression(samples, sessionID, minCachePct)
+
+	return cachedTranscriptEntry{
+		Path:      canonPath,
+		Kind:      transcriptKindClaude,
+		MtimeNano: mtimeNs,
+		Size:      size,
+		Paths:     paths,
+		Turns:     cachedTurns,
+	}, true
 }
