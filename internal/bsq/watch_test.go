@@ -542,6 +542,7 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
 	defer func() { _ = store.Close() }()
+	store.SetNow(func() time.Time { return now })
 	pending, err := store.ListPending()
 	if err != nil {
 		t.Fatalf("ListPending: %v", err)
