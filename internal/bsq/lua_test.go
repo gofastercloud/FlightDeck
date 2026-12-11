@@ -16,29 +16,17 @@ func TestRexLuaModuleContents(t *testing.T) {
 	if strings.TrimSpace(RexLuaModule) == "" {
 		t.Fatal("embedded RexLuaModule is empty")
 	}
-	if strings.TrimSpace(RexLuaCompatModule) == "" {
-		t.Fatal("embedded RexLuaCompatModule is empty")
-	}
-	if !strings.Contains(RexLuaCompatModule, `return require("bordersquirrel")`) {
-		t.Fatal("RexLuaCompatModule must forward to bordersquirrel")
-	}
 
 	if !strings.Contains(RexLuaModule, `rex.set("resume.trust.bordersquirrel"`) {
 		t.Fatal("RexLuaModule missing resume.trust.bordersquirrel registration")
 	}
-	if !strings.Contains(RexLuaModule, `rex.set("resume.trust.flightdeck"`) {
-		t.Fatal("RexLuaModule missing resume.trust.flightdeck registration")
-	}
 
-	// Ensure all flags from both BorderSquirrelResumeTrustLua and FlightDeckResumeTrustLua
-	// are present in bordersquirrel.lua.
+	// Ensure all flags from BorderSquirrelResumeTrustLua are present in bordersquirrel.lua.
 	flagRe := regexp.MustCompile(`\["(--[a-z0-9-]+)"\]`)
-	for _, snippet := range []string{rexosc.BorderSquirrelResumeTrustLua, rexosc.FlightDeckResumeTrustLua} {
-		for _, m := range flagRe.FindAllStringSubmatch(snippet, -1) {
-			flag := m[1]
-			if !strings.Contains(RexLuaModule, `["`+flag+`"]`) {
-				t.Errorf("RexLuaModule missing resume trust flag %q", flag)
-			}
+	for _, m := range flagRe.FindAllStringSubmatch(rexosc.BorderSquirrelResumeTrustLua, -1) {
+		flag := m[1]
+		if !strings.Contains(RexLuaModule, `["`+flag+`"]`) {
+			t.Errorf("RexLuaModule missing resume trust flag %q", flag)
 		}
 	}
 
@@ -64,10 +52,6 @@ func TestRexLuaModuleContents(t *testing.T) {
 		if !strings.Contains(RexLuaModule, `name = "`+action+`"`) {
 			t.Errorf("RexLuaModule missing canonical action %q", action)
 		}
-		legacy := strings.Replace(action, "bordersquirrel_", "flightdeck_", 1)
-		if !strings.Contains(RexLuaModule, `"`+legacy+`"`) {
-			t.Errorf("RexLuaModule missing legacy alias %q", legacy)
-		}
 	}
 
 	for _, needle := range []string{
@@ -79,7 +63,6 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`category = "BorderSquirrel"`,
 		`title = "BorderSquirrel: Keyboard Shortcuts…"`,
 		`os.getenv("BSQ_SESSION")`,
-		`os.getenv("FLIGHTDECK_SESSION")`,
 		`rex.bind(mode_name .. "/y", "bordersquirrel_launch_yolo")`,
 		`rex.bind(mode_name .. "/s", "bordersquirrel_clip_drawer")`,
 		`rex.bind(mode_name .. "/l", "bordersquirrel_clip_last_response")`,
@@ -88,7 +71,6 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`rex.bind(mode_name .. "/o", "bordersquirrel_reset_orchestrator")`,
 		`rex.bind(mode_name .. "/h", "bordersquirrel_shortcuts")`,
 		`bind_mode_keys("bordersquirrel")`,
-		`bind_mode_keys("flightdeck")`,
 		`current_resume_dir`,
 		`discover_repos`,
 		`"~/Code"`,
@@ -107,14 +89,16 @@ func TestRexLuaModuleContents(t *testing.T) {
 		`"BorderSquirrel Workspaces"`,
 		`is_managed_session`,
 		`"BS-"`,
-		`"FD-"`,
 		`"BS-PM-"`,
-		`"FD-PM-"`,
 		`error(`,
 	} {
 		if !strings.Contains(RexLuaModule, needle) {
 			t.Errorf("RexLuaModule missing %s", needle)
 		}
+	}
+
+	if strings.Contains(strings.ToLower(RexLuaModule), "flightdeck") {
+		t.Error("RexLuaModule must not contain legacy flightdeck references")
 	}
 
 	if !strings.Contains(RexLuaModule, `local current_leader = "ctrl+alt+d"`) {
@@ -163,13 +147,23 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 	home := t.TempDir()
 	xdg := filepath.Join(t.TempDir(), "xdg")
 
-	// Case 1: init.lua absent — InstallRexLuaModule must install both
-	// bordersquirrel.lua and the flightdeck.lua compat shim without creating init.lua.
+	// Pre-create a stale legacy flightdeck.lua shim to verify automatic cleanup.
+	rexDir := filepath.Join(xdg, "rex")
+	if err := os.MkdirAll(rexDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(rexDir, legacyRexLuaShimFileName)
+	if err := os.WriteFile(legacyPath, []byte("-- stale legacy shim\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: init.lua absent — InstallRexLuaModule must install bordersquirrel.lua
+	// exclusively and remove any stale legacy flightdeck.lua without creating init.lua.
 	dst, err := InstallRexLuaModule(home, xdg)
 	if err != nil {
 		t.Fatalf("InstallRexLuaModule failed: %v", err)
 	}
-	wantDst := filepath.Join(xdg, "rex", "bordersquirrel.lua")
+	wantDst := filepath.Join(rexDir, "bordersquirrel.lua")
 	if dst != wantDst {
 		t.Fatalf("dst = %q, want %q", dst, wantDst)
 	}
@@ -181,16 +175,11 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 		t.Fatalf("installed module content mismatch")
 	}
 
-	compatDst := filepath.Join(xdg, "rex", "flightdeck.lua")
-	gotCompat, err := os.ReadFile(compatDst)
-	if err != nil {
-		t.Fatalf("read installed compat module: %v", err)
-	}
-	if string(gotCompat) != RexLuaCompatModule {
-		t.Fatalf("installed compat module content mismatch")
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Fatalf("InstallRexLuaModule must remove stale legacy shim %s", legacyPath)
 	}
 
-	initPath := filepath.Join(xdg, "rex", "init.lua")
+	initPath := filepath.Join(rexDir, "init.lua")
 	if _, err := os.Stat(initPath); !os.IsNotExist(err) {
 		t.Fatalf("InstallRexLuaModule must not create %s", initPath)
 	}
@@ -234,12 +223,6 @@ bsq.set_resume_dir("~/Code")
 bsq.set_leader("ctrl+cmd+d")
 `,
 		},
-		{
-			name: "legacy_flightdeck_compat_shim",
-			initLua: `local fd = require("flightdeck")
-fd.set_resume_dir("~/Code")
-`,
-		},
 	}
 
 	for _, tc := range cases {
@@ -275,14 +258,14 @@ fd.set_resume_dir("~/Code")
 			if !report.Exists {
 				t.Fatal("expected exists=true")
 			}
-			if len(report.Actions) != 32 {
-				t.Errorf("expected 32 actions (16 canonical + 16 legacy aliases), got %d", len(report.Actions))
+			if len(report.Actions) != 16 {
+				t.Errorf("expected 16 canonical actions, got %d", len(report.Actions))
 			}
-			if report.Modes != 2 {
-				t.Errorf("expected 2 modes (bordersquirrel + flightdeck), got %d", report.Modes)
+			if report.Modes != 1 {
+				t.Errorf("expected 1 mode (bordersquirrel), got %d", report.Modes)
 			}
-			if report.Bindings != 35 {
-				t.Errorf("expected 35 bindings, got %d", report.Bindings)
+			if report.Bindings != 18 {
+				t.Errorf("expected 18 bindings, got %d", report.Bindings)
 			}
 			if len(report.ResumeRulesOmitted) != 0 {
 				t.Errorf("expected 0 omitted resume rules, got %v", report.ResumeRulesOmitted)
