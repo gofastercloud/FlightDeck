@@ -402,6 +402,174 @@ func TestStatsCache_PRRollupTTLAndKeyIsolation(t *testing.T) {
 	}
 }
 
+func TestStatsCache_SymlinkedWorkdirAndNestedPathsParity(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	realWorkdir := filepath.Join(root, "real-repo")
+	nestedDir := filepath.Join(realWorkdir, "internal", "sub")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deepFileA := filepath.Join(nestedDir, "a.go")
+	deepFileB := filepath.Join(nestedDir, "b.go")
+	if err := os.WriteFile(deepFileA, []byte("package sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(deepFileB, []byte("package sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	linkWorkdir := filepath.Join(root, "link-repo")
+	if err := os.Symlink(realWorkdir, linkWorkdir); err != nil {
+		t.Fatal(err)
+	}
+
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+	cacheDir := t.TempDir()
+
+	// Agy transcript touching multiple nested files (via symlink + real path + deleted path).
+	agyTurn, _ := json.Marshal(map[string]any{
+		"type":              "PLANNER_RESPONSE",
+		"created_at":        now.Add(-2 * time.Hour).Format(time.RFC3339),
+		"model":             "gemini-3-flash",
+		"input_tokens":      300,
+		"cache_read_tokens": 600,
+		"output_tokens":     40,
+		"tool_calls": []map[string]any{
+			{"name": "read_file", "args": map[string]string{"Path": filepath.Join(linkWorkdir, "internal", "sub", "a.go")}},
+			{"name": "read_file", "args": map[string]string{"Path": deepFileB}},
+			{"name": "read_file", "args": map[string]string{"Path": filepath.Join(linkWorkdir, "internal", "sub", "deleted.go")}},
+		},
+	})
+	agyPath := writeAgyTestTranscript(t, brainDir, "agy-sym-1", []string{string(agyTurn)})
+
+	// Claude transcript with symlinked cwd.
+	claudeTurn, _ := json.Marshal(map[string]any{
+		"type":      "assistant",
+		"timestamp": now.Add(-1 * time.Hour).Format(time.RFC3339),
+		"cwd":       linkWorkdir,
+		"message": map[string]any{
+			"id":    "msg_sym_1",
+			"model": "claude-sonnet-4-6",
+			"usage": map[string]any{"input_tokens": 150, "cache_read_input_tokens": 300, "output_tokens": 30},
+		},
+	})
+	writeClaudeTestTranscript(t, claudeDir, "proj-sym", "sess-sym-1", []string{string(claudeTurn)})
+
+	for _, wd := range []string{linkWorkdir, realWorkdir} {
+		uncached, err := CollectStats(context.Background(), StatsOptions{
+			Scope:   StatsScopeRepo,
+			Workdir: wd,
+			Since:   "7d",
+			NoCache: true,
+		}, &StatsDeps{
+			Now:         func() time.Time { return now },
+			ResolveRepo: func(string) (string, string, error) { return "example", "sym", nil },
+			FetchPRs:    func(context.Context, string, *time.Time) ([]StatsPR, error) { return nil, nil },
+			BrainDir:    brainDir,
+			ClaudeDir:   claudeDir,
+		})
+		if err != nil {
+			t.Fatalf("uncached(%s): %v", wd, err)
+		}
+		if uncached.Totals.Tokens.InputTokens != 450 {
+			t.Fatalf("uncached(%s) InputTokens = %d, want 450", wd, uncached.Totals.Tokens.InputTokens)
+		}
+
+		var parseCount atomic.Int32
+		deps := &StatsDeps{
+			Now:           func() time.Time { return now },
+			ResolveRepo:   func(string) (string, string, error) { return "example", "sym", nil },
+			FetchPRs:      func(context.Context, string, *time.Time) ([]StatsPR, error) { return nil, nil },
+			BrainDir:      brainDir,
+			ClaudeDir:     claudeDir,
+			StatsCacheDir: cacheDir,
+			OnTranscriptParse: func(string) {
+				parseCount.Add(1)
+			},
+		}
+
+		// Cold run (populates v2 cache) + warm run (0 parses, pure-string path match).
+		cold, err := CollectStats(context.Background(), StatsOptions{Scope: StatsScopeRepo, Workdir: wd, Since: "7d"}, deps)
+		if err != nil {
+			t.Fatalf("cold(%s): %v", wd, err)
+		}
+		if !reflect.DeepEqual(uncached, cold) {
+			t.Fatalf("cold parity mismatch(%s):\nuncached=%+v\ncold=%+v", wd, uncached, cold)
+		}
+
+		parseCount.Store(0)
+		warm, err := CollectStats(context.Background(), StatsOptions{Scope: StatsScopeRepo, Workdir: wd, Since: "7d"}, deps)
+		if err != nil {
+			t.Fatalf("warm(%s): %v", wd, err)
+		}
+		if parseCount.Load() != 0 {
+			t.Fatalf("warm(%s) parsed %d transcripts, want 0", wd, parseCount.Load())
+		}
+		if !reflect.DeepEqual(uncached, warm) {
+			t.Fatalf("warm parity mismatch(%s):\nuncached=%+v\nwarm=%+v", wd, uncached, warm)
+		}
+	}
+
+	// Verify v2 cache stores pre-normalised, compacted paths (a.go and b.go collapsed to one dir).
+	loaded := loadStatsTranscriptCache(cacheDir, nil)
+	entry, ok := loaded.entries[filepath.Clean(agyPath)]
+	if !ok {
+		t.Fatalf("expected %s in v2 cache", agyPath)
+	}
+	normNested := normaliseScopePath(nestedDir)
+	foundCompactedDir := false
+	for _, p := range entry.Paths {
+		if p == normNested {
+			foundCompactedDir = true
+		}
+		if filepath.Base(p) == "a.go" || filepath.Base(p) == "b.go" {
+			t.Fatalf("expected regular files a.go/b.go to be compacted to parent dir, got %q", p)
+		}
+	}
+	if !foundCompactedDir {
+		t.Fatalf("expected compacted canonical dir %q in entry.Paths=%v", normNested, entry.Paths)
+	}
+}
+
+func TestStatsCache_WorktreeDiskCache(t *testing.T) {
+	baseNow := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	cacheDir := t.TempDir()
+	workdir := t.TempDir()
+	norm := normaliseScopePath(workdir)
+
+	// Seed disk cache directly and clear in-memory cache to simulate a fresh CLI process.
+	worktreeMemMu.Lock()
+	delete(worktreeMem, norm)
+	worktreeMemMu.Unlock()
+
+	expected := []string{filepath.Join(workdir, "wt-1")}
+	if err := writeCompactJSONAtomic(statsWorktreeDiskPath(cacheDir, norm), statsWorktreeCacheEntry{
+		Key:       norm,
+		FetchedAt: baseNow,
+		Paths:     expected,
+	}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := collectGitWorktreePathsCached(cacheDir, workdir, baseNow.Add(10*time.Second), 60*time.Second, false)
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("disk cache hit = %v, want %v", got, expected)
+	}
+
+	// Expired TTL bypasses disk cache and falls back to git (nil for non-git TempDir).
+	worktreeMemMu.Lock()
+	delete(worktreeMem, norm)
+	worktreeMemMu.Unlock()
+	expired := collectGitWorktreePathsCached(cacheDir, workdir, baseNow.Add(61*time.Second), 60*time.Second, false)
+	if len(expired) != 0 {
+		t.Fatalf("expected empty worktrees on expired non-git dir, got %v", expired)
+	}
+}
+
 func ptrTime(t time.Time) *time.Time {
 	return &t
 }
