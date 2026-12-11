@@ -17,6 +17,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
 
 type hookPayload struct {
@@ -1264,8 +1265,12 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 			acornOverlay = FormatAcornPersonaOverlay(ac, role)
 		}
 	}
+	lspHint := ""
+	if LookupEnv(env, "BSQ_SESSION") != "" && role != "" {
+		lspHint = formatLSPAvailabilityHint("")
+	}
 	if role != "orchestrator" && role != "pm" {
-		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay); extra != "" {
+		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay, lspHint); extra != "" {
 			resp := map[string]any{
 				"injectSteps": []map[string]any{
 					{
@@ -1436,6 +1441,11 @@ func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string)
 		}
 		parts = append(parts, grantCtx)
 	}
+	if len(parts) > 0 || LookupEnv(env, "BSQ_ROLE") != "" || LookupEnv(env, "BSQ_SESSION") != "" {
+		if lspHint := formatLSPAvailabilityHint(""); lspHint != "" {
+			parts = append(parts, lspHint)
+		}
+	}
 	if len(parts) == 0 {
 		return
 	}
@@ -1450,6 +1460,20 @@ func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string)
 		return
 	}
 	_, _ = fmt.Fprintln(out, string(enc))
+}
+
+func formatLSPAvailabilityHint(workdir string) string {
+	statuses := lsp.DetectAll(workdir)
+	var installed []string
+	for _, s := range statuses {
+		if s.Installed {
+			installed = append(installed, s.Name)
+		}
+	}
+	if len(installed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("LSP code navigation available (%s): prefer `bsq lsp def|refs|hover <file>:<line>:<col>` and `bsq lsp syms <query>` over broad grep loops.", strings.Join(installed, ", "))
 }
 
 func appendHookLedgerEventBestEffort(workdir string, evType ledger.EventType, session, taskID string, payload any) {

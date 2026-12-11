@@ -72,6 +72,7 @@ Subcommands:
   summary  Show executive summary of Shipped, In Flight, and Up Next ([N], --project <X>, --repo, --json)
   stats    Show delivery, Critic quality, code quality, and token rollups (--scope, --project, --repo, --since, --json)
   tests    Run the auto-updating project test dashboard
+  lsp      Navigate code via LSP (def, refs, hover, syms, status)
   lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
   reset    Cleanly replace a single BorderSquirrel pane in-place (orchestrator|agents|fleet|prs|issues|tests)
@@ -632,6 +633,9 @@ func Main(argv []string, version string) int {
 
 	case "lint":
 		return runLintCmd(args, os.Stdout, os.Stderr, nil)
+
+	case "lsp":
+		return runLSPCmd(args, os.Stdout, os.Stderr, nil)
 
 	case "summary":
 		return runSummaryCmd(args, os.Stdout, os.Stderr, nil)
