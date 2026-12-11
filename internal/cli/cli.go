@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -821,25 +822,96 @@ func runDash(opts dashOptions) int {
 		return 0
 	}
 
-	ticker := time.NewTicker(opts.interval)
-	defer ticker.Stop()
-	for {
+	loopCtx, loopCancel := context.WithCancel(ctx)
+	defer loopCancel()
+
+	var exitCode atomic.Int32
+	go func() {
 		select {
 		case sig := <-sigCh:
 			if sig == syscall.SIGINT {
 				_ = rexosc.EmitResumeClear(os.Stdout, resumeToken)
 			}
-			return 0
-		case <-winchCh:
-			if code := renderTick(); code != 0 {
-				return code
-			}
-		case <-ticker.C:
-			if code := renderTick(); code != 0 {
-				return code
+			loopCancel()
+		case <-loopCtx.Done():
+		}
+	}()
+
+	immediateCh := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-winchCh:
+				dash.NotifyTrigger(immediateCh)
 			}
 		}
+	}()
+
+	pollInterval := opts.interval
+	if pollInterval <= 0 {
+		pollInterval = dash.DefaultPollInterval
 	}
+	reconcileInterval := dash.DefaultReconcileInterval
+	if pollInterval > reconcileInterval {
+		reconcileInterval = pollInterval
+	}
+
+	eventClient := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+		Session:           opts.session,
+		All:               opts.session == "",
+		ReconcileInterval: -1,
+	})
+	evCh, unsub := eventClient.Subscribe()
+	defer unsub()
+	go func() {
+		_ = eventClient.Run(loopCtx)
+	}()
+
+	eventTrigger := make(chan struct{}, 1)
+	go func() {
+		defer close(eventTrigger)
+		streamHealthy := false
+		fallbackTicker := time.NewTicker(pollInterval)
+		defer fallbackTicker.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case ev, ok := <-evCh:
+				if !ok {
+					return
+				}
+				if ev.Kind == bsq.RexEventStreamError {
+					streamHealthy = false
+				} else {
+					streamHealthy = true
+					dash.NotifyTrigger(eventTrigger)
+				}
+			case <-fallbackTicker.C:
+				if !streamHealthy {
+					dash.NotifyTrigger(eventTrigger)
+				}
+			}
+		}
+	}()
+
+	errDashExit := errors.New("dash render exit")
+	_ = dash.RunRefreshLoop(loopCtx, dash.RefreshLoopOptions{
+		PollInterval:      pollInterval,
+		ReconcileInterval: reconcileInterval,
+		EventTrigger:      eventTrigger,
+		ImmediateTrigger:  immediateCh,
+		SkipInitial:       true,
+	}, func(context.Context) error {
+		if code := renderTick(); code != 0 {
+			exitCode.Store(int32(code))
+			return errDashExit
+		}
+		return nil
+	})
+	return int(exitCode.Load())
 }
 
 type stringSliceFlag []string
@@ -1043,8 +1115,14 @@ func runFleetCmd(args []string) int {
 			fmt.Print(out)
 		}
 
-		renderOnce()
 		if *once {
+			_ = bsq.RunFleetDash(ctx, bsq.FleetDashOptions{
+				Once: true,
+				Render: func(context.Context) error {
+					renderOnce()
+					return nil
+				},
+			})
 			return 0
 		}
 
@@ -1056,18 +1134,56 @@ func runFleetCmd(args []string) int {
 		notifyResize(winchCh)
 		defer signal.Stop(winchCh)
 
-		ticker := time.NewTicker(*interval)
-		defer ticker.Stop()
-		for {
+		loopCtx, loopCancel := context.WithCancel(ctx)
+		defer loopCancel()
+
+		go func() {
 			select {
 			case <-sigCh:
-				return 0
-			case <-winchCh:
-				renderOnce()
-			case <-ticker.C:
-				renderOnce()
+				loopCancel()
+			case <-loopCtx.Done():
 			}
+		}()
+
+		immediateCh := make(chan struct{}, 1)
+		go func() {
+			for {
+				select {
+				case <-loopCtx.Done():
+					return
+				case <-winchCh:
+					dash.NotifyTrigger(immediateCh)
+				}
+			}
+		}()
+
+		var hosts []string
+		if *localOnly {
+			hosts = []string{"local"}
+		} else {
+			hosts = ResolveWebRexEventHosts(loopCtx, WebRexEventHubOptions{
+				Project:  project,
+				Discover: bsq.DiscoverFleet,
+			})
 		}
+		hub := bsq.NewRexEventHub(bsq.RexEventClientOptions{
+			All:               true,
+			ReconcileInterval: -1,
+		})
+		for _, h := range hosts {
+			hub.AddHost(h)
+		}
+
+		_ = bsq.RunFleetDash(loopCtx, bsq.FleetDashOptions{
+			Interval:         *interval,
+			EventHub:         hub,
+			ImmediateTrigger: immediateCh,
+			Render: func(context.Context) error {
+				renderOnce()
+				return nil
+			},
+		})
+		return 0
 
 	case "send":
 		fs := flag.NewFlagSet("fleet send", flag.ExitOnError)

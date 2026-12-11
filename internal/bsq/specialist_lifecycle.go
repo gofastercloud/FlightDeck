@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -614,4 +616,123 @@ func extractClosedWindowCandidates(ev RexEvent) []string {
 		}
 	}
 	return out
+}
+
+// SpecialistCommandRunner executes an external CLI command and returns its
+// combined output. Injectable for deterministic unit tests.
+type SpecialistCommandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+// RexSpecialistLifecycleOptions configures concrete Rex/bsq production hooks
+// for SpecialistLifecycleController.
+type RexSpecialistLifecycleOptions struct {
+	Project  string
+	Roster   TeamRoster
+	Session  string                  // optional override; defaults to PMSessionName(Project) ("BS-PM-<project>")
+	RexBin   string                  // defaults to "rex"
+	BsqBin   string                  // defaults to os.Executable() (falling back to "bsq")
+	Runner   SpecialistCommandRunner // defaults to exec.CommandContext(...).CombinedOutput()
+	OnAction func(action SpecialistAction, err error)
+}
+
+// DefaultSpecialistLifecycleHooks wires SpecialistLifecycleOptions to live Rex
+// session inspection (`session.view`), on-demand summon (`bsq up --member <name>`),
+// and tab retirement (`rex window close`).
+func DefaultSpecialistLifecycleHooks(opts RexSpecialistLifecycleOptions) SpecialistLifecycleOptions {
+	project := strings.TrimSpace(opts.Project)
+	session := strings.TrimSpace(opts.Session)
+	if session == "" {
+		session = PMSessionName(project)
+	}
+	rexBin := strings.TrimSpace(opts.RexBin)
+	if rexBin == "" {
+		rexBin = "rex"
+	}
+	bsqBin := strings.TrimSpace(opts.BsqBin)
+	if bsqBin == "" {
+		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+			bsqBin = exe
+		} else {
+			bsqBin = "bsq"
+		}
+	}
+	runner := opts.Runner
+	if runner == nil {
+		runner = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		}
+	}
+
+	fetchView := func(ctx context.Context) (rexViewResponse, error) {
+		if session == "" {
+			return rexViewResponse{}, fmt.Errorf("specialist lifecycle: project or session is required")
+		}
+		out, err := runner(ctx, rexBin, "--autostart=false", "-s", session, "api", "call", "session.view", "{}")
+		if err != nil {
+			return rexViewResponse{}, fmt.Errorf("%s session.view %s failed: %w: %s", rexBin, session, err, strings.TrimSpace(string(out)))
+		}
+		var view rexViewResponse
+		if err := json.Unmarshal(out, &view); err != nil {
+			return rexViewResponse{}, fmt.Errorf("parse session.view: %w", err)
+		}
+		return view, nil
+	}
+
+	return SpecialistLifecycleOptions{
+		Project:  project,
+		Roster:   opts.Roster,
+		OnAction: opts.OnAction,
+		LiveWindows: func(ctx context.Context) ([]string, error) {
+			view, err := fetchView(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return liveWindowLabelsFromView(view), nil
+		},
+		Summon: func(ctx context.Context, member TeamMember) error {
+			name := strings.TrimSpace(member.Name)
+			if name == "" {
+				return fmt.Errorf("specialist lifecycle: member name is required")
+			}
+			args := []string{"up", "--member", name}
+			if project != "" {
+				args = append(args, "--project", project)
+			}
+			out, err := runner(ctx, bsqBin, args...)
+			if err != nil {
+				return fmt.Errorf("%s up --member %s failed: %w: %s", bsqBin, name, err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		Retire: func(ctx context.Context, member TeamMember) error {
+			name := strings.TrimSpace(member.Name)
+			if name == "" {
+				return fmt.Errorf("specialist lifecycle: member name is required")
+			}
+			view, err := fetchView(ctx)
+			if err != nil {
+				return err
+			}
+			var windowID string
+			for _, w := range view.Windows {
+				if strings.EqualFold(strings.TrimSpace(w.Label), name) {
+					windowID = strings.TrimSpace(w.WindowID)
+					break
+				}
+			}
+			if windowID == "" {
+				return nil
+			}
+			out, err := runner(ctx, rexBin, "--autostart=false", "window", "close", "-s", session, windowID)
+			if err != nil {
+				return fmt.Errorf("%s window close %s failed: %w: %s", rexBin, windowID, err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+	}
+}
+
+// NewRexSpecialistLifecycleController constructs a SpecialistLifecycleController
+// wired to production Rex/bsq summon, live-window inspection, and retire hooks.
+func NewRexSpecialistLifecycleController(opts RexSpecialistLifecycleOptions) *SpecialistLifecycleController {
+	return NewSpecialistLifecycleController(DefaultSpecialistLifecycleHooks(opts))
 }
