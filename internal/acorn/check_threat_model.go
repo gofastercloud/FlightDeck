@@ -41,9 +41,10 @@ var knownSourceExts = map[string]bool{
 }
 
 // CheckThreatModel runs deterministic Layer-1 verification on threat-model
-// artefacts under <workdir>/security. It returns deterministically sorted
+// artefacts under <workdir>/security and Security Decision Records under
+// <workdir>/docs/decisions/sdr. It returns deterministically sorted
 // blocking diagnostics in `<rel-file>:<line>:1: blocking: <message>` format,
-// or (nil, nil) when security/ does not exist or has zero violations.
+// or (nil, nil) when neither directory exists or there are zero violations.
 func CheckThreatModel(workdir string) ([]string, error) {
 	trimmed := strings.TrimSpace(workdir)
 	if trimmed == "" {
@@ -61,6 +62,22 @@ func CheckThreatModel(workdir string) ([]string, error) {
 		return nil, fmt.Errorf("canonicalise workdir %q: %w", absWorkdir, err)
 	}
 
+	var diags []string
+	secDiags, err := checkSecurityDir(canonWorkdir)
+	if err != nil {
+		return nil, err
+	}
+	diags = append(diags, secDiags...)
+	diags = append(diags, checkGovernanceDocTypes(canonWorkdir, []GovernanceDocType{GovDocSDR})...)
+
+	if len(diags) == 0 {
+		return nil, nil
+	}
+	sort.Strings(diags)
+	return diags, nil
+}
+
+func checkSecurityDir(canonWorkdir string) ([]string, error) {
 	securityDir := filepath.Join(canonWorkdir, "security")
 	secInfo, err := os.Lstat(securityDir)
 	if err != nil {
@@ -148,7 +165,6 @@ func CheckThreatModel(workdir string) ([]string, error) {
 	if len(diags) == 0 {
 		return nil, nil
 	}
-	sort.Strings(diags)
 	return diags, nil
 }
 

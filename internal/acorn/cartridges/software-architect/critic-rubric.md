@@ -22,6 +22,11 @@ Evaluate all architectural artefacts under `architecture/**` independently again
 - Every `architecture/adrs/ADR-*.md` must contain non-empty `Context`, `Decision`, `Consequences`, and `Alternatives Considered` sections.
 - Decisions that omit real trade-offs, operational downsides, or rejected alternatives are `BLOCKING`.
 
-## 6. Monotonic Standards & Locked Baselines (`BLOCKING` / `ADVISORY`)
+## 6. Governance Frontmatter, Backfill Provenance & Per-Repo Sovereignty (`BLOCKING`)
+- Canonical `docs/requirements/functional/FR-NNN-<slug>.md`, `docs/requirements/non-functional/NFR-NNN-<slug>.md`, and `docs/decisions/adr/ADR-NNNN-<slug>.md` files must include valid YAML frontmatter (`id` matching filename prefix, `title`, `status`, `date`, non-empty `owners`).
+- Inferred/backfilled docs (`inferred: true` or `source: backfill`) must set `source: backfill`, `inferred: true`, `confidence` (`high` | `medium` | `low`), non-empty `evidence` anchors, and `status: proposed` (claiming `accepted` without review is `BLOCKING`).
+- Every governance document must obey Per-Repo Sovereignty (stored strictly in the owning repository).
+
+## 7. Monotonic Standards & Locked Baselines (`BLOCKING` / `ADVISORY`)
 - `BLOCKING`: Violates mandatory 4-tier monotonic standards (`org/team --org-pack > repo > user ~/.config/bsq/ > built-in software-architect defaults`) or modifies locked files (`architecture/principles.md`, `architecture/tech-radar.md`).
-- `ADVISORY`: Diagram layout polish, additional cross-links between ADRs and diagrams, or optional future-evolution notes.
+- `ADVISORY`: Diagram layout polish, additional cross-links between ADRs, FRs, NFRs, and diagrams, or optional future-evolution notes.

@@ -28,8 +28,17 @@ func TestSoftwareArchitectCartridgeLoads(t *testing.T) {
 	if a.Manifest.GrantDefaults.AllowWebResearch {
 		t.Error("GrantDefaults.AllowWebResearch = true, want false")
 	}
-	if !slices.Equal(a.Manifest.GrantDefaults.AllowedWriteGlobs, []string{"architecture/**"}) {
-		t.Errorf("AllowedWriteGlobs = %v, want [architecture/**]", a.Manifest.GrantDefaults.AllowedWriteGlobs)
+	wantGlobs := []string{
+		"architecture/**",
+		"docs/requirements/functional/**",
+		"docs/requirements/non-functional/**",
+		"docs/decisions/adr/**",
+	}
+	if !slices.Equal(a.Manifest.GrantDefaults.AllowedWriteGlobs, wantGlobs) {
+		t.Errorf("AllowedWriteGlobs = %v, want %v", a.Manifest.GrantDefaults.AllowedWriteGlobs, wantGlobs)
+	}
+	if a.Manifest.Backfill == nil || strings.TrimSpace(a.Manifest.Backfill.Prompt) == "" {
+		t.Error("expected non-nil BackfillSpec with non-empty Prompt on software-architect")
 	}
 	if !slices.Equal(a.Manifest.GrantDefaults.LockedGlobs, []string{"architecture/principles.md", "architecture/tech-radar.md"}) {
 		t.Errorf("LockedGlobs = %v, want [architecture/principles.md architecture/tech-radar.md]", a.Manifest.GrantDefaults.LockedGlobs)
@@ -261,5 +270,44 @@ func TestCheckSoftwareArchitect_RejectsArchDirSymlinkEscape(t *testing.T) {
 
 	if _, err := CheckSoftwareArchitect(dir); err == nil {
 		t.Fatal("expected error for architecture symlink escaping workdir, got nil")
+	}
+}
+
+func TestCheckSoftwareArchitect_ValidatesGovernanceDocs(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "main.go"), "package main\nfunc main() {}\n")
+
+	// Valid FR, NFR, and ADR under docs/
+	writeTestFile(t, filepath.Join(dir, "docs/requirements/functional/FR-001-cli.md"),
+		"---\nid: FR-001\ntitle: CLI\nstatus: accepted\ndate: 2026-12-11\nowners: [eng]\n---\nImplemented in `main.go:2`.\n")
+	writeTestFile(t, filepath.Join(dir, "docs/requirements/non-functional/NFR-001-speed.md"),
+		"---\nid: NFR-001\ntitle: Speed\nstatus: proposed\ndate: 2026-12-11\nowners: [eng]\nsource: backfill\ninferred: true\nconfidence: high\nevidence: [main.go:1]\n---\nFast.\n")
+	writeTestFile(t, filepath.Join(dir, "docs/decisions/adr/ADR-0001-stdlib.md"),
+		"---\nid: ADR-0001\ntitle: Stdlib\nstatus: accepted\ndate: 2026-12-11\nowners: [arch]\n---\nPure Go.\n")
+
+	diags, err := CheckSoftwareArchitect(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected zero diagnostics for valid governance docs, got:\n%s", strings.Join(diags, "\n"))
+	}
+
+	// Add an invalid backfill FR claiming accepted + broken anchor
+	writeTestFile(t, filepath.Join(dir, "docs/requirements/functional/FR-002-bad.md"),
+		"---\nid: FR-002\ntitle: Bad Backfill\nstatus: accepted\ndate: 2026-12-11\nowners: [eng]\nsource: backfill\ninferred: true\nconfidence: high\nevidence: [missing.go:1]\n---\n")
+
+	diags, err = CheckSoftwareArchitect(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	joined := strings.Join(diags, "\n")
+	for _, want := range []string{
+		`docs/requirements/functional/FR-002-bad.md:1:1: blocking: backfill document must have status "proposed" until reviewed`,
+		`docs/requirements/functional/FR-002-bad.md:1:1: blocking: code anchor "missing.go" references missing file`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected diagnostic containing %q in:\n%s", want, joined)
+		}
 	}
 }

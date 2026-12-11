@@ -581,6 +581,10 @@ func parseManifest(expectedName string, raw []byte) (Manifest, error) {
 		}
 	}
 
+	if m.Backfill != nil && strings.TrimSpace(m.Backfill.Prompt) == "" {
+		return Manifest{}, fmt.Errorf("acorn %q backfill.prompt must be non-empty when backfill is configured", expectedName)
+	}
+
 	return m, nil
 }
 
