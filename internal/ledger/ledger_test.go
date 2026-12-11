@@ -24,7 +24,7 @@ func fixedClock(start time.Time) func() time.Time {
 }
 
 func TestAppendCRC32AndAllEventTypes(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".flightdeck")
+	dir := filepath.Join(t.TempDir(), ".bsq")
 	clk := fixedClock(time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC))
 
 	store, report, err := Open(Options{
@@ -61,6 +61,9 @@ func TestAppendCRC32AndAllEventTypes(t *testing.T) {
 		{EventWatchDispatched, "watch", "ev-1", `{"event_key":"issue_ready:o/r:1:2026","kind":"issue_ready","repo":"o/r","number":1,"outcome":"dispatched","pr_number":42}`},
 		{EventOrderTriggered, "orders", "ord-1", `{"order_name":"dep-vuln-sweep","kind":"dep-vuln-sweep","repo":"o/r","status":"running"}`},
 		{EventOrderCompleted, "orders", "ord-1", `{"order_name":"dep-vuln-sweep","kind":"dep-vuln-sweep","repo":"o/r","status":"ok","summary":"clean","duration_ms":125}`},
+		{EventWorkerStalled, "builder-1", "task-1", `{"worker":"builder-1","status":"working","stalled_for":"5m0s"}`},
+		{EventSwarmStalled, "cto", "wave-1", `{"active_workers":1,"stalled_workers":["builder-1"]}`},
+		{EventOrchestratorReset, "orchestrator", "wave-1", `{"session":"BS-Test","attempt":1}`},
 	}
 
 	for i, tc := range allTypes {
@@ -183,7 +186,7 @@ func TestTornTailRepairTruncatedJSONAndBadCRC(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), ".flightdeck")
+			dir := filepath.Join(t.TempDir(), ".bsq")
 			store, _, err := Open(Options{Dir: dir, DisableAutoCompact: true})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
@@ -245,7 +248,7 @@ func TestTornTailRepairTruncatedJSONAndBadCRC(t *testing.T) {
 }
 
 func TestMidFileCorruptLineEmitsDiagnostic(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".flightdeck")
+	dir := filepath.Join(t.TempDir(), ".bsq")
 	store, _, err := Open(Options{Dir: dir, DisableAutoCompact: true})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -319,7 +322,7 @@ func TestMidFileCorruptLineEmitsDiagnostic(t *testing.T) {
 }
 
 func TestCompactionAndReplayMatchesUncompactedFold(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".flightdeck")
+	dir := filepath.Join(t.TempDir(), ".bsq")
 	clk := fixedClock(time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC))
 
 	store, _, err := Open(Options{
@@ -405,7 +408,7 @@ func TestCompactionAndReplayMatchesUncompactedFold(t *testing.T) {
 }
 
 func TestTailIdempotencyLimitAndNeedsSnapshot(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".flightdeck")
+	dir := filepath.Join(t.TempDir(), ".bsq")
 	store, _, err := Open(Options{Dir: dir, CompactEvery: 4})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -460,7 +463,7 @@ func TestTailIdempotencyLimitAndNeedsSnapshot(t *testing.T) {
 }
 
 func TestConcurrentAppendTailReplayCompactRace(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".flightdeck")
+	dir := filepath.Join(t.TempDir(), ".bsq")
 	store, _, err := Open(Options{
 		Dir:          dir,
 		Fsync:        FsyncNever,
