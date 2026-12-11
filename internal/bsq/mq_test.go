@@ -319,6 +319,10 @@ func TestMQParseMergeTreeOutputAndRealGit(t *testing.T) {
 }
 
 func TestMQHumanApprovalPartitioning(t *testing.T) {
+	t.Setenv("FLIGHTDECK_YOLO", "")
+	t.Setenv("BSQ_YOLO", "")
+	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	t.Setenv("BSQ_MERGE_POLICY", "")
 	dir := initTempGitRepo(t)
 	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
 
@@ -649,6 +653,10 @@ func TestMQBisectBatch(t *testing.T) {
 }
 
 func TestMQLandingTrailersCIGreenAndStaleVerdict(t *testing.T) {
+	t.Setenv("FLIGHTDECK_YOLO", "")
+	t.Setenv("BSQ_YOLO", "")
+	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	t.Setenv("BSQ_MERGE_POLICY", "")
 	dir := initTempGitRepo(t)
 	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
 

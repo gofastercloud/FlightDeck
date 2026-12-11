@@ -279,6 +279,17 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 }
 
 func TestRunReset_LegacySessionMetaBackwardsCompat(t *testing.T) {
+	for _, k := range []string{
+		"FLIGHTDECK_YOLO", "BSQ_YOLO",
+		"FLIGHTDECK_ACORN", "BSQ_ACORN",
+		"FLIGHTDECK_BACKEND", "BSQ_BACKEND",
+		"FLIGHTDECK_MERGE_POLICY", "BSQ_MERGE_POLICY",
+		"FLIGHTDECK_COS_MODEL", "BSQ_COS_MODEL",
+		"FLIGHTDECK_CTO_MODEL", "BSQ_CTO_MODEL",
+		"FLIGHTDECK_WORKER_MODEL", "BSQ_WORKER_MODEL",
+	} {
+		t.Setenv(k, "")
+	}
 	t.Chdir(t.TempDir())
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()

@@ -16,6 +16,8 @@ import (
 func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
 	t.Setenv("FLIGHTDECK_PROJECT", "")
 	t.Setenv("BSQ_PROJECT", "")
+	t.Setenv("FLIGHTDECK_REPOS", "")
+	t.Setenv("BSQ_REPOS", "")
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	deps := SummaryDeps{
@@ -165,6 +167,10 @@ func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
 }
 
 func TestCollectSummary_ProjectMode_EnvAndPartialWarnings(t *testing.T) {
+	t.Setenv("FLIGHTDECK_PROJECT", "")
+	t.Setenv("BSQ_PROJECT", "")
+	t.Setenv("FLIGHTDECK_REPOS", "")
+	t.Setenv("BSQ_REPOS", "")
 	dir := t.TempDir()
 	envContent := "BSQ_PROJECT=alpha\nBSQ_REPOS=org/master\n"
 	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(envContent), 0o600); err != nil {
