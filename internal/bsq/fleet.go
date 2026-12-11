@@ -2265,3 +2265,110 @@ func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rex
 	}
 	return "orchestrator"
 }
+
+// FleetDashOptions configures RunFleetDash.
+type FleetDashOptions struct {
+	Interval          time.Duration
+	ReconcileInterval time.Duration
+	Debounce          time.Duration
+	Once              bool
+	EventHub          *RexEventHub
+	Events            <-chan RexEvent // optional direct event stream (used when EventHub is nil)
+	ImmediateTrigger  <-chan struct{} // e.g. SIGWINCH
+	Render            func(ctx context.Context) error
+}
+
+// RunFleetDash executes the fleet dashboard refresh loop, waking immediately on
+// cross-host Rex events (via EventHub or Events) with a slow safety-net
+// reconciliation interval and automatic polling fallback when streams are
+// unavailable.
+func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
+	if opts.Render == nil {
+		return nil
+	}
+	if opts.Once {
+		return opts.Render(ctx)
+	}
+
+	pollInterval := opts.Interval
+	if pollInterval <= 0 {
+		pollInterval = 5 * time.Second
+	}
+	reconcile := opts.ReconcileInterval
+	if reconcile <= 0 {
+		reconcile = dash.DefaultReconcileInterval
+	}
+	if pollInterval > reconcile {
+		reconcile = pollInterval
+	}
+
+	evCh := opts.Events
+	if evCh == nil && opts.EventHub != nil {
+		subCh, unsub := opts.EventHub.Subscribe()
+		hubCtx, hubCancel := context.WithCancel(ctx)
+		hubDone := make(chan struct{})
+		go func() {
+			defer close(hubDone)
+			_ = opts.EventHub.Run(hubCtx)
+		}()
+		defer func() {
+			hubCancel()
+			<-hubDone
+			unsub()
+		}()
+		evCh = subCh
+	}
+
+	var eventTrigger chan struct{}
+	if evCh != nil {
+		eventTrigger = make(chan struct{}, 1)
+		bridgeCtx, bridgeCancel := context.WithCancel(ctx)
+		defer bridgeCancel()
+		go func() {
+			defer close(eventTrigger)
+			hostHealthy := make(map[string]bool)
+			fallbackTicker := time.NewTicker(pollInterval)
+			defer fallbackTicker.Stop()
+			anyHealthy := false
+			for {
+				select {
+				case <-bridgeCtx.Done():
+					return
+				case ev, ok := <-evCh:
+					if !ok {
+						return
+					}
+					if ev.Kind == RexEventStreamError {
+						hostHealthy[ev.Host] = false
+					} else {
+						hostHealthy[ev.Host] = true
+						dash.NotifyTrigger(eventTrigger)
+					}
+					anyHealthy = false
+					for _, healthy := range hostHealthy {
+						if healthy {
+							anyHealthy = true
+							break
+						}
+					}
+				case <-fallbackTicker.C:
+					if !anyHealthy {
+						dash.NotifyTrigger(eventTrigger)
+					}
+				}
+			}
+		}()
+	}
+
+	var eventTriggerRO <-chan struct{}
+	if eventTrigger != nil {
+		eventTriggerRO = eventTrigger
+	}
+	return dash.RunRefreshLoop(ctx, dash.RefreshLoopOptions{
+		PollInterval:      pollInterval,
+		ReconcileInterval: reconcile,
+		Debounce:          opts.Debounce,
+		EventTrigger:      eventTriggerRO,
+		ImmediateTrigger:  opts.ImmediateTrigger,
+	}, opts.Render)
+}

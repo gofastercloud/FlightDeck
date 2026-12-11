@@ -3,6 +3,7 @@ package bsq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -409,5 +410,144 @@ func TestSpecialistLifecycleRunRexEventLoopUnderRace(t *testing.T) {
 	}
 	if !slices.Equal(retired, []string{"security"}) {
 		t.Fatalf("retired = %v, want [security]", retired)
+	}
+}
+
+func TestRexSpecialistLifecycleHooksCommandWiringAndIdempotency(t *testing.T) {
+	roster := TeamRoster{
+		Members: []TeamMember{
+			{Name: "app", Dir: "/srv/app", Mode: TeamMemberModeAlwaysOn},
+			{Name: "architect", Dir: "/srv/app", Acorn: "software-architect", Mode: TeamMemberModeOnDemand},
+			{Name: "docs", Dir: "/srv/app", Acorn: "press", Mode: TeamMemberModeOnDemand},
+		},
+	}
+
+	type cmdCall struct {
+		name string
+		args []string
+	}
+	var calls []cmdCall
+	liveWindows := []string{"pm", "app"}
+
+	hooks := DefaultSpecialistLifecycleHooks(RexSpecialistLifecycleOptions{
+		Project: "alpha",
+		Roster:  roster,
+		RexBin:  "rex",
+		BsqBin:  "/usr/local/bin/bsq",
+		Runner: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			calls = append(calls, cmdCall{name: name, args: append([]string(nil), args...)})
+			if name == "rex" && slices.Contains(args, "session.view") {
+				var windows []map[string]string
+				for i, lbl := range liveWindows {
+					windows = append(windows, map[string]string{
+						"window_id": "win-" + lbl,
+						"label":     lbl,
+					})
+					_ = i
+				}
+				return json.Marshal(map[string]any{
+					"session_id": "sess-pm-alpha",
+					"windows":    windows,
+				})
+			}
+			if name == "/usr/local/bin/bsq" && len(args) >= 3 && args[0] == "up" && args[1] == "--member" {
+				liveWindows = append(liveWindows, args[2])
+				return []byte("summoned\n"), nil
+			}
+			if name == "rex" && len(args) >= 3 && args[1] == "window" && args[2] == "close" {
+				targetID := args[len(args)-1]
+				filtered := liveWindows[:0]
+				for _, lbl := range liveWindows {
+					if "win-"+lbl != targetID {
+						filtered = append(filtered, lbl)
+					}
+				}
+				liveWindows = filtered
+				return []byte("closed\n"), nil
+			}
+			return nil, errors.New("unexpected command")
+		},
+	})
+
+	ctrl := NewSpecialistLifecycleController(hooks)
+
+	// 1. Milestone triggers summon of architect via `bsq up --member architect --project alpha`.
+	actions, err := ctrl.HandleMilestone(context.Background(), SpecialistTriggerEvent{
+		Kind:    MilestoneMajorChange,
+		Project: "alpha",
+	})
+	if err != nil {
+		t.Fatalf("HandleMilestone(major_change) error = %v", err)
+	}
+	if len(actions) != 1 || actions[0].Kind != ActionSummon || actions[0].Member.Name != "architect" || actions[0].AlreadyRun {
+		t.Fatalf("actions = %+v, want 1 fresh summon for architect", actions)
+	}
+
+	// Verify exact `rex session.view` and `bsq up --member` arguments.
+	if len(calls) != 2 {
+		t.Fatalf("calls = %+v, want 2 calls (session.view + bsq up)", calls)
+	}
+	if calls[0].name != "rex" || !slices.Equal(calls[0].args, []string{"--autostart=false", "-s", "BS-PM-alpha", "api", "call", "session.view", "{}"}) {
+		t.Fatalf("call[0] = %+v", calls[0])
+	}
+	if calls[1].name != "/usr/local/bin/bsq" || !slices.Equal(calls[1].args, []string{"up", "--member", "architect", "--project", "alpha"}) {
+		t.Fatalf("call[1] = %+v", calls[1])
+	}
+
+	// 2. Specialist done retires architect via `rex --autostart=false window close -s BS-PM-alpha win-architect`.
+	calls = nil
+	actions, err = ctrl.HandleMilestone(context.Background(), SpecialistTriggerEvent{
+		Kind:       MilestoneSpecialistDone,
+		Project:    "alpha",
+		MemberName: "architect",
+	})
+	if err != nil {
+		t.Fatalf("HandleMilestone(specialist_done) error = %v", err)
+	}
+	if len(actions) != 2 {
+		t.Fatalf("expected 2 actions (retire architect + summon docs), got %+v", actions)
+	}
+	// Retire calls session.view then window close.
+	if calls[0].name != "rex" || !slices.Contains(calls[0].args, "session.view") {
+		t.Fatalf("expected session.view before window close, got %+v", calls[0])
+	}
+	if calls[1].name != "rex" || !slices.Equal(calls[1].args, []string{"--autostart=false", "window", "close", "-s", "BS-PM-alpha", "win-architect"}) {
+		t.Fatalf("retire call = %+v", calls[1])
+	}
+
+	// 3. Idempotent Retire when window is already closed does not invoke `window close`.
+	calls = nil
+	if err := hooks.Retire(context.Background(), TeamMember{Name: "architect"}); err != nil {
+		t.Fatalf("idempotent Retire() error = %v", err)
+	}
+	if len(calls) != 1 || !slices.Contains(calls[0].args, "session.view") {
+		t.Fatalf("expected only session.view on idempotent Retire, got %+v", calls)
+	}
+}
+
+func TestRexSpecialistLifecycleHooksErrors(t *testing.T) {
+	// Missing project/session fails cleanly.
+	hooks := DefaultSpecialistLifecycleHooks(RexSpecialistLifecycleOptions{
+		Runner: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return nil, nil
+		},
+	})
+	if _, err := hooks.LiveWindows(context.Background()); err == nil {
+		t.Fatal("expected error from LiveWindows when Project and Session are empty")
+	}
+	if err := hooks.Retire(context.Background(), TeamMember{Name: "architect"}); err == nil {
+		t.Fatal("expected error from Retire when Project and Session are empty")
+	}
+
+	// Summon error propagates command output.
+	errHooks := DefaultSpecialistLifecycleHooks(RexSpecialistLifecycleOptions{
+		Project: "alpha",
+		BsqBin:  "bsq",
+		Runner: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return []byte("boom"), errors.New("exit status 1")
+		},
+	})
+	if err := errHooks.Summon(context.Background(), TeamMember{Name: "architect"}); err == nil {
+		t.Fatal("expected Summon error")
 	}
 }
