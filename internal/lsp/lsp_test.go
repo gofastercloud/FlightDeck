@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -464,6 +465,209 @@ func runFakeLSPServer(r io.Reader, w io.Writer, initCount *atomic.Int32) {
 			})
 		case "exit":
 			return
+		}
+	}
+}
+
+func TestDaemonAppErrorNoStdioFallbackAndTelemetry(t *testing.T) {
+	root := t.TempDir()
+	sockDir, err := os.MkdirTemp("", "bsqlsp-err-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "app-err.sock")
+
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = bufio.NewReader(conn).ReadBytes('\n')
+			writeDaemonResp(conn, DaemonResponse{OK: false, Error: "lsp rpc error -32602: invalid params"})
+			_ = conn.Close()
+		}
+	}()
+
+	_, err = QueryDefinition(context.Background(), Target{File: "main.go", Line: 1, Col: 1}, QueryOptions{
+		Root:     root,
+		StateDir: sockDir,
+		LookPath: func(name string) (string, error) {
+			if name == "gopls" {
+				return "/nonexistent/gopls", nil
+			}
+			return "", errors.New("not found")
+		},
+		EnsureDaemon: func(context.Context, string, string, ServerSpec) (string, error) {
+			return sock, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "lsp rpc error -32602") {
+		t.Fatalf("expected daemon app error without stdio fallback, got %v", err)
+	}
+
+	sum, err := LoadTelemetry(root, nil)
+	if err != nil {
+		t.Fatalf("LoadTelemetry: %v", err)
+	}
+	if sum.TotalCalls != 1 || sum.DaemonCalls != 1 {
+		t.Fatalf("expected daemon_used=true in telemetry, got %+v", sum)
+	}
+
+	// Transport error (missing socket) should wrap daemonTransportError.
+	_, callErr := CallDaemon(context.Background(), filepath.Join(sockDir, "missing.sock"), DaemonRequest{Command: "ping"})
+	var transportErr *daemonTransportError
+	if !errors.As(callErr, &transportErr) {
+		t.Fatalf("expected daemonTransportError for missing socket, got %v", callErr)
+	}
+}
+
+func TestStopDaemons(t *testing.T) {
+	root := t.TempDir()
+	sockDir, err := os.MkdirTemp("", "bsqlsp-stop-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+	startFakeDaemon := func(r string) (string, chan error) {
+		sock := SocketPath(sockDir, r, "gopls")
+		c2sR, c2sW := io.Pipe()
+		s2cR, s2cW := io.Pipe()
+		go func() {
+			runFakeLSPServer(c2sR, s2cW, nil)
+			_ = s2cW.Close()
+		}()
+		client := NewClient(r, s2cR, c2sW)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		t.Cleanup(cancel)
+		if err := client.Initialize(ctx); err != nil {
+			t.Fatalf("Initialize: %v", err)
+		}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- ServeDaemonWithClient(ctx, client, DefaultRegistry()[0], sock, 10*time.Second)
+		}()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && !CheckDaemon(sock) {
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !CheckDaemon(sock) {
+			t.Fatal("daemon socket did not become ready")
+		}
+		return sock, errCh
+	}
+
+	sock1, errCh1 := startFakeDaemon(root)
+	res, err := StopDaemons(context.Background(), sockDir, root, false)
+	if err != nil {
+		t.Fatalf("StopDaemons: %v", err)
+	}
+	if len(res.Stopped) != 1 || res.Stopped[0] != sock1 {
+		t.Fatalf("unexpected stopped list: %+v", res)
+	}
+	if err := <-errCh1; err != nil {
+		t.Fatalf("daemon exit: %v", err)
+	}
+
+	// Stopping when none running is a clean no-op.
+	res2, err := StopDaemons(context.Background(), sockDir, root, false)
+	if err != nil || len(res2.Stopped) != 0 {
+		t.Fatalf("expected clean no-op, got res=%+v err=%v", res2, err)
+	}
+
+	// --all stops any running daemon in stateDir.
+	otherRoot := t.TempDir()
+	sock2, errCh2 := startFakeDaemon(otherRoot)
+	resAll, err := StopDaemons(context.Background(), sockDir, "", true)
+	if err != nil {
+		t.Fatalf("StopDaemons --all: %v", err)
+	}
+	if len(resAll.Stopped) != 1 || resAll.Stopped[0] != sock2 {
+		t.Fatalf("unexpected --all stopped list: %+v", resAll)
+	}
+	if err := <-errCh2; err != nil {
+		t.Fatalf("daemon2 exit: %v", err)
+	}
+}
+
+func TestDirectoryTargetValidationAndPythonHint(t *testing.T) {
+	root := t.TempDir()
+	extlessDir := filepath.Join(root, "cmd", "bsq")
+	goExtDir := filepath.Join(root, "pkg.go")
+	if err := os.MkdirAll(extlessDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(goExtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	hasGopls := func(name string) (string, error) {
+		if name == "gopls" {
+			return "/usr/local/bin/gopls", nil
+		}
+		return "", errors.New("not found")
+	}
+	if _, _, ok := DetectForFileWithLookup(root, "pkg.go", hasGopls); ok {
+		t.Fatal("expected DetectForFileWithLookup to reject directory even with .go extension")
+	}
+
+	for _, fn := range []func() error{
+		func() error {
+			_, err := QueryDefinition(context.Background(), Target{File: "cmd/bsq", Line: 1, Col: 1}, QueryOptions{Root: root, LookPath: hasGopls})
+			return err
+		},
+		func() error {
+			_, err := QueryReferences(context.Background(), Target{File: "cmd/bsq", Line: 1, Col: 1}, QueryOptions{Root: root, LookPath: hasGopls})
+			return err
+		},
+		func() error {
+			_, err := QueryHover(context.Background(), Target{File: "pkg.go", Line: 1, Col: 1}, QueryOptions{Root: root, LookPath: hasGopls})
+			return err
+		},
+	} {
+		err := fn()
+		if err == nil || !strings.Contains(err.Error(), "is a directory") {
+			t.Fatalf("expected directory error, got %v", err)
+		}
+	}
+
+	// Python missing server message includes both ty and pyright-langserver.
+	noBins := func(string) (string, error) { return "", errors.New("not found") }
+	pyRes, err := QueryDefinition(context.Background(), Target{File: "app.py", Line: 1, Col: 1}, QueryOptions{Root: root, LookPath: noBins})
+	if err != nil {
+		t.Fatalf("unexpected error for missing python server: %v", err)
+	}
+	if !strings.Contains(pyRes.Message, "ty") || !strings.Contains(pyRes.Message, "pyright-langserver") {
+		t.Fatalf("expected python hint to mention ty and pyright-langserver, got %q", pyRes.Message)
+	}
+}
+
+func TestParseLocationsAndSymbolsEmptyNonNil(t *testing.T) {
+	for _, raw := range []json.RawMessage{nil, json.RawMessage("null"), json.RawMessage("[]")} {
+		locs := parseLocations(raw, "")
+		if locs == nil || len(locs) != 0 {
+			t.Fatalf("expected non-nil empty NavLocation slice for %q, got %#v", string(raw), locs)
+		}
+		b, err := json.Marshal(NavResult{Command: "def", Available: true, Locations: locs})
+		if err != nil || !strings.Contains(string(b), `"locations":[]`) {
+			t.Fatalf("expected [] in JSON, got %s err=%v", string(b), err)
+		}
+
+		syms := parseSymbols(raw, "")
+		if syms == nil || len(syms) != 0 {
+			t.Fatalf("expected non-nil empty SymbolEntry slice for %q, got %#v", string(raw), syms)
+		}
+		sb, err := json.Marshal(SymbolResult{Command: "syms", Available: true, Symbols: syms})
+		if err != nil || !strings.Contains(string(sb), `"symbols":[]`) {
+			t.Fatalf("expected [] in JSON, got %s err=%v", string(sb), err)
 		}
 	}
 }

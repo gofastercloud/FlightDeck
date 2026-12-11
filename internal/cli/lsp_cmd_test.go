@@ -138,11 +138,86 @@ func TestRunLSPCmdExitCodesAndGracefulFallback(t *testing.T) {
 		t.Fatalf("expected ExitInvalid (2), got %d", code)
 	}
 
-	// Help returns ExitOK (0).
+	// Help returns ExitOK (0) and documents stop/--all.
 	out.Reset()
 	errBuf.Reset()
 	code = runLSPCmd([]string{"--help"}, &out, &errBuf, deps)
-	if code != lsp.ExitOK || !strings.Contains(out.String(), "Exit Codes:") {
-		t.Fatalf("expected ExitOK help, got code=%d out=%q", code, out.String())
+	if code != lsp.ExitOK || !strings.Contains(out.String(), "Exit Codes:") || !strings.Contains(out.String(), "stop") || !strings.Contains(out.String(), "--all") {
+		t.Fatalf("expected ExitOK help with stop/--all, got code=%d out=%q", code, out.String())
+	}
+}
+
+func TestRunLSPCmdJSONErrorsAndStop(t *testing.T) {
+	errBoom := errors.New("lsp rpc error -32602: invalid params")
+	deps := &lspCmdDeps{
+		getwd: func() (string, error) { return "/tmp/repo", nil },
+		queryDef: func(_ context.Context, _ lsp.Target, _ lsp.QueryOptions) (lsp.NavResult, error) {
+			return lsp.NavResult{Command: "def", Available: true, Server: "gopls"}, errBoom
+		},
+		queryRef: func(_ context.Context, _ lsp.Target, _ lsp.QueryOptions) (lsp.NavResult, error) {
+			return lsp.NavResult{Command: "refs", Available: true, Server: "gopls"}, errBoom
+		},
+		queryHov: func(_ context.Context, _ lsp.Target, _ lsp.QueryOptions) (lsp.HoverResult, error) {
+			return lsp.HoverResult{Command: "hover", Available: true, Server: "gopls"}, errBoom
+		},
+		querySym: func(_ context.Context, _ string, _ lsp.QueryOptions) (lsp.SymbolResult, error) {
+			return lsp.SymbolResult{Command: "syms", Available: true, Server: "gopls"}, errBoom
+		},
+		stop: func(_ context.Context, _ string, root string, all bool) (lsp.StopResult, error) {
+			if all {
+				return lsp.StopResult{Command: "stop", All: true, Stopped: []string{"/tmp/a.sock"}}, nil
+			}
+			return lsp.StopResult{Command: "stop", Root: root, Stopped: []string{}}, nil
+		},
+	}
+
+	for _, args := range [][]string{
+		{"def", "main.go:1:1", "--json"},
+		{"refs", "main.go:1:1", "--json"},
+		{"hover", "main.go:1:1", "--json"},
+		{"syms", "Foo", "--json"},
+	} {
+		var out, errBuf bytes.Buffer
+		code := runLSPCmd(args, &out, &errBuf, deps)
+		if code != lsp.ExitError {
+			t.Fatalf("%v: expected ExitError, got %d", args, code)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("%v: invalid json %q: %v", args, out.String(), err)
+		}
+		if payload["command"] != args[0] || payload["server"] != "gopls" || payload["available"] != true || payload["error"] != errBoom.Error() {
+			t.Fatalf("%v: unexpected json error payload: %#v", args, payload)
+		}
+	}
+
+	// stop no-op text
+	var out, errBuf bytes.Buffer
+	code := runLSPCmd([]string{"stop"}, &out, &errBuf, deps)
+	if code != lsp.ExitOK || !strings.Contains(out.String(), "no running lsp daemons") {
+		t.Fatalf("stop text: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	// stop --all --json
+	out.Reset()
+	errBuf.Reset()
+	code = runLSPCmd([]string{"stop", "--all", "--json"}, &out, &errBuf, deps)
+	if code != lsp.ExitOK {
+		t.Fatalf("stop --all --json: code=%d err=%q", code, errBuf.String())
+	}
+	var stopRes lsp.StopResult
+	if err := json.Unmarshal(out.Bytes(), &stopRes); err != nil || !stopRes.All || len(stopRes.Stopped) != 1 {
+		t.Fatalf("stop --all --json decode: %v out=%q", err, out.String())
+	}
+
+	// stop error with --json
+	deps.stop = func(context.Context, string, string, bool) (lsp.StopResult, error) {
+		return lsp.StopResult{Command: "stop"}, errors.New("shutdown failed")
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = runLSPCmd([]string{"stop", "--json"}, &out, &errBuf, deps)
+	if code != lsp.ExitError || !strings.Contains(out.String(), `"error":"shutdown failed"`) {
+		t.Fatalf("stop error --json: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 }

@@ -463,7 +463,7 @@ func (c *Client) Close() error {
 func parseLocations(raw json.RawMessage, root string) []NavLocation {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
+		return []NavLocation{}
 	}
 	if trimmed[0] == '{' {
 		var loc Location
@@ -478,14 +478,14 @@ func parseLocations(raw json.RawMessage, root string) []NavLocation {
 			}
 			return []NavLocation{rangeToNavLocation(URIToFile(link.TargetURI, root), r)}
 		}
-		return nil
+		return []NavLocation{}
 	}
 	if trimmed[0] != '[' {
-		return nil
+		return []NavLocation{}
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(trimmed, &items); err != nil {
-		return nil
+		return []NavLocation{}
 	}
 	out := make([]NavLocation, 0, len(items))
 	for _, item := range items {
@@ -519,11 +519,11 @@ func rangeToNavLocation(file string, r Range) NavLocation {
 func parseSymbols(raw json.RawMessage, root string) []SymbolEntry {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '[' {
-		return nil
+		return []SymbolEntry{}
 	}
 	var items []WorkspaceSymbol
 	if err := json.Unmarshal(trimmed, &items); err != nil {
-		return nil
+		return []SymbolEntry{}
 	}
 	out := make([]SymbolEntry, 0, len(items))
 	for _, item := range items {

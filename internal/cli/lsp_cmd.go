@@ -23,6 +23,7 @@ type lspCmdDeps struct {
 	queryHov func(context.Context, lsp.Target, lsp.QueryOptions) (lsp.HoverResult, error)
 	querySym func(context.Context, string, lsp.QueryOptions) (lsp.SymbolResult, error)
 	detect   func(string) []lsp.ServerStatus
+	stop     func(context.Context, string, string, bool) (lsp.StopResult, error)
 }
 
 func defaultLSPCmdDeps() lspCmdDeps {
@@ -33,6 +34,7 @@ func defaultLSPCmdDeps() lspCmdDeps {
 		queryHov: lsp.QueryHover,
 		querySym: lsp.QuerySymbols,
 		detect:   lsp.DetectAll,
+		stop:     lsp.StopDaemons,
 	}
 }
 
@@ -45,10 +47,12 @@ Subcommands:
   hover <file>:<line>:<col>  Show type/doc hover info at position
   syms <query>               Search workspace symbols
   status                     Show detected language servers and daemon state
+  stop                       Stop running warm LSP daemon(s)
 
 Flags:
   --json                     Emit compact JSON output
   --root, --worktree DIR     Worktree root directory (default: current directory)
+  --all                      Stop all running LSP daemons (with stop)
   --no-daemon                Use one-shot stdio LSP client instead of warm socket daemon
   --include-decl             Include declaration in refs results (default: true)
   --timeout DURATION         Request timeout (default: 15s)
@@ -83,6 +87,9 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 		if deps.detect == nil {
 			deps.detect = def.detect
 		}
+		if deps.stop == nil {
+			deps.stop = def.stop
+		}
 	}
 
 	if len(args) == 0 {
@@ -107,12 +114,14 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 	worktreeFlag := fs.String("worktree", "", "worktree root")
 	noDaemon := fs.Bool("no-daemon", false, "disable warm per-worktree daemon")
 	includeDecl := fs.Bool("include-decl", true, "include declaration in refs")
+	allFlag := fs.Bool("all", false, "stop all running LSP daemons")
 	timeout := fs.Duration("timeout", 15*time.Second, "LSP request timeout")
 
 	reordered := reorderFlagsFirst(rest, map[string]bool{
 		"json":         false,
 		"no-daemon":    false,
 		"include-decl": false,
+		"all":          false,
 		"root":         true,
 		"worktree":     true,
 		"timeout":      true,
@@ -128,16 +137,21 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 	if root == "" {
 		root = strings.TrimSpace(*worktreeFlag)
 	}
-	if root == "" {
+	if root == "" && !(sub == "stop" && *allFlag) {
 		wd, err := deps.getwd()
 		if err != nil {
+			if *jsonOut {
+				return writeLSPErrorJSON(stdout, stderr, sub, false, "", err)
+			}
 			fmt.Fprintf(stderr, "bsq lsp: getwd: %v\n", err)
 			return lsp.ExitError
 		}
 		root = wd
 	}
-	if abs, err := filepath.Abs(root); err == nil {
-		root = abs
+	if root != "" {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
 	}
 
 	opts := lsp.QueryOptions{
@@ -183,6 +197,9 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 		if sub == "hover" {
 			res, err := deps.queryHov(ctx, target, opts)
 			if err != nil {
+				if *jsonOut {
+					return writeLSPErrorJSON(stdout, stderr, "hover", res.Available, res.Server, err)
+				}
 				fmt.Fprintf(stderr, "bsq lsp hover: %v\n", err)
 				return lsp.ExitError
 			}
@@ -208,6 +225,9 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 			res, err = deps.queryRef(ctx, target, opts)
 		}
 		if err != nil {
+			if *jsonOut {
+				return writeLSPErrorJSON(stdout, stderr, sub, res.Available, res.Server, err)
+			}
 			fmt.Fprintf(stderr, "bsq lsp %s: %v\n", sub, err)
 			return lsp.ExitError
 		}
@@ -234,6 +254,9 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 		}
 		res, err := deps.querySym(ctx, posArgs[0], opts)
 		if err != nil {
+			if *jsonOut {
+				return writeLSPErrorJSON(stdout, stderr, "syms", res.Available, res.Server, err)
+			}
 			fmt.Fprintf(stderr, "bsq lsp syms: %v\n", err)
 			return lsp.ExitError
 		}
@@ -254,6 +277,31 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 			} else {
 				fmt.Fprintf(stdout, "%s %s  %s:%d:%d\n", sym.Kind, sym.Name, sym.File, sym.Line, sym.Col)
 			}
+		}
+		return lsp.ExitOK
+
+	case "stop":
+		if len(posArgs) != 0 {
+			fmt.Fprintln(stderr, "bsq lsp stop: unexpected positional arguments")
+			return lsp.ExitInvalid
+		}
+		res, err := deps.stop(ctx, "", root, *allFlag)
+		if err != nil {
+			if *jsonOut {
+				return writeLSPErrorJSON(stdout, stderr, "stop", false, "", err)
+			}
+			fmt.Fprintf(stderr, "bsq lsp stop: %v\n", err)
+			return lsp.ExitError
+		}
+		if *jsonOut {
+			return writeLSPJSON(stdout, stderr, res)
+		}
+		if len(res.Stopped) == 0 {
+			fmt.Fprintln(stdout, "no running lsp daemons")
+			return lsp.ExitOK
+		}
+		for _, s := range res.Stopped {
+			fmt.Fprintf(stdout, "stopped %s\n", s)
 		}
 		return lsp.ExitOK
 
@@ -296,6 +344,23 @@ func runLSPDaemonSubcmd(args []string, stderr io.Writer) int {
 		return lsp.ExitError
 	}
 	return lsp.ExitOK
+}
+
+type lspErrorJSON struct {
+	Command   string `json:"command"`
+	Available bool   `json:"available"`
+	Server    string `json:"server,omitempty"`
+	Error     string `json:"error"`
+}
+
+func writeLSPErrorJSON(stdout, stderr io.Writer, cmd string, available bool, server string, err error) int {
+	_ = writeLSPJSON(stdout, stderr, lspErrorJSON{
+		Command:   cmd,
+		Available: available,
+		Server:    server,
+		Error:     err.Error(),
+	})
+	return lsp.ExitError
 }
 
 func writeLSPJSON(stdout, stderr io.Writer, v any) int {

@@ -286,12 +286,24 @@ func writeDaemonResp(conn net.Conn, resp DaemonResponse) {
 	_, _ = conn.Write(b)
 }
 
+type daemonTransportError struct {
+	err error
+}
+
+func (e *daemonTransportError) Error() string {
+	return e.err.Error()
+}
+
+func (e *daemonTransportError) Unwrap() error {
+	return e.err
+}
+
 // CallDaemon sends a single request to a running daemon at socketPath.
 func CallDaemon(ctx context.Context, socketPath string, req DaemonRequest) (DaemonResponse, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", socketPath)
 	if err != nil {
-		return DaemonResponse{}, err
+		return DaemonResponse{}, &daemonTransportError{err: err}
 	}
 	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -305,21 +317,77 @@ func CallDaemon(ctx context.Context, socketPath string, req DaemonRequest) (Daem
 	}
 	payload = append(payload, '\n')
 	if _, err := conn.Write(payload); err != nil {
-		return DaemonResponse{}, err
+		return DaemonResponse{}, &daemonTransportError{err: err}
 	}
 	reader := bufio.NewReader(conn)
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
-		return DaemonResponse{}, err
+		return DaemonResponse{}, &daemonTransportError{err: err}
 	}
 	var resp DaemonResponse
 	if err := json.Unmarshal(line, &resp); err != nil {
-		return DaemonResponse{}, err
+		return DaemonResponse{}, &daemonTransportError{err: err}
 	}
-	if !resp.OK && resp.Error != "" {
-		return resp, errors.New(resp.Error)
+	if !resp.OK {
+		if resp.Error != "" {
+			return resp, errors.New(resp.Error)
+		}
+		return resp, errors.New("daemon request failed")
 	}
 	return resp, nil
+}
+
+// StopDaemons sends a shutdown request to running warm LSP daemons for root
+// (or all daemons in stateDir when all is true). It is a clean no-op if none are running.
+func StopDaemons(ctx context.Context, stateDir, root string, all bool) (StopResult, error) {
+	res := StopResult{
+		Command: "stop",
+		All:     all,
+		Stopped: []string{},
+	}
+	if !all {
+		res.Root = root
+	}
+
+	var candidates []string
+	if all {
+		dir := strings.TrimSpace(stateDir)
+		if dir == "" {
+			dir = os.TempDir()
+		}
+		matches, err := filepath.Glob(filepath.Join(dir, "bsqlsp-*.sock"))
+		if err != nil {
+			return res, err
+		}
+		candidates = matches
+	} else if strings.TrimSpace(root) != "" {
+		for _, spec := range DefaultRegistry() {
+			candidates = append(candidates, SocketPath(stateDir, root, spec.Name))
+		}
+	}
+
+	var errs []error
+	for _, sock := range candidates {
+		if !CheckDaemon(sock) {
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := CallDaemon(callCtx, sock, DaemonRequest{Command: "shutdown"})
+		cancel()
+		if err != nil {
+			var transportErr *daemonTransportError
+			if errors.As(err, &transportErr) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(sock), err))
+			continue
+		}
+		res.Stopped = append(res.Stopped, sock)
+	}
+	if len(errs) > 0 {
+		return res, errors.Join(errs...)
+	}
+	return res, nil
 }
 
 // EnsureDaemon ensures a background daemon is running for (root, spec) and returns its socket path.
@@ -406,8 +474,14 @@ func (o QueryOptions) withClient(ctx context.Context, spec ServerSpec, req Daemo
 			ensurer = EnsureDaemon
 		}
 		if sock, err := ensurer(ctx, o.StateDir, o.Root, spec); err == nil {
-			if resp, callErr := CallDaemon(ctx, sock, req); callErr == nil {
+			resp, callErr := CallDaemon(ctx, sock, req)
+			if callErr == nil {
 				return resp, true, nil
+			}
+			var transportErr *daemonTransportError
+			if !errors.As(callErr, &transportErr) {
+				// Daemon responded with an application/LSP error; return immediately without stdio fallback.
+				return resp, true, callErr
 			}
 		}
 	}
@@ -424,14 +498,29 @@ func (o QueryOptions) withClient(ctx context.Context, spec ServerSpec, req Daemo
 	return resp, false, err
 }
 
+func validateTargetFile(root, filePath string) error {
+	absPath := filePath
+	if !filepath.IsAbs(absPath) && root != "" {
+		absPath = filepath.Join(root, absPath)
+	}
+	if info, err := os.Stat(absPath); err == nil && info.IsDir() {
+		return fmt.Errorf("target path %q is a directory", filePath)
+	}
+	return nil
+}
+
 // QueryDefinition resolves definition locations for target, falling back gracefully
 // when no matching language server is installed.
 func QueryDefinition(ctx context.Context, target Target, opts QueryOptions) (NavResult, error) {
 	start := time.Now()
+	if err := validateTargetFile(opts.Root, target.File); err != nil {
+		recordBestEffort(opts, "def", "", start, 0, false, false, err.Error())
+		return NavResult{Command: "def", Available: false, Locations: []NavLocation{}}, err
+	}
 	spec, _, ok := DetectForFileWithLookup(opts.Root, target.File, opts.LookPath)
 	if !ok {
 		msg := missingServerMessage(spec, target.File)
-		res := NavResult{Command: "def", Available: false, Server: spec.Name, Message: msg}
+		res := NavResult{Command: "def", Available: false, Server: spec.Name, Locations: []NavLocation{}, Message: msg}
 		recordBestEffort(opts, "def", spec.Name, start, 0, false, false, "")
 		return res, nil
 	}
@@ -446,14 +535,18 @@ func QueryDefinition(ctx context.Context, target Target, opts QueryOptions) (Nav
 	})
 	if err != nil {
 		recordBestEffort(opts, "def", spec.Name, start, 0, true, usedDaemon, err.Error())
-		return NavResult{Command: "def", Available: true, Server: spec.Name}, err
+		return NavResult{Command: "def", Available: true, Server: spec.Name, Locations: []NavLocation{}}, err
 	}
-	recordBestEffort(opts, "def", spec.Name, start, len(resp.Locations), true, usedDaemon, "")
+	locs := resp.Locations
+	if locs == nil {
+		locs = []NavLocation{}
+	}
+	recordBestEffort(opts, "def", spec.Name, start, len(locs), true, usedDaemon, "")
 	return NavResult{
 		Command:   "def",
 		Available: true,
 		Server:    spec.Name,
-		Locations: resp.Locations,
+		Locations: locs,
 	}, nil
 }
 
@@ -461,10 +554,14 @@ func QueryDefinition(ctx context.Context, target Target, opts QueryOptions) (Nav
 // when no matching language server is installed.
 func QueryReferences(ctx context.Context, target Target, opts QueryOptions) (NavResult, error) {
 	start := time.Now()
+	if err := validateTargetFile(opts.Root, target.File); err != nil {
+		recordBestEffort(opts, "refs", "", start, 0, false, false, err.Error())
+		return NavResult{Command: "refs", Available: false, Locations: []NavLocation{}}, err
+	}
 	spec, _, ok := DetectForFileWithLookup(opts.Root, target.File, opts.LookPath)
 	if !ok {
 		msg := missingServerMessage(spec, target.File)
-		res := NavResult{Command: "refs", Available: false, Server: spec.Name, Message: msg}
+		res := NavResult{Command: "refs", Available: false, Server: spec.Name, Locations: []NavLocation{}, Message: msg}
 		recordBestEffort(opts, "refs", spec.Name, start, 0, false, false, "")
 		return res, nil
 	}
@@ -479,20 +576,28 @@ func QueryReferences(ctx context.Context, target Target, opts QueryOptions) (Nav
 	})
 	if err != nil {
 		recordBestEffort(opts, "refs", spec.Name, start, 0, true, usedDaemon, err.Error())
-		return NavResult{Command: "refs", Available: true, Server: spec.Name}, err
+		return NavResult{Command: "refs", Available: true, Server: spec.Name, Locations: []NavLocation{}}, err
 	}
-	recordBestEffort(opts, "refs", spec.Name, start, len(resp.Locations), true, usedDaemon, "")
+	locs := resp.Locations
+	if locs == nil {
+		locs = []NavLocation{}
+	}
+	recordBestEffort(opts, "refs", spec.Name, start, len(locs), true, usedDaemon, "")
 	return NavResult{
 		Command:   "refs",
 		Available: true,
 		Server:    spec.Name,
-		Locations: resp.Locations,
+		Locations: locs,
 	}, nil
 }
 
 // QueryHover fetches hover documentation/type info for target.
 func QueryHover(ctx context.Context, target Target, opts QueryOptions) (HoverResult, error) {
 	start := time.Now()
+	if err := validateTargetFile(opts.Root, target.File); err != nil {
+		recordBestEffort(opts, "hover", "", start, 0, false, false, err.Error())
+		return HoverResult{Command: "hover", Available: false, File: target.File, Line: target.Line, Col: target.Col}, err
+	}
 	spec, _, ok := DetectForFileWithLookup(opts.Root, target.File, opts.LookPath)
 	if !ok {
 		msg := missingServerMessage(spec, target.File)
@@ -544,6 +649,7 @@ func QuerySymbols(ctx context.Context, query string, opts QueryOptions) (SymbolR
 			Command:   "syms",
 			Available: false,
 			Query:     query,
+			Symbols:   []SymbolEntry{},
 			Message:   "no supported language server installed (checked gopls, ty, pyright-langserver, typescript-language-server)",
 		}
 		recordBestEffort(opts, "syms", "", start, 0, false, false, "")
@@ -561,19 +667,26 @@ func QuerySymbols(ctx context.Context, query string, opts QueryOptions) (SymbolR
 	})
 	if err != nil {
 		recordBestEffort(opts, "syms", spec.Name, start, 0, true, usedDaemon, err.Error())
-		return SymbolResult{Command: "syms", Available: true, Server: spec.Name, Query: query}, err
+		return SymbolResult{Command: "syms", Available: true, Server: spec.Name, Query: query, Symbols: []SymbolEntry{}}, err
 	}
-	recordBestEffort(opts, "syms", spec.Name, start, len(resp.Symbols), true, usedDaemon, "")
+	syms := resp.Symbols
+	if syms == nil {
+		syms = []SymbolEntry{}
+	}
+	recordBestEffort(opts, "syms", spec.Name, start, len(syms), true, usedDaemon, "")
 	return SymbolResult{
 		Command:   "syms",
 		Available: true,
 		Server:    spec.Name,
 		Query:     query,
-		Symbols:   resp.Symbols,
+		Symbols:   syms,
 	}, nil
 }
 
 func missingServerMessage(spec ServerSpec, filePath string) string {
+	if spec.Name == "ty" {
+		return fmt.Sprintf("language server \"ty\" (or \"pyright-langserver\") not installed for %s (graceful fallback)", filepath.Base(filePath))
+	}
 	if spec.Name != "" {
 		return fmt.Sprintf("language server %q not installed for %s (graceful fallback)", spec.Name, filepath.Base(filePath))
 	}

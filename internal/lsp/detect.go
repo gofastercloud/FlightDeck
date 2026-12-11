@@ -99,6 +99,13 @@ func DetectForFileWithLookup(root, filePath string, lookPath func(string) (strin
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
+	absPath := filePath
+	if !filepath.IsAbs(absPath) && root != "" {
+		absPath = filepath.Join(root, absPath)
+	}
+	if info, err := os.Stat(absPath); err == nil && info.IsDir() {
+		return ServerSpec{}, "", false
+	}
 	ext := strings.ToLower(filepath.Ext(filePath))
 	if ext == "" {
 		return ServerSpec{}, "", false

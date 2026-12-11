@@ -274,6 +274,14 @@ type StatusResult struct {
 	Servers []ServerStatus `json:"servers"`
 }
 
+// StopResult is the structured result for `bsq lsp stop`.
+type StopResult struct {
+	Command string   `json:"command"`
+	Root    string   `json:"root,omitempty"`
+	All     bool     `json:"all,omitempty"`
+	Stopped []string `json:"stopped"`
+}
+
 // FileToURI converts a filesystem path to a canonical `file://` URI.
 func FileToURI(path string) string {
 	abs, err := filepath.Abs(path)
