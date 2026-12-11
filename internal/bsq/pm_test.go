@@ -382,7 +382,8 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"leader `b`",
 		"zero-clobber",
 		"Proactive Fleet Stewardship (Default)",
-		"10–15 minute `schedule`",
+		"Event-driven auto-wake + mechanical safety net",
+		"Do NOT create prompt-based 10–15m `schedule` polling loops",
 		"zero idle spam",
 		"bsq fleet send --direct",
 		"BSQ_YOLO=1",
@@ -442,7 +443,8 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"leader `b`",
 		"zero-clobber",
 		"Proactive Fleet Stewardship (Default)",
-		"10–15 minute `schedule`",
+		"Event-driven auto-wake + mechanical safety net",
+		"Do NOT create prompt-based 10–15m `schedule` polling loops",
 		"zero idle spam",
 		"bsq fleet send --direct",
 		"BSQ_YOLO=1",
@@ -504,7 +506,8 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 		"gh issue",
 		"roadmap",
 		"dispatched",
-		"10–15m `schedule` check-ins",
+		"Event-driven auto-wake + mechanical safety-net sweep",
+		"do NOT start a 10–15m `schedule` polling loop",
 		"bsq fleet send --direct",
 		"ask the human before dispatching the next Milestone/wave",
 	} {
@@ -544,7 +547,8 @@ func TestRunSessionStartHook_PM(t *testing.T) {
 	msgYOLO := respYOLO.InjectSteps[0].SystemMessage.SystemMessage
 	for _, needle := range []string{
 		"YOLO MODE ACTIVE (BSQ_YOLO=1)",
-		"10–15m `schedule` check-ins",
+		"Event-driven auto-wake + mechanical safety-net sweep",
+		"do NOT start a 10–15m `schedule` polling loop",
 		"bsq fleet send --direct",
 		"auto-chain unblocked dependency waves",
 	} {

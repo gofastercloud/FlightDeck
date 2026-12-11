@@ -2258,11 +2258,25 @@ func FleetSend(opts FleetSendOptions) error {
 	default:
 		autoWake := ResolveBoolConfig(nil, workdir, EnvFleetAutoWake, DefaultFleetAutoWake, getenv)
 		isIdleOrWaiting := target.State == "idle" || target.State == "waiting"
-		shouldWake = autoWake && isIdleOrWaiting && IsDispatchMessage(opts.Message)
+		if autoWake && isIdleOrWaiting && IsHighSignalFleetMessage(opts.Message) {
+			debounceStateDir := strings.TrimSpace(opts.StateDir)
+			if debounceStateDir == "" {
+				debounceStateDir = StateRootDir(getenv)
+			}
+			claimed, claimErr := TryClaimFleetWake(debounceStateDir, project, target.Session, posted.Seq, time.Now().UTC(), DefaultFleetWakeDebounce)
+			if claimErr != nil {
+				if IsPermissionError(claimErr) {
+					return claimErr
+				}
+				shouldWake = true
+			} else {
+				shouldWake = claimed
+			}
+		}
 	}
 
 	if shouldWake {
-		wakePrompt := fmt.Sprintf("New Fleet Board dispatch (#%d) from %s — read and action it now.", posted.Seq, from)
+		wakePrompt := FormatFleetWakePrompt(posted)
 		if err := runner.SendToBlock(target.Host, rexSession, blockTarget, wakePrompt); err != nil {
 			return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
 		}

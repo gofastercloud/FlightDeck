@@ -621,8 +621,12 @@ func TestFleetSend_CoSToPM(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend CoS->PM failed: %v", err)
 	}
-	if len(runner.sent) != 0 {
-		t.Fatalf("expected zero terminal injections in default board mode, got %+v", runner.sent)
+	if len(runner.sent) != 1 {
+		t.Fatalf("expected 1 auto-wake injection for idle PM on [done], got %+v", runner.sent)
+	}
+	wantPrompt := "New Fleet Board message (#1) from BS-Alpha — read and action it now."
+	if runner.sent[0].message != wantPrompt {
+		t.Fatalf("unexpected wake prompt: %q, want %q", runner.sent[0].message, wantPrompt)
 	}
 	boardMsgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "BS-PM-Alpha")
 	if err != nil {

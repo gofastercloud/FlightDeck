@@ -129,36 +129,44 @@ type WatchOptions struct {
 	RunScheduledOrders bool
 	OrdersFile         string
 	OrdersRunAcorn     func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
+	FleetWakeSweep     bool
+	FleetWakeProject   string
+	FleetWakeLocalOnly bool
+	FleetWakeRunner    FleetRunner
+	FleetWakeStateDir  string
+	FleetWakeBoardDir  string
 }
 
 // WatchOutcome records the result of handling a single WatchEvent.
 type WatchOutcome struct {
-	EventKey   string         `json:"event_key"`
-	Kind       WatchEventKind `json:"kind"`
-	Repo       string         `json:"repo"`
-	Number     int            `json:"number"`
-	Status     string         `json:"status"` // "dispatched" | "dry_run" | "verified" | "buzzed" | "error"
-	PRNumber   int            `json:"pr_number,omitempty"`
-	HeadSHA    string         `json:"head_sha,omitempty"`
-	Buzzed     bool           `json:"buzzed,omitempty"`
-	BuzzKind   string         `json:"buzz_kind,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	EventKey string         `json:"event_key"`
+	Kind     WatchEventKind `json:"kind"`
+	Repo     string         `json:"repo"`
+	Number   int            `json:"number"`
+	Status   string         `json:"status"` // "dispatched" | "dry_run" | "verified" | "buzzed" | "error"
+	PRNumber int            `json:"pr_number,omitempty"`
+	HeadSHA  string         `json:"head_sha,omitempty"`
+	Buzzed   bool           `json:"buzzed,omitempty"`
+	BuzzKind string         `json:"buzz_kind,omitempty"`
+	Error    string         `json:"error,omitempty"`
 }
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt  time.Time      `json:"started_at"`
-	FinishedAt time.Time      `json:"finished_at"`
-	Repos      []string       `json:"repos"`
-	Observed   int            `json:"observed"`
-	SkippedDup int            `json:"skipped_dup"`
-	Dispatched int            `json:"dispatched"`
-	Buzzed     int            `json:"buzzed"`
-	Errors     int            `json:"errors"`
+	StartedAt    time.Time        `json:"started_at"`
+	FinishedAt   time.Time        `json:"finished_at"`
+	Repos        []string         `json:"repos"`
+	Observed     int              `json:"observed"`
+	SkippedDup   int              `json:"skipped_dup"`
+	Dispatched   int              `json:"dispatched"`
+	Buzzed       int              `json:"buzzed"`
+	Errors       int              `json:"errors"`
 	DryRun       bool             `json:"dry_run,omitempty"`
 	Outcomes     []WatchOutcome   `json:"outcomes,omitempty"`
 	OrdersRan    int              `json:"orders_ran,omitempty"`
 	OrderResults []OrderRunResult `json:"order_results,omitempty"`
+	FleetWoken   int              `json:"fleet_woken,omitempty"`
+	FleetErrors  []string         `json:"fleet_errors,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
@@ -350,7 +358,7 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 		Repos:     append([]string(nil), w.cfg.Repos...),
 		DryRun:    w.opts.DryRun,
 	}
-	if len(w.cfg.Repos) == 0 && !w.opts.RunScheduledOrders {
+	if len(w.cfg.Repos) == 0 && !w.opts.RunScheduledOrders && !w.opts.FleetWakeSweep {
 		summary.FinishedAt = w.now()
 		return summary, errors.New("no repositories configured (set BSQ_WATCH_REPOS, --repos, or run inside a GitHub repo)")
 	}
@@ -421,12 +429,40 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 	if w.opts.RunScheduledOrders {
 		w.runScheduledOrdersTick(ctx, &summary)
 	}
+	if w.opts.FleetWakeSweep {
+		w.runFleetWakeSweepTick(&summary)
+	}
 
 	summary.FinishedAt = w.now()
-	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.OrdersRan == 0 {
+	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.OrdersRan == 0 && summary.FleetWoken == 0 {
 		return summary, errors.New(strings.Join(collectErrs, "; "))
 	}
 	return summary, nil
+}
+
+func (w *Watcher) runFleetWakeSweepTick(summary *WatchPassSummary) {
+	if w.opts.DryRun {
+		return
+	}
+	res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+		Project:   w.opts.FleetWakeProject,
+		LocalOnly: w.opts.FleetWakeLocalOnly,
+		Runner:    w.opts.FleetWakeRunner,
+		StateDir:  w.opts.FleetWakeStateDir,
+		BoardDir:  w.opts.FleetWakeBoardDir,
+		Getenv:    w.getenv,
+		Now:       w.now,
+	})
+	summary.FleetWoken += res.Woken
+	if err != nil {
+		summary.Errors++
+		summary.FleetErrors = append(summary.FleetErrors, err.Error())
+		return
+	}
+	if len(res.Errors) > 0 {
+		summary.Errors += len(res.Errors)
+		summary.FleetErrors = append(summary.FleetErrors, res.Errors...)
+	}
 }
 
 func (w *Watcher) runScheduledOrdersTick(ctx context.Context, summary *WatchPassSummary) {

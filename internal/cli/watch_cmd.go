@@ -77,13 +77,14 @@ func runWatchCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	watcher, err := bsq.NewWatcher(bsq.WatchOptions{
-		Workdir:       strings.TrimSpace(*workdirFlag),
-		Repos:         repos,
-		Interval:      *intervalFlag,
-		Label:         strings.TrimSpace(*labelFlag),
-		MaxConcurrent: *maxConcFlag,
-		DryRun:        *dryRunFlag,
-		Session:       bsq.ResolveSessionEnv(os.Getenv),
+		Workdir:        strings.TrimSpace(*workdirFlag),
+		Repos:          repos,
+		Interval:       *intervalFlag,
+		Label:          strings.TrimSpace(*labelFlag),
+		MaxConcurrent:  *maxConcFlag,
+		DryRun:         *dryRunFlag,
+		Session:        bsq.ResolveSessionEnv(os.Getenv),
+		FleetWakeSweep: true,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq watch: %v\n", err)
