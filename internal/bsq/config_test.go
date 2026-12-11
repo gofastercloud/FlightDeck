@@ -1172,3 +1172,78 @@ func TestResolveAcorn(t *testing.T) {
 		t.Fatalf("expected explicit precedence, got %q", got)
 	}
 }
+
+func TestResolveTrustedActors_SixTierPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	nilEnv := func(string) string { return "" }
+
+	if got := ResolveTrustedActors(nil, t.TempDir(), nilEnv); len(got) != 0 {
+		t.Fatalf("expected empty default, got %v", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TRUSTED_ACTORS= Alice , bob \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveTrustedActors(nil, dir, nilEnv); len(got) != 2 || got[0] != "alice" || got[1] != "bob" {
+		t.Fatalf("expected .flightdeck.env precedence, got %v", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TRUSTED_ACTORS=Carol, carol, Dave\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveTrustedActors(nil, dir, nilEnv); len(got) != 2 || got[0] != "carol" || got[1] != "dave" {
+		t.Fatalf("expected .bsq.env precedence with dedup/lowercase, got %v", got)
+	}
+
+	fdEnv := testEnvMap(map[string]string{"FLIGHTDECK_TRUSTED_ACTORS": "Eve"})
+	if got := ResolveTrustedActors(nil, dir, fdEnv); len(got) != 1 || got[0] != "eve" {
+		t.Fatalf("expected FLIGHTDECK_TRUSTED_ACTORS env precedence, got %v", got)
+	}
+
+	bsqEnv := testEnvMap(map[string]string{
+		"FLIGHTDECK_TRUSTED_ACTORS": "Eve",
+		"BSQ_TRUSTED_ACTORS":        "Frank, frank",
+	})
+	if got := ResolveTrustedActors(nil, dir, bsqEnv); len(got) != 1 || got[0] != "frank" {
+		t.Fatalf("expected BSQ_TRUSTED_ACTORS env precedence, got %v", got)
+	}
+
+	if got := ResolveTrustedActors([]string{"Grace, Heidi"}, dir, bsqEnv); len(got) != 2 || got[0] != "grace" || got[1] != "heidi" {
+		t.Fatalf("expected explicit precedence, got %v", got)
+	}
+}
+
+func TestIsTrustedActor_FailClosedAndBotRejection(t *testing.T) {
+	allowlist := []string{"trusted-dev", "dependabot[bot]", "app/github-actions"}
+
+	cases := []struct {
+		name        string
+		login       string
+		actorType   string
+		assoc       string
+		repoOwner   string
+		allowlist   []string
+		wantTrusted bool
+	}{
+		{name: "empty login fails closed", login: "", assoc: "OWNER", repoOwner: "owner", allowlist: allowlist, wantTrusted: false},
+		{name: "whitespace login fails closed", login: "   ", assoc: "OWNER", repoOwner: "owner", allowlist: allowlist, wantTrusted: false},
+		{name: "bot type rejected even with OWNER and allowlist", login: "trusted-dev", actorType: "Bot", assoc: "OWNER", repoOwner: "trusted-dev", allowlist: allowlist, wantTrusted: false},
+		{name: "dependabot[bot] rejected even if allowlisted", login: "dependabot[bot]", actorType: "User", assoc: "OWNER", allowlist: allowlist, wantTrusted: false},
+		{name: "app/dependabot rejected", login: "app/dependabot", actorType: "User", assoc: "COLLABORATOR", allowlist: allowlist, wantTrusted: false},
+		{name: "github-actions[bot] rejected", login: "github-actions[bot]", actorType: "Bot", assoc: "NONE", allowlist: allowlist, wantTrusted: false},
+		{name: "OWNER association allowed for human", login: "maintainer", actorType: "User", assoc: "OWNER", repoOwner: "org", allowlist: nil, wantTrusted: true},
+		{name: "repo owner match allowed case-insensitive", login: "OrgOwner", actorType: "User", assoc: "NONE", repoOwner: "orgowner", allowlist: nil, wantTrusted: true},
+		{name: "allowlist match allowed case-insensitive", login: "Trusted-Dev", actorType: "User", assoc: "CONTRIBUTOR", repoOwner: "org", allowlist: allowlist, wantTrusted: true},
+		{name: "untrusted external user rejected", login: "external-attacker", actorType: "User", assoc: "NONE", repoOwner: "org", allowlist: allowlist, wantTrusted: false},
+		{name: "collaborator not in allowlist rejected", login: "random-collab", actorType: "User", assoc: "COLLABORATOR", repoOwner: "org", allowlist: allowlist, wantTrusted: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := IsTrustedActor(tc.login, tc.actorType, tc.assoc, tc.repoOwner, tc.allowlist)
+			if got != tc.wantTrusted {
+				t.Fatalf("IsTrustedActor(%q, %q, %q, %q) = %v, want %v", tc.login, tc.actorType, tc.assoc, tc.repoOwner, got, tc.wantTrusted)
+			}
+		})
+	}
+}

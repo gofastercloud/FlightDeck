@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	ghClientUserAgent      = "bordersquirrel-bsq"
-	ghClientAPIVersion     = "2022-11-28"
-	ghClientAcceptHeader   = "application/vnd.github+json"
-	ghClientMaxRespBytes   = 4 << 20 // 4 MiB bounded read
-	ghClientMaxErrMsgBytes = 256
+	ghClientUserAgent        = "bordersquirrel-bsq"
+	ghClientAPIVersion       = "2022-11-28"
+	ghClientAcceptHeader     = "application/vnd.github+json"
+	ghClientMaxRespBytes     = 4 << 20 // 4 MiB bounded read
+	ghClientMaxErrMsgBytes   = 256
+	ghClientMaxTimelinePages = 5
 )
 
 // GHClient is a pure-stdlib GitHub REST API v3 client backed by a TokenProvider.
@@ -48,20 +49,62 @@ func NewGHClient(baseURL string, tokens TokenProvider, httpClient *http.Client) 
 
 // GHPullRequest represents a single GitHub pull request returned by GET /repos/{owner}/{repo}/pulls/{number}.
 type GHPullRequest struct {
-	Number         int        `json:"number"`
-	Title          string     `json:"title"`
-	HTMLURL        string     `json:"html_url"`
-	State          string     `json:"state"`
-	Draft          bool       `json:"draft"`
-	HeadRef        string     `json:"head_ref"`
-	HeadSHA        string     `json:"head_sha"`
-	BaseRef        string     `json:"base_ref"`
-	Mergeable      *bool      `json:"mergeable,omitempty"`
-	MergeableState string     `json:"mergeable_state,omitempty"`
-	Merged         bool       `json:"merged"`
-	MergedAt       *time.Time `json:"merged_at,omitempty"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	Body           string     `json:"body"`
+	Number            int        `json:"number"`
+	Title             string     `json:"title"`
+	HTMLURL           string     `json:"html_url"`
+	State             string     `json:"state"`
+	Draft             bool       `json:"draft"`
+	HeadRef           string     `json:"head_ref"`
+	HeadSHA           string     `json:"head_sha"`
+	BaseRef           string     `json:"base_ref"`
+	HeadRepoFullName  string     `json:"head_repo_full_name,omitempty"`
+	BaseRepoFullName  string     `json:"base_repo_full_name,omitempty"`
+	IsFork            bool       `json:"is_fork,omitempty"`
+	AuthorLogin       string     `json:"author_login,omitempty"`
+	AuthorType        string     `json:"author_type,omitempty"`
+	AuthorAssociation string     `json:"author_association,omitempty"`
+	Additions         int        `json:"additions,omitempty"`
+	Deletions         int        `json:"deletions,omitempty"`
+	ChangedFiles      int        `json:"changed_files,omitempty"`
+	Mergeable         *bool      `json:"mergeable,omitempty"`
+	MergeableState    string     `json:"mergeable_state,omitempty"`
+	Merged            bool       `json:"merged"`
+	MergedAt          *time.Time `json:"merged_at,omitempty"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Body              string     `json:"body"`
+}
+
+// TimelineActor identifies the GitHub actor on an issue or PR timeline event.
+type TimelineActor struct {
+	Login string `json:"login"`
+	Type  string `json:"type"`
+}
+
+// TimelineLabel identifies the label attached or removed in a timeline event.
+type TimelineLabel struct {
+	Name string `json:"name"`
+}
+
+// TimelineEvent represents an event from GET /repos/{owner}/{repo}/issues/{number}/timeline.
+type TimelineEvent struct {
+	Event     string         `json:"event"`
+	CreatedAt time.Time      `json:"created_at"`
+	Actor     TimelineActor  `json:"actor"`
+	Label     *TimelineLabel `json:"label,omitempty"`
+}
+
+// GHIssueDetail represents an issue with author provenance and body for read-only triage.
+type GHIssueDetail struct {
+	Number            int          `json:"number"`
+	Title             string       `json:"title"`
+	HTMLURL           string       `json:"html_url"`
+	State             string       `json:"state"`
+	Body              string       `json:"body"`
+	AuthorLogin       string       `json:"author_login,omitempty"`
+	AuthorType        string       `json:"author_type,omitempty"`
+	AuthorAssociation string       `json:"author_association,omitempty"`
+	Labels            []IssueLabel `json:"labels,omitempty"`
+	UpdatedAt         time.Time    `json:"updated_at"`
 }
 
 // GHMergeRequest configures PUT /repos/{owner}/{repo}/pulls/{number}/merge.
@@ -288,7 +331,7 @@ func (c *GHClient) listPullReviews(ctx context.Context, owner, repo string, numb
 	return out, nil
 }
 
-// GetPullRequest fetches a single pull request including head SHA and mergeable state.
+// GetPullRequest fetches a single pull request including head SHA, mergeable state, and provenance.
 func (c *GHClient) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
 	if err := validateOwnerRepo(owner, repo); err != nil {
 		return GHPullRequest{}, err
@@ -297,44 +340,211 @@ func (c *GHClient) GetPullRequest(ctx context.Context, owner, repo string, numbe
 		return GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
 	}
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)
-	var raw struct {
-		Number         int        `json:"number"`
-		Title          string     `json:"title"`
-		HTMLURL        string     `json:"html_url"`
-		State          string     `json:"state"`
-		Draft          bool       `json:"draft"`
-		Mergeable      *bool      `json:"mergeable"`
-		MergeableState string     `json:"mergeable_state"`
-		Merged         bool       `json:"merged"`
-		MergedAt       *time.Time `json:"merged_at"`
-		UpdatedAt      time.Time  `json:"updated_at"`
-		Body           string     `json:"body"`
-		Head           struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			Ref string `json:"ref"`
-		} `json:"base"`
-	}
+	var raw rawGHPullRequest
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return GHPullRequest{}, err
 	}
+	return raw.toGHPullRequest(), nil
+}
+
+// ListPullRequestsWithProvenance lists pull requests for owner/repo including
+// fork provenance and author metadata.
+func (c *GHClient) ListPullRequestsWithProvenance(ctx context.Context, owner, repo, state string, limit int) ([]GHPullRequest, error) {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return nil, err
+	}
+	apiState := strings.ToLower(strings.TrimSpace(state))
+	switch apiState {
+	case "", "open":
+		apiState = "open"
+	case "closed", "all":
+	default:
+		apiState = "open"
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	path := fmt.Sprintf("/repos/%s/%s/pulls?state=%s&sort=updated&direction=desc&per_page=%d",
+		url.PathEscape(owner), url.PathEscape(repo), url.QueryEscape(apiState), limit)
+	var raw []rawGHPullRequest
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
+		return nil, err
+	}
+	out := make([]GHPullRequest, 0, len(raw))
+	for _, r := range raw {
+		out = append(out, r.toGHPullRequest())
+	}
+	return out, nil
+}
+
+type rawGHPullRequest struct {
+	Number            int        `json:"number"`
+	Title             string     `json:"title"`
+	HTMLURL           string     `json:"html_url"`
+	State             string     `json:"state"`
+	Draft             bool       `json:"draft"`
+	Additions         int        `json:"additions"`
+	Deletions         int        `json:"deletions"`
+	ChangedFiles      int        `json:"changed_files"`
+	Mergeable         *bool      `json:"mergeable"`
+	MergeableState    string     `json:"mergeable_state"`
+	Merged            bool       `json:"merged"`
+	MergedAt          *time.Time `json:"merged_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	Body              string     `json:"body"`
+	AuthorAssociation string     `json:"author_association"`
+	User              struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user"`
+	Head struct {
+		Ref  string `json:"ref"`
+		SHA  string `json:"sha"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
+}
+
+func (raw rawGHPullRequest) toGHPullRequest() GHPullRequest {
+	var headRepo, baseRepo string
+	if raw.Head.Repo != nil {
+		headRepo = strings.TrimSpace(raw.Head.Repo.FullName)
+	}
+	if raw.Base.Repo != nil {
+		baseRepo = strings.TrimSpace(raw.Base.Repo.FullName)
+	}
+	isFork := headRepo == "" || !strings.EqualFold(headRepo, baseRepo)
 	return GHPullRequest{
-		Number:         raw.Number,
-		Title:          raw.Title,
-		HTMLURL:        raw.HTMLURL,
-		State:          raw.State,
-		Draft:          raw.Draft,
-		HeadRef:        raw.Head.Ref,
-		HeadSHA:        raw.Head.SHA,
-		BaseRef:        raw.Base.Ref,
-		Mergeable:      raw.Mergeable,
-		MergeableState: raw.MergeableState,
-		Merged:         raw.Merged,
-		MergedAt:       raw.MergedAt,
-		UpdatedAt:      raw.UpdatedAt,
-		Body:           raw.Body,
+		Number:            raw.Number,
+		Title:             raw.Title,
+		HTMLURL:           raw.HTMLURL,
+		State:             raw.State,
+		Draft:             raw.Draft,
+		HeadRef:           raw.Head.Ref,
+		HeadSHA:           raw.Head.SHA,
+		BaseRef:           raw.Base.Ref,
+		HeadRepoFullName:  headRepo,
+		BaseRepoFullName:  baseRepo,
+		IsFork:            isFork,
+		AuthorLogin:       strings.TrimSpace(raw.User.Login),
+		AuthorType:        strings.TrimSpace(raw.User.Type),
+		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation),
+		Additions:         raw.Additions,
+		Deletions:         raw.Deletions,
+		ChangedFiles:      raw.ChangedFiles,
+		Mergeable:         raw.Mergeable,
+		MergeableState:    raw.MergeableState,
+		Merged:            raw.Merged,
+		MergedAt:          raw.MergedAt,
+		UpdatedAt:         raw.UpdatedAt,
+		Body:              raw.Body,
+	}
+}
+
+// ListIssueTimeline lists timeline events for issue or PR #number with bounded pagination.
+func (c *GHClient) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return nil, err
+	}
+	if number <= 0 {
+		return nil, fmt.Errorf("invalid issue/PR number %d", number)
+	}
+	var all []TimelineEvent
+	for page := 1; page <= ghClientMaxTimelinePages; page++ {
+		path := fmt.Sprintf("/repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), number, page)
+		var batch []TimelineEvent
+		if err := c.doJSON(ctx, http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < 100 {
+			break
+		}
+	}
+	return all, nil
+}
+
+// ListIssueTimelineViaGHCLI fetches issue/PR timeline events using `gh api` CLI
+// when GHClient REST mode is not active.
+func ListIssueTimelineViaGHCLI(ctx context.Context, workdir, owner, repo string, number int) ([]TimelineEvent, error) {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return nil, err
+	}
+	if number <= 0 {
+		return nil, fmt.Errorf("invalid issue/PR number %d", number)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var all []TimelineEvent
+	for page := 1; page <= ghClientMaxTimelinePages; page++ {
+		endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), number, page)
+		cmd := exec.CommandContext(ctx, "gh", "api", "-H", "Accept: "+ghClientAcceptHeader, endpoint)
+		if strings.TrimSpace(workdir) != "" {
+			cmd.Dir = workdir
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("gh api %s: %w", endpoint, err)
+		}
+		var batch []TimelineEvent
+		if err := json.Unmarshal(out, &batch); err != nil {
+			return nil, fmt.Errorf("decode gh api timeline: %w", err)
+		}
+		all = append(all, batch...)
+		if len(batch) < 100 {
+			break
+		}
+	}
+	return all, nil
+}
+
+// GetIssueDetail fetches a single issue with author provenance and body for read-only triage.
+func (c *GHClient) GetIssueDetail(ctx context.Context, owner, repo string, number int) (GHIssueDetail, error) {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return GHIssueDetail{}, err
+	}
+	if number <= 0 {
+		return GHIssueDetail{}, fmt.Errorf("invalid issue number %d", number)
+	}
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number)
+	var raw struct {
+		Number            int          `json:"number"`
+		Title             string       `json:"title"`
+		HTMLURL           string       `json:"html_url"`
+		State             string       `json:"state"`
+		Body              string       `json:"body"`
+		AuthorAssociation string       `json:"author_association"`
+		Labels            []IssueLabel `json:"labels"`
+		UpdatedAt         time.Time    `json:"updated_at"`
+		User              struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"user"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
+		return GHIssueDetail{}, err
+	}
+	return GHIssueDetail{
+		Number:            raw.Number,
+		Title:             raw.Title,
+		HTMLURL:           raw.HTMLURL,
+		State:             strings.ToUpper(strings.TrimSpace(raw.State)),
+		Body:              raw.Body,
+		AuthorLogin:       strings.TrimSpace(raw.User.Login),
+		AuthorType:        strings.TrimSpace(raw.User.Type),
+		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation),
+		Labels:            raw.Labels,
+		UpdatedAt:         raw.UpdatedAt,
 	}, nil
 }
 

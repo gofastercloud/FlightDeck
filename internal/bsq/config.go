@@ -1078,6 +1078,10 @@ const (
 	// DefaultWatchMaxConcurrent is the default concurrency limit for `bsq watch`.
 	DefaultWatchMaxConcurrent = 2
 
+	// EnvTrustedActors configures a comma-separated allowlist of trusted GitHub
+	// usernames authorised to trigger autonomous execution via labels or approvals.
+	EnvTrustedActors = "BSQ_TRUSTED_ACTORS"
+
 	// EnvOrdersFile configures the path to the declarative maintenance orders JSON file.
 	EnvOrdersFile = "BSQ_ORDERS_FILE"
 	// DefaultOrdersFile is the default repo-relative path for declarative maintenance orders.
@@ -1090,6 +1094,7 @@ type WatchConfig struct {
 	Interval      time.Duration
 	Label         string
 	MaxConcurrent int
+	TrustedActors []string
 }
 
 // ParseRepoList splits a comma-separated list of owner/repo entries, trimming
@@ -1151,7 +1156,90 @@ func ResolveWatchConfig(workdir string, explicit WatchConfig, getenv func(string
 		Interval:      ResolveDurationConfig(intervalPtr, workdir, EnvWatchInterval, DefaultWatchInterval, false, getenv),
 		Label:         ResolveStringConfig(explicit.Label, workdir, EnvWatchLabel, DefaultWatchLabel, getenv),
 		MaxConcurrent: maxConc,
+		TrustedActors: ResolveTrustedActors(explicit.TrustedActors, workdir, getenv),
 	}
+}
+
+// ParseTrustedActors splits a comma-separated list of GitHub logins, normalising
+// each entry to trimmed lowercase and deduplicating in order.
+func ParseTrustedActors(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		norm := strings.ToLower(strings.TrimSpace(p))
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	return out
+}
+
+// ResolveTrustedActors resolves the allowlist of trusted GitHub usernames using
+// 6-tier precedence (explicit -> BSQ_TRUSTED_ACTORS -> FLIGHTDECK_TRUSTED_ACTORS ->
+// .bsq.env -> .flightdeck.env -> empty).
+func ResolveTrustedActors(explicit []string, workdir string, getenv func(string) string) []string {
+	if len(explicit) > 0 {
+		out := make([]string, 0, len(explicit))
+		seen := make(map[string]struct{}, len(explicit))
+		for _, item := range explicit {
+			for _, norm := range ParseTrustedActors(item) {
+				if _, ok := seen[norm]; ok {
+					continue
+				}
+				seen[norm] = struct{}{}
+				out = append(out, norm)
+			}
+		}
+		return out
+	}
+	raw := ResolveStringConfig("", workdir, EnvTrustedActors, "", getenv)
+	return ParseTrustedActors(raw)
+}
+
+func isBotActor(actorLogin, actorType string) bool {
+	if strings.EqualFold(strings.TrimSpace(actorType), "Bot") {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(actorLogin))
+	if lower == "" {
+		return false
+	}
+	return strings.HasSuffix(lower, "[bot]") || strings.HasPrefix(lower, "app/")
+}
+
+// IsTrustedActor enforces a fail-closed trust check for GitHub actors.
+// Empty logins and bot actors (Bot type, [bot] suffix, or app/ prefix) are
+// always rejected even if authorAssociation is spoofed or present in allowlist.
+func IsTrustedActor(actorLogin, actorType, authorAssociation, repoOwner string, allowlist []string) bool {
+	login := strings.ToLower(strings.TrimSpace(actorLogin))
+	if login == "" || isBotActor(login, actorType) {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(authorAssociation), "OWNER") {
+		return true
+	}
+	if owner := strings.ToLower(strings.TrimSpace(repoOwner)); owner != "" && login == owner {
+		return true
+	}
+	for _, entry := range allowlist {
+		norm := strings.ToLower(strings.TrimSpace(entry))
+		if norm == "" || isBotActor(norm, "") {
+			continue
+		}
+		if login == norm {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveOrdersFile resolves the declarative maintenance orders path using 6-tier

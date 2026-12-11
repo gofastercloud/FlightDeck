@@ -40,6 +40,7 @@ type WatchEvent struct {
 	CommentID int64          `json:"comment_id,omitempty"`
 	SuiteID   int64          `json:"suite_id,omitempty"`
 	RunID     int64          `json:"run_id,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at,omitempty"`
 }
 
 // WatchGitHubSource abstracts GitHub reads for `bsq watch`.
@@ -51,6 +52,14 @@ type WatchGitHubSource interface {
 	ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]GHCheckSuite, error)
 	ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]GHReviewComment, error)
 	ListIssues(ctx context.Context, owner, repo string, opts GHIssueListOpts) ([]IssueItem, error)
+}
+
+// WatchProvenanceSource is an optional extension of WatchGitHubSource that
+// provides issue/PR timeline and PR fork/author provenance for fail-closed
+// trusted-actor gating.
+type WatchProvenanceSource interface {
+	TimelineLister
+	GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error)
 }
 
 // WatchDispatchRequest describes an isolated worker invocation for a WatchEvent.
@@ -99,21 +108,23 @@ type WatchNotifier interface {
 
 // WatchOptions configures a Watcher instance.
 type WatchOptions struct {
-	Workdir       string
-	Repos         []string
-	Interval      time.Duration
-	Label         string
-	MaxConcurrent int
-	DryRun        bool
-	MergePolicy   MergePolicy
-	Session       string
-	Getenv        func(string) string
-	Now           func() time.Time
-	Source        WatchGitHubSource
-	Dispatcher    WatchWorkerDispatcher
-	Verifier      WatchVerifier
+	Workdir            string
+	Repos              []string
+	Interval           time.Duration
+	Label              string
+	MaxConcurrent      int
+	TrustedActors      []string
+	DryRun             bool
+	MergePolicy        MergePolicy
+	Session            string
+	Getenv             func(string) string
+	Now                func() time.Time
+	Source             WatchGitHubSource
+	Dispatcher         WatchWorkerDispatcher
+	Verifier           WatchVerifier
 	Notifier           WatchNotifier
 	LedgerDir          string
+	ApprovalsDir       string
 	RunScheduledOrders bool
 	OrdersFile         string
 	OrdersRunAcorn     func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
@@ -151,15 +162,16 @@ type WatchPassSummary struct {
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
 type Watcher struct {
-	opts       WatchOptions
-	cfg        WatchConfig
-	source     WatchGitHubSource
-	dispatcher WatchWorkerDispatcher
-	verifier   WatchVerifier
-	notifier   WatchNotifier
-	ledgerDir  string
-	now        func() time.Time
-	getenv     func(string) string
+	opts         WatchOptions
+	cfg          WatchConfig
+	source       WatchGitHubSource
+	dispatcher   WatchWorkerDispatcher
+	verifier     WatchVerifier
+	notifier     WatchNotifier
+	ledgerDir    string
+	approvalsDir string
+	now          func() time.Time
+	getenv       func(string) string
 
 	mu   sync.Mutex
 	seen map[string]bool
@@ -184,11 +196,20 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 		Interval:      opts.Interval,
 		Label:         opts.Label,
 		MaxConcurrent: opts.MaxConcurrent,
+		TrustedActors: opts.TrustedActors,
 	}, getenv)
 
 	ledgerDir := strings.TrimSpace(opts.LedgerDir)
 	if ledgerDir == "" {
 		ledgerDir = ResolveLedgerDir(workdir)
+	}
+	approvalsDir := strings.TrimSpace(opts.ApprovalsDir)
+	if approvalsDir == "" {
+		if strings.TrimSpace(opts.LedgerDir) != "" {
+			approvalsDir = filepath.Join(ledgerDir, "approvals")
+		} else {
+			approvalsDir = ResolveApprovalsDir(workdir, getenv)
+		}
 	}
 
 	source := opts.Source
@@ -219,16 +240,17 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 	}
 
 	w := &Watcher{
-		opts:       opts,
-		cfg:        cfg,
-		source:     source,
-		dispatcher: dispatcher,
-		verifier:   verifier,
-		notifier:   notifier,
-		ledgerDir:  ledgerDir,
-		now:        now,
-		getenv:     getenv,
-		seen:       make(map[string]bool),
+		opts:         opts,
+		cfg:          cfg,
+		source:       source,
+		dispatcher:   dispatcher,
+		verifier:     verifier,
+		notifier:     notifier,
+		ledgerDir:    ledgerDir,
+		approvalsDir: approvalsDir,
+		now:          now,
+		getenv:       getenv,
+		seen:         make(map[string]bool),
 	}
 
 	if err := w.replaySeenFromLedger(); err != nil {
@@ -473,13 +495,19 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 		return nil, fmt.Errorf("list open PRs: %w", err)
 	}
 
-	failedRuns, _ := w.source.ListRecentFailedCheckRuns(ctx, owner, repo)
+	trustedPRs := make([]PRItem, 0, len(prs))
 	prBySHA := make(map[string]PRItem, len(prs))
 	for _, pr := range prs {
+		if !w.allowPR(ctx, owner, repo, pr) {
+			continue
+		}
+		trustedPRs = append(trustedPRs, pr)
 		if sha := strings.TrimSpace(pr.HeadRefOid); sha != "" {
 			prBySHA[sha] = pr
 		}
 	}
+
+	failedRuns, _ := w.source.ListRecentFailedCheckRuns(ctx, owner, repo)
 	for _, run := range failedRuns {
 		if pr, ok := prBySHA[strings.TrimSpace(run.HeadSHA)]; ok {
 			events = append(events, WatchEvent{
@@ -498,7 +526,7 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 		}
 	}
 
-	for _, pr := range prs {
+	for _, pr := range trustedPRs {
 		if sha := strings.TrimSpace(pr.HeadRefOid); sha != "" {
 			suites, suiteErr := w.source.ListCheckSuites(ctx, owner, repo, sha)
 			if suiteErr == nil {
@@ -551,24 +579,132 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 		return nil, fmt.Errorf("list ready issues: %w", err)
 	}
 	for _, iss := range issues {
+		if !w.allowIssue(ctx, owner, repo, iss) {
+			continue
+		}
 		stamp := strconv.Itoa(iss.Number)
 		if !iss.UpdatedAt.IsZero() {
 			stamp = iss.UpdatedAt.UTC().Format(time.RFC3339)
 		}
 		events = append(events, WatchEvent{
-			EventKey: fmt.Sprintf("issue_ready:%s:%d:%s", fullRepo, iss.Number, stamp),
-			Kind:     WatchKindIssueReady,
-			Repo:     fullRepo,
-			Owner:    owner,
-			RepoName: repo,
-			Number:   iss.Number,
-			Title:    iss.Title,
-			Summary:  fmt.Sprintf("issue #%d %q labelled %s", iss.Number, iss.Title, w.cfg.Label),
-			URL:      iss.URL,
+			EventKey:  fmt.Sprintf("issue_ready:%s:%d:%s", fullRepo, iss.Number, stamp),
+			Kind:      WatchKindIssueReady,
+			Repo:      fullRepo,
+			Owner:     owner,
+			RepoName:  repo,
+			Number:    iss.Number,
+			Title:     iss.Title,
+			Summary:   fmt.Sprintf("issue #%d %q labelled %s", iss.Number, iss.Title, w.cfg.Label),
+			URL:       iss.URL,
+			UpdatedAt: iss.UpdatedAt,
 		})
 	}
 
 	return events, nil
+}
+
+func (w *Watcher) timelineLister() TimelineLister {
+	if tl, ok := w.source.(TimelineLister); ok {
+		return tl
+	}
+	return nil
+}
+
+func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
+	if strings.TrimSpace(w.approvalsDir) == "" {
+		return false
+	}
+	store, err := NewApprovalIPCStore(w.approvalsDir, nil)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = store.Close() }()
+	ok, _, err := IsTriageApproved(store, dedupKey)
+	return err == nil && ok
+}
+
+func (w *Watcher) emitReadOnlyTriage(ctx context.Context, candidate TriageCandidate) {
+	if w.opts.DryRun || strings.TrimSpace(w.approvalsDir) == "" {
+		return
+	}
+	assessment := AssessTriageCandidate(candidate, "")
+	_, _ = EmitTriageApproval(ctx, nil, candidate, assessment, TriageOptions{
+		Workdir:      w.opts.Workdir,
+		LedgerDir:    w.ledgerDir,
+		ApprovalsDir: w.approvalsDir,
+		Session:      w.opts.Session,
+		Now:          w.now,
+	})
+}
+
+func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr PRItem) bool {
+	fullRepo := owner + "/" + repo
+	prov, ok := w.source.(WatchProvenanceSource)
+	if !ok {
+		return false
+	}
+	ghPR, err := prov.GetPullRequest(ctx, owner, repo, pr.Number)
+	if err != nil {
+		return false
+	}
+	decision := EvaluatePRTrustGate(ghPR, w.cfg.TrustedActors)
+	if decision.Allowed {
+		return true
+	}
+	// Allow if a trusted maintainer verified the trigger label on the timeline.
+	if VerifyLabelActorGate(ctx, prov, fullRepo, pr.Number, w.cfg.Label, w.cfg.TrustedActors).Allowed {
+		return true
+	}
+	// Allow if explicitly approved by the owner in the durable approval queue.
+	headSHA := strings.TrimSpace(ghPR.HeadSHA)
+	if headSHA == "" {
+		headSHA = strings.TrimSpace(pr.HeadRefOid)
+	}
+	updatedAt := ghPR.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = pr.UpdatedAt
+	}
+	if w.isTriageApprovedLocal(TriageDedupKey(fullRepo, pr.Number, headSHA, updatedAt)) {
+		return true
+	}
+	w.emitReadOnlyTriage(ctx, TriageCandidate{
+		Kind:              decision.Kind,
+		Repo:              fullRepo,
+		Number:            pr.Number,
+		Title:             ghPR.Title,
+		Body:              ghPR.Body,
+		URL:               ghPR.HTMLURL,
+		AuthorLogin:       ghPR.AuthorLogin,
+		AuthorType:        ghPR.AuthorType,
+		AuthorAssociation: ghPR.AuthorAssociation,
+		HeadRef:           ghPR.HeadRef,
+		BaseRef:           ghPR.BaseRef,
+		HeadSHA:           headSHA,
+		HeadRepoFullName:  ghPR.HeadRepoFullName,
+		BaseRepoFullName:  ghPR.BaseRepoFullName,
+		IsFork:            ghPR.IsFork,
+		UpdatedAt:         updatedAt,
+	})
+	return false
+}
+
+func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss IssueItem) bool {
+	fullRepo := owner + "/" + repo
+	if VerifyLabelActorGate(ctx, w.timelineLister(), fullRepo, iss.Number, w.cfg.Label, w.cfg.TrustedActors).Allowed {
+		return true
+	}
+	if w.isTriageApprovedLocal(TriageDedupKey(fullRepo, iss.Number, "", iss.UpdatedAt)) {
+		return true
+	}
+	w.emitReadOnlyTriage(ctx, TriageCandidate{
+		Kind:      TriageKindExternalIssue,
+		Repo:      fullRepo,
+		Number:    iss.Number,
+		Title:     iss.Title,
+		URL:       iss.URL,
+		UpdatedAt: iss.UpdatedAt,
+	})
+	return false
 }
 
 func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
@@ -583,6 +719,19 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 	if w.opts.DryRun {
 		outcome.Status = "dry_run"
 		return outcome
+	}
+
+	// Defence-in-depth trust gate before any autonomous worker dispatch.
+	if ev.Kind == WatchKindIssueReady {
+		if !w.allowIssue(ctx, ev.Owner, ev.RepoName, IssueItem{Number: ev.Number, Title: ev.Title, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
+			outcome.Status = "blocked_untrusted"
+			return outcome
+		}
+	} else if ev.Kind == WatchKindCheckSuiteFailed || ev.Kind == WatchKindPRReviewComment {
+		if !w.allowPR(ctx, ev.Owner, ev.RepoName, PRItem{Number: ev.Number, Title: ev.Title, HeadRefOid: ev.HeadSHA, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
+			outcome.Status = "blocked_untrusted"
+			return outcome
+		}
 	}
 
 	w.recordLedgerEvent(ledger.EventWatchEvent, ledger.WatchEventPayload{
@@ -780,6 +929,14 @@ func (s *ghClientWatchSource) ListIssues(ctx context.Context, owner, repo string
 	return s.client.ListIssues(ctx, owner, repo, opts)
 }
 
+func (s *ghClientWatchSource) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
+	return s.client.ListIssueTimeline(ctx, owner, repo, number)
+}
+
+func (s *ghClientWatchSource) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
+	return s.client.GetPullRequest(ctx, owner, repo, number)
+}
+
 type ghCLIWatchSource struct {
 	workdir string
 }
@@ -896,6 +1053,23 @@ func (s *ghCLIWatchSource) ListIssues(ctx context.Context, owner, repo string, o
 		return nil, err
 	}
 	return issues, nil
+}
+
+func (s *ghCLIWatchSource) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
+	return ListIssueTimelineViaGHCLI(ctx, s.workdir, owner, repo, number)
+}
+
+func (s *ghCLIWatchSource) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
+	out, err := s.runGH(ctx, "api", "-H", "Accept: "+ghClientAcceptHeader,
+		fmt.Sprintf("repos/%s/%s/pulls/%d", owner, repo, number))
+	if err != nil {
+		return GHPullRequest{}, err
+	}
+	var raw rawGHPullRequest
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return GHPullRequest{}, err
+	}
+	return raw.toGHPullRequest(), nil
 }
 
 // --- Default Worker Dispatcher, Verifier & Notifier ---
