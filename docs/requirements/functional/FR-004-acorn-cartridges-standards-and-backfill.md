@@ -5,7 +5,7 @@ status: proposed
 date: 2026-12-11
 owners:
   - cto
-  - software-architect
+  - architect
 tags:
   - acorn
   - standards
@@ -36,7 +36,7 @@ BorderSquirrel MUST ship domain-specific workflow cartridges ("Acorns") embedded
 ## Functional Capabilities
 
 1. **Embedded Acorn Cartridges (`internal/acorn/embed.go:1-18`, `internal/acorn/loader.go:31-70`):**
-   - Built-in cartridges (`software-architect`, `threat-model`, `devops`, `press`, `studio`, `hostmaster`, `web-agency`) are bundled via Go `embed.FS` and resolved in precedence order `org-pack → user → builtin`.
+   - Built-in cartridges (`architect`, `security`, `devops`, `web-designer`, `technical-writer`, `proof`, `qa-engineer`, `press`, `studio`, with legacy aliases such as `software-architect`, `threat-model`, `web-agency`, `hostmaster`) are bundled via Go `embed.FS` and resolved in precedence order `org-pack → user → builtin`.
    - Each cartridge defines persona overlays (`cos`, `cto`, `builder`, `critic`), domain skills, a Critic rubric, grant defaults (`allowed_write_globs`, `locked_globs`), and Layer-1 verification commands.
 2. **4-Tier Monotonic Standards Resolution (`internal/standards/loader.go:13-70`):**
    - Standards layers load in strict precedence `org-pack → repo → user → builtin`, enforcing a `64 KiB` per-layer cap and canonical symlink containment so lower tiers cannot weaken higher-tier controls.
@@ -46,6 +46,6 @@ BorderSquirrel MUST ship domain-specific workflow cartridges ("Acorns") embedded
 
 ## Acceptance Criteria
 
-- Running `bsq acorn check software-architect .` exits with code 0 when all architecture diagrams, anchors, and governance frontmatter are valid, and reports deterministic `<file>:<line>:1: blocking:` diagnostics otherwise.
+- Running `bsq acorn check architect .` exits with code 0 when all architecture diagrams, anchors, and governance frontmatter are valid, and reports deterministic `<file>:<line>:1: blocking:` diagnostics otherwise.
 - Backfill drafts marked `accepted` or missing `evidence` anchors fail Layer-1 validation.
 - Acorn and standards loading reject symlink escapes outside their canonical root directories.

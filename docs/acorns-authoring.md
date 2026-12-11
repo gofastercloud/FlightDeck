@@ -2,6 +2,19 @@
 
 An **Acorn** is a portable, declarative domain cartridge for BorderSquirrel (`bsq`) that packages role personas, a Critic review rubric, mechanical grant defaults, deterministic verification commands, and progressive-disclosure skills into a single directory.
 
+## Tier 1–4 Acorn Taxonomy
+
+BorderSquirrel organises Acorns into four tiers (`tier` in `acorn.json`):
+
+| Tier | Category | Built-In / Usage |
+| :--- | :--- | :--- |
+| **Tier 1** | **Software Core** | Shown by default in `bsq acorn list`: `architect` *(alias `software-architect`)*, `devops`, `proof`, `qa-engineer`, `security` *(alias `threat-model`)*, `technical-writer`, `web-designer` *(aliases `web-agency`, `hostmaster`)*. |
+| **Tier 2** | **Business & Product** | Reserved for product and business domain cartridges (via `--org-pack` or user install). |
+| **Tier 3** | **Externals & Publishing** | Shown with `bsq acorn list --all` or `--tier 3`: `press` (long-form books & whitepapers) and `studio` (executive decks & visual explainers). |
+| **Tier 4** | **Third-Party & Custom** | Default tier for `bsq acorn init <name>` and user-installed cartridges (`bsq acorn install`). |
+
+Deprecated legacy names (`software-architect`, `threat-model`, `web-agency`, `hostmaster`) continue to resolve transparently via `aliases` unless an exact org- or user-tier override exists.
+
 ## 4-Layer Cartridge Architecture
 
 ```text
@@ -18,6 +31,12 @@ my-acorn/
         └── SKILL.md
 ```
 
+You can scaffold a new Tier 4 cartridge directly with:
+
+```sh
+bsq acorn init my-acorn --mode code --tier 4
+```
+
 ### `acorn.json` Manifest
 
 `acorn.json` is decoded with `DisallowUnknownFields()`, so unrecognised keys fail closed:
@@ -26,6 +45,8 @@ my-acorn/
 {
   "name": "my-acorn",
   "version": "0.1.0",
+  "tier": 4,
+  "aliases": ["legacy-my-acorn"],
   "description": "Domain cartridge for my workflow",
   "artifact_mode": "code",
   "models": {
@@ -52,6 +73,14 @@ my-acorn/
   },
   "runtime": {
     "preview_port": false
+  },
+  "backfill": {
+    "description": "Infer governance drafts with provenance.",
+    "artifacts": ["docs/requirements/functional/FR-*.md"],
+    "inputs": ["CHANGELOG.md", "git log"],
+    "provenance": ["source: backfill", "inferred: true", "status: proposed"],
+    "guardrails": ["Never overwrite existing accepted docs."],
+    "prompt": "Infer FR docs with provenance."
   }
 }
 ```
@@ -70,6 +99,10 @@ BorderSquirrel resolves each role's model in strict **4-tier precedence**:
 4. **Global environment defaults** (`BSQ_*_MODEL`) followed by backend defaults (`DefaultModelsForBackend`)
 
 **Backend gating:** Tier 3 Agy Gemini defaults (such as `gemini-4-neon-high` or `Gemini 4 Neon (Medium)`) are applied only when `--backend` is `agy` (or unset). When running `--backend claude` or `--backend acp`, Agy Gemini Acorn defaults are skipped so they never override the active backend's Tier 4 defaults, while Tier 1 CLI flags and Tier 2 `bsq.env` / roster overrides continue to apply.
+
+### Declarative Governance Backfill (`backfill`)
+
+An optional `backfill` block configures `bsq backfill --acorn <name>` with `description`, `artifacts`, `inputs`, `provenance`, `guardrails`, and a required non-empty `prompt`. Backfilled drafts must never clobber existing accepted documents and must carry `status: proposed`, `source: backfill`, `inferred: true`, `confidence`, and non-empty `evidence` anchors.
 
 ## 3-Tier Resolution & Monotonic Precedence
 
@@ -106,8 +139,9 @@ Standards compose monotonically with your Acorn's `critic-rubric.md` and `person
 # Verify structure, schema, bounds, and security invariants
 bsq acorn verify ./my-acorn
 
-# Run cartridge verification checks
-bsq acorn check my-acorn
+# Run deterministic Layer-1 cartridge checks (e.g. architect, security, devops,
+# qa-engineer, web-designer, technical-writer, proof, studio-density, studio-overflow)
+bsq acorn check technical-writer .
 
 # Launch a session with the cartridge active
 bsq up --acorn my-acorn
@@ -128,8 +162,8 @@ Users can then install, inspect, and remove it cleanly:
 # Install pinned to a tag or commit SHA
 bsq acorn install https://github.com/<org>/<acorn>@v1.0.0
 
-# List active cartridges across org, user, and built-in tiers
-bsq acorn list
+# List active cartridges across org, user, and built-in tiers (--all for Tiers 1-4)
+bsq acorn list --all
 
 # Remove a user-installed cartridge (never touches built-in or org packs)
 bsq acorn remove my-acorn
