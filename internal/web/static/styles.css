@@ -446,6 +446,24 @@ a {
   border: 1px solid var(--danger-border);
 }
 
+.pill-stalled {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.session-card-stalled {
+  border-color: var(--danger-border);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.stat-pill-stalled {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  font-weight: 600;
+}
+
 .pill-accent {
   background: rgba(56, 189, 248, 0.14);
   color: var(--accent);

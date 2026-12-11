@@ -38,7 +38,7 @@ func TestFormatJSON_MergeQueueCriticAndWatchdog(t *testing.T) {
 		LocalBranchCount: 9,
 	}
 
-	raw, err := FormatJSON(snap, JSONOptions{Session: "FD-Test", Role: "orchestrator"})
+	raw, err := FormatJSON(snap, JSONOptions{Session: "BS-Test", Role: "orchestrator"})
 	if err != nil {
 		t.Fatalf("FormatJSON: %v", err)
 	}
@@ -69,11 +69,11 @@ func TestScanBrain_RepoLocalCriticAndMQTelemetry(t *testing.T) {
 	// Gracefully absent when files do not exist
 	emptySnap := ScanBrain(ScanOptions{Workdir: workdir})
 	if emptySnap.CriticStats != nil || emptySnap.MergeQueue != nil {
-		t.Fatalf("expected nil telemetry when .flightdeck files absent, got critic=%+v mq=%+v", emptySnap.CriticStats, emptySnap.MergeQueue)
+		t.Fatalf("expected nil telemetry when .bsq files absent, got critic=%+v mq=%+v", emptySnap.CriticStats, emptySnap.MergeQueue)
 	}
 
-	verdictsDir := filepath.Join(workdir, ".flightdeck", "verdicts")
-	mqDir := filepath.Join(workdir, ".flightdeck", "mq")
+	verdictsDir := filepath.Join(workdir, ".bsq", "verdicts")
+	mqDir := filepath.Join(workdir, ".bsq", "mq")
 	if err := os.MkdirAll(verdictsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -97,5 +97,36 @@ func TestScanBrain_RepoLocalCriticAndMQTelemetry(t *testing.T) {
 	}
 	if snap.MergeQueue == nil || snap.MergeQueue.Total != 2 || snap.MergeQueue.Verifying != 1 || snap.MergeQueue.Queued != 1 {
 		t.Fatalf("unexpected MergeQueue: %+v", snap.MergeQueue)
+	}
+}
+
+func TestFormatJSON_StalledFields(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt:    now,
+		StalledWorkers: 1,
+		TotalWorkers:   2,
+		ActiveWorkers:  1,
+		Agents: []AgentSummary{
+			{ID: "b1", Name: "b1", Role: "worker", State: StateStalled},
+			{ID: "b2", Name: "b2", Role: "worker", State: StateWorking},
+		},
+	}
+	raw, err := FormatJSON(snap, JSONOptions{Session: "BS-Test", Role: "orchestrator"})
+	if err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+	var decoded JSONSnapshot
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if decoded.StalledCount != 1 || !decoded.Stalled {
+		t.Fatalf("decoded stalled fields = (count=%d, stalled=%v), want (1, true)", decoded.StalledCount, decoded.Stalled)
+	}
+	if decoded.State != "stalled" {
+		t.Fatalf("decoded.State = %q, want stalled", decoded.State)
+	}
+	if !decoded.Agents[0].Stalled || decoded.Agents[1].Stalled {
+		t.Fatalf("decoded agent stalled flags = (%v, %v), want (true, false)", decoded.Agents[0].Stalled, decoded.Agents[1].Stalled)
 	}
 }

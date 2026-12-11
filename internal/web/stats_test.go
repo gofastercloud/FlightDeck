@@ -308,8 +308,8 @@ func TestStatsWindowAliasAndFleetProjectAutoDetect(t *testing.T) {
 	fleet := stubFleetForStats{
 		report: bsq.FleetReport{
 			Sessions: []bsq.FleetSession{
-				{Host: "local", Session: "FD-Idle", Project: "idle-proj", State: "idle"},
-				{Host: "local", Session: "FD-Active", Project: "bordersquirrel", State: "working"},
+				{Host: "local", Session: "BS-Idle", Project: "idle-proj", State: "idle"},
+				{Host: "local", Session: "BS-Active", Project: "bordersquirrel", State: "working"},
 			},
 		},
 	}

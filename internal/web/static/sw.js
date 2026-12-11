@@ -102,7 +102,7 @@ self.addEventListener('push', (event) => {
   const title = notif.title || 'BorderSquirrel: Approval Needed';
   const body = notif.body || '';
   const data = Object.assign({}, notif.data || {});
-  const bsqMeta = payload.bsq || payload.flightdeck || {};
+  const bsqMeta = payload.bsq || {};
   const deepLink = bsqMeta.deep_link
     || notif.navigate
     || data.deep_link
@@ -144,7 +144,7 @@ self.addEventListener('notificationclick', (event) => {
           return client.focus().then((focused) => {
             if (focused && 'navigate' in focused) {
               return focused.navigate(targetUrl).catch(() => {
-                focused.postMessage({ type: 'flightdeck.navigate', url: targetUrl });
+                focused.postMessage({ type: 'bsq.navigate', url: targetUrl });
               });
             }
             return focused;
@@ -158,7 +158,7 @@ self.addEventListener('notificationclick', (event) => {
 
 self.addEventListener('message', (event) => {
   const msg = event.data || {};
-  if (msg.type === 'flightdeck.badge' && self.navigator) {
+  if (msg.type === 'bsq.badge' && self.navigator) {
     const count = Number(msg.count) || 0;
     if (count > 0 && typeof self.navigator.setAppBadge === 'function') {
       self.navigator.setAppBadge(count).catch(() => {});

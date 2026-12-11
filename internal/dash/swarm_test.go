@@ -198,7 +198,7 @@ func TestSwarmEnrichmentAndScoping(t *testing.T) {
 		t.Fatalf("unexpected quota-dash: %+v", w)
 	}
 
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80, BlinktActive: true})
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 80, BlinktActive: true})
 	plain := stripANSI(out)
 
 	for _, want := range []string{
@@ -208,8 +208,8 @@ func TestSwarmEnrichmentAndScoping(t *testing.T) {
 		"quota-ui",
 		"quota-dash",
 		"✕ KILLED  ",
-		"[*1] cmd: Unit test", // working worker shows live tool action + unread badge
-		"[*3] Render quota bar", // waiting worker shows task + unread badge
+		"[*1] cmd: Unit test",    // working worker shows live tool action + unread badge
+		"[*3] Render quota bar",  // waiting worker shows task + unread badge
 		"Implement quota parser", // killed worker shows task
 		"SWARM BOARD (#4)",
 	} {
@@ -437,7 +437,7 @@ func TestInheritBuilderBadge(t *testing.T) {
 		t.Fatalf("did not expect [inherit] badge for cto in %q", gotCTO)
 	}
 
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 80})
 	assertAllLinesWithinWidth(t, out, 80)
 }
 
@@ -561,7 +561,7 @@ func TestLoadSwarmBoard_StatusFenceStrippingAndDoneSuperseding(t *testing.T) {
 	}
 
 	// 3. Newer [status] after an older [done] still displays (with ```yml stripped).
-	lines = append(lines, `{"seq":3,"agent":"cto-5","text":"@coordinator [status]\n` + "```yml\\n" + `epic: next-epic\nstatus: on_track\n` + "```" + `","time":"2026-12-09 10:20:00"}`)
+	lines = append(lines, `{"seq":3,"agent":"cto-5","text":"@coordinator [status]\n`+"```yml\\n"+`epic: next-epic\nstatus: on_track\n`+"```"+`","time":"2026-12-09 10:20:00"}`)
 	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +570,6 @@ func TestLoadSwarmBoard_StatusFenceStrippingAndDoneSuperseding(t *testing.T) {
 		t.Fatalf("LatestStatus after new epic = %q, want %q", got, "epic: next-epic status: on_track")
 	}
 }
-
 
 func TestLoadSwarmBoardWithCache_IncrementalAndTruncation(t *testing.T) {
 	dir := t.TempDir()

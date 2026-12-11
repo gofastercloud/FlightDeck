@@ -30,8 +30,8 @@ func NewBlinktClient(addr, sessionLabel string) *BlinktClient {
 	safe := sanitiseLabel(sessionLabel)
 	return &BlinktClient{
 		BaseURL:     strings.TrimRight(addr, "/"),
-		BaseSource:  "flightdeck-" + safe,
-		OrchSource:  "flightdeck-" + safe + "-orchestrator",
+		BaseSource:  "bsq-" + safe,
+		OrchSource:  "bsq-" + safe + "-orchestrator",
 		LeaseTTLSec: 10,
 		HTTP:        &http.Client{Timeout: 800 * time.Millisecond},
 	}
@@ -62,7 +62,7 @@ func (c *BlinktClient) Probe() bool {
 	return c.Reachable
 }
 
-// RenewBase updates the FlightDeck base session lease (cyan bar for active workers, dim idle when 0).
+// RenewBase updates the BorderSquirrel base session lease (cyan bar for active workers, dim idle when 0).
 func (c *BlinktClient) RenewBase(activeWorkers int) {
 	if !c.Reachable {
 		return

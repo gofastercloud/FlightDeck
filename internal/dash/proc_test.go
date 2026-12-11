@@ -275,11 +275,11 @@ func TestTailCacheScanClaudeIncrementalAndEdgeCases(t *testing.T) {
 
 func TestResolveWatchdogThresholds(t *testing.T) {
 	dir := t.TempDir()
-	envFile := filepath.Join(dir, ".flightdeck.env")
+	envFile := filepath.Join(dir, ".bsq.env")
 	content := strings.Join([]string{
 		"# comment",
-		`export FLIGHTDECK_WATCHDOG_STALL_AFTER="8m"`,
-		`FLIGHTDECK_WATCHDOG_ACTIVE_PROCS='go,pytest,ninja'`,
+		`export BSQ_WATCHDOG_STALL_AFTER="8m"`,
+		`BSQ_WATCHDOG_ACTIVE_PROCS='go,pytest,ninja'`,
 	}, "\n")
 	if err := os.WriteFile(envFile, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -295,15 +295,15 @@ func TestResolveWatchdogThresholds(t *testing.T) {
 		t.Errorf("default ActiveProcs unexpected: %v", got)
 	}
 
-	// 2. .flightdeck.env fallback.
+	// 2. .bsq.env fallback.
 	if got := ResolveWatchdogStallAfter(0, dir, emptyGetenv); got != 8*time.Minute {
-		t.Errorf(".flightdeck.env StallAfter = %v, want 8m", got)
+		t.Errorf(".bsq.env StallAfter = %v, want 8m", got)
 	}
 	if got := ResolveWatchdogActiveProcs(nil, dir, emptyGetenv); strings.Join(got, ",") != "go,pytest,ninja" {
-		t.Errorf(".flightdeck.env ActiveProcs = %v, want [go pytest ninja]", got)
+		t.Errorf(".bsq.env ActiveProcs = %v, want [go pytest ninja]", got)
 	}
 
-	// 3. getenv overrides .flightdeck.env.
+	// 3. getenv overrides .bsq.env.
 	mockGetenv := func(k string) string {
 		switch k {
 		case EnvWatchdogStallAfter:
@@ -321,7 +321,7 @@ func TestResolveWatchdogThresholds(t *testing.T) {
 		t.Errorf("getenv ActiveProcs = %v, want [cargo rustc]", got)
 	}
 
-	// 4. Explicit overrides getenv and .flightdeck.env.
+	// 4. Explicit overrides getenv and .bsq.env.
 	if got := ResolveWatchdogStallAfter(90*time.Second, dir, mockGetenv); got != 90*time.Second {
 		t.Errorf("explicit StallAfter = %v, want 90s", got)
 	}
@@ -329,7 +329,7 @@ func TestResolveWatchdogThresholds(t *testing.T) {
 		t.Errorf("explicit ActiveProcs = %v, want [make tsc]", got)
 	}
 
-	// 5. bsq.env beats .bsq.env which beats .flightdeck.env.
+	// 5. bsq.env beats .bsq.env.
 	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_WATCHDOG_STALL_AFTER=11m\nBSQ_WATCHDOG_ACTIVE_PROCS=rustc\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

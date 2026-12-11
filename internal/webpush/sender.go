@@ -23,7 +23,7 @@ const (
 
 	defaultSendTTL     = 3600 * time.Second
 	defaultSendUrgency = "high"
-	defaultVAPIDSub    = "mailto:flightdeck@localhost"
+	defaultVAPIDSub    = "mailto:bsq@localhost"
 	defaultHTTPTimeout = 15 * time.Second
 )
 
@@ -39,9 +39,9 @@ type DeclarativeNotification struct {
 	Data     map[string]any `json:"data,omitempty"`
 }
 
-// FlightDeckMeta carries FlightDeck-specific context for deep-linking and
+// BSQMeta carries BorderSquirrel-specific context for deep-linking and
 // approval routing.
-type FlightDeckMeta struct {
+type BSQMeta struct {
 	ApprovalID string `json:"approval_id,omitempty"`
 	Session    string `json:"session,omitempty"`
 	Host       string `json:"host,omitempty"`
@@ -50,19 +50,22 @@ type FlightDeckMeta struct {
 	DeepLink   string `json:"deep_link,omitempty"`
 }
 
+// FlightDeckMeta is a temporary alias for BSQMeta until internal/cli/web_wiring.go cuts over.
+type FlightDeckMeta = BSQMeta
+
 // DeclarativePayload is the top-level JSON envelope for Declarative Web Push.
 type DeclarativePayload struct {
 	WebPush      int                     `json:"web_push"`
 	Notification DeclarativeNotification `json:"notification"`
-	FlightDeck   *FlightDeckMeta         `json:"flightdeck,omitempty"`
+	BSQ          *BSQMeta                `json:"bsq,omitempty"`
 }
 
 // BuildDeclarativePayload constructs a compact JSON payload with "web_push": 8030
 // and gracefully truncates body along UTF-8 rune boundaries if needed so the
 // result never exceeds MaxPlaintextBytes.
-func BuildDeclarativePayload(title, body, navigate string, meta FlightDeckMeta) ([]byte, error) {
-	var metaPtr *FlightDeckMeta
-	if meta != (FlightDeckMeta{}) {
+func BuildDeclarativePayload(title, body, navigate string, meta BSQMeta) ([]byte, error) {
+	var metaPtr *BSQMeta
+	if meta != (BSQMeta{}) {
 		metaCopy := meta
 		metaPtr = &metaCopy
 	}
@@ -75,7 +78,7 @@ func BuildDeclarativePayload(title, body, navigate string, meta FlightDeckMeta) 
 			Navigate: navigate,
 			Tag:      meta.ApprovalID,
 		},
-		FlightDeck: metaPtr,
+		BSQ: metaPtr,
 	}
 
 	data, err := json.Marshal(payload)

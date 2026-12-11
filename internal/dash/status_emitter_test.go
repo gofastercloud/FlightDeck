@@ -74,7 +74,7 @@ func TestStatusEmitterDiffAndLifecycle(t *testing.T) {
 		byID[s["id"]] = s
 	}
 
-	if byID[""]["state"] != "working" || byID[""]["app"] != "flightdeck" {
+	if byID[""]["state"] != "working" || byID[""]["app"] != "bsq" {
 		t.Fatalf("unexpected root record: %v", byID[""])
 	}
 	if byID["cto"]["state"] != "working" || decodeB64(t, byID["cto"]["title"]) != "cto" {
@@ -180,7 +180,6 @@ func TestStatusEmitterEscalationApprovalLifecycle(t *testing.T) {
 		t.Fatalf("expected clear for id=approval, got %v", seqs2)
 	}
 }
-
 
 func TestStatusEmitter_TransitionTime(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)

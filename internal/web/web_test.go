@@ -68,8 +68,8 @@ func (f *fakeEscalationSource) ListEscalations(_ context.Context) ([]EscalationI
 }
 
 type fakeDispatcher struct {
-	mu        sync.Mutex
-	rexInputs []string
+	mu         sync.Mutex
+	rexInputs  []string
 	escReplies []ResolveRequest
 }
 
@@ -108,9 +108,9 @@ func (p *fakePushSender) DismissApproval(_ context.Context, a PendingApproval) e
 }
 
 func TestApprovalIDDeterministic(t *testing.T) {
-	id1 := ApprovalID("local", "FD-Test", "blk-1", "permission", "42")
-	id2 := ApprovalID("local", "FD-Test", "blk-1", "permission", "42")
-	id3 := ApprovalID("local", "FD-Test", "blk-1", "permission", "43")
+	id1 := ApprovalID("local", "BS-Test", "blk-1", "permission", "42")
+	id2 := ApprovalID("local", "BS-Test", "blk-1", "permission", "42")
+	id3 := ApprovalID("local", "BS-Test", "blk-1", "permission", "43")
 
 	if len(id1) != 16 {
 		t.Fatalf("expected 16-char hex ID, got %d (%q)", len(id1), id1)
@@ -167,7 +167,7 @@ func TestApprovalEngineGraceWindowAndAutoDismiss(t *testing.T) {
 	rex := &fakeRexSource{
 		items: []RexBlockedItem{{
 			Host:     "local",
-			Session:  "FD-App",
+			Session:  "BS-App",
 			BlockID:  "blk-1",
 			Kind:     "permission",
 			StateSeq: "10",
@@ -175,7 +175,7 @@ func TestApprovalEngineGraceWindowAndAutoDismiss(t *testing.T) {
 			HeadSHA:  "abc1234",
 		}},
 		capture: map[string]string{
-			"local:FD-App:blk-1": "Run rm -rf build/? [y/n]",
+			"local:BS-App:blk-1": "Run rm -rf build/? [y/n]",
 		},
 	}
 	push := &fakePushSender{}
@@ -217,7 +217,7 @@ func TestApprovalEngineGraceWindowAndAutoDismiss(t *testing.T) {
 	rex.mu.Lock()
 	rex.items = []RexBlockedItem{{
 		Host:     "local",
-		Session:  "FD-App",
+		Session:  "BS-App",
 		BlockID:  "blk-2",
 		Kind:     "question",
 		StateSeq: "11",
@@ -256,7 +256,7 @@ func TestApprovalEngineOptimisticLockingConflicts(t *testing.T) {
 	rex := &fakeRexSource{
 		items: []RexBlockedItem{{
 			Host:     "local",
-			Session:  "FD-App",
+			Session:  "BS-App",
 			BlockID:  "blk-1",
 			Kind:     "permission",
 			StateSeq: "10",
@@ -272,7 +272,7 @@ func TestApprovalEngineOptimisticLockingConflicts(t *testing.T) {
 	if err := eng.Poll(context.Background()); err != nil {
 		t.Fatalf("Poll: %v", err)
 	}
-	id := ApprovalID("local", "FD-App", "blk-1", "permission", "10")
+	id := ApprovalID("local", "BS-App", "blk-1", "permission", "10")
 
 	// 1. Mismatched ExpectedHeadSHA -> ErrConflict.
 	_, err := eng.Resolve(context.Background(), id, ResolveRequest{
@@ -354,7 +354,7 @@ func TestMergeEscalationSourcesDeduplication(t *testing.T) {
 		{Seq: 11, TS: ts, Type: ledger.EventEscalationOpened, Payload: payloadUnique},
 	}
 
-	items := MergeEscalationSources("local", "FD-App", "FlightDeck", posts, envelopes, "deadbeef")
+	items := MergeEscalationSources("local", "BS-App", "BorderSquirrel", posts, envelopes, "deadbeef")
 	if len(items) != 2 {
 		t.Fatalf("expected 2 deduplicated escalations, got %d: %+v", len(items), items)
 	}
@@ -404,16 +404,16 @@ func TestBrowseLocalWhitelistSymlinkSizeAndCredentials(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "docs", "sub", "spec.md"), []byte("spec"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".flightdeck", "contracts"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".bsq", "contracts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".flightdeck", "contracts", "api.json"), []byte(`{"ok":true}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".bsq", "contracts", "api.json"), []byte(`{"ok":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".flightdeck", "verdicts"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".bsq", "verdicts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".flightdeck", "verdicts", "v1.json"), []byte(`{"pass":true}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".bsq", "verdicts", "v1.json"), []byte(`{"pass":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -443,7 +443,7 @@ func TestBrowseLocalWhitelistSymlinkSizeAndCredentials(t *testing.T) {
 	}
 
 	backend := &LocalDocBackend{
-		Resolver: staticWorkspaceResolver{roots: map[string]string{"local:FD-App": root}},
+		Resolver: staticWorkspaceResolver{roots: map[string]string{"local:BS-App": root}},
 	}
 	srv := NewServer(Config{}, ServerDependencies{Docs: backend})
 	defer srv.SSE().Close()
@@ -457,14 +457,14 @@ func TestBrowseLocalWhitelistSymlinkSizeAndCredentials(t *testing.T) {
 	}
 
 	// List docs.
-	rec := doReq("/api/v1/sessions/local/FD-App/docs")
+	rec := doReq("/api/v1/sessions/local/BS-App/docs")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list docs expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Read whitelisted docs.
-	for _, p := range []string{"README.md", "docs/sub/spec.md", ".flightdeck/contracts/api.json", ".flightdeck/verdicts/v1.json"} {
-		r := doReq("/api/v1/sessions/local/FD-App/docs/" + p)
+	for _, p := range []string{"README.md", "docs/sub/spec.md", ".bsq/contracts/api.json", ".bsq/verdicts/v1.json"} {
+		r := doReq("/api/v1/sessions/local/BS-App/docs/" + p)
 		if r.Code != http.StatusOK {
 			t.Fatalf("expected 200 for %s, got %d: %s", p, r.Code, r.Body.String())
 		}
@@ -482,14 +482,14 @@ func TestBrowseLocalWhitelistSymlinkSizeAndCredentials(t *testing.T) {
 		"docs/secret.md",
 		"docs/escape.md",
 	} {
-		r := doReq("/api/v1/sessions/local/FD-App/docs/" + p)
+		r := doReq("/api/v1/sessions/local/BS-App/docs/" + p)
 		if r.Code != http.StatusForbidden {
 			t.Fatalf("expected 403 for %q, got %d: %s", p, r.Code, r.Body.String())
 		}
 	}
 
 	// Oversized -> 413.
-	rBig := doReq("/api/v1/sessions/local/FD-App/docs/docs/big.md")
+	rBig := doReq("/api/v1/sessions/local/BS-App/docs/docs/big.md")
 	if rBig.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("expected 413 for oversized doc, got %d: %s", rBig.Code, rBig.Body.String())
 	}
@@ -503,11 +503,11 @@ func TestBrowseRemoteRexCPBackend(t *testing.T) {
 		},
 	}
 	backend := &RemoteDocBackend{
-		Resolver: staticWorkspaceResolver{roots: map[string]string{"mac-mini:FD-App": "/srv/repo"}},
+		Resolver: staticWorkspaceResolver{roots: map[string]string{"mac-mini:BS-App": "/srv/repo"}},
 		Remote:   remote,
 	}
 
-	docs, err := backend.ListDocs(context.Background(), "mac-mini", "FD-App", DefaultMaxDocBytes)
+	docs, err := backend.ListDocs(context.Background(), "mac-mini", "BS-App", DefaultMaxDocBytes)
 	if err != nil {
 		t.Fatalf("ListDocs remote: %v", err)
 	}
@@ -515,7 +515,7 @@ func TestBrowseRemoteRexCPBackend(t *testing.T) {
 		t.Fatalf("expected 2 whitelisted remote docs (credential .env excluded), got %+v", docs)
 	}
 
-	doc, err := backend.ReadDoc(context.Background(), "mac-mini", "FD-App", "README.md", DefaultMaxDocBytes)
+	doc, err := backend.ReadDoc(context.Background(), "mac-mini", "BS-App", "README.md", DefaultMaxDocBytes)
 	if err != nil {
 		t.Fatalf("ReadDoc remote: %v", err)
 	}
@@ -561,7 +561,7 @@ func TestChatBridgeListAndIdempotentPost(t *testing.T) {
 	srv := NewServer(Config{}, ServerDependencies{Chat: bridge, SSE: sse})
 
 	// GET chat
-	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/local/FD-App/chat", nil)
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/local/BS-App/chat", nil)
 	getReq.Host = "127.0.0.1:19501"
 	getRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(getRec, getReq)
@@ -570,9 +570,9 @@ func TestChatBridgeListAndIdempotentPost(t *testing.T) {
 	}
 
 	// POST chat twice with same msg_id -> sender invoked once, second response has deduplicated=true.
-	body := `{"msg_id":"req-123","text":"status please","project":"FlightDeck"}`
+	body := `{"msg_id":"req-123","text":"status please","project":"BorderSquirrel"}`
 	for i := 0; i < 2; i++ {
-		postReq := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/local/FD-App/chat", strings.NewReader(body))
+		postReq := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/local/BS-App/chat", strings.NewReader(body))
 		postReq.Host = "127.0.0.1:19501"
 		postReq.Header.Set("Content-Type", "application/json")
 		postRec := httptest.NewRecorder()
@@ -789,7 +789,7 @@ func TestApprovalHTTPResolveConflictStatus409(t *testing.T) {
 	rex := &fakeRexSource{
 		items: []RexBlockedItem{{
 			Host:     "local",
-			Session:  "FD-App",
+			Session:  "BS-App",
 			BlockID:  "blk-1",
 			Kind:     "permission",
 			StateSeq: "1",
@@ -801,7 +801,7 @@ func TestApprovalHTTPResolveConflictStatus409(t *testing.T) {
 	if err := eng.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	id := ApprovalID("local", "FD-App", "blk-1", "permission", "1")
+	id := ApprovalID("local", "BS-App", "blk-1", "permission", "1")
 	srv := NewServer(Config{}, ServerDependencies{Approvals: eng})
 	defer srv.SSE().Close()
 
@@ -820,7 +820,7 @@ func TestServerBasePathRouting(t *testing.T) {
 	rex := &fakeRexSource{
 		items: []RexBlockedItem{{
 			Host:     "local",
-			Session:  "FD-App",
+			Session:  "BS-App",
 			BlockID:  "blk-1",
 			Kind:     "permission",
 			StateSeq: "1",
@@ -831,7 +831,7 @@ func TestServerBasePathRouting(t *testing.T) {
 	if err := eng.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	id := ApprovalID("local", "FD-App", "blk-1", "permission", "1")
+	id := ApprovalID("local", "BS-App", "blk-1", "permission", "1")
 
 	srv := NewServer(Config{BasePath: "/bsq"}, ServerDependencies{
 		Approvals:     eng,
@@ -871,45 +871,16 @@ func TestServerBasePathRouting(t *testing.T) {
 		t.Fatalf("GET /bsq/sw.js: Service-Worker-Allowed = %q, want /bsq/", swa)
 	}
 
-	// 3. Legacy /flightdeck dual-prefix: navigation redirects cleanly to /bsq/, while API & SW alias directly.
-	for _, tc := range []struct {
-		path     string
-		wantCode int
-		wantLoc  string
-	}{
-		{"/flightdeck?tab=inbox&approval=1", http.StatusFound, "/bsq/?tab=inbox&approval=1"},
-		{"/flightdeck/?tab=inbox", http.StatusFound, "/bsq/?tab=inbox"},
-		{"/flightdeck/inbox?foo=bar", http.StatusFound, "/bsq/inbox?foo=bar"},
-	} {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-		req.Host = "127.0.0.1:19501"
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		if rec.Code != tc.wantCode || rec.Header().Get("Location") != tc.wantLoc {
-			t.Fatalf("GET %s: status=%d loc=%q, want %d %q", tc.path, rec.Code, rec.Header().Get("Location"), tc.wantCode, tc.wantLoc)
-		}
+	// 3. Direct /bsq/api/v1/health and /bsq/api/v1/* work directly.
+	hReq := httptest.NewRequest(http.MethodGet, "/bsq/api/v1/health", nil)
+	hReq.Host = "127.0.0.1:19501"
+	hRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(hRec, hReq)
+	if hRec.Code != http.StatusOK {
+		t.Fatalf("GET /bsq/api/v1/health: status=%d", hRec.Code)
 	}
 
-	legacySWReq := httptest.NewRequest(http.MethodGet, "/flightdeck/sw.js", nil)
-	legacySWReq.Host = "127.0.0.1:19501"
-	legacySWRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(legacySWRec, legacySWReq)
-	if legacySWRec.Code != http.StatusOK || !strings.Contains(legacySWRec.Body.String(), "bsq-shell-v8") {
-		t.Fatalf("GET /flightdeck/sw.js: status=%d", legacySWRec.Code)
-	}
-
-	// 4. Direct /bsq/api/v1/health and legacy /flightdeck/api/v1/* work directly.
-	for _, hp := range []string{"/bsq/api/v1/health", "/flightdeck/api/v1/health"} {
-		hReq := httptest.NewRequest(http.MethodGet, hp, nil)
-		hReq.Host = "127.0.0.1:19501"
-		hRec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(hRec, hReq)
-		if hRec.Code != http.StatusOK {
-			t.Fatalf("GET %s: status=%d", hp, hRec.Code)
-		}
-	}
-
-	postReq := httptest.NewRequest(http.MethodPost, "/flightdeck/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve"}`))
+	postReq := httptest.NewRequest(http.MethodPost, "/bsq/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve"}`))
 	postReq.Host = "box.tail123.ts.net"
 	postReq.Header.Set("Origin", "https://box.tail123.ts.net")
 	postReq.Header.Set("Content-Type", "application/json")
@@ -917,7 +888,7 @@ func TestServerBasePathRouting(t *testing.T) {
 	postRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(postRec, postReq)
 	if postRec.Code != http.StatusOK {
-		t.Fatalf("POST /flightdeck/api/v1/approvals/%s/resolve: status=%d body=%s", id, postRec.Code, postRec.Body.String())
+		t.Fatalf("POST /bsq/api/v1/approvals/%s/resolve: status=%d body=%s", id, postRec.Code, postRec.Body.String())
 	}
 
 	// 5. Stripped requests (as forwarded by `tailscale serve --set-path /bsq`) also work.
@@ -970,7 +941,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "agy permission approve uses Ctrl-K",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "agy", StateSeq: "1",
 			},
 			excerpt: "Allow bash tool call?\nPress Ctrl+K to approve",
@@ -980,7 +951,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "agy permission deny uses Esc",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "agy", StateSeq: "2",
 			},
 			excerpt: "Allow bash tool call?",
@@ -990,7 +961,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "agy excerpt fallback without app uses Ctrl-K",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", StateSeq: "3",
 			},
 			excerpt: "Run command? (Ctrl+K to allow)",
@@ -1000,7 +971,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "claude permission approve uses Enter",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "claude", StateSeq: "4",
 			},
 			excerpt: "Do you want to proceed?\n❯ 1. Yes\n  2. No",
@@ -1010,7 +981,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "claude permission deny uses Esc",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "claude", StateSeq: "5",
 			},
 			excerpt: "Do you want to proceed?\n❯ 1. Yes\n  2. No",
@@ -1020,7 +991,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "claude excerpt fallback without app uses Enter",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", StateSeq: "6",
 			},
 			excerpt: "❯ 1. Yes\n  2. Yes, and don't ask again",
@@ -1030,7 +1001,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "explicit y/n prompt keeps y+CR even for agy",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "agy", StateSeq: "7",
 			},
 			excerpt: "Continue? [y/n]",
@@ -1040,7 +1011,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "choice and text actions pass through with CR",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "agy", StateSeq: "8",
 			},
 			action: "choice",
@@ -1050,7 +1021,7 @@ func TestApprovalInteractiveMenuResolutionInputs(t *testing.T) {
 		{
 			name: "question approve keeps y+CR",
 			item: RexBlockedItem{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "question", App: "agy", StateSeq: "9",
 			},
 			action: "approve",
@@ -1092,7 +1063,7 @@ func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
 	t.Run("rex block no longer blocked auto-dismisses and returns ErrConflict", func(t *testing.T) {
 		rex := &fakeRexSource{
 			items: []RexBlockedItem{{
-				Host: "local", Session: "FD-App", BlockID: "blk-1",
+				Host: "local", Session: "BS-App", BlockID: "blk-1",
 				Kind: "permission", App: "agy", StateSeq: "seq-1",
 			}},
 		}
@@ -1103,7 +1074,7 @@ func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
 		if err := eng.Poll(context.Background()); err != nil {
 			t.Fatalf("Poll: %v", err)
 		}
-		id := ApprovalID("local", "FD-App", "blk-1", "permission", "seq-1")
+		id := ApprovalID("local", "BS-App", "blk-1", "permission", "seq-1")
 
 		// Block unblocked in terminal before mobile tap arrives.
 		rex.items = nil
@@ -1123,7 +1094,7 @@ func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
 	t.Run("escalation already cleared auto-dismisses and returns ErrConflict", func(t *testing.T) {
 		esc := &fakeEscalationSource{
 			items: []EscalationItem{{
-				Key: "esc-1", Host: "local", Session: "FD-App", Seq: "42",
+				Key: "esc-1", Host: "local", Session: "BS-App", Seq: "42",
 				Agent: "cto", Tag: "escalate", Reason: "Need sign-off",
 			}},
 		}
@@ -1134,7 +1105,7 @@ func TestApprovalEngineResolveStaleAutoDismisses(t *testing.T) {
 		if err := eng.Poll(context.Background()); err != nil {
 			t.Fatalf("Poll: %v", err)
 		}
-		id := ApprovalID("local", "FD-App", "", "escalation", "42")
+		id := ApprovalID("local", "BS-App", "", "escalation", "42")
 
 		// Escalation cleared on board before mobile tap arrives.
 		esc.items = nil
@@ -1153,7 +1124,7 @@ func TestServerResolveApprovalStampsPrincipalAndTriggersOnResolved(t *testing.T)
 	esc := &fakeEscalationSource{items: []EscalationItem{{
 		Key:     "esc:42",
 		Host:    "local",
-		Session: "FD-App",
+		Session: "BS-App",
 		Seq:     "42",
 		Agent:   "cto",
 		Tag:     "[approval]",
@@ -1172,7 +1143,7 @@ func TestServerResolveApprovalStampsPrincipalAndTriggersOnResolved(t *testing.T)
 	if err := eng.Poll(context.Background()); err != nil {
 		t.Fatalf("Poll: %v", err)
 	}
-	id := ApprovalID("local", "FD-App", "", "escalation", "42")
+	id := ApprovalID("local", "BS-App", "", "escalation", "42")
 
 	srv := NewServer(Config{}, ServerDependencies{
 		Approvals: eng,

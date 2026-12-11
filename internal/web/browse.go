@@ -57,8 +57,8 @@ type SessionWorkspaceResolver interface {
 //   - docs/**/*.md
 //   - security/**/*.{md,mmd,yaml,yml,json}
 //   - architecture/**/*.{md,mmd,yaml,yml,json}
-//   - .bsq/contracts/*.json, .flightdeck/contracts/*.json
-//   - .bsq/verdicts/*.json, .flightdeck/verdicts/*.json
+//   - .bsq/contracts/*.json
+//   - .bsq/verdicts/*.json
 //
 // It also enforces the P0.2 credential denylist and rejects traversal, leading
 // slashes, backslashes, and null bytes.
@@ -115,8 +115,8 @@ func matchesDocWhitelist(p string) bool {
 	if (strings.HasPrefix(p, "security/") || strings.HasPrefix(p, "architecture/")) && hasAllowedStructuredDocExt(lower) {
 		return true
 	}
-	// 4. .bsq/contracts/*.json and .flightdeck/contracts/*.json (single level).
-	for _, prefix := range []string{".bsq/contracts/", ".flightdeck/contracts/"} {
+	// 4. .bsq/contracts/*.json (single level).
+	for _, prefix := range []string{".bsq/contracts/"} {
 		if strings.HasPrefix(p, prefix) && strings.HasSuffix(lower, ".json") {
 			rest := strings.TrimPrefix(p, prefix)
 			if rest != "" && !strings.Contains(rest, "/") {
@@ -124,8 +124,8 @@ func matchesDocWhitelist(p string) bool {
 			}
 		}
 	}
-	// 5. .bsq/verdicts/*.json and .flightdeck/verdicts/*.json (single level).
-	for _, prefix := range []string{".bsq/verdicts/", ".flightdeck/verdicts/"} {
+	// 5. .bsq/verdicts/*.json (single level).
+	for _, prefix := range []string{".bsq/verdicts/"} {
 		if strings.HasPrefix(p, prefix) && strings.HasSuffix(lower, ".json") {
 			rest := strings.TrimPrefix(p, prefix)
 			if rest != "" && !strings.Contains(rest, "/") {
@@ -222,8 +222,8 @@ func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, ma
 		}
 	}
 
-	// 3 & 4. .bsq/{contracts,verdicts}/*.json and .flightdeck/{contracts,verdicts}/*.json
-	for _, sub := range []string{".bsq/contracts", ".bsq/verdicts", ".flightdeck/contracts", ".flightdeck/verdicts"} {
+	// 3 & 4. .bsq/{contracts,verdicts}/*.json
+	for _, sub := range []string{".bsq/contracts", ".bsq/verdicts"} {
 		subDir := filepath.Join(resolvedRoot, filepath.FromSlash(sub))
 		resolvedSub, err := filepath.EvalSymlinks(subDir)
 		if err != nil || !isWithinResolvedRoot(resolvedRoot, resolvedSub) {
@@ -414,7 +414,7 @@ func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, m
 		return nil, err
 	}
 	// List candidate files safely using find in the workspace root.
-	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './security/*.mmd' -o -path './security/*/*.mmd' -o -path './security/*.yaml' -o -path './security/*/*.yaml' -o -path './security/*.yml' -o -path './security/*/*.yml' -o -path './security/*.json' -o -path './security/*/*.json' -o -path './architecture/*.mmd' -o -path './architecture/*/*.mmd' -o -path './architecture/*.yaml' -o -path './architecture/*/*.yaml' -o -path './architecture/*.yml' -o -path './architecture/*/*.yml' -o -path './architecture/*.json' -o -path './architecture/*/*.json' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' -o -path './.flightdeck/contracts/*.json' -o -path './.flightdeck/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
+	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './security/*.mmd' -o -path './security/*/*.mmd' -o -path './security/*.yaml' -o -path './security/*/*.yaml' -o -path './security/*.yml' -o -path './security/*/*.yml' -o -path './security/*.json' -o -path './security/*/*.json' -o -path './architecture/*.mmd' -o -path './architecture/*/*.mmd' -o -path './architecture/*.yaml' -o -path './architecture/*/*.yaml' -o -path './architecture/*.yml' -o -path './architecture/*/*.yml' -o -path './architecture/*.json' -o -path './architecture/*/*.json' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
 	out, err := b.Remote.RunRemote(ctx, host, session, cmd)
 	if err != nil {
 		return nil, err
@@ -459,7 +459,7 @@ func (b *RemoteDocBackend) ReadDoc(ctx context.Context, host, session, relPath s
 	}
 	remotePath := path.Join(strings.TrimRight(root, "/"), cleaned)
 
-	tmpFile, err := os.CreateTemp("", "fd-web-doc-*")
+	tmpFile, err := os.CreateTemp("", "bsq-web-doc-*")
 	if err != nil {
 		return DocContent{}, err
 	}

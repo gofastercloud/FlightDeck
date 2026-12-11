@@ -25,6 +25,8 @@ type JSONSnapshot struct {
 	GeneratedAt      time.Time          `json:"generated_at"`
 	ActiveWorkers    int                `json:"active_workers"`
 	WaitingWorkers   int                `json:"waiting_workers"`
+	StalledCount     int                `json:"stalled_count"`
+	Stalled          bool               `json:"stalled,omitempty"`
 	TotalWorkers     int                `json:"total_workers"`
 	WorktreeCount    int                `json:"worktree_count"`
 	LocalBranchCount int                `json:"local_branch_count"`
@@ -43,6 +45,7 @@ type JSONAgent struct {
 	Model         string     `json:"model,omitempty"`
 	WorkspaceMode string     `json:"workspace_mode,omitempty"`
 	State         string     `json:"state"`
+	Stalled       bool       `json:"stalled,omitempty"`
 	WatchdogState string     `json:"watchdog_state,omitempty"`
 	Task          string     `json:"task,omitempty"`
 	LastAction    string     `json:"last_action,omitempty"`
@@ -66,7 +69,12 @@ type JSONEscalation struct {
 // FormatJSON serialises snap and opts into a compact, single-object JSON payload.
 func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 	agents := make([]JSONAgent, 0, len(snap.Agents))
+	stalledCount := 0
 	for _, a := range snap.Agents {
+		isStalled := a.State == StateStalled
+		if isStalled {
+			stalledCount++
+		}
 		ja := JSONAgent{
 			ID:            a.ID,
 			Name:          a.Name,
@@ -74,6 +82,7 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 			Model:         a.Model,
 			WorkspaceMode: a.WorkspaceMode,
 			State:         string(a.State),
+			Stalled:       isStalled,
 			WatchdogState: string(a.WatchdogState),
 			Task:          a.Task,
 			LastAction:    a.LastAction,
@@ -112,6 +121,10 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		latestStatus = extractLatestStatusFromPosts(snap.BoardPosts)
 	}
 
+	if snap.StalledWorkers > stalledCount {
+		stalledCount = snap.StalledWorkers
+	}
+
 	out := JSONSnapshot{
 		Session:          opts.Session,
 		Project:          opts.Project,
@@ -121,6 +134,8 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		GeneratedAt:      snap.GeneratedAt,
 		ActiveWorkers:    snap.ActiveWorkers,
 		WaitingWorkers:   snap.WaitingWorkers,
+		StalledCount:     stalledCount,
+		Stalled:          stalledCount > 0,
 		TotalWorkers:     snap.TotalWorkers,
 		WorktreeCount:    snap.WorktreeCount,
 		LocalBranchCount: snap.LocalBranchCount,
@@ -139,6 +154,7 @@ func deriveOverallState(snap Snapshot) string {
 	}
 	hasBlocked := false
 	hasError := false
+	hasStalled := snap.StalledWorkers > 0
 	hasWorking := false
 	hasBgCmd := false
 	hasWaiting := snap.WaitingWorkers > 0
@@ -152,6 +168,8 @@ func deriveOverallState(snap Snapshot) string {
 			hasBlocked = true
 		case StateError:
 			hasError = true
+		case StateStalled:
+			hasStalled = true
 		case StateWorking:
 			hasWorking = true
 		case StateBgCmd:
@@ -166,6 +184,8 @@ func deriveOverallState(snap Snapshot) string {
 		return "blocked"
 	case hasError:
 		return "error"
+	case hasStalled:
+		return "stalled"
 	case hasWorking:
 		return "working"
 	case hasBgCmd:

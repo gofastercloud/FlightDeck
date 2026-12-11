@@ -89,6 +89,9 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	if opts.YOLO {
 		fmt.Fprintf(&b, "  %s%s[YOLO]%s", ansiBold, ansiRed, ansiReset)
 	}
+	if stalled := countStalledAgents(s); stalled > 0 {
+		fmt.Fprintf(&b, "  %s%s[STALLED:%d]%s", ansiBold, ansiRed, stalled, ansiReset)
+	}
 	if s.SwarmTitle != "" {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
@@ -136,12 +139,29 @@ func agentDisplayName(a AgentSummary, hasCTO bool) string {
 	return a.Name
 }
 
-func formatWorkersCount(active, waiting, total int) string {
+func countStalledAgents(s Snapshot) int {
+	count := 0
+	for _, a := range s.Agents {
+		if a.State == StateStalled {
+			count++
+		}
+	}
+	if s.StalledWorkers > count {
+		return s.StalledWorkers
+	}
+	return count
+}
+
+func formatWorkersCount(active, waiting, stalled, total int) string {
 	waitStr := ""
 	if waiting > 0 {
 		waitStr = fmt.Sprintf(" · %s%d waiting%s", ansiYellow, waiting, ansiReset)
 	}
-	return fmt.Sprintf("%s%d working%s%s / %d total", ansiCyan+ansiBold, active, ansiReset, waitStr, total)
+	stallStr := ""
+	if stalled > 0 {
+		stallStr = fmt.Sprintf(" · %s%d stalled%s", ansiRed+ansiBold, stalled, ansiReset)
+	}
+	return fmt.Sprintf("%s%d working%s%s%s / %d total", ansiCyan+ansiBold, active, ansiReset, waitStr, stallStr, total)
 }
 
 func selectVisibleAgents(agents []AgentSummary, maxKilled int) (visible []AgentSummary, hiddenKilled int) {
@@ -326,7 +346,7 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 	var left []string
 	totalTok, cachePct, extStr := computeStats(s)
 	workersLine := fmt.Sprintf("%sWorkers:%s %s%s",
-		ansiDim, ansiReset, formatWorkersCount(s.ActiveWorkers, s.WaitingWorkers, s.TotalWorkers), extStr)
+		ansiDim, ansiReset, formatWorkersCount(s.ActiveWorkers, s.WaitingWorkers, countStalledAgents(s), s.TotalWorkers), extStr)
 	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
 		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
 	spark := renderSparkline(s.ActivityBuckets)
@@ -489,11 +509,14 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 	return b.String()
 }
 
-func formatMediumKPILine(active, waiting, total, tools int, totalTok int64, cachePct int, extStr string, maxW int) string {
-	workersFull := formatWorkersCount(active, waiting, total)
+func formatMediumKPILine(active, waiting, stalled, total, tools int, totalTok int64, cachePct int, extStr string, maxW int) string {
+	workersFull := formatWorkersCount(active, waiting, stalled, total)
 	workersCompact := fmt.Sprintf("%s%d working%s/%d", ansiCyan+ansiBold, active, ansiReset, total)
 	if waiting > 0 {
 		workersCompact = fmt.Sprintf("%s%dw%s·%s%dwait%s/%d", ansiCyan+ansiBold, active, ansiReset, ansiYellow, waiting, ansiReset, total)
+	}
+	if stalled > 0 {
+		workersCompact = fmt.Sprintf("%s·%s%dstall%s", workersCompact, ansiRed+ansiBold, stalled, ansiReset)
 	}
 	for _, workers := range []string{workersFull, workersCompact} {
 		for _, gap := range []string{"   ", "  ", " "} {
@@ -533,7 +556,7 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 
 	// KPI summary row
 	totalTok, cachePct, extStr := computeStats(s)
-	kpiLine := formatMediumKPILine(s.ActiveWorkers, s.WaitingWorkers, s.TotalWorkers, s.TotalToolCalls, totalTok, cachePct, extStr, w)
+	kpiLine := formatMediumKPILine(s.ActiveWorkers, s.WaitingWorkers, countStalledAgents(s), s.TotalWorkers, s.TotalToolCalls, totalTok, cachePct, extStr, w)
 	b.WriteString(clipVisible(kpiLine, w) + "\n")
 
 	// Activity sparkline + cache bar
@@ -660,8 +683,12 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
 
 	totalTok, cachePct, extStr := computeStats(s)
-	workersLine := fmt.Sprintf("%sWorkers:%s %s%d active%s / %d total%s",
-		ansiDim, ansiReset, ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, s.TotalWorkers, extStr)
+	stalledPart := ""
+	if stalled := countStalledAgents(s); stalled > 0 {
+		stalledPart = fmt.Sprintf(" · %s%d stalled%s", ansiRed+ansiBold, stalled, ansiReset)
+	}
+	workersLine := fmt.Sprintf("%sWorkers:%s %s%d active%s%s / %d total%s",
+		ansiDim, ansiReset, ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, stalledPart, s.TotalWorkers, extStr)
 	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
 		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
 	spark := renderSparkline(s.ActivityBuckets)

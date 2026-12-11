@@ -35,7 +35,7 @@ const (
 // non-loopback ListenAddr while AllowNonLoopback is false.
 var ErrNonLoopbackBind = errors.New("refusing to bind non-loopback address without AllowNonLoopback")
 
-// Config holds all tuneable parameters for the FlightDeck web server.
+// Config holds all tuneable parameters for the BorderSquirrel web server.
 type Config struct {
 	ListenAddr            string
 	AllowNonLoopback      bool
@@ -310,9 +310,6 @@ func isLegacyStaticAssetPath(sub string) bool {
 
 func basePathHandler(basePath string, next http.Handler) http.Handler {
 	prefix := basePath + "/"
-	legacy := bsq.LegacyWebBasePath
-	legacyPrefix := legacy + "/"
-	enableLegacyAlias := basePath == bsq.DefaultWebBasePath
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -332,39 +329,6 @@ func basePathHandler(basePath string, next http.Handler) http.Handler {
 		if strings.HasPrefix(p, prefix) {
 			next.ServeHTTP(w, stripURLPrefix(r, basePath))
 			return
-		}
-		if enableLegacyAlias {
-			if p == legacy || p == legacyPrefix {
-				if r.Method != http.MethodGet && r.Method != http.MethodHead {
-					w.Header().Set("Allow", "GET, HEAD")
-					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-					return
-				}
-				target := prefix
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, target, http.StatusFound)
-				return
-			}
-			if strings.HasPrefix(p, legacyPrefix) {
-				sub := strings.TrimPrefix(p, legacy)
-				if sub == "/api" || strings.HasPrefix(sub, "/api/") || isLegacyStaticAssetPath(sub) {
-					next.ServeHTTP(w, stripURLPrefix(r, legacy))
-					return
-				}
-				if r.Method != http.MethodGet && r.Method != http.MethodHead {
-					w.Header().Set("Allow", "GET, HEAD")
-					http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-					return
-				}
-				target := basePath + sub
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, target, http.StatusFound)
-				return
-			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -503,7 +467,7 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 	pollOnce := func() {
 		if s.approvals != nil {
 			if err := s.approvals.Poll(ctx); err != nil && errLog != nil && ctx.Err() == nil {
-				fmt.Fprintf(errLog, "flightdeck web poll: %v\n", err)
+				fmt.Fprintf(errLog, "bsq web poll: %v\n", err)
 			}
 		}
 		if s.sse != nil {

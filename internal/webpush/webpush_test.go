@@ -38,19 +38,19 @@ func TestRFC8291AppendixAVector(t *testing.T) {
 	const (
 		plaintext = "When I grow up, I want to be a watermelon"
 
-		asPubB64    = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
-		asPrivB64   = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"
-		uaPubB64    = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
-		saltB64     = "DGv6ra1nlYgDCS1FRnbzlw"
-		authB64     = "BTBZMqHH6r4Tts7J_aSIgg"
-		wantECDH    = "kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs"
-		wantPRKKey  = "Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k"
-		wantIKM     = "S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg"
-		wantPRK     = "09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc"
-		wantCEK     = "oIhVW04MRdy2XN9CiKLxTg"
-		wantNONCE   = "4h_95klXJ5E_qnoN"
-		wantHeader  = "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
-		wantCipher  = "8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ"
+		asPubB64   = "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+		asPrivB64  = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"
+		uaPubB64   = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+		saltB64    = "DGv6ra1nlYgDCS1FRnbzlw"
+		authB64    = "BTBZMqHH6r4Tts7J_aSIgg"
+		wantECDH   = "kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs"
+		wantPRKKey = "Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k"
+		wantIKM    = "S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg"
+		wantPRK    = "09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc"
+		wantCEK    = "oIhVW04MRdy2XN9CiKLxTg"
+		wantNONCE  = "4h_95klXJ5E_qnoN"
+		wantHeader = "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
+		wantCipher = "8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ"
 	)
 
 	asPrivBytes := mustB64Decode(t, asPrivB64)
@@ -408,14 +408,14 @@ func TestDeclarativePayloadAndSenderBroadcast(t *testing.T) {
 	payload, err := BuildDeclarativePayload(
 		"Approval Required",
 		verboseBody,
-		"https://flightdeck.local/approvals/apr-123",
-		FlightDeckMeta{
+		"https://bsq.local/approvals/apr-123",
+		BSQMeta{
 			ApprovalID: "apr-123",
-			Session:    "FD-FlightDeck",
+			Session:    "BS-App",
 			Host:       "macbook",
 			Kind:       "exec",
 			Severity:   "high",
-			DeepLink:   "flightdeck://approvals/apr-123",
+			DeepLink:   "bsq://approvals/apr-123",
 		},
 	)
 	if err != nil {
@@ -494,7 +494,7 @@ func TestDeclarativePayloadAndSenderBroadcast(t *testing.T) {
 		VAPID:             vapid,
 		Store:             store,
 		Client:            srv.Client(),
-		Subject:           "mailto:flightdeck@localhost",
+		Subject:           "mailto:bsq@localhost",
 		endpointValidator: func(string) error { return nil },
 	}
 

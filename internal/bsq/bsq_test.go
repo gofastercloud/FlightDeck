@@ -99,7 +99,7 @@ func TestRunHookAndBlinkt(t *testing.T) {
 	if calls[2].body["mode"] != "flash" || calls[2].body["priority"] != float64(60) {
 		t.Errorf("unexpected error lease: %+v", calls[2])
 	}
-	if calls[3].method != http.MethodDelete || calls[3].path != "/v1/lease/flightdeck-FD-FlightDeck-orchestrator" {
+	if calls[3].method != http.MethodDelete || calls[3].path != "/v1/lease/bsq-FD-FlightDeck-orchestrator" {
 		t.Errorf("unexpected idle clear: %+v", calls[3])
 	}
 

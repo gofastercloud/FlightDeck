@@ -10,9 +10,9 @@ import (
 
 func TestScanClaude_AgentTeamsFullFixtureAndRender(t *testing.T) {
 	claudeDir := t.TempDir()
-	workdir := "/tmp/flightdeck-repo"
+	workdir := "/tmp/bsq-repo"
 	worktreeDir := filepath.Join(workdir, ".claude", "worktrees", "builder-1")
-	teamID := "flightdeck-team"
+	teamID := "bsq-team"
 
 	now := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
 	tsRecent := now.Add(-30 * time.Second).Format(time.RFC3339Nano)
@@ -24,7 +24,7 @@ func TestScanClaude_AgentTeamsFullFixtureAndRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	configJSON := `{
-		"name": "FlightDeck Claude Swarm",
+		"name": "BorderSquirrel Claude Swarm",
 		"description": "Deliver Agent Teams dashboard enrichment",
 		"createdAt": 1796824800000,
 		"leadAgentId": "lead-001",
@@ -145,8 +145,8 @@ func TestScanClaude_AgentTeamsFullFixtureAndRender(t *testing.T) {
 	if snap.Quota != nil {
 		t.Fatalf("expected snap.Quota == nil, got %+v", snap.Quota)
 	}
-	if snap.SwarmTitle != "FlightDeck Claude Swarm" {
-		t.Fatalf("SwarmTitle = %q, want %q", snap.SwarmTitle, "FlightDeck Claude Swarm")
+	if snap.SwarmTitle != "BorderSquirrel Claude Swarm" {
+		t.Fatalf("SwarmTitle = %q, want %q", snap.SwarmTitle, "BorderSquirrel Claude Swarm")
 	}
 	if snap.SwarmGoal != "Deliver Agent Teams dashboard enrichment" {
 		t.Fatalf("SwarmGoal = %q, want %q", snap.SwarmGoal, "Deliver Agent Teams dashboard enrichment")

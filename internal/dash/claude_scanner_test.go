@@ -13,7 +13,7 @@ func TestEncodeClaudeProjectPath(t *testing.T) {
 		in   string
 		want string
 	}{
-		{in: "/Users/dave/Code/utilities/FlightDeck", want: "-Users-dave-Code-utilities-FlightDeck"},
+		{in: "/Users/dave/Code/utilities/BorderSquirrel", want: "-Users-dave-Code-utilities-BorderSquirrel"},
 		{in: "/Users/dave/Code/my.repo_v2/", want: "-Users-dave-Code-my-repo-v2"},
 		{in: "/tmp/a.b_c/d", want: "-tmp-a-b-c-d"},
 		{in: "", want: ""},
@@ -29,7 +29,7 @@ func TestEncodeClaudeProjectPath(t *testing.T) {
 
 func TestScanClaude_MultiTurnStreamingDedupAndTokens(t *testing.T) {
 	claudeDir := t.TempDir()
-	workdir := "/Users/dave/Code/utilities/FlightDeck"
+	workdir := "/Users/dave/Code/utilities/BorderSquirrel"
 	projDir := filepath.Join(claudeDir, "projects", EncodeClaudeProjectPath(workdir))
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		t.Fatal(err)

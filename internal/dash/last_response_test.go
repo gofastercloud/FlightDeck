@@ -31,7 +31,7 @@ func TestExtractLastAssistantResponse_AgyPrefersFullAndSkipsToolTurns(t *testing
 
 	// Compact transcript.jsonl has a truncated response.
 	writeTranscriptFile(t, filepath.Join(logsDir, "transcript.jsonl"), []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-5*time.Minute) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-Alpha)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-5*time.Minute) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-Alpha)"}`,
 		`{"step_index":1,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + ts(-4*time.Minute) + `","content":"Check /Users/dave/Code/alpha"}`,
 		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(-3*time.Minute) + `","model":"gemini-4-neon-high","content":"Short truncated..."}`,
 	})
@@ -41,7 +41,7 @@ func TestExtractLastAssistantResponse_AgyPrefersFullAndSkipsToolTurns(t *testing
 	escapedWant := strings.ReplaceAll(wantMarkdown, "\n", "\\n")
 
 	writeTranscriptFile(t, filepath.Join(logsDir, "transcript_full.jsonl"), []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-5*time.Minute) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-Alpha)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-5*time.Minute) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-Alpha)"}`,
 		`{"step_index":1,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + ts(-4*time.Minute) + `","content":"Check /Users/dave/Code/alpha"}`,
 		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(-3*time.Minute) + `","model":"gemini-4-neon-high","content":"Earlier response"}`,
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(-2*time.Minute) + `","model":"gemini-4-neon-high","content":"` + escapedWant + `"}`,
@@ -56,12 +56,12 @@ func TestExtractLastAssistantResponse_AgyPrefersFullAndSkipsToolTurns(t *testing
 	// Second conversation for a different session (should not be selected).
 	otherDir := filepath.Join(brainDir, "conv-other", ".system_generated", "logs")
 	writeTranscriptFile(t, filepath.Join(otherDir, "transcript.jsonl"), []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-2*time.Minute) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-Beta)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts(-2*time.Minute) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-Beta)"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts(-1*time.Minute) + `","model":"gemini-4-neon-high","content":"Wrong session response"}`,
 	})
 
 	res, err := ExtractLastAssistantResponse(LastResponseOptions{
-		Session:   "FD-Alpha",
+		Session:   "BS-Alpha",
 		Workdir:   "/Users/dave/Code/alpha",
 		Backend:   "agy",
 		BrainDir:  brainDir,
@@ -98,7 +98,7 @@ func TestExtractLastAssistantResponse_AgyFallbackToCompactAndWorkdir(t *testing.
 	})
 
 	res, err := ExtractLastAssistantResponse(LastResponseOptions{
-		Session:   "FD-MissingSession",
+		Session:   "BS-MissingSession",
 		Workdir:   "/Users/dave/Code/myrepo",
 		Backend:   "auto",
 		BrainDir:  brainDir,
@@ -190,11 +190,11 @@ func TestExtractLastAssistantResponse_TimestampFromEntry(t *testing.T) {
 	convID := "conv-ts"
 	logsDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
 	writeAgyTranscripts(t, logsDir, []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + tsAt(0) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-TS)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + tsAt(0) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-TS)"}`,
 		`{"step_index":0,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + tsAt(1) + `","content":"Check /Users/dave/Code/tsrepo"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","created_at":"` + tsAt(5) + `","content":"hello"}`,
 	})
-	res, err := ExtractLastAssistantResponse(LastResponseOptions{Session: "FD-TS", Workdir: "/Users/dave/Code/tsrepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()})
+	res, err := ExtractLastAssistantResponse(LastResponseOptions{Session: "BS-TS", Workdir: "/Users/dave/Code/tsrepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("ExtractLastAssistantResponse: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestExtractLastAssistantResponse_TimestampFallsBackToModTime(t *testing.T) 
 	logsDir := filepath.Join(brainDir, "conv-mt", ".system_generated", "logs")
 	path := filepath.Join(logsDir, "transcript_full.jsonl")
 	writeAgyTranscripts(t, logsDir, []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-MT)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-MT)"}`,
 		`{"step_index":0,"source":"USER","type":"USER_INPUT","status":"DONE","content":"Check /Users/dave/Code/mtrepo"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","content":"no ts"}`,
 	})
@@ -217,7 +217,7 @@ func TestExtractLastAssistantResponse_TimestampFallsBackToModTime(t *testing.T) 
 	if err := os.Chtimes(path, mod, mod); err != nil {
 		t.Fatal(err)
 	}
-	res, err := ExtractLastAssistantResponse(LastResponseOptions{Session: "FD-MT", Workdir: "/Users/dave/Code/mtrepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()})
+	res, err := ExtractLastAssistantResponse(LastResponseOptions{Session: "BS-MT", Workdir: "/Users/dave/Code/mtrepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("ExtractLastAssistantResponse: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestExtractRecentChatTurns_Agy(t *testing.T) {
 	brainDir := t.TempDir()
 	logsDir := filepath.Join(brainDir, "conv-turns", ".system_generated", "logs")
 	writeAgyTranscripts(t, logsDir, []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + tsAt(0) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-T)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + tsAt(0) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-T)"}`,
 		`{"step_index":1,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + tsAt(1) + `","content":"first question /Users/dave/Code/trepo"}`,
 		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","created_at":"` + tsAt(2) + `","content":"first answer"}`,
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","created_at":"` + tsAt(3) + `","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"ls"}}]}`,
@@ -239,7 +239,7 @@ func TestExtractRecentChatTurns_Agy(t *testing.T) {
 		`{"step_index":6,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + tsAt(6) + `","content":"second question"}`,
 		`{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","created_at":"` + tsAt(7) + `","content":"second answer"}`,
 	})
-	opts := LastResponseOptions{Session: "FD-T", Workdir: "/Users/dave/Code/trepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()}
+	opts := LastResponseOptions{Session: "BS-T", Workdir: "/Users/dave/Code/trepo", Backend: "agy", BrainDir: brainDir, ClaudeDir: t.TempDir()}
 	turns, err := ExtractRecentChatTurns(opts, 20)
 	if err != nil {
 		t.Fatalf("ExtractRecentChatTurns: %v", err)
