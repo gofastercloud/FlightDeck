@@ -1233,3 +1233,20 @@ func TestCheckProjectVisibility_MixedUniformAndOffline(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectRemoteDoctorSession_PrefersManagedPrefixes(t *testing.T) {
+	bsPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"},{"session_id":"s2","label":"BS-App"}]}`)
+	if got := selectRemoteDoctorSession(bsPayload); got != "BS-App" {
+		t.Fatalf("selectRemoteDoctorSession(BS-App) = %q, want BS-App", got)
+	}
+
+	fdPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"},{"session_id":"s2","label":"FD-App"}]}`)
+	if got := selectRemoteDoctorSession(fdPayload); got != "FD-App" {
+		t.Fatalf("selectRemoteDoctorSession(FD-App) = %q, want FD-App", got)
+	}
+
+	fallbackPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"}]}`)
+	if got := selectRemoteDoctorSession(fallbackPayload); got != "plain" {
+		t.Fatalf("selectRemoteDoctorSession(fallback) = %q, want plain", got)
+	}
+}

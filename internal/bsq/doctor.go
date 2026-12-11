@@ -532,9 +532,9 @@ printf 'RACE=%%s\n' "$race_ok"
 }
 
 // selectRemoteDoctorSession parses `rex ls --json` output and chooses an
-// existing live session for doctor probes, preferring any `FD-*` session and
-// otherwise falling back to the first live session. Returns "" when no live
-// sessions exist.
+// existing live session for doctor probes, preferring any managed `BS-*` or
+// legacy `FD-*` session and otherwise falling back to the first live session.
+// Returns "" when no live sessions exist.
 func selectRemoteDoctorSession(lsOut []byte) string {
 	var resp struct {
 		Sessions []RexSessionInfo `json:"sessions"`
@@ -551,7 +551,7 @@ func selectRemoteDoctorSession(lsOut []byte) string {
 		if name == "" {
 			continue
 		}
-		if strings.HasPrefix(name, "FD-") {
+		if IsManagedSessionName(name) {
 			return name
 		}
 		if fallback == "" {
