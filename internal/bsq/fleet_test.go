@@ -2586,3 +2586,27 @@ func TestFleetSend_PropagatesLocalPermissionError(t *testing.T) {
 		t.Fatalf("FleetSend misreported permission error as session-not-found: %v", err)
 	}
 }
+
+func TestRenderFleetDash_RoleBadgesAndColors(t *testing.T) {
+	report := FleetReport{
+		Sessions: []FleetSession{
+			{Host: "local", Session: "BS-PM-demo", Project: "demo", Role: "pm", State: "waiting"},
+			{Host: "local", Session: "BS-demo", Project: "demo", Role: "orchestrator", State: "working", ActiveWorkers: 2, TotalWorkers: 2},
+			{Host: "local", Session: "cto-3", Project: "demo", Role: "cto", State: "working"},
+			{Host: "local", Session: "builder-acorn-devops", Project: "demo", Role: "worker", State: "working"},
+			{Host: "local", Session: "critic-244", Project: "demo", Role: "critic", State: "waiting"},
+			{Host: "local", Session: "builder-244", Project: "demo", Role: "worker", State: "working"},
+		},
+	}
+
+	out := RenderFleetDash(report, 120)
+	plain := stripTerminalEscapesForTest(out)
+	for _, want := range []string{"[PM]", "[CoS]", "[CTO]", "[SME:devops]", "[CRITIC]", "[BLDR]"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("RenderFleetDash missing role badge %q in:\n%s", want, plain)
+		}
+	}
+	if !strings.Contains(out, "\033[1m") {
+		t.Errorf("RenderFleetDash expected bold ANSI styling for leadership/specialists")
+	}
+}

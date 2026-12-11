@@ -124,4 +124,67 @@ func TestFleetAPI_NestedProjectSessionAgentHierarchy(t *testing.T) {
 	if p1.Project != "acorns" || p1.State != "stalled" {
 		t.Errorf("projects[1] = %+v, want acorns/stalled", p1)
 	}
+
+	// Verify role_badge metadata is populated on sessions and nested agents.
+	if p0.Sessions[0].RoleBadge == nil || p0.Sessions[0].RoleBadge.Kind != "pm" || p0.Sessions[0].RoleBadge.CSSClass != "role-pm" {
+		t.Errorf("PM session RoleBadge = %+v, want kind=pm css_class=role-pm", p0.Sessions[0].RoleBadge)
+	}
+	if p0.Sessions[1].RoleBadge == nil || p0.Sessions[1].RoleBadge.Kind != "cos" || p0.Sessions[1].RoleBadge.CSSClass != "role-cos" {
+		t.Errorf("CoS session RoleBadge = %+v, want kind=cos css_class=role-cos", p0.Sessions[1].RoleBadge)
+	}
+	if p0.Sessions[1].Agents[0].RoleBadge == nil || p0.Sessions[1].Agents[0].RoleBadge.ShortBadge != "[CTO]" {
+		t.Errorf("cto-2 RoleBadge = %+v, want [CTO]", p0.Sessions[1].Agents[0].RoleBadge)
+	}
+	if p0.Sessions[1].Agents[1].RoleBadge == nil || p0.Sessions[1].Agents[1].RoleBadge.ShortBadge != "[BLDR]" {
+		t.Errorf("pwa-polish RoleBadge = %+v, want [BLDR]", p0.Sessions[1].Agents[1].RoleBadge)
+	}
+}
+
+func TestFleetAPI_RoleBadgesAllKinds(t *testing.T) {
+	t.Parallel()
+
+	fleet := stubFleetProvider{
+		report: bsq.FleetReport{
+			Project: "bordersquirrel",
+			Sessions: []bsq.FleetSession{
+				{Host: "local", Session: "BS-bordersquirrel", Project: "bordersquirrel", Role: "orchestrator", State: "working"},
+			},
+		},
+	}
+	scanner := stubAgentScanner{
+		bySession: map[string][]FleetAgentNode{
+			"BS-bordersquirrel": {
+				{Name: "cto-3", Role: "cto", State: "working"},
+				{Name: "builder-acorn-devops", Role: "worker", State: "working"},
+				{Name: "critic-244", Role: "critic", State: "waiting"},
+				{Name: "builder-244", Role: "worker", State: "working"},
+			},
+		},
+	}
+
+	srv := NewServer(Config{Project: "bordersquirrel"}, ServerDependencies{
+		Fleet:        fleet,
+		AgentScanner: scanner,
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/fleet", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	var got FleetAPIResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	agents := got.Projects[0].Sessions[0].Agents
+	wantBadges := []string{"[CTO]", "[SME:devops]", "[CRITIC]", "[BLDR]"}
+	if len(agents) != len(wantBadges) {
+		t.Fatalf("agents len = %d, want %d", len(agents), len(wantBadges))
+	}
+	for i, want := range wantBadges {
+		if agents[i].RoleBadge == nil || agents[i].RoleBadge.ShortBadge != want {
+			t.Errorf("agents[%d].RoleBadge = %+v, want ShortBadge=%q", i, agents[i].RoleBadge, want)
+		}
+	}
 }

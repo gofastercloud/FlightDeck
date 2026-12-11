@@ -778,7 +778,7 @@
     if (s.host && s.host !== 'local') {
       titleWrap.appendChild(el('span', 'pill pill-muted', s.host));
     }
-    titleWrap.appendChild(el('span', 'pill pill-subtle', formatSessionRole(s.role)));
+    titleWrap.appendChild(renderRolePill(s.role_badge, s.role, s.session));
     summary.appendChild(titleWrap);
 
     const badgesWrap = el('div', 'fleet-summary-badges');
@@ -852,10 +852,9 @@
         for (const ag of agents) {
           const row = el('div', ag.stalled ? 'fleet-agent-row fleet-agent-stalled' : 'fleet-agent-row');
           const left = el('div', 'fleet-agent-main');
-          left.appendChild(el('span', 'fleet-agent-name', ag.name || ag.id || 'agent'));
-          if (ag.role) {
-            left.appendChild(el('span', 'pill pill-subtle', ag.role.toUpperCase()));
-          }
+          const nameClass = (ag.role_badge && ag.role_badge.bold) ? 'fleet-agent-name role-bold' : 'fleet-agent-name';
+          left.appendChild(el('span', nameClass, ag.name || ag.id || 'agent'));
+          left.appendChild(renderRolePill(ag.role_badge, ag.role, ag.name || ag.id));
           if (ag.model) {
             left.appendChild(el('span', 'fleet-agent-model', ag.model));
           }
@@ -985,6 +984,44 @@
     if (r === 'cos' || r === 'orchestrator') return 'CoS';
     if (r === 'builder' || r === 'worker') return 'Worker';
     return String(role || 'Session');
+  }
+
+  function classifyRoleFallback(rawRole, rawName) {
+    const role = String(rawRole || '').trim().toLowerCase();
+    const name = String(rawName || '').trim().toLowerCase();
+    if (role === 'pm' || name === 'pm' || name.startsWith('bs-pm-')) {
+      return { short_badge: '[PM]', css_class: 'role-pm', bold: true };
+    }
+    if (role === 'orchestrator' || role === 'cos' || role === 'chief' || name === 'coordinator' || (name.startsWith('bs-') && !name.startsWith('bs-pm-'))) {
+      return { short_badge: '[CoS]', css_class: 'role-cos', bold: true };
+    }
+    if (role === 'cto' || name === 'cto' || name.startsWith('cto-')) {
+      return { short_badge: '[CTO]', css_class: 'role-cto', bold: true };
+    }
+    const acornIdx = name.indexOf('acorn-');
+    if (acornIdx >= 0) {
+      const cartridge = name.slice(acornIdx + 'acorn-'.length).replace(/^-+|-+$/g, '');
+      return { short_badge: cartridge ? `[SME:${cartridge}]` : '[SME]', css_class: 'role-acorn-sme', bold: true };
+    }
+    if (role === 'acorn' || role === 'sme' || role === 'specialist' || role === 'acorn_sme') {
+      return { short_badge: '[SME]', css_class: 'role-acorn-sme', bold: true };
+    }
+    if (role === 'critic' || name === 'critic' || name.startsWith('critic-') || name === 'qa-builder' || name.startsWith('qa-builder-')) {
+      return { short_badge: '[CRITIC]', css_class: 'role-critic', bold: true };
+    }
+    return { short_badge: '[BLDR]', css_class: 'role-builder', bold: false };
+  }
+
+  function renderRolePill(roleBadge, fallbackRole, fallbackName) {
+    const badge = (roleBadge && roleBadge.css_class && roleBadge.short_badge)
+      ? roleBadge
+      : classifyRoleFallback(fallbackRole, fallbackName);
+    const cls = `pill role-pill ${badge.css_class}${badge.bold ? ' role-bold' : ''}`;
+    const pill = el('span', cls, badge.short_badge);
+    if (badge.label) {
+      pill.title = badge.label;
+    }
+    return pill;
   }
 
   function syncSessionPicker() {

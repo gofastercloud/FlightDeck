@@ -2243,6 +2243,53 @@ a {
   color: var(--text-muted);
 }
 
+/* Role badges */
+.role-pill {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+}
+
+.role-bold {
+  font-weight: 700;
+}
+
+.role-pm {
+  color: #c084fc;
+  background: rgba(192, 132, 252, 0.14);
+  border-color: rgba(192, 132, 252, 0.35);
+}
+
+.role-cos {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.role-cto {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.role-acorn-sme {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.role-critic {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.role-builder {
+  color: #60a5fa;
+  background: rgba(96, 165, 250, 0.12);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
 /* Browse Folders */
 .browse-folder {
   border: 1px solid var(--border);
