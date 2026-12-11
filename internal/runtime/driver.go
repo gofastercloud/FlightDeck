@@ -1,4 +1,4 @@
-// Package runtime defines the execution runtime seam for FlightDeck sessions,
+// Package runtime defines the execution runtime seam for BorderSquirrel sessions,
 // blocks, terminal I/O, and file transfers.
 package runtime
 

@@ -236,7 +236,7 @@ func TestACPPermissionBridgeWithWorktreeGrant(t *testing.T) {
 		Role:      "builder",
 		Grant:     grant,
 		Cwd:       worktree,
-		Session:   "FD-FlightDeck",
+		Session:   "BS-BorderSquirrel",
 		Forwarder: forwarder,
 	})
 
@@ -381,7 +381,7 @@ func TestACPPermissionBridgeWithWorktreeGrant(t *testing.T) {
 	if forwarder.count() != 1 {
 		t.Fatalf("forwarder called %d times, want 1 (only for in-scope write)", forwarder.count())
 	}
-	if forwarder.requests[0].Session != "FD-FlightDeck" || forwarder.requests[0].Kind != "permission" {
+	if forwarder.requests[0].Session != "BS-BorderSquirrel" || forwarder.requests[0].Kind != "permission" {
 		t.Fatalf("unexpected forwarder request: %+v", forwarder.requests[0])
 	}
 }
@@ -897,7 +897,7 @@ func TestGrantPolicyChecksAllLocations(t *testing.T) {
 	grant, err := bsq.SignWorktreeGrant(bsq.WorktreeGrant{
 		Version:      1,
 		RunID:        "run-multi",
-		Session:      "FD-test",
+		Session:      "BS-test",
 		Role:         "builder",
 		TaskID:       "t-multi",
 		AgentID:      "b-test",
@@ -1010,7 +1010,7 @@ func TestACP_DirectApprovalIPC_PermissionFlow(t *testing.T) {
 	grant, err := bsq.SignWorktreeGrant(bsq.WorktreeGrant{
 		Version:      bsq.WorktreeGrantVersion,
 		RunID:        "run-ipc",
-		Session:      "FD-acp-ipc",
+		Session:      "BS-acp-ipc",
 		Role:         "builder",
 		TaskID:       "t-ipc",
 		AgentID:      "b-ipc",
@@ -1027,7 +1027,7 @@ func TestACP_DirectApprovalIPC_PermissionFlow(t *testing.T) {
 		Role:            "builder",
 		Grant:           &grant,
 		Cwd:             root,
-		Session:         "FD-acp-ipc",
+		Session:         "BS-acp-ipc",
 		ApprovalIPC:     ipcStore,
 		ApprovalTimeout: 2 * time.Second,
 	})
@@ -1045,7 +1045,7 @@ func TestACP_DirectApprovalIPC_PermissionFlow(t *testing.T) {
 	}()
 
 	resp, err := handler(context.Background(), PermissionRequest{
-		SessionID: "FD-acp-ipc",
+		SessionID: "BS-acp-ipc",
 		ToolCall: ToolCallInfo{
 			ToolCallID: "tc-ipc-1",
 			Kind:       "edit",
