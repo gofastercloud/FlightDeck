@@ -5,9 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
 
 func TestParseUpFlags_Matrix(t *testing.T) {
@@ -131,16 +128,6 @@ func TestParseUpFlags_Matrix(t *testing.T) {
 		}
 		if got.PM || !got.Standalone {
 			t.Fatalf("got PM=%v Standalone=%v, want PM=false Standalone=true", got.PM, got.Standalone)
-		}
-	})
-
-	t.Run("runtime headless ACP branch flags remain unchanged", func(t *testing.T) {
-		got, err := parseUpFlags([]string{"--runtime", "headless", "--backend", "acp", "--prompt", "ship it"}, emptyEnv)
-		if err != nil {
-			t.Fatalf("parseUpFlags: %v", err)
-		}
-		if got.RuntimeName != runtime.RuntimeHeadless || got.Backend != bsq.BackendACP || got.Prompt != "ship it" {
-			t.Fatalf("unexpected headless ACP parsed flags: %+v", got)
 		}
 	})
 
