@@ -33,6 +33,8 @@ const (
 	OrderKindCustom = "custom"
 	// OrderKindAcorn runs an Acorn-bound declarative order.
 	OrderKindAcorn = "acorn"
+	// OrderKindTriage runs a strictly read-only PM triage scan over configured repos.
+	OrderKindTriage = "triage"
 
 	// OrderApprovalAuto indicates the order executes and publishes autonomously.
 	OrderApprovalAuto = "auto"
@@ -440,21 +442,28 @@ type AcornOrderRunRequest struct {
 
 // OrdersRunOptions configures RunOrders.
 type OrdersRunOptions struct {
-	Workdir    string
-	File       string
-	Name       string
-	All        bool
-	DueOnly    bool
-	DryRun     bool
-	Session    string
-	LedgerDir  string
-	OrgPackDir string
-	Getenv     func(string) string
-	Now        func() time.Time
-	LookPath   func(string) (string, error)
-	RunCommand func(ctx context.Context, dir string, name string, args ...string) ([]byte, error)
-	RunAcorn   func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
-	StaleAge   time.Duration
+	Workdir       string
+	File          string
+	Name          string
+	All           bool
+	DueOnly       bool
+	DryRun        bool
+	Session       string
+	LedgerDir     string
+	ApprovalsDir  string
+	OrgPackDir    string
+	Getenv        func(string) string
+	Now           func() time.Time
+	LookPath      func(string) (string, error)
+	RunCommand    func(ctx context.Context, dir string, name string, args ...string) ([]byte, error)
+	RunAcorn      func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
+	StaleAge      time.Duration
+	TriggerRepo   string
+	TriggerNumber int
+	TriggerLabel  string
+	TriggerPR     *GHPullRequest
+	Timeline      TimelineLister
+	TrustedActors []string
 }
 
 // OrderListEntry describes an order and its due state for `bsq orders list`.
@@ -527,6 +536,10 @@ func RunOrders(ctx context.Context, opts OrdersRunOptions) ([]OrderRunResult, er
 	ledgerDir := strings.TrimSpace(opts.LedgerDir)
 	if ledgerDir == "" {
 		ledgerDir = ResolveLedgerDir(workdir)
+	}
+
+	if err := verifyOrderTriggerTrust(ctx, workdir, getenv, opts); err != nil {
+		return nil, err
 	}
 
 	specs, _, _, err := LoadOrders(opts.File, workdir, getenv)
@@ -735,9 +748,152 @@ func executeOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func
 		return runCustomOrder(ctx, sp, workdir, runCmd)
 	case OrderKindAcorn:
 		return runAcornOrder(ctx, sp, workdir, getenv, opts, slotPtr)
+	case OrderKindTriage:
+		return runTriageOrder(ctx, sp, workdir, getenv, opts)
 	default:
 		return "error", "", fmt.Errorf("unsupported order kind %q", sp.Kind)
 	}
+}
+
+func verifyOrderTriggerTrust(ctx context.Context, workdir string, getenv func(string) string, opts OrdersRunOptions) error {
+	hasLabelTrigger := strings.TrimSpace(opts.TriggerLabel) != ""
+	hasPRTrigger := opts.TriggerPR != nil
+	if !hasLabelTrigger && !hasPRTrigger {
+		return nil
+	}
+	trustedActors := ResolveTrustedActors(opts.TrustedActors, workdir, getenv)
+
+	approvalsDir := strings.TrimSpace(opts.ApprovalsDir)
+	if approvalsDir == "" && strings.TrimSpace(opts.LedgerDir) != "" {
+		approvalsDir = filepath.Join(opts.LedgerDir, "approvals")
+	} else if approvalsDir == "" {
+		approvalsDir = ResolveApprovalsDir(workdir, getenv)
+	}
+
+	isApproved := func(repo string, number int, headSHA string, updatedAt time.Time) bool {
+		if approvalsDir == "" {
+			return false
+		}
+		store, err := NewApprovalIPCStore(approvalsDir, nil)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = store.Close() }()
+		ok, _, err := IsTriageApproved(store, TriageDedupKey(repo, number, headSHA, updatedAt))
+		return err == nil && ok
+	}
+
+	if hasPRTrigger {
+		decision := EvaluatePRTrustGate(*opts.TriggerPR, trustedActors)
+		if !decision.Allowed {
+			repo := strings.TrimSpace(opts.TriggerRepo)
+			if repo == "" {
+				repo = strings.TrimSpace(opts.TriggerPR.BaseRepoFullName)
+			}
+			labelOK := hasLabelTrigger && VerifyLabelActorGate(ctx, opts.Timeline, repo, opts.TriggerPR.Number, opts.TriggerLabel, trustedActors).Allowed
+			if !labelOK && !isApproved(repo, opts.TriggerPR.Number, opts.TriggerPR.HeadSHA, opts.TriggerPR.UpdatedAt) {
+				return fmt.Errorf("order dispatch blocked by PR trust gate: %s", decision.Reason)
+			}
+		}
+	}
+
+	if hasLabelTrigger {
+		repo := strings.TrimSpace(opts.TriggerRepo)
+		num := opts.TriggerNumber
+		if num <= 0 && opts.TriggerPR != nil {
+			num = opts.TriggerPR.Number
+		}
+		gate := VerifyLabelActorGate(ctx, opts.Timeline, repo, num, opts.TriggerLabel, trustedActors)
+		if !gate.Allowed {
+			var sha string
+			var updated time.Time
+			if opts.TriggerPR != nil {
+				sha = opts.TriggerPR.HeadSHA
+				updated = opts.TriggerPR.UpdatedAt
+			}
+			if !isApproved(repo, num, sha, updated) {
+				return fmt.Errorf("order dispatch blocked by label actor gate: %s", gate.Reason)
+			}
+		}
+	}
+	return nil
+}
+
+func runTriageOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func(string) string, opts OrdersRunOptions) (string, string, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return "error", "", ctx.Err()
+	}
+	repos := append([]string(nil), sp.Repos...)
+	if len(repos) == 0 {
+		if owner, repo, err := ResolveGitHubRepo(workdir); err == nil && owner != "" && repo != "" {
+			repos = []string{owner + "/" + repo}
+		}
+	}
+	if len(repos) == 0 {
+		return "ok", "triage: no repositories configured", nil
+	}
+	cfg, ok, err := ResolveGHAppConfig(workdir, getenv)
+	if err != nil || !ok {
+		return "ok", fmt.Sprintf("triage: read-only scan skipped (no GitHub App configured for %d repo(s))", len(repos)), nil
+	}
+	ts := NewGHAppTokenSource(cfg)
+	client := NewGHClient(cfg.APIBaseURL, ts.For("triage", repos...), cfg.HTTPClient)
+	trusted := ResolveTrustedActors(opts.TrustedActors, workdir, getenv)
+	ledgerDir := strings.TrimSpace(opts.LedgerDir)
+	if ledgerDir == "" {
+		ledgerDir = ResolveLedgerDir(workdir)
+	}
+	approvalsDir := strings.TrimSpace(opts.ApprovalsDir)
+	if approvalsDir == "" {
+		approvalsDir = filepath.Join(ledgerDir, "approvals")
+	}
+
+	opened := 0
+	for _, fullRepo := range repos {
+		owner, repoName, splitErr := splitOwnerRepo(fullRepo)
+		if splitErr != nil {
+			continue
+		}
+		prs, prErr := client.ListPullRequestsWithProvenance(ctx, owner, repoName, "open", 20)
+		if prErr != nil {
+			continue
+		}
+		for _, pr := range prs {
+			decision := EvaluatePRTrustGate(pr, trusted)
+			if decision.Allowed {
+				continue
+			}
+			cand := TriageCandidate{
+				Kind:              decision.Kind,
+				Repo:              fullRepo,
+				Number:            pr.Number,
+				Title:             pr.Title,
+				Body:              pr.Body,
+				URL:               pr.HTMLURL,
+				AuthorLogin:       pr.AuthorLogin,
+				AuthorType:        pr.AuthorType,
+				AuthorAssociation: pr.AuthorAssociation,
+				HeadRef:           pr.HeadRef,
+				BaseRef:           pr.BaseRef,
+				HeadSHA:           pr.HeadSHA,
+				HeadRepoFullName:  pr.HeadRepoFullName,
+				BaseRepoFullName:  pr.BaseRepoFullName,
+				IsFork:            pr.IsFork,
+				UpdatedAt:         pr.UpdatedAt,
+			}
+			res, emitErr := EmitTriageApproval(ctx, nil, cand, AssessTriageCandidate(cand, ""), TriageOptions{
+				Workdir:      workdir,
+				LedgerDir:    ledgerDir,
+				ApprovalsDir: approvalsDir,
+				Session:      opts.Session,
+				Now:          opts.Now,
+			})
+			if emitErr == nil && res.Created {
+				opened++
+			}
+		}
+	}
+	return "ok", fmt.Sprintf("triage: scanned %d repo(s), opened %d approval card(s)", len(repos), opened), nil
 }
 
 func runAcornOrder(
@@ -990,6 +1146,7 @@ func LoadOrderHistory(opts OrdersRunOptions, orderName string, limit int) ([]Ord
 	if ledgerDir == "" {
 		ledgerDir = ResolveLedgerDir(workdir)
 	}
+
 	path := filepath.Join(ledgerDir, ordersHistoryFileName)
 	f, err := os.Open(path)
 	if err != nil {

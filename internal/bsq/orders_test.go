@@ -392,3 +392,69 @@ func TestRunAcornOrderDryRunApprovalAndHistory(t *testing.T) {
 		t.Fatal("expected EventEscalationOpened to be recorded for pwa-faceid order")
 	}
 }
+
+func TestRunOrders_TrustedActorAndForkGate(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+
+	ordersPath := filepath.Join(dir, "orders.json")
+	if err := os.WriteFile(ordersPath, []byte(`[{"name":"triage-scan","kind":"triage","interval":"24h","repos":["org/repo"]}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Untrusted label actor blocks RunOrders.
+	_, err := RunOrders(context.Background(), OrdersRunOptions{
+		Workdir:       dir,
+		File:          ordersPath,
+		LedgerDir:     filepath.Join(dir, ".bsq"),
+		TriggerRepo:   "org/repo",
+		TriggerNumber: 55,
+		TriggerLabel:  "bsq:ready",
+		Timeline: stubTimelineLister{events: []TimelineEvent{
+			{Event: "labeled", CreatedAt: now, Actor: TimelineActor{Login: "external", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}},
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected untrusted label actor to block RunOrders")
+	}
+
+	// Untrusted fork PR blocks RunOrders.
+	_, err = RunOrders(context.Background(), OrdersRunOptions{
+		Workdir:     dir,
+		File:        ordersPath,
+		LedgerDir:   filepath.Join(dir, ".bsq"),
+		TriggerRepo: "org/repo",
+		TriggerPR: &GHPullRequest{
+			Number:           56,
+			HeadRepoFullName: "attacker/repo",
+			BaseRepoFullName: "org/repo",
+			IsFork:           true,
+			AuthorLogin:      "attacker",
+			AuthorType:       "User",
+		},
+	})
+	if err == nil {
+		t.Fatal("expected untrusted fork PR to block RunOrders")
+	}
+
+	// Verified trusted actor allows OrderKindTriage to run read-only.
+	res, err := RunOrders(context.Background(), OrdersRunOptions{
+		Workdir:       dir,
+		File:          ordersPath,
+		LedgerDir:     filepath.Join(dir, ".bsq"),
+		TriggerRepo:   "org/repo",
+		TriggerNumber: 55,
+		TriggerLabel:  "bsq:ready",
+		TrustedActors: []string{"trusted-dev"},
+		Timeline: stubTimelineLister{events: []TimelineEvent{
+			{Event: "labeled", CreatedAt: now, Actor: TimelineActor{Login: "trusted-dev", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}},
+		}},
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("expected trusted actor RunOrders to succeed, got %v", err)
+	}
+	if len(res) != 1 || res[0].Kind != OrderKindTriage || res[0].Status != "ok" {
+		t.Fatalf("unexpected triage order result: %+v", res)
+	}
+}
