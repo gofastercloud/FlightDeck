@@ -357,7 +357,7 @@
           <p class="section-kicker">Acorns Domain Cartridges</p>
           <h2 id="acorns-heading">Specialised domain workflows with zero-pollution isolation</h2>
           <p class="section-intro">
-            Load declarative cartridges with <code>bsq up --acorn &lt;name&gt;</code> or manage them with <code>bsq acorn list|show|check|install|verify|remove</code> and <code>bsq doctor --acorn &lt;name&gt;</code>. Each cartridge wires mechanical <code>WorktreeGrant</code> boundaries, deterministic Layer-1 gates, and a blind domain Critic without bloating your root <code>AGENTS.md</code>—and omitting <code>--acorn</code> leaves the pure software factory untouched.
+            Load any of the 7 built-in declarative cartridges (<code>devops</code>, <code>hostmaster</code>, <code>press</code>, <code>software-architect</code>, <code>studio</code>, <code>threat-model</code>, <code>web-agency</code>) with <code>bsq up --acorn &lt;name&gt;</code> or manage them with <code>bsq acorn list|show|check|install|verify|remove</code> and <code>bsq doctor --acorn &lt;name&gt;</code>. Each cartridge wires mechanical <code>WorktreeGrant</code> boundaries, deterministic Layer-1 gates, and a blind domain Critic without bloating your root <code>AGENTS.md</code>—and omitting <code>--acorn</code> leaves the pure software factory untouched.
           </p>
         </div>
 
@@ -403,6 +403,22 @@
           </article>
 
           <article class="pillar-card">
+            <span class="pillar-num">software-architect</span>
+            <h3>C4, TOGAF, SABSA &amp; MADR ADRs</h3>
+            <p>
+              Restricts writes to <code>architecture/**</code> under 4-tier monotonic standards, producing C4 diagrams, TOGAF viewpoints, SABSA trust boundaries, and MADR ADRs verified by a blind Architecture Critic and <code>bsq acorn check software-architect</code>.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">devops</span>
+            <h3>Cloud, IaC &amp; lean CI pipelines</h3>
+            <p>
+              Covers AWS, GCP, Azure, Terraform/OpenTofu, Cloudflare, Fly.io, Vercel, and Railway with lean CI + local <code>pre-push</code> hooks, rollback runbooks, Face ID gates on prod/IAM/DNS/billing mutations, and <code>bsq acorn check devops</code>.
+            </p>
+          </article>
+
+          <article class="pillar-card">
             <span class="pillar-num">third-party</span>
             <h3>Community &amp; custom Acorns</h3>
             <p>
@@ -437,7 +453,7 @@
     <section class="section section-alt reveal" id="automation" aria-labelledby="automation-heading">
       <div class="section-shell">
         <div class="section-head">
-          <p class="section-kicker">Fleet operations through v1.0.0-rc1</p>
+          <p class="section-kicker">Fleet operations through v1.0.0-rc2</p>
           <h2 id="automation-heading">Always-on loops, polyglot standards, and executive visibility</h2>
           <p class="section-intro">
             Run BorderSquirrel unattended on a local workstation or Raspberry Pi (<code>hobby-pi</code>) with native GitHub App auth (or automatic <code>gh</code> CLI fallback), 6-language standards, and instant fleet rollups.
@@ -449,7 +465,7 @@
             <span class="pillar-num">01</span>
             <h3>Proactive <code>bsq watch</code> &amp; cron <code>bsq orders</code></h3>
             <p>
-              Watches GitHub <code>check_suite.failed</code>, PR review comments, and <code>bsq:ready</code> issues via headless ACP workers and <code>bsq verify-and-land</code>. Schedule 5-field cron and Acorn-bound orders (<code>timezone</code>, <code>@daily</code>, <code>bsq orders history</code>) with native <code>systemd</code> <code>OnCalendar</code> or <code>launchd</code> calendar timers.
+              Watches GitHub <code>check_suite.failed</code>, PR review comments, and <code>bsq:ready</code> issues via headless ACP workers and <code>bsq verify-and-land</code> with fail-closed trusted-actor label/fork gates (<code>BSQ_TRUSTED_ACTORS</code>) and read-only PM triage. Schedule 5-field cron and Acorn-bound orders (<code>timezone</code>, <code>@daily</code>, <code>bsq orders history</code>) with native <code>systemd</code> <code>OnCalendar</code> or <code>launchd</code> calendar timers.
             </p>
           </article>
 
@@ -463,9 +479,9 @@
 
           <article class="pillar-card">
             <span class="pillar-num">03</span>
-            <h3><code>bsq summary</code> &amp; <code>bsq stats</code></h3>
+            <h3>Per-repo issues, <code>bsq summary</code> &amp; <code>bsq stats</code></h3>
             <p>
-              Run <code>bsq summary [N]</code> for a crisp Shipped / In Flight / Up Next executive brief across single repos or <code>--project</code> fleets, and <code>bsq stats</code> (<code>--scope repo|project|user|team</code>, <code>--since 24h|7d|30d|all</code>, <code>--json</code>) or the PWA <strong>Stats</strong> tab (<code>/api/stats</code>) for delivery, Critic rework, and token efficiency rollups.
+              Enforces per-repo issue sovereignty with <code>--all-repos</code> (<code>repo#N</code>) and mixed-visibility guardrails. Run <code>bsq summary [N]</code> for a Shipped / In Flight / Up Next brief across fleets, and <code>bsq stats</code> (<code>--scope repo|project|user|team</code>) or the PWA <strong>Stats</strong> switcher for delivery and token rollups.
             </p>
           </article>
         </div>
@@ -479,7 +495,7 @@
           <p class="section-kicker">Away from your desk</p>
           <h2 id="web-heading">Approve builds from your lock screen with Face ID</h2>
           <p class="section-intro">
-            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/bsq/</code>, with seamless <code>/flightdeck/</code> compatibility). Inspect the live <strong>Stats</strong> tab (<code>/api/stats</code>), receive Web Push notifications on security escalations or blocked prompts, review diffs, and sign off with WebAuthn Face ID / Touch ID.
+            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (mounted cleanly at <code>/bsq/</code>, with seamless <code>/flightdeck/</code> compatibility). Backed by a decoupled durable approval loop (ledger + <code>0600</code> IPC queue, <code>approvals.snapshot</code> SSE resync with zero ghost cards), it pairs a Project/Repo/User/Team <strong>Stats</strong> switcher and one-tap <strong>Status Update</strong> modal (<code>/api/summary</code>) with a CSP-safe Mermaid SVG viewer for <code>security/**</code> and <code>architecture/**</code> docs, Web Push alerts, and WebAuthn Face ID / Touch ID sign-off.
           </p>
         </div>
 
@@ -612,7 +628,7 @@ bsq up --backend claude</code></pre>
             <li class="step-card">
               <span class="step-index">02</span>
               <h3>Launch your workspace</h3>
-              <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
+              <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>BS-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
               <div class="code-block">
                 <pre><code id="qs-cmd-2">bsq up</code></pre>
                 <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy launch command">Copy</button>
@@ -645,7 +661,7 @@ bsq up --backend claude</code></pre>
                 <li><code>bsq verify-and-land</code> &amp; <code>bsq mq</code>: Bounded zero-context Critic bounce loop and bisecting merge queue across ready PRs.</li>
                 <li><code>bsq watch</code>, <code>bsq orders</code>, <code>bsq standards</code> &amp; <code>bsq lint</code>: Proactive GitHub loop, 5-field cron &amp; Acorn-bound schedules (<code>history</code>, <code>systemd</code>/<code>launchd</code> timers), unified standards analyser, and 6-language linters.</li>
                 <li><code>bsq fleet</code>: Discovers active sessions across local and remote hosts, renders the live project fleet dashboard, dispatches Fleet Board messages, and runs <code>fleet retro</code>.</li>
-                <li><code>bsq web serve</code>: Runs the Tailscale-ready PWA approval console and <strong>Stats</strong> view (<code>/api/stats</code>) with Web Push and WebAuthn biometric sign-off (mounted at <code>/bsq/</code> by default, with <code>/flightdeck/</code> compatibility).</li>
+                <li><code>bsq web serve</code>: Runs the Tailscale-ready PWA with a durable non-Rex approval loop, Project/Repo/User/Team <strong>Stats</strong> switcher, one-tap <strong>Status Update</strong> (<code>/api/summary</code>), Mermaid SVG doc viewer, Web Push, and Face ID sign-off (<code>/bsq/</code> with <code>/flightdeck/</code> compatibility).</li>
                 <li><code>bsq retro</code> &amp; <code>doctor</code>: Post-run token, cache, Critic, and compaction retrospectives plus pre-flight environment checks (<code>--acorn &lt;name&gt;</code> supported).</li>
               </ul>
             </div>

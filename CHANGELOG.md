@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc2] - 2026-12-10
+
+### Added
+- **Built-in `--acorn software-architect` Cartridge & Self-Dogfooded OSS Architecture (`#184`, PR `#188`, PR `#190`)**:
+  - Added the built-in `--acorn software-architect` domain cartridge (`C4` system/container/component diagrams, `TOGAF` viewpoints and NFRs, `SABSA` trust boundaries, and `MADR` ADRs) backed by 4-tier monotonic standards (`org > repo > user > built-in`).
+  - Added the pure-Go `bsq acorn check software-architect` Layer-1 verifier and self-dogfooded BorderSquirrel's own OSS architecture under `architecture/**`.
+- **Built-in `--acorn devops` Cartridge & Infra Standards Import (`#186`, PR `#193`)**:
+  - Added the built-in `--acorn devops` cartridge covering hyperscalers (AWS, GCP, Azure, Terraform/OpenTofu), Cloudflare (Workers, Pages, R2, D1, Queues), Fly.io/Vercel/Railway, lean GitHub Actions paired with local `pre-push` hooks, container hardening, rollback runbooks, and Face ID / human approval gates on production, IAM, DNS, and billing mutations.
+  - Added the pure-Go `bsq acorn check devops` Layer-1 verifier with optional dry-run hooks and `bsq standards init` infra/CI pattern import.
+- **PWA Experience Upgrade (`#181`, PR `#192`)**:
+  - Added a Project/Repo/User/Team stats switcher and project selector in the PWA **Stats** tab, plus `GET /api/summary` and `GET /api/v1/summary` powering a one-tap **Status Update** modal with Copy and Web Share.
+  - Expanded **Browse Documents** to inspect `security/**` threat models and `architecture/**` docs (preserving the P0.2 credential denylist and 512 KB cap) with a zero-Node, pure-vanilla CSP/XSS-safe Mermaid SVG renderer supporting light/dark themes and a raw-source toggle.
+  - Bumped the offline service worker shell cache to `bsq-shell-v8`.
+
+### Security & Hardening
+- **Trusted-Actor Label/Fork Gate & Read-Only PM Triage (`#194`, PR `#197`)**:
+  - Added a mechanical fail-closed trusted-actor label and fork gate (`BSQ_TRUSTED_ACTORS` 6-tier config, GitHub Issue/PR Timeline API verification via `GHClient` + `gh api` fallback), rejecting bots and untrusted fork or Dependabot PRs from autonomous builder/test execution.
+  - Added a strictly read-only, prompt-injection-hardened PM triage loop for external issues, external fork PRs, and Dependabot PRs that emits durable Yes/No owner approval cards (`APPROVAL_OPENED` / PWA Face ID Push & Inbox / CLI) before any label or dispatch occurs.
+
+### Changed
+- **Decoupled Non-Rex Durable Approval Loop (`#180`, PR `#189`)**:
+  - Replaced Rex PTY scraping as the primary approval path with durable `APPROVAL_OPENED` / `APPROVAL_RESOLVED` ledger events and an atomic `0600` file-backed approval IPC queue.
+  - Wired `PreToolUse` hooks and ACP `session/request_permission` directly into the durable queue with idempotent 1:1 Web Push + Inbox sync, monotonic `revision` tracking, `approvals.snapshot` SSE reconnect/`visibilitychange` resync (zero ghost cards), and Face ID WebAuthn step-up verification (demoting Rex PTY scraping to an optional legacy fallback).
+- **Per-Repo Issue Sovereignty for Multi-Repo PMs (`#187`, PR `#191`)**:
+  - Enforced per-repo GitHub Issue and Milestone ownership (`gh issue ... -R <owner>/<repo>`) with a hard privacy guardrail preventing private-repo roadmap or architecture details from leaking into public repositories.
+  - Updated `bsq up --pm` to default the `issues` pane to `--all-repos` with `repo#N` labels, added multi-repo `bsq summary` rollups, and added a mixed-visibility guardrail to PM startup and `bsq doctor`.
+- **Default Rex Session & PM Prefixes Cutover to `BS-` / `BS-PM-` (`#198`, PR `#200`)**:
+  - Switched default Rex session and PM tab prefixes from `FD-<repo>` / `FD-PM-<project>` to `BS-<repo>` / `BS-PM-<project>` (`BS-headless` for headless ACP), while preserving 100% backwards-compatible discovery, promotion, and fleet routing for live legacy `FD-*` / `FD-PM-*` sessions.
+
 ## [1.0.0-rc1] - 2026-12-10
 
 ### Changed
