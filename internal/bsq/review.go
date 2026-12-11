@@ -429,7 +429,7 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 		_, verdict, err := FindLatestCriticVerdictFile(wd)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return "review:critic", []string{"sh", "-c", "printf 'No critic verdicts found in .flightdeck/verdicts/\\n'"}, nil
+				return "review:critic", []string{"sh", "-c", "printf 'No critic verdicts found in .bsq/verdicts/\\n'"}, nil
 			}
 			return "", nil, err
 		}

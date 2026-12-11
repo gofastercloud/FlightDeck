@@ -1,6 +1,7 @@
 package bsq
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,8 +14,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
@@ -99,16 +102,20 @@ type StatsOptions struct {
 
 // StatsPR represents a normalised pull request record for stats aggregation.
 type StatsPR struct {
-	Repo      string     `json:"repo"`
-	Number    int        `json:"number"`
-	Title     string     `json:"title,omitempty"`
-	Author    string     `json:"author,omitempty"`
-	State     string     `json:"state"`
-	Additions int        `json:"additions"`
-	Deletions int        `json:"deletions"`
-	CreatedAt time.Time  `json:"created_at"`
-	MergedAt  *time.Time `json:"merged_at,omitempty"`
-	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+	Repo            string     `json:"repo"`
+	Number          int        `json:"number"`
+	Title           string     `json:"title,omitempty"`
+	Author          string     `json:"author,omitempty"`
+	State           string     `json:"state"`
+	Additions       int        `json:"additions"`
+	Deletions       int        `json:"deletions"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
+	MergedAt        *time.Time `json:"merged_at,omitempty"`
+	ClosedAt        *time.Time `json:"closed_at,omitempty"`
+	ChangesRequests int        `json:"changes_requests,omitempty"`
+	ApprovedByCTO   bool       `json:"approved_by_cto,omitempty"`
+	CriticComments  []string   `json:"critic_comments,omitempty"`
 }
 
 // StatsDelivery tracks pull request throughput and line-of-code volume.
@@ -209,6 +216,8 @@ type StatsDeps struct {
 	DiscoverFleet func(opts FleetOptions) FleetReport
 	FetchPRs      func(ctx context.Context, repo string, since *time.Time) ([]StatsPR, error)
 	GHAppConfig   *GHAppConfig
+	BrainDir      string
+	ClaudeDir     string
 }
 
 type statsTarget struct {
@@ -217,13 +226,13 @@ type statsTarget struct {
 }
 
 type statsAccumulator struct {
-	delivery       StatsDelivery
-	prsSeen        map[string]struct{}
-	mergedPRKeys   map[string]struct{}
-	verdicts       map[string][]CriticVerdict
-	codeQuality    StatsCodeQuality
-	tokens         StatsTokens
-	lsp            StatsLSP
+	delivery     StatsDelivery
+	prsSeen      map[string]struct{}
+	mergedPRKeys map[string]struct{}
+	verdicts     map[string][]CriticVerdict
+	codeQuality  StatsCodeQuality
+	tokens       StatsTokens
+	lsp          StatsLSP
 }
 
 func newStatsAccumulator() *statsAccumulator {
@@ -428,11 +437,11 @@ func (a *statsAccumulator) finalise() StatsMetrics {
 	}
 
 	tok := a.tokens
-	if tok.InputTokens > 0 {
-		tok.CacheHitRate = float64(tok.CachedTokens) / float64(tok.InputTokens)
+	if denom := tok.InputTokens + tok.CachedTokens; denom > 0 {
+		tok.CacheHitRate = float64(tok.CachedTokens) / float64(denom)
 	}
 	tok.EstCostUSD = float64(tok.EstCostMicrosUSD) / 1e6
-	totalTokens := tok.InputTokens + tok.OutputTokens
+	totalTokens := tok.InputTokens + tok.CachedTokens + tok.OutputTokens
 	if d.PRsMerged > 0 {
 		tok.TokensPerMergedPR = float64(totalTokens) / float64(d.PRsMerged)
 	}
@@ -540,6 +549,16 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	rollups := make(map[string]*statsAccumulator)
 	labels := make(map[string]string)
 
+	brainDir := strings.TrimSpace(deps.BrainDir)
+	if brainDir == "" {
+		brainDir = dash.DefaultBrainDir()
+	}
+	claudeDir := strings.TrimSpace(deps.ClaudeDir)
+	if claudeDir == "" {
+		claudeDir = dash.DefaultClaudeDir()
+	}
+	scannedWorkdirs := make(map[string]bool)
+
 	ensureRollup := func(key, label string) *statsAccumulator {
 		k := strings.TrimSpace(key)
 		if k == "" {
@@ -576,20 +595,24 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			}
 		}
 
-		// Read local Critic verdicts and ledger events if a workdir is available.
+		// Read local Critic verdicts and ledger events across workdir + git worktrees.
 		var verdicts []CriticVerdict
 		var events []ledger.Envelope
+		var allWorkdirs []string
 		if target.Workdir != "" {
-			verdicts = collectLocalCriticVerdicts(target.Workdir, sincePtr)
+			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePaths(target.Workdir)...)
+			verdicts = collectLocalCriticVerdictsForDirs(allWorkdirs, sincePtr)
 			var ledgerWarn string
-			events, ledgerWarn = collectLocalLedgerEvents(target.Workdir)
+			events, ledgerWarn = collectLocalLedgerEventsForDirs(allWorkdirs)
 			if ledgerWarn != "" {
 				report.Warnings = append(report.Warnings, ledgerWarn)
 			}
 		}
 
-		// Deduplicate Critic verdicts from disk + ledger CRITIC_VERDICT events.
+		// Deduplicate Critic verdicts from disk + ledger CRITIC_VERDICT events,
+		// then supplement with PR-history signals for PRs lacking local verdicts.
 		verdicts = mergeAndDeduplicateVerdicts(verdicts, events, sincePtr)
+		verdicts = append(verdicts, synthesizePRHistoryVerdicts(prs, verdicts, sincePtr)...)
 
 		// Build session/task/PR -> user/team attribution maps from APPROVAL_RESOLVED events.
 		userByPR := make(map[int]string)
@@ -624,6 +647,14 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			}
 		}
 
+		// Build PR -> author map from fetched PRs for user-scope fallback.
+		authorByPR := make(map[int]string)
+		for _, pr := range prs {
+			if pr.Number > 0 && strings.TrimSpace(pr.Author) != "" {
+				authorByPR[pr.Number] = strings.TrimSpace(pr.Author)
+			}
+		}
+
 		// Aggregate PRs into totals and scope rollups.
 		for _, pr := range prs {
 			if pr.Repo == "" {
@@ -654,19 +685,36 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		// Aggregate Critic verdicts into totals and scope rollups.
 		for _, v := range verdicts {
 			totalsAcc.addVerdict(repoLabel, v)
+			prNum := extractPRNumberFromTaskID(v.TaskID)
 			switch scope {
 			case StatsScopeRepo, StatsScopeProject:
 				ensureRollup(repoLabel, repoLabel).addVerdict(repoLabel, v)
 			case StatsScopeUser:
-				ukey := "local"
+				ukey := ""
+				if prNum > 0 {
+					ukey = authorByPR[prNum]
+					if ukey == "" {
+						ukey = userByPR[prNum]
+					}
+				}
+				if ukey == "" {
+					ukey = "local"
+				}
 				ensureRollup(ukey, ukey).addVerdict(repoLabel, v)
 			case StatsScopeTeam:
-				tkey := "local"
+				tkey := ""
+				if prNum > 0 {
+					tkey = teamByPR[prNum]
+				}
+				if tkey == "" {
+					tkey = "local"
+				}
 				ensureRollup(tkey, tkey).addVerdict(repoLabel, v)
 			}
 		}
 
 		// Aggregate ledger events (PR_MERGED fallback, ORDER_COMPLETED, UsageAttribution).
+		ledgerSessionsWithUsage := make(map[string]bool)
 		for _, ev := range events {
 			if !inStatsWindow(ev.TS, sincePtr) {
 				continue
@@ -691,6 +739,9 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			}
 
 			if ev.Usage != nil {
+				if sess := strings.TrimSpace(ev.Session); sess != "" {
+					ledgerSessionsWithUsage[sess] = true
+				}
 				totalsAcc.addUsage(ev.Usage)
 				if targetAcc != nil {
 					targetAcc.addUsage(ev.Usage)
@@ -749,6 +800,20 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		}
 
 		if strings.TrimSpace(target.Workdir) != "" {
+			normWD := normaliseScopePath(target.Workdir)
+			if !scannedWorkdirs[normWD] {
+				scannedWorkdirs[normWD] = true
+				txUsage := collectTranscriptUsage(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage)
+				if txUsage.InputTokens > 0 || txUsage.CachedTokens > 0 || txUsage.OutputTokens > 0 || txUsage.EstCostMicrosUSD > 0 {
+					totalsAcc.addUsage(&txUsage)
+					switch scope {
+					case StatsScopeRepo, StatsScopeProject:
+						ensureRollup(repoLabel, repoLabel).addUsage(&txUsage)
+					case StatsScopeUser, StatsScopeTeam:
+						ensureRollup("local", "local").addUsage(&txUsage)
+					}
+				}
+			}
 			if lspSum, lspErr := lsp.LoadTelemetry(target.Workdir, sincePtr); lspErr == nil && lspSum.TotalCalls > 0 {
 				totalsAcc.addLSPSummary(lspSum)
 				if scope == StatsScopeRepo || scope == StatsScopeProject {
@@ -771,8 +836,8 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		if a.Metrics.Delivery.PRsMerged != b.Metrics.Delivery.PRsMerged {
 			return a.Metrics.Delivery.PRsMerged > b.Metrics.Delivery.PRsMerged
 		}
-		tokA := a.Metrics.Tokens.InputTokens + a.Metrics.Tokens.OutputTokens
-		tokB := b.Metrics.Tokens.InputTokens + b.Metrics.Tokens.OutputTokens
+		tokA := a.Metrics.Tokens.InputTokens + a.Metrics.Tokens.CachedTokens + a.Metrics.Tokens.OutputTokens
+		tokB := b.Metrics.Tokens.InputTokens + b.Metrics.Tokens.CachedTokens + b.Metrics.Tokens.OutputTokens
 		if tokA != tokB {
 			return tokA > tokB
 		}
@@ -888,7 +953,140 @@ func defaultFetchStatsPRs(
 		return fetchStatsPRsViaGHApp(ctx, cfg, owner, repo, since)
 	}
 
-	return fetchStatsPRsViaGHCLI(ctx, fullRepo)
+	return fetchStatsPRsViaGHCLI(ctx, fullRepo, since)
+}
+
+const (
+	statsMaxPRs        = 1000
+	statsDetailWorkers = 8
+	statsGraphQLQuery  = `query($owner: String!, $repo: String!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        number
+        title
+        state
+        additions
+        deletions
+        createdAt
+        updatedAt
+        mergedAt
+        closedAt
+        author {
+          login
+        }
+        reviews(first: 30) {
+          nodes {
+            state
+          }
+        }
+        comments(first: 30) {
+          nodes {
+            body
+          }
+        }
+      }
+    }
+  }
+}`
+)
+
+type statsGraphQLResp struct {
+	Data struct {
+		Repository struct {
+			PullRequests struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []statsGraphQLPRNode `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	} `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+type statsGraphQLPRNode struct {
+	Number    int        `json:"number"`
+	Title     string     `json:"title"`
+	State     string     `json:"state"`
+	Additions int        `json:"additions"`
+	Deletions int        `json:"deletions"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+	MergedAt  *time.Time `json:"mergedAt"`
+	ClosedAt  *time.Time `json:"closedAt"`
+	Author    *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+	Reviews struct {
+		Nodes []struct {
+			State string `json:"state"`
+		} `json:"nodes"`
+	} `json:"reviews"`
+	Comments struct {
+		Nodes []struct {
+			Body string `json:"body"`
+		} `json:"nodes"`
+	} `json:"comments"`
+}
+
+func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
+	state := strings.ToUpper(strings.TrimSpace(n.State))
+	if n.MergedAt != nil && !n.MergedAt.IsZero() {
+		state = "MERGED"
+	}
+	author := ""
+	if n.Author != nil {
+		author = n.Author.Login
+	}
+	var updatedAt *time.Time
+	if !n.UpdatedAt.IsZero() {
+		t := n.UpdatedAt
+		updatedAt = &t
+	}
+	changesRequested := 0
+	for _, rev := range n.Reviews.Nodes {
+		if strings.EqualFold(strings.TrimSpace(rev.State), "CHANGES_REQUESTED") {
+			changesRequested++
+		}
+	}
+	approvedByCTO := false
+	var criticComments []string
+	for _, c := range n.Comments.Nodes {
+		body := strings.TrimSpace(c.Body)
+		if body == "" {
+			continue
+		}
+		if strings.Contains(body, "Approved by CTO") {
+			approvedByCTO = true
+		}
+		if strings.Contains(strings.ToUpper(body), "[CRITIC_VERDICT]") {
+			criticComments = append(criticComments, body)
+		}
+	}
+	return StatsPR{
+		Repo:            fullRepo,
+		Number:          n.Number,
+		Title:           n.Title,
+		Author:          author,
+		State:           state,
+		Additions:       n.Additions,
+		Deletions:       n.Deletions,
+		CreatedAt:       n.CreatedAt,
+		UpdatedAt:       updatedAt,
+		MergedAt:        n.MergedAt,
+		ClosedAt:        n.ClosedAt,
+		ChangesRequests: changesRequested,
+		ApprovedByCTO:   approvedByCTO,
+		CriticComments:  criticComments,
+	}
 }
 
 func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo string, since *time.Time) ([]StatsPR, error) {
@@ -903,10 +1101,114 @@ func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo str
 	ts := NewGHAppTokenSource(cfg)
 	tokens := ts.For("cos", repo)
 
-	listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=all&sort=updated&direction=desc&per_page=100",
-		url.PathEscape(owner), url.PathEscape(repo))
+	if prs, err := fetchStatsPRsViaGraphQLHTTP(ctx, httpClient, tokens, base, owner, repo, since); err == nil {
+		return prs, nil
+	}
 
-	var rawList []struct {
+	return fetchStatsPRsViaRESTCached(ctx, httpClient, tokens, base, owner, repo, since)
+}
+
+func fetchStatsPRsViaGraphQLHTTP(
+	ctx context.Context,
+	client *http.Client,
+	tokens TokenProvider,
+	base, owner, repo string,
+	since *time.Time,
+) ([]StatsPR, error) {
+	fullRepo := owner + "/" + repo
+	var out []StatsPR
+	var cursor *string
+
+	for len(out) < statsMaxPRs {
+		vars := map[string]any{
+			"owner": owner,
+			"repo":  repo,
+		}
+		if cursor != nil {
+			vars["cursor"] = *cursor
+		} else {
+			vars["cursor"] = nil
+		}
+		payload, err := json.Marshal(map[string]any{
+			"query":     statsGraphQLQuery,
+			"variables": vars,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		tok, err := tokens.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/graphql", bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", ghClientAcceptHeader)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", ghClientUserAgent)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("graphql HTTP %d", resp.StatusCode)
+		}
+
+		var gqlResp statsGraphQLResp
+		if err := json.Unmarshal(body, &gqlResp); err != nil {
+			return nil, err
+		}
+		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
+			return nil, errors.New(gqlResp.Errors[0].Message)
+		}
+
+		nodes := gqlResp.Data.Repository.PullRequests.Nodes
+		if len(nodes) == 0 {
+			break
+		}
+
+		reachedOlderThanSince := false
+		for _, n := range nodes {
+			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
+				reachedOlderThanSince = true
+				continue
+			}
+			out = append(out, convertGraphQLPRNode(fullRepo, n))
+			if len(out) >= statsMaxPRs {
+				break
+			}
+		}
+
+		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
+		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
+			break
+		}
+		next := pageInfo.EndCursor
+		cursor = &next
+	}
+	return out, nil
+}
+
+func fetchStatsPRsViaRESTCached(
+	ctx context.Context,
+	httpClient *http.Client,
+	tokens TokenProvider,
+	base, owner, repo string,
+	since *time.Time,
+) ([]StatsPR, error) {
+	ghClient := NewGHClient(base, tokens, httpClient)
+	fullRepo := owner + "/" + repo
+
+	type rawPR struct {
 		Number    int        `json:"number"`
 		Title     string     `json:"title"`
 		State     string     `json:"state"`
@@ -920,86 +1222,109 @@ func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo str
 			Login string `json:"login"`
 		} `json:"user"`
 	}
-	if err := ghDoJSON(ctx, httpClient, tokens, base, listPath, &rawList); err != nil {
-		return nil, err
+
+	var out []StatsPR
+	var needDetailIdx []int
+
+	for page := 1; len(out) < statsMaxPRs; page++ {
+		listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=all&sort=updated&direction=desc&per_page=100&page=%d",
+			url.PathEscape(owner), url.PathEscape(repo), page)
+		var rawList []rawPR
+		if err := ghClient.doJSON(ctx, http.MethodGet, listPath, nil, &rawList); err != nil {
+			return nil, err
+		}
+		if len(rawList) == 0 {
+			break
+		}
+
+		reachedOlderThanSince := false
+		for _, r := range rawList {
+			if since != nil && !r.UpdatedAt.IsZero() && r.UpdatedAt.Before(*since) && r.CreatedAt.Before(*since) {
+				reachedOlderThanSince = true
+				continue
+			}
+			prState := strings.ToUpper(strings.TrimSpace(r.State))
+			if r.MergedAt != nil && !r.MergedAt.IsZero() {
+				prState = "MERGED"
+			}
+			var updatedAt *time.Time
+			if !r.UpdatedAt.IsZero() {
+				t := r.UpdatedAt
+				updatedAt = &t
+			}
+			item := StatsPR{
+				Repo:      fullRepo,
+				Number:    r.Number,
+				Title:     r.Title,
+				Author:    r.User.Login,
+				State:     prState,
+				CreatedAt: r.CreatedAt,
+				UpdatedAt: updatedAt,
+				MergedAt:  r.MergedAt,
+				ClosedAt:  r.ClosedAt,
+			}
+			if r.Additions != nil && r.Deletions != nil {
+				item.Additions = *r.Additions
+				item.Deletions = *r.Deletions
+			} else {
+				needDetailIdx = append(needDetailIdx, len(out))
+			}
+			out = append(out, item)
+			if len(out) >= statsMaxPRs {
+				break
+			}
+		}
+		if reachedOlderThanSince || len(rawList) < 100 {
+			break
+		}
 	}
 
-	fullRepo := owner + "/" + repo
-	out := make([]StatsPR, 0, len(rawList))
-	for _, r := range rawList {
-		if since != nil && !r.UpdatedAt.IsZero() && r.UpdatedAt.Before(*since) && r.CreatedAt.Before(*since) {
-			continue
+	if len(needDetailIdx) > 0 {
+		workers := statsDetailWorkers
+		if len(needDetailIdx) < workers {
+			workers = len(needDetailIdx)
 		}
-		prState := strings.ToUpper(strings.TrimSpace(r.State))
-		if r.MergedAt != nil && !r.MergedAt.IsZero() {
-			prState = "MERGED"
+		jobs := make(chan int, len(needDetailIdx))
+		for _, idx := range needDetailIdx {
+			jobs <- idx
 		}
-		item := StatsPR{
-			Repo:      fullRepo,
-			Number:    r.Number,
-			Title:     r.Title,
-			Author:    r.User.Login,
-			State:     prState,
-			CreatedAt: r.CreatedAt,
-			MergedAt:  r.MergedAt,
-			ClosedAt:  r.ClosedAt,
+		close(jobs)
+
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					detailPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), out[idx].Number)
+					var detail struct {
+						Additions int `json:"additions"`
+						Deletions int `json:"deletions"`
+					}
+					if err := ghClient.doJSON(ctx, http.MethodGet, detailPath, nil, &detail); err == nil {
+						out[idx].Additions = detail.Additions
+						out[idx].Deletions = detail.Deletions
+					}
+				}
+			}()
 		}
-		if r.Additions != nil && r.Deletions != nil {
-			item.Additions = *r.Additions
-			item.Deletions = *r.Deletions
-		} else {
-			detailPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), r.Number)
-			var detail struct {
-				Additions int `json:"additions"`
-				Deletions int `json:"deletions"`
-			}
-			if err := ghDoJSON(ctx, httpClient, tokens, base, detailPath, &detail); err == nil {
-				item.Additions = detail.Additions
-				item.Deletions = detail.Deletions
-			}
-		}
-		out = append(out, item)
+		wg.Wait()
 	}
+
 	return out, nil
 }
 
-func ghDoJSON(ctx context.Context, client *http.Client, tokens TokenProvider, base, path string, out any) error {
-	tok, err := tokens.Token(ctx)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", ghClientAcceptHeader)
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("User-Agent", ghClientUserAgent)
-	req.Header.Set("X-GitHub-Api-Version", ghClientAPIVersion)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(body))
-		if len(msg) > ghClientMaxErrMsgBytes {
-			msg = msg[:ghClientMaxErrMsgBytes]
+func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Time) ([]StatsPR, error) {
+	owner, repo, err := splitOwnerRepo(fullRepo)
+	if err == nil {
+		if prs, gqlErr := fetchStatsPRsViaGHCLIGraphQL(ctx, fullRepo, owner, repo, since); gqlErr == nil {
+			return prs, nil
 		}
-		return fmt.Errorf("github API %s returned %d: %s", path, resp.StatusCode, msg)
 	}
-	return json.Unmarshal(body, out)
-}
 
-func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, error) {
 	out, err := RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}},
-		"pr", "list", "-R", fullRepo, "--state", "all", "--limit", "100",
-		"--json", "number,title,additions,deletions,author,state,createdAt,mergedAt,closedAt",
+		"pr", "list", "-R", fullRepo, "--state", "all", "--limit", "500",
+		"--json", "number,title,additions,deletions,author,state,createdAt,updatedAt,mergedAt,closedAt",
 	)
 	if err != nil {
 		return nil, err
@@ -1014,6 +1339,7 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, err
 		Deletions int        `json:"deletions"`
 		State     string     `json:"state"`
 		CreatedAt time.Time  `json:"createdAt"`
+		UpdatedAt *time.Time `json:"updatedAt"`
 		MergedAt  *time.Time `json:"mergedAt"`
 		ClosedAt  *time.Time `json:"closedAt"`
 		Author    struct {
@@ -1038,6 +1364,7 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, err
 			Additions: r.Additions,
 			Deletions: r.Deletions,
 			CreatedAt: r.CreatedAt,
+			UpdatedAt: r.UpdatedAt,
 			MergedAt:  r.MergedAt,
 			ClosedAt:  r.ClosedAt,
 		})
@@ -1045,10 +1372,73 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, err
 	return prs, nil
 }
 
+func fetchStatsPRsViaGHCLIGraphQL(ctx context.Context, fullRepo, owner, repo string, since *time.Time) ([]StatsPR, error) {
+	var out []StatsPR
+	var cursor string
+
+	for len(out) < statsMaxPRs {
+		args := []string{
+			"api", "graphql",
+			"-f", "query=" + statsGraphQLQuery,
+			"-F", "owner=" + owner,
+			"-F", "repo=" + repo,
+		}
+		if cursor != "" {
+			args = append(args, "-F", "cursor="+cursor)
+		}
+		raw, err := RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
+		if err != nil {
+			return nil, err
+		}
+		var gqlResp statsGraphQLResp
+		if err := json.Unmarshal(raw, &gqlResp); err != nil {
+			return nil, err
+		}
+		// Guard against non-GraphQL responses (e.g. test mocks returning a JSON array).
+		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
+			return nil, errors.New(gqlResp.Errors[0].Message)
+		}
+		if len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 && !bytes.Contains(raw, []byte(`"pullRequests"`)) {
+			return nil, errors.New("unexpected non-graphql response")
+		}
+
+		nodes := gqlResp.Data.Repository.PullRequests.Nodes
+		if len(nodes) == 0 {
+			break
+		}
+		reachedOlderThanSince := false
+		for _, n := range nodes {
+			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
+				reachedOlderThanSince = true
+				continue
+			}
+			out = append(out, convertGraphQLPRNode(fullRepo, n))
+			if len(out) >= statsMaxPRs {
+				break
+			}
+		}
+
+		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
+		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
+			break
+		}
+		cursor = pageInfo.EndCursor
+	}
+	return out, nil
+}
+
 func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdict {
+	return collectLocalCriticVerdictsForDirs([]string{workdir}, since)
+}
+
+func collectLocalCriticVerdictsForDirs(workdirs []string, since *time.Time) []CriticVerdict {
 	var out []CriticVerdict
-	for _, dirName := range []string{".bsq"} {
-		verdictsDir := filepath.Join(workdir, dirName, "verdicts")
+	seenFiles := make(map[string]struct{})
+	for _, wd := range workdirs {
+		if strings.TrimSpace(wd) == "" {
+			continue
+		}
+		verdictsDir := filepath.Join(wd, ".bsq", "verdicts")
 		entries, err := os.ReadDir(verdictsDir)
 		if err != nil {
 			continue
@@ -1057,7 +1447,12 @@ func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdic
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(verdictsDir, entry.Name()))
+			fullPath := filepath.Join(verdictsDir, entry.Name())
+			if _, ok := seenFiles[fullPath]; ok {
+				continue
+			}
+			seenFiles[fullPath] = struct{}{}
+			data, err := os.ReadFile(fullPath)
 			if err != nil {
 				continue
 			}
@@ -1078,12 +1473,24 @@ func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdic
 }
 
 func collectLocalLedgerEvents(workdir string) ([]ledger.Envelope, string) {
+	return collectLocalLedgerEventsForDirs([]string{workdir})
+}
+
+func collectLocalLedgerEventsForDirs(workdirs []string) ([]ledger.Envelope, string) {
 	var all []ledger.Envelope
 	seen := make(map[string]struct{})
+	seenDirs := make(map[string]struct{})
 	var warn string
 
-	for _, dirName := range []string{".bsq"} {
-		stateDir := filepath.Join(workdir, dirName)
+	for _, wd := range workdirs {
+		if strings.TrimSpace(wd) == "" {
+			continue
+		}
+		stateDir := filepath.Join(wd, ".bsq")
+		if _, ok := seenDirs[stateDir]; ok {
+			continue
+		}
+		seenDirs[stateDir] = struct{}{}
 		ledgerFile := filepath.Join(stateDir, "ledger.jsonl")
 		if _, err := os.Stat(ledgerFile); err != nil {
 			continue
@@ -1100,7 +1507,7 @@ func collectLocalLedgerEvents(workdir string) ([]ledger.Envelope, string) {
 			continue
 		}
 		for _, ev := range envs {
-			key := fmt.Sprintf("%d|%s|%s", ev.Seq, ev.TS.UTC().Format(time.RFC3339Nano), ev.Type)
+			key := fmt.Sprintf("%s|%d|%s|%s", stateDir, ev.Seq, ev.TS.UTC().Format(time.RFC3339Nano), ev.Type)
 			if _, ok := seen[key]; ok {
 				continue
 			}
@@ -1109,6 +1516,87 @@ func collectLocalLedgerEvents(workdir string) ([]ledger.Envelope, string) {
 		}
 	}
 	return all, warn
+}
+
+func synthesizePRHistoryVerdicts(prs []StatsPR, existing []CriticVerdict, since *time.Time) []CriticVerdict {
+	coveredPRs := make(map[int]bool)
+	for _, v := range existing {
+		if n := extractPRNumberFromTaskID(v.TaskID); n > 0 {
+			coveredPRs[n] = true
+		}
+	}
+
+	var out []CriticVerdict
+	for _, pr := range prs {
+		if pr.Number <= 0 || coveredPRs[pr.Number] {
+			continue
+		}
+		inWin := inStatsWindow(pr.CreatedAt, since)
+		if !inWin && pr.MergedAt != nil && !pr.MergedAt.IsZero() {
+			inWin = inStatsWindow(*pr.MergedAt, since)
+		}
+		if !inWin && pr.ClosedAt != nil && !pr.ClosedAt.IsZero() {
+			inWin = inStatsWindow(*pr.ClosedAt, since)
+		}
+		if !inWin {
+			continue
+		}
+
+		taskID := fmt.Sprintf("pr-%d", pr.Number)
+		attempt := 1
+		parsedComment := false
+		for _, body := range pr.CriticComments {
+			upper := strings.ToUpper(body)
+			if !strings.Contains(upper, "[CRITIC_VERDICT]") {
+				continue
+			}
+			var status CriticVerdictStatus
+			switch {
+			case strings.Contains(upper, "FAIL"):
+				status = VerdictFail
+			case strings.Contains(upper, "PASS"):
+				status = VerdictPass
+			}
+			if status != "" {
+				out = append(out, CriticVerdict{
+					SchemaVersion: VerdictSchemaVersion,
+					TaskID:        taskID,
+					Verdict:       status,
+					Attempt:       attempt,
+					CreatedAt:     pr.CreatedAt,
+				})
+				attempt++
+				parsedComment = true
+			}
+		}
+		if parsedComment {
+			continue
+		}
+
+		if pr.ChangesRequests == 0 && !pr.ApprovedByCTO {
+			continue
+		}
+		for i := 0; i < pr.ChangesRequests; i++ {
+			out = append(out, CriticVerdict{
+				SchemaVersion: VerdictSchemaVersion,
+				TaskID:        taskID,
+				Verdict:       VerdictFail,
+				Attempt:       attempt,
+				CreatedAt:     pr.CreatedAt,
+			})
+			attempt++
+		}
+		if pr.ApprovedByCTO || (pr.ChangesRequests > 0 && strings.EqualFold(strings.TrimSpace(pr.State), "MERGED")) {
+			out = append(out, CriticVerdict{
+				SchemaVersion: VerdictSchemaVersion,
+				TaskID:        taskID,
+				Verdict:       VerdictPass,
+				Attempt:       attempt,
+				CreatedAt:     pr.CreatedAt,
+			})
+		}
+	}
+	return out
 }
 
 func mergeAndDeduplicateVerdicts(disk []CriticVerdict, events []ledger.Envelope, since *time.Time) []CriticVerdict {
@@ -1158,6 +1646,30 @@ func inStatsWindow(ts time.Time, since *time.Time) bool {
 		return false
 	}
 	return !ts.Before(*since)
+}
+
+func extractPRNumberFromTaskID(taskID string) int {
+	s := strings.TrimSpace(taskID)
+	if s == "" {
+		return 0
+	}
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"pr-", "pr#", "#"} {
+		if strings.HasPrefix(lower, prefix) {
+			if n, err := strconv.Atoi(strings.TrimSpace(s[len(prefix):])); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	if idx := strings.LastIndex(s, "#"); idx >= 0 && idx+1 < len(s) {
+		if n, err := strconv.Atoi(strings.TrimSpace(s[idx+1:])); err == nil && n > 0 {
+			return n
+		}
+	}
+	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+		return n
+	}
+	return 0
 }
 
 func extractToolFromFindingMessage(msg string) string {
@@ -1251,7 +1763,7 @@ func FormatStatsText(r StatsReport) string {
 		b.WriteString(fmt.Sprintf("  %-26s %6s %6s %9s %7s %8s %9s\n",
 			"KEY", "MERGED", "OPENED", "NET_LOC", "BOUNCES", "TOKENS", "COST_USD"))
 		for _, row := range r.Rollups {
-			tok := row.Metrics.Tokens.InputTokens + row.Metrics.Tokens.OutputTokens
+			tok := row.Metrics.Tokens.InputTokens + row.Metrics.Tokens.CachedTokens + row.Metrics.Tokens.OutputTokens
 			b.WriteString(fmt.Sprintf("  %-26s %6d %6d %+9d %7d %8d %9.4f\n",
 				truncateStatsLabel(row.Label, 26),
 				row.Metrics.Delivery.PRsMerged,
