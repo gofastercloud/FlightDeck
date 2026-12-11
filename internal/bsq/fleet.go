@@ -1483,6 +1483,7 @@ type FleetStatusRenderOptions struct {
 	ClockSkewTolerance time.Duration // <=0 resolves via ResolveDurationConfig(nil, Workdir, EnvClockSkewTolerance, DefaultClockSkewTolerance, true, Getenv)
 	Workdir            string
 	Getenv             func(string) string
+	RateLimitResetAt   time.Time
 }
 
 func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter, clockSkewTolerance time.Duration, workdir string, getenv func(string) string) (time.Time, time.Duration, time.Duration) {
@@ -1623,6 +1624,9 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 	}
 	writeUnreachablePlain(&b, report.UnreachableHosts)
 	writeWarningsPlain(&b, report.Warnings)
+	if !opts.RateLimitResetAt.IsZero() {
+		fmt.Fprintf(&b, "GitHub: %s\n", FormatRateLimitStatus(opts.RateLimitResetAt))
+	}
 	return b.String()
 }
 
@@ -1661,6 +1665,7 @@ type FleetDashRenderOptions struct {
 	ClockSkewTolerance time.Duration
 	Workdir            string
 	Getenv             func(string) string
+	RateLimitResetAt   time.Time
 }
 
 // RenderFleetDash renders a 1-row-per-session ANSI dashboard for `flightdeck fleet dash`.
@@ -1846,6 +1851,10 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 	for _, w := range report.Warnings {
 		warnLine := truncateFleetCol("Warning: "+w, width)
 		b.WriteString(dash.ClipVisible("\033[33m"+warnLine+"\033[0m", width) + "\n")
+	}
+	if !opts.RateLimitResetAt.IsZero() {
+		rlLine := truncateFleetCol("GitHub: "+FormatRateLimitStatus(opts.RateLimitResetAt), width)
+		b.WriteString(dash.ClipVisible("\033[33m"+rlLine+"\033[0m", width) + "\n")
 	}
 	return b.String()
 }
@@ -2408,8 +2417,9 @@ func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
 
 	pollInterval := opts.Interval
 	if pollInterval <= 0 {
-		pollInterval = 5 * time.Second
+		pollInterval = DefaultFleetDashInterval
 	}
+	pollInterval = JitteredInterval(pollInterval, 0.15)
 	reconcile := opts.ReconcileInterval
 	if reconcile <= 0 {
 		reconcile = dash.DefaultReconcileInterval

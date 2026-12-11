@@ -29,6 +29,7 @@ type GHClient struct {
 	baseURL    string
 	tokens     TokenProvider
 	httpClient *http.Client
+	Cache      *GHCache
 }
 
 // NewGHClient constructs a GHClient targeting baseURL (defaulting to https://api.github.com).
@@ -44,6 +45,7 @@ func NewGHClient(baseURL string, tokens TokenProvider, httpClient *http.Client) 
 		baseURL:    base,
 		tokens:     tokens,
 		httpClient: httpClient,
+		Cache:      NewGHCache(GHCacheOptions{}),
 	}
 }
 
@@ -739,6 +741,35 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 		ctx = context.Background()
 	}
 
+	endpoint := c.baseURL + path
+	isGET := method == http.MethodGet
+	cache := c.Cache
+	now := time.Now()
+	if cache != nil && cache.now != nil {
+		now = cache.now()
+	}
+
+	var cachedEntry GHCacheEntry
+	var hasCached bool
+	if isGET && cache != nil {
+		cachedEntry, hasCached = cache.GetEntry(endpoint)
+		if rlState, blocked := cache.IsBlocked(c.baseURL, now); blocked {
+			if hasCached {
+				return decodeGHJSON(method, path, cachedEntry.Body, out)
+			}
+			return &GHRateLimitError{
+				ResetAt:    rlState.ResetAt,
+				Remaining:  rlState.Remaining,
+				Limit:      rlState.Limit,
+				RetryAfter: rlState.RetryAfter,
+				Message:    rlState.Reason,
+			}
+		}
+		if hasCached && !IsGHForceRefresh(ctx) && cache.IsFresh(cachedEntry, now) {
+			return decodeGHJSON(method, path, cachedEntry.Body, out)
+		}
+	}
+
 	tok, err := c.tokens.Token(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire GitHub token: %w", err)
@@ -753,7 +784,6 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 		bodyReader = bytes.NewReader(encoded)
 	}
 
-	endpoint := c.baseURL + path
 	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
 		return fmt.Errorf("build GitHub HTTP request: %w", err)
@@ -764,6 +794,9 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 	httpReq.Header.Set("User-Agent", ghClientUserAgent)
 	if reqBody != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	if isGET && hasCached && strings.TrimSpace(cachedEntry.ETag) != "" {
+		httpReq.Header.Set("If-None-Match", cachedEntry.ETag)
 	}
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -777,6 +810,36 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 		return fmt.Errorf("read GitHub API response (%s %s): %w", method, stripQuery(path), err)
 	}
 
+	var rlState GHRateLimitState
+	if cache != nil {
+		var isHTTPBlocked bool
+		rlState, isHTTPBlocked, _ = cache.UpdateRateLimitFromResponse(c.baseURL, resp, respBytes, now)
+		if isHTTPBlocked {
+			if isGET && hasCached {
+				return decodeGHJSON(method, path, cachedEntry.Body, out)
+			}
+			return &GHRateLimitError{
+				ResetAt:    rlState.ResetAt,
+				Remaining:  rlState.Remaining,
+				Limit:      rlState.Limit,
+				RetryAfter: rlState.RetryAfter,
+				Message:    extractGHAPIErrorMessage(respBytes),
+			}
+		}
+	}
+
+	if isGET && hasCached && resp.StatusCode == http.StatusNotModified {
+		cachedEntry.FetchedAt = now
+		if rlState.UpdatedAt.Equal(now) {
+			cachedEntry.Remaining = rlState.Remaining
+			cachedEntry.ResetAt = rlState.ResetAt
+		}
+		if cache != nil {
+			_ = cache.PutEntry(endpoint, cachedEntry)
+		}
+		return decodeGHJSON(method, path, cachedEntry.Body, out)
+	}
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := extractGHAPIErrorMessage(respBytes)
 		if msg == "" {
@@ -785,8 +848,24 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 		return fmt.Errorf("GitHub API %s %s failed with HTTP %d: %s", method, stripQuery(path), resp.StatusCode, msg)
 	}
 
-	if out != nil && len(bytes.TrimSpace(respBytes)) > 0 {
-		if err := json.Unmarshal(respBytes, out); err != nil {
+	if isGET && cache != nil {
+		_ = cache.PutEntry(endpoint, GHCacheEntry{
+			URL:        endpoint,
+			ETag:       strings.TrimSpace(resp.Header.Get("ETag")),
+			Body:       respBytes,
+			FetchedAt:  now,
+			StatusCode: resp.StatusCode,
+			Remaining:  rlState.Remaining,
+			ResetAt:    rlState.ResetAt,
+		})
+	}
+
+	return decodeGHJSON(method, path, respBytes, out)
+}
+
+func decodeGHJSON(method, path string, raw []byte, out any) error {
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
 			return fmt.Errorf("decode GitHub API response (%s %s): %w", method, stripQuery(path), err)
 		}
 	}

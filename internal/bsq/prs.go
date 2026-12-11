@@ -66,9 +66,10 @@ type PRItem struct {
 
 // RepoPRs holds the fetched PRs (or error) for a single owner/repo.
 type RepoPRs struct {
-	Repo string
-	PRs  []PRItem
-	Err  string
+	Repo             string
+	PRs              []PRItem
+	Err              string
+	RateLimitResetAt time.Time
 }
 
 // PRFetcher retrieves open PRs for a repo (injectable for tests).
@@ -77,10 +78,14 @@ type PRFetcher func(repo string) ([]PRItem, error)
 // DefaultPRFetcher fetches open and recently merged pull requests using the
 // configured GitHub App when present, falling back to `gh pr list` otherwise.
 func DefaultPRFetcher(repo string) ([]PRItem, error) {
+	return defaultPRFetcherWithContext(context.Background(), repo)
+}
+
+func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]PRItem, error) {
 	if cfg, ok, err := ResolveGHAppConfig("", nil); err != nil {
 		return nil, err
 	} else if ok {
-		return fetchPRsViaGHApp(context.Background(), cfg, repo)
+		return fetchPRsViaGHApp(ctx, cfg, repo)
 	}
 
 	openPRs, err := fetchPRList(
@@ -511,8 +516,12 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 		width = 80
 	}
 	total := 0
+	var rateLimitReset time.Time
 	for _, r := range results {
-		if r.Err != "" {
+		if !r.RateLimitResetAt.IsZero() && (rateLimitReset.IsZero() || r.RateLimitResetAt.After(rateLimitReset)) {
+			rateLimitReset = r.RateLimitResetAt
+		}
+		if r.Err != "" && len(r.PRs) == 0 {
 			continue
 		}
 		for _, pr := range r.PRs {
@@ -535,6 +544,9 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
 	}
 	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
+	if !rateLimitReset.IsZero() {
+		fmt.Fprintf(&b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
+	}
 
 	if len(results) == 0 {
 		b.WriteString(trunc("No repo configured. Pass owner/repo args or set BSQ_REPOS.", width) + "\n")
@@ -543,8 +555,12 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 
 	for _, r := range results {
 		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
-		if r.Err != "" {
-			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
+		if r.Err != "" && len(r.PRs) == 0 {
+			if !r.RateLimitResetAt.IsZero() {
+				fmt.Fprintf(&b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(r.RateLimitResetAt), maxInt(1, width-2)))
+			} else {
+				fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
+			}
 			continue
 		}
 		visible := make([]PRItem, 0, len(r.PRs))
@@ -672,11 +688,9 @@ func detectPRBoardWidth() int {
 // If repos is empty and detectRepos is non-nil, it re-probes on each refresh
 // so greenfield repos appear automatically once a GitHub remote is configured.
 func RunPRBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
-	if fetcher == nil {
-		fetcher = DefaultPRFetcher
-	}
+	useDefaultFetcher := fetcher == nil
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = DefaultPRsPoll
 	}
 
 	if !once {
@@ -684,21 +698,43 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
 	}
 
-	renderOnce := func() {
+	lastPRs := make(map[string][]PRItem)
+	renderOnce := func(force bool) {
 		currentRepos := repos
 		if len(currentRepos) == 0 && detectRepos != nil {
 			currentRepos = detectRepos()
 		}
 		workdir, _ := os.Getwd()
+		ctx := context.Background()
+		if force {
+			ctx = WithGHForceRefresh(ctx)
+		}
 		var results []RepoPRs
 		for _, repo := range currentRepos {
-			prs, err := fetcher(repo)
+			var prs []PRItem
+			var err error
+			if useDefaultFetcher {
+				prs, err = defaultPRFetcherWithContext(ctx, repo)
+			} else {
+				prs, err = fetcher(repo)
+			}
 			if err == nil {
 				prs = EnrichPRsWithTelemetry(workdir, prs)
+				lastPRs[repo] = prs
 			}
 			res := RepoPRs{Repo: repo, PRs: prs}
+			if st, blocked := CurrentGHRateLimitStatus(""); blocked {
+				res.RateLimitResetAt = st.ResetAt
+			}
 			if err != nil {
-				res.Err = err.Error()
+				if rlErr, ok := IsGHRateLimitError(err); ok {
+					res.RateLimitResetAt = rlErr.ResetAt
+				}
+				if prev, ok := lastPRs[repo]; ok && len(prev) > 0 && !res.RateLimitResetAt.IsZero() {
+					res.PRs = prev
+				} else {
+					res.Err = err.Error()
+				}
 			}
 			results = append(results, res)
 		}
@@ -708,7 +744,7 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 		_, _ = fmt.Fprint(out, RenderPRBoardWithWidth(results, time.Now(), detectPRBoardWidth()))
 	}
 
-	renderOnce()
+	renderOnce(false)
 	if once {
 		return
 	}
@@ -716,8 +752,8 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	keyCh := startKeyReader()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(JitteredInterval(interval, 0.15))
+	defer timer.Stop()
 
 	for {
 		select {
@@ -725,11 +761,18 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 			return
 		case k := <-keyCh:
 			if k == 'r' || k == 'R' {
-				renderOnce()
-				ticker.Reset(interval)
+				renderOnce(true)
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(JitteredInterval(interval, 0.15))
 			}
-		case <-ticker.C:
-			renderOnce()
+		case <-timer.C:
+			renderOnce(false)
+			timer.Reset(JitteredInterval(interval, 0.15))
 		}
 	}
 }

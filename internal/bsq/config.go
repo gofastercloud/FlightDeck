@@ -308,12 +308,20 @@ const (
 	// DefaultAllowWildcardBind is the default wildcard-bind policy behaviour.
 	DefaultAllowWildcardBind = false
 
-	// --- PM Workspace UX: Issues Pane ---
+	// --- PM Workspace UX: PRs & Issues Panes ---
+
+	// EnvPRsPoll configures the refresh polling interval for `bsq prs`.
+	EnvPRsPoll = "BSQ_PRS_POLL"
+	// DefaultPRsPoll is the default polling interval for `bsq prs`.
+	DefaultPRsPoll = 90 * time.Second
 
 	// EnvIssuesPoll configures the refresh polling interval for `bsq issues`.
 	EnvIssuesPoll = "BSQ_ISSUES_POLL"
 	// DefaultIssuesPoll is the default polling interval for `bsq issues`.
-	DefaultIssuesPoll = 30 * time.Second
+	DefaultIssuesPoll = 90 * time.Second
+
+	// DefaultFleetDashInterval is the default polling interval for `bsq fleet dash`.
+	DefaultFleetDashInterval = 15 * time.Second
 
 	// EnvIssuesLimit configures the maximum number of open issues fetched per repository.
 	EnvIssuesLimit = "BSQ_ISSUES_LIMIT"
