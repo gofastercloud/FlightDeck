@@ -4,7 +4,7 @@
 
 A single, zero-dependency Go binary for running AI coding agents in a persistent 4-pane [Rex](https://www.superlogical.com/rex/docs) workspace, with first-class support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `BSQ_BACKEND=claude`).
 
-**Site:** [bordersquirrel.io](https://bordersquirrel.io/)
+**Site:** [bordersquirrel.io](https://bordersquirrel.io/) · **Constitution:** [CONSTITUTION.md](CONSTITUTION.md)
 
 ---
 
@@ -238,6 +238,7 @@ Key environment variables include `BSQ_BACKEND` (`agy`), `BSQ_MERGE_POLICY` (`au
 
 ## Contributing & Security
 
+- Guiding principles & governance — see the [BorderSquirrel Constitution](CONSTITUTION.md).
 - Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 - To report a security issue, see [SECURITY.md](SECURITY.md).
 
