@@ -776,7 +776,7 @@ func resolveStatsTargets(
 
 	if scope == StatsScopeProject {
 		if project == "" {
-			return nil, nil, errors.New("--scope project requires a project (--project, BSQ_PROJECT, FLIGHTDECK_PROJECT, or .bsq.env)")
+			return nil, nil, errors.New("--scope project requires a project (--project, BSQ_PROJECT, or .bsq.env)")
 		}
 		fleet := discoverFleet(FleetOptions{Project: project})
 		for _, uh := range fleet.UnreachableHosts {
@@ -1017,7 +1017,7 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, err
 
 func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdict {
 	var out []CriticVerdict
-	for _, dirName := range []string{".bsq", ".flightdeck"} {
+	for _, dirName := range []string{".bsq"} {
 		verdictsDir := filepath.Join(workdir, dirName, "verdicts")
 		entries, err := os.ReadDir(verdictsDir)
 		if err != nil {
@@ -1052,7 +1052,7 @@ func collectLocalLedgerEvents(workdir string) ([]ledger.Envelope, string) {
 	seen := make(map[string]struct{})
 	var warn string
 
-	for _, dirName := range []string{".bsq", ".flightdeck"} {
+	for _, dirName := range []string{".bsq"} {
 		stateDir := filepath.Join(workdir, dirName)
 		ledgerFile := filepath.Join(stateDir, "ledger.jsonl")
 		if _, err := os.Stat(ledgerFile); err != nil {
@@ -1156,7 +1156,7 @@ func isLintCommand(cmd string) bool {
 }
 
 func isTestCommand(cmd string) bool {
-	for _, kw := range []string{"go test", "pytest", "npm test", "vitest", "jest", "cargo test", "unittest", "test.sh", "bsq tests", "flightdeck tests"} {
+	for _, kw := range []string{"go test", "pytest", "npm test", "vitest", "jest", "cargo test", "unittest", "test.sh", "bsq tests"} {
 		if strings.Contains(cmd, kw) {
 			return true
 		}

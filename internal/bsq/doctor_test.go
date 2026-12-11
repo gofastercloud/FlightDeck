@@ -67,7 +67,7 @@ func setupValidDoctorHome(t *testing.T, symlinkSkill bool) (string, string) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "hooks.json"), []byte(hooks), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "rules", "flightdeck-cos.md"), []byte("# CoS rules\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "rules", "bsq-cos.md"), []byte("# CoS rules\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -217,7 +217,7 @@ func TestRunDoctorFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Empty rules file should FAIL.
-	if err := os.WriteFile(filepath.Join(cfgDir, "rules", "flightdeck-cos.md"), []byte("   \n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "rules", "bsq-cos.md"), []byte("   \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -254,8 +254,8 @@ func TestRunDoctorFailures(t *testing.T) {
 	if byName["hooks.json"].Status != CheckFail || !strings.Contains(byName["hooks.json"].Detail, "Stop") {
 		t.Errorf("expected hooks.json FAIL listing Stop, got %+v", byName["hooks.json"])
 	}
-	if byName["flightdeck-cos.md"].Status != CheckFail {
-		t.Errorf("expected flightdeck-cos.md FAIL, got %+v", byName["flightdeck-cos.md"])
+	if byName["bsq-cos.md"].Status != CheckFail {
+		t.Errorf("expected bsq-cos.md FAIL, got %+v", byName["bsq-cos.md"])
 	}
 }
 
@@ -286,7 +286,7 @@ func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
 	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settings), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(claudeDir, "flightdeck-cos.md"), []byte("# Claude CoS rules\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(claudeDir, "bsq-cos.md"), []byte("# Claude CoS rules\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -595,7 +595,7 @@ func TestRunRemoteDoctorWarningsAndFailures(t *testing.T) {
 	for _, r := range results {
 		byName[r.Name] = r
 	}
-	for _, failName := range []string{"rex-api-version", "rex-fs-block", "flightdeck-remote", "agent-backend", "git-merge-tree"} {
+	for _, failName := range []string{"rex-api-version", "rex-fs-block", "bsq-remote", "agent-backend", "git-merge-tree"} {
 		if byName[failName].Status != CheckFail {
 			t.Errorf("expected %s FAIL, got %+v", failName, byName[failName])
 		}
@@ -891,8 +891,8 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 		if !strings.Contains(baseScript, `export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"`) {
 			t.Errorf("base probe script missing PATH prepend: %s", baseScript)
 		}
-		if !strings.Contains(baseScript, `command -v bsq 2>/dev/null || command -v flightdeck 2>/dev/null || true`) {
-			t.Errorf("base probe script missing bsq->flightdeck fallback: %s", baseScript)
+		if !strings.Contains(baseScript, `command -v bsq 2>/dev/null || true`) {
+			t.Errorf("base probe script missing bsq check: %s", baseScript)
 		}
 		if strings.Contains(baseScript, "go run -race") {
 			t.Errorf("base probe script must not run go run -race")
@@ -934,8 +934,8 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 		for _, r := range results {
 			byName[r.Name] = r
 		}
-		if byName["flightdeck-remote"].Status != CheckPass {
-			t.Errorf("expected flightdeck-remote PASS, got %+v", byName["flightdeck-remote"])
+		if byName["bsq-remote"].Status != CheckPass {
+			t.Errorf("expected bsq-remote PASS, got %+v", byName["bsq-remote"])
 		}
 		if byName["go-race"].Status != CheckWarn {
 			t.Errorf("expected go-race WARN, got %+v", byName["go-race"])
@@ -982,7 +982,7 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("flightdeck-remote failure mentions bsq/flightdeck", func(t *testing.T) {
+	t.Run("bsq-remote failure mentions bsq", func(t *testing.T) {
 		t.Parallel()
 
 		results := RunRemoteDoctor(RemoteDoctorOptions{
@@ -992,14 +992,14 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 			},
 		})
 		for _, r := range results {
-			if r.Name == "flightdeck-remote" {
-				if r.Status != CheckFail || !strings.Contains(r.Detail, "bsq/flightdeck binary missing on remote host") {
-					t.Fatalf("unexpected flightdeck-remote result: %+v", r)
+			if r.Name == "bsq-remote" {
+				if r.Status != CheckFail || !strings.Contains(r.Detail, "bsq binary missing on remote host") {
+					t.Fatalf("unexpected bsq-remote result: %+v", r)
 				}
 				return
 			}
 		}
-		t.Fatalf("flightdeck-remote check missing from results")
+		t.Fatalf("bsq-remote check missing from results")
 	})
 
 	t.Run("parses ls --json and targets live session instead of _fd_rpc", func(t *testing.T) {
@@ -1016,9 +1016,9 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 				wantSession: "devops",
 			},
 			{
-				name:        "prefers FD-* session over non-FD session",
-				lsJSON:      `{"sessions":[{"session_id":"sess-1","label":"devops"},{"session_id":"sess-2","label":"FD-main"}]}`,
-				wantSession: "FD-main",
+				name:        "prefers BS-* session over non-BS session",
+				lsJSON:      `{"sessions":[{"session_id":"sess-1","label":"devops"},{"session_id":"sess-2","label":"BS-main"}]}`,
+				wantSession: "BS-main",
 			},
 		}
 
@@ -1240,9 +1240,9 @@ func TestSelectRemoteDoctorSession_PrefersManagedPrefixes(t *testing.T) {
 		t.Fatalf("selectRemoteDoctorSession(BS-App) = %q, want BS-App", got)
 	}
 
-	fdPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"},{"session_id":"s2","label":"FD-App"}]}`)
-	if got := selectRemoteDoctorSession(fdPayload); got != "FD-App" {
-		t.Fatalf("selectRemoteDoctorSession(FD-App) = %q, want FD-App", got)
+	fdPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"},{"session_id":"s2","label":"BS-App"}]}`)
+	if got := selectRemoteDoctorSession(fdPayload); got != "BS-App" {
+		t.Fatalf("selectRemoteDoctorSession(BS-App) = %q, want BS-App", got)
 	}
 
 	fallbackPayload := []byte(`{"sessions":[{"session_id":"s1","label":"plain"}]}`)
@@ -1260,11 +1260,11 @@ func TestCheckRepoEnvFile(t *testing.T) {
 
 	t.Run("legacy-only emits CheckWarn with bsq.env hint", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_PROJECT=alpha\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_PROJECT=alpha\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		res := checkRepoEnvFile(dir)
-		if len(res) != 1 || res[0].Status != CheckWarn || !strings.Contains(res[0].Detail, "bsq.env") || !strings.Contains(res[0].Detail, ".flightdeck.env") {
+		if len(res) != 1 || res[0].Status != CheckWarn || !strings.Contains(res[0].Detail, "bsq.env") || !strings.Contains(res[0].Detail, ".bsq.env") {
 			t.Fatalf("unexpected legacy check result: %+v", res)
 		}
 	})
@@ -1323,5 +1323,64 @@ func TestDoctorGHAuthOptionalWithGHApp(t *testing.T) {
 	}
 	if byName["gh auth"].Status != CheckPass || !strings.Contains(byName["gh auth"].Detail, "GitHub App") {
 		t.Fatalf("expected gh auth CheckPass with GitHub App detail, got %+v", byName["gh auth"])
+	}
+}
+
+func TestDoctorLegacyPathsCheck(t *testing.T) {
+	home := t.TempDir()
+	xdgConfig := filepath.Join(home, ".config")
+	xdgState := filepath.Join(home, ".local", "state")
+	workdir := t.TempDir()
+
+	getenv := func(k string) string {
+		switch k {
+		case "HOME":
+			return home
+		case "XDG_CONFIG_HOME":
+			return xdgConfig
+		case "XDG_STATE_HOME":
+			return xdgState
+		default:
+			return ""
+		}
+	}
+
+	// Clean home and workdir -> no legacy-paths warning.
+	if res := legacyCleanupCheck(home, xdgConfig, workdir, getenv); len(res) != 0 {
+		t.Fatalf("expected no legacy-paths check when clean, got %+v", res)
+	}
+
+	// Populate legacy rule, state, config, and repo paths.
+	rulePath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md")
+	if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rulePath, []byte("legacy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(xdgState, "flightdeck"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(xdgConfig, "flightdeck"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(workdir, ".flightdeck"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("X=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, ".env.flightdeck"), []byte("export X=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res := legacyCleanupCheck(home, xdgConfig, workdir, getenv)
+	if len(res) != 1 || res[0].Name != "legacy-paths" || res[0].Status != CheckWarn {
+		t.Fatalf("expected 1 CheckWarn legacy-paths result, got %+v", res)
+	}
+	for _, want := range []string{"flightdeck-cos.md", ".flightdeck.env", ".env.flightdeck", "bsq install"} {
+		if !strings.Contains(res[0].Detail, want) {
+			t.Errorf("legacy-paths detail missing %q: %s", want, res[0].Detail)
+		}
 	}
 }

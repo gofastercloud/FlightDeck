@@ -109,7 +109,7 @@ type ResolveDetails struct {
 // or host state directory.
 func ResolveApprovalsDir(workdir string, getenv func(string) string) string {
 	if getenv != nil {
-		if envDir := strings.TrimSpace(LookupEnvDual(getenv, "FLIGHTDECK_APPROVALS_DIR")); envDir != "" {
+		if envDir := strings.TrimSpace(LookupEnv(getenv, "BSQ_APPROVALS_DIR")); envDir != "" {
 			return envDir
 		}
 	}

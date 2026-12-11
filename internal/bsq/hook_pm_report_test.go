@@ -59,8 +59,8 @@ func setTestCursor(t *testing.T, boardsDir, project, session string, seq int64) 
 
 func runStopHookForTest(t *testing.T, payload string, env map[string]string, deps hookDeps) map[string]string {
 	t.Helper()
-	if _, ok := env["FLIGHTDECK_NATIVE_OSC7501"]; !ok {
-		env["FLIGHTDECK_NATIVE_OSC7501"] = "1"
+	if _, ok := env["BSQ_NATIVE_OSC7501"]; !ok {
+		env["BSQ_NATIVE_OSC7501"] = "1"
 	}
 	if deps.brainDir == "" {
 		deps.brainDir = t.TempDir()
@@ -91,14 +91,14 @@ func TestPMReportReminder_AgyAndClaudeBackends(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			boardsDir := t.TempDir()
 			hooksDir := t.TempDir()
-			msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] Implement PR 2", now.Add(-20*time.Minute))
+			msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] Implement PR 2", now.Add(-20*time.Minute))
 			setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
 			resp := runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, map[string]string{
-				"FLIGHTDECK_ROLE":    "orchestrator",
-				"FLIGHTDECK_PROJECT": "alpha",
-				"FLIGHTDECK_SESSION": "FD-Repo",
-				"FLIGHTDECK_BACKEND": tc.backend,
+				"BSQ_ROLE":    "orchestrator",
+				"BSQ_PROJECT": "alpha",
+				"BSQ_SESSION": "FD-Repo",
+				"BSQ_BACKEND": tc.backend,
 			}, hookDeps{
 				boardsDir: boardsDir,
 				hooksDir:  hooksDir,
@@ -121,14 +121,14 @@ func TestPMReportReminder_UnreadDispatchDoesNotTrigger(t *testing.T) {
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
 
-	msg1 := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[status] hello", now.Add(-30*time.Minute))
-	_ = appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] unread task", now.Add(-5*time.Minute))
+	msg1 := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[status] hello", now.Add(-30*time.Minute))
+	_ = appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] unread task", now.Add(-5*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg1.Seq)
 
 	resp := runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_PROJECT": "alpha",
-		"FLIGHTDECK_SESSION": "FD-Repo",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_PROJECT": "alpha",
+		"BSQ_SESSION": "FD-Repo",
 	}, hookDeps{
 		boardsDir: boardsDir,
 		hooksDir:  hooksDir,
@@ -148,14 +148,14 @@ func TestPMReportReminder_DoneOrBlockedClearsAndNewDispatchTriggers(t *testing.T
 		t.Run(replyTag, func(t *testing.T) {
 			boardsDir := t.TempDir()
 			hooksDir := t.TempDir()
-			d1 := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] first task", now.Add(-30*time.Minute))
-			_ = appendBoardMsgAt(t, boardsDir, "alpha", "FD-Repo", "FD-PM-alpha", replyTag+" handled", now.Add(-20*time.Minute))
+			d1 := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] first task", now.Add(-30*time.Minute))
+			_ = appendBoardMsgAt(t, boardsDir, "alpha", "FD-Repo", "BS-PM-alpha", replyTag+" handled", now.Add(-20*time.Minute))
 			setTestCursor(t, boardsDir, "alpha", "FD-Repo", d1.Seq)
 
 			env := map[string]string{
-				"FLIGHTDECK_ROLE":    "orchestrator",
-				"FLIGHTDECK_PROJECT": "alpha",
-				"FLIGHTDECK_SESSION": "FD-Repo",
+				"BSQ_ROLE":    "orchestrator",
+				"BSQ_PROJECT": "alpha",
+				"BSQ_SESSION": "FD-Repo",
 			}
 			deps := hookDeps{
 				boardsDir: boardsDir,
@@ -170,7 +170,7 @@ func TestPMReportReminder_DoneOrBlockedClearsAndNewDispatchTriggers(t *testing.T
 			}
 
 			// New dispatch after the closed one should trigger a reminder for the new seq.
-			d2 := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "@all", "[dispatch] second task", now.Add(-5*time.Minute))
+			d2 := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "@all", "[dispatch] second task", now.Add(-5*time.Minute))
 			setTestCursor(t, boardsDir, "alpha", "FD-Repo", d2.Seq)
 
 			resp = runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, env, deps)
@@ -185,13 +185,13 @@ func TestPMReportReminder_LoopGuardsAndNonDoneStops(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
-	msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] work", now.Add(-20*time.Minute))
+	msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] work", now.Add(-20*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_PROJECT": "alpha",
-		"FLIGHTDECK_SESSION": "FD-Repo",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_PROJECT": "alpha",
+		"BSQ_SESSION": "FD-Repo",
 	}
 	deps := hookDeps{
 		boardsDir: boardsDir,
@@ -220,13 +220,13 @@ func TestPMReportReminder_ActiveWorkersAndStatusReset(t *testing.T) {
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
 
-	msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] build feature", base.Add(-10*time.Minute))
+	msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] build feature", base.Add(-10*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_PROJECT": "alpha",
-		"FLIGHTDECK_SESSION": "FD-Repo",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_PROJECT": "alpha",
+		"BSQ_SESSION": "FD-Repo",
 	}
 	deps := hookDeps{
 		boardsDir: boardsDir,
@@ -245,7 +245,7 @@ func TestPMReportReminder_ActiveWorkersAndStatusReset(t *testing.T) {
 	}
 
 	// Outbound [status] at base-2m resets progress clock; advancing now to base+10m (12m since status) still suppresses.
-	_ = appendBoardMsgAt(t, boardsDir, "alpha", "FD-Repo", "FD-PM-alpha", "[status] building", base.Add(-2*time.Minute))
+	_ = appendBoardMsgAt(t, boardsDir, "alpha", "FD-Repo", "BS-PM-alpha", "[status] building", base.Add(-2*time.Minute))
 	now = base.Add(10 * time.Minute)
 	resp = runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, env, deps)
 	if len(resp) != 0 {
@@ -266,13 +266,13 @@ func TestPMReportReminder_CooldownAndZeroOverride(t *testing.T) {
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
 
-	msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] task", base.Add(-20*time.Minute))
+	msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] task", base.Add(-20*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_PROJECT": "alpha",
-		"FLIGHTDECK_SESSION": "FD-Repo",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_PROJECT": "alpha",
+		"BSQ_SESSION": "FD-Repo",
 	}
 	deps := hookDeps{
 		boardsDir: boardsDir,
@@ -301,8 +301,8 @@ func TestPMReportReminder_CooldownAndZeroOverride(t *testing.T) {
 		t.Fatalf("expected reminder after cooldown elapsed, got %v", resp)
 	}
 
-	// Setting FLIGHTDECK_PM_REPORT_COOLDOWN=0s disables cooldown for immediate repeat.
-	env["FLIGHTDECK_PM_REPORT_COOLDOWN"] = "0s"
+	// Setting BSQ_PM_REPORT_COOLDOWN=0s disables cooldown for immediate repeat.
+	env["BSQ_PM_REPORT_COOLDOWN"] = "0s"
 	resp = runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, env, deps)
 	if resp["decision"] != "continue" {
 		t.Fatalf("expected immediate repeat with 0s cooldown, got %v", resp)
@@ -315,12 +315,12 @@ func TestPMReportReminder_ConfigEnvAndDotEnvPrecedence(t *testing.T) {
 	hooksDir := t.TempDir()
 	workdir := t.TempDir()
 
-	msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] task", now.Add(-20*time.Minute))
+	msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] task", now.Add(-20*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
-	// .flightdeck.env disables reminder via cwd in stdin payload.
-	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("FLIGHTDECK_PM_REPORT_REMINDER=false\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	// bsq.env disables reminder via cwd in stdin payload.
+	if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_PM_REPORT_REMINDER=false\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	payloadBytes, _ := json.Marshal(map[string]any{
 		"terminationReason": "NO_TOOL_CALL",
@@ -333,31 +333,31 @@ func TestPMReportReminder_ConfigEnvAndDotEnvPrecedence(t *testing.T) {
 	}
 
 	resp := runStopHookForTest(t, string(payloadBytes), map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_PROJECT": "alpha",
-		"FLIGHTDECK_SESSION": "FD-Repo",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_PROJECT": "alpha",
+		"BSQ_SESSION": "FD-Repo",
 	}, deps)
 	if len(resp) != 0 {
-		t.Fatalf("expected {} when .flightdeck.env disables reminder, got %v", resp)
+		t.Fatalf("expected {} when bsq.env disables reminder, got %v", resp)
 	}
 
-	// Env var overrides .flightdeck.env.
+	// Env var overrides bsq.env.
 	resp = runStopHookForTest(t, string(payloadBytes), map[string]string{
-		"FLIGHTDECK_ROLE":               "orchestrator",
-		"FLIGHTDECK_PROJECT":            "alpha",
-		"FLIGHTDECK_SESSION":            "FD-Repo",
-		"FLIGHTDECK_PM_REPORT_REMINDER": "true",
+		"BSQ_ROLE":               "orchestrator",
+		"BSQ_PROJECT":            "alpha",
+		"BSQ_SESSION":            "FD-Repo",
+		"BSQ_PM_REPORT_REMINDER": "true",
 	}, deps)
 	if resp["decision"] != "continue" {
-		t.Fatalf("expected env var true to override .flightdeck.env false, got %v", resp)
+		t.Fatalf("expected env var true to override bsq.env false, got %v", resp)
 	}
 
-	// Env var false disables reminder even without .flightdeck.env.
+	// Env var false disables reminder even without bsq.env.
 	resp = runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, map[string]string{
-		"FLIGHTDECK_ROLE":               "orchestrator",
-		"FLIGHTDECK_PROJECT":            "alpha",
-		"FLIGHTDECK_SESSION":            "FD-Repo",
-		"FLIGHTDECK_PM_REPORT_REMINDER": "false",
+		"BSQ_ROLE":               "orchestrator",
+		"BSQ_PROJECT":            "alpha",
+		"BSQ_SESSION":            "FD-Repo",
+		"BSQ_PM_REPORT_REMINDER": "false",
 	}, hookDeps{
 		boardsDir: boardsDir,
 		hooksDir:  hooksDir,
@@ -373,7 +373,7 @@ func TestPMReportReminder_SkipsPMAndMissingProject(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
-	msg := appendBoardMsgAt(t, boardsDir, "alpha", "FD-PM-alpha", "FD-Repo", "[dispatch] task", now.Add(-20*time.Minute))
+	msg := appendBoardMsgAt(t, boardsDir, "alpha", "BS-PM-alpha", "FD-Repo", "[dispatch] task", now.Add(-20*time.Minute))
 	setTestCursor(t, boardsDir, "alpha", "FD-Repo", msg.Seq)
 
 	deps := hookDeps{
@@ -385,13 +385,13 @@ func TestPMReportReminder_SkipsPMAndMissingProject(t *testing.T) {
 
 	for _, env := range []map[string]string{
 		{
-			"FLIGHTDECK_ROLE":    "pm",
-			"FLIGHTDECK_PROJECT": "alpha",
-			"FLIGHTDECK_SESSION": "FD-PM-alpha",
+			"BSQ_ROLE":    "pm",
+			"BSQ_PROJECT": "alpha",
+			"BSQ_SESSION": "BS-PM-alpha",
 		},
 		{
-			"FLIGHTDECK_ROLE":    "orchestrator",
-			"FLIGHTDECK_SESSION": "FD-Repo",
+			"BSQ_ROLE":    "orchestrator",
+			"BSQ_SESSION": "FD-Repo",
 		},
 	} {
 		resp := runStopHookForTest(t, `{"terminationReason":"NO_TOOL_CALL"}`, env, deps)

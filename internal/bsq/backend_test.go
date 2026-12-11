@@ -12,7 +12,7 @@ import (
 )
 
 func TestResolveBackend(t *testing.T) {
-	t.Setenv("FLIGHTDECK_BACKEND", "")
+	t.Setenv("BSQ_BACKEND", "")
 	got, err := ResolveBackend("")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -21,7 +21,7 @@ func TestResolveBackend(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, BackendAgy)
 	}
 
-	t.Setenv("FLIGHTDECK_BACKEND", "claude")
+	t.Setenv("BSQ_BACKEND", "claude")
 	got, err = ResolveBackend("")
 	if err != nil {
 		t.Fatalf("unexpected error from env: %v", err)
@@ -99,7 +99,7 @@ func TestCheckClaudeAgentTeams(t *testing.T) {
 }
 
 func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
-	rulesPath := "/tmp/home/.claude/flightdeck-cos.md"
+	rulesPath := "/tmp/home/.claude/bsq-cos.md"
 	launch := BuildClaudeLaunchArgs("sonnet", rulesPath)
 	wantLaunch := []string{
 		"claude",
@@ -118,13 +118,13 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		"--window", "FD-App",
 		"--cwd", "/repo",
 		"--json",
-		"--env", "FLIGHTDECK_BACKEND=claude",
-		"--env", "FLIGHTDECK_SESSION=FD-App",
-		"--env", "FLIGHTDECK_ROLE=orchestrator",
-		"--env", "FLIGHTDECK_MERGE_POLICY=ci-green",
-		"--env", "FLIGHTDECK_COS_MODEL=sonnet",
-		"--env", "FLIGHTDECK_CTO_MODEL=opus",
-		"--env", "FLIGHTDECK_WORKER_MODEL=sonnet",
+		"--env", "BSQ_BACKEND=claude",
+		"--env", "BSQ_SESSION=FD-App",
+		"--env", "BSQ_ROLE=orchestrator",
+		"--env", "BSQ_MERGE_POLICY=ci-green",
+		"--env", "BSQ_COS_MODEL=sonnet",
+		"--env", "BSQ_CTO_MODEL=opus",
+		"--env", "BSQ_WORKER_MODEL=sonnet",
 		"--env", "BLINKT_ADDR=http://127.0.0.1:8080",
 		"--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1",
 		"--",
@@ -144,13 +144,13 @@ func TestBuildClaudeLaunchArgsAndUpOrchestratorArgs(t *testing.T) {
 		"--window", "FD-App",
 		"--cwd", "/repo",
 		"--json",
-		"--env", "FLIGHTDECK_BACKEND=agy",
-		"--env", "FLIGHTDECK_SESSION=FD-App",
-		"--env", "FLIGHTDECK_ROLE=orchestrator",
-		"--env", "FLIGHTDECK_MERGE_POLICY=auto",
-		"--env", "FLIGHTDECK_COS_MODEL=Gemini 4 Neon (Medium)",
-		"--env", "FLIGHTDECK_CTO_MODEL=gemini-4-neon-high",
-		"--env", "FLIGHTDECK_WORKER_MODEL=gemini-4-hydrogen-medium",
+		"--env", "BSQ_BACKEND=agy",
+		"--env", "BSQ_SESSION=FD-App",
+		"--env", "BSQ_ROLE=orchestrator",
+		"--env", "BSQ_MERGE_POLICY=auto",
+		"--env", "BSQ_COS_MODEL=Gemini 4 Neon (Medium)",
+		"--env", "BSQ_CTO_MODEL=gemini-4-neon-high",
+		"--env", "BSQ_WORKER_MODEL=gemini-4-hydrogen-medium",
 		"--",
 		"agy", "--model", "Gemini 4 Neon (Medium)",
 	}
@@ -334,9 +334,9 @@ func TestInstallClaude(t *testing.T) {
 	}
 
 	// Verify CoS rules file.
-	cosBytes, err := os.ReadFile(filepath.Join(home, ".claude", "flightdeck-cos.md"))
+	cosBytes, err := os.ReadFile(filepath.Join(home, ".claude", "bsq-cos.md"))
 	if err != nil {
-		t.Fatalf("read flightdeck-cos.md: %v", err)
+		t.Fatalf("read bsq-cos.md: %v", err)
 	}
 	cosText := string(cosBytes)
 	for _, want := range []string{
@@ -382,11 +382,11 @@ func TestInstallClaude(t *testing.T) {
 		"6-axis Critic Review Rubric",
 		"BLOCKING",
 		"ADVISORY",
-		".flightdeck/critic-rubric.md",
-		"FLIGHTDECK_CRITIC_RUBRIC",
+		".bsq/critic-rubric.md",
+		"BSQ_CRITIC_RUBRIC",
 	} {
 		if !strings.Contains(cosText, want) {
-			t.Errorf("flightdeck-cos.md missing %q", want)
+			t.Errorf("bsq-cos.md missing %q", want)
 		}
 	}
 
@@ -413,7 +413,7 @@ func TestRunHookOSC7501BackendApp(t *testing.T) {
 
 	var out bytes.Buffer
 	RunHook("working", strings.NewReader(`{}`), &out, ttyFile, func(k string) string {
-		if k == "FLIGHTDECK_BACKEND" {
+		if k == "BSQ_BACKEND" {
 			return "claude"
 		}
 		return ""
@@ -441,16 +441,16 @@ func TestBuildClaudeLaunchArgsWithYOLO(t *testing.T) {
 
 func TestBuildUpOrchestratorArgsWithYOLO(t *testing.T) {
 	agyArgs := BuildUpOrchestratorArgsWithYOLO("FD-Demo", "/tmp/demo", BackendAgy, "cos", "cto", "worker", "", "", MergePolicyAuto, true)
-	if !containsArgPair(agyArgs, "--env", "FLIGHTDECK_YOLO=1") {
-		t.Fatalf("agy: expected --env FLIGHTDECK_YOLO=1 in %v", agyArgs)
+	if !containsArgPair(agyArgs, "--env", "BSQ_YOLO=1") {
+		t.Fatalf("agy: expected --env BSQ_YOLO=1 in %v", agyArgs)
 	}
 	if !containsArg(agyArgs, "--dangerously-skip-permissions") {
 		t.Fatalf("agy: expected --dangerously-skip-permissions in %v", agyArgs)
 	}
 
 	claudeArgs := BuildUpOrchestratorArgsWithYOLO("FD-Demo", "/tmp/demo", BackendClaude, "sonnet", "opus", "sonnet", "", "/tmp/cos.md", MergePolicyAuto, true)
-	if !containsArgPair(claudeArgs, "--env", "FLIGHTDECK_YOLO=1") {
-		t.Fatalf("claude: expected --env FLIGHTDECK_YOLO=1 in %v", claudeArgs)
+	if !containsArgPair(claudeArgs, "--env", "BSQ_YOLO=1") {
+		t.Fatalf("claude: expected --env BSQ_YOLO=1 in %v", claudeArgs)
 	}
 	if !containsArg(claudeArgs, "--dangerously-skip-permissions") {
 		t.Fatalf("claude: expected --dangerously-skip-permissions in %v", claudeArgs)
@@ -469,14 +469,14 @@ func TestClaudeCosRulesYOLO(t *testing.T) {
 	}
 	text := string(raw)
 	for _, want := range []string{
-		"## YOLO Mode (`FLIGHTDECK_YOLO=1`)",
+		"## YOLO Mode (`BSQ_YOLO=1`)",
 		"Zero escalations",
 		"Approved by CTO",
 		"git push --force",
 		"git reset --hard",
-		"## Project PM Reporting (`FLIGHTDECK_PROJECT`)",
-		"BS-PM-$FLIGHTDECK_PROJECT",
-		"bsq fleet send --project $FLIGHTDECK_PROJECT BS-PM-$FLIGHTDECK_PROJECT",
+		"## Project PM Reporting (`BSQ_PROJECT`)",
+		"BS-PM-$BSQ_PROJECT",
+		"bsq fleet send --project $BSQ_PROJECT BS-PM-$BSQ_PROJECT",
 		"[blocked]",
 		"Never finish a PM-dispatched task silently",
 		"bsq fleet read --unread --mark-read",
@@ -532,22 +532,22 @@ func TestBuildUpOrchestratorArgsWithEnv(t *testing.T) {
 		MergePolicyAuto,
 		false,
 		map[string]string{
-			"FLIGHTDECK_PORT_BASE":   "41000",
-			"FLIGHTDECK_SCRATCH_DIR": "/tmp/scratch",
+			"BSQ_PORT_BASE":   "41000",
+			"BSQ_SCRATCH_DIR": "/tmp/scratch",
 		},
 	)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--env FLIGHTDECK_PORT_BASE=41000") {
-		t.Fatalf("missing FLIGHTDECK_PORT_BASE in %v", args)
+	if !strings.Contains(joined, "--env BSQ_PORT_BASE=41000") {
+		t.Fatalf("missing BSQ_PORT_BASE in %v", args)
 	}
-	if !strings.Contains(joined, "--env FLIGHTDECK_SCRATCH_DIR=/tmp/scratch") {
-		t.Fatalf("missing FLIGHTDECK_SCRATCH_DIR in %v", args)
+	if !strings.Contains(joined, "--env BSQ_SCRATCH_DIR=/tmp/scratch") {
+		t.Fatalf("missing BSQ_SCRATCH_DIR in %v", args)
 	}
 }
 
 func TestResolveBackendACPAndLaunchArgs(t *testing.T) {
 	t.Setenv("BSQ_BACKEND", "")
-	t.Setenv("FLIGHTDECK_BACKEND", "")
+	t.Setenv("BSQ_BACKEND", "")
 
 	got, err := ResolveBackend("ACP")
 	if err != nil || got != BackendACP {

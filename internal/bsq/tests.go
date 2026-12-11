@@ -24,13 +24,13 @@ import (
 )
 
 // DetectTestCommand picks the right test command for workdir.
-// Precedence: explicit override -> bsq.env (.bsq.env / .flightdeck.env) -> scripts/flightdeck_test.sh ->
+// Precedence: explicit override -> bsq.env (.bsq.env) -> scripts/flightdeck_test.sh ->
 // scripts/test.sh -> Makefile (test:) -> go.mod -> pytest -> package.json.
 func DetectTestCommand(workdir, override string) string {
 	if strings.TrimSpace(override) != "" {
 		return strings.TrimSpace(override)
 	}
-	if envCmd := ReadEnvKeyDual(workdir, "FLIGHTDECK_TEST_CMD"); envCmd != "" {
+	if envCmd := ReadRepoEnvKey(workdir, "BSQ_TEST_CMD"); envCmd != "" {
 		return envCmd
 	}
 	isExec := func(rel string) bool {
@@ -126,7 +126,7 @@ func RepoFingerprint(workdir string) string {
 }
 
 // DefaultTestTimeout resolves the per-run timeout for workdir.
-// Precedence: BSQ_TEST_TIMEOUT / FLIGHTDECK_TEST_TIMEOUT env var -> bsq.env (.bsq.env / .flightdeck.env) -> 5m on linux/arm64 -> 3m default.
+// Precedence: BSQ_TEST_TIMEOUT env var -> bsq.env (.bsq.env) -> 5m on linux/arm64 -> 3m default.
 func DefaultTestTimeout(workdir string) time.Duration {
 	return defaultTestTimeoutFor(runtime.GOOS, runtime.GOARCH, workdir, os.Getenv)
 }
@@ -200,7 +200,7 @@ func RenderTestBoardWithSize(res TestResult, now time.Time, width, height int) s
 	if res.Cmd != "" {
 		fmt.Fprintf(&b, "\033[90mcmd: %s  (press r to re-run)\033[0m\n", res.Cmd)
 	} else {
-		b.WriteString("\033[90mSet FLIGHTDECK_TEST_CMD or add go.mod / Makefile / pytest\033[0m\n")
+		b.WriteString("\033[90mSet BSQ_TEST_CMD or add go.mod / Makefile / pytest\033[0m\n")
 	}
 	fmt.Fprintf(&b, "\033[90m%s\033[0m\n", strings.Repeat("─", sepWidth))
 

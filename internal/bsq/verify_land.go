@@ -147,7 +147,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 
 	policyInput := strings.TrimSpace(string(opts.MergePolicy))
 	if policyInput == "" {
-		policyInput = LookupEnvDual(getenv, "FLIGHTDECK_MERGE_POLICY")
+		policyInput = LookupEnv(getenv, "BSQ_MERGE_POLICY")
 	}
 	mergePolicy, err := resolveMergePolicyFromValue(policyInput)
 	if err != nil {

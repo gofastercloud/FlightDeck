@@ -25,7 +25,7 @@ const (
 	DefaultReleaseAPIURL = "https://api.github.com/repos/gofastercloud/bordersquirrel/releases/latest"
 
 	// EnvReleaseAPIURL overrides DefaultReleaseAPIURL (useful for mirrors and offline tests).
-	EnvReleaseAPIURL = "FLIGHTDECK_RELEASE_API_URL"
+	EnvReleaseAPIURL = "BSQ_RELEASE_API_URL"
 
 	maxReleaseJSONBytes = 4 << 20   // 4 MiB
 	maxChecksumsBytes   = 1 << 20   // 1 MiB
@@ -304,7 +304,7 @@ func RunUpgrade(opts UpgradeOptions) error {
 
 	apiURL := strings.TrimSpace(opts.ReleaseAPIURL)
 	if apiURL == "" {
-		apiURL = LookupEnvDual(getenv, EnvReleaseAPIURL)
+		apiURL = LookupEnv(getenv, EnvReleaseAPIURL)
 	}
 	if apiURL == "" {
 		apiURL = DefaultReleaseAPIURL
@@ -475,7 +475,7 @@ func resolveUpgradeBackend(explicit Backend, getenv func(string) string, lookPat
 			return b
 		}
 	}
-	if envB := LookupEnvDual(getenv, "FLIGHTDECK_BACKEND"); envB != "" {
+	if envB := LookupEnv(getenv, "BSQ_BACKEND"); envB != "" {
 		if b, err := ResolveBackend(envB); err == nil {
 			return b
 		}
@@ -561,7 +561,7 @@ func extractBinaryFromTarGz(archiveData []byte, targetName string, maxBytes int6
 
 func atomicWriteExecutable(targetPath string, data []byte) error {
 	dir := filepath.Dir(targetPath)
-	tmpFile, err := os.CreateTemp(dir, ".flightdeck-upgrade-*")
+	tmpFile, err := os.CreateTemp(dir, ".bsq-upgrade-*")
 	if err != nil {
 		return err
 	}

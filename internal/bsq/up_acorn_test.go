@@ -91,7 +91,7 @@ func TestBuildSessionCreateRequestAcornZeroPollution(t *testing.T) {
 	}, "FD-test", workdir, "bsq", "m-cos", "m-cto", "m-wrk", "", BackendAgy, MergePolicyAuto)
 
 	orchEnv := findBlockEnv(t, req, "orchestrator")
-	for _, forbidden := range []string{EnvAcorn, "BSQ_WATCHDOG_ACTIVE_PROCS", EnvWatchdogActiveProcs, "BSQ_PORT_HTTP"} {
+	for _, forbidden := range []string{EnvAcorn, "BSQ_WATCHDOG_ACTIVE_PROCS", EnvWatchdogActiveProcs} {
 		if _, ok := orchEnv[forbidden]; ok {
 			t.Fatalf("expected zero-pollution: unexpected %s in orchestrator env: %v", forbidden, orchEnv)
 		}

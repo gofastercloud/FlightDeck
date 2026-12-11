@@ -110,18 +110,18 @@ func (f *fakeGHRunner) MergePR(_ context.Context, _ string, opts MQGHMergeOption
 func TestMQResolveConfig(t *testing.T) {
 	dir := t.TempDir()
 	envFile := strings.Join([]string{
-		"FLIGHTDECK_MQ_BATCH_SIZE=6",
-		"FLIGHTDECK_MQ_VERIFY_TIMEOUT=3m",
-		"FLIGHTDECK_MQ_FLAKY_RETRIES=2",
-		"FLIGHTDECK_MQ_MERGE_METHOD=rebase",
-		"FLIGHTDECK_MQ_CHECK_INTERVAL=25s",
-		"FLIGHTDECK_MERGE_POLICY=ci-green",
+		"BSQ_MQ_BATCH_SIZE=6",
+		"BSQ_MQ_VERIFY_TIMEOUT=3m",
+		"BSQ_MQ_FLAKY_RETRIES=2",
+		"BSQ_MQ_MERGE_METHOD=rebase",
+		"BSQ_MQ_CHECK_INTERVAL=25s",
+		"BSQ_MERGE_POLICY=ci-green",
 	}, "\n")
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(envFile), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(envFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Tier 4: compiled defaults when workdir has no .flightdeck.env and no env.
+	// Tier 4: compiled defaults when workdir has no .bsq.env and no env.
 	defCfg := ResolveMQConfig("", MQConfig{}, func(string) string { return "" })
 	if defCfg.BatchSize != int(DefaultMQBatchSize) ||
 		defCfg.VerifyTimeout != DefaultMQVerifyTimeout ||
@@ -133,20 +133,20 @@ func TestMQResolveConfig(t *testing.T) {
 		t.Fatalf("unexpected default config: %+v", defCfg)
 	}
 
-	// Tier 3: .flightdeck.env
+	// Tier 3: .bsq.env
 	fileCfg := ResolveMQConfig(dir, MQConfig{}, func(string) string { return "" })
 	if fileCfg.BatchSize != 6 || fileCfg.VerifyTimeout != 3*time.Minute ||
 		fileCfg.FlakyRetries != 2 || fileCfg.MergeMethod != "rebase" ||
 		fileCfg.CheckInterval != 25*time.Second || fileCfg.MergePolicy != MergePolicyCIGreen {
-		t.Fatalf("unexpected .flightdeck.env config: %+v", fileCfg)
+		t.Fatalf("unexpected .bsq.env config: %+v", fileCfg)
 	}
 
-	// Tier 2: getenv overrides .flightdeck.env (including 0 flaky retries and invalid method fallback).
+	// Tier 2: getenv overrides .bsq.env (including 0 flaky retries and invalid method fallback).
 	envMap := map[string]string{
 		EnvMQBatchSize:        "8",
 		EnvMQFlakyRetries:     "0",
 		EnvMQMergeMethod:      "merge",
-		"FLIGHTDECK_MERGE_POLICY": "human-approval",
+		"BSQ_MERGE_POLICY": "human-approval",
 	}
 	envCfg := ResolveMQConfig(dir, MQConfig{}, func(k string) string { return envMap[k] })
 	if envCfg.BatchSize != 8 || envCfg.FlakyRetries != 0 || envCfg.MergeMethod != "merge" || envCfg.MergePolicy != MergePolicyHumanApproval {
@@ -184,10 +184,10 @@ func TestMQStoreLifecycleAndFlock(t *testing.T) {
 		t.Fatalf("SaveMQStore: %v", err)
 	}
 
-	// Verify .git/info/exclude contains .flightdeck/.
+	// Verify .git/info/exclude contains .bsq/.
 	excludeData, err := os.ReadFile(filepath.Join(dir, ".git", "info", "exclude"))
-	if err != nil || !strings.Contains(string(excludeData), ".flightdeck/") {
-		t.Fatalf("expected .flightdeck/ in .git/info/exclude, got %q (err=%v)", string(excludeData), err)
+	if err != nil || !strings.Contains(string(excludeData), ".bsq/") {
+		t.Fatalf("expected .bsq/ in .git/info/exclude, got %q (err=%v)", string(excludeData), err)
 	}
 
 	paused, err := PauseMQ(dir)
@@ -319,9 +319,9 @@ func TestMQParseMergeTreeOutputAndRealGit(t *testing.T) {
 }
 
 func TestMQHumanApprovalPartitioning(t *testing.T) {
-	t.Setenv("FLIGHTDECK_YOLO", "")
 	t.Setenv("BSQ_YOLO", "")
-	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	t.Setenv("BSQ_YOLO", "")
+	t.Setenv("BSQ_MERGE_POLICY", "")
 	t.Setenv("BSQ_MERGE_POLICY", "")
 	dir := initTempGitRepo(t)
 	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")
@@ -653,9 +653,9 @@ func TestMQBisectBatch(t *testing.T) {
 }
 
 func TestMQLandingTrailersCIGreenAndStaleVerdict(t *testing.T) {
-	t.Setenv("FLIGHTDECK_YOLO", "")
 	t.Setenv("BSQ_YOLO", "")
-	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	t.Setenv("BSQ_YOLO", "")
+	t.Setenv("BSQ_MERGE_POLICY", "")
 	t.Setenv("BSQ_MERGE_POLICY", "")
 	dir := initTempGitRepo(t)
 	baseOID := runGitTestCmd(t, dir, "rev-parse", "HEAD")

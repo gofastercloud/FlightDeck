@@ -47,11 +47,11 @@ func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
 	var out bytes.Buffer
 	env := func(k string) string {
 		switch k {
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-hook-ipc"
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "builder"
-		case "FLIGHTDECK_STRICT_POLICY":
+		case "BSQ_STRICT_POLICY":
 			return "1"
 		default:
 			return ""
@@ -110,11 +110,11 @@ func TestPreToolUseHook_DirectApprovalIPCDenied(t *testing.T) {
 	var out bytes.Buffer
 	env := func(k string) string {
 		switch k {
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-hook-deny"
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "builder"
-		case "FLIGHTDECK_STRICT_POLICY":
+		case "BSQ_STRICT_POLICY":
 			return "1"
 		default:
 			return ""

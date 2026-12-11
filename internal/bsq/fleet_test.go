@@ -19,14 +19,14 @@ import (
 
 func TestResolveProject(t *testing.T) {
 	dir := t.TempDir()
-	envFile := filepath.Join(dir, ".flightdeck.env")
-	if err := os.WriteFile(envFile, []byte("FLIGHTDECK_PROJECT=from-dotenv\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	envFile := filepath.Join(dir, "bsq.env")
+	if err := os.WriteFile(envFile, []byte("BSQ_PROJECT=from-dotenv\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 
-	// Explicit overrides env and .flightdeck.env.
+	// Explicit overrides env and bsq.env.
 	got, err := ResolveProject("explicit-proj_1.0", dir, func(k string) string {
-		if k == "FLIGHTDECK_PROJECT" {
+		if k == "BSQ_PROJECT" {
 			return "from-env"
 		}
 		return ""
@@ -35,9 +35,9 @@ func TestResolveProject(t *testing.T) {
 		t.Fatalf("ResolveProject explicit = (%q, %v), want (explicit-proj_1.0, nil)", got, err)
 	}
 
-	// Env overrides .flightdeck.env.
+	// Env overrides bsq.env.
 	got, err = ResolveProject("", dir, func(k string) string {
-		if k == "FLIGHTDECK_PROJECT" {
+		if k == "BSQ_PROJECT" {
 			return "from-env"
 		}
 		return ""
@@ -46,7 +46,7 @@ func TestResolveProject(t *testing.T) {
 		t.Fatalf("ResolveProject env = (%q, %v), want (from-env, nil)", got, err)
 	}
 
-	// Falls back to .flightdeck.env.
+	// Falls back to bsq.env.
 	got, err = ResolveProject("", dir, func(string) string { return "" })
 	if err != nil || got != "from-dotenv" {
 		t.Fatalf("ResolveProject dotenv = (%q, %v), want (from-dotenv, nil)", got, err)
@@ -76,7 +76,7 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 	}
 
 	meta := SessionMeta{
-		Session:     "FD-FlightDeck",
+		Session:     "BS-FlightDeck",
 		Project:     "FlightDeck",
 		Role:        "orchestrator",
 		Workspace:   "/tmp/FlightDeck",
@@ -102,9 +102,9 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 	if len(loaded) != 1 {
 		t.Fatalf("ReadSessionMetaDir len = %d, want 1", len(loaded))
 	}
-	got, ok := loaded["FD-FlightDeck"]
+	got, ok := loaded["BS-FlightDeck"]
 	if !ok {
-		t.Fatalf("FD-FlightDeck missing from ReadSessionMetaDir")
+		t.Fatalf("BS-FlightDeck missing from ReadSessionMetaDir")
 	}
 	if got.Project != "FlightDeck" || got.Role != "orchestrator" || got.Workspace != "/tmp/FlightDeck" || got.Backend != "agy" ||
 		!got.Yolo || got.CosModel != "gemini-4-neon-high" || got.CtoModel != "gemini-4-neon-high" ||
@@ -259,9 +259,9 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 	claudeDir := t.TempDir()
 	wsLocal := t.TempDir()
 
-	// Local session metadata for FD-LocalApp (project: Alpha).
+	// Local session metadata for BS-LocalApp (project: Alpha).
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-LocalApp",
+		Session:   "BS-LocalApp",
 		Project:   "Alpha",
 		Role:      "orchestrator",
 		Workspace: wsLocal,
@@ -270,7 +270,7 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 		t.Fatalf("writeSessionMetaToDir: %v", err)
 	}
 
-	// Create a brain conversation with an active escalation and [status] post for FD-LocalApp.
+	// Create a brain conversation with an active escalation and [status] post for BS-LocalApp.
 	convDir := filepath.Join(brainDir, "conv-local-1")
 	swarmDir := filepath.Join(convDir, ".system_generated", "swarm")
 	if err := os.MkdirAll(swarmDir, 0o755); err != nil {
@@ -299,12 +299,12 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 		hosts: []string{"proxmox", "offline-pi"},
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "session:local-1", Label: "FD-LocalApp"},
+				{SessionID: "session:local-1", Label: "BS-LocalApp"},
 				{SessionID: "session:non-fd", Label: "scratch"},
 			},
 			"proxmox": {
-				{SessionID: "session:px-1", Label: "FD-RemoteAlpha"},
-				{SessionID: "session:px-2", Label: "FD-OtherProj"},
+				{SessionID: "session:px-1", Label: "BS-RemoteAlpha"},
+				{SessionID: "session:px-2", Label: "BS-OtherProj"},
 			},
 		},
 		sessionErr: map[string]error{
@@ -312,17 +312,17 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"proxmox": {
-				"FD-OtherProj": {Session: "FD-OtherProj", Project: "Beta", Role: "pm"},
+				"BS-OtherProj": {Session: "BS-OtherProj", Project: "Beta", Role: "pm"},
 			},
 		},
 		views: map[string]rexViewResponse{
-			"local/FD-LocalApp": makeTestView("session:local-1", map[string]string{
+			"local/BS-LocalApp": makeTestView("session:local-1", map[string]string{
 				"orchestrator": "blk:l-orch",
 				"agents":       "blk:l-agents",
 				"prs":          "blk:l-prs",
 				"tests":        "blk:l-tests",
 			}),
-			"proxmox/FD-RemoteAlpha": makeTestView("session:px-1", map[string]string{
+			"proxmox/BS-RemoteAlpha": makeTestView("session:px-1", map[string]string{
 				"orchestrator": "blk:p-orch",
 				"agents":       "blk:p-agents",
 				"prs":          "blk:p-prs",
@@ -330,19 +330,19 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 			}),
 		},
 		blockMethod: map[string][]byte{
-			"local/FD-LocalApp/blk:l-tests/program_status": []byte(`{"records":[{"app":"flightdeck-tests","state":"done","msg":"PASS (1.2s)"}]}`),
-			// FD-RemoteAlpha has no SessionMeta, so it falls back to program_resume_records for --project Alpha!
-			"proxmox/FD-RemoteAlpha/blk:p-agents/program_resume_records": []byte(`{"records":[{"chosen":true,"cwd":"/srv/alpha","command":["flightdeck","dash","--project","Alpha"]}]}`),
-			"proxmox/FD-RemoteAlpha/blk:p-agents/program_status":         []byte(`{"records":[{"app":"flightdeck","state":"working","msg":"2 active, 1 waiting"}]}`),
-			"proxmox/FD-RemoteAlpha/blk:p-tests/program_status":          []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo"}]}`),
+			"local/BS-LocalApp/blk:l-tests/program_status": []byte(`{"records":[{"app":"flightdeck-tests","state":"done","msg":"PASS (1.2s)"}]}`),
+			// BS-RemoteAlpha has no SessionMeta, so it falls back to program_resume_records for --project Alpha!
+			"proxmox/BS-RemoteAlpha/blk:p-agents/program_resume_records": []byte(`{"records":[{"chosen":true,"cwd":"/srv/alpha","command":["flightdeck","dash","--project","Alpha"]}]}`),
+			"proxmox/BS-RemoteAlpha/blk:p-agents/program_status":         []byte(`{"records":[{"app":"flightdeck","state":"working","msg":"2 active, 1 waiting"}]}`),
+			"proxmox/BS-RemoteAlpha/blk:p-tests/program_status":          []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo"}]}`),
 		},
 		captures: map[string]string{
-			"local/FD-LocalApp/prs":      "OPEN PULL REQUESTS (3)  (Cmd+Click #ID)\n",
-			"proxmox/FD-RemoteAlpha/prs": "PRs (1 open)\n",
+			"local/BS-LocalApp/prs":      "OPEN PULL REQUESTS (3)  (Cmd+Click #ID)\n",
+			"proxmox/BS-RemoteAlpha/prs": "PRs (1 open)\n",
 		},
 	}
 
-	// Unfiltered report should include FD-LocalApp, FD-RemoteAlpha, FD-OtherProj, and offline-pi unreachable.
+	// Unfiltered report should include BS-LocalApp, BS-RemoteAlpha, BS-OtherProj, and offline-pi unreachable.
 	allReport := DiscoverFleet(FleetOptions{
 		Runner:    runner,
 		StateDir:  stateDir,
@@ -356,7 +356,7 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 		t.Fatalf("unexpected UnreachableHosts: %+v", allReport.UnreachableHosts)
 	}
 
-	// Project-filtered report for Alpha should include only FD-LocalApp and FD-RemoteAlpha.
+	// Project-filtered report for Alpha should include only BS-LocalApp and BS-RemoteAlpha.
 	alphaReport := DiscoverFleet(FleetOptions{
 		Project:   "Alpha",
 		Runner:    runner,
@@ -368,15 +368,15 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 		t.Fatalf("Alpha sessions = %d, want 2: %+v", len(alphaReport.Sessions), alphaReport.Sessions)
 	}
 	localSess := alphaReport.Sessions[0]
-	if localSess.Host != "local" || localSess.Session != "FD-LocalApp" {
-		t.Fatalf("expected local/FD-LocalApp first, got %+v", localSess)
+	if localSess.Host != "local" || localSess.Session != "BS-LocalApp" {
+		t.Fatalf("expected local/BS-LocalApp first, got %+v", localSess)
 	}
 	if localSess.OpenPRs != 3 || localSess.TestsStatus != "PASS" {
 		t.Fatalf("local PRs/Tests = (%d, %q), want (3, PASS)", localSess.OpenPRs, localSess.TestsStatus)
 	}
 
 	remoteSess := alphaReport.Sessions[1]
-	if remoteSess.Host != "proxmox" || remoteSess.Session != "FD-RemoteAlpha" || remoteSess.Project != "Alpha" {
+	if remoteSess.Host != "proxmox" || remoteSess.Session != "BS-RemoteAlpha" || remoteSess.Project != "Alpha" {
 		t.Fatalf("unexpected remote session: %+v", remoteSess)
 	}
 	if remoteSess.State != "working" || remoteSess.ActiveWorkers != 2 || remoteSess.WaitingWorkers != 1 || remoteSess.TotalWorkers != 3 {
@@ -399,7 +399,7 @@ func TestRenderFleetStatusAndDash(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:           "local",
-				Session:        "FD-FlightDeck",
+				Session:        "BS-FlightDeck",
 				Project:        "FlightDeck",
 				Role:           "orchestrator",
 				State:          "approval_needed",
@@ -412,7 +412,7 @@ func TestRenderFleetStatusAndDash(t *testing.T) {
 			},
 			{
 				Host:         "proxmox",
-				Session:      "FD-Worker",
+				Session:      "BS-Worker",
 				Project:      "FlightDeck",
 				Role:         "pm",
 				State:        "working",
@@ -429,7 +429,7 @@ func TestRenderFleetStatusAndDash(t *testing.T) {
 	}
 
 	plain := RenderFleetStatus(report)
-	for _, want := range []string{"HOST", "FD-FlightDeck", "FD-Worker", "▲ APPROVAL NEEDED", "\nOffline (3): companion, hobby-pi, proxmox\n"} {
+	for _, want := range []string{"HOST", "BS-FlightDeck", "BS-Worker", "▲ APPROVAL NEEDED", "\nOffline (3): companion, hobby-pi, proxmox\n"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("RenderFleetStatus missing %q:\n%s", want, plain)
 		}
@@ -483,34 +483,34 @@ func TestParseRexHostsList(t *testing.T) {
 
 func TestFleetSend(t *testing.T) {
 	stateDir := t.TempDir()
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Alpha", Project: "Alpha"})
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Beta", Project: "Beta"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "BS-Alpha", Project: "Alpha"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "BS-Beta", Project: "Beta"})
 
 	runner := &fakeFleetRunner{
 		hosts: []string{"proxmox"},
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s:1", Label: "FD-Alpha"},
-				{SessionID: "s:2", Label: "FD-Beta"},
-				{SessionID: "s:3", Label: "FD-Shared"},
+				{SessionID: "s:1", Label: "BS-Alpha"},
+				{SessionID: "s:2", Label: "BS-Beta"},
+				{SessionID: "s:3", Label: "BS-Shared"},
 			},
 			"proxmox": {
-				{SessionID: "s:4", Label: "FD-Shared"},
+				{SessionID: "s:4", Label: "BS-Shared"},
 			},
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"proxmox": {
-				"FD-Shared": {Session: "FD-Shared", Project: "Alpha"},
+				"BS-Shared": {Session: "BS-Shared", Project: "Alpha"},
 			},
 		},
 	}
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Shared", Project: "Alpha"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "BS-Shared", Project: "Alpha"})
 
 	// Happy path (default: zero-clobber board-backed delivery).
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
-		Session:  "FD-Alpha",
-		From:     "FD-PM-Alpha",
+		Session:  "BS-Alpha",
+		From:     "BS-PM-Alpha",
 		Message:  "status check",
 		Runner:   runner,
 		StateDir: stateDir,
@@ -524,14 +524,14 @@ func TestFleetSend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readFleetMessagesInDir: %v", err)
 	}
-	if len(boardMsgs) != 1 || boardMsgs[0].From != "FD-PM-Alpha" || boardMsgs[0].To != "FD-Alpha" || boardMsgs[0].Text != "status check" {
+	if len(boardMsgs) != 1 || boardMsgs[0].From != "BS-PM-Alpha" || boardMsgs[0].To != "BS-Alpha" || boardMsgs[0].Text != "status check" {
 		t.Fatalf("unexpected board messages: %+v", boardMsgs)
 	}
 
 	// Explicit Direct: true injects into terminal block.
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
-		Session:  "FD-Alpha",
+		Session:  "BS-Alpha",
 		Message:  "direct ping",
 		Direct:   true,
 		Runner:   runner,
@@ -539,14 +539,14 @@ func TestFleetSend(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend direct path: %v", err)
 	}
-	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "FD-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != "direct ping" {
+	if len(runner.sent) != 1 || runner.sent[0].host != "local" || runner.sent[0].session != "BS-Alpha" || runner.sent[0].block != "orchestrator" || runner.sent[0].message != "direct ping" {
 		t.Fatalf("unexpected sent messages: %+v", runner.sent)
 	}
 
 	// Refusal: session belongs to Beta, not Alpha.
 	err = FleetSend(FleetSendOptions{
 		Project:  "Alpha",
-		Session:  "FD-Beta",
+		Session:  "BS-Beta",
 		Message:  "hi",
 		Runner:   runner,
 		StateDir: stateDir,
@@ -558,7 +558,7 @@ func TestFleetSend(t *testing.T) {
 	// Refusal: missing project.
 	err = FleetSend(FleetSendOptions{
 		Project:  "",
-		Session:  "FD-Alpha",
+		Session:  "BS-Alpha",
 		Message:  "hi",
 		Runner:   runner,
 		StateDir: stateDir,
@@ -567,10 +567,10 @@ func TestFleetSend(t *testing.T) {
 		t.Fatal("expected error when project is empty")
 	}
 
-	// Ambiguity: FD-Shared exists on both local and proxmox in Alpha.
+	// Ambiguity: BS-Shared exists on both local and proxmox in Alpha.
 	err = FleetSend(FleetSendOptions{
 		Project:  "Alpha",
-		Session:  "FD-Shared",
+		Session:  "BS-Shared",
 		Message:  "hi",
 		Runner:   runner,
 		StateDir: stateDir,
@@ -583,7 +583,7 @@ func TestFleetSend(t *testing.T) {
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
 		Host:     "proxmox",
-		Session:  "FD-Shared",
+		Session:  "BS-Shared",
 		Message:  "hi remote",
 		Direct:   true,
 		Runner:   runner,
@@ -598,23 +598,23 @@ func TestFleetSend(t *testing.T) {
 
 func TestFleetSend_CoSToPM(t *testing.T) {
 	stateDir := t.TempDir()
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-Alpha", Project: "Alpha", Role: "orchestrator"})
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "FD-PM-Alpha", Project: "Alpha", Role: "pm"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "BS-Alpha", Project: "Alpha", Role: "orchestrator"})
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{Session: "BS-PM-Alpha", Project: "Alpha", Role: "pm"})
 
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s:1", Label: "FD-Alpha"},
-				{SessionID: "s:2", Label: "FD-PM-Alpha"},
+				{SessionID: "s:1", Label: "BS-Alpha"},
+				{SessionID: "s:2", Label: "BS-PM-Alpha"},
 			},
 		},
 	}
 
-	msg := "[done] FD-Alpha issue #12 PR #34 merged; go vet & go test -race passed"
+	msg := "[done] BS-Alpha issue #12 PR #34 merged; go vet & go test -race passed"
 	if err := FleetSend(FleetSendOptions{
 		Project:  "Alpha",
-		Session:  "FD-PM-Alpha",
-		From:     "FD-Alpha",
+		Session:  "BS-PM-Alpha",
+		From:     "BS-Alpha",
 		Message:  msg,
 		Runner:   runner,
 		StateDir: stateDir,
@@ -624,11 +624,11 @@ func TestFleetSend_CoSToPM(t *testing.T) {
 	if len(runner.sent) != 0 {
 		t.Fatalf("expected zero terminal injections in default board mode, got %+v", runner.sent)
 	}
-	boardMsgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-PM-Alpha")
+	boardMsgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "BS-PM-Alpha")
 	if err != nil {
 		t.Fatalf("readFleetMessagesInDir: %v", err)
 	}
-	if len(boardMsgs) != 1 || boardMsgs[0].From != "FD-Alpha" || boardMsgs[0].To != "FD-PM-Alpha" || boardMsgs[0].Text != msg {
+	if len(boardMsgs) != 1 || boardMsgs[0].From != "BS-Alpha" || boardMsgs[0].To != "BS-PM-Alpha" || boardMsgs[0].Text != msg {
 		t.Fatalf("unexpected board messages: %+v", boardMsgs)
 	}
 }
@@ -646,7 +646,7 @@ func TestRenderFleetDash_Width80(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:           "proxmox-node-01",
-				Session:        "FD-VeryLongSessionName",
+				Session:        "BS-VeryLongSessionName",
 				Role:           "orchestrator",
 				State:          "approval_needed",
 				ActiveWorkers:  3,
@@ -658,7 +658,7 @@ func TestRenderFleetDash_Width80(t *testing.T) {
 			},
 			{
 				Host:         "local",
-				Session:      "FD-FlightDeck",
+				Session:      "BS-FlightDeck",
 				Role:         "builder",
 				State:        "working",
 				OpenPRs:      1,
@@ -695,7 +695,7 @@ func TestDiscoverFleet_UnreadMessagesNonDestructive(t *testing.T) {
 	stateDir := SessionMetaDir()
 
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-Alpha",
+		Session:   "BS-Alpha",
 		Project:   "Alpha",
 		Role:      "orchestrator",
 		Workspace: "/tmp/alpha",
@@ -703,17 +703,17 @@ func TestDiscoverFleet_UnreadMessagesNonDestructive(t *testing.T) {
 		t.Fatalf("writeSessionMetaToDir: %v", err)
 	}
 
-	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Alpha", "task 1"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-PM-Alpha", "BS-Alpha", "task 1"); err != nil {
 		t.Fatalf("AppendFleetMessage 1: %v", err)
 	}
-	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "@all", "sync"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-PM-Alpha", "@all", "sync"); err != nil {
 		t.Fatalf("AppendFleetMessage 2: %v", err)
 	}
 
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "sess-1", Label: "FD-Alpha"},
+				{SessionID: "sess-1", Label: "BS-Alpha"},
 			},
 		},
 	}
@@ -734,7 +734,7 @@ func TestDiscoverFleet_UnreadMessagesNonDestructive(t *testing.T) {
 	}
 
 	// Polling must not advance the cursor.
-	stillUnread, err := ReadUnreadFleetMessages("Alpha", "FD-Alpha", false)
+	stillUnread, err := ReadUnreadFleetMessages("Alpha", "BS-Alpha", false)
 	if err != nil {
 		t.Fatalf("ReadUnreadFleetMessages: %v", err)
 	}
@@ -749,7 +749,7 @@ func TestRenderFleetDash_UnreadBadgeWidth80(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:           "local",
-				Session:        "FD-Alpha",
+				Session:        "BS-Alpha",
 				Role:           "orchestrator",
 				State:          "idle",
 				OpenPRs:        0,
@@ -758,7 +758,7 @@ func TestRenderFleetDash_UnreadBadgeWidth80(t *testing.T) {
 			},
 			{
 				Host:           "local",
-				Session:        "FD-Beta",
+				Session:        "BS-Beta",
 				Role:           "orchestrator",
 				State:          "working",
 				OpenPRs:        1,
@@ -793,14 +793,14 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 
 	for _, meta := range []SessionMeta{
 		{
-			Session:   "FD-PM-phasorlock",
+			Session:   "BS-PM-phasorlock",
 			Project:   "phasorlock",
 			Role:      "pm",
 			Workspace: sharedWorkdir,
 			UpdatedAt: now,
 		},
 		{
-			Session:   "FD-phasorlock",
+			Session:   "BS-phasorlock",
 			Project:   "phasorlock",
 			Role:      "orchestrator",
 			Workspace: sharedWorkdir,
@@ -812,14 +812,14 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 		}
 	}
 
-	// Orchestrator FD-phasorlock has a waiting cto swarm worker in the shared workspace;
-	// FD-PM-phasorlock has no active conversation yet.
+	// Orchestrator BS-phasorlock has a waiting cto swarm worker in the shared workspace;
+	// BS-PM-phasorlock has no active conversation yet.
 	coordLogsDir := filepath.Join(brainDir, "coord-orch", ".system_generated", "logs")
 	if err := os.MkdirAll(coordLogsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	coordLines := strings.Join([]string{
-		`{"type":"SYSTEM_MESSAGE","created_at":"` + now.Add(-10*time.Minute).Format(time.RFC3339) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"SYSTEM_MESSAGE","created_at":"` + now.Add(-10*time.Minute).Format(time.RFC3339) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
 		`{"type":"PLANNER_RESPONSE","created_at":"` + now.Add(-5*time.Minute).Format(time.RFC3339) + `","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"` + sharedWorkdir + `/README.md"}}]}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(coordLogsDir, "transcript.jsonl"), []byte(coordLines), 0o644); err != nil {
@@ -847,8 +847,8 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "session:pm-1", Label: "FD-PM-phasorlock"},
-				{SessionID: "session:orch-1", Label: "FD-phasorlock"},
+				{SessionID: "session:pm-1", Label: "BS-PM-phasorlock"},
+				{SessionID: "session:orch-1", Label: "BS-phasorlock"},
 			},
 		},
 	}
@@ -870,7 +870,7 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 		bySession[s.Session] = s
 	}
 
-	pmSess := bySession["FD-PM-phasorlock"]
+	pmSess := bySession["BS-PM-phasorlock"]
 	if pmSess.Role != "pm" {
 		t.Fatalf("PM Role = %q, want pm", pmSess.Role)
 	}
@@ -882,7 +882,7 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 		t.Fatalf("PM State = %q, want idle", pmSess.State)
 	}
 
-	orchSess := bySession["FD-phasorlock"]
+	orchSess := bySession["BS-phasorlock"]
 	if orchSess.WaitingWorkers != 1 || orchSess.TotalWorkers != 1 {
 		t.Fatalf("Orchestrator workers = waiting=%d total=%d, want 1/1",
 			orchSess.WaitingWorkers, orchSess.TotalWorkers)
@@ -892,9 +892,9 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 func TestAggregateFleetWorkers(t *testing.T) {
 	report := FleetReport{
 		Sessions: []FleetSession{
-			{Session: "FD-a", ActiveWorkers: 2, WaitingWorkers: 1, TotalWorkers: 4},
-			{Session: "FD-b", ActiveWorkers: 1, WaitingWorkers: 2, TotalWorkers: 1}, // TotalWorkers < Active+Waiting -> clamped to 3
-			{Session: "FD-PM-x", ActiveWorkers: 0, WaitingWorkers: 0, TotalWorkers: 0},
+			{Session: "BS-a", ActiveWorkers: 2, WaitingWorkers: 1, TotalWorkers: 4},
+			{Session: "BS-b", ActiveWorkers: 1, WaitingWorkers: 2, TotalWorkers: 1}, // TotalWorkers < Active+Waiting -> clamped to 3
+			{Session: "BS-PM-x", ActiveWorkers: 0, WaitingWorkers: 0, TotalWorkers: 0},
 		},
 	}
 
@@ -916,7 +916,7 @@ func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:           "local",
-				Session:        "FD-FlightDeck",
+				Session:        "BS-FlightDeck",
 				Role:           "orchestrator",
 				State:          "working",
 				ActiveWorkers:  3,
@@ -1119,21 +1119,21 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"proxmox"},
 			sessions: map[string][]RexSessionInfo{
-				"proxmox": {{SessionID: "s:1", Label: "FD-Alpha"}},
+				"proxmox": {{SessionID: "s:1", Label: "BS-Alpha"}},
 			},
 			remoteMeta: map[string]map[string]SessionMeta{
 				"proxmox": {
-					"FD-Alpha": {Session: "FD-Alpha", Project: "Alpha"},
+					"BS-Alpha": {Session: "BS-Alpha", Project: "Alpha"},
 				},
 			},
 			views: map[string]rexViewResponse{
-				"proxmox/FD-Alpha": makeTestView("s:1", map[string]string{
+				"proxmox/BS-Alpha": makeTestView("s:1", map[string]string{
 					"orchestrator": "blk:orch",
 					"agents":       "blk:agents",
 				}),
 			},
 			blockMethod: map[string][]byte{
-				"proxmox/FD-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"` + state + `","msg":"status"}]}`),
+				"proxmox/BS-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"` + state + `","msg":"status"}]}`),
 			},
 		}
 		return runner, stateDir
@@ -1144,8 +1144,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		body := "[dispatch] build feature X with lots of details that should not be duplicated"
 		if err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  body,
 			Runner:   runner,
 			StateDir: stateDir,
@@ -1157,7 +1157,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			t.Fatalf("expected 1 wake injection, got %d (%+v)", len(runner.sent), runner.sent)
 		}
 		got := runner.sent[0]
-		wantPrompt := "New Fleet Board dispatch (#1) from FD-PM-Alpha — read and action it now."
+		wantPrompt := "New Fleet Board dispatch (#1) from BS-PM-Alpha — read and action it now."
 		if got.block != "blk:orch" || got.message != wantPrompt {
 			t.Fatalf("unexpected wake prompt: %+v, want block %q and message %q", got, "blk:orch", wantPrompt)
 		}
@@ -1170,8 +1170,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner, stateDir := newRunnerWithState("waiting")
 		if err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  "[DISPATCH] next wave",
 			Runner:   runner,
 			StateDir: stateDir,
@@ -1188,8 +1188,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner, stateDir := newRunnerWithState("idle")
 		if err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  "[status] FYI update",
 			Runner:   runner,
 			StateDir: stateDir,
@@ -1215,8 +1215,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			runner, stateDir := newRunnerWithState(tc.progStatus)
 			if err := FleetSend(FleetSendOptions{
 				Project:  "Alpha",
-				Session:  "FD-Alpha",
-				From:     "FD-PM-Alpha",
+				Session:  "BS-Alpha",
+				From:     "BS-PM-Alpha",
 				Message:  "[dispatch] queued work",
 				Runner:   runner,
 				StateDir: stateDir,
@@ -1227,7 +1227,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			if len(runner.sent) != 0 {
 				t.Fatalf("active %s session must not be woken, got %+v", tc.label, runner.sent)
 			}
-			msgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-Alpha")
+			msgs, err := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "BS-Alpha")
 			if err != nil || len(msgs) != 1 {
 				t.Fatalf("expected persisted board message, got msgs=%+v err=%v", msgs, err)
 			}
@@ -1238,8 +1238,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner, stateDir := newRunnerWithState("working")
 		if err := FleetSend(FleetSendOptions{
 			Project:   "Alpha",
-			Session:   "FD-Alpha",
-			From:      "FD-PM-Alpha",
+			Session:   "BS-Alpha",
+			From:      "BS-PM-Alpha",
 			Message:   "urgent ping without dispatch tag",
 			ForceWake: true,
 			Runner:    runner,
@@ -1257,8 +1257,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner, stateDir := newRunnerWithState("idle")
 		if err := FleetSend(FleetSendOptions{
 			Project:     "Alpha",
-			Session:     "FD-Alpha",
-			From:        "FD-PM-Alpha",
+			Session:     "BS-Alpha",
+			From:        "BS-PM-Alpha",
 			Message:     "[dispatch] silent post",
 			DisableWake: true,
 			Runner:      runner,
@@ -1272,18 +1272,18 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		}
 	})
 
-	t.Run("FLIGHTDECK_FLEET_AUTO_WAKE env and .flightdeck.env precedence", func(t *testing.T) {
+	t.Run("BSQ_FLEET_AUTO_WAKE env and bsq.env precedence", func(t *testing.T) {
 		workdir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("FLIGHTDECK_FLEET_AUTO_WAKE=false\n"), 0o644); err != nil {
-			t.Fatalf("write .flightdeck.env: %v", err)
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_FLEET_AUTO_WAKE=false\n"), 0o644); err != nil {
+			t.Fatalf("write bsq.env: %v", err)
 		}
 
-		// .flightdeck.env disables auto-wake.
+		// bsq.env disables auto-wake.
 		runner, stateDir := newRunnerWithState("idle")
 		if err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  "[dispatch] from file",
 			Workdir:  workdir,
 			Runner:   runner,
@@ -1293,15 +1293,15 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			t.Fatalf("FleetSend: %v", err)
 		}
 		if len(runner.sent) != 0 {
-			t.Fatalf("expected .flightdeck.env=false to suppress wake, got %+v", runner.sent)
+			t.Fatalf("expected bsq.env=false to suppress wake, got %+v", runner.sent)
 		}
 
-		// Env var overrides .flightdeck.env back to true.
+		// Env var overrides bsq.env back to true.
 		runner2, stateDir2 := newRunnerWithState("idle")
 		if err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  "[dispatch] from env",
 			Workdir:  workdir,
 			Runner:   runner2,
@@ -1316,7 +1316,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			t.Fatalf("FleetSend: %v", err)
 		}
 		if len(runner2.sent) != 1 {
-			t.Fatalf("expected env=true to override .flightdeck.env=false, got %d", len(runner2.sent))
+			t.Fatalf("expected env=true to override bsq.env=false, got %d", len(runner2.sent))
 		}
 	})
 
@@ -1324,7 +1324,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		runner, stateDir := newRunnerWithState("idle")
 		if err := FleetSend(FleetSendOptions{
 			Project:     "Alpha",
-			Session:     "FD-Alpha",
+			Session:     "BS-Alpha",
 			Message:     "[dispatch] conflict",
 			ForceWake:   true,
 			DisableWake: true,
@@ -1335,7 +1335,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		}
 		if err := FleetSend(FleetSendOptions{
 			Project:   "Alpha",
-			Session:   "FD-Alpha",
+			Session:   "BS-Alpha",
 			Message:   "[dispatch] conflict",
 			Direct:    true,
 			ForceWake: true,
@@ -1346,7 +1346,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		}
 		if err := FleetSend(FleetSendOptions{
 			Project:     "Alpha",
-			Session:     "FD-Alpha",
+			Session:     "BS-Alpha",
 			Message:     "[dispatch] conflict",
 			Direct:      true,
 			DisableWake: true,
@@ -1362,8 +1362,8 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		}
 		err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Alpha",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Alpha",
+			From:     "BS-PM-Alpha",
 			Message:  "[dispatch] wake fail",
 			Runner:   failRunner,
 			StateDir: stateDir,
@@ -1372,7 +1372,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "posted #1 to Fleet Board, but wake failed") {
 			t.Fatalf("expected wrapped wake failure error, got %v", err)
 		}
-		msgs, readErr := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "FD-Alpha")
+		msgs, readErr := readFleetMessagesInDir(filepath.Join(stateDir, "boards"), "Alpha", 0, "BS-Alpha")
 		if readErr != nil || len(msgs) != 1 {
 			t.Fatalf("board message should remain persisted on wake failure, got msgs=%+v err=%v", msgs, readErr)
 		}
@@ -1426,7 +1426,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:           "local",
-				Session:        "FD-Fresh",
+				Session:        "BS-Fresh",
 				Project:        "Alpha",
 				Role:           "orchestrator",
 				State:          "working",
@@ -1438,7 +1438,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 			},
 			{
 				Host:         "local",
-				Session:      "FD-Stale",
+				Session:      "BS-Stale",
 				Project:      "Alpha",
 				Role:         "orchestrator",
 				State:        "idle",
@@ -1449,7 +1449,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 			},
 			{
 				Host:         "local",
-				Session:      "FD-Pass",
+				Session:      "BS-Pass",
 				Project:      "Alpha",
 				Role:         "orchestrator",
 				State:        "waiting",
@@ -1480,10 +1480,10 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 		}
 	}
 
-	// Precedence: .flightdeck.env overrides default (10m marks 12m failure stale),
-	// and env var overrides .flightdeck.env (1h keeps 45m failure fresh).
+	// Precedence: bsq.env overrides default (10m marks 12m failure stale),
+	// and env var overrides bsq.env (1h keeps 45m failure fresh).
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TESTS_STALE_AFTER=10m\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TESTS_STALE_AFTER=10m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fromFile := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{
@@ -1493,7 +1493,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 		Getenv:  func(string) string { return "" },
 	})
 	if !strings.Contains(fromFile, "FAIL (pkg/foo, 12m ago, stale)") {
-		t.Errorf(".flightdeck.env 10m threshold should mark 12m failure stale:\n%s", fromFile)
+		t.Errorf("bsq.env 10m threshold should mark 12m failure stale:\n%s", fromFile)
 	}
 
 	fromEnv := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{
@@ -1508,7 +1508,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 		},
 	})
 	if strings.Contains(fromEnv, "stale") {
-		t.Errorf("env 1h threshold should override .flightdeck.env and keep 45m failure fresh:\n%s", fromEnv)
+		t.Errorf("env 1h threshold should override bsq.env and keep 45m failure fresh:\n%s", fromEnv)
 	}
 }
 
@@ -1523,7 +1523,7 @@ func TestRenderFleetDashWithOptions_TestsContextWideAndNarrow(t *testing.T) {
 		Sessions: []FleetSession{
 			{
 				Host:         "local",
-				Session:      "FD-Fresh",
+				Session:      "BS-Fresh",
 				Role:         "orchestrator",
 				State:        "working",
 				OpenPRs:      1,
@@ -1533,7 +1533,7 @@ func TestRenderFleetDashWithOptions_TestsContextWideAndNarrow(t *testing.T) {
 			},
 			{
 				Host:         "local",
-				Session:      "FD-Stale",
+				Session:      "BS-Stale",
 				Role:         "orchestrator",
 				State:        "idle",
 				OpenPRs:      0,
@@ -1585,14 +1585,14 @@ func (f *fakeRexCommandRunner) RunRex(ctx context.Context, args []string) ([]byt
 
 func TestRexFleetRunner_ProbeRemoteHost_SingleRPC(t *testing.T) {
 	probePayload := strings.Join([]string{
-		"===FD_META:FD-Api.json===",
-		`{"session":"FD-Api","project":"Alpha","role":"orchestrator","max_parallel_builders":2,"workspace":"/home/pi/api"}`,
+		"===FD_META:BS-Api.json===",
+		`{"session":"BS-Api","project":"Alpha","role":"orchestrator","max_parallel_builders":2,"workspace":"/home/pi/api"}`,
 		"===FD_BOARD:Alpha.jsonl===",
-		`{"seq":1,"msg_id":"m1","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Api","text":"old"}`,
-		`{"seq":2,"msg_id":"m2","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Api","text":"new1"}`,
-		`{"seq":3,"msg_id":"m3","project":"Alpha","from":"FD-PM-Alpha","to":"@all","text":"new2"}`,
-		`{"seq":4,"msg_id":"m4","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Other","text":"other"}`,
-		"===FD_CURSOR:Alpha.cursors:FD-Api.seq===",
+		`{"seq":1,"msg_id":"m1","project":"Alpha","from":"BS-PM-Alpha","to":"BS-Api","text":"old"}`,
+		`{"seq":2,"msg_id":"m2","project":"Alpha","from":"BS-PM-Alpha","to":"BS-Api","text":"new1"}`,
+		`{"seq":3,"msg_id":"m3","project":"Alpha","from":"BS-PM-Alpha","to":"@all","text":"new2"}`,
+		`{"seq":4,"msg_id":"m4","project":"Alpha","from":"BS-PM-Alpha","to":"BS-Other","text":"other"}`,
+		"===FD_CURSOR:Alpha.cursors:BS-Api.seq===",
 		"1",
 	}, "\n")
 
@@ -1636,22 +1636,22 @@ func TestRexFleetRunner_ProbeRemoteHost_SingleRPC(t *testing.T) {
 		}),
 	}
 
-	disc, err := r.ProbeRemoteHost("hobby-pi", []RexSessionInfo{{SessionID: "s1", Label: "FD-Api"}})
+	disc, err := r.ProbeRemoteHost("hobby-pi", []RexSessionInfo{{SessionID: "s1", Label: "BS-Api"}})
 	if err != nil {
 		t.Fatalf("ProbeRemoteHost: %v", err)
 	}
 	if rpcCalls < 1 {
 		t.Fatalf("expected RPC run call, got %d", rpcCalls)
 	}
-	meta, ok := disc.Meta["FD-Api"]
+	meta, ok := disc.Meta["BS-Api"]
 	if !ok {
-		t.Fatalf("missing FD-Api in Meta: %+v", disc.Meta)
+		t.Fatalf("missing BS-Api in Meta: %+v", disc.Meta)
 	}
 	if meta.MaxParallelBuilders != 2 || meta.Project != "Alpha" {
 		t.Fatalf("unexpected meta: %+v", meta)
 	}
-	if disc.Unread["FD-Api"] != 2 {
-		t.Fatalf("expected 2 unread messages (seq 2 + seq 3), got %d", disc.Unread["FD-Api"])
+	if disc.Unread["BS-Api"] != 2 {
+		t.Fatalf("expected 2 unread messages (seq 2 + seq 3), got %d", disc.Unread["BS-Api"])
 	}
 }
 
@@ -1664,13 +1664,13 @@ func TestDiscoverFleet_SurfacesProbeErrorAndMaxParallelBuilders(t *testing.T) {
 		hosts: []string{"hobby-pi", "mac-studio"},
 		sessions: map[string][]RexSessionInfo{
 			"local":      {},
-			"hobby-pi":   {{SessionID: "r1", Label: "FD-Pi"}},
-			"mac-studio": {{SessionID: "r2", Label: "FD-Mac"}},
+			"hobby-pi":   {{SessionID: "r1", Label: "BS-Pi"}},
+			"mac-studio": {{SessionID: "r2", Label: "BS-Mac"}},
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"mac-studio": {
-				"FD-Mac": {
-					Session:             "FD-Mac",
+				"BS-Mac": {
+					Session:             "BS-Mac",
 					Project:             "Alpha",
 					Role:                "orchestrator",
 					MaxParallelBuilders: 4,
@@ -1679,10 +1679,10 @@ func TestDiscoverFleet_SurfacesProbeErrorAndMaxParallelBuilders(t *testing.T) {
 			// hobby-pi omitted -> FetchRemoteMeta returns error
 		},
 		views: map[string]rexViewResponse{
-			"hobby-pi/FD-Pi": makeTestView("r1", map[string]string{"agents": "blk:agents"}),
+			"hobby-pi/BS-Pi": makeTestView("r1", map[string]string{"agents": "blk:agents"}),
 		},
 		blockMethod: map[string][]byte{
-			"hobby-pi/FD-Pi/blk:agents/program_resume_records": []byte(`{"records":[{"chosen":true,"command":["flightdeck","dash","--project","Alpha"]}]}`),
+			"hobby-pi/BS-Pi/blk:agents/program_resume_records": []byte(`{"records":[{"chosen":true,"command":["flightdeck","dash","--project","Alpha"]}]}`),
 		},
 	}
 
@@ -1700,11 +1700,11 @@ func TestDiscoverFleet_SurfacesProbeErrorAndMaxParallelBuilders(t *testing.T) {
 		t.Fatalf("expected fallback discovery to still return both sessions, got %+v", report.Sessions)
 	}
 	for _, s := range report.Sessions {
-		if s.Session == "FD-Mac" && s.MaxParallelBuilders != 4 {
-			t.Fatalf("expected MaxParallelBuilders=4 on FD-Mac, got %d", s.MaxParallelBuilders)
+		if s.Session == "BS-Mac" && s.MaxParallelBuilders != 4 {
+			t.Fatalf("expected MaxParallelBuilders=4 on BS-Mac, got %d", s.MaxParallelBuilders)
 		}
-		if s.Session == "FD-Pi" && s.Project != "Alpha" {
-			t.Fatalf("expected fallback project Alpha on FD-Pi, got %q", s.Project)
+		if s.Session == "BS-Pi" && s.Project != "Alpha" {
+			t.Fatalf("expected fallback project Alpha on BS-Pi, got %q", s.Project)
 		}
 	}
 }
@@ -1735,7 +1735,7 @@ func TestRexFleetRunner_SendToBlock_TimeoutAndReconnect(t *testing.T) {
 		}),
 	}
 
-	if err := r.SendToBlock("hobby-pi", "FD-Api", "orchestrator", "hello"); err != nil {
+	if err := r.SendToBlock("hobby-pi", "BS-Api", "orchestrator", "hello"); err != nil {
 		t.Fatalf("SendToBlock: %v", err)
 	}
 	if attempts != 3 {
@@ -1762,7 +1762,7 @@ func TestApplyResumeRecords_RoleEnvAndFleetDash(t *testing.T) {
 	t.Run("parses Env fields", func(t *testing.T) {
 		fs := FleetSession{Role: "orchestrator"}
 		backend := ""
-		applyResumeRecords(&fs, &backend, []byte(`{"records":[{"chosen":true,"command":["zsh"],"env":{"FLIGHTDECK_ROLE":"pm","FLIGHTDECK_PROJECT":"Beta","FLIGHTDECK_BACKEND":"claude"}}]}`))
+		applyResumeRecords(&fs, &backend, []byte(`{"records":[{"chosen":true,"command":["zsh"],"env":{"BSQ_ROLE":"pm","BSQ_PROJECT":"Beta","BSQ_BACKEND":"claude"}}]}`))
 		if fs.Role != "pm" || fs.Project != "Beta" || backend != "claude" {
 			t.Fatalf("unexpected session=%+v backend=%q", fs, backend)
 		}
@@ -1811,12 +1811,12 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"hobby-pi"},
 			sessions: map[string][]RexSessionInfo{
-				"hobby-pi": {{SessionID: "s1", Label: "FD-Pi"}},
+				"hobby-pi": {{SessionID: "s1", Label: "BS-Pi"}},
 			},
 			remoteMeta: map[string]map[string]SessionMeta{
 				"hobby-pi": {
-					"FD-Pi": {
-						Session:   "FD-Pi",
+					"BS-Pi": {
+						Session:   "BS-Pi",
 						Project:   "Alpha",
 						Workspace: "/remote/only/nonexistent/path",
 					},
@@ -1837,8 +1837,8 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 
 		err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Pi",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Pi",
+			From:     "BS-PM-Alpha",
 			Message:  "[dispatch] build remote",
 			Runner:   runner,
 			StateDir: stateDir,
@@ -1875,11 +1875,11 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 		runner := &fakeFleetRunner{
 			hosts: []string{"hobby-pi"},
 			sessions: map[string][]RexSessionInfo{
-				"hobby-pi": {{SessionID: "s1", Label: "FD-Pi"}},
+				"hobby-pi": {{SessionID: "s1", Label: "BS-Pi"}},
 			},
 			remoteMeta: map[string]map[string]SessionMeta{
 				"hobby-pi": {
-					"FD-Pi": {Session: "FD-Pi", Project: "Alpha"},
+					"BS-Pi": {Session: "BS-Pi", Project: "Alpha"},
 				},
 			},
 			ingestFn: func(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
@@ -1890,8 +1890,8 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 
 		err := FleetSend(FleetSendOptions{
 			Project:  "Alpha",
-			Session:  "FD-Pi",
-			From:     "FD-PM-Alpha",
+			Session:  "BS-Pi",
+			From:     "BS-PM-Alpha",
 			Message:  "[dispatch] should not wake",
 			Runner:   runner,
 			StateDir: stateDir,
@@ -1922,7 +1922,7 @@ func makeMultiTabPMView() rexViewResponse {
 		"windows": [
 			{
 				"window_id": "win:pm",
-				"label": "FD-PM-alpha",
+				"label": "BS-PM-alpha",
 				"layers": [{
 					"layer_id": "l:pm",
 					"kind": "tiled",
@@ -1957,13 +1957,13 @@ func makeMultiTabPMView() rexViewResponse {
 func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	stateDir := t.TempDir()
 	_ = writeSessionMetaToDir(stateDir, SessionMeta{
-		Session: "FD-PM-alpha",
+		Session: "BS-PM-alpha",
 		Project: "alpha",
 		Role:    "pm",
 	})
 	_ = writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:       "FD-myrepo",
-		ParentSession: "FD-PM-alpha",
+		Session:       "BS-myrepo",
+		ParentSession: "BS-PM-alpha",
 		WindowID:      "win:repo",
 		WindowName:    "myrepo",
 		Project:       "alpha",
@@ -1972,10 +1972,10 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
-			"local": {{SessionID: "s:pm", Label: "FD-PM-alpha"}},
+			"local": {{SessionID: "s:pm", Label: "BS-PM-alpha"}},
 		},
 		views: map[string]rexViewResponse{
-			"local/FD-PM-alpha": makeMultiTabPMView(),
+			"local/BS-PM-alpha": makeMultiTabPMView(),
 		},
 	}
 
@@ -1983,8 +1983,8 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	if err := FleetSend(FleetSendOptions{
 		Project:   "alpha",
 		Host:      "local",
-		Session:   "FD-PM-alpha",
-		From:      "FD-myrepo",
+		Session:   "BS-PM-alpha",
+		From:      "BS-myrepo",
 		Message:   "[done] PR #42 merged",
 		ForceWake: true,
 		Runner:    runner,
@@ -1993,15 +1993,15 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend --wake to PM failed: %v", err)
 	}
-	if len(runner.sent) != 1 || runner.sent[0].session != "FD-PM-alpha" || runner.sent[0].block != "blk:pm-orch" {
-		t.Fatalf("PM --wake sent = %+v, want session FD-PM-alpha block blk:pm-orch", runner.sent)
+	if len(runner.sent) != 1 || runner.sent[0].session != "BS-PM-alpha" || runner.sent[0].block != "blk:pm-orch" {
+		t.Fatalf("PM --wake sent = %+v, want session BS-PM-alpha block blk:pm-orch", runner.sent)
 	}
 
 	// 2. Multi-tab PM session with --direct also targets exact PM orchestrator block ID.
 	if err := FleetSend(FleetSendOptions{
 		Project:  "alpha",
 		Host:     "local",
-		Session:  "FD-PM-alpha",
+		Session:  "BS-PM-alpha",
 		Message:  "direct ping to PM",
 		Direct:   true,
 		Runner:   runner,
@@ -2009,16 +2009,16 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend --direct to PM failed: %v", err)
 	}
-	if len(runner.sent) != 2 || runner.sent[1].session != "FD-PM-alpha" || runner.sent[1].block != "blk:pm-orch" {
-		t.Fatalf("PM --direct sent = %+v, want session FD-PM-alpha block blk:pm-orch", runner.sent)
+	if len(runner.sent) != 2 || runner.sent[1].session != "BS-PM-alpha" || runner.sent[1].block != "blk:pm-orch" {
+		t.Fatalf("PM --direct sent = %+v, want session BS-PM-alpha block blk:pm-orch", runner.sent)
 	}
 
 	// 3. Multi-tab member session (ParentSession != "") with --wake targets exact member orchestrator block ID.
 	if err := FleetSend(FleetSendOptions{
 		Project:   "alpha",
 		Host:      "local",
-		Session:   "FD-myrepo",
-		From:      "FD-PM-alpha",
+		Session:   "BS-myrepo",
+		From:      "BS-PM-alpha",
 		Message:   "[dispatch] start task",
 		ForceWake: true,
 		Runner:    runner,
@@ -2027,15 +2027,15 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend --wake to member failed: %v", err)
 	}
-	if len(runner.sent) != 3 || runner.sent[2].session != "FD-PM-alpha" || runner.sent[2].block != "blk:repo-orch" {
-		t.Fatalf("member --wake sent = %+v, want session FD-PM-alpha block blk:repo-orch", runner.sent)
+	if len(runner.sent) != 3 || runner.sent[2].session != "BS-PM-alpha" || runner.sent[2].block != "blk:repo-orch" {
+		t.Fatalf("member --wake sent = %+v, want session BS-PM-alpha block blk:repo-orch", runner.sent)
 	}
 
 	// 4. Multi-tab member session with --direct targets exact member orchestrator block ID.
 	if err := FleetSend(FleetSendOptions{
 		Project:  "alpha",
 		Host:     "local",
-		Session:  "FD-myrepo",
+		Session:  "BS-myrepo",
 		Message:  "direct ping to member",
 		Direct:   true,
 		Runner:   runner,
@@ -2043,25 +2043,25 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend --direct to member failed: %v", err)
 	}
-	if len(runner.sent) != 4 || runner.sent[3].session != "FD-PM-alpha" || runner.sent[3].block != "blk:repo-orch" {
-		t.Fatalf("member --direct sent = %+v, want session FD-PM-alpha block blk:repo-orch", runner.sent)
+	if len(runner.sent) != 4 || runner.sent[3].session != "BS-PM-alpha" || runner.sent[3].block != "blk:repo-orch" {
+		t.Fatalf("member --direct sent = %+v, want session BS-PM-alpha block blk:repo-orch", runner.sent)
 	}
 
 	// 5. Verify SessionMeta.OrchestratorBlockID was persisted for both PM and member sessions.
 	persisted := ReadSessionMetaDir(stateDir)
-	if got := persisted["FD-PM-alpha"].OrchestratorBlockID; got != "blk:pm-orch" {
-		t.Fatalf("persisted FD-PM-alpha OrchestratorBlockID = %q, want %q", got, "blk:pm-orch")
+	if got := persisted["BS-PM-alpha"].OrchestratorBlockID; got != "blk:pm-orch" {
+		t.Fatalf("persisted BS-PM-alpha OrchestratorBlockID = %q, want %q", got, "blk:pm-orch")
 	}
-	if got := persisted["FD-myrepo"].OrchestratorBlockID; got != "blk:repo-orch" {
-		t.Fatalf("persisted FD-myrepo OrchestratorBlockID = %q, want %q", got, "blk:repo-orch")
+	if got := persisted["BS-myrepo"].OrchestratorBlockID; got != "blk:repo-orch" {
+		t.Fatalf("persisted BS-myrepo OrchestratorBlockID = %q, want %q", got, "blk:repo-orch")
 	}
 }
 
 func TestResolveOrchestratorBlockTarget_MultiTabFallback(t *testing.T) {
 	runner := &fakeFleetRunner{
 		views: map[string]rexViewResponse{
-			"local/FD-PM-alpha": makeMultiTabPMView(),
-			"local/FD-Single": makeTestView("s:single", map[string]string{
+			"local/BS-PM-alpha": makeMultiTabPMView(),
+			"local/BS-Single": makeTestView("s:single", map[string]string{
 				"orchestrator": "blk:single-orch",
 			}),
 		},
@@ -2077,70 +2077,70 @@ func TestResolveOrchestratorBlockTarget_MultiTabFallback(t *testing.T) {
 			name: "PM target without OrchestratorBlockID resolves by PM session/blocks",
 			target: FleetSession{
 				Host:    "local",
-				Session: "FD-PM-alpha",
+				Session: "BS-PM-alpha",
 				Role:    "pm",
 			},
-			rexSession: "FD-PM-alpha",
+			rexSession: "BS-PM-alpha",
 			want:       "blk:pm-orch",
 		},
 		{
 			name: "PM target with custom label resolves via hasPMBlocks",
 			target: FleetSession{
 				Host:    "local",
-				Session: "FD-PM-custom",
+				Session: "BS-PM-custom",
 				Role:    "pm",
 			},
-			rexSession: "FD-PM-alpha",
+			rexSession: "BS-PM-alpha",
 			want:       "blk:pm-orch",
 		},
 		{
 			name: "member target without OrchestratorBlockID resolves by WindowID",
 			target: FleetSession{
 				Host:          "local",
-				Session:       "FD-other",
-				ParentSession: "FD-PM-alpha",
+				Session:       "BS-other",
+				ParentSession: "BS-PM-alpha",
 				WindowID:      "win:repo",
 			},
-			rexSession: "FD-PM-alpha",
+			rexSession: "BS-PM-alpha",
 			want:       "blk:repo-orch",
 		},
 		{
 			name: "member target without OrchestratorBlockID resolves by WindowName",
 			target: FleetSession{
 				Host:          "local",
-				Session:       "FD-other",
-				ParentSession: "FD-PM-alpha",
+				Session:       "BS-other",
+				ParentSession: "BS-PM-alpha",
 				WindowName:    "myrepo",
 			},
-			rexSession: "FD-PM-alpha",
+			rexSession: "BS-PM-alpha",
 			want:       "blk:repo-orch",
 		},
 		{
-			name: "member target without OrchestratorBlockID resolves by FD-trimmed session name",
+			name: "member target without OrchestratorBlockID resolves by BS-trimmed session name",
 			target: FleetSession{
 				Host:          "local",
-				Session:       "FD-myrepo",
-				ParentSession: "FD-PM-alpha",
+				Session:       "BS-myrepo",
+				ParentSession: "BS-PM-alpha",
 			},
-			rexSession: "FD-PM-alpha",
+			rexSession: "BS-PM-alpha",
 			want:       "blk:repo-orch",
 		},
 		{
 			name: "single orchestrator block session resolves exact block ID",
 			target: FleetSession{
 				Host:    "local",
-				Session: "FD-Single",
+				Session: "BS-Single",
 			},
-			rexSession: "FD-Single",
+			rexSession: "BS-Single",
 			want:       "blk:single-orch",
 		},
 		{
 			name: "unavailable SessionView falls back to orchestrator",
 			target: FleetSession{
 				Host:    "local",
-				Session: "FD-Missing",
+				Session: "BS-Missing",
 			},
-			rexSession: "FD-Missing",
+			rexSession: "BS-Missing",
 			want:       "orchestrator",
 		},
 	}
@@ -2164,9 +2164,9 @@ func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
 		sessions: map[string][]RexSessionInfo{
 			"local": {
 				{SessionID: "s:bs-pm", Label: "BS-PM-alpha"},
-				{SessionID: "s:fd-web", Label: "FD-web"},
+				{SessionID: "s:fd-web", Label: "BS-web"},
 				{SessionID: "s:bs-api", Label: "BS-api"},
-				{SessionID: "s:fd-pm", Label: "FD-PM-beta"},
+				{SessionID: "s:fd-pm", Label: "BS-PM-beta"},
 				{SessionID: "s:ignored", Label: "plain-shell"},
 			},
 		},
@@ -2224,9 +2224,9 @@ func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
 					},
 				},
 			},
-			"local/FD-web": makeTestView("s:fd-web", map[string]string{"orchestrator": "blk:web-orch"}),
+			"local/BS-web": makeTestView("s:fd-web", map[string]string{"orchestrator": "blk:web-orch"}),
 			"local/BS-api": makeTestView("s:bs-api", map[string]string{"orchestrator": "blk:api-orch"}),
-			"local/FD-PM-beta": {
+			"local/BS-PM-beta": {
 				SessionID: "s:fd-pm",
 				Windows: []struct {
 					WindowID       string `json:"window_id"`
@@ -2245,7 +2245,7 @@ func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
 				}{
 					{
 						WindowID: "w:pm-b",
-						Label:    "FD-PM-beta",
+						Label:    "BS-PM-beta",
 						Layers: []struct {
 							LayerID string     `json:"layer_id"`
 							Kind    string     `json:"kind"`
@@ -2295,7 +2295,7 @@ func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
 		bySession[s.Session] = s
 	}
 
-	for _, want := range []string{"BS-PM-alpha", "BS-core", "FD-web", "BS-api", "FD-PM-beta", "FD-ui"} {
+	for _, want := range []string{"BS-PM-alpha", "BS-core", "BS-web", "BS-api", "BS-PM-beta", "BS-ui"} {
 		if _, ok := bySession[want]; !ok {
 			t.Fatalf("missing discovered session %q in %+v", want, bySession)
 		}
@@ -2303,14 +2303,14 @@ func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
 	if _, ok := bySession["plain-shell"]; ok {
 		t.Fatal("non-managed session plain-shell should not be discovered")
 	}
-	if bySession["BS-PM-alpha"].Role != "pm" || bySession["FD-PM-beta"].Role != "pm" {
-		t.Fatalf("expected role=pm for both BS-PM and FD-PM: alpha=%+v beta=%+v", bySession["BS-PM-alpha"], bySession["FD-PM-beta"])
+	if bySession["BS-PM-alpha"].Role != "pm" || bySession["BS-PM-beta"].Role != "pm" {
+		t.Fatalf("expected role=pm for both BS-PM and BS-PM: alpha=%+v beta=%+v", bySession["BS-PM-alpha"], bySession["BS-PM-beta"])
 	}
 	if bySession["BS-core"].Project != "alpha" || bySession["BS-core"].ParentSession != "BS-PM-alpha" {
 		t.Fatalf("unexpected BS-core session: %+v", bySession["BS-core"])
 	}
-	if bySession["FD-ui"].Project != "beta" || bySession["FD-ui"].ParentSession != "FD-PM-beta" {
-		t.Fatalf("unexpected FD-ui session: %+v", bySession["FD-ui"])
+	if bySession["BS-ui"].Project != "beta" || bySession["BS-ui"].ParentSession != "BS-PM-beta" {
+		t.Fatalf("unexpected BS-ui session: %+v", bySession["BS-ui"])
 	}
 }
 
@@ -2318,7 +2318,7 @@ func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
 	stateDir := t.TempDir()
 	boardDir := filepath.Join(stateDir, "boards")
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session: "FD-PM-alpha",
+		Session: "BS-PM-alpha",
 		Project: "alpha",
 		Role:    "pm",
 	}); err != nil {
@@ -2327,12 +2327,12 @@ func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s:pm", Label: "FD-PM-alpha"},
+				{SessionID: "s:pm", Label: "BS-PM-alpha"},
 				{SessionID: "s:bs", Label: "BS-core"},
 			},
 		},
 		views: map[string]rexViewResponse{
-			"local/FD-PM-alpha": makeTestView("s:pm", map[string]string{
+			"local/BS-PM-alpha": makeTestView("s:pm", map[string]string{
 				"orchestrator": "blk:pm-orch",
 				"fleet":        "blk:pm-fleet",
 			}),
@@ -2342,7 +2342,7 @@ func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
 		},
 	}
 
-	// BS-core sends to BS-PM-alpha when FD-PM-alpha is live: should fall back cleanly to FD-PM-alpha.
+	// BS-core sends to BS-PM-alpha when BS-PM-alpha is live: should fall back cleanly to BS-PM-alpha.
 	if err := FleetSend(FleetSendOptions{
 		Project:  "alpha",
 		Session:  "BS-PM-alpha",
@@ -2355,11 +2355,11 @@ func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
 		t.Fatalf("FleetSend mixed BS->FD PM fallback failed: %v", err)
 	}
 
-	unread, err := readUnreadFleetMessagesInDir(boardDir, "alpha", "FD-PM-alpha", false)
+	unread, err := readUnreadFleetMessagesInDir(boardDir, "alpha", "BS-PM-alpha", false)
 	if err != nil {
 		t.Fatalf("readUnreadFleetMessagesInDir: %v", err)
 	}
-	if len(unread) != 1 || unread[0].To != "FD-PM-alpha" || unread[0].From != "BS-core" {
+	if len(unread) != 1 || unread[0].To != "BS-PM-alpha" || unread[0].From != "BS-core" {
 		t.Fatalf("unexpected board messages: %+v", unread)
 	}
 }
@@ -2419,5 +2419,47 @@ func TestEnrichLocalSession_WorktreeAndBranchCounts(t *testing.T) {
 	enrichLocalSession(&fs, "antigravity", t.TempDir(), t.TempDir())
 	if fs.WorktreeCount != 2 || fs.LocalBranchCount != 2 {
 		t.Fatalf("expected WorktreeCount=2 LocalBranchCount=2, got (%d, %d)", fs.WorktreeCount, fs.LocalBranchCount)
+	}
+}
+
+func TestFleetStalledBadge_StatusAndDash(t *testing.T) {
+	var fs FleetSession
+	raw := []byte(`{"records":[{"id":"","app":"bsq","state":"working","msg":"1 active, 0 waiting"},{"id":"cto/builder-1","app":"bsq","state":"stalled","msg":"no activity 5m"}]}`)
+	applyAgentsProgramStatus(&fs, raw)
+	if !fs.Stalled {
+		t.Fatalf("expected Stalled=true from worker stalled record")
+	}
+	if len(fs.StalledWorkers) != 1 || fs.StalledWorkers[0] != "builder-1" {
+		t.Fatalf("expected StalledWorkers=[builder-1], got %v", fs.StalledWorkers)
+	}
+	if fs.State != "stalled" {
+		t.Fatalf("expected State=stalled, got %q", fs.State)
+	}
+
+	report := FleetReport{
+		Project: "demo",
+		Sessions: []FleetSession{
+			{
+				Host:           "local",
+				Session:        "BS-app",
+				Project:        "demo",
+				Role:           "orchestrator",
+				State:          "stalled",
+				Stalled:        true,
+				StalledWorkers: []string{"builder-1"},
+				OpenPRs:        1,
+				TestsStatus:    "PASS",
+			},
+		},
+	}
+
+	statusOut := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{})
+	if !strings.Contains(statusOut, "STALLED") || !strings.Contains(statusOut, "builder-1") {
+		t.Fatalf("RenderFleetStatusWithOptions missing STALLED badge or worker:\n%s", statusOut)
+	}
+
+	dashOut := stripTerminalEscapesForTest(RenderFleetDashWithOptions(report, FleetDashRenderOptions{Width: 120}))
+	if !strings.Contains(dashOut, "STALLED") {
+		t.Fatalf("RenderFleetDashWithOptions missing STALLED badge:\n%s", dashOut)
 	}
 }

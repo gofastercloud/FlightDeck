@@ -272,12 +272,12 @@ func TestPortLeaseHeartbeatAndEnvFormatting(t *testing.T) {
 
 	envMap := PortLeaseEnvMap(lease, opts.ScratchRoot)
 	wantKeys := map[string]string{
-		"FLIGHTDECK_WORKTREE_SLOT": "0",
-		"FLIGHTDECK_PORT_BASE":     "24000",
-		"FLIGHTDECK_PORT_HTTP":     "24000",
-		"FLIGHTDECK_PORT_MCP":      "24001",
-		"FLIGHTDECK_PORT_METRICS":  "24002",
-		"FLIGHTDECK_SCRATCH_DIR":   ScratchDirForLease(lease, opts.ScratchRoot),
+		"BSQ_WORKTREE_SLOT": "0",
+		"BSQ_PORT_BASE":     "24000",
+		"BSQ_PORT_HTTP":     "24000",
+		"BSQ_PORT_MCP":      "24001",
+		"BSQ_PORT_METRICS":  "24002",
+		"BSQ_SCRATCH_DIR":   ScratchDirForLease(lease, opts.ScratchRoot),
 	}
 	for k, want := range wantKeys {
 		if got := envMap[k]; got != want {
@@ -286,10 +286,10 @@ func TestPortLeaseHeartbeatAndEnvFormatting(t *testing.T) {
 	}
 
 	exports := FormatClaudeEnvExports(map[string]string{
-		"FLIGHTDECK_PORT_BASE": "24000",
+		"BSQ_PORT_BASE": "24000",
 		"QUOTED_VAL":           "a'b",
 	})
-	wantExports := "export FLIGHTDECK_PORT_BASE='24000'\nexport QUOTED_VAL='a'\\''b'\n"
+	wantExports := "export BSQ_PORT_BASE='24000'\nexport QUOTED_VAL='a'\\''b'\n"
 	if exports != wantExports {
 		t.Fatalf("FormatClaudeEnvExports = %q, want %q", exports, wantExports)
 	}
@@ -325,8 +325,8 @@ func TestWriteWorktreeEnvFileAndGitWorktreeExclude(t *testing.T) {
 	runGit(repoDir, "worktree", "add", "-b", "wt-branch", wtDir)
 
 	envMap := map[string]string{
-		"FLIGHTDECK_WORKTREE_SLOT": "3",
-		"FLIGHTDECK_PORT_BASE":     "20030",
+		"BSQ_WORKTREE_SLOT": "3",
+		"BSQ_PORT_BASE":     "20030",
 	}
 	envPath, err := WriteWorktreeEnvFile(wtDir, envMap)
 	if err != nil {
@@ -337,7 +337,7 @@ func TestWriteWorktreeEnvFileAndGitWorktreeExclude(t *testing.T) {
 		t.Fatalf("stat %s: %v", envPath, err)
 	}
 	if perm := info.Mode().Perm(); perm != 0640 {
-		t.Fatalf(".env.flightdeck perm = %o, want 0640", perm)
+		t.Fatalf(".env.bsq perm = %o, want 0640", perm)
 	}
 
 	// Second call must be idempotent for info/exclude.
@@ -359,7 +359,7 @@ func TestWriteWorktreeEnvFileAndGitWorktreeExclude(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read exclude file %q: %v", excludePath, err)
 	}
-	if count := strings.Count(string(excludeData), fmt.Sprintf("%s\n", envFlightdeckFile)); count != 1 {
-		t.Fatalf("expected exactly 1 %s entry in %q, got %d:\n%s", envFlightdeckFile, excludePath, count, excludeData)
+	if count := strings.Count(string(excludeData), fmt.Sprintf("%s\n", envBSQFile)); count != 1 {
+		t.Fatalf("expected exactly 1 %s entry in %q, got %d:\n%s", envBSQFile, excludePath, count, excludeData)
 	}
 }

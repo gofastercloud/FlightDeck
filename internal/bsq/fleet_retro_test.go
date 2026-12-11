@@ -47,9 +47,9 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 	repoUI := filepath.Join(t.TempDir(), "ui")
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// Local sessions: PM (sharing repoCore) + CoS (FD-Core on repoCore).
+	// Local sessions: PM (sharing repoCore) + CoS (BS-Core on repoCore).
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-PM-Alpha",
+		Session:   "BS-PM-Alpha",
 		Project:   "Alpha",
 		Role:      "pm",
 		Workspace: repoCore,
@@ -59,7 +59,7 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-Core",
+		Session:   "BS-Core",
 		Project:   "Alpha",
 		Role:      "orchestrator",
 		Workspace: repoCore,
@@ -82,16 +82,16 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 	writeTranscriptFixture(t, brainDir, "b1-core-conv", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":2000,"cache_read_tokens":18000,"output_tokens":500,"tool_calls":[{"name":"edit_file","args":{}},{"name":"run_command","args":{}}]}`, now)
 
 	// Fleet Board messages for Alpha.
-	if _, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "Dispatch issue #1"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-PM-Alpha", "BS-Core", "Dispatch issue #1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AppendFleetMessage("Alpha", "FD-Core", "FD-PM-Alpha", "[status] on_track"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-Core", "BS-PM-Alpha", "[status] on_track"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AppendFleetMessage("Alpha", "FD-UI", "FD-PM-Alpha", "[blocked] waiting on API"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-UI", "BS-PM-Alpha", "[blocked] waiting on API"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AppendFleetMessage("Alpha", "FD-Core", "FD-PM-Alpha", "[done] PR #12 merged"); err != nil {
+	if _, err := AppendFleetMessage("Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #12 merged"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,11 +99,11 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 		hosts: []string{"mac-studio", "offline-box"},
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s-pm", Label: "FD-PM-Alpha"},
-				{SessionID: "s-core", Label: "FD-Core"},
+				{SessionID: "s-pm", Label: "BS-PM-Alpha"},
+				{SessionID: "s-core", Label: "BS-Core"},
 			},
 			"mac-studio": {
-				{SessionID: "s-ui", Label: "FD-UI"},
+				{SessionID: "s-ui", Label: "BS-UI"},
 			},
 		},
 		sessionErr: map[string]error{
@@ -111,8 +111,8 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"mac-studio": {
-				"FD-UI": {
-					Session:   "FD-UI",
+				"BS-UI": {
+					Session:   "BS-UI",
 					Project:   "Alpha",
 					Role:      "orchestrator",
 					Workspace: repoUI,
@@ -124,7 +124,7 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 
 	retroRunner := &fakeFleetRetroRunner{
 		reports: map[string]RetroReport{
-			"mac-studio/FD-UI": {
+			"mac-studio/BS-UI": {
 				GeneratedAt: now,
 				Backend:     "claude",
 				Workdir:     repoUI,
@@ -176,20 +176,20 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 		bySess[s.Session] = s
 	}
 
-	// Pure PM must have 0 swarms/tools even though it shares repoCore with FD-Core.
-	pm := bySess["FD-PM-Alpha"]
+	// Pure PM must have 0 swarms/tools even though it shares repoCore with BS-Core.
+	pm := bySess["BS-PM-Alpha"]
 	if pm.Role != "pm" || pm.SwarmCount != 0 || pm.Tools != 0 {
 		t.Fatalf("PM session should have 0 swarms/tools (no sibling duplication): %+v", pm)
 	}
 
-	core := bySess["FD-Core"]
+	core := bySess["BS-Core"]
 	if core.SwarmCount != 1 || core.Tools != 3 || core.CachePct != 90 || core.PeakCTOCtx != 10000 {
-		t.Fatalf("unexpected FD-Core metrics: %+v", core)
+		t.Fatalf("unexpected BS-Core metrics: %+v", core)
 	}
 
-	ui := bySess["FD-UI"]
+	ui := bySess["BS-UI"]
 	if ui.Host != "mac-studio" || ui.SwarmCount != 1 || ui.Tools != 4 || ui.Errors != 1 || ui.Compactions != 1 || ui.CachePct != 75 || ui.PeakCTOCtx != 20000 {
-		t.Fatalf("unexpected FD-UI metrics: %+v", ui)
+		t.Fatalf("unexpected BS-UI metrics: %+v", ui)
 	}
 
 	// Rollup totals: 3 sessions, 2 swarms, 7 tools, 1 error, 1 compaction, peak CTO 20000, cache (27000+15000)/(30000+20000)=84%.
@@ -214,12 +214,12 @@ func TestCollectFleetRetro_LocalRemotePMAndBoardTelemetry(t *testing.T) {
 	for _, want := range []string{
 		"## FLEET RETRO — Alpha",
 		"3 sessions | 2 swarms | 7 tools | 1 errors | 84% cache | peak CTO ctx 20k | 1 compactions",
-		"| FD-PM-Alpha | local | pm | 0 | 0 | 0 | 0% | 0 | 0 | - |",
-		"| FD-Core | local | orchestrator | 1 | 3 | 0 | 90% | 10k | 0 | - |",
-		"| FD-UI | mac-studio | orchestrator | 1 | 4 | 1 | 75% | 20k | 1 | high-errors |",
+		"| BS-PM-Alpha | local | pm | 0 | 0 | 0 | 0% | 0 | 0 | - |",
+		"| BS-Core | local | orchestrator | 1 | 3 | 0 | 90% | 10k | 0 | - |",
+		"| BS-UI | mac-studio | orchestrator | 1 | 4 | 1 | 75% | 20k | 1 | high-errors |",
 		"Total: 4 msgs | PM dispatches: 1 | [done]: 1 | [status]: 1 | [blocked]/[escalate]: 1 | Unread (PM): 3",
 		"### Notable Anomalies & Role-Adherence Flags",
-		"`FD-UI` (mac-studio): high-errors",
+		"`BS-UI` (mac-studio): high-errors",
 		"### Unreachable Hosts",
 		"`offline-box`: dial tcp timeout",
 	} {
@@ -247,17 +247,17 @@ func TestCollectFleetRetro_RemoteErrorDegradesGracefully(t *testing.T) {
 	runner := &fakeFleetRunner{
 		hosts: []string{"mac-mini"},
 		sessions: map[string][]RexSessionInfo{
-			"mac-mini": {{SessionID: "s-api", Label: "FD-API"}},
+			"mac-mini": {{SessionID: "s-api", Label: "BS-API"}},
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"mac-mini": {
-				"FD-API": {Session: "FD-API", Project: "Beta", Role: "orchestrator", Workspace: "/srv/api"},
+				"BS-API": {Session: "BS-API", Project: "Beta", Role: "orchestrator", Workspace: "/srv/api"},
 			},
 		},
 	}
 	retroRunner := &fakeFleetRetroRunner{
 		errs: map[string]error{
-			"mac-mini/FD-API": errors.New("rex cp failed"),
+			"mac-mini/BS-API": errors.New("rex cp failed"),
 		},
 	}
 
@@ -291,7 +291,7 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 
 	for _, meta := range []SessionMeta{
 		{
-			Session:   "FD-PM-phasorlock",
+			Session:   "BS-PM-phasorlock",
 			Project:   "phasorlock",
 			Role:      "pm",
 			Workspace: sharedWorkdir,
@@ -299,7 +299,7 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 			UpdatedAt: now,
 		},
 		{
-			Session:   "FD-phasorlock",
+			Session:   "BS-phasorlock",
 			Project:   "phasorlock",
 			Role:      "orchestrator",
 			Workspace: sharedWorkdir,
@@ -312,7 +312,7 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 		}
 	}
 
-	// Sibling orchestrator FD-phasorlock has a completed/active swarm in sharedWorkdir.
+	// Sibling orchestrator BS-phasorlock has a completed/active swarm in sharedWorkdir.
 	writeSwarmFixture(t, brainDir, "coord-orch", `{
   "title": "Phasorlock Core",
   "members": {
@@ -320,14 +320,14 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
     "cto": {"conversation_id": "cto-orch", "role": "worker", "applied_model": "gemini-4-neon-high", "workspace": "`+filepath.ToSlash(sharedWorkdir)+`", "added_by": "coordinator"}
   }
 }`, "", now)
-	writeTranscriptFixture(t, brainDir, "coord-orch", `{"type":"SYSTEM_MESSAGE","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`, now)
+	writeTranscriptFixture(t, brainDir, "coord-orch", `{"type":"SYSTEM_MESSAGE","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`, now)
 	writeTranscriptFixture(t, brainDir, "cto-orch", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":500,"cache_read_tokens":4500,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"`+filepath.ToSlash(sharedWorkdir)+`/README.md"}}]}`, now)
 
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s-pm", Label: "FD-PM-phasorlock"},
-				{SessionID: "s-orch", Label: "FD-phasorlock"},
+				{SessionID: "s-pm", Label: "BS-PM-phasorlock"},
+				{SessionID: "s-orch", Label: "BS-phasorlock"},
 			},
 		},
 	}
@@ -350,13 +350,13 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 		bySess[s.Session] = s
 	}
 
-	pm := bySess["FD-PM-phasorlock"]
+	pm := bySess["BS-PM-phasorlock"]
 	if len(pm.Flags) != 0 {
-		t.Fatalf("expected ZERO flags on FD-PM-phasorlock sharing workdir with FD-phasorlock, got %v", pm.Flags)
+		t.Fatalf("expected ZERO flags on BS-PM-phasorlock sharing workdir with BS-phasorlock, got %v", pm.Flags)
 	}
-	orch := bySess["FD-phasorlock"]
+	orch := bySess["BS-phasorlock"]
 	if orch.SwarmCount != 1 {
-		t.Fatalf("expected FD-phasorlock to keep its 1 swarm, got %d", orch.SwarmCount)
+		t.Fatalf("expected BS-phasorlock to keep its 1 swarm, got %d", orch.SwarmCount)
 	}
 
 	// Now simulate the PM session actually violating its boundary by spawning a worker.
@@ -367,7 +367,7 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
     "rogue-builder": {"conversation_id": "pm-worker", "role": "worker", "workspace": "`+filepath.ToSlash(sharedWorkdir)+`", "added_by": "coordinator"}
   }
 }`, "", now)
-	writeTranscriptFixture(t, brainDir, "coord-pm", `{"type":"SYSTEM_MESSAGE","content":"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-PM-phasorlock, project: phasorlock)"}`, now)
+	writeTranscriptFixture(t, brainDir, "coord-pm", `{"type":"SYSTEM_MESSAGE","content":"BSQ_ROLE=pm is ACTIVE (session: BS-PM-phasorlock, project: phasorlock)"}`, now)
 	writeTranscriptFixture(t, brainDir, "pm-worker", `{"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[]}`, now)
 
 	report2, err := CollectFleetRetro(FleetRetroOptions{
@@ -387,7 +387,7 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 	for _, s := range report2.Sessions {
 		bySess2[s.Session] = s
 	}
-	pm2 := bySess2["FD-PM-phasorlock"]
+	pm2 := bySess2["BS-PM-phasorlock"]
 	hasFlag := false
 	for _, fl := range pm2.Flags {
 		if fl == "pm-spawned-workers" {
@@ -399,9 +399,9 @@ func TestCollectFleetRetro_PMSharedWorkdirNoFalsePositiveAndFlagsActualPMSwarm(t
 		t.Fatalf("expected pm-spawned-workers flag when PM actually spawned a worker, got %v", pm2.Flags)
 	}
 	// Sibling orchestrator must not inherit the PM's swarm either.
-	orch2 := bySess2["FD-phasorlock"]
+	orch2 := bySess2["BS-phasorlock"]
 	if orch2.SwarmCount != 1 {
-		t.Fatalf("expected FD-phasorlock to still have 1 swarm, got %d", orch2.SwarmCount)
+		t.Fatalf("expected BS-phasorlock to still have 1 swarm, got %d", orch2.SwarmCount)
 	}
 }
 
@@ -409,13 +409,13 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 	stateDir := t.TempDir()
 	brainDir := t.TempDir()
 	claudeDir := t.TempDir()
-	t.Setenv("FLIGHTDECK_STATE_DIR", stateDir)
+	t.Setenv("BSQ_STATE_DIR", stateDir)
 
 	now := time.Now()
 	repoRO := "/repo/gridmap"
 	repoRW := "/repo/core"
 
-	// Session 1: FD-gridmap has ONLY a read-only inherit worker (qa-verifier).
+	// Session 1: BS-gridmap has ONLY a read-only inherit worker (qa-verifier).
 	writeSwarmFixture(t, brainDir, "coord-grid", `{
   "title": "Gridmap QA",
   "members": {
@@ -428,7 +428,7 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 	writeTranscriptFixture(t, brainDir, "cto-grid", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now)
 	writeTranscriptFixture(t, brainDir, "qa-grid", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"\"`+filepath.ToSlash(filepath.Join(repoRO, "main.go"))+`\""}},{"name":"run_command","args":{}}]}`, now)
 
-	// Session 2: FD-core has a write-active inherit worker (rogue-editor) and a read-only inherit worker (qa-core).
+	// Session 2: BS-core has a write-active inherit worker (rogue-editor) and a read-only inherit worker (qa-core).
 	writeSwarmFixture(t, brainDir, "coord-core", `{
   "title": "Core Build",
   "members": {
@@ -444,7 +444,7 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 	writeTranscriptFixture(t, brainDir, "rogue-core", `{"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"edit_file","args":{"Path":"\"`+filepath.ToSlash(filepath.Join(repoRW, "lib.go"))+`\""}}]}`, now)
 
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-gridmap",
+		Session:   "BS-gridmap",
 		Project:   "Beta",
 		Role:      "orchestrator",
 		Workspace: repoRO,
@@ -454,7 +454,7 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-core",
+		Session:   "BS-core",
 		Project:   "Beta",
 		Role:      "orchestrator",
 		Workspace: repoRW,
@@ -467,8 +467,8 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 	runner := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
 			"local": {
-				{SessionID: "s-grid", Label: "FD-gridmap"},
-				{SessionID: "s-core", Label: "FD-core"},
+				{SessionID: "s-grid", Label: "BS-gridmap"},
+				{SessionID: "s-core", Label: "BS-core"},
 			},
 		},
 	}
@@ -495,35 +495,35 @@ func TestFleetRetroInheritReadOnlyVsReadWrite(t *testing.T) {
 		bySess[s.Session] = s
 	}
 
-	grid := bySess["FD-gridmap"]
+	grid := bySess["BS-gridmap"]
 	if len(grid.Flags) != 0 {
-		t.Errorf("FD-gridmap should have zero anomaly flags, got %v", grid.Flags)
+		t.Errorf("BS-gridmap should have zero anomaly flags, got %v", grid.Flags)
 	}
 	if strings.Join(grid.ReadOnlyInherit, ",") != "qa-verifier" {
-		t.Errorf("FD-gridmap expected read_only_inherit=[qa-verifier], got %v", grid.ReadOnlyInherit)
+		t.Errorf("BS-gridmap expected read_only_inherit=[qa-verifier], got %v", grid.ReadOnlyInherit)
 	}
 
-	core := bySess["FD-core"]
+	core := bySess["BS-core"]
 	if strings.Join(core.Flags, ",") != "inherit(rw)" {
-		t.Errorf("FD-core expected flags=[inherit(rw)], got %v", core.Flags)
+		t.Errorf("BS-core expected flags=[inherit(rw)], got %v", core.Flags)
 	}
 	if strings.Join(core.ReadOnlyInherit, ",") != "qa-core" {
-		t.Errorf("FD-core expected read_only_inherit=[qa-core], got %v", core.ReadOnlyInherit)
+		t.Errorf("BS-core expected read_only_inherit=[qa-core], got %v", core.ReadOnlyInherit)
 	}
 
 	defaultMD := RenderFleetRetro(report)
-	if !strings.Contains(defaultMD, "- `FD-core` (local): inherit(rw)") {
-		t.Errorf("default fleet retro should flag FD-core inherit(rw):\n%s", defaultMD)
+	if !strings.Contains(defaultMD, "- `BS-core` (local): inherit(rw)") {
+		t.Errorf("default fleet retro should flag BS-core inherit(rw):\n%s", defaultMD)
 	}
-	if strings.Contains(defaultMD, "FD-gridmap` (local):") || strings.Contains(defaultMD, "qa-verifier") || strings.Contains(defaultMD, "Read-Only Inherited Workers") {
+	if strings.Contains(defaultMD, "BS-gridmap` (local):") || strings.Contains(defaultMD, "qa-verifier") || strings.Contains(defaultMD, "Read-Only Inherited Workers") {
 		t.Errorf("default fleet retro must omit read-only inherit workers:\n%s", defaultMD)
 	}
 
 	verboseMD := RenderFleetRetroWithOptions(report, FleetRetroRenderOptions{Verbose: true})
 	for _, want := range []string{
 		"### Read-Only Inherited Workers (Informational)",
-		"- `FD-gridmap` (local): qa-verifier",
-		"- `FD-core` (local): qa-core",
+		"- `BS-gridmap` (local): qa-verifier",
+		"- `BS-core` (local): qa-core",
 	} {
 		if !strings.Contains(verboseMD, want) {
 			t.Errorf("verbose fleet retro missing %q:\n%s", want, verboseMD)
@@ -671,7 +671,7 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 			Runner: runner,
 			IDGen:  func() string { return "retro1" },
 		})
-		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "FD-App", "/srv/app", "agy", 3)
+		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "BS-App", "/srv/app", "agy", 3)
 		if err != nil {
 			t.Fatalf("collectRemoteRetroWithClient: %v", err)
 		}
@@ -733,7 +733,7 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 				return "r2"
 			},
 		})
-		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "FD-App", "/srv/app", "agy", 2)
+		got, err := collectRemoteRetroWithClient(client, "hobby-pi", "BS-App", "/srv/app", "agy", 2)
 		if err != nil {
 			t.Fatalf("expected --json fallback to succeed, got: %v", err)
 		}
@@ -792,12 +792,12 @@ func TestCollectFleetRetro_RemotePMRoleAdherenceViaRemoteClient(t *testing.T) {
 	fleetRunner := &fakeFleetRunner{
 		hosts: []string{"hobby-pi"},
 		sessions: map[string][]RexSessionInfo{
-			"hobby-pi": {{SessionID: "s-pm", Label: "FD-PM-Gamma"}},
+			"hobby-pi": {{SessionID: "s-pm", Label: "BS-PM-Gamma"}},
 		},
 		remoteMeta: map[string]map[string]SessionMeta{
 			"hobby-pi": {
-				"FD-PM-Gamma": {
-					Session:   "FD-PM-Gamma",
+				"BS-PM-Gamma": {
+					Session:   "BS-PM-Gamma",
 					Project:   "Gamma",
 					Role:      "pm",
 					Workspace: "/srv/gamma",

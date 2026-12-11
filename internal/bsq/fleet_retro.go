@@ -327,7 +327,7 @@ type FleetRetroReport struct {
 func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
-		return FleetRetroReport{}, errors.New("project is required (pass --project, set FLIGHTDECK_PROJECT, or configure .flightdeck.env)")
+		return FleetRetroReport{}, errors.New("project is required (pass --project, set BSQ_PROJECT, or configure bsq.env)")
 	}
 	if err := ValidateProjectName(project); err != nil {
 		return FleetRetroReport{}, err

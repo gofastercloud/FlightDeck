@@ -75,13 +75,13 @@ type ctoCtxHookState struct {
 }
 
 // HookStateDir returns the directory where hook state files are stored
-// ($XDG_STATE_HOME/flightdeck/hooks or ~/.local/state/flightdeck/hooks).
+// ($XDG_STATE_HOME/bsq/hooks or ~/.local/state/bsq/hooks).
 func HookStateDir(getenv func(string) string) (string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
 	if xdg := strings.TrimSpace(getenv("XDG_STATE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "flightdeck", "hooks"), nil
+		return filepath.Join(xdg, "bsq", "hooks"), nil
 	}
 	home := strings.TrimSpace(getenv("HOME"))
 	if home == "" {
@@ -91,7 +91,7 @@ func HookStateDir(getenv func(string) string) (string, error) {
 			return "", fmt.Errorf("resolve home directory: %w", err)
 		}
 	}
-	return filepath.Join(home, ".local", "state", "flightdeck", "hooks"), nil
+	return filepath.Join(home, ".local", "state", "bsq", "hooks"), nil
 }
 
 func resolveHookWorkdir(p hookPayload, fallback string) string {
@@ -207,7 +207,7 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	if event == "stop" {
 		if reason := pmReportReminder(p, state, env, deps); reason != "" {
 			decision := "continue"
-			if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
+			if strings.EqualFold(LookupEnv(env, "BSQ_BACKEND"), string(BackendClaude)) {
 				decision = "block"
 			}
 			enc, _ := json.Marshal(map[string]string{
@@ -226,10 +226,10 @@ func pmReportReminder(p hookPayload, state string, env func(string) string, deps
 	if state != "done" {
 		return ""
 	}
-	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
+	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
 		return ""
 	}
-	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
+	project := LookupEnv(env, "BSQ_PROJECT")
 	session := ResolveSessionEnv(env)
 	if project == "" || session == "" {
 		return ""
@@ -309,7 +309,7 @@ func pmReportReminder(p hookPayload, state string, env func(string) string, deps
 
 	pmTarget := PMSessionName(project)
 	return fmt.Sprintf(
-		"[FlightDeck PM Reminder] You read PM dispatch #%d without posting a [done] or [blocked] reply to %s. "+
+		"[BorderSquirrel PM Reminder] You read PM dispatch #%d without posting a [done] or [blocked] reply to %s. "+
 			"Before going idle, report completion or current status via: bsq fleet send --project %s %s \"[done] <summary>\" (or \"[status] ...\" if work is still in progress).",
 		dispatch.Seq, pmTarget, project, pmTarget,
 	)
@@ -374,7 +374,7 @@ func countActiveHookWorkers(workdir, session string, now time.Time, env func(str
 }
 
 func scanHookSnapshot(workdir, session string, now time.Time, env func(string) string, deps hookDeps) dash.Snapshot {
-	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
+	if strings.EqualFold(LookupEnv(env, "BSQ_BACKEND"), string(BackendClaude)) {
 		claudeDir := deps.claudeDir
 		if claudeDir == "" {
 			claudeDir = dash.DefaultClaudeDir()
@@ -475,11 +475,11 @@ func readUnreadFleetHookMessage(env func(string) string) string {
 }
 
 func readUnreadFleetHookMessagesWithDeps(env func(string) string, deps hookDeps) ([]FleetBoardMessage, string) {
-	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
+	role := LookupEnv(env, "BSQ_ROLE")
 	if role != "orchestrator" && role != "pm" {
 		return nil, ""
 	}
-	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
+	project := LookupEnv(env, "BSQ_PROJECT")
 	session := ResolveSessionEnv(env)
 	if project == "" || session == "" {
 		return nil, ""
@@ -551,7 +551,7 @@ func writeCTOCtxHookState(path string, st ctoCtxHookState) error {
 }
 
 func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) string {
-	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
+	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
 		return ""
 	}
 	session := ResolveSessionEnv(env)
@@ -677,7 +677,7 @@ func readCoSCtxHookState(path string) cosCtxHookState {
 }
 
 func checkCoSHandoverHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps) string {
-	if LookupEnvDual(env, "FLIGHTDECK_ROLE") != "orchestrator" {
+	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
 		return ""
 	}
 	session := ResolveSessionEnv(env)
@@ -830,14 +830,14 @@ func deriveHookStateFromPayload(event string, p hookPayload) string {
 }
 
 func emitOSC7501Status(ttyPath, state string, env func(string) string) {
-	if LookupEnvDual(env, "FLIGHTDECK_NATIVE_OSC7501") == "1" {
+	if LookupEnv(env, "BSQ_NATIVE_OSC7501") == "1" {
 		return
 	}
 	if ttyPath == "" {
 		ttyPath = "/dev/tty"
 	}
 	app := "agy"
-	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) {
+	if strings.EqualFold(LookupEnv(env, "BSQ_BACKEND"), string(BackendClaude)) {
 		app = "claude"
 	}
 	if f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
@@ -847,7 +847,7 @@ func emitOSC7501Status(ttyPath, state string, env func(string) string) {
 }
 
 func mirrorBlinktOrchestratorState(state string, env func(string) string) {
-	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
+	role := LookupEnv(env, "BSQ_ROLE")
 	if session := ResolveSessionEnv(env); (role == "orchestrator" || role == "pm") && session != "" {
 		c := dash.NewBlinktClient(env("BLINKT_ADDR"), session)
 		c.Reachable = true // single fast POST/DELETE with 800ms timeout; fails silently if absent
@@ -868,7 +868,7 @@ func detectHookAdapter(p hookPayload, env func(string) string) string {
 	if strings.TrimSpace(p.ToolName) != "" || p.HookEventName == "PreToolUse" {
 		return string(BackendClaude)
 	}
-	if strings.EqualFold(LookupEnvDual(env, "FLIGHTDECK_BACKEND"), string(BackendClaude)) && strings.TrimSpace(p.ToolCall.Name) == "" {
+	if strings.EqualFold(LookupEnv(env, "BSQ_BACKEND"), string(BackendClaude)) && strings.TrimSpace(p.ToolCall.Name) == "" {
 		return string(BackendClaude)
 	}
 	return string(BackendAgy)
@@ -929,9 +929,9 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			Cwd:               workdir,
 			ToolName:          toolName,
 			Args:              args,
-			MergePolicy:       MergePolicy(strings.ToLower(LookupEnvDual(env, "FLIGHTDECK_MERGE_POLICY"))),
+			MergePolicy:       MergePolicy(strings.ToLower(LookupEnv(env, "BSQ_MERGE_POLICY"))),
 			AllowWildcardBind: ResolveBoolConfig(nil, workdir, EnvAllowWildcardBind, DefaultAllowWildcardBind, env),
-			ScratchDir:        LookupEnvDual(env, "FLIGHTDECK_SCRATCH_DIR"),
+			ScratchDir:        LookupEnv(env, "BSQ_SCRATCH_DIR"),
 			ArtifactDir:       artifactDir,
 			GrantKeyPath:      keyPath,
 			HomeDir:           strings.TrimSpace(env("HOME")),
@@ -970,7 +970,7 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 	if dec == nil || dec.Allowed {
 		return true
 	}
-	ipcEnabled := deps.approvalIPC != nil || ResolveBoolConfig(nil, workdir, "FLIGHTDECK_APPROVAL_IPC", false, env)
+	ipcEnabled := deps.approvalIPC != nil || ResolveBoolConfig(nil, workdir, "BSQ_APPROVAL_IPC", false, env)
 	if !ipcEnabled {
 		return false
 	}
@@ -993,7 +993,7 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 		defer func() { _ = store.Close() }()
 	}
 
-	session := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_SESSION"))
+	session := strings.TrimSpace(LookupEnv(env, "BSQ_SESSION"))
 	if session == "" {
 		session = strings.TrimSpace(p.SessionID)
 	}
@@ -1003,11 +1003,11 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 	if session == "" {
 		session = strings.TrimSpace(p.ConversationIDSnake)
 	}
-	host := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_HOST"))
+	host := strings.TrimSpace(LookupEnv(env, "BSQ_HOST"))
 	if host == "" {
 		host, _ = os.Hostname()
 	}
-	pane := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_BLOCK"))
+	pane := strings.TrimSpace(LookupEnv(env, "BSQ_BLOCK"))
 	reqID := strings.TrimSpace(p.ToolUseID)
 	if reqID == "" {
 		reqID = fmt.Sprintf("%s:%s", toolName, dec.Reason)
@@ -1029,7 +1029,7 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 
 	timeout := deps.approvalTimeout
 	if timeout <= 0 {
-		if raw := strings.TrimSpace(LookupEnvDual(env, "FLIGHTDECK_APPROVAL_TIMEOUT")); raw != "" {
+		if raw := strings.TrimSpace(LookupEnv(env, "BSQ_APPROVAL_TIMEOUT")); raw != "" {
 			if parsed, parseErr := time.ParseDuration(raw); parseErr == nil && parsed > 0 {
 				timeout = parsed
 			}
@@ -1057,11 +1057,11 @@ func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, gr
 	if toolName != "Bash" || toolInput == nil {
 		return ""
 	}
-	if LookupEnvDual(env, "FLIGHTDECK_PORT_BASE") != "" {
+	if LookupEnv(env, "BSQ_PORT_BASE") != "" {
 		return ""
 	}
 	cmd, _ := toolInput["command"].(string)
-	if strings.TrimSpace(cmd) == "" || strings.Contains(cmd, envFlightdeckFile) {
+	if strings.TrimSpace(cmd) == "" || strings.Contains(cmd, envBSQFile) {
 		return ""
 	}
 	envPath := findWorktreeEnvFile(grant, workdir)
@@ -1096,7 +1096,7 @@ func formatClaudePreToolUseUpdatedInput(toolInput map[string]any, updatedCommand
 
 func findWorktreeEnvFile(grant *WorktreeGrant, workdir string) string {
 	if grant != nil && strings.TrimSpace(grant.WorktreeRoot) != "" {
-		candidate := filepath.Join(grant.WorktreeRoot, envFlightdeckFile)
+		candidate := filepath.Join(grant.WorktreeRoot, envBSQFile)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
@@ -1109,7 +1109,7 @@ func findWorktreeEnvFile(grant *WorktreeGrant, workdir string) string {
 		dir = abs
 	}
 	for {
-		candidate := filepath.Join(dir, envFlightdeckFile)
+		candidate := filepath.Join(dir, envBSQFile)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
@@ -1154,7 +1154,7 @@ func readWorktreeEnvFile(path string) map[string]string {
 	return vars
 }
 
-func collectFlightDeckEnvVars(workdir string, env func(string) string) map[string]string {
+func collectBSQEnvVars(workdir string, env func(string) string) map[string]string {
 	vars := make(map[string]string)
 	if envPath := findWorktreeEnvFile(nil, workdir); envPath != "" {
 		for k, v := range readWorktreeEnvFile(envPath) {
@@ -1162,16 +1162,16 @@ func collectFlightDeckEnvVars(workdir string, env func(string) string) map[strin
 		}
 	}
 	for _, k := range []string{
-		"FLIGHTDECK_PORT_BASE",
-		"FLIGHTDECK_PORT_STRIDE",
-		"FLIGHTDECK_PORT_SLOT",
-		"FLIGHTDECK_WORKTREE_SLOT",
-		"FLIGHTDECK_PORT_HTTP",
-		"FLIGHTDECK_PORT_MCP",
-		"FLIGHTDECK_PORT_METRICS",
-		"FLIGHTDECK_SCRATCH_DIR",
-		"FLIGHTDECK_RUN_ID",
-		"FLIGHTDECK_WORKTREE_ROOT",
+		"BSQ_PORT_BASE",
+		"BSQ_PORT_STRIDE",
+		"BSQ_PORT_SLOT",
+		"BSQ_WORKTREE_SLOT",
+		"BSQ_PORT_HTTP",
+		"BSQ_PORT_MCP",
+		"BSQ_PORT_METRICS",
+		"BSQ_SCRATCH_DIR",
+		"BSQ_RUN_ID",
+		"BSQ_WORKTREE_ROOT",
 	} {
 		if v := strings.TrimSpace(env(k)); v != "" {
 			vars[k] = v
@@ -1201,7 +1201,7 @@ func writeClaudeEnvFile(envFilePath string, vars map[string]string) error {
 }
 
 func readAndConsumeResetBriefing(env func(string) string, workdir string) string {
-	path := LookupEnvDual(env, "FLIGHTDECK_RESET_BRIEFING")
+	path := LookupEnv(env, "BSQ_RESET_BRIEFING")
 	if path == "" {
 		return ""
 	}
@@ -1218,21 +1218,21 @@ func readAndConsumeResetBriefing(env func(string) string, workdir string) string
 }
 
 func formatPortAdvertisement(vars map[string]string) string {
-	base := vars["FLIGHTDECK_PORT_BASE"]
-	scratch := vars["FLIGHTDECK_SCRATCH_DIR"]
+	base := vars["BSQ_PORT_BASE"]
+	scratch := vars["BSQ_SCRATCH_DIR"]
 	if base == "" && scratch == "" {
 		return ""
 	}
 	var parts []string
 	if base != "" {
-		if stride := vars["FLIGHTDECK_PORT_STRIDE"]; stride != "" {
-			parts = append(parts, fmt.Sprintf("FLIGHTDECK_PORT_BASE=%s (stride %s)", base, stride))
+		if stride := vars["BSQ_PORT_STRIDE"]; stride != "" {
+			parts = append(parts, fmt.Sprintf("BSQ_PORT_BASE=%s (stride %s)", base, stride))
 		} else {
-			parts = append(parts, fmt.Sprintf("FLIGHTDECK_PORT_BASE=%s", base))
+			parts = append(parts, fmt.Sprintf("BSQ_PORT_BASE=%s", base))
 		}
 	}
 	if scratch != "" {
-		parts = append(parts, fmt.Sprintf("FLIGHTDECK_SCRATCH_DIR=%s", scratch))
+		parts = append(parts, fmt.Sprintf("BSQ_SCRATCH_DIR=%s", scratch))
 	}
 	return "Worktree runtime isolation: " + strings.Join(parts, ", ") + "."
 }
@@ -1248,14 +1248,14 @@ func isIdlePromptPayload(event string, p hookPayload) bool {
 
 func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
 	workdir := resolveHookWorkdir(p, deps.workdir)
-	envVars := collectFlightDeckEnvVars(workdir, env)
+	envVars := collectBSQEnvVars(workdir, env)
 	if claudeEnvFile := strings.TrimSpace(env("CLAUDE_ENV_FILE")); claudeEnvFile != "" && len(envVars) > 0 {
 		_ = writeClaudeEnvFile(claudeEnvFile, envVars)
 	}
 	resetBriefing := readAndConsumeResetBriefing(env, workdir)
 	portAd := formatPortAdvertisement(envVars)
 
-	role := LookupEnvDual(env, "FLIGHTDECK_ROLE")
+	role := LookupEnv(env, "BSQ_ROLE")
 	var acornOverlay string
 	if acornName := ResolveAcorn("", workdir, env); acornName != "" {
 		if ac, acErr := LoadActiveAcorn(acornName, workdir, "", env); acErr != nil {
@@ -1284,24 +1284,24 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	}
 	session := ResolveSessionEnv(env)
 	if session == "" {
-		session = "FlightDeck"
+		session = "BorderSquirrel"
 	}
 	if role == "pm" {
-		project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
+		project := LookupEnv(env, "BSQ_PROJECT")
 		if project == "" {
 			project = "default"
 		}
-		stewardship := "In normal mode, run 10–15m `schedule` check-ins (`flightdeck fleet status` + `flightdeck fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions sitting on unread dispatches via `flightdeck fleet send --direct`, cancel the timer once all dispatched work is complete, and ask the human before dispatching the next Milestone/wave (distinct from GitHub issue tracking, which is always autonomous)."
+		stewardship := "In normal mode, run 10–15m `schedule` check-ins (`bsq fleet status` + `bsq fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions sitting on unread dispatches via `bsq fleet send --direct`, cancel the timer once all dispatched work is complete, and ask the human before dispatching the next Milestone/wave (distinct from GitHub issue tracking, which is always autonomous)."
 		if ResolveYOLOEnv(env) {
-			stewardship = "YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1): Run 10–15m `schedule` check-ins (`flightdeck fleet status` + `flightdeck fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions via `flightdeck fleet send --direct`, cancel the timer once all dispatched work is complete, and auto-chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues/milestones)."
+			stewardship = "YOLO MODE ACTIVE (BSQ_YOLO=1): Run 10–15m `schedule` check-ins (`bsq fleet status` + `bsq fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions via `bsq fleet send --direct`, cancel the timer once all dispatched work is complete, and auto-chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues/milestones)."
 		}
 		msg := fmt.Sprintf(
-			"FLIGHTDECK_ROLE=pm is ACTIVE (session: %s, project: %s). "+
-				"You are the Pure Project Manager (PM) — obey ~/.gemini/config/rules/flightdeck-pm.md strictly: "+
+			"BSQ_ROLE=pm is ACTIVE (session: %s, project: %s). "+
+				"You are the Pure Project Manager (PM) — obey ~/.gemini/config/rules/bsq-pm.md strictly: "+
 				"NEVER write or edit repository files, NEVER run builds or test suites, and NEVER spawn `cto`, builders, `qa-builder`, or any `/swarm` workers (`swarm add` is strictly forbidden). "+
 				"Per-Repo Issue Sovereignty: every repository owns its own GitHub Issues and Milestones — ALWAYS create, update, label (`gh label`), milestone (`gh api` on `repos/<owner>/<repo>/milestones`), comment on, and close issues inside the repository they belong to (`gh issue ... -R <owner>/<repo>`, labels `roadmap`, `P0`/`P1`/`P2`, `mod:<repo>`, `ready`/`dispatched`/`blocked`) without asking the human. "+
 				"HARD PRIVACY GUARDRAIL: NEVER store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones. "+
-				"Coordinate horizontally across project sessions via `flightdeck fleet status`, `flightdeck fleet dash`, `flightdeck fleet send <session> <message>`, `flightdeck fleet read --unread --mark-read`, and `flightdeck fleet retro --project $FLIGHTDECK_PROJECT`. "+
+				"Coordinate horizontally across project sessions via `bsq fleet status`, `bsq fleet dash`, `bsq fleet send <session> <message>`, `bsq fleet read --unread --mark-read`, and `bsq fleet retro --project $BSQ_PROJECT`. "+
 				"%s",
 			session, project, stewardship,
 		)
@@ -1327,15 +1327,15 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		_, _ = fmt.Fprintln(out, string(enc))
 		return
 	}
-	ctoModel := LookupEnvDual(env, "FLIGHTDECK_CTO_MODEL")
+	ctoModel := LookupEnv(env, "BSQ_CTO_MODEL")
 	if ctoModel == "" {
 		ctoModel = "gemini-4-neon-high"
 	}
-	workerModel := LookupEnvDual(env, "FLIGHTDECK_WORKER_MODEL")
+	workerModel := LookupEnv(env, "BSQ_WORKER_MODEL")
 	if workerModel == "" {
 		workerModel = "gemini-4-hydrogen-medium"
 	}
-	mergePolicy := strings.ToLower(LookupEnvDual(env, "FLIGHTDECK_MERGE_POLICY"))
+	mergePolicy := strings.ToLower(LookupEnv(env, "BSQ_MERGE_POLICY"))
 	if mergePolicy == "" {
 		mergePolicy = string(MergePolicyAuto)
 	}
@@ -1343,7 +1343,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	var policyGuidance string
 	if yolo {
 		mergePolicy = "yolo"
-		policyGuidance = "YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1): Keep the CoS → CTO → Builders hierarchy (never edit repo files or run builds/tests as CoS) and keep isolated workspace: \"share\" worktrees, feature branches, and `gh pr create` PRs. " +
+		policyGuidance = "YOLO MODE ACTIVE (BSQ_YOLO=1): Keep the CoS → CTO → Builders hierarchy (never edit repo files or run builds/tests as CoS) and keep isolated workspace: \"share\" worktrees, feature branches, and `gh pr create` PRs. " +
 			"Relax ceremony: zero escalations, no Escalation Cards, pragmatic PR sizing; instruct `cto` to run a quick local build/test sanity check when a test suite exists, post `Approved by CTO`, and merge verified PRs immediately. " +
 			"Non-negotiable safety floor: NEVER run `git push --force`, `git reset --hard`, destructive branch/history rewrites, or commit secrets, credentials, or keys. " +
 			"Pass this YOLO directive verbatim in the `cto` brief."
@@ -1359,7 +1359,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		}
 	}
 
-	project := LookupEnvDual(env, "FLIGHTDECK_PROJECT")
+	project := LookupEnv(env, "BSQ_PROJECT")
 	projectHeader := ""
 	projectDirective := ""
 	if project != "" {
@@ -1375,10 +1375,10 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	builderCapDirective := fmt.Sprintf(" Max parallel builders (%s): %d.", EnvMaxParallelBuilders, maxBuilders)
 
 	msg := fmt.Sprintf(
-		"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: %s%s, CTO model: %s, Builder model: %s). "+
+		"BSQ_ROLE=orchestrator is ACTIVE (session: %s%s, CTO model: %s, Builder model: %s). "+
 			"Merge policy: %s — %s "+
 			"If you are a /swarm worker (cto or builder), ignore this message. "+
-			"Otherwise, you ARE the interactive FlightDeck Chief of Staff (CoS): obey ~/.gemini/config/rules/flightdeck-cos.md strictly — "+
+			"Otherwise, you ARE the interactive BorderSquirrel Chief of Staff (CoS): obey ~/.gemini/config/rules/bsq-cos.md strictly — "+
 			"NEVER edit repository files or run builds/tests yourself; delegate ALL engineering work to a persistent `cto` /swarm worker via `swarm` (action: \"add\", name: \"cto\", model: %q).%s%s",
 		session, projectHeader, ctoModel, workerModel, mergePolicy, policyGuidance, ctoModel, builderCapDirective, projectDirective,
 	)
@@ -1405,7 +1405,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 func runEnvSyncHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
 	workdir := resolveHookWorkdir(p, deps.workdir)
 	if claudeEnvFile := strings.TrimSpace(env("CLAUDE_ENV_FILE")); claudeEnvFile != "" {
-		vars := collectFlightDeckEnvVars(workdir, env)
+		vars := collectBSQEnvVars(workdir, env)
 		if len(vars) > 0 {
 			_ = writeClaudeEnvFile(claudeEnvFile, vars)
 		}
@@ -1416,7 +1416,7 @@ func runEnvSyncHookWithDeps(p hookPayload, out io.Writer, env func(string) strin
 func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
 	// Per Amendment 1.1: SubagentStart must NEVER write $CLAUDE_ENV_FILE.
 	workdir := resolveHookWorkdir(p, deps.workdir)
-	vars := collectFlightDeckEnvVars(workdir, env)
+	vars := collectBSQEnvVars(workdir, env)
 
 	var parts []string
 	if ad := formatPortAdvertisement(vars); ad != "" {
@@ -1529,10 +1529,10 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 		Getenv:       env,
 	}
 	envMap := map[string]string{
-		"FLIGHTDECK_WORKTREE_ROOT": canonicalWt,
+		"BSQ_WORKTREE_ROOT": canonicalWt,
 	}
-	if runID := LookupEnvDual(env, "FLIGHTDECK_RUN_ID"); runID != "" {
-		envMap["FLIGHTDECK_RUN_ID"] = runID
+	if runID := LookupEnv(env, "BSQ_RUN_ID"); runID != "" {
+		envMap["BSQ_RUN_ID"] = runID
 	}
 	if lease, err := AcquirePortLease(leaseOpts); err == nil {
 		for k, v := range PortLeaseEnvMap(lease, leaseOpts.scratchRoot()) {
@@ -1547,13 +1547,13 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 		if deps.now != nil {
 			now = deps.now().UTC()
 		}
-		runID := envMap["FLIGHTDECK_RUN_ID"]
+		runID := envMap["BSQ_RUN_ID"]
 		if runID == "" {
 			runID = wtName
 		}
 		grantSession := session
 		if grantSession == "" {
-			grantSession = "flightdeck"
+			grantSession = "bsq"
 		}
 		agentID := strings.TrimSpace(p.AgentID)
 		if agentID == "" {
@@ -1620,7 +1620,7 @@ func runStopFailureHookWithDeps(p hookPayload, out io.Writer, ttyPath string, en
 	workdir := resolveHookWorkdir(p, deps.workdir)
 	session := ResolveSessionEnv(env)
 	if workdir != "" && (session != "" || func() bool {
-		info, err := os.Stat(filepath.Join(workdir, ".flightdeck"))
+		info, err := os.Stat(filepath.Join(workdir, ".bsq"))
 		return err == nil && info.IsDir()
 	}()) {
 		appendHookLedgerEventBestEffort(workdir, ledger.EventEscalationOpened, session, "", map[string]string{
@@ -1780,12 +1780,12 @@ func InstallPrepareCommitMsgHook(repoRoot, selfBin string) error {
 			}
 		}
 	}
-	binCmd := "flightdeck"
+	binCmd := "bsq"
 	if strings.TrimSpace(selfBin) != "" {
 		binCmd = selfBin
 	}
 	script := fmt.Sprintf(`#!/bin/sh
-# FlightDeck prepare-commit-msg hook: injects signed WorktreeGrant trailers
+# BorderSquirrel prepare-commit-msg hook: injects signed WorktreeGrant trailers
 # and chains to any pre-existing prepare-commit-msg hook without clobbering.
 
 case "$2" in
@@ -1794,13 +1794,13 @@ case "$2" in
     ;;
 esac
 
-FD_BIN="${FLIGHTDECK_BIN:-%s}"
-if command -v "$FD_BIN" >/dev/null 2>&1; then
-  "$FD_BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
+BSQ_BIN="${BSQ_BIN:-%s}"
+if command -v "$BSQ_BIN" >/dev/null 2>&1; then
+  "$BSQ_BIN" hook prepare-commit-msg "$1" "$2" "$3" || exit $?
 fi
 
-if [ -n "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ] && [ -x "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" ]; then
-  exec "$FLIGHTDECK_CHAINED_PREPARE_COMMIT_MSG" "$1" "$2" "$3"
+if [ -n "$BSQ_CHAINED_PREPARE_COMMIT_MSG" ] && [ -x "$BSQ_CHAINED_PREPARE_COMMIT_MSG" ]; then
+  exec "$BSQ_CHAINED_PREPARE_COMMIT_MSG" "$1" "$2" "$3"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

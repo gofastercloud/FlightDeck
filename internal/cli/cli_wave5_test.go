@@ -166,7 +166,7 @@ func TestRunMQCmd_Lifecycle(t *testing.T) {
 
 func TestRunLedgerCmd_TailSnapshotCompactReplay(t *testing.T) {
 	dir := t.TempDir()
-	ledgerDir := filepath.Join(dir, ".flightdeck")
+	ledgerDir := filepath.Join(dir, ".bsq")
 	store, _, err := ledger.Open(ledger.Options{Dir: ledgerDir})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
@@ -424,8 +424,8 @@ func TestRunFleetBoardCmd_IngestJSON(t *testing.T) {
 
 	msg := bsq.FleetBoardMessage{
 		Project: "testproj",
-		From:    "FD-PM-testproj",
-		To:      "FD-App",
+		From:    "BS-PM-testproj",
+		To:      "BS-App",
 		Text:    "[dispatch] run tests",
 		MsgID:   "msg-cli-1",
 	}

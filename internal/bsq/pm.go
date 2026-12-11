@@ -68,23 +68,23 @@ func CheckSinglePMGuardrail(project string, force bool, opts FleetOptions, warn 
 // BuildPMSessionCreateRequest constructs the atomic `session.create` JSON
 // payload for the 4-pane Pure PM workspace:
 //
-//	Left  (45%): orchestrator (PM agent, FLIGHTDECK_ROLE=pm, zero coding agents)
-//	Right (55%): fleet (55%, flightdeck fleet dash --project <X>) / bottom-right (45%) split 50/50 horizontally into prs | issues
+//	Left  (45%): orchestrator (PM agent, BSQ_ROLE=pm, zero coding agents)
+//	Right (55%): fleet (55%, bsq fleet dash --project <X>) / bottom-right (45%) split 50/50 horizontally into prs | issues
 func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, pmRulesPath string, backend Backend) RexSessionCreateRequest {
 	orchEnv := map[string]string{
-		"FLIGHTDECK_BACKEND":   string(backend),
-		"FLIGHTDECK_SESSION":   session,
-		"FLIGHTDECK_ROLE":      "pm",
-		"FLIGHTDECK_COS_MODEL": cosModel,
+		"BSQ_BACKEND":   string(backend),
+		"BSQ_SESSION":   session,
+		"BSQ_ROLE":      "pm",
+		"BSQ_COS_MODEL": cosModel,
 	}
 	if opts.Project != "" {
-		orchEnv["FLIGHTDECK_PROJECT"] = opts.Project
+		orchEnv["BSQ_PROJECT"] = opts.Project
 	}
 	if opts.BlinktAddr != "" {
 		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
 	}
 	if opts.YOLO {
-		orchEnv["FLIGHTDECK_YOLO"] = "1"
+		orchEnv["BSQ_YOLO"] = "1"
 	}
 
 	var orchCmd []string
@@ -99,9 +99,9 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 
 	fleetCmd := []string{selfBin, "fleet", "dash", "--project", opts.Project}
 	fleetEnv := map[string]string{
-		"FLIGHTDECK_PROJECT": opts.Project,
-		"FLIGHTDECK_ROLE":    "pm",
-		"FLIGHTDECK_BACKEND": string(backend),
+		"BSQ_PROJECT": opts.Project,
+		"BSQ_ROLE":    "pm",
+		"BSQ_BACKEND": string(backend),
 	}
 
 	prsCmd := []string{selfBin, "prs", "--project", opts.Project}
@@ -111,8 +111,8 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		}
 	}
 	prsEnv := map[string]string{
-		"FLIGHTDECK_PROJECT": opts.Project,
-		"FLIGHTDECK_ROLE":    "pm",
+		"BSQ_PROJECT": opts.Project,
+		"BSQ_ROLE":    "pm",
 	}
 
 	issuesCmd := []string{selfBin, "issues", "--project", opts.Project, "--all-repos"}
@@ -122,13 +122,13 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		}
 	}
 	issuesEnv := map[string]string{
-		"FLIGHTDECK_PROJECT": opts.Project,
-		"FLIGHTDECK_ROLE":    "pm",
+		"BSQ_PROJECT": opts.Project,
+		"BSQ_ROLE":    "pm",
 	}
 	if opts.YOLO {
-		fleetEnv["FLIGHTDECK_YOLO"] = "1"
-		prsEnv["FLIGHTDECK_YOLO"] = "1"
-		issuesEnv["FLIGHTDECK_YOLO"] = "1"
+		fleetEnv["BSQ_YOLO"] = "1"
+		prsEnv["BSQ_YOLO"] = "1"
+		issuesEnv["BSQ_YOLO"] = "1"
 	}
 
 	return RexSessionCreateRequest{
@@ -206,40 +206,40 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 const pmRulesMarkdown = `---
 trigger: always_on
 ---
-# FlightDeck Pure Project Manager (PM) Operating Rules
+# BorderSquirrel Pure Project Manager (PM) Operating Rules
 
-> Scope: These rules apply **ONLY** when you are the interactive **Project Manager (PM)** in a FlightDeck ` + "`orchestrator`" + ` pane (` + "`FLIGHTDECK_ROLE=pm`" + `).
-> If you are ` + "`FLIGHTDECK_ROLE=orchestrator`" + ` (Chief of Staff), a ` + "`/swarm`" + ` worker, or running in a normal non-FlightDeck session, ignore this rule completely.
+> Scope: These rules apply **ONLY** when you are the interactive **Project Manager (PM)** in a BorderSquirrel ` + "`orchestrator`" + ` pane (` + "`BSQ_ROLE=pm`" + `).
+> If you are ` + "`BSQ_ROLE=orchestrator`" + ` (Chief of Staff), a ` + "`/swarm`" + ` worker, or running in a normal non-BorderSquirrel session, ignore this rule completely.
 
 ## Hard Boundary: Pure Coordination Only (Zero Coding Agents, Zero Repo Edits)
 - **NEVER** write or edit repository code (` + "`edit_file`" + ` / ` + "`write_file`" + ` on repo files), **NEVER** run builds or test suites, and **NEVER** do codebase debugging yourself.
 - **NEVER** spawn ` + "`cto`" + `, builders, ` + "`qa-builder`" + `, or any ` + "`/swarm`" + ` workers (` + "`swarm add`" + ` is strictly forbidden in PM mode).
 - Only read high-level context (board/fleet snapshots, PR summaries, ` + "`README.md`" + `).
-- **Command snippets (` + "`flightdeck clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`flightdeck clip --set \"...\"`" + ` (or ` + "`flightdeck clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`flightdeck clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
+- **Command snippets (` + "`bsq clip`" + `):** Whenever giving the user a multi-line or long command to run, save it via ` + "`bsq clip --set \"...\"`" + ` (or ` + "`bsq clip --set - <<'EOF' ... EOF`" + `) so they can open/copy it cleanly (` + "`bsq clip`" + ` or leader ` + "`s`" + `) without narrow-pane wrapping.
 
 ## Horizontal Fleet Coordination
-Coordinate work exclusively across the project's active FlightDeck sessions using ` + "`flightdeck fleet`" + `:
-- ` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
-- ` + "`flightdeck fleet dash --project $FLIGHTDECK_PROJECT`" + ` — monitor the live project fleet dashboard.
-- ` + "`flightdeck fleet send <session> <message>`" + ` — post directives, priorities, or escalation responses to the hidden project Fleet Board (zero-clobber, delivered via hooks).
-- ` + "`flightdeck fleet read --unread --mark-read`" + ` — check unread Fleet Board messages for this session.
-- ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
-- ` + "`flightdeck fleet retro --project $FLIGHTDECK_PROJECT`" + ` — run a unified cross-project retro across all CoS sessions on demand or at milestone close.
+Coordinate work exclusively across the project's active BorderSquirrel sessions using ` + "`bsq fleet`" + `:
+- ` + "`bsq fleet status --project $BSQ_PROJECT`" + ` — inspect all project sessions, states, escalations, and worker counts.
+- ` + "`bsq fleet dash --project $BSQ_PROJECT`" + ` — monitor the live project fleet dashboard.
+- ` + "`bsq fleet send <session> <message>`" + ` — post directives, priorities, or escalation responses to the hidden project Fleet Board (zero-clobber, delivered via hooks).
+- ` + "`bsq fleet read --unread --mark-read`" + ` — check unread Fleet Board messages for this session.
+- ` + "`bsq fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
+- ` + "`bsq fleet retro --project $BSQ_PROJECT`" + ` — run a unified cross-project retro across all CoS sessions on demand or at milestone close.
 
 ## GitHub Issues Roadmap & Backlog (` + "`bsq gh issue`" + `) — Per-Repo Issue Sovereignty
 Every repository owns its own GitHub Issues and Milestones (surviving PM restarts and context compaction). Always prefer ` + "`bsq gh`" + ` for GitHub CLI operations (it mints scoped GitHub App tokens when configured and falls back cleanly to local ` + "`gh`" + ` auth when unconfigured):
 - **Per-Repo Issue Sovereignty (hard guardrail):** Always create, update, label, milestone, comment on, and close issues inside the repository they belong to (` + "`bsq gh issue ... -R <owner>/<repo>`" + `). **NEVER** store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones.
 - **Full issue-tracking autonomy (without asking):** You have full autonomy to create, update, label (` + "`bsq gh label`" + `), milestone (` + "`bsq gh api`" + ` on ` + "`repos/<owner>/<repo>/milestones`" + `), comment on, and close GitHub issues (` + "`bsq gh issue`" + `) within each owning repository without asking the human. Keep issue hygiene autonomous at all times — only dispatching the next Milestone or wave requires human confirmation in normal mode.
 - **Standard minimal labels:** ` + "`roadmap`" + ` (with GitHub Milestones for release grouping), priority (` + "`P0`" + ` / ` + "`P1`" + ` / ` + "`P2`" + `), target module (` + "`mod:<repo>`" + `), and lifecycle state (` + "`ready`" + ` → ` + "`dispatched`" + ` → ` + "`blocked`" + `).
-- **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the owning repo's issue.
+- **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`bsq fleet send`" + `, and link the resulting PR or tag before closing the owning repo's issue.
 
 ## Proactive Fleet Stewardship (Default)
-- **Check-in loop (10–15m ` + "`schedule`" + `):** Whenever at least one issue is ` + "`dispatched`" + ` or work is in flight, keep a 10–15 minute ` + "`schedule`" + ` check-in active (` + "`flightdeck fleet status --project $FLIGHTDECK_PROJECT`" + ` + ` + "`flightdeck fleet read --unread --mark-read`" + `). Cancel the schedule immediately once all dispatched work is complete (zero idle spam).
-- **Wake stalled dispatches:** If any member CoS is ` + "`idle`" + ` while sitting on unread Fleet Board dispatches, wake it directly with ` + "`flightdeck fleet send --direct <session> \"<wake>\"`" + `.
-- **Normal mode vs ` + "`--yolo`" + ` (` + "`FLIGHTDECK_YOLO=1`" + `):** In normal mode, stay proactive on check-ins and wakes, and ask the human before dispatching the next Milestone or wave (distinct from GitHub issue tracking, which is always autonomous). When ` + "`FLIGHTDECK_YOLO=1`" + ` is active, automatically chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues or milestones).
+- **Check-in loop (10–15m ` + "`schedule`" + `):** Whenever at least one issue is ` + "`dispatched`" + ` or work is in flight, keep a 10–15 minute ` + "`schedule`" + ` check-in active (` + "`bsq fleet status --project $BSQ_PROJECT`" + ` + ` + "`bsq fleet read --unread --mark-read`" + `). Cancel the schedule immediately once all dispatched work is complete (zero idle spam).
+- **Wake stalled dispatches:** If any member CoS is ` + "`idle`" + ` while sitting on unread Fleet Board dispatches, wake it directly with ` + "`bsq fleet send --direct <session> \"<wake>\"`" + `.
+- **Normal mode vs ` + "`--yolo`" + ` (` + "`BSQ_YOLO=1`" + `):** In normal mode, stay proactive on check-ins and wakes, and ask the human before dispatching the next Milestone or wave (distinct from GitHub issue tracking, which is always autonomous). When ` + "`BSQ_YOLO=1`" + ` is active, automatically chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues or milestones).
 `
 
-// EnsurePMRules writes ~/.gemini/config/rules/flightdeck-pm.md so Pure PM
+// EnsurePMRules writes ~/.gemini/config/rules/bsq-pm.md so Pure PM
 // rules load globally for Antigravity PM sessions.
 func EnsurePMRules(home string) (string, error) {
 	if home == "" {
@@ -249,10 +249,11 @@ func EnsurePMRules(home string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	p := filepath.Join(dir, "flightdeck-pm.md")
+	p := filepath.Join(dir, "bsq-pm.md")
 	if err := os.WriteFile(p, []byte(pmRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
+	legacyCleanup(dir, "flightdeck-pm.md")
 	return p, nil
 }
 

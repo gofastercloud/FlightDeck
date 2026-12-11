@@ -50,8 +50,8 @@ func TestCoSHandoverHook_ThresholdCooldownAndCapsule(t *testing.T) {
 	}
 
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-FlightDeck",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-FlightDeck",
 	}
 
 	// 1. Below default 180k threshold -> silent.
@@ -63,8 +63,8 @@ func TestCoSHandoverHook_ThresholdCooldownAndCapsule(t *testing.T) {
 	// 2. Non-CoS role above threshold -> unaffected.
 	cosCtx = 195_000
 	pmEnv := map[string]string{
-		"FLIGHTDECK_ROLE":    "pm",
-		"FLIGHTDECK_SESSION": "FD-PM-Test",
+		"BSQ_ROLE":    "pm",
+		"BSQ_SESSION": "FD-PM-Test",
 	}
 	resp = runWorkingHookForTest(t, `{"hook_event_name":"PreInvocation"}`, pmEnv, deps)
 	if resp["systemMessage"] != "" {
@@ -117,7 +117,7 @@ func TestCoSHandoverHook_DualReadPrecedenceAndTruncation(t *testing.T) {
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
 	workdir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("FLIGHTDECK_COS_WARN_CTX=100000\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("BSQ_COS_WARN_CTX=100000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(workdir, ".bsq.env"), []byte("BSQ_COS_WARN_CTX=110000\n"), 0o644); err != nil {
@@ -147,8 +147,8 @@ func TestCoSHandoverHook_DualReadPrecedenceAndTruncation(t *testing.T) {
 
 	// BSQ_COS_WARN_CTX=140000 overrides .bsq.env=110000 -> 130k is below 140k -> silent.
 	env := map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_SESSION": "FD-Precedence",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_SESSION": "FD-Precedence",
 		"BSQ_COS_WARN_CTX":   "140000",
 	}
 	resp := runWorkingHookForTest(t, `{"hook_event_name":"PreInvocation"}`, env, deps)

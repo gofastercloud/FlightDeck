@@ -528,25 +528,25 @@ func TestResolveRexRemoteConfigPrecedence(t *testing.T) {
 	t.Parallel()
 
 	workdir := t.TempDir()
-	envFile := filepath.Join(workdir, ".flightdeck.env")
+	envFile := filepath.Join(workdir, "bsq.env")
 	err := os.WriteFile(envFile, []byte(`
-FLIGHTDECK_REX_TIMEOUT=8s
-FLIGHTDECK_REX_CP_TIMEOUT=20s
-FLIGHTDECK_CLOCK_SKEW_TOLERANCE=7s
+BSQ_REX_TIMEOUT=8s
+BSQ_REX_CP_TIMEOUT=20s
+BSQ_CLOCK_SKEW_TOLERANCE=7s
 `), 0o600)
 	if err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+		t.Fatalf("write bsq.env: %v", err)
 	}
 
 	getenv := func(k string) string {
-		if k == "FLIGHTDECK_REX_CP_TIMEOUT" {
+		if k == "BSQ_REX_CP_TIMEOUT" {
 			return "25s"
 		}
 		return ""
 	}
 
 	cfg := ResolveRexRemoteConfig(workdir, RexRemoteConfig{
-		Timeout:         12 * time.Second, // explicit beats env and .flightdeck.env
+		Timeout:         12 * time.Second, // explicit beats env and bsq.env
 		FallbackSession: "custom_rpc",
 	}, getenv)
 
@@ -557,7 +557,7 @@ FLIGHTDECK_CLOCK_SKEW_TOLERANCE=7s
 		t.Fatalf("expected env CPTimeout 25s, got %v", cfg.CPTimeout)
 	}
 	if cfg.ClockSkewTolerance != 7*time.Second {
-		t.Fatalf("expected .flightdeck.env ClockSkewTolerance 7s, got %v", cfg.ClockSkewTolerance)
+		t.Fatalf("expected bsq.env ClockSkewTolerance 7s, got %v", cfg.ClockSkewTolerance)
 	}
 	if cfg.RunTimeout != 30*time.Second || cfg.ReconnectInterval != 5*time.Second || cfg.ReconnectTimeout != 30*time.Second {
 		t.Fatalf("unexpected default durations: %+v", cfg)

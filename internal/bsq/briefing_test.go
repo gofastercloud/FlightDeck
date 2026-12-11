@@ -18,7 +18,7 @@ import (
 
 func TestBuildRecoveryBriefing_PriorityOrderingAndDeterministicHash(t *testing.T) {
 	workdir := t.TempDir()
-	contractsDir := filepath.Join(workdir, ".flightdeck", "contracts")
+	contractsDir := filepath.Join(workdir, ".bsq", "contracts")
 	if err := os.MkdirAll(contractsDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -263,8 +263,8 @@ func TestWriteAndConsumeRecoveryBriefing_GitRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read git info/exclude: %v", err)
 	}
-	if !strings.Contains(string(excludeData), ".flightdeck/") {
-		t.Errorf("expected .flightdeck/ in git info/exclude, got:\n%s", string(excludeData))
+	if !strings.Contains(string(excludeData), ".bsq/") {
+		t.Errorf("expected .bsq/ in git info/exclude, got:\n%s", string(excludeData))
 	}
 
 	got, err := ConsumeRecoveryBriefing(path)
@@ -287,7 +287,7 @@ func TestWriteAndConsumeRecoveryBriefing_GitRepo(t *testing.T) {
 
 func TestBuildRecoveryBriefing_FallbackVerdictFromDisk(t *testing.T) {
 	workdir := t.TempDir()
-	verdictDir := filepath.Join(workdir, ".flightdeck", "verdicts")
+	verdictDir := filepath.Join(workdir, ".bsq", "verdicts")
 	if err := os.MkdirAll(verdictDir, 0o750); err != nil {
 		t.Fatal(err)
 	}

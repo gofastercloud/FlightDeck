@@ -439,9 +439,9 @@ func resolveSummaryRepos(
 
 func readConfiguredRepos(workdir string, getenv func(string) string) []string {
 	var raw string
-	if env := LookupEnvDual(getenv, "FLIGHTDECK_REPOS"); env != "" {
+	if env := LookupEnv(getenv, "BSQ_REPOS"); env != "" {
 		raw = env
-	} else if fileVal := ReadEnvKeyDual(workdir, "FLIGHTDECK_REPOS"); fileVal != "" {
+	} else if fileVal := ReadRepoEnvKey(workdir, "BSQ_REPOS"); fileVal != "" {
 		raw = fileVal
 	}
 	if raw == "" {

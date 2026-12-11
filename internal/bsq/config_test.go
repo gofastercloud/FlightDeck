@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-func TestReadFlightdeckEnvKey(t *testing.T) {
-	if got := ReadFlightdeckEnvKey("", "FOO"); got != "" {
+func TestReadRepoEnvKey(t *testing.T) {
+	if got := ReadRepoEnvKey("", "FOO"); got != "" {
 		t.Fatalf("empty workdir: got %q, want empty", got)
 	}
 
 	dir := t.TempDir()
-	if got := ReadFlightdeckEnvKey(dir, "FOO"); got != "" {
+	if got := ReadRepoEnvKey(dir, "FOO"); got != "" {
 		t.Fatalf("missing file: got %q, want empty", got)
 	}
 
@@ -26,8 +26,8 @@ DOUBLE_QUOTED="gamma delta"
 SINGLE_QUOTED='epsilon'
 SPACED =  zeta  
 `
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(content), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 
 	cases := []struct {
@@ -42,16 +42,16 @@ SPACED =  zeta
 		{"MISSING", ""},
 	}
 	for _, tc := range cases {
-		if got := ReadFlightdeckEnvKey(dir, tc.key); got != tc.want {
-			t.Errorf("ReadFlightdeckEnvKey(%q): got %q, want %q", tc.key, got, tc.want)
+		if got := ReadRepoEnvKey(dir, tc.key); got != tc.want {
+			t.Errorf("ReadRepoEnvKey(%q): got %q, want %q", tc.key, got, tc.want)
 		}
 	}
 }
 
 func TestResolveStringConfig(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("TEST_KEY=from-file\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("TEST_KEY=from-file\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	env := map[string]string{"TEST_KEY": "from-env"}
 	getenv := func(k string) string { return env[k] }
@@ -78,8 +78,8 @@ func TestResolveStringConfig(t *testing.T) {
 
 func TestResolveBoolConfig(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BOOL_KEY=OFF\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BOOL_KEY=OFF\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 
 	falseVal := false
@@ -97,15 +97,15 @@ func TestResolveBoolConfig(t *testing.T) {
 		t.Fatalf("env Yes should override file OFF: got %v, want true", got)
 	}
 
-	// Invalid env string falls through to .flightdeck.env (OFF -> false).
+	// Invalid env string falls through to bsq.env (OFF -> false).
 	env["BOOL_KEY"] = "maybe"
 	if got := ResolveBoolConfig(nil, dir, "BOOL_KEY", true, getenv); got != false {
 		t.Fatalf("invalid env should fall through to file OFF: got %v, want false", got)
 	}
 
 	// Invalid file and env fall through to fallback.
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BOOL_KEY=invalid\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BOOL_KEY=invalid\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	if got := ResolveBoolConfig(nil, dir, "BOOL_KEY", true, getenv); got != true {
 		t.Fatalf("invalid env and file should fall through to fallback: got %v, want true", got)
@@ -127,8 +127,8 @@ func TestResolveBoolConfig(t *testing.T) {
 
 func TestResolveInt64Config(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("INT_KEY=42\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("INT_KEY=42\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	env := map[string]string{"INT_KEY": "99"}
 	getenv := func(k string) string { return env[k] }
@@ -151,8 +151,8 @@ func TestResolveInt64Config(t *testing.T) {
 
 func TestResolveDurationConfig(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("DUR_KEY=7m\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("DUR_KEY=7m\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	env := map[string]string{"DUR_KEY": "2m"}
 	getenv := func(k string) string { return env[k] }
@@ -183,8 +183,8 @@ func TestResolveDurationConfig(t *testing.T) {
 
 func TestResolveNonNegativeInt64Config(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("NN_KEY=0\n"), 0o644); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("NN_KEY=0\n"), 0o644); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
 	}
 	env := map[string]string{"NN_KEY": "5"}
 	getenv := func(k string) string { return env[k] }
@@ -239,7 +239,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 	if DefaultTestTimeoutDefault != 3*time.Minute || DefaultTestTimeoutARM64 != 5*time.Minute {
 		t.Fatalf("unexpected test timeout defaults: %v / %v", DefaultTestTimeoutDefault, DefaultTestTimeoutARM64)
 	}
-	if EnvTestTimeout != "FLIGHTDECK_TEST_TIMEOUT" {
+	if EnvTestTimeout != "BSQ_TEST_TIMEOUT" {
 		t.Fatalf("unexpected EnvTestTimeout: %q", EnvTestTimeout)
 	}
 
@@ -272,7 +272,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: tc.envVal}
@@ -320,7 +320,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: tc.envVal}
@@ -358,7 +358,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 			if flipped {
 				fileStr = "true"
 			}
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+fileStr+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+fileStr+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: fileStr}
@@ -399,7 +399,7 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: tc.envVal}
@@ -438,7 +438,7 @@ func TestWebConfigKeys(t *testing.T) {
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: tc.envVal}
@@ -456,7 +456,7 @@ func TestWebConfigKeys(t *testing.T) {
 					t.Errorf("%s invalid env %q: got %s, want file %s", tc.key, bad, got, tc.fileDur)
 				}
 			}
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"=0s\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"=0s\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			if got := ResolveDurationConfig(nil, dir, tc.key, tc.def, false, getenv); got != tc.def {
@@ -481,7 +481,7 @@ func TestWebConfigKeys(t *testing.T) {
 		}
 		for _, tc := range cases {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(tc.key+"="+tc.fileVal+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			env := map[string]string{tc.key: tc.envVal}
@@ -630,63 +630,37 @@ func TestNormalizeWebBasePath(t *testing.T) {
 	}
 }
 
-func TestDualReadConfigPrecedence(t *testing.T) {
+func TestConfigPrecedence(t *testing.T) {
 	dir := t.TempDir()
-	bsqEnvFile := filepath.Join(dir, ".bsq.env")
-	fdEnvFile := filepath.Join(dir, ".flightdeck.env")
+	dotBsqEnv := filepath.Join(dir, ".bsq.env")
+	bsqEnv := filepath.Join(dir, "bsq.env")
 
-	if err := os.WriteFile(fdEnvFile, []byte("FLIGHTDECK_PROJECT=fd-file-fd-key\n"), 0o644); err != nil {
+	if err := os.WriteFile(dotBsqEnv, []byte("BSQ_PROJECT=dotbsq-key\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Tier 6 (fallback) -> Tier 5 (.flightdeck.env FLIGHTDECK_*)
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "fd-file-fd-key" {
-		t.Fatalf("tier 5 (.flightdeck.env FLIGHTDECK_*): got %q", got)
+	if got := ResolveStringConfig("", dir, "BSQ_PROJECT", "default-proj", func(string) string { return "" }); got != "dotbsq-key" {
+		t.Fatalf(".bsq.env BSQ_*: got %q", got)
 	}
 
-	// .flightdeck.env BSQ_* beats .flightdeck.env FLIGHTDECK_*
-	if err := os.WriteFile(fdEnvFile, []byte("FLIGHTDECK_PROJECT=fd-file-fd-key\nBSQ_PROJECT=fd-file-bsq-key\n"), 0o644); err != nil {
+	if err := os.WriteFile(bsqEnv, []byte("BSQ_PROJECT=bsq-file-key\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "fd-file-bsq-key" {
-		t.Fatalf("tier 5 (.flightdeck.env BSQ_*): got %q", got)
+	if got := ResolveStringConfig("", dir, "BSQ_PROJECT", "default-proj", func(string) string { return "" }); got != "bsq-file-key" {
+		t.Fatalf("bsq.env BSQ_*: got %q", got)
 	}
 
-	// .bsq.env FLIGHTDECK_* beats .flightdeck.env BSQ_*
-	if err := os.WriteFile(bsqEnvFile, []byte("FLIGHTDECK_PROJECT=bsq-file-fd-key\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "bsq-file-fd-key" {
-		t.Fatalf("tier 4 (.bsq.env FLIGHTDECK_*): got %q", got)
-	}
-
-	// .bsq.env BSQ_* beats .bsq.env FLIGHTDECK_*
-	if err := os.WriteFile(bsqEnvFile, []byte("FLIGHTDECK_PROJECT=bsq-file-fd-key\nBSQ_PROJECT=bsq-file-bsq-key\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", func(string) string { return "" }); got != "bsq-file-bsq-key" {
-		t.Fatalf("tier 4 (.bsq.env BSQ_*): got %q", got)
-	}
-
-	// Tier 3: FLIGHTDECK_* env beats .bsq.env
-	env := map[string]string{"FLIGHTDECK_PROJECT": "env-fd-key"}
+	env := map[string]string{"BSQ_PROJECT": "env-bsq-key"}
 	getenv := func(k string) string { return env[k] }
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "env-fd-key" {
-		t.Fatalf("tier 3 (FLIGHTDECK_* env): got %q", got)
+	if got := ResolveStringConfig("", dir, "BSQ_PROJECT", "default-proj", getenv); got != "env-bsq-key" {
+		t.Fatalf("BSQ_* env: got %q", got)
 	}
 
-	// Tier 2: BSQ_* env beats FLIGHTDECK_* env
-	env["BSQ_PROJECT"] = "env-bsq-key"
-	if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "env-bsq-key" {
-		t.Fatalf("tier 2 (BSQ_* env): got %q", got)
+	if got := ResolveStringConfig("explicit-proj", dir, "BSQ_PROJECT", "default-proj", getenv); got != "explicit-proj" {
+		t.Fatalf("explicit: got %q", got)
 	}
 
-	// Tier 1: explicit flag beats everything
-	if got := ResolveStringConfig("explicit-proj", dir, "FLIGHTDECK_PROJECT", "default-proj", getenv); got != "explicit-proj" {
-		t.Fatalf("tier 1 (explicit): got %q", got)
-	}
-
-	// Also verify bool, int64, and duration dual-read precedence.
-	if err := os.WriteFile(bsqEnvFile, []byte("BSQ_STRICT_POLICY=false\nBSQ_MQ_BATCH_SIZE=7\nBSQ_TEST_TIMEOUT=9m\n"), 0o644); err != nil {
+	// Also verify bool, int64, and duration precedence.
+	if err := os.WriteFile(dotBsqEnv, []byte("BSQ_STRICT_POLICY=false\nBSQ_MQ_BATCH_SIZE=7\nBSQ_TEST_TIMEOUT=9m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := ResolveBoolConfig(nil, dir, EnvStrictPolicy, true, func(string) string { return "" }); got {
@@ -715,7 +689,7 @@ func TestResolveStateFileAndRepoStatePath(t *testing.T) {
 		t.Fatalf("fresh state file = %q, want %q", got, wantFresh)
 	}
 
-	// 2. Existing legacy flightdeck file is preserved when bsq file does not exist.
+	// 2. Always resolves to $XDG_STATE_HOME/bsq/<file> even if legacy flightdeck exists.
 	legacyFile := filepath.Join(xdgRoot, "flightdeck", "grant.key")
 	if err := os.MkdirAll(filepath.Dir(legacyFile), 0o755); err != nil {
 		t.Fatal(err)
@@ -723,45 +697,15 @@ func TestResolveStateFileAndRepoStatePath(t *testing.T) {
 	if err := os.WriteFile(legacyFile, []byte("legacy-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveStateFile(getenv, "grant.key"); got != legacyFile {
-		t.Fatalf("legacy fallback = %q, want %q", got, legacyFile)
-	}
-
-	// 3. When bsq file exists, it takes precedence over legacy flightdeck file.
-	if err := os.MkdirAll(filepath.Dir(wantFresh), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(wantFresh, []byte("bsq-key"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if got := ResolveStateFile(getenv, "grant.key"); got != wantFresh {
-		t.Fatalf("bsq preferred = %q, want %q", got, wantFresh)
+		t.Fatalf("expected bsq path %q, got %q", wantFresh, got)
 	}
 
-	// Repo-local state migration: .bsq/ preferred, .flightdeck/ fallback, fresh defaults to .bsq/.
+	// Repo-local state always resolves to .bsq/.
 	repo := t.TempDir()
 	wantRepoFresh := filepath.Join(repo, ".bsq", "mq", "queue.json")
 	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != wantRepoFresh {
 		t.Fatalf("fresh repo state = %q, want %q", got, wantRepoFresh)
-	}
-	legacyRepoFile := filepath.Join(repo, ".flightdeck", "mq", "queue.json")
-	if err := os.MkdirAll(filepath.Dir(legacyRepoFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacyRepoFile, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != legacyRepoFile {
-		t.Fatalf("legacy repo fallback = %q, want %q", got, legacyRepoFile)
-	}
-	if err := os.MkdirAll(filepath.Dir(wantRepoFresh), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(wantRepoFresh, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveRepoStatePath(repo, "mq", "queue.json"); got != wantRepoFresh {
-		t.Fatalf("bsq repo preferred = %q, want %q", got, wantRepoFresh)
 	}
 }
 
@@ -782,24 +726,21 @@ func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
 		t.Fatalf("fresh BriefingPath = %q, want %q", got, want)
 	}
 
-	// Having .bsq/mq/queue.json MUST NOT split an existing .flightdeck/ledger.jsonl repo.
-	if err := os.MkdirAll(filepath.Join(repo, ".bsq", "mq"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, ".bsq", "mq", "queue.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Legacy .flightdeck/ledger.jsonl is ignored; ResolveLedgerDir always returns .bsq.
 	if err := os.MkdirAll(filepath.Join(repo, ".flightdeck"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, ".flightdeck", "ledger.jsonl"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".flightdeck"); got != want {
-		t.Fatalf("legacy ledger with .bsq/mq present: ResolveLedgerDir = %q, want %q", got, want)
+	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".bsq"); got != want {
+		t.Fatalf("ResolveLedgerDir = %q, want %q", got, want)
 	}
 
-	// Once .bsq/ledger.jsonl exists, .bsq takes precedence.
+	// Once .bsq/ledger.jsonl exists, .bsq is still returned.
+	if err := os.MkdirAll(filepath.Join(repo, ".bsq"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, ".bsq", "ledger.jsonl"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -810,13 +751,9 @@ func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
 
 func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_COS_WARN_CTX=160000\nFLIGHTDECK_VERIFY_LAND_MAX_BOUNCES=4\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_COS_WARN_CTX=170000\nBSQ_VERIFY_LAND_MAX_BOUNCES=5\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	nilEnv := func(string) string { return "" }
 	if got := ResolveCoSWarnCtx(0, t.TempDir(), nilEnv); got != DefaultCoSWarnCtx {
 		t.Fatalf("default ResolveCoSWarnCtx = %d, want %d", got, DefaultCoSWarnCtx)
@@ -832,11 +769,19 @@ func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
 		t.Fatalf(".bsq.env ResolveVerifyLandMaxBounces = %d, want 5", got)
 	}
 
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_COS_WARN_CTX=160000\nBSQ_VERIFY_LAND_MAX_BOUNCES=4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveCoSWarnCtx(0, dir, nilEnv); got != 160_000 {
+		t.Fatalf("bsq.env ResolveCoSWarnCtx = %d, want 160000", got)
+	}
+	if got := ResolveVerifyLandMaxBounces(0, dir, nilEnv); got != 4 {
+		t.Fatalf("bsq.env ResolveVerifyLandMaxBounces = %d, want 4", got)
+	}
+
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_COS_WARN_CTX":            "140000",
-		"BSQ_COS_WARN_CTX":                   "190000",
-		"FLIGHTDECK_VERIFY_LAND_MAX_BOUNCES": "2",
-		"BSQ_VERIFY_LAND_MAX_BOUNCES":        "6",
+		"BSQ_COS_WARN_CTX":            "190000",
+		"BSQ_VERIFY_LAND_MAX_BOUNCES": "6",
 	})
 	if got := ResolveCoSWarnCtx(0, dir, env); got != 190_000 {
 		t.Fatalf("BSQ_ env ResolveCoSWarnCtx = %d, want 190000", got)
@@ -861,14 +806,6 @@ func TestResolveRuntime(t *testing.T) {
 		t.Fatalf("default ResolveRuntime = (%q, %v), want (%q, nil)", got, err, DefaultRuntime)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_RUNTIME=headless\n"), 0o600); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
-	}
-	got, err = ResolveRuntime("", dir, nilEnv)
-	if err != nil || got != "headless" {
-		t.Fatalf(".flightdeck.env ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
-	}
-
 	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_RUNTIME=rex\n"), 0o600); err != nil {
 		t.Fatalf("write .bsq.env: %v", err)
 	}
@@ -877,9 +814,16 @@ func TestResolveRuntime(t *testing.T) {
 		t.Fatalf(".bsq.env ResolveRuntime = (%q, %v), want (\"rex\", nil)", got, err)
 	}
 
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_RUNTIME=headless\n"), 0o600); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
+	}
+	got, err = ResolveRuntime("", dir, nilEnv)
+	if err != nil || got != "headless" {
+		t.Fatalf("bsq.env ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
+	}
+
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_RUNTIME": "rex",
-		"BSQ_RUNTIME":        "HEADLESS",
+		"BSQ_RUNTIME": "HEADLESS",
 	})
 	got, err = ResolveRuntime("", dir, env)
 	if err != nil || got != "headless" {
@@ -910,48 +854,46 @@ func TestResolveRoleModelConfig(t *testing.T) {
 		t.Fatalf("default ACP command/timeout/endpoint = %+v", cfg)
 	}
 
-	// 2. .flightdeck.env tier.
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(
-		"FLIGHTDECK_MODEL_COS=fd-cos\n"+
-			"FLIGHTDECK_MODEL_CTO=fd-cto\n"+
-			"FLIGHTDECK_MODEL_BUILDER=fd-builder\n"+
-			"FLIGHTDECK_MODEL_CRITIC=fd-critic\n"+
-			"FLIGHTDECK_PROVIDER_ENDPOINT=https://fd.example/v1\n"+
-			"FLIGHTDECK_ACP_COMMAND=opencode acp --log-level debug\n"+
-			"FLIGHTDECK_ACP_TIMEOUT=2m\n",
-	), 0o600); err != nil {
-		t.Fatalf("write .flightdeck.env: %v", err)
-	}
-	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
-	if cfg.CoS != "fd-cos" || cfg.CTO != "fd-cto" || cfg.Builder != "fd-builder" || cfg.Critic != "fd-critic" {
-		t.Fatalf(".flightdeck.env RoleModelConfig = %+v", cfg)
-	}
-	if cfg.ProviderEndpoint != "https://fd.example/v1" || cfg.ACPCommand != "opencode acp --log-level debug" || cfg.ACPTimeout != 2*time.Minute {
-		t.Fatalf(".flightdeck.env endpoint/cmd/timeout = %+v", cfg)
-	}
-
-	// 3. .bsq.env overrides .flightdeck.env.
+	// 2. .bsq.env tier.
 	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
-		"BSQ_MODEL_CTO=bsq-file-cto\n"+
-			"BSQ_ACP_TIMEOUT=3m\n",
+		"BSQ_MODEL_COS=fd-cos\n"+
+			"BSQ_MODEL_CTO=fd-cto\n"+
+			"BSQ_MODEL_BUILDER=fd-builder\n"+
+			"BSQ_MODEL_CRITIC=fd-critic\n"+
+			"BSQ_PROVIDER_ENDPOINT=https://fd.example/v1\n"+
+			"BSQ_ACP_COMMAND=opencode acp --log-level debug\n"+
+			"BSQ_ACP_TIMEOUT=2m\n",
 	), 0o600); err != nil {
 		t.Fatalf("write .bsq.env: %v", err)
 	}
 	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
-	if cfg.CTO != "bsq-file-cto" || cfg.ACPTimeout != 3*time.Minute {
-		t.Fatalf(".bsq.env override = %+v", cfg)
+	if cfg.CoS != "fd-cos" || cfg.CTO != "fd-cto" || cfg.Builder != "fd-builder" || cfg.Critic != "fd-critic" {
+		t.Fatalf(".bsq.env RoleModelConfig = %+v", cfg)
+	}
+	if cfg.ProviderEndpoint != "https://fd.example/v1" || cfg.ACPCommand != "opencode acp --log-level debug" || cfg.ACPTimeout != 2*time.Minute {
+		t.Fatalf(".bsq.env endpoint/cmd/timeout = %+v", cfg)
 	}
 
-	// 4. Env FLIGHTDECK_* overridden by BSQ_*.
+	// 3. bsq.env overrides .bsq.env.
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(
+		"BSQ_MODEL_CTO=bsq-file-cto\n"+
+			"BSQ_ACP_TIMEOUT=3m\n",
+	), 0o600); err != nil {
+		t.Fatalf("write bsq.env: %v", err)
+	}
+	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
+	if cfg.CTO != "bsq-file-cto" || cfg.ACPTimeout != 3*time.Minute {
+		t.Fatalf("bsq.env override = %+v", cfg)
+	}
+
+	// 4. Env BSQ_*.
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_MODEL_COS":         "env-fd-cos",
-		"BSQ_MODEL_COS":                "env-bsq-cos",
-		"BSQ_MODEL_BUILDER":            "env-bsq-builder",
-		"BSQ_MODEL_CRITIC":             "env-bsq-critic",
-		"FLIGHTDECK_PROVIDER_ENDPOINT": "https://env-fd.example/v1",
-		"BSQ_PROVIDER_ENDPOINT":        "https://env-bsq.example/v1",
-		"BSQ_ACP_COMMAND":              "custom-acp",
-		"BSQ_ACP_TIMEOUT":              "90s",
+		"BSQ_MODEL_COS":         "env-bsq-cos",
+		"BSQ_MODEL_BUILDER":     "env-bsq-builder",
+		"BSQ_MODEL_CRITIC":      "env-bsq-critic",
+		"BSQ_PROVIDER_ENDPOINT": "https://env-bsq.example/v1",
+		"BSQ_ACP_COMMAND":       "custom-acp",
+		"BSQ_ACP_TIMEOUT":       "90s",
 	})
 	cfg = ResolveRoleModelConfig(dir, BackendACP, env)
 	if cfg.CoS != "env-bsq-cos" || cfg.CTO != "bsq-file-cto" || cfg.Builder != "env-bsq-builder" || cfg.Critic != "env-bsq-critic" {
@@ -978,10 +920,8 @@ func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
 	}
 
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_ACP_AUTH_METHOD":   "oauth-personal",
-		"BSQ_ACP_AUTH_METHOD":          "gemini-api-key",
-		"FLIGHTDECK_ACP_THOUGHT_LEVEL": "low",
-		"BSQ_ACP_THOUGHT_LEVEL":        "xhigh",
+		"BSQ_ACP_AUTH_METHOD":   "gemini-api-key",
+		"BSQ_ACP_THOUGHT_LEVEL": "xhigh",
 	})
 	if gotAuth := ResolveStringConfig("", t.TempDir(), EnvACPAuthMethod, "", env); gotAuth != "gemini-api-key" {
 		t.Fatalf("EnvACPAuthMethod = %q, want gemini-api-key", gotAuth)
@@ -993,10 +933,10 @@ func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
 
 func TestResolveOrgPackDir(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_ORG_PACK_DIR=/from-fd-file\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ORG_PACK_DIR=/from-dotbsq\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ORG_PACK_DIR=/from-bsq-file\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_ORG_PACK_DIR=/from-bsq-file\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1004,11 +944,10 @@ func TestResolveOrgPackDir(t *testing.T) {
 		t.Fatalf("expected empty default, got %q", got)
 	}
 	if got := ResolveOrgPackDir("", dir, func(string) string { return "" }); got != "/from-bsq-file" {
-		t.Fatalf("expected .bsq.env precedence, got %q", got)
+		t.Fatalf("expected bsq.env precedence, got %q", got)
 	}
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_ORG_PACK_DIR": "/from-fd-env",
-		"BSQ_ORG_PACK_DIR":        "/from-bsq-env",
+		"BSQ_ORG_PACK_DIR": "/from-bsq-env",
 	})
 	if got := ResolveOrgPackDir("", dir, env); got != "/from-bsq-env" {
 		t.Fatalf("expected BSQ_ORG_PACK_DIR env precedence, got %q", got)
@@ -1033,24 +972,20 @@ func TestEnvGHAppConstantsAndDualKeys(t *testing.T) {
 		if tc.got != tc.want {
 			t.Fatalf("constant = %q, want %q", tc.got, tc.want)
 		}
-		bsqKey, legacyKey := DualEnvKeys(tc.got)
-		if bsqKey != tc.want || legacyKey == "" {
-			t.Fatalf("DualEnvKeys(%q) = (%q, %q)", tc.got, bsqKey, legacyKey)
-		}
 	}
 }
 
 func TestResolveWatchConfig(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte(
-		"FLIGHTDECK_WATCH_REPOS=org/legacy1, org/legacy2\n"+
-			"FLIGHTDECK_WATCH_INTERVAL=45s\n"+
-			"FLIGHTDECK_WATCH_LABEL=legacy:ready\n"+
-			"FLIGHTDECK_WATCH_MAX_CONCURRENT=3\n",
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
+		"BSQ_WATCH_REPOS=org/legacy1, org/legacy2\n"+
+			"BSQ_WATCH_INTERVAL=45s\n"+
+			"BSQ_WATCH_LABEL=legacy:ready\n"+
+			"BSQ_WATCH_MAX_CONCURRENT=3\n",
 	), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(
 		"BSQ_WATCH_REPOS=org/bsq1, org/bsq2\n"+
 			"BSQ_WATCH_INTERVAL=30s\n"+
 			"BSQ_WATCH_LABEL=bsq:go\n"+
@@ -1067,14 +1002,13 @@ func TestResolveWatchConfig(t *testing.T) {
 
 	fromFile := ResolveWatchConfig(dir, WatchConfig{}, nilEnv)
 	if len(fromFile.Repos) != 2 || fromFile.Repos[0] != "org/bsq1" || fromFile.Repos[1] != "org/bsq2" {
-		t.Fatalf("expected .bsq.env repos, got %+v", fromFile.Repos)
+		t.Fatalf("expected bsq.env repos, got %+v", fromFile.Repos)
 	}
 	if fromFile.Interval != 30*time.Second || fromFile.Label != "bsq:go" || fromFile.MaxConcurrent != 4 {
-		t.Fatalf("expected .bsq.env watch config, got %+v", fromFile)
+		t.Fatalf("expected bsq.env watch config, got %+v", fromFile)
 	}
 
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_WATCH_REPOS":   "org/fd-env",
 		"BSQ_WATCH_REPOS":          "org/env1, org/env2, org/env1",
 		"BSQ_WATCH_INTERVAL":       "90s",
 		"BSQ_WATCH_LABEL":          "env:ready",
@@ -1107,18 +1041,6 @@ func TestResolveOrdersFile(t *testing.T) {
 		t.Fatalf("fresh ResolveOrdersFile = %q, want %q", got, want)
 	}
 
-	// Legacy .flightdeck/orders.json fallback when .bsq/orders.json absent.
-	if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	legacyPath := filepath.Join(dir, ".flightdeck", "orders.json")
-	if err := os.WriteFile(legacyPath, []byte("[]"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveOrdersFile("", dir, nilEnv); got != legacyPath {
-		t.Fatalf("legacy ResolveOrdersFile = %q, want %q", got, legacyPath)
-	}
-
 	// Env var overrides repo state path and resolves relative paths against workdir.
 	env := testEnvMap(map[string]string{"BSQ_ORDERS_FILE": "custom/orders.json"})
 	if got, want := ResolveOrdersFile("", dir, env), filepath.Join(dir, "custom", "orders.json"); got != want {
@@ -1139,30 +1061,22 @@ func TestResolveAcorn(t *testing.T) {
 		t.Fatalf("expected empty default, got %q", got)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_ACORN=from-fd-file\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ACORN=from-dotbsq-file\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveAcorn("", dir, nilEnv); got != "from-fd-file" {
-		t.Fatalf("expected .flightdeck.env precedence, got %q", got)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_ACORN=from-bsq-file\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := ResolveAcorn("", dir, nilEnv); got != "from-bsq-file" {
+	if got := ResolveAcorn("", dir, nilEnv); got != "from-dotbsq-file" {
 		t.Fatalf("expected .bsq.env precedence, got %q", got)
 	}
 
-	fdEnv := testEnvMap(map[string]string{
-		"FLIGHTDECK_ACORN": "from-fd-env",
-	})
-	if got := ResolveAcorn("", dir, fdEnv); got != "from-fd-env" {
-		t.Fatalf("expected FLIGHTDECK_ACORN env precedence, got %q", got)
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_ACORN=from-bsq-file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveAcorn("", dir, nilEnv); got != "from-bsq-file" {
+		t.Fatalf("expected bsq.env precedence, got %q", got)
 	}
 
 	bsqEnv := testEnvMap(map[string]string{
-		"FLIGHTDECK_ACORN": "from-fd-env",
-		"BSQ_ACORN":        "from-bsq-env",
+		"BSQ_ACORN": "from-bsq-env",
 	})
 	if got := ResolveAcorn("", dir, bsqEnv); got != "from-bsq-env" {
 		t.Fatalf("expected BSQ_ACORN env precedence, got %q", got)
@@ -1181,28 +1095,22 @@ func TestResolveTrustedActors_SixTierPrecedence(t *testing.T) {
 		t.Fatalf("expected empty default, got %v", got)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TRUSTED_ACTORS= Alice , bob \n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TRUSTED_ACTORS= Alice , bob \n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := ResolveTrustedActors(nil, dir, nilEnv); len(got) != 2 || got[0] != "alice" || got[1] != "bob" {
-		t.Fatalf("expected .flightdeck.env precedence, got %v", got)
+		t.Fatalf("expected .bsq.env precedence, got %v", got)
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TRUSTED_ACTORS=Carol, carol, Dave\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TRUSTED_ACTORS=Carol, carol, Dave\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if got := ResolveTrustedActors(nil, dir, nilEnv); len(got) != 2 || got[0] != "carol" || got[1] != "dave" {
-		t.Fatalf("expected .bsq.env precedence with dedup/lowercase, got %v", got)
-	}
-
-	fdEnv := testEnvMap(map[string]string{"FLIGHTDECK_TRUSTED_ACTORS": "Eve"})
-	if got := ResolveTrustedActors(nil, dir, fdEnv); len(got) != 1 || got[0] != "eve" {
-		t.Fatalf("expected FLIGHTDECK_TRUSTED_ACTORS env precedence, got %v", got)
+		t.Fatalf("expected bsq.env precedence with dedup/lowercase, got %v", got)
 	}
 
 	bsqEnv := testEnvMap(map[string]string{
-		"FLIGHTDECK_TRUSTED_ACTORS": "Eve",
-		"BSQ_TRUSTED_ACTORS":        "Frank, frank",
+		"BSQ_TRUSTED_ACTORS": "Frank, frank",
 	})
 	if got := ResolveTrustedActors(nil, dir, bsqEnv); len(got) != 1 || got[0] != "frank" {
 		t.Fatalf("expected BSQ_TRUSTED_ACTORS env precedence, got %v", got)
@@ -1250,7 +1158,7 @@ func TestIsTrustedActor_FailClosedAndBotRejection(t *testing.T) {
 
 func TestRepoEnvFileNames_DefensiveCopy(t *testing.T) {
 	names := RepoEnvFileNames()
-	if len(names) != 3 || names[0] != PrimaryEnvFileName || names[1] != ".bsq.env" || names[2] != ".flightdeck.env" {
+	if len(names) != 2 || names[0] != PrimaryEnvFileName || names[1] != ".bsq.env" {
 		t.Fatalf("unexpected RepoEnvFileNames: %v", names)
 	}
 	names[0] = "mutated.env"
@@ -1259,85 +1167,43 @@ func TestRepoEnvFileNames_DefensiveCopy(t *testing.T) {
 	}
 }
 
-func TestRepoEnvFilePrecedence_BsqEnvOverDotBsqEnvOverFlightdeckEnv(t *testing.T) {
+func TestRepoEnvFilePrecedence_BsqEnvOverDotBsqEnv(t *testing.T) {
 	emptyEnv := func(string) string { return "" }
 
-	t.Run("legacy .flightdeck.env fallback when alone", func(t *testing.T) {
+	t.Run("bsq.env beats .bsq.env", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_PROJECT=from-legacy\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-legacy" {
-			t.Fatalf("ReadEnvKeyDual = %q, want from-legacy", got)
-		}
-		if got := ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"); got != "from-legacy" {
-			t.Fatalf("ReadFlightdeckEnvKey = %q, want from-legacy", got)
-		}
-		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-legacy" {
-			t.Fatalf("ResolveStringConfig = %q, want from-legacy", got)
-		}
-	})
-
-	t.Run(".bsq.env beats .flightdeck.env", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BSQ_PROJECT=from-legacy\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("FLIGHTDECK_PROJECT=from-dotbsq\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-dotbsq" {
-			t.Fatalf("ReadEnvKeyDual = %q, want from-dotbsq", got)
-		}
-		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-dotbsq" {
-			t.Fatalf("ResolveStringConfig = %q, want from-dotbsq", got)
-		}
-	})
-
-	t.Run("bsq.env beats .bsq.env and .flightdeck.env, and BSQ_* beats FLIGHTDECK_* within bsq.env", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BSQ_PROJECT=from-legacy\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_PROJECT=from-dotbsq\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_PROJECT=from-bsq-legacy-key\n"), 0o644); err != nil {
+		if got := ReadRepoEnvKey(dir, "BSQ_PROJECT"); got != "from-dotbsq" {
+			t.Fatalf("ReadRepoEnvKey = %q, want from-dotbsq", got)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_PROJECT=from-bsq\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got := ReadEnvKeyDual(dir, "BSQ_PROJECT"); got != "from-bsq-legacy-key" {
-			t.Fatalf("ReadEnvKeyDual = %q, want from-bsq-legacy-key", got)
+		if got := ReadRepoEnvKey(dir, "BSQ_PROJECT"); got != "from-bsq" {
+			t.Fatalf("ReadRepoEnvKey = %q, want from-bsq", got)
 		}
-		if got := ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"); got != "from-bsq-legacy-key" {
-			t.Fatalf("ReadFlightdeckEnvKey = %q, want from-bsq-legacy-key", got)
-		}
-
-		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_PROJECT=from-bsq-legacy-key\nBSQ_PROJECT=from-bsq-canonical\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-bsq-canonical" {
-			t.Fatalf("ReadEnvKeyDual = %q, want from-bsq-canonical", got)
-		}
-		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-bsq-canonical" {
-			t.Fatalf("ResolveStringConfig = %q, want from-bsq-canonical", got)
+		if got := ResolveStringConfig("", dir, "BSQ_PROJECT", "fallback", emptyEnv); got != "from-bsq" {
+			t.Fatalf("ResolveStringConfig = %q, want from-bsq", got)
 		}
 	})
 }
 
-func TestReadEnvFileKeyDual(t *testing.T) {
+func TestReadEnvFileKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "custom.env")
-	if err := os.WriteFile(path, []byte("FLIGHTDECK_ACORN=legacy-acorn\nBSQ_ACORN=canonical-acorn\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("BSQ_ACORN=canonical-acorn\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadEnvFileKeyDual(path, "FLIGHTDECK_ACORN"); got != "canonical-acorn" {
-		t.Fatalf("ReadEnvFileKeyDual = %q, want canonical-acorn", got)
+	if got := ReadEnvFileKey(path, "BSQ_ACORN"); got != "canonical-acorn" {
+		t.Fatalf("ReadEnvFileKey = %q, want canonical-acorn", got)
 	}
-	if got := ReadEnvFileKeyDual(path, "MISSING_KEY"); got != "" {
-		t.Fatalf("ReadEnvFileKeyDual(MISSING_KEY) = %q, want empty", got)
+	if got := ReadEnvFileKey(path, "MISSING_KEY"); got != "" {
+		t.Fatalf("ReadEnvFileKey(MISSING_KEY) = %q, want empty", got)
 	}
-	if got := ReadEnvFileKeyDual("", "BSQ_ACORN"); got != "" {
-		t.Fatalf("ReadEnvFileKeyDual(empty path) = %q, want empty", got)
+	if got := ReadEnvFileKey("", "BSQ_ACORN"); got != "" {
+		t.Fatalf("ReadEnvFileKey(empty path) = %q, want empty", got)
 	}
 }
 

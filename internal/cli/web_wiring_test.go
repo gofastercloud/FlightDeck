@@ -330,7 +330,7 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 
 func TestEscalationSourceAdapter(t *testing.T) {
 	ws := t.TempDir()
-	ledgerDir := filepath.Join(ws, ".flightdeck")
+	ledgerDir := filepath.Join(ws, ".bsq")
 	st, _, err := ledger.Open(ledger.Options{Dir: ledgerDir, DisableAutoCompact: true})
 	if err != nil {
 		t.Fatal(err)

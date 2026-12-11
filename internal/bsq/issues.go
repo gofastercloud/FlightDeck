@@ -103,8 +103,8 @@ func fetchIssueList(args ...string) ([]IssueItem, error) {
 
 // ResolveIssuesRepos resolves target GitHub repositories for `flightdeck issues`:
 //   - explicit repos (from --repo or positional args) take precedence unless --all-repos is set
-//   - when --all-repos is set with a project (flag or FLIGHTDECK_PROJECT), all project repos are aggregated
-//   - in PM mode (--project <X> without --all-repos), uses the current repo (or FLIGHTDECK_REPOS)
+//   - when --all-repos is set with a project (flag or BSQ_PROJECT), all project repos are aggregated
+//   - in PM mode (--project <X> without --all-repos), uses the current repo (or BSQ_REPOS)
 //     and falls back to project repos if no current repo is detected
 //   - otherwise uses DetectRepos(explicit)
 func ResolveIssuesRepos(project string, explicit []string, allRepos bool, fleetOpts FleetOptions) []string {
@@ -122,7 +122,7 @@ func resolveIssuesReposWith(
 	p := strings.TrimSpace(project)
 	if allRepos {
 		if p == "" {
-			p = LookupEnvDual(nil, "FLIGHTDECK_PROJECT")
+			p = LookupEnv(nil, "BSQ_PROJECT")
 		}
 		if p != "" {
 			return detectProject(p, explicit, fleetOpts)
@@ -256,7 +256,7 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(results) == 0 {
-		b.WriteString(trunc("No repo configured. Pass --repo owner/repo or set FLIGHTDECK_REPOS.", width) + "\n")
+		b.WriteString(trunc("No repo configured. Pass --repo owner/repo or set BSQ_REPOS.", width) + "\n")
 		return b.String()
 	}
 

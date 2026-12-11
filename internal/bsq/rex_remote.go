@@ -44,7 +44,7 @@ type RexRemoteConfig struct {
 }
 
 // ResolveRexRemoteConfig resolves RexRemoteConfig with 4-tier precedence:
-// explicit (> 0) -> getenv -> .flightdeck.env in workdir -> RFC-001 defaults.
+// explicit (> 0) -> getenv -> bsq.env/.bsq.env in workdir -> RFC-001 defaults.
 func ResolveRexRemoteConfig(workdir string, explicit RexRemoteConfig, getenv func(string) string) RexRemoteConfig {
 	durPtr := func(d time.Duration) *time.Duration {
 		if d > 0 {

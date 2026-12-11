@@ -134,7 +134,7 @@ func EvaluatePolicy(req PolicyRequest) PolicyDecision {
 		return denyDecision(reason)
 	}
 
-	// Non-FlightDeck session: no grant and no FLIGHTDECK_ROLE.
+	// Non-BorderSquirrel session: no grant and no BSQ_ROLE.
 	if strings.TrimSpace(req.Role) == "" {
 		return allowDecision()
 	}
@@ -537,7 +537,7 @@ func checkCTOShell(cmd ShellCommand, mergePolicy MergePolicy) error {
 	}
 	if isGHPRMerge(cmd.Args) {
 		if mergePolicy == MergePolicyHumanApproval {
-			return fmt.Errorf("cto cannot run gh pr merge when FLIGHTDECK_MERGE_POLICY=human-approval")
+			return fmt.Errorf("cto cannot run gh pr merge when BSQ_MERGE_POLICY=human-approval")
 		}
 	}
 	return nil
@@ -834,7 +834,7 @@ var protectedControlPlaneGlobs = []string{
 	".agents/**",
 	".claude/**",
 	".bsq/**",
-	".flightdeck/**",
+	".bsq/**",
 }
 
 func checkBuilderWritePath(raw string, req PolicyRequest, home string) error {
@@ -907,7 +907,7 @@ func checkBuilderWritePath(raw string, req PolicyRequest, home string) error {
 	return nil
 }
 
-func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnvFlightdeck bool) bool {
+func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnvBSQ bool) bool {
 	if strings.TrimSpace(raw) == "" {
 		return false
 	}
@@ -915,8 +915,8 @@ func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnv
 	slash := filepath.ToSlash(target)
 	base := path.Base(slash)
 
-	// Explicitly allow .env.flightdeck for read/source per RFC-001 Section 3.6.
-	if allowEnvFlightdeck && base == ".env.flightdeck" {
+	// Explicitly allow .env.bsq for read/source per RFC-001 Section 3.6.
+	if allowEnvBSQ && base == ".env.bsq" {
 		return false
 	}
 

@@ -354,8 +354,8 @@ func parseRetroSessionLabelAndRole(content string) (string, string) {
 		prefix string
 		role   string
 	}{
-		{"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
-		{"FLIGHTDECK_ROLE=pm is ACTIVE (session: ", "pm"},
+		{"BSQ_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
+		{"BSQ_ROLE=pm is ACTIVE (session: ", "pm"},
 	}
 	for _, m := range markers {
 		idx := strings.Index(content, m.prefix)
@@ -370,10 +370,10 @@ func parseRetroSessionLabelAndRole(content string) (string, string) {
 			return name, m.role
 		}
 	}
-	if strings.Contains(content, "FLIGHTDECK_ROLE=pm") {
+	if strings.Contains(content, "BSQ_ROLE=pm") {
 		return "", "pm"
 	}
-	if strings.Contains(content, "FLIGHTDECK_ROLE=orchestrator") {
+	if strings.Contains(content, "BSQ_ROLE=orchestrator") {
 		return "", "orchestrator"
 	}
 	return "", ""
@@ -722,7 +722,7 @@ func attachRepoRetroTelemetry(swarms []RetroSwarm, workdir string) {
 }
 
 // CollectCriticSummary aggregates Critic verdict receipts under
-// <workdir>/.flightdeck/verdicts/*.json. It returns nil if no verdicts exist.
+// <workdir>/.bsq/verdicts/*.json. It returns nil if no verdicts exist.
 func CollectCriticSummary(workdir string) *RetroCriticSummary {
 	workdir = strings.TrimSpace(workdir)
 	if workdir == "" {
@@ -787,7 +787,7 @@ func CollectCriticSummary(workdir string) *RetroCriticSummary {
 }
 
 // CollectMQSummary aggregates merge-queue telemetry from
-// <workdir>/.flightdeck/mq/queue.json and <workdir>/.flightdeck/ledger.jsonl.
+// <workdir>/.bsq/mq/queue.json and <workdir>/.bsq/ledger.jsonl.
 // It returns nil if no MQ artefacts exist.
 func CollectMQSummary(workdir string) *RetroMQSummary {
 	workdir = strings.TrimSpace(workdir)
@@ -1719,7 +1719,7 @@ func AggregateLedgerUsageCostMicros(events []ledger.Envelope) int64 {
 	return total
 }
 
-// CollectLedgerUsageCostMicros reads .flightdeck/ledger.jsonl under workdir
+// CollectLedgerUsageCostMicros reads .bsq/ledger.jsonl under workdir
 // (when present) and aggregates recorded UsageAttribution costs.
 func CollectLedgerUsageCostMicros(workdir string) int64 {
 	workdir = strings.TrimSpace(workdir)

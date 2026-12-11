@@ -83,8 +83,7 @@ func TestParseTeamRosterFileMultiRoleSortingAndResolution(t *testing.T) {
 		`BSQ_TEAM_10="name=docs dir=\"` + docsDir + `\" acorn=press mode=on_demand"`,
 		`export BSQ_TEAM_1="name=api dir=. cos_model=gemini-4-neon-medium cto_model=gemini-4-neon-high worker_model=gemini-4-hydrogen-medium yolo=true backend=agy merge_policy=ci-green test_cmd=\"go test ./...\""`,
 		`BSQ_TEAM_2='name=web dir="~/My Projects/web" acorn=software-architect mode=ON_DEMAND yolo=0 backend=claude merge_policy=human-approval'`,
-		`FLIGHTDECK_TEAM_2="name=legacy-web dir=."`,
-		`FLIGHTDECK_TEAM_3="name=security dir=. acorn=threat-model mode=always_on"`,
+		`BSQ_TEAM_3="name=security dir=. acorn=threat-model mode=always_on"`,
 	}, "\n")
 	if err := os.WriteFile(envPath, []byte(content), 0o644); err != nil {
 		t.Fatalf("write env file: %v", err)
@@ -102,7 +101,7 @@ func TestParseTeamRosterFileMultiRoleSortingAndResolution(t *testing.T) {
 		t.Fatalf("len(Members) = %d, want 4", len(roster.Members))
 	}
 
-	// Verify numeric sorting: 1, 2, 3, 10 (BSQ_TEAM_2 overrides FLIGHTDECK_TEAM_2).
+	// Verify numeric sorting: 1, 2, 3, 10.
 	gotNames := []string{
 		roster.Members[0].Name,
 		roster.Members[1].Name,
@@ -278,21 +277,12 @@ func TestLoadTeamRosterPrecedence(t *testing.T) {
 		t.Fatalf("expected empty roster, got %d members", len(emptyRoster.Members))
 	}
 
-	// 2. Fallback order: bsq.env > .bsq.env > .flightdeck.env.
-	legacyEnv := filepath.Join(workdir, ".flightdeck.env")
-	if err := os.WriteFile(legacyEnv, []byte(`BSQ_TEAM_1="name=from-legacy dir=."`), 0o644); err != nil {
-		t.Fatalf("write legacy env: %v", err)
-	}
-	r, err := LoadTeamRoster(TeamLoadOptions{Project: "acme", Workdir: workdir, HomeDir: home, Getenv: func(string) string { return "" }})
-	if err != nil || len(r.Members) != 1 || r.Members[0].Name != "from-legacy" {
-		t.Fatalf("expected .flightdeck.env fallback, got (%+v, %v)", r, err)
-	}
-
+	// 2. Fallback order: bsq.env > .bsq.env.
 	dotBsqEnv := filepath.Join(workdir, ".bsq.env")
 	if err := os.WriteFile(dotBsqEnv, []byte(`BSQ_TEAM_1="name=from-dot-bsq dir=."`), 0o644); err != nil {
 		t.Fatalf("write .bsq.env: %v", err)
 	}
-	r, err = LoadTeamRoster(TeamLoadOptions{Project: "acme", Workdir: workdir, HomeDir: home, Getenv: func(string) string { return "" }})
+	r, err := LoadTeamRoster(TeamLoadOptions{Project: "acme", Workdir: workdir, HomeDir: home, Getenv: func(string) string { return "" }})
 	if err != nil || len(r.Members) != 1 || r.Members[0].Name != "from-dot-bsq" {
 		t.Fatalf("expected .bsq.env precedence, got (%+v, %v)", r, err)
 	}

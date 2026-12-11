@@ -185,7 +185,7 @@ func MergeApprovalLabel(pr PRItem) string {
 var flightDeckTaskTrailerRe = regexp.MustCompile(`(?m)^(?:BSQ|FlightDeck)-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
 
 // EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
-// repo-local .flightdeck/verdicts/*.json and .flightdeck/mq/queue.json.
+// repo-local .bsq/verdicts/*.json and .bsq/mq/queue.json.
 func EnrichPRsWithTelemetry(workdir string, prs []PRItem) []PRItem {
 	workdir = strings.TrimSpace(workdir)
 	if workdir == "" || len(prs) == 0 {
@@ -443,12 +443,12 @@ func isRecentlyMerged(pr PRItem, now time.Time) bool {
 	return strings.EqualFold(pr.State, "MERGED") && !pr.MergedAt.IsZero() && now.Sub(pr.MergedAt) <= mergedPRRetention
 }
 
-// DetectRepos resolves repos from args -> FLIGHTDECK_REPOS (fallback AGY_REPOS) -> `gh repo view`.
+// DetectRepos resolves repos from args -> BSQ_REPOS (fallback AGY_REPOS) -> `gh repo view`.
 func DetectRepos(args []string) []string {
 	if len(args) > 0 {
 		return args
 	}
-	if env := LookupEnvDual(nil, "FLIGHTDECK_REPOS"); env != "" {
+	if env := LookupEnv(nil, "BSQ_REPOS"); env != "" {
 		return strings.Fields(env)
 	}
 	if env := strings.TrimSpace(os.Getenv("AGY_REPOS")); env != "" {
@@ -537,7 +537,7 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
 
 	if len(results) == 0 {
-		b.WriteString(trunc("No repo configured. Pass owner/repo args or set FLIGHTDECK_REPOS.", width) + "\n")
+		b.WriteString(trunc("No repo configured. Pass owner/repo args or set BSQ_REPOS.", width) + "\n")
 		return b.String()
 	}
 

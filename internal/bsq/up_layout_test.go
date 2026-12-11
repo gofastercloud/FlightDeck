@@ -16,11 +16,11 @@ import (
 
 func TestBuildSessionCreateRequestAgy(t *testing.T) {
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	t.Setenv("BSQ_YOLO", "")
-	t.Setenv("FLIGHTDECK_YOLO", "")
+	t.Setenv("BSQ_YOLO", "")
 	t.Setenv("BSQ_PROJECT", "")
-	t.Setenv("FLIGHTDECK_PROJECT", "")
+	t.Setenv("BSQ_PROJECT", "")
 	opts := UpOptions{
 		Repos:      []string{"owner/repo1", "owner/repo2"},
 		TestCmd:    "go test -race ./...",
@@ -68,13 +68,13 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 		t.Fatalf("unexpected orchestrator command: got %v, want %v", orch.Options.Command, wantOrchCmd)
 	}
 	wantOrchEnv := map[string]string{
-		"FLIGHTDECK_BACKEND":      "agy",
-		"FLIGHTDECK_SESSION":      "FD-FlightDeck",
-		"FLIGHTDECK_ROLE":         "orchestrator",
-		"FLIGHTDECK_MERGE_POLICY": "ci-green",
-		"FLIGHTDECK_COS_MODEL":    "Gemini 4 Neon (Medium)",
-		"FLIGHTDECK_CTO_MODEL":    "gemini-4-neon-high",
-		"FLIGHTDECK_WORKER_MODEL": "gemini-4-hydrogen-medium",
+		"BSQ_BACKEND":      "agy",
+		"BSQ_SESSION":      "FD-FlightDeck",
+		"BSQ_ROLE":         "orchestrator",
+		"BSQ_MERGE_POLICY": "ci-green",
+		"BSQ_COS_MODEL":    "Gemini 4 Neon (Medium)",
+		"BSQ_CTO_MODEL":    "gemini-4-neon-high",
+		"BSQ_WORKER_MODEL": "gemini-4-hydrogen-medium",
 		"BLINKT_ADDR":             "http://127.0.0.1:8080",
 	}
 	if !reflect.DeepEqual(orch.Options.Env, wantOrchEnv) {
@@ -124,7 +124,7 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 	if !reflect.DeepEqual(tests.Options.Command, wantTestsCmd) {
 		t.Fatalf("unexpected tests command: got %v, want %v", tests.Options.Command, wantTestsCmd)
 	}
-	wantTestsEnv := map[string]string{"FLIGHTDECK_TEST_CMD": "go test -race ./..."}
+	wantTestsEnv := map[string]string{"BSQ_TEST_CMD": "go test -race ./..."}
 	if !reflect.DeepEqual(tests.Options.Env, wantTestsEnv) {
 		t.Fatalf("unexpected tests env: got %v, want %v", tests.Options.Env, wantTestsEnv)
 	}
@@ -152,26 +152,26 @@ func TestBuildSessionCreateRequestClaudeDefaults(t *testing.T) {
 		"sonnet",
 		"opus",
 		"sonnet",
-		"/home/dave/.claude/flightdeck-cos.md",
+		"/home/dave/.claude/bsq-cos.md",
 		BackendClaude,
 		"",
 	)
 
 	outer := req.InitialWindows[0].Layout.Split
 	orch := outer.Before.Block
-	if orch.Options.Env["FLIGHTDECK_BACKEND"] != "claude" {
-		t.Fatalf("expected claude backend env, got %q", orch.Options.Env["FLIGHTDECK_BACKEND"])
+	if orch.Options.Env["BSQ_BACKEND"] != "claude" {
+		t.Fatalf("expected claude backend env, got %q", orch.Options.Env["BSQ_BACKEND"])
 	}
 	if orch.Options.Env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
 		t.Fatalf("expected CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1, got %q", orch.Options.Env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"])
 	}
-	if orch.Options.Env["FLIGHTDECK_MERGE_POLICY"] != "auto" {
-		t.Fatalf("expected default merge policy auto, got %q", orch.Options.Env["FLIGHTDECK_MERGE_POLICY"])
+	if orch.Options.Env["BSQ_MERGE_POLICY"] != "auto" {
+		t.Fatalf("expected default merge policy auto, got %q", orch.Options.Env["BSQ_MERGE_POLICY"])
 	}
 	if _, hasBlinkt := orch.Options.Env["BLINKT_ADDR"]; hasBlinkt {
 		t.Fatalf("did not expect BLINKT_ADDR when BlinktAddr is empty")
 	}
-	wantCmd := BuildClaudeLaunchArgs("sonnet", "/home/dave/.claude/flightdeck-cos.md")
+	wantCmd := BuildClaudeLaunchArgs("sonnet", "/home/dave/.claude/bsq-cos.md")
 	if !reflect.DeepEqual(orch.Options.Command, wantCmd) {
 		t.Fatalf("unexpected claude command: got %v, want %v", orch.Options.Command, wantCmd)
 	}
@@ -205,7 +205,7 @@ func TestResolveYOLOEnv(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := ResolveYOLOEnv(func(k string) string {
-			if k == "FLIGHTDECK_YOLO" {
+			if k == "BSQ_YOLO" {
 				return tc.val
 			}
 			return ""
@@ -260,14 +260,14 @@ func TestBuildSessionCreateRequestYOLO(t *testing.T) {
 			"cos-model",
 			"cto-model",
 			"worker-model",
-			"/home/dave/.claude/flightdeck-cos.md",
+			"/home/dave/.claude/bsq-cos.md",
 			backend,
 			MergePolicyAuto,
 		)
 		outer := req.InitialWindows[0].Layout.Split
 		orch := outer.Before.Block
-		if orch.Options.Env["FLIGHTDECK_YOLO"] != "1" || orch.Options.Env["BSQ_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in orchEnv, got %v", backend, orch.Options.Env)
+		if orch.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected BSQ_YOLO=1 and BSQ_YOLO=1 in orchEnv, got %v", backend, orch.Options.Env)
 		}
 		if !containsArg(orch.Options.Command, "--dangerously-skip-permissions") {
 			t.Fatalf("%s: expected --dangerously-skip-permissions in orchCmd %v", backend, orch.Options.Command)
@@ -280,18 +280,18 @@ func TestBuildSessionCreateRequestYOLO(t *testing.T) {
 		if !containsArg(agents.Options.Command, "--yolo") {
 			t.Fatalf("%s: expected --yolo in agentsCmd %v", backend, agents.Options.Command)
 		}
-		if agents.Options.Env["FLIGHTDECK_YOLO"] != "1" || agents.Options.Env["BSQ_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in agents Env, got %v", backend, agents.Options.Env)
+		if agents.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected BSQ_YOLO=1 and BSQ_YOLO=1 in agents Env, got %v", backend, agents.Options.Env)
 		}
 
 		prs := outer.After.Split.After.Split.Before.Block
-		if prs.Options.Env["FLIGHTDECK_YOLO"] != "1" || prs.Options.Env["BSQ_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in prs Env, got %v", backend, prs.Options.Env)
+		if prs.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected BSQ_YOLO=1 and BSQ_YOLO=1 in prs Env, got %v", backend, prs.Options.Env)
 		}
 
 		tests := outer.After.Split.After.Split.After.Block
-		if tests.Options.Env["FLIGHTDECK_YOLO"] != "1" || tests.Options.Env["BSQ_YOLO"] != "1" {
-			t.Fatalf("%s: expected FLIGHTDECK_YOLO=1 and BSQ_YOLO=1 in tests Env, got %v", backend, tests.Options.Env)
+		if tests.Options.Env["BSQ_YOLO"] != "1" {
+			t.Fatalf("%s: expected BSQ_YOLO=1 and BSQ_YOLO=1 in tests Env, got %v", backend, tests.Options.Env)
 		}
 	}
 }
@@ -308,7 +308,7 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 	}
 	text := string(raw)
 	for _, want := range []string{
-		"## YOLO Mode (`FLIGHTDECK_YOLO=1`)",
+		"## YOLO Mode (`BSQ_YOLO=1`)",
 		"Zero escalations",
 		"Approved by CTO",
 		"git push --force",
@@ -348,17 +348,17 @@ func TestBuildSessionCreateRequestProjectAndRole(t *testing.T) {
 
 	outer := req.InitialWindows[0].Layout.Split
 	orch := outer.Before.Block
-	if got := orch.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
-		t.Fatalf("orchestrator FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	if got := orch.Options.Env["BSQ_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("orchestrator BSQ_PROJECT = %q, want FlightDeck", got)
 	}
-	if got := orch.Options.Env["FLIGHTDECK_ROLE"]; got != "pm" {
-		t.Fatalf("orchestrator FLIGHTDECK_ROLE = %q, want pm", got)
+	if got := orch.Options.Env["BSQ_ROLE"]; got != "pm" {
+		t.Fatalf("orchestrator BSQ_ROLE = %q, want pm", got)
 	}
 
 	right := outer.After.Split
 	agents := right.Before.Block
-	if got := agents.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
-		t.Fatalf("agents FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	if got := agents.Options.Env["BSQ_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("agents BSQ_PROJECT = %q, want FlightDeck", got)
 	}
 	if !containsArgPair(agents.Options.Command, "--project", "FlightDeck") {
 		t.Fatalf("agents command missing --project FlightDeck: %v", agents.Options.Command)
@@ -366,12 +366,12 @@ func TestBuildSessionCreateRequestProjectAndRole(t *testing.T) {
 
 	lower := right.After.Split
 	prs := lower.Before.Block
-	if got := prs.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
-		t.Fatalf("prs FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	if got := prs.Options.Env["BSQ_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("prs BSQ_PROJECT = %q, want FlightDeck", got)
 	}
 	tests := lower.After.Block
-	if got := tests.Options.Env["FLIGHTDECK_PROJECT"]; got != "FlightDeck" {
-		t.Fatalf("tests FLIGHTDECK_PROJECT = %q, want FlightDeck", got)
+	if got := tests.Options.Env["BSQ_PROJECT"]; got != "FlightDeck" {
+		t.Fatalf("tests BSQ_PROJECT = %q, want FlightDeck", got)
 	}
 }
 
@@ -400,25 +400,25 @@ func TestResolveUpSessionEnv(t *testing.T) {
 		want string
 	}{
 		{
-			name: "orchestrator ignores FLIGHTDECK_SESSION",
+			name: "orchestrator ignores BSQ_SESSION",
 			env: map[string]string{
-				"FLIGHTDECK_ROLE":    "orchestrator",
-				"FLIGHTDECK_SESSION": "FD-FlightDeck",
+				"BSQ_ROLE":    "orchestrator",
+				"BSQ_SESSION": "FD-FlightDeck",
 			},
 			want: "",
 		},
 		{
-			name: "pm ignores FLIGHTDECK_SESSION",
+			name: "pm ignores BSQ_SESSION",
 			env: map[string]string{
-				"FLIGHTDECK_ROLE":    "pm",
-				"FLIGHTDECK_SESSION": "FD-PM-FlightDeck",
+				"BSQ_ROLE":    "pm",
+				"BSQ_SESSION": "FD-PM-FlightDeck",
 			},
 			want: "",
 		},
 		{
-			name: "unset role inherits FLIGHTDECK_SESSION",
+			name: "unset role inherits BSQ_SESSION",
 			env: map[string]string{
-				"FLIGHTDECK_SESSION": "FD-Custom",
+				"BSQ_SESSION": "FD-Custom",
 			},
 			want: "FD-Custom",
 		},
@@ -471,19 +471,19 @@ func TestBuildSessionCreateRequestPortLeaseAndMaxParallel(t *testing.T) {
 	orch := outer.Before.Block
 	tests := outer.After.Split.After.Split.After.Block
 
-	if got := orch.Options.Env["FLIGHTDECK_MAX_PARALLEL_BUILDERS"]; got != "4" {
-		t.Fatalf("orch FLIGHTDECK_MAX_PARALLEL_BUILDERS = %q, want 4", got)
+	if got := orch.Options.Env["BSQ_MAX_PARALLEL_BUILDERS"]; got != "4" {
+		t.Fatalf("orch BSQ_MAX_PARALLEL_BUILDERS = %q, want 4", got)
 	}
-	if got := orch.Options.Env["FLIGHTDECK_RUN_ID"]; got != "run-123" {
-		t.Fatalf("orch FLIGHTDECK_RUN_ID = %q, want run-123", got)
+	if got := orch.Options.Env["BSQ_RUN_ID"]; got != "run-123" {
+		t.Fatalf("orch BSQ_RUN_ID = %q, want run-123", got)
 	}
 	for k, want := range map[string]string{
-		"FLIGHTDECK_WORKTREE_SLOT": "2",
-		"FLIGHTDECK_PORT_BASE":     "20020",
-		"FLIGHTDECK_PORT_HTTP":     "20020",
-		"FLIGHTDECK_PORT_MCP":      "20021",
-		"FLIGHTDECK_PORT_METRICS":  "20022",
-		"FLIGHTDECK_SCRATCH_DIR":   "/tmp/fd-scratch/FD-Demo/2",
+		"BSQ_WORKTREE_SLOT": "2",
+		"BSQ_PORT_BASE":     "20020",
+		"BSQ_PORT_HTTP":     "20020",
+		"BSQ_PORT_MCP":      "20021",
+		"BSQ_PORT_METRICS":  "20022",
+		"BSQ_SCRATCH_DIR":   "/tmp/fd-scratch/FD-Demo/2",
 	} {
 		if got := orch.Options.Env[k]; got != want {
 			t.Errorf("orch env[%s] = %q, want %q", k, got, want)
@@ -507,7 +507,7 @@ func TestReconcileStartup(t *testing.T) {
 	}
 
 	// Pre-populate ledger with an active wave, expected pane, worktree, and enqueued PR.
-	ledgerDir := filepath.Join(workdir, ".flightdeck")
+	ledgerDir := filepath.Join(workdir, ".bsq")
 	store, _, err := ledger.Open(ledger.Options{Dir: ledgerDir})
 	if err != nil {
 		t.Fatalf("ledger.Open: %v", err)
@@ -583,14 +583,14 @@ func TestReconcileStartup(t *testing.T) {
 		t.Fatalf("expected fresh lease on reaped slot 0, got %+v (ok=%v)", res.Lease, res.LeaseOK)
 	}
 	if res.EnvFilePath == "" {
-		t.Fatalf("expected .env.flightdeck to be written")
+		t.Fatalf("expected .env.bsq to be written")
 	}
 	envData, err := os.ReadFile(res.EnvFilePath)
 	if err != nil {
-		t.Fatalf("read .env.flightdeck: %v", err)
+		t.Fatalf("read .env.bsq: %v", err)
 	}
-	if !strings.Contains(string(envData), "export FLIGHTDECK_PORT_BASE='25000'") {
-		t.Errorf("unexpected .env.flightdeck content:\n%s", string(envData))
+	if !strings.Contains(string(envData), "export BSQ_PORT_BASE='25000'") {
+		t.Errorf("unexpected .env.bsq content:\n%s", string(envData))
 	}
 
 	// Offline gh pr list must skip cleanly without false out-of-band merges.
