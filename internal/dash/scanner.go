@@ -59,6 +59,7 @@ type AgentSummary struct {
 	ByteOffset        int64
 	LastGrowthAt      time.Time
 	WatchdogState     WatchdogState
+	ActivityBuckets   []int
 }
 
 // EventEntry is a single recent tool or swarm lifecycle event for the feed.
@@ -278,6 +279,7 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		if !ok {
 			continue
 		}
+		pc.summary.ActivityBuckets = convBuckets
 		parsedByID[convID] = parsedConv{
 			summary:        pc.summary,
 			isSwarmCoord:   pc.isSwarmCoord,

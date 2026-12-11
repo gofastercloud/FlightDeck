@@ -180,6 +180,7 @@ type UpOptions struct {
 	ScratchRoot           string
 	StateDir              string
 	HomeDir               string
+	Layout                *LayoutNode
 	Runner                UpRunner
 	ResetRunner           ResetRunner
 	RepoVisibilityFetcher RepoVisibilityFetcher
@@ -525,10 +526,10 @@ func hasRexSession(sessions []RexSessionInfo, label string) bool {
 }
 
 // BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
-// for the 4-pane FlightDeck workspace:
+// for the 4-pane FlightDeck workspace using the resolved CoS layout (default 30/70):
 //
-//	Left  (45%): orchestrator (Chief of Staff)
-//	Right (55%): agents (50%) / prs (25%) / tests (25%)
+//	Left  (30%): orchestrator (Chief of Staff)
+//	Right (70%): agents (68% height) / bottom (32% height: prs | tests 50/50)
 func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath string, backend Backend, mergePolicy MergePolicy) RexSessionCreateRequest {
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = MergePolicyAuto
@@ -676,82 +677,70 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		}
 	}
 
+	layoutSpec := DefaultCoSLayout()
+	if opts.Layout != nil {
+		layoutSpec = *opts.Layout
+	} else if cfg, err := LoadLayoutConfig(absDir, opts.HomeDir, opts.Getenv); err == nil {
+		layoutSpec = cfg.CoS
+	}
+
+	blocks := map[string]RexBlockSpec{
+		"orchestrator": {
+			Flavor: rexTerminalFlavor,
+			Label:  "orchestrator",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: orchCmd,
+				Env:     orchEnv,
+			},
+		},
+		"agents": {
+			Flavor: rexTerminalFlavor,
+			Label:  "agents",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: agentsCmd,
+				Env:     agentsEnv,
+			},
+		},
+		"prs": {
+			Flavor: rexTerminalFlavor,
+			Label:  "prs",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: prsCmd,
+				Env:     prsEnv,
+			},
+		},
+		"tests": {
+			Flavor: rexTerminalFlavor,
+			Label:  "tests",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: testsCmd,
+				Env:     testsEnv,
+			},
+		},
+	}
+
+	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
+	if err != nil {
+		rexLayout, _ = BuildRexLayout(DefaultCoSLayout(), blocks)
+	}
+
 	return RexSessionCreateRequest{
 		Label: session,
 		InitialWindows: []RexInitialWindow{
 			{
 				WindowLabel: session,
-				Layout: RexLayoutNode{
-					Split: &RexSplitSpec{
-						Direction: "horizontal",
-						Ratio:     0.45,
-						Before: &RexLayoutNode{
-							Block: &RexBlockSpec{
-								Flavor: rexTerminalFlavor,
-								Label:  "orchestrator",
-								Options: RexTerminalOptions{
-									Cwd:     absDir,
-									Command: orchCmd,
-									Env:     orchEnv,
-								},
-							},
-						},
-						After: &RexLayoutNode{
-							Split: &RexSplitSpec{
-								Direction: "vertical",
-								Ratio:     0.5,
-								Before: &RexLayoutNode{
-									Block: &RexBlockSpec{
-										Flavor: rexTerminalFlavor,
-										Label:  "agents",
-										Options: RexTerminalOptions{
-											Cwd:     absDir,
-											Command: agentsCmd,
-											Env:     agentsEnv,
-										},
-									},
-								},
-								After: &RexLayoutNode{
-									Split: &RexSplitSpec{
-										Direction: "vertical",
-										Ratio:     0.5,
-										Before: &RexLayoutNode{
-											Block: &RexBlockSpec{
-												Flavor: rexTerminalFlavor,
-												Label:  "prs",
-												Options: RexTerminalOptions{
-													Cwd:     absDir,
-													Command: prsCmd,
-													Env:     prsEnv,
-												},
-											},
-										},
-										After: &RexLayoutNode{
-											Block: &RexBlockSpec{
-												Flavor: rexTerminalFlavor,
-												Label:  "tests",
-												Options: RexTerminalOptions{
-													Cwd:     absDir,
-													Command: testsCmd,
-													Env:     testsEnv,
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
+				Layout:      rexLayout,
 			},
 		},
 	}
 }
 
-// RunUp idempotently launches the 4-pane Chief of Staff Rex workspace:
-//
-//	Left  (45%): orchestrator (Chief of Staff, Neon)
-//	Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
+// RunUp idempotently launches the 4-pane Chief of Staff Rex workspace using the
+// resolved CoS layout (default 30/70: orchestrator | agents / (prs | tests)).
 func RunUp(opts UpOptions) error {
 	getenv := resolveGetenv(opts.Getenv)
 	stdout := opts.Stdout
@@ -774,6 +763,11 @@ func RunUp(opts UpOptions) error {
 	}
 	if info, err := os.Stat(absDir); err != nil || !info.IsDir() {
 		return fmt.Errorf("working directory does not exist: %s", absDir)
+	}
+	if opts.Layout == nil {
+		if _, err := LoadLayoutConfig(absDir, opts.HomeDir, getenv); err != nil {
+			return err
+		}
 	}
 
 	if opts.PM {

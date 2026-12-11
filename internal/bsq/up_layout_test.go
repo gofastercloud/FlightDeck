@@ -51,9 +51,9 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 		t.Fatalf("expected window_label FD-FlightDeck, got %q", win.WindowLabel)
 	}
 
-	// Outer split: 45/55 horizontal (orchestrator | right column).
+	// Outer split: 30/70 horizontal (orchestrator | right column).
 	outer := win.Layout.Split
-	if outer == nil || outer.Direction != "horizontal" || outer.Ratio != 0.45 {
+	if outer == nil || outer.Direction != "horizontal" || outer.Ratio != 0.30 {
 		t.Fatalf("unexpected outer split: %+v", outer)
 	}
 	orch := outer.Before.Block
@@ -81,9 +81,9 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 		t.Fatalf("unexpected orchestrator env:\ngot:  %v\nwant: %v", orch.Options.Env, wantOrchEnv)
 	}
 
-	// Right split: 50/50 vertical (agents | lower-right).
+	// Right split: 68/32 vertical (agents | lower-right).
 	right := outer.After.Split
-	if right == nil || right.Direction != "vertical" || right.Ratio != 0.5 {
+	if right == nil || right.Direction != "vertical" || right.Ratio != 0.68 {
 		t.Fatalf("unexpected right split: %+v", right)
 	}
 	agents := right.Before.Block
@@ -102,9 +102,9 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 		t.Fatalf("unexpected agents command: got %v, want %v", agents.Options.Command, wantAgentsCmd)
 	}
 
-	// Lower-right split: 50/50 vertical (prs | tests).
+	// Lower-right split: 50/50 horizontal (prs | tests).
 	lower := right.After.Split
-	if lower == nil || lower.Direction != "vertical" || lower.Ratio != 0.5 {
+	if lower == nil || lower.Direction != "horizontal" || lower.Ratio != 0.50 {
 		t.Fatalf("unexpected lower-right split: %+v", lower)
 	}
 	prs := lower.Before.Block

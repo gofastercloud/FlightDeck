@@ -125,42 +125,58 @@ func TestRender_WideLayout(t *testing.T) {
 		assertAllLinesWithinWidth(t, out, w)
 
 		plain := stripANSI(out)
-		if !strings.Contains(plain, " │") {
-			t.Fatalf("width %d: expected vertical split ' │', got:\n%s", w, plain)
+		if !strings.Contains(plain, " │ ") {
+			t.Fatalf("width %d: expected vertical split ' │ ', got:\n%s", w, plain)
 		}
 
-		var leftSawStats, leftSawQuota, leftSawBoard bool
-		var rightSawAgents, rightSawEvents bool
+		// Top 3-column strip: Header | Agent Summary | Quota
+		// Middle full-width hero band: Agent Roster (no │)
+		// Bottom 2-column strip: Recent Events | Swarm Board
+		var topSawHeader, topSawSummary, topSawQuota bool
+		var rosterSawHeader, rosterSawWorker bool
+		var botSawEvents, botSawBoard bool
+
 		for _, line := range strings.Split(strings.TrimSuffix(plain, "\n"), "\n") {
-			parts := strings.SplitN(line, "│", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			left, right := parts[0], parts[1]
-			if strings.Contains(left, "Workers:") {
-				leftSawStats = true
-			}
-			if strings.Contains(left, "Quota (Gemini)") {
-				leftSawQuota = true
-			}
-			if strings.Contains(left, "SWARM BOARD (#7)") {
-				leftSawBoard = true
-			}
-			if strings.Contains(right, "AGENT") && strings.Contains(right, "STATE") {
-				rightSawAgents = true
-			}
-			if strings.Contains(right, "RECENT EVENTS") {
-				rightSawEvents = true
+			parts := strings.Split(line, "│")
+			switch len(parts) {
+			case 3:
+				if strings.Contains(parts[0], "AGENTS") {
+					topSawHeader = true
+				}
+				if strings.Contains(parts[1], "Workers:") {
+					topSawSummary = true
+				}
+				if strings.Contains(parts[2], "Quota (Gemini)") {
+					topSawQuota = true
+				}
+			case 1:
+				if strings.Contains(line, "AGENT") && strings.Contains(line, "STATE") && strings.Contains(line, "CTX%") {
+					rosterSawHeader = true
+				}
+				if strings.Contains(line, "layout-split") && strings.Contains(line, "[BLDR]") {
+					rosterSawWorker = true
+				}
+			case 2:
+				if strings.Contains(parts[0], "RECENT EVENTS") {
+					botSawEvents = true
+				}
+				if strings.Contains(parts[1], "SWARM BOARD (#7)") {
+					botSawBoard = true
+				}
 			}
 		}
 
-		if !leftSawStats || !leftSawQuota || !leftSawBoard {
-			t.Errorf("width %d: missing left column sections (stats=%v quota=%v board=%v):\n%s",
-				w, leftSawStats, leftSawQuota, leftSawBoard, plain)
+		if !topSawHeader || !topSawSummary || !topSawQuota {
+			t.Errorf("width %d: missing top 3-column strip sections (header=%v summary=%v quota=%v):\n%s",
+				w, topSawHeader, topSawSummary, topSawQuota, plain)
 		}
-		if !rightSawAgents || !rightSawEvents {
-			t.Errorf("width %d: missing right column sections (agents=%v events=%v):\n%s",
-				w, rightSawAgents, rightSawEvents, plain)
+		if !rosterSawHeader || !rosterSawWorker {
+			t.Errorf("width %d: missing full-width Agent Roster hero band (header=%v worker=%v):\n%s",
+				w, rosterSawHeader, rosterSawWorker, plain)
+		}
+		if !botSawEvents || !botSawBoard {
+			t.Errorf("width %d: missing bottom 2-column strip sections (events=%v board=%v):\n%s",
+				w, botSawEvents, botSawBoard, plain)
 		}
 	}
 
@@ -344,11 +360,6 @@ func TestHighContextIndicator(t *testing.T) {
 
 		want150 := "[ctx 150k]"
 		want260 := "[ctx 260k]"
-		if w == 100 {
-			// At width 100, wide-compact actionW is 10 columns, clipping "[ctx 150k]" to "[ctx 150k…".
-			want150 = "[ctx 150k"
-			want260 = "[ctx 260k"
-		}
 		if !strings.Contains(plain, want150) {
 			t.Errorf("width %d: expected %s for 150_000 live agent:\n%s", w, want150, plain)
 		}
