@@ -131,73 +131,63 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		issuesEnv["BSQ_YOLO"] = "1"
 	}
 
+	layoutSpec := DefaultPMLayout()
+	if opts.Layout != nil {
+		layoutSpec = *opts.Layout
+	} else if cfg, err := LoadLayoutConfig(absDir, opts.HomeDir, opts.Getenv); err == nil {
+		layoutSpec = cfg.PM
+	}
+
+	blocks := map[string]RexBlockSpec{
+		"orchestrator": {
+			Flavor: rexTerminalFlavor,
+			Label:  "orchestrator",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: orchCmd,
+				Env:     orchEnv,
+			},
+		},
+		"fleet": {
+			Flavor: rexTerminalFlavor,
+			Label:  "fleet",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: fleetCmd,
+				Env:     fleetEnv,
+			},
+		},
+		"prs": {
+			Flavor: rexTerminalFlavor,
+			Label:  "prs",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: prsCmd,
+				Env:     prsEnv,
+			},
+		},
+		"issues": {
+			Flavor: rexTerminalFlavor,
+			Label:  "issues",
+			Options: RexTerminalOptions{
+				Cwd:     absDir,
+				Command: issuesCmd,
+				Env:     issuesEnv,
+			},
+		},
+	}
+
+	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
+	if err != nil {
+		rexLayout, _ = BuildRexLayout(DefaultPMLayout(), blocks)
+	}
+
 	return RexSessionCreateRequest{
 		Label: session,
 		InitialWindows: []RexInitialWindow{
 			{
 				WindowLabel: session,
-				Layout: RexLayoutNode{
-					Split: &RexSplitSpec{
-						Direction: "horizontal",
-						Ratio:     0.45,
-						Before: &RexLayoutNode{
-							Block: &RexBlockSpec{
-								Flavor: rexTerminalFlavor,
-								Label:  "orchestrator",
-								Options: RexTerminalOptions{
-									Cwd:     absDir,
-									Command: orchCmd,
-									Env:     orchEnv,
-								},
-							},
-						},
-						After: &RexLayoutNode{
-							Split: &RexSplitSpec{
-								Direction: "vertical",
-								Ratio:     0.55,
-								Before: &RexLayoutNode{
-									Block: &RexBlockSpec{
-										Flavor: rexTerminalFlavor,
-										Label:  "fleet",
-										Options: RexTerminalOptions{
-											Cwd:     absDir,
-											Command: fleetCmd,
-											Env:     fleetEnv,
-										},
-									},
-								},
-								After: &RexLayoutNode{
-									Split: &RexSplitSpec{
-										Direction: "horizontal",
-										Ratio:     0.50,
-										Before: &RexLayoutNode{
-											Block: &RexBlockSpec{
-												Flavor: rexTerminalFlavor,
-												Label:  "prs",
-												Options: RexTerminalOptions{
-													Cwd:     absDir,
-													Command: prsCmd,
-													Env:     prsEnv,
-												},
-											},
-										},
-										After: &RexLayoutNode{
-											Block: &RexBlockSpec{
-												Flavor: rexTerminalFlavor,
-												Label:  "issues",
-												Options: RexTerminalOptions{
-													Cwd:     absDir,
-													Command: issuesCmd,
-													Env:     issuesEnv,
-												},
-											},
-										},
-									},
-								},
-							},
-						},
-					},
-				},
+				Layout:      rexLayout,
 			},
 		},
 	}

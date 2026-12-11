@@ -342,180 +342,234 @@ func agentActionTextAt(a AgentSummary, now time.Time) string {
 	return action
 }
 
-func renderWide(s Snapshot, opts RenderOptions, w int) string {
-	var b strings.Builder
-	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
-	headerLines := 2
+func renderAgentCtxCell(a AgentSummary, opts RenderOptions, width int) string {
+	if a.LastContextTokens <= 0 {
+		return fmt.Sprintf("%s%*s%s", ansiDim, width, "—", ansiReset)
+	}
+	warn, crit := resolveContextThresholds(opts)
+	pct := int((a.LastContextTokens * 100) / crit)
+	if pct < 0 {
+		pct = 0
+	}
+	s := fmt.Sprintf("%*s", width, fmt.Sprintf("%d%%", pct))
+	if col := contextWarningColorWithThresholds(a, warn, crit); col != "" {
+		return col + s + ansiReset
+	}
+	return s
+}
+
+func renderAgentSparkCell(a AgentSummary, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if len(a.ActivityBuckets) == 0 {
+		return fmt.Sprintf("%s%*s%s", ansiDim, width, "—", ansiReset)
+	}
+	buckets := a.ActivityBuckets
+	if len(buckets) > width {
+		buckets = buckets[len(buckets)-width:]
+	}
+	spark := renderSparkline(buckets)
+	if spark == "" {
+		return fmt.Sprintf("%s%*s%s", ansiDim, width, "—", ansiReset)
+	}
+	return padVisible(ansiCyan+spark+ansiReset, width)
+}
+
+func renderHeaderColumn(s Snapshot, opts RenderOptions, maxW int) []string {
+	title := opts.Session
+	if title == "" {
+		title = "BorderSquirrel"
+	}
+	blinktBadge := ansiGrey + "blinkt:off" + ansiReset
+	if opts.BlinktActive {
+		blinktBadge = ansiGreen + "● blinkt" + ansiReset
+	}
+
+	var badges string
+	badgeVis := 0
+	if opts.YOLO {
+		badges += fmt.Sprintf(" %s%s[YOLO]%s", ansiBold, ansiRed, ansiReset)
+		badgeVis += 7
+	}
+	if stalled := countStalledAgents(s); stalled > 0 {
+		tag := fmt.Sprintf("[STALLED:%d]", stalled)
+		badges += fmt.Sprintf(" %s%s%s%s", ansiBold, ansiRed, tag, ansiReset)
+		badgeVis += 1 + len(tag)
+	}
+	if maxTitle := maxW - 8 - badgeVis; maxTitle > 0 && utf8.RuneCountInString(title) > maxTitle {
+		title = truncate(title, maxInt(4, maxTitle))
+	}
+
+	line1 := fmt.Sprintf("%s%sAGENTS%s  %s%s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset, badges)
+	meta := fmt.Sprintf("%s  •  %s", blinktBadge, s.GeneratedAt.Format("15:04:05"))
+
+	lines := []string{
+		clipVisible(line1, maxW),
+		clipVisible(meta, maxW),
+	}
+	wtCount := opts.WorktreeCount
+	if wtCount == 0 {
+		wtCount = s.WorktreeCount
+	}
+	brCount := opts.LocalBranchCount
+	if brCount == 0 {
+		brCount = s.LocalBranchCount
+	}
+	if wtCount > 0 || brCount > 0 {
+		lines = append(lines, clipVisible(fmt.Sprintf("%swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset), maxW))
+	}
+	if s.SwarmTitle != "" {
+		lines = append(lines, clipVisible(fmt.Sprintf("%s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, maxInt(8, maxW-2)), ansiReset), maxW))
+	}
 	if s.SwarmGoal != "" {
-		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(10, w-6)), ansiReset)
-		b.WriteString(clipVisible(goal, w) + "\n")
-		headerLines++
+		lines = append(lines, clipVisible(fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(8, maxW-6)), ansiReset), maxW))
 	}
-	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
+	return lines
+}
 
-	leftW := 46
-	switch {
-	case w >= 120:
-		leftW = 54
-	case w >= 108:
-		leftW = 50
-	}
-	rightW := w - leftW - 3
-
-	// Left column: Stats, Quota, Swarm Board
-	var left []string
+func renderAgentSummaryLines(s Snapshot, maxW int) []string {
 	totalTok, cachePct, extStr := computeStats(s)
 	workersLine := fmt.Sprintf("%sWorkers:%s %s%s",
 		ansiDim, ansiReset, formatWorkersCount(s.ActiveWorkers, s.WaitingWorkers, countStalledAgents(s), s.TotalWorkers), extStr)
-	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
-		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
-	spark := renderSparkline(s.ActivityBuckets)
-	actLine := fmt.Sprintf("%sActivity (10m):%s %s%s%s", ansiDim, ansiReset, ansiCyan, spark, ansiReset)
-	cacheLine := fmt.Sprintf("%sCache:%s          %s %d%%", ansiDim, ansiReset, renderBar(cachePct, 14), cachePct)
+	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s",
+		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok))
+	cacheLine := fmt.Sprintf("%sCache:%s          %s %d%%",
+		ansiDim, ansiReset, renderBar(cachePct, 14), cachePct)
+	buckets := s.ActivityBuckets
+	if maxSpark := maxW - 16; maxSpark > 0 && len(buckets) > maxSpark {
+		buckets = buckets[len(buckets)-maxSpark:]
+	}
+	spark := renderSparkline(buckets)
+	actLine := fmt.Sprintf("%sActivity (10m):%s %s%s%s",
+		ansiDim, ansiReset, ansiCyan, spark, ansiReset)
 
-	left = append(left,
-		clipVisible(workersLine, leftW),
-		clipVisible(toolsLine, leftW),
-		clipVisible(actLine, leftW),
-		clipVisible(cacheLine, leftW),
-	)
+	lines := []string{
+		clipVisible(workersLine, maxW),
+		clipVisible(toolsLine, maxW),
+		clipVisible(cacheLine, maxW),
+		clipVisible(actLine, maxW),
+	}
 	if s.CriticStats != nil && s.CriticStats.Total > 0 {
-		left = append(left, renderCriticIndicator(s.CriticStats, leftW))
+		lines = append(lines, renderCriticIndicator(s.CriticStats, maxW))
 	}
-
-	if s.Quota != nil {
-		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
-		left = append(left, renderQuotaLinesCompact(s.Quota, leftW)...)
-	}
-
 	if s.MergeQueue != nil && s.MergeQueue.Total > 0 {
-		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
-		left = append(left, renderMergeQueueStrip(s.MergeQueue, leftW)...)
+		lines = append(lines, renderMergeQueueStrip(s.MergeQueue, maxW)...)
 	}
+	return lines
+}
 
-	esc := activeEscalation(s)
-	if esc != nil || len(s.BoardPosts) > 0 {
-		left = append(left, ansiGrey+strings.Repeat("─", leftW)+ansiReset)
-		if esc != nil {
-			left = append(left, renderEscalationBanner(esc, leftW))
-		}
-	}
-	if len(s.BoardPosts) > 0 {
-		left = append(left, clipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), leftW))
-		posts := s.BoardPosts
-		if len(posts) > 3 {
-			posts = posts[:3]
-		}
-		for _, p := range posts {
-			seqStr := fmt.Sprintf("%d", p.Seq)
-			hhmm := "--:--"
-			if !p.Time.IsZero() {
-				hhmm = p.Time.Format("15:04")
-			}
-			prefixLen := 2 + 1 + len(seqStr) + 1 + 5 + 1 + 10 + 1
-			summaryMax := maxInt(8, leftW-prefixLen)
-			line := fmt.Sprintf("  %s#%s%s %s%s%s %s%-10s%s %s",
-				ansiMagenta, seqStr, ansiReset,
-				ansiGrey, hhmm, ansiReset,
-				ansiCyan, truncate(p.Agent, 10), ansiReset,
-				truncate(p.Summary, summaryMax),
-			)
-			left = append(left, clipVisible(line, leftW))
-		}
-	}
-
-	// Right column: Agent List & Recent Events
-	var right []string
+func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
 	if len(s.Agents) == 0 {
-		right = append(right, clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, rightW))
-	} else {
-		hasCTO := hasCTOAgent(s.Agents)
-		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
-		switch {
-		case rightW >= 78:
-			actionW := rightW - 69
-			right = append(right, clipVisible(fmt.Sprintf("%s%-14s %-12s %-10s %-11s %5s %6s %-*s %4s%s",
-				ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset), rightW))
-			for _, a := range visibleAgents {
-				b := classifyAgentBadge(a, opts.Session)
-				line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %4s",
-					renderAgentNameCell(a, b, hasCTO, 14),
-					renderAgentRoleCell(b, 12),
-					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 11),
-					a.ToolCalls,
-					renderAgentTokens(a, 6),
-					renderAgentActionAt(a, actionW, s.GeneratedAt),
-					formatAge(s.GeneratedAt, a.LastActivity),
-				)
-				right = append(right, clipVisible(line, rightW))
-			}
-		case rightW >= 62:
-			actionW := maxInt(9, rightW-47)
-			right = append(right, clipVisible(fmt.Sprintf("%s%-13s %-8s %-10s %6s %-*s %4s%s",
-				ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset), rightW))
-			for _, a := range visibleAgents {
-				b := classifyAgentBadge(a, opts.Session)
-				line := fmt.Sprintf("%s %s %s %s %s %4s",
-					renderAgentNameCell(a, b, hasCTO, 13),
-					renderAgentRoleCell(b, 8),
-					renderStateBadge(a.State),
-					renderAgentTokens(a, 6),
-					renderAgentActionAt(a, actionW, s.GeneratedAt),
-					formatAge(s.GeneratedAt, a.LastActivity),
-				)
-				right = append(right, clipVisible(line, rightW))
-			}
-		default:
-			actionW := maxInt(9, rightW-39)
-			right = append(right, clipVisible(fmt.Sprintf("%s%-12s %-8s %-10s %-*s %4s%s",
-				ansiDim, "AGENT", "ROLE", "STATE", actionW, "ACTION", "AGE", ansiReset), rightW))
-			for _, a := range visibleAgents {
-				b := classifyAgentBadge(a, opts.Session)
-				line := fmt.Sprintf("%s %s %s %s %4s",
-					renderAgentNameCell(a, b, hasCTO, 12),
-					renderAgentRoleCell(b, 8),
-					renderStateBadge(a.State),
-					renderAgentActionAt(a, actionW, s.GeneratedAt),
-					formatAge(s.GeneratedAt, a.LastActivity),
-				)
-				right = append(right, clipVisible(line, rightW))
-			}
-		}
-		if hiddenKilled > 0 {
-			right = append(right, clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), rightW))
-		}
+		return []string{clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w)}
 	}
+	hasCTO := hasCTOAgent(s.Agents)
+	visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
+	var lines []string
 
-	if len(s.RecentEvents) > 0 {
-		maxEvents := 6
-		if opts.Height > 0 {
-			avail := opts.Height - headerLines - len(right) - 2
-			if avail < 2 {
-				avail = 2
-			}
-			if avail < maxEvents {
-				maxEvents = avail
-			}
-		}
-		events := s.RecentEvents
-		if len(events) > maxEvents {
-			events = events[:maxEvents]
-		}
-		right = append(right, ansiGrey+strings.Repeat("─", rightW)+ansiReset)
-		right = append(right, ansiDim+"RECENT EVENTS"+ansiReset)
-		for _, ev := range events {
-			summaryMax := maxInt(10, rightW-25)
-			line := fmt.Sprintf("  %s%s%s  %s%-12s%s  %s",
-				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
-				ansiCyan, truncate(ev.Agent, 12), ansiReset,
-				truncate(ev.Summary, summaryMax),
+	switch {
+	case w >= 116:
+		actionW := maxInt(12, w-89)
+		lines = append(lines, clipVisible(fmt.Sprintf("%s%-16s %-12s %-10s %-11s %5s %6s %4s %-10s %-*s %4s%s",
+			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", "CTX%", "ACT", actionW, "ACTION", "AGE", ansiReset), w))
+		for _, a := range visibleAgents {
+			b := classifyAgentBadge(a, opts.Session)
+			line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %s %s %4s",
+				renderAgentNameCell(a, b, hasCTO, 16),
+				renderAgentRoleCell(b, 12),
+				renderStateBadge(a.State),
+				truncate(friendlyModel(a.Model), 11),
+				a.ToolCalls,
+				renderAgentTokensWithOpts(a, 6, opts),
+				renderAgentCtxCell(a, opts, 4),
+				renderAgentSparkCell(a, 10),
+				renderAgentActionAt(a, actionW, s.GeneratedAt),
+				formatAge(s.GeneratedAt, a.LastActivity),
 			)
-			right = append(right, clipVisible(line, rightW))
+			lines = append(lines, clipVisible(line, w))
+		}
+	case w >= 100:
+		actionW := maxInt(12, w-71)
+		lines = append(lines, clipVisible(fmt.Sprintf("%s%-15s %-12s %-10s %-11s %6s %4s %-*s %4s%s",
+			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOKENS", "CTX%", actionW, "ACTION", "AGE", ansiReset), w))
+		for _, a := range visibleAgents {
+			b := classifyAgentBadge(a, opts.Session)
+			line := fmt.Sprintf("%s %s %s %-11s %s %s %s %4s",
+				renderAgentNameCell(a, b, hasCTO, 15),
+				renderAgentRoleCell(b, 12),
+				renderStateBadge(a.State),
+				truncate(friendlyModel(a.Model), 11),
+				renderAgentTokensWithOpts(a, 6, opts),
+				renderAgentCtxCell(a, opts, 4),
+				renderAgentActionAt(a, actionW, s.GeneratedAt),
+				formatAge(s.GeneratedAt, a.LastActivity),
+			)
+			lines = append(lines, clipVisible(line, w))
+		}
+	case w >= 84:
+		actionW := maxInt(12, w-73)
+		lines = append(lines, clipVisible(fmt.Sprintf("%s%-15s %-12s %-10s %-11s %5s %7s %-*s %5s%s",
+			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset), w))
+		for _, a := range visibleAgents {
+			b := classifyAgentBadge(a, opts.Session)
+			line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %5s",
+				renderAgentNameCell(a, b, hasCTO, 15),
+				renderAgentRoleCell(b, 12),
+				renderStateBadge(a.State),
+				truncate(friendlyModel(a.Model), 11),
+				a.ToolCalls,
+				renderAgentTokensWithOpts(a, 7, opts),
+				renderAgentActionAt(a, actionW, s.GeneratedAt),
+				formatAge(s.GeneratedAt, a.LastActivity),
+			)
+			lines = append(lines, clipVisible(line, w))
+		}
+	default:
+		actionW := maxInt(16, w-46)
+		lines = append(lines, clipVisible(fmt.Sprintf("%s%-12s %-8s %-10s %6s %-*s %4s%s",
+			ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset), w))
+		for _, a := range visibleAgents {
+			b := classifyAgentBadge(a, opts.Session)
+			line := fmt.Sprintf("%s %s %s %s %s %4s",
+				renderAgentNameCell(a, b, hasCTO, 12),
+				renderAgentRoleCell(b, 8),
+				renderStateBadge(a.State),
+				renderAgentTokensWithOpts(a, 6, opts),
+				renderAgentActionAt(a, actionW, s.GeneratedAt),
+				formatAge(s.GeneratedAt, a.LastActivity),
+			)
+			lines = append(lines, clipVisible(line, w))
 		}
 	}
 
+	if hiddenKilled > 0 {
+		lines = append(lines, clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), w))
+	}
+	return lines
+}
+
+func renderThreeColumns(col1, col2, col3 []string, w1, w2, w3 int) string {
+	rows := maxInt(len(col1), maxInt(len(col2), len(col3)))
+	var b strings.Builder
+	for i := 0; i < rows; i++ {
+		var c1, c2, c3 string
+		if i < len(col1) {
+			c1 = col1[i]
+		}
+		if i < len(col2) {
+			c2 = col2[i]
+		}
+		if i < len(col3) {
+			c3 = col3[i]
+		}
+		b.WriteString(padVisible(c1, w1) + ansiGrey + " │ " + ansiReset + padVisible(c2, w2) + ansiGrey + " │ " + ansiReset + clipVisible(c3, w3) + "\n")
+	}
+	return b.String()
+}
+
+func renderTwoColumns(left, right []string, leftW, rightW int) string {
 	rows := maxInt(len(left), len(right))
+	var b strings.Builder
 	for i := 0; i < rows; i++ {
 		var l, r string
 		if i < len(left) {
@@ -530,6 +584,117 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 			b.WriteString(padVisible(l, leftW) + ansiGrey + " │ " + ansiReset + clipVisible(r, rightW) + "\n")
 		}
 	}
+	return b.String()
+}
+
+func renderWide(s Snapshot, opts RenderOptions, w int) string {
+	var b strings.Builder
+
+	// Top 3-column strip: Header | Agent Summary | Quota
+	var topRows int
+	if s.Quota != nil {
+		avail := w - 6
+		col1W := minInt(34, maxInt(24, avail*28/100))
+		col3W := minInt(44, maxInt(28, avail*36/100))
+		col2W := avail - col1W - col3W
+
+		headerCol := renderHeaderColumn(s, opts, col1W)
+		summaryCol := renderAgentSummaryLines(s, col2W)
+		quotaCol := renderQuotaLinesCompact(s.Quota, col3W)
+		topRows = maxInt(len(headerCol), maxInt(len(summaryCol), len(quotaCol)))
+		b.WriteString(renderThreeColumns(headerCol, summaryCol, quotaCol, col1W, col2W, col3W))
+	} else {
+		col1W := minInt(42, maxInt(28, (w-3)*38/100))
+		col2W := w - 3 - col1W
+		headerCol := renderHeaderColumn(s, opts, col1W)
+		summaryCol := renderAgentSummaryLines(s, col2W)
+		topRows = maxInt(len(headerCol), len(summaryCol))
+		b.WriteString(renderTwoColumns(headerCol, summaryCol, col1W, col2W))
+	}
+	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
+
+	// Middle full-width hero band: Agent Roster
+	rosterLines := renderAgentRoster(s, opts, w)
+	for _, line := range rosterLines {
+		b.WriteString(line + "\n")
+	}
+
+	// Bottom 2-column strip: Recent Events | Swarm / Fleet Board
+	esc := activeEscalation(s)
+	hasEvents := len(s.RecentEvents) > 0
+	hasBoard := esc != nil || len(s.BoardPosts) > 0
+	if !hasEvents && !hasBoard {
+		return b.String()
+	}
+
+	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
+	leftBotW := (w - 3) / 2
+	rightBotW := w - 3 - leftBotW
+
+	var eventsCol []string
+	if hasEvents {
+		maxEvents := 6
+		if opts.Height > 0 {
+			used := topRows + 1 + len(rosterLines) + 2
+			availH := opts.Height - used
+			if availH < 2 {
+				availH = 2
+			}
+			if availH < maxEvents {
+				maxEvents = availH
+			}
+		}
+		events := s.RecentEvents
+		if len(events) > maxEvents {
+			events = events[:maxEvents]
+		}
+		eventsCol = append(eventsCol, clipVisible(ansiDim+"RECENT EVENTS"+ansiReset, leftBotW))
+		for _, ev := range events {
+			summaryMax := maxInt(10, leftBotW-25)
+			line := fmt.Sprintf("  %s%s%s  %s%-12s%s  %s",
+				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
+				ansiCyan, truncate(ev.Agent, 12), ansiReset,
+				truncate(ev.Summary, summaryMax),
+			)
+			eventsCol = append(eventsCol, clipVisible(line, leftBotW))
+		}
+	} else {
+		eventsCol = append(eventsCol, clipVisible(ansiDim+"RECENT EVENTS"+ansiReset, leftBotW))
+		eventsCol = append(eventsCol, clipVisible(ansiDim+"  (none)"+ansiReset, leftBotW))
+	}
+
+	var boardCol []string
+	if esc != nil {
+		boardCol = append(boardCol, renderEscalationBanner(esc, rightBotW))
+	}
+	if len(s.BoardPosts) > 0 {
+		boardCol = append(boardCol, clipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), rightBotW))
+		posts := s.BoardPosts
+		if len(posts) > 5 {
+			posts = posts[:5]
+		}
+		for _, p := range posts {
+			seqStr := fmt.Sprintf("%d", p.Seq)
+			hhmm := "--:--"
+			if !p.Time.IsZero() {
+				hhmm = p.Time.Format("15:04")
+			}
+			prefixLen := 2 + 1 + len(seqStr) + 1 + 5 + 1 + 10 + 1
+			summaryMax := maxInt(8, rightBotW-prefixLen)
+			line := fmt.Sprintf("  %s#%s%s %s%s%s %s%-10s%s %s",
+				ansiMagenta, seqStr, ansiReset,
+				ansiGrey, hhmm, ansiReset,
+				ansiCyan, truncate(p.Agent, 10), ansiReset,
+				truncate(p.Summary, summaryMax),
+			)
+			boardCol = append(boardCol, clipVisible(line, rightBotW))
+		}
+	} else if esc == nil {
+		boardCol = append(boardCol, clipVisible(ansiDim+"SWARM BOARD"+ansiReset, rightBotW))
+		boardCol = append(boardCol, clipVisible(ansiDim+"  (no posts)"+ansiReset, rightBotW))
+	}
+
+	b.WriteString(renderTwoColumns(eventsCol, boardCol, leftBotW, rightBotW))
 	return b.String()
 }
 
@@ -549,10 +714,10 @@ func formatMediumKPILine(active, waiting, stalled, total, tools int, totalTok in
 				ext = " " + strings.TrimLeft(ext, " ")
 			}
 			line := fmt.Sprintf(
-				"%sWorkers:%s %s%s%sTools:%s %d%s%sTokens:%s %s (%d%% cache)%s",
+				"%sWorkers:%s %s%s%sTools:%s %d%s%sTokens:%s %s%s",
 				ansiDim, ansiReset, workers,
 				gap, ansiDim, ansiReset, tools,
-				gap, ansiDim, ansiReset, formatTokens(totalTok), cachePct, ext,
+				gap, ansiDim, ansiReset, formatTokens(totalTok), ext,
 			)
 			if visibleWidth(line) <= maxW {
 				return line
@@ -560,10 +725,10 @@ func formatMediumKPILine(active, waiting, stalled, total, tools int, totalTok in
 		}
 	}
 	return fmt.Sprintf(
-		"%sWorkers:%s %s %sTools:%s %d %sTokens:%s %s (%d%% cache) %s",
+		"%sWorkers:%s %s %sTools:%s %d %sTokens:%s %s %s",
 		ansiDim, ansiReset, workersCompact,
 		ansiDim, ansiReset, tools,
-		ansiDim, ansiReset, formatTokens(totalTok), cachePct, strings.TrimLeft(extStr, " "),
+		ansiDim, ansiReset, formatTokens(totalTok), strings.TrimLeft(extStr, " "),
 	)
 }
 
@@ -604,50 +769,9 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 	}
 	b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 
-	// Agents table
-	if len(s.Agents) == 0 {
-		b.WriteString(clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w) + "\n")
-	} else {
-		hasCTO := hasCTOAgent(s.Agents)
-		visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
-		if w >= 84 {
-			actionW := maxInt(12, w-72)
-			fmt.Fprintf(&b, "%s%-15s %-12s %-10s %-11s %5s %7s %-*s %5s%s\n",
-				ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset)
-			for _, a := range visibleAgents {
-				badge := classifyAgentBadge(a, opts.Session)
-				line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %5s",
-					renderAgentNameCell(a, badge, hasCTO, 15),
-					renderAgentRoleCell(badge, 12),
-					renderStateBadge(a.State),
-					truncate(friendlyModel(a.Model), 11),
-					a.ToolCalls,
-					renderAgentTokens(a, 7),
-					renderAgentActionAt(a, actionW, s.GeneratedAt),
-					formatAge(s.GeneratedAt, a.LastActivity),
-				)
-				b.WriteString(clipVisible(line, w) + "\n")
-			}
-		} else {
-			actionW := maxInt(16, w-46)
-			fmt.Fprintf(&b, "%s%-12s %-8s %-10s %6s %-*s %4s%s\n",
-				ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset)
-			for _, a := range visibleAgents {
-				badge := classifyAgentBadge(a, opts.Session)
-				line := fmt.Sprintf("%s %s %s %s %s %4s",
-					renderAgentNameCell(a, badge, hasCTO, 12),
-					renderAgentRoleCell(badge, 8),
-					renderStateBadge(a.State),
-					renderAgentTokens(a, 6),
-					renderAgentActionAt(a, actionW, s.GeneratedAt),
-					formatAge(s.GeneratedAt, a.LastActivity),
-				)
-				b.WriteString(clipVisible(line, w) + "\n")
-			}
-		}
-		if hiddenKilled > 0 {
-			b.WriteString(clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), w) + "\n")
-		}
+	// Agents table (shared full-width hero band)
+	for _, line := range renderAgentRoster(s, opts, w) {
+		b.WriteString(line + "\n")
 	}
 
 	// Swarm board feed
@@ -716,16 +840,16 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 	}
 	workersLine := fmt.Sprintf("%sWorkers:%s %s%d active%s%s / %d total%s",
 		ansiDim, ansiReset, ansiCyan+ansiBold, s.ActiveWorkers, ansiReset, stalledPart, s.TotalWorkers, extStr)
-	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s (%d%% cache)",
-		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok), cachePct)
+	toolsLine := fmt.Sprintf("%sTools:%s %d   %sTokens:%s %s",
+		ansiDim, ansiReset, s.TotalToolCalls, ansiDim, ansiReset, formatTokens(totalTok))
 	spark := renderSparkline(s.ActivityBuckets)
 	actLine := fmt.Sprintf("%sActivity:%s %s%s%s", ansiDim, ansiReset, ansiCyan, spark, ansiReset)
 	cacheLine := fmt.Sprintf("%sCache:%s %s %d%%", ansiDim, ansiReset, renderBar(cachePct, 10), cachePct)
 
 	b.WriteString(clipVisible(workersLine, w) + "\n")
 	b.WriteString(clipVisible(toolsLine, w) + "\n")
-	b.WriteString(clipVisible(actLine, w) + "\n")
 	b.WriteString(clipVisible(cacheLine, w) + "\n")
+	b.WriteString(clipVisible(actLine, w) + "\n")
 
 	if s.Quota != nil {
 		for _, line := range renderQuotaLinesCompact(s.Quota, w) {

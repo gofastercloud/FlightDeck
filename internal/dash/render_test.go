@@ -160,3 +160,56 @@ func TestRender_RoleBadgesAndColors(t *testing.T) {
 		t.Errorf("expected [PM] badge for BS-PM session, got:\n%s", pmOut)
 	}
 }
+
+func TestRender_PerAgentSparklinesCtxAndCachePolish(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt:     now,
+		TotalWorkers:    2,
+		ActiveWorkers:   2,
+		TotalToolCalls:  30,
+		TotalInput:      10_000,
+		TotalCacheRead:  90_000,
+		TotalOutput:     2_000,
+		ActivityBuckets: []int{0, 1, 2, 4, 8, 2, 1, 0, 3, 5, 0, 1, 2, 4, 8, 2, 1, 0, 3, 5},
+		Agents: []AgentSummary{
+			{
+				ID:                "b1",
+				Name:              "builder-245",
+				Role:              "worker",
+				State:             StateWorking,
+				Model:             "gemini-4-hydrogen-medium",
+				ToolCalls:         18,
+				InputTokens:       50_000,
+				LastContextTokens: 80_000,
+				LastAction:        "edit_file: render.go",
+				LastActivity:      now.Add(-5 * time.Second),
+				ActivityBuckets:   []int{0, 0, 1, 2, 4, 8, 3, 1, 2, 6},
+			},
+		},
+	}
+
+	// Wide (>=116) shows ACT sparkline and CTX%, and never duplicates cache %.
+	wideOut := stripANSI(Render(snap, RenderOptions{Session: "BS-bordersquirrel", Width: 130}))
+	if !strings.Contains(wideOut, "CTX%") || !strings.Contains(wideOut, "40%") {
+		t.Errorf("expected CTX%% column with 40%% in wide output:\n%s", wideOut)
+	}
+	if !strings.Contains(wideOut, "ACT") || !strings.Contains(wideOut, "··▁▂▄█▃▁▂▆") {
+		t.Errorf("expected per-agent sparkline in ACT column:\n%s", wideOut)
+	}
+	if strings.Contains(wideOut, "% cache)") {
+		t.Errorf("should not duplicate cache percentage on Tools/Tokens line:\n%s", wideOut)
+	}
+	if !strings.Contains(wideOut, "Cache:") || !strings.Contains(wideOut, "90%") {
+		t.Errorf("expected Cache: bar with 90%%:\n%s", wideOut)
+	}
+
+	// Medium (86) gracefully hides ACT/CTX% without clipping or broken borders.
+	medOut := stripANSI(Render(snap, RenderOptions{Session: "BS-bordersquirrel", Width: 86}))
+	if strings.Contains(medOut, "ACT ") {
+		t.Errorf("expected ACT column hidden at width 86:\n%s", medOut)
+	}
+	if strings.Contains(medOut, "% cache)") {
+		t.Errorf("medium width should not duplicate cache percentage:\n%s", medOut)
+	}
+}

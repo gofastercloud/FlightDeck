@@ -655,6 +655,7 @@ func buildClaudeParsedSession(
 	}
 
 	sess.summary.State = deriveClaudeState(now, sess.summary.LastActivity, entry.lastEntryType, entry.lastEntryIsError, entry.lastAssistantStopReason, entry.lastAssistantHasPendingTools, thresholds)
+	sess.summary.ActivityBuckets = sess.buckets
 	return sess, true
 }
 
