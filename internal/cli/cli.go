@@ -994,7 +994,47 @@ Subcommands:
   retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)`)
 }
 
+type fleetCmdDeps struct {
+	discover     func(bsq.FleetOptions) bsq.FleetReport
+	fleetSend    func(bsq.FleetSendOptions) error
+	readUnread   func(project, session string, markRead bool) ([]bsq.FleetBoardMessage, error)
+	readMessages func(project string, sinceSeq int64, toFilter string) ([]bsq.FleetBoardMessage, error)
+	runBoard     func(bsq.FleetBoardOptions) error
+	getenv       func(string) string
+}
+
 func runFleetCmd(args []string) int {
+	return runFleetCmdWithDeps(args, os.Stdin, os.Stdout, os.Stderr, fleetCmdDeps{})
+}
+
+func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Writer, deps fleetCmdDeps) int {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	if deps.discover == nil {
+		deps.discover = bsq.DiscoverFleet
+	}
+	if deps.fleetSend == nil {
+		deps.fleetSend = bsq.FleetSend
+	}
+	if deps.readUnread == nil {
+		deps.readUnread = bsq.ReadUnreadFleetMessages
+	}
+	if deps.readMessages == nil {
+		deps.readMessages = bsq.ReadFleetMessages
+	}
+	if deps.runBoard == nil {
+		deps.runBoard = bsq.RunFleetBoard
+	}
+	if deps.getenv == nil {
+		deps.getenv = os.Getenv
+	}
 	if len(args) == 0 {
 		fleetUsage()
 		return 2
@@ -1004,32 +1044,39 @@ func runFleetCmd(args []string) int {
 
 	switch sub {
 	case "status":
-		fs := flag.NewFlagSet("fleet status", flag.ExitOnError)
+		fs := flag.NewFlagSet("fleet status", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to BSQ_PROJECT or bsq.env)")
 		jsonOut := fs.Bool("json", false, "output FleetReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		verbose := fs.Bool("verbose", false, "show test failure context and age in TESTS column")
-		_ = fs.Parse(rest)
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
 
-		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet status: %v\n", err)
+			fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
 			return 1
 		}
-		report := bsq.DiscoverFleet(bsq.FleetOptions{
+		report := deps.discover(bsq.FleetOptions{
 			Project:   project,
 			LocalOnly: *localOnly,
 		})
+		if err := report.LocalError(); err != nil {
+			fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
+			return 1
+		}
 		if *jsonOut {
 			data, err := json.MarshalIndent(report, "", "  ")
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "bsq fleet status: %v\n", err)
+				fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
 				return 1
 			}
-			fmt.Println(string(data))
+			fmt.Fprintln(stdout, string(data))
 			return 0
 		}
-		fmt.Print(bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
+		fmt.Fprint(stdout, bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
 			Verbose: *verbose,
 			Workdir: ".",
 		}))
@@ -1208,36 +1255,39 @@ func runFleetCmd(args []string) int {
 		return 0
 
 	case "send":
-		fs := flag.NewFlagSet("fleet send", flag.ExitOnError)
+		fs := flag.NewFlagSet("fleet send", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		hostFlag := fs.String("host", "", "disambiguate target Rex host")
 		directFlag := fs.Bool("direct", false, "inject directly into the target orchestrator terminal instead of the Fleet Board")
 		wakeFlag := fs.Bool("wake", false, "post to Fleet Board and force wake-up injection even if working or non-dispatch")
 		noWakeFlag := fs.Bool("no-wake", false, "post to Fleet Board only without auto-waking idle or waiting sessions")
-		_ = fs.Parse(rest)
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
 
 		if *wakeFlag && *noWakeFlag {
-			fmt.Fprintln(os.Stderr, "bsq fleet send: --wake and --no-wake are mutually exclusive")
+			fmt.Fprintln(stderr, "bsq fleet send: --wake and --no-wake are mutually exclusive")
 			return 2
 		}
 		if *directFlag && (*wakeFlag || *noWakeFlag) {
-			fmt.Fprintln(os.Stderr, "bsq fleet send: --direct cannot be combined with --wake or --no-wake")
+			fmt.Fprintln(stderr, "bsq fleet send: --direct cannot be combined with --wake or --no-wake")
 			return 2
 		}
 
 		pos := fs.Args()
 		if len(pos) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: bsq fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
+			fmt.Fprintln(stderr, "Usage: bsq fleet send [--project <X>] [--host <H>] [--direct] [--wake|--no-wake] <session> <message...>")
 			return 2
 		}
-		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet send: %v\n", err)
+			fmt.Fprintf(stderr, "bsq fleet send: %v\n", err)
 			return 1
 		}
 		targetSession := pos[0]
 		message := strings.Join(pos[1:], " ")
-		if err := bsq.FleetSend(bsq.FleetSendOptions{
+		if err := deps.fleetSend(bsq.FleetSendOptions{
 			Project:     project,
 			Host:        strings.TrimSpace(*hostFlag),
 			Session:     targetSession,
@@ -1246,8 +1296,9 @@ func runFleetCmd(args []string) int {
 			ForceWake:   *wakeFlag,
 			DisableWake: *noWakeFlag,
 			Workdir:     ".",
+			Getenv:      deps.getenv,
 		}); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet send: %v\n", err)
+			fmt.Fprintf(stderr, "bsq fleet send: %v\n", err)
 			return 1
 		}
 
@@ -1284,36 +1335,39 @@ func runFleetCmd(args []string) int {
 		fmt.Printf("Posted #%d to %s board (%s -> %s).\n", msg.Seq, msg.Project, msg.From, msg.To)
 
 	case "read":
-		fs := flag.NewFlagSet("fleet read", flag.ExitOnError)
+		fs := flag.NewFlagSet("fleet read", flag.ContinueOnError)
+		fs.SetOutput(stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		sinceFlag := fs.Int64("since", 0, "return messages with seq > N")
 		unreadFlag := fs.Bool("unread", false, "return only unread messages for BSQ_SESSION (or @all)")
 		markReadFlag := fs.Bool("mark-read", false, "advance the per-session read cursor when --unread is set")
 		jsonOut := fs.Bool("json", false, "output messages as JSON")
-		_ = fs.Parse(rest)
+		if err := fs.Parse(rest); err != nil {
+			return 2
+		}
 
-		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
+		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet read: %v\n", err)
+			fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
 			return 1
 		}
 		if project == "" {
-			fmt.Fprintln(os.Stderr, "bsq fleet read: project is required (--project, BSQ_PROJECT, or bsq.env)")
+			fmt.Fprintln(stderr, "bsq fleet read: project is required (--project, BSQ_PROJECT, or bsq.env)")
 			return 1
 		}
 		var msgs []bsq.FleetBoardMessage
 		if *unreadFlag {
-			session := bsq.ResolveSessionEnv(os.Getenv)
+			session := bsq.ResolveSessionEnv(deps.getenv)
 			if session == "" {
-				fmt.Fprintln(os.Stderr, "bsq fleet read: --unread requires BSQ_SESSION")
+				fmt.Fprintln(stderr, "bsq fleet read: --unread requires BSQ_SESSION")
 				return 1
 			}
-			msgs, err = bsq.ReadUnreadFleetMessages(project, session, *markReadFlag)
+			msgs, err = deps.readUnread(project, session, *markReadFlag)
 		} else {
-			msgs, err = bsq.ReadFleetMessages(project, *sinceFlag, "")
+			msgs, err = deps.readMessages(project, *sinceFlag, "")
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet read: %v\n", err)
+			fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
 			return 1
 		}
 		if *jsonOut {
@@ -1322,17 +1376,17 @@ func runFleetCmd(args []string) int {
 			}
 			data, err := json.MarshalIndent(msgs, "", "  ")
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "bsq fleet read: %v\n", err)
+				fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
 				return 1
 			}
-			fmt.Println(string(data))
+			fmt.Fprintln(stdout, string(data))
 			return 0
 		}
 		w, _ := termSize()
-		fmt.Print(bsq.RenderFleetBoard(project, msgs, w))
+		fmt.Fprint(stdout, bsq.RenderFleetBoard(project, msgs, w))
 
 	case "board":
-		return runFleetBoardCmd(rest, os.Stdin, os.Stdout, os.Stderr)
+		return runFleetBoardCmdWith(rest, stdin, stdout, stderr, deps.runBoard)
 
 	case "-h", "--help", "help":
 		fleetUsage()
@@ -1495,6 +1549,13 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runFleetBoardCmdWith(args, stdin, stdout, stderr, bsq.RunFleetBoard)
+}
+
+func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writer, runBoard func(bsq.FleetBoardOptions) error) int {
+	if runBoard == nil {
+		runBoard = bsq.RunFleetBoard
+	}
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -1534,7 +1595,7 @@ func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 
 	w, _ := termSize()
-	if err := bsq.RunFleetBoard(bsq.FleetBoardOptions{
+	if err := runBoard(bsq.FleetBoardOptions{
 		Project:    *projectFlag,
 		Limit:      *limitFlag,
 		Width:      w,
