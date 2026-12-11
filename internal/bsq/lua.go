@@ -13,18 +13,10 @@ import (
 //go:embed lua/bordersquirrel.lua
 var RexLuaModule string
 
-// RexLuaCompatModule is the backwards-compatible flightdeck.lua shim that
-// forwards require("flightdeck") to require("bordersquirrel").
-//
-//go:embed lua/flightdeck.lua
-var RexLuaCompatModule string
-
 // RexLuaModuleFileName is the canonical file name installed into the Rex config directory.
 const RexLuaModuleFileName = "bordersquirrel.lua"
 
-// RexLuaCompatFileName is the compatibility shim file name installed alongside
-// RexLuaModuleFileName so existing require("flightdeck") configs keep working.
-const RexLuaCompatFileName = "flightdeck.lua"
+const legacyRexLuaShimFileName = "flightdeck.lua"
 
 // RexConfigDir returns the Rex configuration directory (<xdgConfigHome>/rex
 // when xdgConfigHome is non-empty, otherwise <home>/.config/rex).
@@ -47,10 +39,10 @@ func writeAtomicRexLuaFile(dst, content string) error {
 	return nil
 }
 
-// InstallRexLuaModule atomically writes bordersquirrel.lua and the
-// backwards-compatible flightdeck.lua shim into the Rex config directory so
-// users can opt in with require("bordersquirrel") (or legacy require("flightdeck"))
-// in init.lua. It never creates or modifies init.lua.
+// InstallRexLuaModule atomically writes bordersquirrel.lua into the Rex config
+// directory and removes any stale legacy flightdeck.lua shim so users can
+// opt in with require("bordersquirrel") in init.lua. It never creates or
+// modifies init.lua.
 func InstallRexLuaModule(home, xdgConfigHome string) (string, error) {
 	dir := RexConfigDir(home, xdgConfigHome)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -60,9 +52,9 @@ func InstallRexLuaModule(home, xdgConfigHome string) (string, error) {
 	if err := writeAtomicRexLuaFile(dst, RexLuaModule); err != nil {
 		return "", err
 	}
-	compatDst := filepath.Join(dir, RexLuaCompatFileName)
-	if err := writeAtomicRexLuaFile(compatDst, RexLuaCompatModule); err != nil {
-		return "", err
+	legacyDst := filepath.Join(dir, legacyRexLuaShimFileName)
+	if err := os.Remove(legacyDst); err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("remove stale legacy rex lua shim %s: %w", legacyDst, err)
 	}
 	return dst, nil
 }
