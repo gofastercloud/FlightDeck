@@ -73,8 +73,18 @@ func CheckThreatModel(workdir string) ([]string, error) {
 	if len(diags) == 0 {
 		return nil, nil
 	}
+	return dedupeSortedDiags(diags), nil
+}
+
+func dedupeSortedDiags(diags []string) []string {
 	sort.Strings(diags)
-	return diags, nil
+	out := diags[:0]
+	for _, d := range diags {
+		if len(out) == 0 || out[len(out)-1] != d {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func checkSecurityDir(canonWorkdir string) ([]string, error) {

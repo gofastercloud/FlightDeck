@@ -168,3 +168,32 @@ func writeDevOpsTestFile(t *testing.T, path, content string) {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
+
+func TestCheckDevOps_SkipsAgentsAndClaudeSkillSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	outsideSkill := filepath.Join(outside, "agentic-threat-model")
+	writeDevOpsTestFile(t, filepath.Join(outsideSkill, "SKILL.md"), "# Threat Model Skill\n")
+
+	dir := t.TempDir()
+	writeDevOpsTestFile(t, filepath.Join(dir, "Dockerfile"), "FROM golang:1.24-alpine\nUSER 65532:65532\nHEALTHCHECK CMD [\"/app\", \"--health\"]\n")
+
+	for _, relDir := range []string{".agents/skills", ".claude/skills"} {
+		skillsDir := filepath.Join(dir, relDir)
+		if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", skillsDir, err)
+		}
+		if err := os.Symlink(outsideSkill, filepath.Join(skillsDir, "agentic-threat-model")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+	}
+
+	diags, err := CheckDevOpsWithOptions(dir, DevOpsCheckOptions{
+		LookPath: func(string) (string, error) { return "", exec.ErrNotFound },
+	})
+	if err != nil {
+		t.Fatalf("CheckDevOpsWithOptions failed on .agents/.claude skill symlinks: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics, got %v", diags)
+	}
+}

@@ -402,6 +402,21 @@ func TestCheckThreatModel_ValidatesSDRDocs(t *testing.T) {
 	}
 }
 
+func TestCheckThreatModel_DeduplicatesDuplicateAnchorDiags(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "auth.go"), "package auth\nfunc Verify() {}\n")
+	writeTestFile(t, filepath.Join(dir, "docs/decisions/sdr/SDR-0003-dup.md"),
+		"---\nid: SDR-0003\ntitle: Dup\nstatus: proposed\ndate: 2026-12-11\nowners: [sec]\nrisk_level: high\nthreats: [T1078]\ncontrols: [gate]\nsource: backfill\ninferred: true\nconfidence: high\nevidence:\n  - \"auth.go:1-99\"\n---\nRefers to `auth.go:1-99`.\n")
+
+	diags, err := CheckThreatModel(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 1 {
+		t.Fatalf("expected 1 deduplicated diagnostic, got %d:\n%s", len(diags), strings.Join(diags, "\n"))
+	}
+}
+
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -455,3 +455,80 @@ func TestResolveAcornRoleModels_FourTierPrecedence(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveAcornRoleModels_BackendGating(t *testing.T) {
+	t.Parallel()
+
+	ac := &acorn.Acorn{
+		Manifest: acorn.Manifest{
+			Name: "threat-model",
+			Models: &acorn.ModelDefaults{
+				CoS:    "Gemini 4 Neon (Medium)",
+				CTO:    "gemini-4-neon-high",
+				Worker: "gemini-4-neon-medium",
+				Critic: "gemini-4-neon-high",
+			},
+		},
+	}
+
+	emptyEnv := testEnvLookup(nil)
+
+	t.Run("BackendAgy applies Tier 3 Agy Gemini Acorn defaults", func(t *testing.T) {
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Acorn:   ac,
+			Backend: BackendAgy,
+			Getenv:  emptyEnv,
+		})
+		if got.Cos != "Gemini 4 Neon (Medium)" || got.Cto != "gemini-4-neon-high" || got.Worker != "gemini-4-neon-medium" || got.Critic != "gemini-4-neon-high" {
+			t.Fatalf("BackendAgy = %+v", got)
+		}
+	})
+
+	t.Run("BackendClaude skips Tier 3 Agy Gemini defaults and uses Claude Tier 4 defaults", func(t *testing.T) {
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Acorn:   ac,
+			Backend: BackendClaude,
+			Getenv:  emptyEnv,
+		})
+		defCos, defCto, defWorker := DefaultModelsForBackend(BackendClaude)
+		if got.Cos != defCos || got.Cto != defCto || got.Worker != defWorker || got.Critic != "" {
+			t.Fatalf("BackendClaude = %+v, want (%q, %q, %q, %q)", got, defCos, defCto, defWorker, "")
+		}
+	})
+
+	t.Run("BackendACP skips Tier 3 Agy Gemini defaults and uses ACP Tier 4 defaults", func(t *testing.T) {
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Acorn:   ac,
+			Backend: BackendACP,
+			Getenv:  emptyEnv,
+		})
+		defCos, defCto, defWorker := DefaultModelsForBackend(BackendACP)
+		if got.Cos != defCos || got.Cto != defCto || got.Worker != defWorker || got.Critic != "" {
+			t.Fatalf("BackendACP = %+v, want (%q, %q, %q, %q)", got, defCos, defCto, defWorker, "")
+		}
+	})
+
+	t.Run("BackendClaude still honours Tier 1 CLI and Tier 2 bsq.env overrides", func(t *testing.T) {
+		workdir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_WORKER_MODEL=haiku\nBSQ_CRITIC_MODEL=opus\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			ExplicitCto: "claude-opus-custom",
+			Workdir:     workdir,
+			HomeDir:     t.TempDir(),
+			Acorn:       ac,
+			Backend:     BackendClaude,
+			Getenv:      emptyEnv,
+		})
+		if got.Cos != "sonnet" || got.Cto != "claude-opus-custom" || got.Worker != "haiku" || got.Critic != "opus" {
+			t.Fatalf("BackendClaude overrides = %+v", got)
+		}
+	})
+}

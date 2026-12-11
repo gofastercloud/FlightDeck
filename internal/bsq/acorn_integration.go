@@ -194,9 +194,17 @@ type AcornResolvedModels struct {
 	Critic string
 }
 
+// isAgyGeminiModel reports whether model is an Agy Gemini identifier (e.g.
+// "gemini-4-neon-high" or "Gemini 4 Neon (Medium)").
+func isAgyGeminiModel(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gemini")
+}
+
 // ResolveAcornRoleModels resolves per-role model identifiers using the exact
 // 4-tier precedence order: explicit CLI flag > bsq.env / team-roster member >
 // Acorn manifest models.<role> > global BSQ_*_MODEL / backend default.
+// Agy Gemini Acorn defaults (Tier 3) are only applied when Backend is BackendAgy
+// or empty so they never override non-Agy backend defaults (BackendClaude, BackendACP).
 func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
 	getenv := in.Getenv
 	if getenv == nil {
@@ -223,9 +231,11 @@ func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
 				return v
 			}
 		}
-		// 3. Acorn manifest models.<role> default
+		// 3. Acorn manifest models.<role> default (gate Agy Gemini defaults to Agy backend)
 		if v := strings.TrimSpace(acornDefault); v != "" {
-			return v
+			if in.Backend == "" || in.Backend == BackendAgy || !isAgyGeminiModel(v) {
+				return v
+			}
 		}
 		// 4. Global defaults (BSQ_*_MODEL -> backend default)
 		if v := LookupEnv(getenv, envKey); v != "" {

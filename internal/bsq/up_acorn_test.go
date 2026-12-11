@@ -357,4 +357,50 @@ func TestRunUp_AcornModelPrecedenceStandaloneAndMember(t *testing.T) {
 			t.Fatalf("BSQ_CTO_MODEL = %q, want cli-cto (CLI must beat acorn & env)", orchEnv["BSQ_CTO_MODEL"])
 		}
 	})
+
+	t.Run("standalone --backend claude --acorn threat-model gates Gemini defaults and honours --critic-model", func(t *testing.T) {
+		workdir := filepath.Join(t.TempDir(), "repo-claude-acorn")
+		if err := os.MkdirAll(workdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runner := &acornTestUpRunner{}
+		err := RunUp(UpOptions{
+			Standalone:  true,
+			Session:     "BS-acorn-claude-1",
+			Workdir:     workdir,
+			Acorn:       "threat-model",
+			CriticModel: "opus",
+			Backend:     BackendClaude,
+			HomeDir:     t.TempDir(),
+			StateDir:    t.TempDir(),
+			Runner:      runner,
+			LookPath:    func(string) (string, error) { return "/usr/bin/true", nil },
+			Getenv:      func(string) string { return "" },
+			Stdout:      &strings.Builder{},
+			Stderr:      &strings.Builder{},
+			InstallBackend: func(string, Backend) error {
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunUp: %v", err)
+		}
+		var req RexSessionCreateRequest
+		if err := json.Unmarshal(runner.createdPayload, &req); err != nil {
+			t.Fatalf("unmarshal session.create: %v", err)
+		}
+		orchEnv := findBlockEnv(t, req, "orchestrator")
+		if orchEnv["BSQ_COS_MODEL"] != "sonnet" {
+			t.Fatalf("BSQ_COS_MODEL = %q, want sonnet", orchEnv["BSQ_COS_MODEL"])
+		}
+		if orchEnv["BSQ_CTO_MODEL"] != "opus" {
+			t.Fatalf("BSQ_CTO_MODEL = %q, want opus", orchEnv["BSQ_CTO_MODEL"])
+		}
+		if orchEnv["BSQ_WORKER_MODEL"] != "sonnet" {
+			t.Fatalf("BSQ_WORKER_MODEL = %q, want sonnet", orchEnv["BSQ_WORKER_MODEL"])
+		}
+		if orchEnv[EnvCriticModel] != "opus" {
+			t.Fatalf("%s = %q, want opus", EnvCriticModel, orchEnv[EnvCriticModel])
+		}
+	})
 }
