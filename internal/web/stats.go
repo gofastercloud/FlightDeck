@@ -54,32 +54,62 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		project = s.cfg.Project
 	}
 	repo := strings.TrimSpace(q.Get("repo"))
-	if project == "" && scope == bsq.StatsScopeProject && s.fleet != nil {
-		project = autoDetectFleetProject(s.fleet.Discover(r.Context(), ""))
+	workdir := ""
+	var fleetWarnings []string
+
+	if scope == bsq.StatsScopeProject && project == "" && s.fleet != nil {
+		rep := s.fleet.Discover(r.Context(), "")
+		project = autoDetectFleetProject(rep)
+		fleetWarnings = collectFleetUnreachableWarnings(rep)
 	}
 	if scope == bsq.StatsScopeRepo && repo == "" && s.fleet != nil {
 		if _, _, err := bsq.ResolveGitHubRepo("."); err != nil {
 			rep := s.fleet.Discover(r.Context(), project)
+			fleetWarnings = append(fleetWarnings, collectFleetUnreachableWarnings(rep)...)
 			if project == "" {
 				project = autoDetectFleetProject(rep)
 			}
 			if project != "" && strings.TrimSpace(q.Get("scope")) == "" {
 				scope = bsq.StatsScopeProject
-			} else if discoveredRepo := autoDetectFleetRepo(rep); discoveredRepo != "" {
-				repo = discoveredRepo
+			} else {
+				discoveredRepo, discoveredWD := autoDetectFleetRepoAndWorkdir(rep)
+				if discoveredRepo != "" {
+					repo = discoveredRepo
+				}
+				if discoveredWD != "" {
+					workdir = discoveredWD
+				}
 			}
 		}
+	}
+
+	if scope == bsq.StatsScopeProject && project == "" {
+		scope = bsq.StatsScopeRepo
+		fleetWarnings = append(fleetWarnings, "No active project detected; showing local repository telemetry.")
 	}
 
 	report, err := s.stats.Collect(r.Context(), bsq.StatsOptions{
 		Scope:   scope,
 		Project: project,
 		Repo:    repo,
+		Workdir: workdir,
 		Since:   rawSince,
 	})
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, "failed to collect stats")
 		return
+	}
+	if len(fleetWarnings) > 0 {
+		seen := make(map[string]bool, len(report.Warnings))
+		for _, w := range report.Warnings {
+			seen[w] = true
+		}
+		for _, fw := range fleetWarnings {
+			if !seen[fw] {
+				report.Warnings = append(report.Warnings, fw)
+				seen[fw] = true
+			}
+		}
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
@@ -106,32 +136,56 @@ func autoDetectFleetProject(rep bsq.FleetReport) string {
 	return fallback
 }
 
+func collectFleetUnreachableWarnings(rep bsq.FleetReport) []string {
+	if len(rep.UnreachableHosts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rep.UnreachableHosts))
+	for _, uh := range rep.UnreachableHosts {
+		out = append(out, fmt.Sprintf("fleet host %s unreachable: %s", uh.Host, uh.Error))
+	}
+	return out
+}
+
 func autoDetectFleetRepo(rep bsq.FleetReport) string {
-	var fallback string
+	repo, _ := autoDetectFleetRepoAndWorkdir(rep)
+	return repo
+}
+
+func autoDetectFleetRepoAndWorkdir(rep bsq.FleetReport) (string, string) {
+	var fallbackRepo, fallbackWD string
 	for _, sess := range rep.Sessions {
+		ws := strings.TrimSpace(sess.Workspace)
+		isActive := sess.State != "idle" && sess.State != ""
 		for _, r := range sess.Repos {
 			trimmed := strings.TrimSpace(r)
 			if trimmed == "" {
 				continue
 			}
-			if sess.State != "idle" && sess.State != "" {
-				return trimmed
+			if isActive {
+				return trimmed, ws
 			}
-			if fallback == "" {
-				fallback = trimmed
+			if fallbackRepo == "" {
+				fallbackRepo = trimmed
+				fallbackWD = ws
 			}
 		}
-		if ws := strings.TrimSpace(sess.Workspace); ws != "" {
+		if ws != "" {
 			if owner, name, err := bsq.ResolveGitHubRepo(ws); err == nil {
 				repo := owner + "/" + name
-				if sess.State != "idle" && sess.State != "" {
-					return repo
+				if isActive {
+					return repo, ws
 				}
-				if fallback == "" {
-					fallback = repo
+				if fallbackRepo == "" {
+					fallbackRepo = repo
+					fallbackWD = ws
 				}
+			} else if isActive && fallbackWD == "" {
+				fallbackWD = ws
+			} else if fallbackWD == "" {
+				fallbackWD = ws
 			}
 		}
 	}
-	return fallback
+	return fallbackRepo, fallbackWD
 }

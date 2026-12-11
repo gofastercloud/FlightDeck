@@ -626,3 +626,40 @@ func TestStaticGovernanceViewAndSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticPWAPolishFeaturesAndMobileHeader(t *testing.T) {
+	t.Parallel()
+
+	css := fetchStatic(t, "/styles.css")
+	for _, want := range []string{
+		`@media (max-width: 480px)`,
+		`.fleet-project-group`,
+		`.fleet-session-node`,
+		`.fleet-agents-group`,
+		`.browse-folder`,
+		`.gov-empty-guidance`,
+		`@media (min-width: 1024px)`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
+	}
+
+	app := fetchStatic(t, "/app.js")
+	if strings.Contains(app, ".innerHTML") {
+		t.Error("app.js must not use .innerHTML")
+	}
+	for _, want := range []string{
+		`normalizeFleetProjects`,
+		`renderFleetSessionCard`,
+		`fleet-agents-group`,
+		`groupDocsByFolder`,
+		`browse-folder`,
+		`Partial / degraded data`,
+		`bsq backfill`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}

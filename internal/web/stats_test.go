@@ -331,3 +331,113 @@ func TestStatsWindowAliasAndFleetProjectAutoDetect(t *testing.T) {
 		t.Errorf("Project = %q, want bordersquirrel", stub.lastOpts.Project)
 	}
 }
+
+func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
+	t.Parallel()
+
+	t.Run("project_scope_without_project_degrades_cleanly", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubStatsProvider{report: sampleStatsReport()}
+		fleet := stubFleetForStats{
+			report: bsq.FleetReport{
+				UnreachableHosts: []bsq.UnreachableHost{
+					{Host: "hobby-pi", Error: "dial tcp: connection refused"},
+				},
+			},
+		}
+		srv := NewServer(Config{}, ServerDependencies{
+			Stats: stub,
+			Fleet: fleet,
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/stats?scope=project&since=7d", nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/v1/stats?scope=project without project: status = %d, want 200 (%s)", rec.Code, rec.Body.String())
+		}
+		if stub.lastOpts.Scope != bsq.StatsScopeRepo {
+			t.Errorf("fallback Scope = %q, want repo", stub.lastOpts.Scope)
+		}
+		var got bsq.StatsReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		joined := strings.Join(got.Warnings, "\n")
+		if !strings.Contains(joined, "hobby-pi") || !strings.Contains(joined, "No active project detected") {
+			t.Errorf("expected offline host + project fallback warnings, got %v", got.Warnings)
+		}
+	})
+
+	t.Run("github_403_and_missing_auth_preserve_local_telemetry", func(t *testing.T) {
+		t.Parallel()
+		ws := t.TempDir()
+		// Use CollectStats directly with a 403 rate-limit FetchPRs error and an
+		// unreachable host to verify the StatsProvider contract used by /api/stats.
+		for _, tc := range []struct {
+			name string
+			err  error
+			want string
+		}{
+			{
+				name: "rate_limit_403",
+				err:  errors.New("github API /repos/gofastercloud/bordersquirrel/pulls failed (403): API rate limit exceeded"),
+				want: "403",
+			},
+			{
+				name: "missing_gh_auth",
+				err:  errors.New("gh auth status: not logged into any GitHub hosts"),
+				want: "not logged into any GitHub hosts",
+			},
+		} {
+			report, err := bsq.CollectStats(context.Background(), bsq.StatsOptions{
+				Scope:   bsq.StatsScopeProject,
+				Project: "bordersquirrel",
+				Workdir: ws,
+				Since:   "7d",
+			}, &bsq.StatsDeps{
+				ResolveRepo: func(string) (string, string, error) {
+					return "gofastercloud", "bordersquirrel", nil
+				},
+				DiscoverFleet: func(bsq.FleetOptions) bsq.FleetReport {
+					return bsq.FleetReport{
+						Project: "bordersquirrel",
+						Sessions: []bsq.FleetSession{
+							{Host: "local", Session: "BS-bordersquirrel", Workspace: ws, Repos: []string{"gofastercloud/bordersquirrel"}},
+						},
+						UnreachableHosts: []bsq.UnreachableHost{
+							{Host: "remote-pi", Error: "offline"},
+						},
+					}
+				},
+				FetchPRs: func(context.Context, string, *time.Time) ([]bsq.StatsPR, error) {
+					return nil, tc.err
+				},
+			})
+			if err != nil {
+				t.Fatalf("%s: CollectStats returned error: %v", tc.name, err)
+			}
+
+			srv := NewServer(Config{Project: "bordersquirrel"}, ServerDependencies{
+				Stats: &stubStatsProvider{report: report},
+			})
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stats?scope=project&since=7d", nil)
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: status = %d, want 200", tc.name, rec.Code)
+			}
+			var got bsq.StatsReport
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("%s: unmarshal: %v", tc.name, err)
+			}
+			joined := strings.Join(got.Warnings, "\n")
+			if !strings.Contains(joined, tc.want) {
+				t.Errorf("%s: warnings %v missing %q", tc.name, got.Warnings, tc.want)
+			}
+			if !strings.Contains(joined, "remote-pi") {
+				t.Errorf("%s: warnings %v missing offline host remote-pi", tc.name, got.Warnings)
+			}
+		}
+	})
+}

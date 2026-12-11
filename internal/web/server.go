@@ -127,6 +127,7 @@ func (DefaultFleetProvider) Discover(_ context.Context, project string) bsq.Flee
 // ServerDependencies groups injectable subsystems for Server.
 type ServerDependencies struct {
 	Fleet         FleetProvider
+	AgentScanner  AgentScanner
 	Stats         StatsProvider
 	Summary       SummaryProvider
 	Governance    GovernanceProvider
@@ -147,6 +148,7 @@ type ServerDependencies struct {
 type Server struct {
 	cfg        Config
 	fleet      FleetProvider
+	agents     AgentScanner
 	stats      StatsProvider
 	summary    SummaryProvider
 	governance GovernanceProvider
@@ -175,6 +177,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	fleet := deps.Fleet
 	if fleet == nil {
 		fleet = DefaultFleetProvider{}
+	}
+	agents := deps.AgentScanner
+	if agents == nil {
+		agents = DefaultAgentScanner{}
 	}
 	stats := deps.Stats
 	if stats == nil {
@@ -213,6 +219,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	s := &Server{
 		cfg:        cfg,
 		fleet:      fleet,
+		agents:     agents,
 		stats:      stats,
 		summary:    summary,
 		governance: governance,
@@ -410,7 +417,7 @@ func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		project = s.cfg.Project
 	}
 	report := s.fleet.Discover(r.Context(), project)
-	writeJSON(w, http.StatusOK, report)
+	writeJSON(w, http.StatusOK, buildFleetAPIResponse(r.Context(), report, s.agents))
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

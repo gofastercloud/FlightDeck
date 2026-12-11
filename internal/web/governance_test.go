@@ -287,3 +287,48 @@ Valid markdown body.
 		t.Errorf("oversized doc status = %d, want 413 (%s)", rec.Code, rec.Body.String())
 	}
 }
+
+func TestGovernanceAPI_WorkdirFallbackWhenFleetHasOtherWorkspace(t *testing.T) {
+	t.Parallel()
+
+	fleetWS := t.TempDir()
+	govRepo := t.TempDir()
+	writeGovFixture(t, govRepo, "docs/requirements/functional/FR-001-local.md", `---
+id: FR-001
+title: Local repo requirement
+status: accepted
+date: 2026-12-01
+---
+# FR-001
+`)
+
+	fleet := stubFleetProvider{
+		report: bsq.FleetReport{
+			Project: "test-proj",
+			Sessions: []bsq.FleetSession{
+				{Host: "local", Session: "BS-PM-test", Workspace: fleetWS, Repos: []string{"pm-parent"}},
+			},
+		},
+	}
+
+	srv := NewServer(Config{Project: "test-proj"}, ServerDependencies{
+		Governance: DefaultGovernanceProvider{
+			Fleet:   fleet,
+			Workdir: govRepo,
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/governance: status = %d, want 200", rec.Code)
+	}
+	var inv GovernanceInventory
+	if err := json.Unmarshal(rec.Body.Bytes(), &inv); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(inv.Docs) != 1 || inv.Docs[0].ID != "FR-001" {
+		t.Fatalf("expected FR-001 from Workdir with governance dirs, got %+v", inv.Docs)
+	}
+}

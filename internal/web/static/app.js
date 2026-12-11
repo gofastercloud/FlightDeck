@@ -29,12 +29,16 @@
     expandedApprovals: new Set(),
     optimisticPending: new Set(),
     highlightedApprovalId: null,
-    fleet: { sessions: [], unreachable_hosts: [] },
+    fleet: { sessions: [], projects: [], unreachable_hosts: [] },
+    fleetCollapsedProjects: new Set(),
+    fleetCollapsedSessions: new Set(),
+    fleetExpandedAgents: new Set(),
     mqBySession: new Map(),
     selectedHost: '',
     selectedSession: '',
     docs: [],
     activeDoc: null,
+    browseCollapsedFolders: new Set(),
     chatMessages: [],
     seenChatIds: new Set(),
     optimisticChatById: new Map(),
@@ -697,133 +701,261 @@
     return 0;
   }
 
+  function normalizeFleetProjects(fleet) {
+    if (fleet && Array.isArray(fleet.projects) && fleet.projects.length > 0) {
+      return fleet.projects;
+    }
+    const sessions = (fleet && Array.isArray(fleet.sessions)) ? fleet.sessions : [];
+    if (sessions.length === 0) return [];
+    const byProj = new Map();
+    for (const s of sessions) {
+      const proj = (s && s.project) ? s.project : 'Standalone';
+      if (!byProj.has(proj)) byProj.set(proj, []);
+      byProj.get(proj).push(s);
+    }
+    const out = [];
+    for (const [project, list] of byProj.entries()) {
+      let pmSession = '';
+      let active = 0;
+      let waiting = 0;
+      let total = 0;
+      let worstState = 'idle';
+      const rank = (st) => {
+        switch (st) {
+          case 'approval_needed': return 6;
+          case 'error':
+          case 'blocked': return 5;
+          case 'stalled': return 4;
+          case 'working':
+          case 'bg-cmd': return 3;
+          case 'waiting': return 2;
+          default: return 1;
+        }
+      };
+      for (const s of list) {
+        if (!pmSession && (s.role === 'pm' || (s.session && s.session.startsWith('BS-PM-')))) {
+          pmSession = s.session;
+        }
+        active += Number(s.active_workers) || 0;
+        waiting += Number(s.waiting_workers) || 0;
+        total += Number(s.total_workers) || 0;
+        const st = s.stalled && s.state !== 'stalled' ? 'stalled' : (s.state || 'idle');
+        if (rank(st) > rank(worstState)) worstState = st;
+      }
+      out.push({
+        project,
+        pm_session: pmSession,
+        state: worstState,
+        session_count: list.length,
+        active_workers: active,
+        waiting_workers: waiting,
+        total_workers: total,
+        sessions: list,
+      });
+    }
+    return out;
+  }
+
+  function renderFleetSessionCard(s) {
+    const stalledCount = countSessionStalled(s);
+    const isStalled = s.state === 'stalled' || Boolean(s.stalled) || stalledCount > 0;
+    const sessKey = `${s.host || 'local'}:${s.session}`;
+    const details = el('details', isStalled ? 'card session-card fleet-session-node session-card-stalled' : 'card session-card fleet-session-node');
+    if (!state.fleetCollapsedSessions.has(sessKey)) {
+      details.open = true;
+    }
+    details.addEventListener('toggle', () => {
+      if (details.open) {
+        state.fleetCollapsedSessions.delete(sessKey);
+      } else {
+        state.fleetCollapsedSessions.add(sessKey);
+      }
+    });
+
+    const summary = el('summary', 'fleet-session-summary');
+    const titleWrap = el('div', 'card-meta');
+    titleWrap.appendChild(el('span', 'session-name', s.session));
+    if (s.host && s.host !== 'local') {
+      titleWrap.appendChild(el('span', 'pill pill-muted', s.host));
+    }
+    titleWrap.appendChild(el('span', 'pill pill-subtle', formatSessionRole(s.role)));
+    summary.appendChild(titleWrap);
+
+    const badgesWrap = el('div', 'fleet-summary-badges');
+    const stateLabel = s.state === 'stalled' ? 'STALLED' : (s.state || 'idle');
+    badgesWrap.appendChild(el('span', sessionStateBadgeClass(s.state), stateLabel));
+    if (isStalled && s.state !== 'stalled') {
+      const badgeText = stalledCount > 0 ? `STALLED (${stalledCount})` : 'STALLED';
+      badgesWrap.appendChild(el('span', 'pill pill-danger pill-stalled', badgeText));
+    }
+    summary.appendChild(badgesWrap);
+    details.appendChild(summary);
+
+    const body = el('div', 'fleet-session-body');
+    const stats = el('div', 'session-stats');
+    stats.appendChild(el('span', 'stat-pill', `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} wait (${s.total_workers || 0})`));
+    if (stalledCount > 0) {
+      stats.appendChild(el('span', 'stat-pill stat-pill-stalled', `Stalled: ${stalledCount}`));
+    }
+    const prText = (typeof s.open_prs === 'number' && s.open_prs >= 0) ? String(s.open_prs) : '—';
+    stats.appendChild(el('span', 'stat-pill', `PRs: ${prText}`));
+    if (s.tests_status) {
+      const testLabel = s.tests_detail ? `${s.tests_status} (${s.tests_detail})` : s.tests_status;
+      stats.appendChild(el('span', 'stat-pill', `Tests: ${testLabel}`));
+    }
+    if (typeof s.context_pct === 'number' && s.context_pct >= 0) {
+      const ctxPill = el('span', 'stat-pill metric-bar');
+      ctxPill.appendChild(document.createTextNode(`Ctx ${Math.round(s.context_pct)}%`));
+      const prog = el('progress', 'metric-progress');
+      prog.max = 100;
+      prog.value = Math.min(100, Math.max(0, s.context_pct));
+      ctxPill.appendChild(prog);
+      stats.appendChild(ctxPill);
+    }
+    if (typeof s.cache_hit_pct === 'number' && s.cache_hit_pct >= 0) {
+      const cachePill = el('span', 'stat-pill metric-bar');
+      cachePill.appendChild(document.createTextNode(`Cache ${Math.round(s.cache_hit_pct)}%`));
+      const prog = el('progress', 'metric-progress');
+      prog.max = 100;
+      prog.value = Math.min(100, Math.max(0, s.cache_hit_pct));
+      cachePill.appendChild(prog);
+      stats.appendChild(cachePill);
+    }
+    body.appendChild(stats);
+
+    if (s.escalation || s.latest_status) {
+      body.appendChild(el('p', 'card-summary', s.escalation || s.latest_status));
+    }
+
+    const agents = Array.isArray(s.agents) ? s.agents : (Array.isArray(s.workers) ? s.workers : []);
+    if (agents.length > 0 || (s.total_workers || 0) > 0) {
+      const agentsWrap = el('details', 'fleet-agents-group');
+      if (state.fleetExpandedAgents.has(sessKey)) {
+        agentsWrap.open = true;
+      }
+      agentsWrap.addEventListener('toggle', () => {
+        if (agentsWrap.open) {
+          state.fleetExpandedAgents.add(sessKey);
+        } else {
+          state.fleetExpandedAgents.delete(sessKey);
+        }
+      });
+      const agentCount = agents.length > 0 ? agents.length : (s.total_workers || 0);
+      const agentsSummary = el('summary', 'fleet-agents-summary');
+      agentsSummary.appendChild(el('span', null, `Agents (${agentCount})`));
+      agentsWrap.appendChild(agentsSummary);
+
+      const agentsList = el('div', 'fleet-agents-list');
+      if (agents.length === 0) {
+        agentsList.appendChild(el('div', 'fleet-agent-empty', `${s.active_workers || 0} active, ${s.waiting_workers || 0} waiting`));
+      } else {
+        for (const ag of agents) {
+          const row = el('div', ag.stalled ? 'fleet-agent-row fleet-agent-stalled' : 'fleet-agent-row');
+          const left = el('div', 'fleet-agent-main');
+          left.appendChild(el('span', 'fleet-agent-name', ag.name || ag.id || 'agent'));
+          if (ag.role) {
+            left.appendChild(el('span', 'pill pill-subtle', ag.role.toUpperCase()));
+          }
+          if (ag.model) {
+            left.appendChild(el('span', 'fleet-agent-model', ag.model));
+          }
+          row.appendChild(left);
+
+          const right = el('div', 'fleet-agent-meta');
+          if (typeof ag.context_pct === 'number' && ag.context_pct > 0) {
+            right.appendChild(el('span', 'fleet-agent-ctx', `Ctx ${Math.round(ag.context_pct)}%`));
+          }
+          right.appendChild(el('span', sessionStateBadgeClass(ag.state), ag.state || 'idle'));
+          row.appendChild(right);
+
+          const detailText = ag.last_action || ag.task;
+          if (detailText) {
+            row.appendChild(el('div', 'fleet-agent-task', detailText));
+          }
+          agentsList.appendChild(row);
+        }
+      }
+      agentsWrap.appendChild(agentsList);
+      body.appendChild(agentsWrap);
+    }
+
+    const openChat = () => {
+      selectSession(s.host || 'local', s.session);
+      setActiveTab('chat');
+    };
+    const actions = el('div', 'card-actions');
+    const browseBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Browse Docs');
+    browseBtn.type = 'button';
+    browseBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      selectSession(s.host || 'local', s.session);
+      setActiveTab('browse');
+    });
+    const chatBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Open Chat');
+    chatBtn.type = 'button';
+    chatBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openChat();
+    });
+    actions.appendChild(browseBtn);
+    actions.appendChild(chatBtn);
+    body.appendChild(actions);
+
+    details.appendChild(body);
+    return details;
+  }
+
   function renderFleet() {
     renderMergeQueueStrip();
 
-    const hostsMap = new Map();
-    const sessions = state.fleet.sessions || [];
-    for (const s of sessions) {
-      const host = s.host || 'local';
-      if (!hostsMap.has(host)) {
-        hostsMap.set(host, []);
-      }
-      hostsMap.get(host).push(s);
-    }
-
-    const unreachable = new Map();
-    for (const u of (state.fleet.unreachable_hosts || [])) {
-      unreachable.set(u.host, u.error || 'unreachable');
-      if (!hostsMap.has(u.host)) {
-        hostsMap.set(u.host, []);
-      }
-    }
+    const projects = normalizeFleetProjects(state.fleet);
+    const unreachable = (state.fleet && Array.isArray(state.fleet.unreachable_hosts)) ? state.fleet.unreachable_hosts : [];
 
     clearNode(dom.fleetHosts);
-    if (hostsMap.size === 0) {
+    if (projects.length === 0 && unreachable.length === 0) {
       dom.fleetHosts.appendChild(el('div', 'empty-state', 'No active BorderSquirrel sessions discovered.'));
       return;
     }
 
-    for (const [host, hostSessions] of hostsMap.entries()) {
-      const group = el('section', 'host-group');
+    for (const proj of projects) {
+      const projDetails = el('details', 'host-group fleet-project-group');
+      if (!state.fleetCollapsedProjects.has(proj.project)) {
+        projDetails.open = true;
+      }
+      projDetails.addEventListener('toggle', () => {
+        if (projDetails.open) {
+          state.fleetCollapsedProjects.delete(proj.project);
+        } else {
+          state.fleetCollapsedProjects.add(proj.project);
+        }
+      });
+
+      const hdr = el('summary', 'host-header fleet-project-header');
+      const left = el('div', 'fleet-project-title');
+      left.appendChild(el('span', 'fleet-project-name', proj.project));
+      if (proj.pm_session) {
+        left.appendChild(el('span', 'pill pill-subtle', `PM: ${proj.pm_session}`));
+      }
+      left.appendChild(el('span', 'fleet-project-counts', `${proj.session_count || proj.sessions.length} sess · ${proj.active_workers || 0}/${proj.total_workers || 0} workers`));
+      hdr.appendChild(left);
+      hdr.appendChild(el('span', sessionStateBadgeClass(proj.state), proj.state || 'idle'));
+      projDetails.appendChild(hdr);
+
+      const sessionsWrap = el('div', 'fleet-project-sessions');
+      for (const s of (proj.sessions || [])) {
+        sessionsWrap.appendChild(renderFleetSessionCard(s));
+      }
+      projDetails.appendChild(sessionsWrap);
+      dom.fleetHosts.appendChild(projDetails);
+    }
+
+    for (const u of unreachable) {
+      const group = el('section', 'host-group fleet-offline-host');
       const hdr = el('div', 'host-header');
-      hdr.appendChild(el('span', null, host));
-      const isOffline = unreachable.has(host);
-      hdr.appendChild(el('span', isOffline ? 'pill pill-danger' : 'pill pill-live', isOffline ? 'OFFLINE' : 'ONLINE'));
+      hdr.appendChild(el('span', null, u.host || 'remote'));
+      hdr.appendChild(el('span', 'pill pill-danger', 'OFFLINE'));
       group.appendChild(hdr);
-
-      if (isOffline) {
-        group.appendChild(el('div', 'card-summary', unreachable.get(host)));
-      }
-
-      for (const s of hostSessions) {
-        const stalledCount = countSessionStalled(s);
-        const isStalled = s.state === 'stalled' || Boolean(s.stalled) || stalledCount > 0;
-        const card = el('article', isStalled ? 'card session-card session-card-stalled' : 'card session-card');
-        card.tabIndex = 0;
-        card.setAttribute('role', 'button');
-        card.setAttribute('aria-label', `Open ${s.session} chat`);
-        const openChat = () => {
-          selectSession(s.host || 'local', s.session);
-          setActiveTab('chat');
-        };
-        card.addEventListener('click', openChat);
-        card.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') {
-            ev.preventDefault();
-            openChat();
-          }
-        });
-
-        const top = el('div', 'card-top');
-        const titleWrap = el('div', 'card-meta');
-        titleWrap.appendChild(el('span', 'session-name', s.session));
-        titleWrap.appendChild(el('span', 'pill pill-subtle', formatSessionRole(s.role)));
-        top.appendChild(titleWrap);
-        const stateLabel = s.state === 'stalled' ? 'STALLED' : (s.state || 'idle');
-        top.appendChild(el('span', sessionStateBadgeClass(s.state), stateLabel));
-        if (isStalled && s.state !== 'stalled') {
-          const badgeText = stalledCount > 0 ? `STALLED (${stalledCount})` : 'STALLED';
-          top.appendChild(el('span', 'pill pill-danger pill-stalled', badgeText));
-        }
-        card.appendChild(top);
-
-        const stats = el('div', 'session-stats');
-        stats.appendChild(el('span', 'stat-pill', `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} wait (${s.total_workers || 0})`));
-        if (stalledCount > 0) {
-          stats.appendChild(el('span', 'stat-pill stat-pill-stalled', `Stalled: ${stalledCount}`));
-        }
-        const prText = (typeof s.open_prs === 'number' && s.open_prs >= 0) ? String(s.open_prs) : '—';
-        stats.appendChild(el('span', 'stat-pill', `PRs: ${prText}`));
-        if (s.tests_status) {
-          const testLabel = s.tests_detail ? `${s.tests_status} (${s.tests_detail})` : s.tests_status;
-          stats.appendChild(el('span', 'stat-pill', `Tests: ${testLabel}`));
-        }
-        if (typeof s.context_pct === 'number' && s.context_pct >= 0) {
-          const ctxPill = el('span', 'stat-pill metric-bar');
-          ctxPill.appendChild(document.createTextNode(`Ctx ${Math.round(s.context_pct)}%`));
-          const prog = el('progress', 'metric-progress');
-          prog.max = 100;
-          prog.value = Math.min(100, Math.max(0, s.context_pct));
-          ctxPill.appendChild(prog);
-          stats.appendChild(ctxPill);
-        }
-        if (typeof s.cache_hit_pct === 'number' && s.cache_hit_pct >= 0) {
-          const cachePill = el('span', 'stat-pill metric-bar');
-          cachePill.appendChild(document.createTextNode(`Cache ${Math.round(s.cache_hit_pct)}%`));
-          const prog = el('progress', 'metric-progress');
-          prog.max = 100;
-          prog.value = Math.min(100, Math.max(0, s.cache_hit_pct));
-          cachePill.appendChild(prog);
-          stats.appendChild(cachePill);
-        }
-        card.appendChild(stats);
-
-        if (s.escalation || s.latest_status) {
-          card.appendChild(el('p', 'card-summary', s.escalation || s.latest_status));
-        }
-
-        const actions = el('div', 'card-actions');
-        const browseBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Browse Docs');
-        browseBtn.type = 'button';
-        browseBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          selectSession(s.host || 'local', s.session);
-          setActiveTab('browse');
-        });
-        const chatBtn = el('button', 'btn btn-ghost btn-sm card-actions-secondary', 'Open Chat');
-        chatBtn.type = 'button';
-        chatBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          openChat();
-        });
-        actions.appendChild(browseBtn);
-        actions.appendChild(chatBtn);
-        card.appendChild(actions);
-
-        group.appendChild(card);
-      }
-
+      group.appendChild(el('div', 'card-summary', u.error || 'unreachable'));
       dom.fleetHosts.appendChild(group);
     }
   }
@@ -914,6 +1046,51 @@
     await Promise.all([loadDocsList(), loadChatHistory()]);
   }
 
+  function classifyDocFolder(docPath) {
+    const p = String(docPath || '');
+    if (!p.includes('/')) {
+      return { key: 'root', label: 'Root', rel: p, order: 0 };
+    }
+    if (p.startsWith('docs/')) {
+      return { key: 'docs', label: 'Docs', rel: p.slice('docs/'.length), order: 1 };
+    }
+    if (p.startsWith('architecture/')) {
+      return { key: 'architecture', label: 'Architecture', rel: p.slice('architecture/'.length), order: 2 };
+    }
+    if (p.startsWith('security/')) {
+      return { key: 'security', label: 'Security', rel: p.slice('security/'.length), order: 3 };
+    }
+    if (p.startsWith('.bsq/contracts/')) {
+      return { key: 'contracts', label: 'Contracts', rel: p.slice('.bsq/contracts/'.length), order: 4 };
+    }
+    if (p.startsWith('.bsq/verdicts/')) {
+      return { key: 'verdicts', label: 'Verdicts', rel: p.slice('.bsq/verdicts/'.length), order: 5 };
+    }
+    const firstSlash = p.indexOf('/');
+    const top = firstSlash > 0 ? p.slice(0, firstSlash) : 'Other';
+    return { key: `other:${top}`, label: top, rel: firstSlash > 0 ? p.slice(firstSlash + 1) : p, order: 6 };
+  }
+
+  function groupDocsByFolder(docs) {
+    const groups = new Map();
+    for (const doc of docs || []) {
+      const info = classifyDocFolder(doc.path);
+      if (!groups.has(info.key)) {
+        groups.set(info.key, {
+          key: info.key,
+          label: info.label,
+          order: info.order,
+          items: [],
+        });
+      }
+      groups.get(info.key).items.push({ doc, rel: info.rel });
+    }
+    return Array.from(groups.values()).sort((a, b) => {
+      if (a.order !== b.order) return a.order - b.order;
+      return a.label.localeCompare(b.label);
+    });
+  }
+
   function renderBrowseQuickPills() {
     if (!dom.browseQuickPills) return;
     clearNode(dom.browseQuickPills);
@@ -921,8 +1098,10 @@
       dom.browseQuickPills.hidden = true;
       return;
     }
+    const rootDocs = state.docs.filter((d) => d.path && !d.path.includes('/'));
+    const quickDocs = (rootDocs.length > 0 ? rootDocs : state.docs).slice(0, 8);
     const activePath = state.activeDoc ? (state.activeDoc.path || '') : '';
-    for (const doc of state.docs) {
+    for (const doc of quickDocs) {
       const label = doc.path.split('/').pop() || doc.path;
       const pill = el('button', doc.path === activePath ? 'file-pill is-active' : 'file-pill', label);
       pill.type = 'button';
@@ -959,13 +1138,45 @@
         dom.browseList.appendChild(el('div', 'empty-state', 'No readable docs or contracts in this workspace.'));
         return;
       }
-      for (const doc of state.docs) {
-        const btn = el('button', 'doc-item');
-        btn.type = 'button';
-        btn.appendChild(el('span', null, doc.path));
-        btn.appendChild(el('span', 'doc-size', formatDocSize(doc.size)));
-        btn.addEventListener('click', () => openDoc(doc.path));
-        dom.browseList.appendChild(btn);
+      const folders = groupDocsByFolder(state.docs);
+      for (const folder of folders) {
+        const details = el('details', 'browse-folder');
+        const defaultOpen = folder.key === 'root' || folders.length <= 2;
+        const isCollapsed = state.browseCollapsedFolders.has(folder.key);
+        if (defaultOpen ? !isCollapsed : state.browseCollapsedFolders.has(`open:${folder.key}`)) {
+          details.open = true;
+        }
+        details.addEventListener('toggle', () => {
+          if (defaultOpen) {
+            if (details.open) {
+              state.browseCollapsedFolders.delete(folder.key);
+            } else {
+              state.browseCollapsedFolders.add(folder.key);
+            }
+          } else if (details.open) {
+            state.browseCollapsedFolders.add(`open:${folder.key}`);
+          } else {
+            state.browseCollapsedFolders.delete(`open:${folder.key}`);
+          }
+        });
+
+        const summary = el('summary', 'browse-folder-summary');
+        summary.appendChild(el('span', 'browse-folder-name', folder.label));
+        summary.appendChild(el('span', 'badge', String(folder.items.length)));
+        details.appendChild(summary);
+
+        const list = el('div', 'browse-folder-items');
+        for (const item of folder.items) {
+          const btn = el('button', 'doc-item');
+          btn.type = 'button';
+          btn.title = item.doc.path;
+          btn.appendChild(el('span', 'doc-item-path', item.rel));
+          btn.appendChild(el('span', 'doc-size', formatDocSize(item.doc.size)));
+          btn.addEventListener('click', () => openDoc(item.doc.path));
+          list.appendChild(btn);
+        }
+        details.appendChild(list);
+        dom.browseList.appendChild(details);
       }
     } catch (err) {
       dom.browseList.appendChild(el('div', 'empty-state', `Unable to load docs: ${err.message}`));
@@ -1660,10 +1871,23 @@
       dom.statsMeta.textContent = parts.join(' · ');
     }
 
-    if (dom.statsWarnings && Array.isArray(rep.warnings) && rep.warnings.length > 0) {
-      dom.statsWarnings.hidden = false;
-      for (const w of rep.warnings) {
-        dom.statsWarnings.appendChild(el('div', '', w));
+    if (dom.statsWarnings) {
+      const warnings = Array.isArray(rep.warnings) ? rep.warnings.filter(Boolean) : [];
+      const notices = [];
+      if (state.statsError) {
+        notices.push(`Refresh failed (${state.statsError}) — showing cached local telemetry.`);
+      }
+      if (warnings.length > 0) {
+        notices.push(`Partial / degraded data — showing local telemetry & cache (${warnings.length} notice${warnings.length === 1 ? '' : 's'}):`);
+        for (const w of warnings) {
+          notices.push(w);
+        }
+      }
+      if (notices.length > 0) {
+        dom.statsWarnings.hidden = false;
+        for (const msg of notices) {
+          dom.statsWarnings.appendChild(el('div', '', msg));
+        }
       }
     }
 
@@ -1924,7 +2148,16 @@
       return;
     }
     if (docs.length === 0) {
-      dom.govList.appendChild(el('div', 'empty-state', 'No governance documents match the current filters.'));
+      const hasFilter = Boolean(state.govRepo || state.govType || state.govStatus || state.govInferredOnly);
+      if (hasFilter) {
+        dom.govList.appendChild(el('div', 'empty-state', 'No governance documents match the current filters.'));
+      } else {
+        const empty = el('div', 'empty-state gov-empty-guidance');
+        empty.appendChild(el('strong', null, 'No governance documents found'));
+        empty.appendChild(el('p', null, 'Expected Markdown records under docs/requirements/functional, docs/requirements/non-functional, docs/decisions/adr, or docs/decisions/sdr.'));
+        empty.appendChild(el('p', null, 'Run `bsq backfill` in your repository to infer and scaffold FR, NFR, ADR, and SDR documents.'));
+        dom.govList.appendChild(empty);
+      }
       return;
     }
 

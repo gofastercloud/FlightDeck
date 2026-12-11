@@ -95,19 +95,20 @@ func (p DefaultGovernanceProvider) Repos(ctx context.Context, project string) ([
 		}
 	}
 
-	if len(repos) == 0 {
-		wd := strings.TrimSpace(p.Workdir)
-		if wd == "" {
-			if cwd, err := os.Getwd(); err == nil {
-				wd = cwd
-			} else {
-				wd = "."
-			}
+	wd := strings.TrimSpace(p.Workdir)
+	if wd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			wd = cwd
+		} else {
+			wd = "."
 		}
-		canon := canonicaliseGovernanceRoot(wd)
+	}
+	canonWD := canonicaliseGovernanceRoot(wd)
+	if !seenRoots[canonWD] && (len(repos) == 0 || hasGovernanceDirs(canonWD)) {
+		seenRoots[canonWD] = true
 		repos = append(repos, GovernanceRepo{
-			Name:    filepath.Base(canon),
-			RootDir: canon,
+			Name:    filepath.Base(canonWD),
+			RootDir: canonWD,
 		})
 	}
 
@@ -118,6 +119,16 @@ func (p DefaultGovernanceProvider) Repos(ctx context.Context, project string) ([
 		return repos[i].RootDir < repos[j].RootDir
 	})
 	return repos, nil
+}
+
+func hasGovernanceDirs(root string) bool {
+	for _, entry := range governanceDirToType {
+		p := filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(entry.prefix, "/")))
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicaliseGovernanceRoot(root string) string {
