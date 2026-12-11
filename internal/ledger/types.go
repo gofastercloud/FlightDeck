@@ -31,30 +31,34 @@ const (
 type EventType string
 
 const (
-	EventSessionStarted    EventType = "SESSION_STARTED"
-	EventWaveDispatched    EventType = "WAVE_DISPATCHED"
-	EventWorktreeCreated   EventType = "WORKTREE_CREATED"
-	EventBuilderHeartbeat  EventType = "BUILDER_HEARTBEAT"
-	EventCriticVerdict     EventType = "CRITIC_VERDICT"
-	EventMQEnqueued        EventType = "MQ_ENQUEUED"
-	EventPRMerged          EventType = "PR_MERGED"
-	EventPaneReset         EventType = "PANE_RESET"
-	EventEscalationOpened  EventType = "ESCALATION_OPENED"
-	EventApprovalOpened    EventType = "APPROVAL_OPENED"
-	EventApprovalResolved  EventType = "APPROVAL_RESOLVED"
-	EventSnapshotCompacted EventType = "SNAPSHOT_COMPACTED"
-	EventTurnCompleted     EventType = "TURN_COMPLETED"
-	EventWatchEvent        EventType = "WATCH_EVENT"
-	EventWatchDispatched   EventType = "WATCH_DISPATCHED"
-	EventOrderTriggered    EventType = "ORDER_TRIGGERED"
-	EventOrderCompleted    EventType = "ORDER_COMPLETED"
+	EventSessionStarted           EventType = "SESSION_STARTED"
+	EventWaveDispatched           EventType = "WAVE_DISPATCHED"
+	EventWorktreeCreated          EventType = "WORKTREE_CREATED"
+	EventBuilderHeartbeat         EventType = "BUILDER_HEARTBEAT"
+	EventCriticVerdict            EventType = "CRITIC_VERDICT"
+	EventMQEnqueued               EventType = "MQ_ENQUEUED"
+	EventPRMerged                 EventType = "PR_MERGED"
+	EventPaneReset                EventType = "PANE_RESET"
+	EventEscalationOpened         EventType = "ESCALATION_OPENED"
+	EventApprovalOpened           EventType = "APPROVAL_OPENED"
+	EventApprovalResolved         EventType = "APPROVAL_RESOLVED"
+	EventSnapshotCompacted        EventType = "SNAPSHOT_COMPACTED"
+	EventTurnCompleted            EventType = "TURN_COMPLETED"
+	EventWatchEvent               EventType = "WATCH_EVENT"
+	EventWatchDispatched          EventType = "WATCH_DISPATCHED"
+	EventOrderTriggered           EventType = "ORDER_TRIGGERED"
+	EventOrderCompleted           EventType = "ORDER_COMPLETED"
+	EventBranchDeleted            EventType = "BRANCH_DELETED"
+	EventWorktreeCleaned          EventType = "WORKTREE_CLEANED"
+	EventCleanupDeferred          EventType = "CLEANUP_DEFERRED"
+	EventCleanupThresholdExceeded EventType = "CLEANUP_THRESHOLD_EXCEEDED"
 )
 
 // UsageAttribution records token usage and estimated API-equivalent cost for
 // a ledger event across backends, providers, and credential modes.
 type UsageAttribution struct {
-	Backend          string `json:"backend"`                   // "agy" | "claude" | "acp"
-	Provider         string `json:"provider,omitempty"`        // "anthropic" | "vertex" | "google-ai" | "openrouter"
+	Backend          string `json:"backend"`            // "agy" | "claude" | "acp"
+	Provider         string `json:"provider,omitempty"` // "anthropic" | "vertex" | "google-ai" | "openrouter"
 	Model            string `json:"model"`
 	CredentialMode   string `json:"credential_mode,omitempty"` // "local_sub" | "byok" | "managed_router"
 	InputTokens      int64  `json:"input_tokens"`
@@ -230,22 +234,22 @@ type ApprovalResolvedPayload struct {
 
 // SnapshotState is the materialised state folded from ledger events.
 type SnapshotState struct {
-	SchemaVersion   int                        `json:"schema_version"`
-	LastSeq         uint64                     `json:"last_seq"`
-	CompactedAt     time.Time                  `json:"compacted_at,omitempty"`
-	Session         string                     `json:"session,omitempty"`
-	ActiveWave      string                     `json:"active_wave,omitempty"`
-	Worktrees       map[string]WorktreeState   `json:"worktrees,omitempty"`
-	LastVerdicts    map[string]json.RawMessage `json:"last_verdicts,omitempty"`
-	MQEnqueued      map[int]MQEntry            `json:"mq_enqueued,omitempty"`
-	MergedPRs       map[int]MergedPRInfo       `json:"merged_prs,omitempty"`
+	SchemaVersion     int                                `json:"schema_version"`
+	LastSeq           uint64                             `json:"last_seq"`
+	CompactedAt       time.Time                          `json:"compacted_at,omitempty"`
+	Session           string                             `json:"session,omitempty"`
+	ActiveWave        string                             `json:"active_wave,omitempty"`
+	Worktrees         map[string]WorktreeState           `json:"worktrees,omitempty"`
+	LastVerdicts      map[string]json.RawMessage         `json:"last_verdicts,omitempty"`
+	MQEnqueued        map[int]MQEntry                    `json:"mq_enqueued,omitempty"`
+	MergedPRs         map[int]MergedPRInfo               `json:"merged_prs,omitempty"`
 	OpenEscalations   map[string]EscalationInfo          `json:"open_escalations,omitempty"`
 	OpenApprovals     map[string]ApprovalInfo            `json:"open_approvals,omitempty"`
 	ResolvedApprovals map[string]ApprovalResolvedPayload `json:"resolved_approvals,omitempty"`
 	ApprovalRevision  uint64                             `json:"approval_revision,omitempty"`
 	PaneResets        map[string]int                     `json:"pane_resets,omitempty"`
-	ExpectedPanes   map[string]bool            `json:"expected_panes,omitempty"`
-	RecentEvents    []Envelope                 `json:"recent_events,omitempty"`
+	ExpectedPanes     map[string]bool                    `json:"expected_panes,omitempty"`
+	RecentEvents      []Envelope                         `json:"recent_events,omitempty"`
 }
 
 // TailResult is returned by Store.Tail for incremental FD-PM synchronisation.
