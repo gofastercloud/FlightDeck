@@ -489,7 +489,7 @@ func FormatFleetUnreadHookMessage(project string, msgs []FleetBoardMessage) stri
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[FlightDeck Fleet Board — %s unread messages]", project)
+	fmt.Fprintf(&b, "[BorderSquirrel Fleet Board — %s unread messages]", project)
 	for _, m := range msgs {
 		text := strings.TrimSpace(m.Text)
 		fmt.Fprintf(&b, "\n#%d %s -> %s: %s", m.Seq, m.From, m.To, text)
@@ -774,7 +774,7 @@ func RunFleetBoardDrawer(opts FleetBoardOptions) (string, error) {
 		if exe, err := os.Executable(); err == nil {
 			selfBin = exe
 		} else {
-			selfBin = "flightdeck"
+			selfBin = "bsq"
 		}
 	}
 

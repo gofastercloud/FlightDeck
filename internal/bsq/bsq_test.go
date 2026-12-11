@@ -776,7 +776,7 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(out1.Bytes()), &resp1); err != nil {
 		t.Fatalf("unmarshal working hook output %q: %v", out1.String(), err)
 	}
-	if !strings.Contains(resp1.SystemMessage, "[FlightDeck Fleet Board — Alpha unread messages]") ||
+	if !strings.Contains(resp1.SystemMessage, "[BorderSquirrel Fleet Board — Alpha unread messages]") ||
 		!strings.Contains(resp1.SystemMessage, "#1 FD-PM-Alpha -> FD-Core: start PR 1") ||
 		!strings.Contains(resp1.SystemMessage, "#3 FD-PM-Alpha -> @all: sync meeting") ||
 		strings.Contains(resp1.SystemMessage, "not for core") {
@@ -839,7 +839,7 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		t.Fatalf("expected injectSteps in PM session-start output: %s", outPM.String())
 	}
 	gotPM := pmResp.InjectSteps[0].SystemMessage.SystemMessage
-	if !strings.Contains(gotPM, "[FlightDeck Fleet Board — Alpha unread messages]") ||
+	if !strings.Contains(gotPM, "[BorderSquirrel Fleet Board — Alpha unread messages]") ||
 		!strings.Contains(gotPM, "#4 FD-Core -> FD-PM-Alpha: [done] PR #42 merged") {
 		t.Fatalf("expected unread Fleet Board message in PM session-start output:\n%s", gotPM)
 	}

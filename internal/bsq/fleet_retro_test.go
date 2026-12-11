@@ -830,3 +830,13 @@ func TestCollectFleetRetro_RemotePMRoleAdherenceViaRemoteClient(t *testing.T) {
 		t.Fatalf("expected remote PM to be flagged pm-spawned-workers, got flags=%v", report.Sessions[0].Flags)
 	}
 }
+
+func TestBuildRemoteRetroCommand_UsesBsqBinary(t *testing.T) {
+	cmd := buildRemoteRetroCommand("/srv/app", "agy", 5, true)
+	if !strings.HasPrefix(cmd, "bsq retro ") {
+		t.Fatalf("expected bsq retro prefix, got %q", cmd)
+	}
+	if strings.Contains(cmd, "flightdeck") {
+		t.Fatalf("must not invoke legacy flightdeck binary, got %q", cmd)
+	}
+}

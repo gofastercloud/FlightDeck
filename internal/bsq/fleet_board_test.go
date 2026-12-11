@@ -293,7 +293,7 @@ func TestRunFleetBoardDrawer(t *testing.T) {
 		Project: "Alpha",
 		Session: "FD-Core",
 		Drawer:  true,
-		SelfBin: "/usr/local/bin/flightdeck",
+		SelfBin: "/usr/local/bin/bsq",
 		Runner:  runner,
 		Out:     &out,
 	}); err != nil {
@@ -515,5 +515,17 @@ func TestFleetBoard_ENOENTvsPermissionError(t *testing.T) {
 		Out:      &out,
 	}); err == nil || !IsPermissionError(err) {
 		t.Fatalf("RunFleetBoard(EACCES) = %v, want permission error", err)
+	}
+}
+
+func TestFormatFleetUnreadHookMessage_UsesBorderSquirrelBanner(t *testing.T) {
+	got := FormatFleetUnreadHookMessage("Alpha", []FleetBoardMessage{
+		{Seq: 1, From: "BS-PM-Alpha", To: "BS-Core", Text: "check status"},
+	})
+	if !strings.HasPrefix(got, "[BorderSquirrel Fleet Board — Alpha unread messages]\n") {
+		t.Fatalf("unexpected banner in %q", got)
+	}
+	if strings.Contains(got, "FlightDeck") {
+		t.Fatalf("must not contain legacy FlightDeck banner: %q", got)
 	}
 }
