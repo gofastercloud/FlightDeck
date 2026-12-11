@@ -52,6 +52,9 @@ const (
 	EventWorktreeCleaned          EventType = "WORKTREE_CLEANED"
 	EventCleanupDeferred          EventType = "CLEANUP_DEFERRED"
 	EventCleanupThresholdExceeded EventType = "CLEANUP_THRESHOLD_EXCEEDED"
+	EventWorkerStalled            EventType = "WORKER_STALLED"
+	EventSwarmStalled             EventType = "SWARM_STALLED"
+	EventOrchestratorReset        EventType = "ORCHESTRATOR_RESET"
 )
 
 // UsageAttribution records token usage and estimated API-equivalent cost for

@@ -84,7 +84,7 @@ func TestRunReset_DefaultsToOrchestrator_AgyCoSYOLO(t *testing.T) {
 		Session:  "FD-Demo",
 		StateDir: stateDir,
 		HomeDir:  homeDir,
-		SelfBin:  "/usr/local/bin/flightdeck",
+		SelfBin:  "/usr/local/bin/bsq",
 		Runner:   runner,
 	})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestRunReset_ClaudeCoSAndPM(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset: %v", err)
@@ -196,7 +196,7 @@ func TestRunReset_ClaudeCoSAndPM(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset pm orchestrator: %v", err)
@@ -262,8 +262,8 @@ func TestRunReset_UtilityBlocks_NoFocus(t *testing.T) {
 				t.Errorf("utility block %s must spawn with --focus=false: %v", tc.block, flags)
 			}
 			for _, f := range flags {
-				if strings.HasPrefix(f, "FLIGHTDECK_RESET_BRIEFING=") {
-					t.Errorf("utility block %s must not inject FLIGHTDECK_RESET_BRIEFING: %v", tc.block, flags)
+				if strings.HasPrefix(f, "BSQ_RESET_BRIEFING=") || strings.HasPrefix(f, "FLIGHTDECK_RESET_BRIEFING=") {
+					t.Errorf("utility block %s must not inject BSQ_RESET_BRIEFING: %v", tc.block, flags)
 				}
 			}
 			if !slices.Contains(flags, "--label") || !slices.Contains(flags, tc.block) {
@@ -359,7 +359,7 @@ func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
 			Block:    "orchestrator",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 		}); err != nil {
 			t.Fatalf("RunReset agy pm: %v", err)
@@ -393,7 +393,7 @@ func TestRunReset_YoloPreservationAgyPMAndEnvOverride(t *testing.T) {
 			Session:  "FD-Legacy",
 			StateDir: stateDir,
 			HomeDir:  homeDir,
-			SelfBin:  "flightdeck",
+			SelfBin:  "bsq",
 			Runner:   runner,
 			Getenv: func(k string) string {
 				if k == "FLIGHTDECK_YOLO" {
@@ -424,6 +424,7 @@ func TestRunReset_Errors(t *testing.T) {
 	})
 
 	t.Run("missing session", func(t *testing.T) {
+		t.Setenv("BSQ_SESSION", "")
 		t.Setenv("FLIGHTDECK_SESSION", "")
 		err := RunReset(ResetOptions{})
 		if err == nil || !strings.Contains(err.Error(), "session name is required") {
@@ -500,7 +501,7 @@ func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
 		StateDir:     stateDir,
 		PortStateDir: portStateDir,
 		HomeDir:      homeDir,
-		SelfBin:      "flightdeck",
+		SelfBin:      "bsq",
 		Runner:       runner,
 		Reason:       "manual_reset",
 		WaveID:       "wave-3",
@@ -530,8 +531,8 @@ func TestRunReset_OrchestratorBriefingAndLedgerEvent(t *testing.T) {
 	}
 
 	flags, _ := splitCmdFromArgs(runner.spawnArgs)
-	if !slices.Contains(flags, "FLIGHTDECK_RESET_BRIEFING="+wantPath) {
-		t.Errorf("expected FLIGHTDECK_RESET_BRIEFING=%s in spawn flags: %v", wantPath, flags)
+	if !slices.Contains(flags, "BSQ_RESET_BRIEFING="+wantPath) {
+		t.Errorf("expected BSQ_RESET_BRIEFING=%s in spawn flags: %v", wantPath, flags)
 	}
 
 	// Second reset should increment attempt to #2 via ledger replay.
@@ -634,7 +635,7 @@ func TestRunReset_PGIDOrphanReap_ProtectsRexBlocks(t *testing.T) {
 		StateDir:     stateDir,
 		PortStateDir: portStateDir,
 		HomeDir:      homeDir,
-		SelfBin:      "flightdeck",
+		SelfBin:      "bsq",
 		Runner:       runner,
 		SkipBriefing: true,
 		Reaper: func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error) {
