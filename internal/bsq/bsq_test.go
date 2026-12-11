@@ -359,17 +359,52 @@ func TestRunHookGuard(t *testing.T) {
 	}
 }
 
+func clearBSQIsolationEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"BSQ_PORT_BASE",
+		"BSQ_PORT_STRIDE",
+		"BSQ_PORT_SLOT",
+		"BSQ_WORKTREE_SLOT",
+		"BSQ_PORT_HTTP",
+		"BSQ_PORT_MCP",
+		"BSQ_PORT_METRICS",
+		"BSQ_SCRATCH_DIR",
+		"BSQ_RUN_ID",
+		"BSQ_WORKTREE_ROOT",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
 func TestRunHookSessionStart(t *testing.T) {
-	// Outside FlightDeck -> {}
+	clearBSQIsolationEnv(t)
+	workdir := t.TempDir()
+
+	// Outside BorderSquirrel -> {}
 	var out bytes.Buffer
-	RunHook("session-start", strings.NewReader(`{}`), &out, "", func(string) string { return "" })
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &out, "", func(string) string { return "" }, hookDeps{workdir: workdir})
 	if strings.TrimSpace(out.String()) != "{}" {
-		t.Fatalf("expected empty JSON outside FlightDeck, got %q", out.String())
+		t.Fatalf("expected empty JSON outside BorderSquirrel, got %q", out.String())
 	}
 
-	// Inside FlightDeck orchestrator -> injects CoS systemMessage
+	// Remains hermetic even if cwd has .env.bsq and process env has BSQ_PORT_BASE/BSQ_SCRATCH_DIR
+	dirtyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirtyDir, ".env.bsq"), []byte("BSQ_PORT_BASE=20170\nBSQ_SCRATCH_DIR=/tmp/scratch\n"), 0o600); err != nil {
+		t.Fatalf("write .env.bsq: %v", err)
+	}
+	t.Chdir(dirtyDir)
+	t.Setenv("BSQ_PORT_BASE", "20170")
+	t.Setenv("BSQ_SCRATCH_DIR", "/tmp/scratch")
 	out.Reset()
-	RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &out, "", func(string) string { return "" }, hookDeps{workdir: workdir})
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("expected empty JSON with isolated workdir despite .env.bsq in cwd, got %q", out.String())
+	}
+
+	// Inside BorderSquirrel orchestrator -> injects CoS systemMessage
+	out.Reset()
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
 		switch k {
 		case "BSQ_ROLE":
 			return "orchestrator"
@@ -379,7 +414,7 @@ func TestRunHookSessionStart(t *testing.T) {
 			return "gemini-4-neon-high"
 		}
 		return ""
-	})
+	}, hookDeps{workdir: workdir})
 	if !strings.Contains(out.String(), `"injectSteps"`) || !strings.Contains(out.String(), `BSQ_ROLE=orchestrator is ACTIVE`) || !strings.Contains(out.String(), `FD-BlazeSSL`) {
 		t.Fatalf("expected SessionStart injectSteps with CoS identity, got %q", out.String())
 	}
@@ -500,6 +535,8 @@ func TestRunUpInvalidMergePolicy(t *testing.T) {
 }
 
 func TestRunHookSessionStartMergePolicy(t *testing.T) {
+	clearBSQIsolationEnv(t)
+	workdir := t.TempDir()
 	cases := []struct {
 		policy string
 		want   string
@@ -510,7 +547,7 @@ func TestRunHookSessionStartMergePolicy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		var out bytes.Buffer
-		RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
+		runHookWithDeps("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
 			switch k {
 			case "BSQ_ROLE":
 				return "orchestrator"
@@ -520,7 +557,7 @@ func TestRunHookSessionStartMergePolicy(t *testing.T) {
 				return tc.policy
 			}
 			return ""
-		})
+		}, hookDeps{workdir: workdir})
 		if !strings.Contains(out.String(), tc.want) {
 			t.Fatalf("policy=%q: expected %q in SessionStart output, got %q", tc.policy, tc.want, out.String())
 		}
@@ -652,8 +689,10 @@ func TestRunHookNativeOSC7501SkipsTTY(t *testing.T) {
 }
 
 func TestRunHookSessionStartYOLO(t *testing.T) {
+	clearBSQIsolationEnv(t)
+	workdir := t.TempDir()
 	var outYOLO bytes.Buffer
-	RunHook("session-start", strings.NewReader(`{}`), &outYOLO, "", func(k string) string {
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &outYOLO, "", func(k string) string {
 		switch k {
 		case "BSQ_ROLE":
 			return "orchestrator"
@@ -663,7 +702,7 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 			return "1"
 		}
 		return ""
-	})
+	}, hookDeps{workdir: workdir})
 	gotYOLO := outYOLO.String()
 	for _, want := range []string{
 		"Merge policy: yolo — YOLO MODE ACTIVE (BSQ_YOLO=1)",
@@ -683,7 +722,7 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 	}
 
 	var outNormal bytes.Buffer
-	RunHook("session-start", strings.NewReader(`{}`), &outNormal, "", func(k string) string {
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &outNormal, "", func(k string) string {
 		switch k {
 		case "BSQ_ROLE":
 			return "orchestrator"
@@ -691,7 +730,7 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 			return "FD-Normal"
 		}
 		return ""
-	})
+	}, hookDeps{workdir: workdir})
 	if strings.Contains(outNormal.String(), "YOLO MODE ACTIVE") {
 		t.Fatalf("did not expect YOLO directive when BSQ_YOLO is unset:\n%s", outNormal.String())
 	}
@@ -769,7 +808,7 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		return ""
 	}
 	var outPM bytes.Buffer
-	RunHook("session-start", strings.NewReader(`{}`), &outPM, "", envPM)
+	runHookWithDeps("session-start", strings.NewReader(`{}`), &outPM, "", envPM, hookDeps{workdir: t.TempDir()})
 	var pmResp struct {
 		InjectSteps []struct {
 			SystemMessage struct {
