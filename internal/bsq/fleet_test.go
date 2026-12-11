@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -119,6 +120,7 @@ func TestSessionMetaRoundTrip(t *testing.T) {
 }
 
 type fakeFleetRunner struct {
+	mu          sync.Mutex
 	hosts       []string
 	hostsErr    error
 	sessions    map[string][]RexSessionInfo
@@ -167,6 +169,8 @@ func (f *fakeFleetRunner) BlockMethod(host, session, blockID, method string) ([]
 }
 
 func (f *fakeFleetRunner) CapturePane(host, session, blockLabel string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key := host + "/" + session + "/" + blockLabel
 	if out, ok := f.captures[key]; ok {
 		return out, nil
@@ -182,6 +186,8 @@ func (f *fakeFleetRunner) FetchRemoteMeta(host string) (map[string]SessionMeta, 
 }
 
 func (f *fakeFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.sent = append(f.sent, fakeSentMessage{
 		host:    host,
 		session: session,
@@ -607,6 +613,9 @@ func TestFleetSend_CoSToPM(t *testing.T) {
 				{SessionID: "s:1", Label: "BS-Alpha"},
 				{SessionID: "s:2", Label: "BS-PM-Alpha"},
 			},
+		},
+		captures: map[string]string{
+			"local/BS-PM-Alpha/orchestrator": "> \n",
 		},
 	}
 
@@ -1139,6 +1148,9 @@ func TestFleetSend_AutoWake(t *testing.T) {
 			blockMethod: map[string][]byte{
 				"proxmox/BS-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"` + state + `","msg":"status"}]}`),
 			},
+			captures: map[string]string{
+				"proxmox/BS-Alpha/blk:orch": "> \n",
+			},
 		}
 		return runner, stateDir
 	}
@@ -1238,22 +1250,39 @@ func TestFleetSend_AutoWake(t *testing.T) {
 		})
 	}
 
-	t.Run("--wake forces wake even on working and non-dispatch", func(t *testing.T) {
-		runner, stateDir := newRunnerWithState("working")
+	t.Run("--wake defers on working session (zero-clobber) and wakes idle non-dispatch", func(t *testing.T) {
+		workingRunner, workingStateDir := newRunnerWithState("working")
 		if err := FleetSend(FleetSendOptions{
 			Project:   "Alpha",
 			Session:   "BS-Alpha",
 			From:      "BS-PM-Alpha",
 			Message:   "urgent ping without dispatch tag",
 			ForceWake: true,
-			Runner:    runner,
-			StateDir:  stateDir,
+			Runner:    workingRunner,
+			StateDir:  workingStateDir,
 			Getenv:    func(string) string { return "" },
 		}); err != nil {
-			t.Fatalf("FleetSend --wake: %v", err)
+			t.Fatalf("FleetSend --wake (working): %v", err)
 		}
-		if len(runner.sent) != 1 {
-			t.Fatalf("expected forced wake injection, got %d", len(runner.sent))
+		if len(workingRunner.sent) != 0 {
+			t.Fatalf("--wake must not clobber working session, got %+v", workingRunner.sent)
+		}
+
+		idleRunner, idleStateDir := newRunnerWithState("idle")
+		if err := FleetSend(FleetSendOptions{
+			Project:   "Alpha",
+			Session:   "BS-Alpha",
+			From:      "BS-PM-Alpha",
+			Message:   "urgent ping without dispatch tag",
+			ForceWake: true,
+			Runner:    idleRunner,
+			StateDir:  idleStateDir,
+			Getenv:    func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend --wake (idle): %v", err)
+		}
+		if len(idleRunner.sent) != 1 {
+			t.Fatalf("expected --wake to wake idle empty-prompt session on non-dispatch, got %d", len(idleRunner.sent))
 		}
 	})
 
@@ -1826,6 +1855,9 @@ func TestFleetSend_RemoteReplicationAckRetryAndNoRemoteEnvRead(t *testing.T) {
 					},
 				},
 			},
+			captures: map[string]string{
+				"hobby-pi/BS-Pi/orchestrator": "> \n",
+			},
 			ingestFn: func(host, session string, msg FleetBoardMessage) (FleetBoardAck, error) {
 				attempts++
 				if attempts < 3 {
@@ -1980,6 +2012,10 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 		},
 		views: map[string]rexViewResponse{
 			"local/BS-PM-alpha": makeMultiTabPMView(),
+		},
+		captures: map[string]string{
+			"local/BS-PM-alpha/blk:pm-orch":   "> \n",
+			"local/BS-PM-alpha/blk:repo-orch": "> \n",
 		},
 	}
 

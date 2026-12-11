@@ -2287,28 +2287,32 @@ func FleetSend(opts FleetSendOptions) error {
 		}
 	}
 
-	var shouldWake bool
-	switch {
-	case opts.ForceWake:
-		shouldWake = true
-	case opts.DisableWake:
-		shouldWake = false
-	default:
-		autoWake := ResolveBoolConfig(nil, workdir, EnvFleetAutoWake, DefaultFleetAutoWake, getenv)
-		isIdleOrWaiting := target.State == "idle" || target.State == "waiting"
-		if autoWake && isIdleOrWaiting && IsHighSignalFleetMessage(opts.Message) {
+	var wakeClaim fleetWakeClaimResult
+	shouldWake := false
+	if !opts.DisableWake {
+		autoWake := opts.ForceWake || (ResolveBoolConfig(nil, workdir, EnvFleetAutoWake, DefaultFleetAutoWake, getenv) && IsHighSignalFleetMessage(opts.Message))
+		if autoWake && isOrchestratorPromptReady(runner, target, rexSession, blockTarget) {
 			debounceStateDir := strings.TrimSpace(opts.StateDir)
 			if debounceStateDir == "" {
 				debounceStateDir = StateRootDir(getenv)
 			}
-			claimed, claimErr := TryClaimFleetWake(debounceStateDir, project, target.Session, posted.Seq, time.Now().UTC(), DefaultFleetWakeDebounce)
+			claim, claimErr := tryClaimFleetWakeLocked(
+				debounceStateDir,
+				project,
+				target.Session,
+				posted.Seq,
+				time.Now().UTC(),
+				DefaultFleetWakeDebounce,
+				DefaultFleetRewakeCooldown,
+				opts.ForceWake,
+			)
 			if claimErr != nil {
 				if IsPermissionError(claimErr) {
 					return claimErr
 				}
+			} else if claim.Claimed {
+				wakeClaim = claim
 				shouldWake = true
-			} else {
-				shouldWake = claimed
 			}
 		}
 	}
@@ -2316,6 +2320,7 @@ func FleetSend(opts FleetSendOptions) error {
 	if shouldWake {
 		wakePrompt := FormatFleetWakePrompt(posted)
 		if err := runner.SendToBlock(target.Host, rexSession, blockTarget, wakePrompt); err != nil {
+			rollbackFleetWakeClaim(wakeClaim)
 			return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
 		}
 	}

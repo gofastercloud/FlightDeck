@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -94,6 +95,39 @@ func fleetWakeDebouncePath(stateDir, project, session string) (string, error) {
 	), nil
 }
 
+var fleetWakeMu sync.Mutex
+
+type fleetWakeClaimResult struct {
+	Claimed   bool
+	HadPrev   bool
+	PrevState fleetWakeDebounceState
+	Path      string
+	Now       time.Time
+	Seq       int64
+}
+
+func withFleetWakeLock(path string, fn func() error) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create wake debounce directory: %w", err)
+	}
+	fleetWakeMu.Lock()
+	defer fleetWakeMu.Unlock()
+
+	lockFile, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return fmt.Errorf("open wake debounce lock: %w", err)
+	}
+	defer lockFile.Close()
+
+	if err := lockFleetWakeFile(lockFile); err != nil {
+		return fmt.Errorf("lock wake debounce file: %w", err)
+	}
+	defer unlockFleetWakeFile(lockFile)
+
+	return fn()
+}
+
 // TryClaimFleetWake records an auto-wake attempt for (project, session) under
 // stateDir/wake-debounce and returns false if a wake was already claimed within
 // window.
@@ -102,44 +136,226 @@ func TryClaimFleetWake(stateDir, project, session string, seq int64, now time.Ti
 }
 
 func tryClaimFleetWakeWithCooldown(stateDir, project, session string, seq int64, now time.Time, debounceWindow, rewakeCooldown time.Duration) (bool, error) {
+	res, err := tryClaimFleetWakeLocked(stateDir, project, session, seq, now, debounceWindow, rewakeCooldown, false)
+	return res.Claimed, err
+}
+
+func tryClaimFleetWakeLocked(stateDir, project, session string, seq int64, now time.Time, debounceWindow, rewakeCooldown time.Duration, bypassDebounce bool) (fleetWakeClaimResult, error) {
 	stateDir = strings.TrimSpace(stateDir)
 	if stateDir == "" {
 		stateDir = StateRootDir(os.Getenv)
 	}
 	path, err := fleetWakeDebouncePath(stateDir, project, session)
 	if err != nil {
-		return false, err
+		return fleetWakeClaimResult{}, err
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
 	}
 	if debounceWindow <= 0 {
 		debounceWindow = DefaultFleetWakeDebounce
 	}
 
-	raw, err := os.ReadFile(path)
-	if err == nil {
+	var res fleetWakeClaimResult
+	err = withFleetWakeLock(path, func() error {
 		var prev fleetWakeDebounceState
-		if jsonErr := json.Unmarshal(raw, &prev); jsonErr == nil && !prev.LastWakeAt.IsZero() {
-			elapsed := now.Sub(prev.LastWakeAt)
-			if elapsed < debounceWindow {
-				return false, nil
+		var hadPrev bool
+		raw, readErr := os.ReadFile(path)
+		if readErr == nil {
+			if jsonErr := json.Unmarshal(raw, &prev); jsonErr == nil && !prev.LastWakeAt.IsZero() {
+				hadPrev = true
+				if !bypassDebounce {
+					elapsed := now.Sub(prev.LastWakeAt)
+					if elapsed < debounceWindow {
+						return nil
+					}
+					if rewakeCooldown > 0 && seq > 0 && prev.LastSeq == seq && elapsed < rewakeCooldown {
+						return nil
+					}
+				}
 			}
-			if rewakeCooldown > 0 && seq > 0 && prev.LastSeq == seq && elapsed < rewakeCooldown {
-				return false, nil
-			}
+		} else if !os.IsNotExist(readErr) && !errors.Is(readErr, fs.ErrNotExist) {
+			return fmt.Errorf("read wake debounce state: %w", readErr)
 		}
-	} else if !os.IsNotExist(err) && !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("read wake debounce state: %w", err)
+
+		if writeErr := writeFleetWakeDebounceState(path, fleetWakeDebounceState{
+			LastWakeAt: now,
+			LastSeq:    seq,
+		}); writeErr != nil {
+			return writeErr
+		}
+		res = fleetWakeClaimResult{
+			Claimed:   true,
+			HadPrev:   hadPrev,
+			PrevState: prev,
+			Path:      path,
+			Now:       now,
+			Seq:       seq,
+		}
+		return nil
+	})
+	if err != nil {
+		return fleetWakeClaimResult{}, err
+	}
+	return res, nil
+}
+
+func rollbackFleetWakeClaim(claim fleetWakeClaimResult) {
+	if !claim.Claimed || strings.TrimSpace(claim.Path) == "" {
+		return
+	}
+	_ = withFleetWakeLock(claim.Path, func() error {
+		raw, err := os.ReadFile(claim.Path)
+		if err != nil {
+			return nil
+		}
+		var cur fleetWakeDebounceState
+		if err := json.Unmarshal(raw, &cur); err != nil {
+			return nil
+		}
+		if cur.LastSeq != claim.Seq || !cur.LastWakeAt.Equal(claim.Now) {
+			return nil
+		}
+		if claim.HadPrev {
+			return writeFleetWakeDebounceState(claim.Path, claim.PrevState)
+		}
+		if err := os.Remove(claim.Path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	})
+}
+
+func isSessionStateSafeToWake(state string) bool {
+	return state == "idle" || state == "waiting"
+}
+
+func isOrchestratorPromptReady(runner FleetRunner, target FleetSession, rexSession, blockTarget string) bool {
+	if !isSessionStateSafeToWake(target.State) || runner == nil {
+		return false
+	}
+	capOut, err := runner.CapturePane(target.Host, rexSession, blockTarget)
+	if err != nil {
+		return false
+	}
+	ok, _ := isOrchestratorPaneSafeToWake(capOut)
+	return ok
+}
+
+var activeTurnSpinnerRunes = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷◐◓◑◒"
+
+var activeTurnPhrases = []string{
+	"esc to interrupt",
+	"ctrl+c to interrupt",
+	"ctrl+c to cancel",
+	"thinking...",
+	"thinking…",
+	"generating...",
+	"generating…",
+	"streaming...",
+	"streaming…",
+	"running tool",
+	"working...",
+	"working…",
+}
+
+var promptMarkers = []string{">", "❯", "›"}
+
+func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
+	if strings.TrimSpace(paneOutput) == "" {
+		return false, "empty_capture"
+	}
+	rawLines := strings.Split(paneOutput, "\n")
+	var tail []string
+	for _, line := range rawLines {
+		trimmedRight := strings.TrimRight(strings.TrimSuffix(line, "\r"), " \t")
+		if strings.TrimSpace(trimmedRight) == "" {
+			continue
+		}
+		tail = append(tail, trimmedRight)
+	}
+	if len(tail) == 0 {
+		return false, "empty_capture"
+	}
+	const maxTailLines = 15
+	if len(tail) > maxTailLines {
+		tail = tail[len(tail)-maxTailLines:]
 	}
 
-	if err := writeFleetWakeDebounceState(path, fleetWakeDebounceState{
-		LastWakeAt: now.UTC(),
-		LastSeq:    seq,
-	}); err != nil {
-		return false, err
+	for _, line := range tail {
+		if strings.ContainsAny(line, activeTurnSpinnerRunes) {
+			return false, "active_turn_spinner"
+		}
+		lower := strings.ToLower(line)
+		for _, phrase := range activeTurnPhrases {
+			if strings.Contains(lower, phrase) {
+				return false, "active_turn_indicator"
+			}
+		}
 	}
-	return true, nil
+
+	inBoxBottom := false
+	sawBoxContent := false
+	for i := len(tail) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(tail[i])
+		if strings.HasPrefix(trimmed, "╰") || strings.HasPrefix(trimmed, "└") {
+			inBoxBottom = true
+			sawBoxContent = false
+			continue
+		}
+		if strings.HasPrefix(trimmed, "╭") || strings.HasPrefix(trimmed, "┌") {
+			inBoxBottom = false
+			sawBoxContent = false
+			continue
+		}
+
+		if inner, ok := stripBoxBorder(trimmed); ok {
+			if matched, empty := matchPromptMarker(inner); matched {
+				if !empty {
+					return false, "dirty_prompt"
+				}
+				if inBoxBottom && sawBoxContent {
+					return false, "dirty_multiline_prompt"
+				}
+				return true, "empty_prompt"
+			}
+			if inBoxBottom && inner != "" {
+				sawBoxContent = true
+			}
+			continue
+		}
+
+		if matched, empty := matchPromptMarker(trimmed); matched {
+			if !empty {
+				return false, "dirty_prompt"
+			}
+			return true, "empty_prompt"
+		}
+	}
+
+	return false, "no_idle_prompt"
+}
+
+func stripBoxBorder(line string) (string, bool) {
+	for _, border := range []string{"│", "┃"} {
+		if strings.HasPrefix(line, border) && strings.HasSuffix(line, border) && len(line) >= 2*len(border) {
+			inner := line[len(border) : len(line)-len(border)]
+			return strings.TrimSpace(inner), true
+		}
+	}
+	return "", false
+}
+
+func matchPromptMarker(trimmed string) (matched, empty bool) {
+	for _, marker := range promptMarkers {
+		if strings.HasPrefix(trimmed, marker) {
+			rest := strings.TrimSpace(trimmed[len(marker):])
+			return true, rest == ""
+		}
+	}
+	return false, false
 }
 
 func writeFleetWakeDebounceState(path string, state fleetWakeDebounceState) error {
@@ -266,7 +482,7 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 			result.Skipped++
 			continue
 		}
-		if s.State != "idle" && s.State != "waiting" {
+		if !isSessionStateSafeToWake(s.State) {
 			result.Skipped++
 			continue
 		}
@@ -307,7 +523,14 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 			continue
 		}
 
-		claimed, err := tryClaimFleetWakeWithCooldown(stateDir, sessionProject, s.Session, latest.Seq, now, debounceWindow, rewakeCooldown)
+		rexSession := s.RexSession()
+		blockTarget := resolveOrchestratorBlockTarget(runner, s, rexSession)
+		if !isOrchestratorPromptReady(runner, s, rexSession, blockTarget) {
+			result.Skipped++
+			continue
+		}
+
+		claim, err := tryClaimFleetWakeLocked(stateDir, sessionProject, s.Session, latest.Seq, now, debounceWindow, rewakeCooldown, false)
 		if err != nil {
 			if IsPermissionError(err) {
 				return result, err
@@ -315,15 +538,14 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", s.Session, err))
 			continue
 		}
-		if !claimed {
+		if !claim.Claimed {
 			result.Skipped++
 			continue
 		}
 
-		rexSession := s.RexSession()
-		blockTarget := resolveOrchestratorBlockTarget(runner, s, rexSession)
 		prompt := FormatFleetWakePrompt(latest)
 		if err := runner.SendToBlock(s.Host, rexSession, blockTarget, prompt); err != nil {
+			rollbackFleetWakeClaim(claim)
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", s.Session, err))
 			continue
 		}
