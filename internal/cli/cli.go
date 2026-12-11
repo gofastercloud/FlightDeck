@@ -48,7 +48,6 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
-	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
 
 func formatVersion(v string) string {
@@ -63,9 +62,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: bsq <subcommand> [flags] (compatibility symlink: flightdeck)
 
 Subcommands:
-  up       Launch the 4-pane BS-<repo> Rex workspace (or add tab to live BS-PM-<project>; 4-pane BS-PM-<project> with --pm; headless ACP with --runtime headless --backend acp)
+  up       Launch the 4-pane BS-<repo> Rex workspace (or add tab to live BS-PM-<project>; 4-pane BS-PM-<project> with --pm)
   down     Cleanly shut down a running project (BS-PM-<X> + member tabs + standalone sessions) or single session (--project <X>, --session <S>, --dry-run, --force)
-  acp      Execute a headless ACP v1 prompt session (--prompt "...", --workdir, --model, --env-file)
   promote  Convert a live BS-<repo> (or legacy FD-<repo>) session into a tab inside BS-PM-<project> (--project <X>, --session <S>, --yolo)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
@@ -138,24 +136,6 @@ func Main(argv []string, version string) int {
 			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
-		if parsed.Backend == bsq.BackendACP || (parsed.RuntimeName == runtime.RuntimeHeadless && strings.TrimSpace(parsed.Prompt) != "") {
-			return runHeadlessACP(context.Background(), headlessACPOptions{
-				Session:             parsed.Session,
-				Workdir:             parsed.Workdir,
-				Model:               parsed.CosModel,
-				ThoughtLevel:        parsed.ThoughtLevel,
-				Prompt:              parsed.Prompt,
-				ACPCommand:          parsed.ACPCmd,
-				EnvFile:             parsed.EnvFile,
-				GrantPath:           parsed.Grant,
-				MaxParallelBuilders: parsed.MaxParallelBuilders,
-				AuthMethodID:        parsed.AuthMethod,
-				Timeout:             parsed.Timeout,
-				AutoApprove:         parsed.AutoApprove || parsed.YOLO,
-				UseHeadlessPTY:      parsed.RuntimeName == runtime.RuntimeHeadless,
-				Getenv:              os.Getenv,
-			}, os.Stdout, os.Stderr)
-		}
 		project, err := bsq.ResolveProject(parsed.Project, parsed.Workdir, os.Getenv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
@@ -192,9 +172,6 @@ func Main(argv []string, version string) int {
 
 	case "down":
 		return runDownCmd(args, os.Stdout, os.Stderr)
-
-	case "acp":
-		return runACPSubcommand(args, os.Stdout, os.Stderr)
 
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
@@ -1163,9 +1140,6 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		fmt.Print(bsq.RenderFleetRetroWithOptions(report, bsq.FleetRetroRenderOptions{Verbose: *verbose}))
 
-	case "acp":
-		return runACPSubcommand(args, os.Stdout, os.Stderr)
-
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to BSQ_PROJECT or bsq.env)")
@@ -1683,16 +1657,7 @@ type parsedUpFlags struct {
 	Refresh             bool
 	Member              string
 	Backend             bsq.Backend
-	RuntimeName         string
-	Prompt              string
-	ACPCmd              string
-	EnvFile             string
-	AuthMethod          string
-	ThoughtLevel        string
-	Grant               string
 	MaxParallelBuilders int
-	Timeout             time.Duration
-	AutoApprove         bool
 	MergePolicy         bsq.MergePolicy
 	CosModel            string
 	CtoModel            string
@@ -1719,17 +1684,8 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 	forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
 	refreshFlag := fs.Bool("refresh", false, "safely bounce non-agent TUI panes (fleet/prs/issues/agents/tests) without disrupting active orchestrator panes")
 	memberFlag := fs.String("member", "", "summon a codified team roster member (including on_demand specialists) into BS-PM-<project>")
-	backendFlag := fs.String("backend", bsq.LookupEnv(getenv, "BSQ_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
-	runtimeFlag := fs.String("runtime", bsq.LookupEnv(getenv, bsq.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
-	promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
-	acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
-	envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
-	authMethodFlag := fs.String("auth-method", "", "explicit ACP authenticate methodId (defaults to BSQ_ACP_AUTH_METHOD or auto gemini-api-key)")
-	thoughtLevelFlag := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
-	grantFlag := fs.String("grant", "", "optional path to signed worktree-grant.json for headless ACP")
+	backendFlag := fs.String("backend", bsq.LookupEnv(getenv, "BSQ_BACKEND"), "agent backend: agy or claude (auto-detected if unset)")
 	maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
-	timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
-	autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
 	mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnv(getenv, "BSQ_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval")
 	cosModel := fs.String("cos-model", "", "model for interactive Chief of Staff pane")
 	ctoModel := fs.String("cto-model", "", "model for persistent CTO /swarm worker")
@@ -1804,10 +1760,6 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 	if err != nil {
 		return parsedUpFlags{}, err
 	}
-	runtimeName, err := bsq.ResolveRuntime(*runtimeFlag, workdir, getenv)
-	if err != nil {
-		return parsedUpFlags{}, err
-	}
 
 	return parsedUpFlags{
 		Session:             *session,
@@ -1818,16 +1770,7 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 		Refresh:             *refreshFlag,
 		Member:              member,
 		Backend:             backend,
-		RuntimeName:         runtimeName,
-		Prompt:              *promptFlag,
-		ACPCmd:              *acpCmdFlag,
-		EnvFile:             *envFileFlag,
-		AuthMethod:          *authMethodFlag,
-		ThoughtLevel:        *thoughtLevelFlag,
-		Grant:               *grantFlag,
 		MaxParallelBuilders: *maxParallelBuildersFlag,
-		Timeout:             *timeoutFlag,
-		AutoApprove:         *autoApproveFlag,
 		MergePolicy:         mergePolicy,
 		CosModel:            *cosModel,
 		CtoModel:            *ctoModel,
