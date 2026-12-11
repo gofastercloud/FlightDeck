@@ -29,7 +29,7 @@ threats:
     mitigation: >
       Constrain all ACP tool requests through NewGrantPolicyPermissionHandler
       (internal/acp/client.go:700-748), which evaluates every request against
-      flightdeck.EvaluatePolicy in-process and auto-denies out-of-scope actions
+      bsq.EvaluatePolicy in-process and auto-denies out-of-scope actions
       without forwarding to a human. Run Critics in read-only plan mode with
       disallowed write tools (internal/bsq/critic.go:618-658).
     residual_risk: Medium
@@ -85,21 +85,21 @@ threats:
     anchors:
       - internal/runtime/pty_linux.go:109-145
       - internal/runtime/pty_linux.go:377-379
-      - internal/runtime/env_filter.go:8-89
+      - internal/runtime/env_filter.go:8-88
       - internal/runtime/osc_tap.go:139-160
     description: >
       HeadlessPTYDriver.SpawnBlock launches agent processes in a new session with
       a controlling Linux PTY (Setsid and Setctty at internal/runtime/pty_linux.go:134-138)
       and constructs child environment variables via buildBlockEnv
       (internal/runtime/pty_linux.go:377-379) and buildBlockEnvFrom
-      (internal/runtime/env_filter.go:66-89). Malicious child output can emit
+      (internal/runtime/env_filter.go:65-88). Malicious child output can emit
       crafted OSC/CSI escape sequences to spoof approval prompts or corrupt
       terminal state captured by OSCTap (internal/runtime/osc_tap.go:139).
     mitigation: >
       Isolate child environments via filterBlockBaseEnv
-      (internal/runtime/env_filter.go:43-64) to an explicit allowlist of safe
+      (internal/runtime/env_filter.go:42-63) to an explicit allowlist of safe
       host keys (PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, TMPDIR, TZ,
-      SSH_AUTH_SOCK, and LC_/XDG_/BSQ_/FLIGHTDECK_ prefixes) plus
+      SSH_AUTH_SOCK, and LC_/XDG_/BSQ_ prefixes) plus
       session-scoped 0600 tmpfs secrets rather than inheriting host credentials.
       Sanitise all PTY excerpts through StripANSI and RedactSecrets before
       rendering in the web console or push notifications
@@ -128,7 +128,7 @@ threats:
     description: >
       Unbounded agent retries, standing orders fan-out, or crashed writes could
       exhaust host CPU/quota or leave truncated JSONL lines in
-      .flightdeck/ledger.jsonl, impairing auditability and recovery briefings.
+      .bsq/ledger.jsonl, impairing auditability and recovery briefings.
     mitigation: >
       Enforce per-order intervals and timeouts in RunOrders
       (internal/bsq/orders.go:55-75, 263), bound Critic turns with
@@ -169,3 +169,42 @@ threats:
       so builders cannot spawn peers, and require signed WorktreeGrant
       verification before any builder acts on dispatched work.
     residual_risk: Medium
+
+  - id: TM-ACP-006
+    title: Session/Project Path Traversal and Silent EPERM/EACCES Sandbox Masking
+    severity: High
+    stride:
+      - Tampering
+      - Denial of Service
+    owasp_agentic:
+      - ASI02
+      - ASI05
+    csa_maestro:
+      - Deployment & Infrastructure
+      - Security & Compliance
+    mitre_attack:
+      - T1083
+      - T1562.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/bsq/down.go:135-155
+      - internal/bsq/down.go:410-442
+      - internal/bsq/fleet_wake.go:64-85
+      - internal/bsq/perm_error.go:14-27
+      - internal/bsq/fleet.go:630-645
+    description: >
+      Session shutdown (bsq down) and event-driven fleet wake debounce derive
+      transient state file paths from session and project identifiers. Crafted
+      traversal segments could delete or overwrite arbitrary host files, while
+      silently swallowing local EPERM/EACCES sandbox failures as offline or empty
+      could bypass active-worker shutdown guards.
+    mitigation: >
+      validateDownSessionName (internal/bsq/down.go:410-419) and
+      fleetWakeDebouncePath (internal/bsq/fleet_wake.go:64-85) reject path
+      separators and dot-segments before resolving state files. IsPermissionError
+      (internal/bsq/perm_error.go:14-27), FleetReport.LocalError
+      (internal/bsq/fleet.go:630-645), and RunDown (internal/bsq/down.go:135-155)
+      surface local EPERM/EACCES failures explicitly (fail-closed) rather than
+      reporting an offline or empty fleet.
+    residual_risk: Low
