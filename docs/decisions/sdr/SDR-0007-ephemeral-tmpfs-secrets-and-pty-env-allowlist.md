@@ -21,7 +21,6 @@ threats:
   - "MITRE ATT&CK: T1552.001, T1059.004, T1055"
   - "MITRE ATLAS: AML.T0051.000"
 controls:
-  - "filterBlockBaseEnv stripping host environment variables down to an explicit safe allowlist"
   - "LoadSecretEnv verifying os.Lstat, syscall.O_NOFOLLOW, os.SameFile, and strict 0o600 file mode"
   - "SecretBundle JSON marshalling redacting all secret values"
 review_by: 2027-06-11
@@ -29,11 +28,10 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/runtime/env_filter.go:8-88"
-  - "internal/runtime/pty_linux.go:109-145"
   - "internal/bsq/secrets.go:140-153"
   - "internal/bsq/secrets.go:201-240"
   - "PR #183"
+  - "PR #289 (headless PTY runtime removed in Wave 1)"
 ---
 
 # SDR-0007: Ephemeral 0o600 Tmpfs Secret Mounts and Headless PTY Environment Allowlist
@@ -44,14 +42,13 @@ Headless Linux PTY blocks spawn child agent processes from the control-plane hos
 
 ## Decision
 
-Restrict child PTY environments to a minimal allowlist and harden ephemeral tmpfs secret loading against symlink races and accidental serialisation:
+Harden ephemeral tmpfs secret loading against symlink races and accidental serialisation (the headless Linux PTY runtime and its environment allowlist were subsequently retired in Wave 1 `#289`):
 
-1. **PTY environment allowlist:** `filterBlockBaseEnv` and `buildBlockEnvFrom` (`internal/runtime/env_filter.go:8-88`) strip host environment variables to an explicit safe allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `TMPDIR`, `TZ`, `SSH_AUTH_SOCK`, and `LC_`, `XDG_`, `BSQ_` prefixes) before spawning headless PTY blocks (`internal/runtime/pty_linux.go:109-145`).
-2. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:201-240`) verifies the target with `os.Lstat` (rejecting symlinks and non-regular files), opens with `syscall.O_NOFOLLOW`, re-checks `os.SameFile` against `fstat`, and rejects any file granting group or other permissions (`perm&0o077 != 0`).
-3. **Redacted secret serialisation:** `SecretBundle` (`internal/bsq/secrets.go:140-153`) redacts all secret values on JSON marshalling so diagnostic snapshots cannot leak raw tokens.
+1. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:201-240`) verifies the target with `os.Lstat` (rejecting symlinks and non-regular files), opens with `syscall.O_NOFOLLOW`, re-checks `os.SameFile` against `fstat`, and rejects any file granting group or other permissions (`perm&0o077 != 0`).
+2. **Redacted secret serialisation:** `SecretBundle` (`internal/bsq/secrets.go:140-153`) redacts all secret values on JSON marshalling so diagnostic snapshots cannot leak raw tokens.
 
 ## Consequences
 
-- **Positive:** Eliminates ambient credential inheritance into headless agent processes and prevents symlink-swap or log-serialisation exfiltration (`TM-ACP-003`, `TM-HCP-002`).
-- **Trade-offs:** Any intentional custom environment variable required by a headless child process must be passed explicitly via `extra` block configuration or prefixed with `BSQ_`.
-- **Verification:** Covered by `env_filter_test.go` and `secrets_test.go`, and tracked under `NFR-107`.
+- **Positive:** Prevents symlink-swap or log-serialisation exfiltration (`TM-HCP-002`).
+- **Trade-offs:** Secrets must be provisioned in strict `0o600` regular files under the runtime secret directory.
+- **Verification:** Covered by `secrets_test.go`, and tracked under `NFR-107`.

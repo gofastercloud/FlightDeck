@@ -20,7 +20,6 @@ confidence: high
 evidence:
   - "internal/bsq/grant.go:41-60"
   - "internal/bsq/policy.go:34-60"
-  - "internal/acp/client.go:1-50"
   - "internal/bsq/org_pack.go:23-45"
 ---
 
@@ -28,7 +27,7 @@ evidence:
 
 ## Requirement Statement
 
-BorderSquirrel MUST enforce role-based file-ownership and command-execution boundaries mechanically using host-signed HMAC-SHA256 `WorktreeGrant` manifests (`.bsq/worktree-grant.json`) evaluated in-process on every `PreToolUse` hook and ACP permission request.
+BorderSquirrel MUST enforce role-based file-ownership and command-execution boundaries mechanically using host-signed HMAC-SHA256 `WorktreeGrant` manifests (`.bsq/worktree-grant.json`) evaluated in-process on every `PreToolUse` hook.
 
 ## Functional Capabilities
 
@@ -39,8 +38,7 @@ BorderSquirrel MUST enforce role-based file-ownership and command-execution boun
    - `EvaluatePolicy` executes synchronously in-process with zero network calls across both `agy` and `claude` backends.
    - Missing, expired, tampered, or out-of-scope grants fail closed (`Allowed: false`) with a structured diagnostic `Reason`.
    - `cos`, `cto`, `critic`, and `pm` roles are prevented from mutating application source files; builders are confined to their granted globs within canonicalised `filepath.EvalSymlinks` worktree roots.
-3. **ACP Permission Bridge & Monotonic Org-Pack Overrides (`internal/acp/client.go:1-50`, `internal/bsq/org_pack.go:23-45`):**
-   - ACP v1 JSON-RPC 2.0 permission callbacks route through `EvaluatePolicy` so external coding backends obey identical containment rules.
+3. **Monotonic Org-Pack Overrides (`internal/bsq/org_pack.go:23-45`):**
    - Organisation packs (`--org-pack`) may monotonically tighten `ForbiddenGlobs` and `RequiredChecks` without allowing lower tiers to relax them.
 
 ## Acceptance Criteria

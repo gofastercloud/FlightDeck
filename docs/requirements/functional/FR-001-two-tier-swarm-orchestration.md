@@ -20,7 +20,6 @@ confidence: high
 evidence:
   - "internal/bsq/up.go:1-80"
   - "internal/bsq/team.go:20-60"
-  - "internal/bsq/specialist_lifecycle.go:15-79"
   - "PR #206"
   - "PR #213"
   - "PR #215"
@@ -40,8 +39,6 @@ BorderSquirrel (`bsq`) MUST coordinate multi-agent engineering through a strict 
 2. **Codified Project Team Rosters (`internal/bsq/team.go:20-60`):**
    - Repositories and projects declare ordered `TeamMember` entries via `BSQ_TEAM_*` configuration, specifying working directory, optional Acorn cartridge, launch mode (`always_on` or `on_demand`), model overrides, backend (`agy` or `claude`), YOLO mode, and merge policy.
    - `bsq up` defaults to launching the Pure PM host session (`BS-PM-<project>`) with `always_on` member tabs, supports idempotent restore of existing sessions, and summons individual on-demand members via `bsq up --member <name>`.
-3. **On-Demand Specialist Lifecycle (`internal/bsq/specialist_lifecycle.go:15-79`):**
-   - `SpecialistLifecycleController` listens for project milestones (`major_change`, `pre_minor_release`, `stage_resolved`, `specialist_done`) and drives the `idle → review_gate → documentation → completed` state machine to summon and cleanly retire `architect`, `security`, and `press` specialist tabs.
 
 ## Acceptance Criteria
 

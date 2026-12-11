@@ -22,7 +22,6 @@ evidence:
   - "internal/bsq/grant.go:41-60"
   - "internal/bsq/policy.go:34-60"
   - "internal/ledger/store.go:16-50"
-  - "internal/acp/client.go:1-50"
   - "PR #189"
 ---
 
@@ -34,7 +33,7 @@ Prompt-only instructions ("only edit files in `foo/`" or "never push to `main`")
 
 ## Decision
 
-1. **Host-Signed Mechanical Grants (`internal/bsq/grant.go:41-60`, `internal/bsq/policy.go:34-60`):** Bind every worktree to an HMAC-SHA256-signed `.bsq/worktree-grant.json` manifest verified in-process during `PreToolUse` hooks and ACP permission callbacks (`internal/acp/client.go:1-50`), failing closed whenever a grant is missing, expired, tampered, or out of glob scope.
+1. **Host-Signed Mechanical Grants (`internal/bsq/grant.go:41-60`, `internal/bsq/policy.go:34-60`):** Bind every worktree to an HMAC-SHA256-signed `.bsq/worktree-grant.json` manifest verified in-process during `PreToolUse` hooks, failing closed whenever a grant is missing, expired, tampered, or out of glob scope.
 2. **Crash-Durable JSONL Run Ledger (`internal/ledger/store.go:16-50`):** Persist operational events and human approvals in an append-only `.bsq/ledger.jsonl` store serialised with kernel `flock(2)` and `sync.Mutex`, using `FsyncAlways` by default, automatic torn-line repair on `Open`, and periodic snapshot compaction.
 
 ## Consequences
