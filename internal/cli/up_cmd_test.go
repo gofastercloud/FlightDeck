@@ -143,4 +143,33 @@ func TestParseUpFlags_Matrix(t *testing.T) {
 			t.Fatalf("unexpected headless ACP parsed flags: %+v", got)
 		}
 	})
+
+	t.Run("unset model CLI flags do not capture global BSQ_*_MODEL env", func(t *testing.T) {
+		modelEnv := func(k string) string {
+			switch k {
+			case "BSQ_COS_MODEL":
+				return "global-cos"
+			case "BSQ_CTO_MODEL":
+				return "global-cto"
+			case "BSQ_WORKER_MODEL":
+				return "global-worker"
+			}
+			return ""
+		}
+		got, err := parseUpFlags([]string{"--acorn", "threat-model"}, modelEnv)
+		if err != nil {
+			t.Fatalf("parseUpFlags: %v", err)
+		}
+		if got.CosModel != "" || got.CtoModel != "" || got.WorkerModel != "" {
+			t.Fatalf("expected unset CLI model flags to remain empty, got cos=%q cto=%q worker=%q", got.CosModel, got.CtoModel, got.WorkerModel)
+		}
+
+		explicit, err := parseUpFlags([]string{"--worker-model", "cli-worker"}, modelEnv)
+		if err != nil {
+			t.Fatalf("parseUpFlags explicit: %v", err)
+		}
+		if explicit.WorkerModel != "cli-worker" || explicit.CosModel != "" || explicit.CtoModel != "" {
+			t.Fatalf("unexpected explicit model flags: %+v", explicit)
+		}
+	})
 }

@@ -581,6 +581,96 @@ func TestLoadBackfillSpecValidation(t *testing.T) {
 	})
 }
 
+func TestManifestModelsParsingAndBuiltinDefaults(t *testing.T) {
+	t.Run("omitted models preserves backwards compatibility", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"legacy/acorn.json": {Data: []byte(`{"name":"legacy","version":"1.0.0"}`)},
+		}
+		a, err := Load("legacy", LoadOptions{BuiltinFS: fsys})
+		if err != nil {
+			t.Fatalf("Load(legacy) error = %v", err)
+		}
+		if a.Manifest.Models != nil {
+			t.Fatalf("expected nil Manifest.Models when omitted, got %+v", a.Manifest.Models)
+		}
+	})
+
+	t.Run("valid models fields parsed", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"custom/acorn.json": {Data: []byte(`{
+				"name": "custom",
+				"models": {
+					"cos": "Gemini 4 Neon (Medium)",
+					"cto": "gemini-4-neon-high",
+					"worker": "gemini-4-neon-medium",
+					"critic": "anthropic/claude-sonnet-4"
+				}
+			}`)},
+		}
+		a, err := Load("custom", LoadOptions{BuiltinFS: fsys})
+		if err != nil {
+			t.Fatalf("Load(custom) error = %v", err)
+		}
+		if a.Manifest.Models == nil {
+			t.Fatal("expected non-nil Manifest.Models")
+		}
+		if a.Manifest.Models.CoS != "Gemini 4 Neon (Medium)" ||
+			a.Manifest.Models.CTO != "gemini-4-neon-high" ||
+			a.Manifest.Models.Worker != "gemini-4-neon-medium" ||
+			a.Manifest.Models.Critic != "anthropic/claude-sonnet-4" {
+			t.Fatalf("unexpected Manifest.Models: %+v", a.Manifest.Models)
+		}
+	})
+
+	t.Run("unknown field inside models rejected", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"bad-field/acorn.json": {Data: []byte(`{
+				"name": "bad-field",
+				"models": {"pm": "gemini-4-neon-medium"}
+			}`)},
+		}
+		if _, err := Load("bad-field", LoadOptions{BuiltinFS: fsys}); err == nil {
+			t.Fatal("expected error for unknown field in models, got nil")
+		}
+	})
+
+	t.Run("built-in judgement-heavy acorns default to Neon and coding roles inherit", func(t *testing.T) {
+		opts := LoadOptions{XDGConfigHome: t.TempDir(), HomeDir: t.TempDir()}
+
+		for _, name := range []string{"software-architect", "threat-model", "press", "studio", "hostmaster"} {
+			a, err := Load(name, opts)
+			if err != nil {
+				t.Fatalf("Load(%q) error = %v", name, err)
+			}
+			if a.Manifest.Models == nil {
+				t.Fatalf("%s: expected non-nil Manifest.Models", name)
+			}
+			if !strings.Contains(a.Manifest.Models.Worker, "neon") {
+				t.Errorf("%s: worker model = %q, want neon default", name, a.Manifest.Models.Worker)
+			}
+			if !strings.Contains(a.Manifest.Models.Critic, "neon") {
+				t.Errorf("%s: critic model = %q, want neon default", name, a.Manifest.Models.Critic)
+			}
+		}
+
+		devops, err := Load("devops", opts)
+		if err != nil {
+			t.Fatalf("Load(devops) error = %v", err)
+		}
+		if devops.Manifest.Models == nil || devops.Manifest.Models.Worker != "" || devops.Manifest.Models.Critic == "" {
+			t.Fatalf("devops: expected empty worker (inherit) and non-empty critic, got %+v", devops.Manifest.Models)
+		}
+
+		webAgency, err := Load("web-agency", opts)
+		if err != nil {
+			t.Fatalf("Load(web-agency) error = %v", err)
+		}
+		if webAgency.Manifest.Models != nil {
+			t.Fatalf("web-agency: expected nil models (inherit global defaults), got %+v", webAgency.Manifest.Models)
+		}
+	})
+}
+
 func writeCartridge(t *testing.T, dir, manifest string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {

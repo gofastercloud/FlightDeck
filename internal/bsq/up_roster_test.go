@@ -536,3 +536,117 @@ func mustMarshalRosterView(t *testing.T, sessionID string, windows []rosterTestW
 	}
 	return out
 }
+
+func TestRunUp_MemberAcornModelPrecedence(t *testing.T) {
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	pmDir := filepath.Join(t.TempDir(), "pm-root")
+	secDir := filepath.Join(t.TempDir(), "sec-repo")
+	archDir := filepath.Join(t.TempDir(), "arch-repo")
+	for _, d := range []string{pmDir, secDir, archDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// sec has acorn=threat-model (no worker_model override) -> should get Neon worker, NOT global hydrogen!
+	// arch has acorn=software-architect AND worker_model=roster-worker -> roster beats acorn!
+	writeTestProjectEnv(t, homeDir, "alpha", strings.Join([]string{
+		"BSQ_TEAM_1='name=sec dir=" + secDir + " mode=on_demand acorn=threat-model'",
+		"BSQ_TEAM_2='name=arch dir=" + archDir + " mode=on_demand acorn=software-architect worker_model=roster-worker'",
+	}, "\n")+"\n")
+
+	globalEnv := func(k string) string {
+		if k == "BSQ_WORKER_MODEL" {
+			return "gemini-4-hydrogen-medium"
+		}
+		return ""
+	}
+
+	runner := &rosterFakeUpRunner{
+		sessions: []RexSessionInfo{{SessionID: "sess-pm-1", Label: "BS-PM-alpha"}},
+		views: map[string]rexViewResponse{
+			"BS-PM-alpha": mustMarshalRosterView(t, "sess-pm-1", []rosterTestWindow{{
+				WindowID: "win-pm",
+				Label:    "pm",
+				Blocks:   map[string]string{"blk-pm": "orchestrator"},
+			}}),
+		},
+	}
+
+	// 1. Summon sec: Acorn models.worker beats global BSQ_WORKER_MODEL.
+	if err := RunUp(UpOptions{
+		PM:       true,
+		Project:  "alpha",
+		Member:   "sec",
+		Workdir:  pmDir,
+		Backend:  BackendAgy,
+		HomeDir:  homeDir,
+		StateDir: stateDir,
+		Runner:   runner,
+		LookPath: func(string) (string, error) { return "/usr/bin/true", nil },
+		Getenv:   globalEnv,
+		Stdout:   &strings.Builder{},
+		Stderr:   &strings.Builder{},
+		InstallBackend: func(string, Backend) error {
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("RunUp(--member sec): %v", err)
+	}
+	secMeta, ok := ReadSessionMetaDir(stateDir)["BS-sec"]
+	if !ok || secMeta.WorkerModel != "gemini-4-neon-medium" {
+		t.Fatalf("sec meta WorkerModel = %q (ok=%v), want gemini-4-neon-medium", secMeta.WorkerModel, ok)
+	}
+
+	// 2. Summon arch: roster worker_model beats Acorn models.worker.
+	if err := RunUp(UpOptions{
+		PM:       true,
+		Project:  "alpha",
+		Member:   "arch",
+		Workdir:  pmDir,
+		Backend:  BackendAgy,
+		HomeDir:  homeDir,
+		StateDir: stateDir,
+		Runner:   runner,
+		LookPath: func(string) (string, error) { return "/usr/bin/true", nil },
+		Getenv:   globalEnv,
+		Stdout:   &strings.Builder{},
+		Stderr:   &strings.Builder{},
+		InstallBackend: func(string, Backend) error {
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("RunUp(--member arch): %v", err)
+	}
+	archMeta, ok := ReadSessionMetaDir(stateDir)["BS-arch"]
+	if !ok || archMeta.WorkerModel != "roster-worker" {
+		t.Fatalf("arch meta WorkerModel = %q (ok=%v), want roster-worker", archMeta.WorkerModel, ok)
+	}
+
+	// 3. Explicit CLI WorkerModel beats roster and Acorn.
+	if err := RunUp(UpOptions{
+		PM:          true,
+		Project:     "alpha",
+		Member:      "arch",
+		Workdir:     pmDir,
+		WorkerModel: "cli-worker",
+		Backend:     BackendAgy,
+		HomeDir:     homeDir,
+		StateDir:    stateDir,
+		Runner:      runner,
+		LookPath:    func(string) (string, error) { return "/usr/bin/true", nil },
+		Getenv:      globalEnv,
+		Stdout:      &strings.Builder{},
+		Stderr:      &strings.Builder{},
+		InstallBackend: func(string, Backend) error {
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("RunUp(--member arch --worker-model cli-worker): %v", err)
+	}
+	cliMeta, ok := ReadSessionMetaDir(stateDir)["BS-arch"]
+	if !ok || cliMeta.WorkerModel != "cli-worker" {
+		t.Fatalf("arch cli meta WorkerModel = %q (ok=%v), want cli-worker", cliMeta.WorkerModel, ok)
+	}
+}

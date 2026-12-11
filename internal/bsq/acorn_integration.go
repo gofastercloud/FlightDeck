@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
@@ -158,4 +159,98 @@ func loadAcornStandards(mode standards.Mode, a *acorn.Acorn, workdir, orgPackDir
 		return standards.LoadPublishingStandards(opts)
 	}
 	return standards.LoadCodingStandards(opts)
+}
+
+// AcornModelResolutionInput configures 4-tier role model resolution:
+//  1. Explicit CLI flag (--cos-model, --cto-model, --worker-model, --critic-model)
+//  2. Team-roster member override / repo bsq.env / project bsq.env
+//  3. Acorn manifest models.<role> default
+//  4. Global env defaults (BSQ_COS_MODEL, BSQ_CTO_MODEL, BSQ_WORKER_MODEL, BSQ_CRITIC_MODEL)
+//     and backend defaults
+type AcornModelResolutionInput struct {
+	ExplicitCos    string
+	ExplicitCto    string
+	ExplicitWorker string
+	ExplicitCritic string
+
+	RosterCos    string
+	RosterCto    string
+	RosterWorker string
+	RosterCritic string
+
+	Workdir string
+	Project string
+	HomeDir string
+	Acorn   *acorn.Acorn
+	Backend Backend
+	Getenv  func(string) string
+}
+
+// AcornResolvedModels holds the resolved per-role model identifiers.
+type AcornResolvedModels struct {
+	Cos    string
+	Cto    string
+	Worker string
+	Critic string
+}
+
+// ResolveAcornRoleModels resolves per-role model identifiers using the exact
+// 4-tier precedence order: explicit CLI flag > bsq.env / team-roster member >
+// Acorn manifest models.<role> > global BSQ_*_MODEL / backend default.
+func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
+	getenv := in.Getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	projectEnvPath := ResolveProjectEnvPath(in.Project, in.HomeDir, getenv)
+
+	resolveRole := func(explicit, roster, envKey, acornDefault, backendDefault string) string {
+		// 1. Explicit CLI flag
+		if v := strings.TrimSpace(explicit); v != "" {
+			return v
+		}
+		// 2. Team-roster member override / repo bsq.env / project bsq.env
+		if v := strings.TrimSpace(roster); v != "" {
+			return v
+		}
+		if strings.TrimSpace(in.Workdir) != "" {
+			if v := ReadRepoEnvKey(in.Workdir, envKey); v != "" {
+				return v
+			}
+		}
+		if projectEnvPath != "" {
+			if v := ReadEnvFileKey(projectEnvPath, envKey); v != "" {
+				return v
+			}
+		}
+		// 3. Acorn manifest models.<role> default
+		if v := strings.TrimSpace(acornDefault); v != "" {
+			return v
+		}
+		// 4. Global defaults (BSQ_*_MODEL -> backend default)
+		if v := LookupEnv(getenv, envKey); v != "" {
+			return v
+		}
+		return backendDefault
+	}
+
+	var acornCos, acornCto, acornWorker, acornCritic string
+	if in.Acorn != nil && in.Acorn.Manifest.Models != nil {
+		acornCos = in.Acorn.Manifest.Models.CoS
+		acornCto = in.Acorn.Manifest.Models.CTO
+		acornWorker = in.Acorn.Manifest.Models.Worker
+		acornCritic = in.Acorn.Manifest.Models.Critic
+	}
+
+	var defCos, defCto, defWorker string
+	if in.Backend != "" {
+		defCos, defCto, defWorker = DefaultModelsForBackend(in.Backend)
+	}
+
+	return AcornResolvedModels{
+		Cos:    resolveRole(in.ExplicitCos, in.RosterCos, "BSQ_COS_MODEL", acornCos, defCos),
+		Cto:    resolveRole(in.ExplicitCto, in.RosterCto, "BSQ_CTO_MODEL", acornCto, defCto),
+		Worker: resolveRole(in.ExplicitWorker, in.RosterWorker, "BSQ_WORKER_MODEL", acornWorker, defWorker),
+		Critic: resolveRole(in.ExplicitCritic, in.RosterCritic, EnvCriticModel, acornCritic, ""),
+	}
 }

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Infrastructure-as-Code, CI/CD, container hardening, developer platform deployment, and SRE rollback guardrails with a blind SRE & Security Critic.",
   "artifact_mode": "code",
+  "models": {
+    "critic": "gemini-4-neon-high"
+  },
   "grant_defaults": {
     "read_only_repo": false,
     "allowed_write_globs": [

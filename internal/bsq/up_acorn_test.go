@@ -255,3 +255,106 @@ func TestRunUpWithAcornSyncsSkillsAndFailsOnMissing(t *testing.T) {
 		t.Fatalf("orchEnv[%s] = %q, want proof-kit", EnvAcorn, orchEnv[EnvAcorn])
 	}
 }
+
+func TestRunUp_AcornModelPrecedenceStandaloneAndMember(t *testing.T) {
+	globalEnv := func(k string) string {
+		switch k {
+		case "BSQ_WORKER_MODEL":
+			return "gemini-4-hydrogen-medium"
+		case "BSQ_CTO_MODEL":
+			return "global-cto"
+		case "BSQ_COS_MODEL":
+			return "global-cos"
+		}
+		return ""
+	}
+
+	t.Run("standalone --acorn threat-model uses Neon worker over global BSQ_WORKER_MODEL", func(t *testing.T) {
+		workdir := filepath.Join(t.TempDir(), "repo-standalone")
+		if err := os.MkdirAll(workdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runner := &acornTestUpRunner{}
+		err := RunUp(UpOptions{
+			Standalone: true,
+			Session:    "BS-acorn-model-1",
+			Workdir:    workdir,
+			Acorn:      "threat-model",
+			Backend:    BackendAgy,
+			HomeDir:    t.TempDir(),
+			StateDir:   t.TempDir(),
+			Runner:     runner,
+			LookPath:   func(string) (string, error) { return "/usr/bin/true", nil },
+			Getenv:     globalEnv,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+			InstallBackend: func(string, Backend) error {
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunUp: %v", err)
+		}
+		var req RexSessionCreateRequest
+		if err := json.Unmarshal(runner.createdPayload, &req); err != nil {
+			t.Fatalf("unmarshal session.create: %v", err)
+		}
+		orchEnv := findBlockEnv(t, req, "orchestrator")
+		if orchEnv["BSQ_WORKER_MODEL"] != "gemini-4-neon-medium" {
+			t.Fatalf("BSQ_WORKER_MODEL = %q, want gemini-4-neon-medium", orchEnv["BSQ_WORKER_MODEL"])
+		}
+		if orchEnv["BSQ_CTO_MODEL"] != "gemini-4-neon-high" {
+			t.Fatalf("BSQ_CTO_MODEL = %q, want gemini-4-neon-high", orchEnv["BSQ_CTO_MODEL"])
+		}
+		if orchEnv[EnvCriticModel] != "gemini-4-neon-high" {
+			t.Fatalf("%s = %q, want gemini-4-neon-high", EnvCriticModel, orchEnv[EnvCriticModel])
+		}
+		// CoS is omitted on threat-model, so it inherits global BSQ_COS_MODEL.
+		if orchEnv["BSQ_COS_MODEL"] != "global-cos" {
+			t.Fatalf("BSQ_COS_MODEL = %q, want global-cos", orchEnv["BSQ_COS_MODEL"])
+		}
+	})
+
+	t.Run("standalone bsq.env beats acorn default and explicit CLI beats both", func(t *testing.T) {
+		workdir := filepath.Join(t.TempDir(), "repo-env-override")
+		if err := os.MkdirAll(workdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_WORKER_MODEL=env-worker\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runner := &acornTestUpRunner{}
+		err := RunUp(UpOptions{
+			Standalone: true,
+			Session:    "BS-acorn-model-2",
+			Workdir:    workdir,
+			Acorn:      "threat-model",
+			CtoModel:   "cli-cto",
+			Backend:    BackendAgy,
+			HomeDir:    t.TempDir(),
+			StateDir:   t.TempDir(),
+			Runner:     runner,
+			LookPath:   func(string) (string, error) { return "/usr/bin/true", nil },
+			Getenv:     globalEnv,
+			Stdout:     &strings.Builder{},
+			Stderr:     &strings.Builder{},
+			InstallBackend: func(string, Backend) error {
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunUp: %v", err)
+		}
+		var req RexSessionCreateRequest
+		if err := json.Unmarshal(runner.createdPayload, &req); err != nil {
+			t.Fatalf("unmarshal session.create: %v", err)
+		}
+		orchEnv := findBlockEnv(t, req, "orchestrator")
+		if orchEnv["BSQ_WORKER_MODEL"] != "env-worker" {
+			t.Fatalf("BSQ_WORKER_MODEL = %q, want env-worker (bsq.env must beat acorn)", orchEnv["BSQ_WORKER_MODEL"])
+		}
+		if orchEnv["BSQ_CTO_MODEL"] != "cli-cto" {
+			t.Fatalf("BSQ_CTO_MODEL = %q, want cli-cto (CLI must beat acorn & env)", orchEnv["BSQ_CTO_MODEL"])
+		}
+	})
+}

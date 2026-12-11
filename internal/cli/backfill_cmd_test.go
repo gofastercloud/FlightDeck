@@ -139,6 +139,12 @@ func TestRunBackfillSubcommand_EndToEnd(t *testing.T) {
 	if !strings.Contains(plan.Instruction, "source: backfill") {
 		t.Errorf("expected provenance in instruction, got: %s", plan.Instruction)
 	}
+	if plan.WorkerModel != "gemini-4-neon-medium" || plan.CriticModel != "gemini-4-neon-high" {
+		t.Errorf("expected Neon defaults on software-architect backfill plan, got worker=%q critic=%q", plan.WorkerModel, plan.CriticModel)
+	}
+	if !strings.Contains(plan.Instruction, "## Target Models") {
+		t.Errorf("expected ## Target Models section in instruction, got: %s", plan.Instruction)
+	}
 }
 
 func TestMain_BackfillDispatch(t *testing.T) {

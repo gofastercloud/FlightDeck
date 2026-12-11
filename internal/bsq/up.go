@@ -191,6 +191,9 @@ type UpOptions struct {
 	Stderr                io.Writer
 	InstallBackend        func(selfBin string, backend Backend) error
 	loadedAcorn           *acorn.Acorn
+	explicitCosModel      string
+	explicitCtoModel      string
+	explicitWorkerModel   string
 }
 
 // BackendDetectOptions configures ResolveUpBackend for testable backend
@@ -648,6 +651,15 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		}
 		agentsEnv[EnvAcorn] = acornName
 		if ac != nil {
+			if criticModel := ResolveAcornRoleModels(AcornModelResolutionInput{
+				Workdir: absDir,
+				Project: opts.Project,
+				HomeDir: opts.HomeDir,
+				Acorn:   ac,
+				Getenv:  opts.Getenv,
+			}).Critic; criticModel != "" {
+				orchEnv[EnvCriticModel] = criticModel
+			}
 			if len(ac.Manifest.Runtime.WatchdogActiveProcs) > 0 {
 				baseProcs := ResolveStringConfig("", absDir, EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, opts.Getenv)
 				mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs)
@@ -778,6 +790,15 @@ func RunUp(opts UpOptions) error {
 		opts.Role = "pm"
 	}
 
+	if opts.explicitCosModel == "" {
+		opts.explicitCosModel = strings.TrimSpace(opts.CosModel)
+	}
+	if opts.explicitCtoModel == "" {
+		opts.explicitCtoModel = strings.TrimSpace(opts.CtoModel)
+	}
+	if opts.explicitWorkerModel == "" {
+		opts.explicitWorkerModel = strings.TrimSpace(opts.WorkerModel)
+	}
 	opts = applyProjectEnvDefaults(opts, absDir, getenv)
 	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
@@ -943,20 +964,6 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	defCos, defCto, defWorker := DefaultModelsForBackend(backend)
-	cosModel := opts.CosModel
-	if cosModel == "" {
-		cosModel = defCos
-	}
-	ctoModel := opts.CtoModel
-	if ctoModel == "" {
-		ctoModel = defCto
-	}
-	workerModel := opts.WorkerModel
-	if workerModel == "" {
-		workerModel = defWorker
-	}
-
 	maxParallelBuilders := opts.MaxParallelBuilders
 
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
@@ -992,6 +999,21 @@ func RunUp(opts UpOptions) error {
 		}
 		opts.loadedAcorn = ac
 	}
+
+	resolvedModels := ResolveAcornRoleModels(AcornModelResolutionInput{
+		ExplicitCos:    opts.CosModel,
+		ExplicitCto:    opts.CtoModel,
+		ExplicitWorker: opts.WorkerModel,
+		Workdir:        absDir,
+		Project:        opts.Project,
+		HomeDir:        home,
+		Acorn:          opts.loadedAcorn,
+		Backend:        backend,
+		Getenv:         getenv,
+	})
+	cosModel := resolvedModels.Cos
+	ctoModel := resolvedModels.Cto
+	workerModel := resolvedModels.Worker
 
 	if !opts.PM {
 		if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
@@ -1200,9 +1222,24 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 		return ""
 	}
 
-	opts.CosModel = fallback(opts.CosModel, "BSQ_COS_MODEL")
-	opts.CtoModel = fallback(opts.CtoModel, "BSQ_CTO_MODEL")
-	opts.WorkerModel = fallback(opts.WorkerModel, "BSQ_WORKER_MODEL")
+	modelFallback := func(explicit, envKey string) string {
+		if v := strings.TrimSpace(explicit); v != "" {
+			return v
+		}
+		if v := ReadRepoEnvKey(absDir, envKey); v != "" {
+			return v
+		}
+		if projectEnvPath != "" {
+			if v := ReadEnvFileKey(projectEnvPath, envKey); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+
+	opts.CosModel = modelFallback(opts.CosModel, "BSQ_COS_MODEL")
+	opts.CtoModel = modelFallback(opts.CtoModel, "BSQ_CTO_MODEL")
+	opts.WorkerModel = modelFallback(opts.WorkerModel, "BSQ_WORKER_MODEL")
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir == "" && projectEnvPath != "" {
 		if v := ReadEnvFileKey(projectEnvPath, EnvOrgPackDir); v != "" {
@@ -1369,19 +1406,6 @@ func createTeamTab(
 	if tabOpts.Backend != "" {
 		tabBackend = tabOpts.Backend
 	}
-	defCos, defCto, defWorker := DefaultModelsForBackend(tabBackend)
-	cosModel := tabOpts.CosModel
-	if cosModel == "" {
-		cosModel = defCos
-	}
-	ctoModel := tabOpts.CtoModel
-	if ctoModel == "" {
-		ctoModel = defCto
-	}
-	workerModel := tabOpts.WorkerModel
-	if workerModel == "" {
-		workerModel = defWorker
-	}
 
 	home := resolveTeamHomeDir(tabOpts.HomeDir)
 	xdgConfigHome := getenv("XDG_CONFIG_HOME")
@@ -1410,6 +1434,24 @@ func createTeamTab(
 		}
 		tabOpts.loadedAcorn = ac
 	}
+
+	tabModels := ResolveAcornRoleModels(AcornModelResolutionInput{
+		ExplicitCos:    parentOpts.explicitCosModel,
+		ExplicitCto:    parentOpts.explicitCtoModel,
+		ExplicitWorker: parentOpts.explicitWorkerModel,
+		RosterCos:      member.CosModel,
+		RosterCto:      member.CtoModel,
+		RosterWorker:   member.WorkerModel,
+		Workdir:        member.Dir,
+		Project:        parentOpts.Project,
+		HomeDir:        home,
+		Acorn:          tabOpts.loadedAcorn,
+		Backend:        tabBackend,
+		Getenv:         getenv,
+	})
+	cosModel := tabModels.Cos
+	ctoModel := tabModels.Cto
+	workerModel := tabModels.Worker
 
 	tabSession := strings.TrimSpace(member.Name)
 	if !IsManagedSessionName(tabSession) {

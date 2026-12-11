@@ -17,8 +17,10 @@ func backfillUsage(w io.Writer) {
 Flags:
   --acorn <name>      Acorn cartridge name (defaults to BSQ_ACORN / .bsq.env)
   --workdir <dir>     Target repository directory (default .)
-  --org-pack <dir>    Optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)
-  --session <name>    Optional live Rex session to dispatch instruction into
+  --org-pack <dir>      Optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)
+  --worker-model <id>   Override target worker/builder model for CTO delegation
+  --critic-model <id>   Override target critic model for CTO review delegation
+  --session <name>      Optional live Rex session to dispatch instruction into
   --dry-run           Print rendered declarative instruction without dispatching
   --json              Emit structured JSON payload`)
 }
@@ -47,6 +49,8 @@ func runBackfillSubcommandWithRunner(
 	acornFlag := fs.String("acorn", "", "Acorn cartridge name")
 	workdirFlag := fs.String("workdir", ".", "target repository directory")
 	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory")
+	workerModelFlag := fs.String("worker-model", "", "override target worker/builder model")
+	criticModelFlag := fs.String("critic-model", "", "override target critic model")
 	sessionFlag := fs.String("session", "", "optional live Rex session to dispatch instruction into")
 	dryRunFlag := fs.Bool("dry-run", false, "print rendered declarative instruction without dispatching")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON payload")
@@ -65,13 +69,15 @@ func runBackfillSubcommandWithRunner(
 	}
 
 	opts := bsq.BackfillOptions{
-		Acorn:      strings.TrimSpace(*acornFlag),
-		Workdir:    strings.TrimSpace(*workdirFlag),
-		OrgPackDir: strings.TrimSpace(*orgPackFlag),
-		Session:    strings.TrimSpace(*sessionFlag),
-		DryRun:     *dryRunFlag,
-		JSON:       *jsonFlag,
-		Getenv:     os.Getenv,
+		Acorn:       strings.TrimSpace(*acornFlag),
+		Workdir:     strings.TrimSpace(*workdirFlag),
+		OrgPackDir:  strings.TrimSpace(*orgPackFlag),
+		WorkerModel: strings.TrimSpace(*workerModelFlag),
+		CriticModel: strings.TrimSpace(*criticModelFlag),
+		Session:     strings.TrimSpace(*sessionFlag),
+		DryRun:      *dryRunFlag,
+		JSON:        *jsonFlag,
+		Getenv:      os.Getenv,
 	}
 
 	if _, err := runner(opts, stdout); err != nil {

@@ -643,6 +643,24 @@ func decodeStrictNameHint(raw []byte, out *string) error {
 }
 
 func checkManifestSecurity(m Manifest, addBlocking func(code, relPath, msg string)) {
+	if m.Models != nil {
+		for _, entry := range []struct {
+			role string
+			val  string
+		}{
+			{role: "cos", val: m.Models.CoS},
+			{role: "cto", val: m.Models.CTO},
+			{role: "worker", val: m.Models.Worker},
+			{role: "critic", val: m.Models.Critic},
+		} {
+			if entry.val == "" {
+				continue
+			}
+			if err := ValidateModelIdentifier(entry.val); err != nil {
+				addBlocking("invalid_model", "acorn.json", fmt.Sprintf("models.%s: %v", entry.role, err))
+			}
+		}
+	}
 	for _, g := range m.GrantDefaults.AllowedWriteGlobs {
 		if isCredentialPathGlob(g) {
 			addBlocking("credential_glob_forbidden", "acorn.json", fmt.Sprintf("grant_defaults.allowed_write_globs must not target credential path %q", g))
