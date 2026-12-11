@@ -56,6 +56,14 @@
     summaryProject: '',
     summaryLimit: 10,
     lastNonStatsTab: 'inbox',
+    govRepo: '',
+    govType: '',
+    govStatus: '',
+    govInferredOnly: false,
+    govInventory: null,
+    govActiveDoc: null,
+    govLoading: false,
+    govError: null,
   };
 
   const dom = {};
@@ -1091,7 +1099,7 @@
         continue;
       }
 
-      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      const heading = /^(#{1,6})\s+(.+)$/.exec(line);
       if (heading) {
         const h = el(`h${heading[1].length}`);
         appendInlineMarkdown(h, heading[2]);
@@ -1349,7 +1357,7 @@
 
   function setActiveTab(tab) {
     state.activeTab = tab;
-    if (tab !== 'stats') {
+    if (tab !== 'stats' && tab !== 'governance') {
       state.lastNonStatsTab = tab;
     }
     if (tab !== 'chat') {
@@ -1364,12 +1372,19 @@
       dom.desktopStatsToggle.classList.toggle('is-active', isStats);
       dom.desktopStatsToggle.setAttribute('aria-pressed', String(isStats));
     }
+    if (dom.desktopGovernanceToggle) {
+      const isGov = tab === 'governance';
+      dom.desktopGovernanceToggle.classList.toggle('is-active', isGov);
+      dom.desktopGovernanceToggle.setAttribute('aria-pressed', String(isGov));
+    }
     if (tab === 'browse') {
       setDetailMode('browse');
     } else if (tab === 'chat') {
       setDetailMode('chat');
     } else if (tab === 'stats') {
       fetchStats();
+    } else if (tab === 'governance') {
+      fetchGovernance();
     }
   }
 
@@ -1717,6 +1732,187 @@
     table.appendChild(tbody);
     wrap.appendChild(table);
     dom.statsRollups.appendChild(wrap);
+  }
+
+  function setGovernanceType(docType) {
+    state.govType = docType || '';
+    for (const btn of dom.govTypeBtns) {
+      const active = (btn.dataset.govType || '') === state.govType;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    fetchGovernance();
+  }
+
+  function syncGovernanceSelect(selectEl, values, currentVal, allLabel) {
+    if (!selectEl) return;
+    clearNode(selectEl);
+    const allOpt = el('option', null, allLabel);
+    allOpt.value = '';
+    selectEl.appendChild(allOpt);
+    for (const v of values || []) {
+      const opt = el('option', null, v);
+      opt.value = v;
+      selectEl.appendChild(opt);
+    }
+    selectEl.value = values && values.includes(currentVal) ? currentVal : '';
+  }
+
+  function renderGovernanceBadges(doc) {
+    const wrap = el('div', 'gov-badges');
+    if (doc.type) {
+      wrap.appendChild(el('span', 'gov-badge gov-badge-type', doc.type));
+    }
+    if (doc.status) {
+      const st = String(doc.status).toLowerCase();
+      wrap.appendChild(el('span', `gov-badge gov-badge-status-${st}`, doc.status));
+    }
+    if (doc.repo) {
+      wrap.appendChild(el('span', 'gov-badge', doc.repo));
+    }
+    if (doc.inferred) {
+      const label = doc.confidence
+        ? `Inferred Backfill · ${doc.confidence}`
+        : 'Inferred Backfill';
+      wrap.appendChild(el('span', 'gov-badge gov-badge-inferred', label));
+    }
+    return wrap;
+  }
+
+  async function fetchGovernance() {
+    if (state.govLoading) return;
+    state.govLoading = true;
+    state.govError = null;
+    if (dom.govRefreshBtn) {
+      dom.govRefreshBtn.disabled = true;
+    }
+    const params = new URLSearchParams();
+    if (state.govRepo) params.set('repo', state.govRepo);
+    if (state.govType) params.set('type', state.govType);
+    if (state.govStatus) params.set('status', state.govStatus);
+    if (state.govInferredOnly) params.set('inferred', 'true');
+    const qs = params.toString();
+    try {
+      const inv = await apiGet(`./api/governance${qs ? `?${qs}` : ''}`);
+      state.govInventory = inv;
+      const facets = (inv && inv.facets) || {};
+      syncGovernanceSelect(dom.govRepoSelect, facets.repos || [], state.govRepo, 'All Repos');
+      syncGovernanceSelect(dom.govStatusSelect, facets.statuses || [], state.govStatus, 'All Statuses');
+    } catch (err) {
+      state.govError = err.message || 'Failed to load governance docs';
+    } finally {
+      state.govLoading = false;
+      if (dom.govRefreshBtn) {
+        dom.govRefreshBtn.disabled = false;
+      }
+      renderGovernance();
+    }
+  }
+
+  async function openGovernanceDoc(repo, relPath) {
+    const params = new URLSearchParams({ repo, path: relPath });
+    try {
+      const doc = await apiGet(`./api/governance/doc?${params.toString()}`);
+      state.govActiveDoc = doc;
+      renderGovernance();
+    } catch (err) {
+      showToast(err.message || 'Failed to open governance document', true);
+    }
+  }
+
+  function closeGovernanceDoc() {
+    state.govActiveDoc = null;
+    renderGovernance();
+  }
+
+  function renderGovernance() {
+    if (!dom.govList || !dom.govViewer) return;
+
+    const inv = state.govInventory;
+    const docs = (inv && Array.isArray(inv.docs)) ? inv.docs : [];
+    if (dom.govCount) {
+      dom.govCount.textContent = String(docs.length);
+    }
+
+    if (dom.govWarnings) {
+      clearNode(dom.govWarnings);
+      const warnings = (inv && Array.isArray(inv.warnings)) ? inv.warnings : [];
+      if (warnings.length > 0) {
+        dom.govWarnings.hidden = false;
+        for (const w of warnings) {
+          dom.govWarnings.appendChild(el('div', null, w));
+        }
+      } else {
+        dom.govWarnings.hidden = true;
+      }
+    }
+
+    if (state.govActiveDoc) {
+      const doc = state.govActiveDoc;
+      dom.govList.hidden = true;
+      dom.govViewer.hidden = false;
+      if (dom.govDocPath) {
+        dom.govDocPath.textContent = `${doc.repo ? `${doc.repo} · ` : ''}${doc.rel_path || ''}`;
+      }
+      if (dom.govDocMeta) {
+        clearNode(dom.govDocMeta);
+        if (doc.id || doc.title) {
+          dom.govDocMeta.appendChild(el('strong', null, `${doc.id ? `${doc.id}: ` : ''}${doc.title || ''}`));
+        }
+        dom.govDocMeta.appendChild(renderGovernanceBadges(doc));
+        if (doc.date) {
+          dom.govDocMeta.appendChild(el('span', null, `Date: ${doc.date}`));
+        }
+        if (Array.isArray(doc.owners) && doc.owners.length > 0) {
+          dom.govDocMeta.appendChild(el('span', null, `Owners: ${doc.owners.join(', ')}`));
+        }
+        if (doc.risk_level) {
+          dom.govDocMeta.appendChild(el('span', null, `Risk: ${doc.risk_level}`));
+        }
+        if (Array.isArray(doc.evidence) && doc.evidence.length > 0) {
+          dom.govDocMeta.appendChild(el('span', null, `Evidence: ${doc.evidence.join(', ')}`));
+        }
+      }
+      if (dom.govDocBody) {
+        clearNode(dom.govDocBody);
+        renderMarkdown(dom.govDocBody, doc.body || doc.content || '');
+      }
+      return;
+    }
+
+    dom.govViewer.hidden = true;
+    dom.govList.hidden = false;
+    clearNode(dom.govList);
+
+    if (state.govError) {
+      dom.govList.appendChild(el('div', 'empty-state', state.govError));
+      return;
+    }
+    if (!inv) {
+      dom.govList.appendChild(el('div', 'empty-state', 'Loading governance documents...'));
+      return;
+    }
+    if (docs.length === 0) {
+      dom.govList.appendChild(el('div', 'empty-state', 'No governance documents match the current filters.'));
+      return;
+    }
+
+    for (const doc of docs) {
+      const card = el('button', 'gov-card');
+      card.type = 'button';
+      const head = el('div', 'gov-card-head');
+      const titleWrap = el('div', 'gov-card-title');
+      if (doc.id) {
+        titleWrap.appendChild(el('span', 'gov-card-id', doc.id));
+      }
+      titleWrap.appendChild(document.createTextNode(doc.title || doc.rel_path || 'Untitled'));
+      head.appendChild(titleWrap);
+      head.appendChild(renderGovernanceBadges(doc));
+      card.appendChild(head);
+      card.appendChild(el('div', 'gov-card-path', doc.rel_path || ''));
+      card.addEventListener('click', () => openGovernanceDoc(doc.repo || '', doc.rel_path || ''));
+      dom.govList.appendChild(card);
+    }
   }
 
   function setSSEStatus(connected) {
@@ -2169,6 +2365,42 @@
         }
       });
     }
+    if (dom.desktopGovernanceToggle) {
+      dom.desktopGovernanceToggle.addEventListener('click', () => {
+        if (state.activeTab === 'governance') {
+          setActiveTab(state.lastNonStatsTab || 'inbox');
+        } else {
+          setActiveTab('governance');
+        }
+      });
+    }
+    if (dom.govRefreshBtn) {
+      dom.govRefreshBtn.addEventListener('click', fetchGovernance);
+    }
+    if (dom.govRepoSelect) {
+      dom.govRepoSelect.addEventListener('change', () => {
+        state.govRepo = dom.govRepoSelect.value || '';
+        fetchGovernance();
+      });
+    }
+    for (const btn of dom.govTypeBtns) {
+      btn.addEventListener('click', () => setGovernanceType(btn.dataset.govType || ''));
+    }
+    if (dom.govStatusSelect) {
+      dom.govStatusSelect.addEventListener('change', () => {
+        state.govStatus = dom.govStatusSelect.value || '';
+        fetchGovernance();
+      });
+    }
+    if (dom.govInferredOnly) {
+      dom.govInferredOnly.addEventListener('change', () => {
+        state.govInferredOnly = Boolean(dom.govInferredOnly.checked);
+        fetchGovernance();
+      });
+    }
+    if (dom.govBackBtn) {
+      dom.govBackBtn.addEventListener('click', closeGovernanceDoc);
+    }
     for (const btn of dom.statsScopeBtns) {
       btn.addEventListener('click', () => setStatsScope(btn.dataset.statsScope));
     }
@@ -2375,7 +2607,21 @@
     dom.chatInput = document.getElementById('chat-input');
     dom.chatSendBtn = document.getElementById('chat-send-btn');
     dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
+    dom.desktopGovernanceToggle = document.getElementById('desktop-governance-toggle');
     dom.desktopStatsToggle = document.getElementById('desktop-stats-toggle');
+    dom.govCount = document.getElementById('gov-count');
+    dom.govRefreshBtn = document.getElementById('gov-refresh-btn');
+    dom.govRepoSelect = document.getElementById('gov-repo-select');
+    dom.govTypeBtns = Array.from(document.querySelectorAll('[data-gov-type]'));
+    dom.govStatusSelect = document.getElementById('gov-status-select');
+    dom.govInferredOnly = document.getElementById('gov-inferred-only');
+    dom.govWarnings = document.getElementById('gov-warnings');
+    dom.govList = document.getElementById('gov-list');
+    dom.govViewer = document.getElementById('gov-viewer');
+    dom.govBackBtn = document.getElementById('gov-back-btn');
+    dom.govDocPath = document.getElementById('gov-doc-path');
+    dom.govDocMeta = document.getElementById('gov-doc-meta');
+    dom.govDocBody = document.getElementById('gov-doc-body');
     dom.statusUpdateBtn = document.getElementById('status-update-btn');
     dom.statsRefreshBtn = document.getElementById('stats-refresh-btn');
     dom.statsScopeBtns = Array.from(document.querySelectorAll('[data-stats-scope]'));
