@@ -56,7 +56,9 @@ func TestWatchDaemonLinuxSystemdAndDarwinLaunchd(t *testing.T) {
 	printed := out.String()
 	if !strings.Contains(printed, "ExecStart=/usr/local/bin/bsq watch") ||
 		!strings.Contains(printed, "Restart=on-failure") ||
-		!strings.Contains(printed, "RestartSec=10") {
+		!strings.Contains(printed, "RestartSec=10") ||
+		!strings.Contains(printed, `Environment="HOME=`+home+`"`) ||
+		!strings.Contains(printed, `Environment="PATH=`) {
 		t.Fatalf("unexpected systemd unit:\n%s", printed)
 	}
 
@@ -89,7 +91,11 @@ func TestWatchDaemonLinuxSystemdAndDarwinLaunchd(t *testing.T) {
 	if err := PrintWatchDaemon(darwinOpts); err != nil {
 		t.Fatalf("PrintWatchDaemon darwin: %v", err)
 	}
-	if !strings.Contains(out.String(), "<string>watch</string>") || !strings.Contains(out.String(), watchLaunchdLabel) {
+	if !strings.Contains(out.String(), "<string>watch</string>") ||
+		!strings.Contains(out.String(), watchLaunchdLabel) ||
+		!strings.Contains(out.String(), "<key>EnvironmentVariables</key>") ||
+		!strings.Contains(out.String(), "<key>HOME</key>") ||
+		!strings.Contains(out.String(), "<key>PATH</key>") {
 		t.Fatalf("unexpected launchd plist:\n%s", out.String())
 	}
 	if err := InstallWatchDaemon(context.Background(), darwinOpts); err != nil {

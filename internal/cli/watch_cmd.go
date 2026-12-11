@@ -171,23 +171,37 @@ func runWatchDaemonCmd(args []string, stdout, stderr io.Writer, opts DaemonOptio
 
 // RenderWatchSystemdUnit renders the Linux systemd --user service unit for `bsq watch`.
 func RenderWatchSystemdUnit(binPath string) string {
+	home, _ := os.UserHomeDir()
+	return RenderWatchSystemdUnitWithEnv(binPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderWatchSystemdUnitWithEnv renders the Linux systemd --user service unit
+// for `bsq watch` with explicit HOME and PATH environment variables.
+func RenderWatchSystemdUnitWithEnv(binPath, home, pathEnv string) string {
 	return fmt.Sprintf(`[Unit]
 Description=BorderSquirrel Proactive GitHub Watcher
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%s watch
+%sExecStart=%s watch
 Restart=on-failure
 RestartSec=%d
 
 [Install]
 WantedBy=default.target
-`, binPath, watchSystemdRestartSec)
+`, renderSystemdEnvBlock(home, pathEnv), binPath, watchSystemdRestartSec)
 }
 
 // RenderWatchLaunchdPlist renders the macOS launchd user agent plist for `bsq watch`.
 func RenderWatchLaunchdPlist(binPath, logPath string) string {
+	home, _ := os.UserHomeDir()
+	return RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderWatchLaunchdPlistWithEnv renders the macOS launchd user agent plist for
+// `bsq watch` with explicit HOME and PATH environment variables.
+func RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, pathEnv string) string {
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -199,7 +213,7 @@ func RenderWatchLaunchdPlist(binPath, logPath string) string {
     <string>%s</string>
     <string>watch</string>
   </array>
-  <key>RunAtLoad</key>
+%s  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
@@ -209,7 +223,7 @@ func RenderWatchLaunchdPlist(binPath, logPath string) string {
   <string>%s</string>
 </dict>
 </plist>
-`, watchLaunchdLabel, xmlEscape(binPath), xmlEscape(logPath), xmlEscape(logPath))
+`, watchLaunchdLabel, xmlEscape(binPath), renderLaunchdEnvBlock(home, pathEnv), xmlEscape(logPath), xmlEscape(logPath))
 }
 
 func resolveWatchDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unitPath, content, logPath string, err error) {
@@ -243,17 +257,19 @@ func resolveWatchDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unit
 		xdgConfig = strings.TrimSpace(getenv("XDG_CONFIG_HOME"))
 	}
 
+	daemonPATH := bsq.BuildDaemonPATH(home, binPath, getenv("PATH"))
+
 	switch targetOS {
 	case "darwin":
 		unitPath = filepath.Join(home, "Library", "LaunchAgents", watchLaunchdPlistName)
-		content = RenderWatchLaunchdPlist(binPath, logPath)
+		content = RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, daemonPATH)
 	case "linux":
 		base := xdgConfig
 		if base == "" {
 			base = filepath.Join(home, ".config")
 		}
 		unitPath = filepath.Join(base, "systemd", "user", watchSystemdUnitName)
-		content = RenderWatchSystemdUnit(binPath)
+		content = RenderWatchSystemdUnitWithEnv(binPath, home, daemonPATH)
 	default:
 		return "", "", "", "", "", "", fmt.Errorf("unsupported OS %q for daemon management (supported: darwin, linux)", targetOS)
 	}
