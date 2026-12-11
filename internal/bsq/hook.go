@@ -1291,9 +1291,9 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		if project == "" {
 			project = "default"
 		}
-		stewardship := "In normal mode, run 10–15m `schedule` check-ins (`bsq fleet status` + `bsq fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions sitting on unread dispatches via `bsq fleet send --direct`, cancel the timer once all dispatched work is complete, and ask the human before dispatching the next Milestone/wave (distinct from GitHub issue tracking, which is always autonomous)."
+		stewardship := "Event-driven auto-wake + mechanical safety-net sweep (`bsq fleet dash` / `bsq watch`) wake idle/waiting sessions on high-signal Fleet Board posts (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) with zero-clobber on active turns and no wake on routine `[status]` — do NOT start a 10–15m `schedule` polling loop. Use `bsq fleet send --direct` only for manual emergency overrides, and ask the human before dispatching the next Milestone/wave (distinct from GitHub issue tracking, which is always autonomous)."
 		if ResolveYOLOEnv(env) {
-			stewardship = "YOLO MODE ACTIVE (BSQ_YOLO=1): Run 10–15m `schedule` check-ins (`bsq fleet status` + `bsq fleet read --unread --mark-read`) while work is in flight, wake idle CoS sessions via `bsq fleet send --direct`, cancel the timer once all dispatched work is complete, and auto-chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues/milestones)."
+			stewardship = "YOLO MODE ACTIVE (BSQ_YOLO=1): Event-driven auto-wake + mechanical safety-net sweep (`bsq fleet dash` / `bsq watch`) wake idle/waiting sessions on high-signal Fleet Board posts (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) — do NOT start a 10–15m `schedule` polling loop. Use `bsq fleet send --direct` only for manual emergency overrides, and auto-chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues/milestones)."
 		}
 		msg := fmt.Sprintf(
 			"BSQ_ROLE=pm is ACTIVE (session: %s, project: %s). "+

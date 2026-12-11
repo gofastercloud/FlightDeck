@@ -1162,11 +1162,24 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			defer fmt.Print("\033[?25h\033[?1049l")
 		}
 
+		var lastSweep time.Time
 		renderOnce := func() {
 			report := bsq.DiscoverFleet(bsq.FleetOptions{
 				Project:   project,
 				LocalOnly: *localOnly,
 			})
+			if !*once && time.Since(lastSweep) >= 60*time.Second {
+				lastSweep = time.Now()
+				if sweepRes, sweepErr := bsq.SweepUnreadHighSignalWakes(bsq.FleetWakeSweepOptions{
+					Project:   project,
+					LocalOnly: *localOnly,
+					Report:    &report,
+				}); sweepErr != nil {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("wake sweep: %v", sweepErr))
+				} else if len(sweepRes.Errors) > 0 {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("wake sweep: %s", strings.Join(sweepRes.Errors, "; ")))
+				}
+			}
 			w, _ := termSize()
 			var quota *dash.QuotaSnapshot
 			if quotaPoller != nil {
