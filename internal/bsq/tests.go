@@ -480,28 +480,28 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 }
 
 // FormatTestStatusOSC formats a TestResult as a Rex OSC 7501 status sequence
-// for app=flightdeck-tests.
+// for app=bsq-tests.
 func FormatTestStatusOSC(res TestResult) string {
 	title := formatTestStatusTitle(res)
 	switch res.Status {
 	case "RUNNING":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "working",
-			App:   "flightdeck-tests",
+			App:   "bsq-tests",
 			Title: title,
 			Msg:   res.Cmd,
 		})
 	case "PASS":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "done",
-			App:   "flightdeck-tests",
+			App:   "bsq-tests",
 			Title: title,
 			Msg:   fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond)),
 		})
 	case "TIMEOUT":
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "blocked",
-			App:   "flightdeck-tests",
+			App:   "bsq-tests",
 			Title: title,
 			Msg:   fmt.Sprintf("TIMEOUT (%s)", res.Duration.Round(100*time.Millisecond)),
 		})
@@ -512,14 +512,14 @@ func FormatTestStatusOSC(res TestResult) string {
 		}
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "error",
-			App:   "flightdeck-tests",
+			App:   "bsq-tests",
 			Title: title,
 			Msg:   msg,
 		})
 	default:
 		return rexosc.FormatStatus(rexosc.StatusRecord{
 			State: "idle",
-			App:   "flightdeck-tests",
+			App:   "bsq-tests",
 			Title: title,
 			Msg:   "no test runner",
 		})

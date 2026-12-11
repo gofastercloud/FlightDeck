@@ -62,36 +62,6 @@ const BorderSquirrelResumeTrustLua = `rex.set("resume.trust.bordersquirrel", {
 })
 `
 
-// FlightDeckResumeTrustLua is the legacy Rex configuration snippet for
-// trusting FlightDeck utility panes (`dash`, `prs`, and `tests`) under
-// `resume.trust.flightdeck`. Kept for backwards compatibility.
-const FlightDeckResumeTrustLua = `rex.set("resume.trust.flightdeck", {
-  command = { "flightdeck", { "dash", "issues", "prs", "tests" } },
-  flags = {
-    ["--session"] = { "keep", values = 1 },
-    ["--project"] = { "keep", values = 1 },
-    ["--backend"] = { "keep", values = 1 },
-    ["--brain"] = { "keep", values = 1 },
-    ["--claude-dir"] = { "keep", values = 1 },
-    ["--workdir"] = { "keep", values = 1 },
-    ["--lookback"] = { "keep", values = 1 },
-    ["--since-now"] = { "keep", values = "optional" },
-    ["--interval"] = { "keep", values = 1 },
-    ["--blinkt"] = { "keep", values = "optional" },
-    ["--blinkt-addr"] = { "keep", values = 1 },
-    ["--quota-interval"] = { "keep", values = 1 },
-    ["--yolo"] = { "keep", values = "optional" },
-    ["--repo"] = { "keep", values = 1 },
-    ["--all-repos"] = { "keep", values = "optional" },
-    ["--limit"] = { "keep", values = 1 },
-    ["--cmd"] = { "keep", values = 1 },
-    ["--poll"] = { "keep", values = 1 },
-    ["--timeout"] = { "keep", values = 1 },
-    ["--once"] = "refuse",
-  },
-})
-`
-
 // FormatResume encodes a signed OSC 7577 Program Resume escape sequence.
 // If token is empty, it returns ("", nil) to indicate Program Resume is disabled.
 func FormatResume(r ResumeRecord, token string) (string, error) {

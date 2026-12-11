@@ -2,7 +2,6 @@ package bsq
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 
 func TestBuildDashResumeArgv(t *testing.T) {
 	argv := BuildDashResumeArgv(
-		"/usr/local/bin/flightdeck",
+		"/usr/local/bin/bsq",
 		"FD-App",
 		BackendClaude,
 		"/home/dave/.gemini/brain",
@@ -25,7 +24,7 @@ func TestBuildDashResumeArgv(t *testing.T) {
 		60*time.Second,
 	)
 
-	want := []string{"flightdeck", "dash"}
+	want := []string{"bsq", "dash"}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("got %v, want %v", argv, want)
 	}
@@ -41,8 +40,8 @@ func TestBuildDashResumeArgv(t *testing.T) {
 }
 
 func TestBuildPRsResumeArgv(t *testing.T) {
-	argv := BuildPRsResumeArgv("/usr/local/bin/flightdeck", 30*time.Second, []string{"owner/a", "owner/b"})
-	want := []string{"flightdeck", "prs"}
+	argv := BuildPRsResumeArgv("/usr/local/bin/bsq", 30*time.Second, []string{"owner/a", "owner/b"})
+	want := []string{"bsq", "prs"}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("got %v, want %v", argv, want)
 	}
@@ -58,8 +57,8 @@ func TestBuildPRsResumeArgv(t *testing.T) {
 }
 
 func TestBuildIssuesResumeArgv(t *testing.T) {
-	argv := BuildIssuesResumeArgv("/usr/local/bin/flightdeck", 30*time.Second, "alpha", []string{"owner/a"}, false)
-	want := []string{"flightdeck", "issues"}
+	argv := BuildIssuesResumeArgv("/usr/local/bin/bsq", 30*time.Second, "alpha", []string{"owner/a"}, false)
+	want := []string{"bsq", "issues"}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("got %v, want %v", argv, want)
 	}
@@ -75,8 +74,8 @@ func TestBuildIssuesResumeArgv(t *testing.T) {
 }
 
 func TestBuildTestsResumeArgv(t *testing.T) {
-	argv := BuildTestsResumeArgv("/usr/local/bin/flightdeck", "/repo/app", "go test ./...", 3*time.Second, 3*time.Minute)
-	want := []string{"flightdeck", "tests"}
+	argv := BuildTestsResumeArgv("/usr/local/bin/bsq", "/repo/app", "go test ./...", 3*time.Second, 3*time.Minute)
+	want := []string{"bsq", "tests"}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("got %v, want %v", argv, want)
 	}
@@ -88,44 +87,5 @@ func TestBuildTestsResumeArgv(t *testing.T) {
 		Cwd:  "/repo/app",
 	}, "test-token"); err != nil {
 		t.Fatalf("FormatResume rejected tests argv: %v", err)
-	}
-}
-
-func TestFlightDeckResumeTrustLua_CoversAllFlags(t *testing.T) {
-	expectedFlags := []string{
-		`["--session"] = { "keep", values = 1 }`,
-		`["--backend"] = { "keep", values = 1 }`,
-		`["--brain"] = { "keep", values = 1 }`,
-		`["--claude-dir"] = { "keep", values = 1 }`,
-		`["--workdir"] = { "keep", values = 1 }`,
-		`["--lookback"] = { "keep", values = 1 }`,
-		`["--since-now"] = { "keep", values = "optional" }`,
-		`["--interval"] = { "keep", values = 1 }`,
-		`["--blinkt"] = { "keep", values = "optional" }`,
-		`["--blinkt-addr"] = { "keep", values = 1 }`,
-		`["--quota-interval"] = { "keep", values = 1 }`,
-		`["--yolo"] = { "keep", values = "optional" }`,
-		`["--repo"] = { "keep", values = 1 }`,
-		`["--all-repos"] = { "keep", values = "optional" }`,
-		`["--limit"] = { "keep", values = 1 }`,
-		`["--cmd"] = { "keep", values = 1 }`,
-		`["--poll"] = { "keep", values = 1 }`,
-		`["--timeout"] = { "keep", values = 1 }`,
-		`["--once"] = "refuse"`,
-	}
-
-	for _, needle := range expectedFlags {
-		if !strings.Contains(rexosc.FlightDeckResumeTrustLua, needle) {
-			t.Fatalf("FlightDeckResumeTrustLua missing %s", needle)
-		}
-	}
-
-	for _, required := range []string{
-		`rex.set("resume.trust.flightdeck"`,
-		`command = { "flightdeck", { "dash", "issues", "prs", "tests" } }`,
-	} {
-		if !strings.Contains(rexosc.FlightDeckResumeTrustLua, required) {
-			t.Fatalf("FlightDeckResumeTrustLua missing %s", required)
-		}
 	}
 }

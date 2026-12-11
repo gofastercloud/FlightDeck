@@ -38,7 +38,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 			Cmd:    "go test -timeout 2m ./...",
 		})
 		kv := parseSingleOSC7501(t, seq)
-		if kv["state"] != "working" || kv["app"] != "flightdeck-tests" {
+		if kv["state"] != "working" || kv["app"] != "bsq-tests" {
 			t.Fatalf("unexpected running kv: %v", kv)
 		}
 		msg, err := base64.StdEncoding.DecodeString(kv["msg"])
@@ -53,7 +53,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 			Duration: 1234 * time.Millisecond,
 		})
 		kv := parseSingleOSC7501(t, seq)
-		if kv["state"] != "done" || kv["app"] != "flightdeck-tests" {
+		if kv["state"] != "done" || kv["app"] != "bsq-tests" {
 			t.Fatalf("unexpected pass kv: %v", kv)
 		}
 		msg, err := base64.StdEncoding.DecodeString(kv["msg"])
@@ -68,7 +68,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 			Output: "=== RUN TestFoo\n--- FAIL: TestFoo (0.01s)\n    foo_test.go:10: boom\nFAIL\texample.com/pkg\n",
 		})
 		kv := parseSingleOSC7501(t, seq)
-		if kv["state"] != "error" || kv["app"] != "flightdeck-tests" {
+		if kv["state"] != "error" || kv["app"] != "bsq-tests" {
 			t.Fatalf("unexpected fail kv: %v", kv)
 		}
 		msg, err := base64.StdEncoding.DecodeString(kv["msg"])
@@ -107,7 +107,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 			Duration: 3 * time.Minute,
 		})
 		kv := parseSingleOSC7501(t, seq)
-		if kv["state"] != "blocked" || kv["app"] != "flightdeck-tests" {
+		if kv["state"] != "blocked" || kv["app"] != "bsq-tests" {
 			t.Fatalf("unexpected timeout kv: %v", kv)
 		}
 		msg, err := base64.StdEncoding.DecodeString(kv["msg"])
@@ -119,7 +119,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 	t.Run("none", func(t *testing.T) {
 		seq := FormatTestStatusOSC(TestResult{Status: "NONE"})
 		kv := parseSingleOSC7501(t, seq)
-		if kv["state"] != "idle" || kv["app"] != "flightdeck-tests" {
+		if kv["state"] != "idle" || kv["app"] != "bsq-tests" {
 			t.Fatalf("unexpected none kv: %v", kv)
 		}
 	})

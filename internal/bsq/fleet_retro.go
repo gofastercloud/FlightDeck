@@ -72,7 +72,7 @@ func buildRemoteRetroCommand(workdir, backend string, last int, jsonl bool) stri
 	if jsonl {
 		formatFlag = "--jsonl"
 	}
-	cmdParts := []string{"flightdeck", "retro", "--last", strconv.Itoa(last), formatFlag}
+	cmdParts := []string{"bsq", "retro", "--last", strconv.Itoa(last), formatFlag}
 	if strings.TrimSpace(workdir) != "" {
 		cmdParts = append(cmdParts, "--cwd", shellQuotePosix(workdir))
 	} else {

@@ -1414,7 +1414,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 
 func TestParseTestsProgramStatusInfo(t *testing.T) {
 	t.Run("structured_title", func(t *testing.T) {
-		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","title":"at=2026-12-10T01:35:00Z;fail=pkg/foo (+1)","msg":"--- FAIL: TestBar (0.01s)"}]}`)
+		raw := []byte(`{"records":[{"app":"bsq-tests","state":"error","title":"at=2026-12-10T01:35:00Z;fail=pkg/foo (+1)","msg":"--- FAIL: TestBar (0.01s)"}]}`)
 		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
 		if status != "FAIL" || detail != "pkg/foo (+1)" {
 			t.Fatalf("got status=%q detail=%q, want FAIL, pkg/foo (+1)", status, detail)
@@ -2691,5 +2691,70 @@ func TestApplyResumeRecords_Acorn(t *testing.T) {
 	applyResumeRecords(&fsFlag, &be, rawFlag)
 	if fsFlag.Acorn != "devops" {
 		t.Errorf("--acorn= flag: Acorn = %q, want devops", fsFlag.Acorn)
+	}
+}
+
+func TestIngestRemoteBoardMessage_UsesBsqBinary(t *testing.T) {
+	hasArg := func(args []string, want string) bool {
+		for _, a := range args {
+			if a == want {
+				return true
+			}
+		}
+		return false
+	}
+	var seenScripts []string
+	cmdRunner := &fakeRexCommandRunner{
+		fn: func(ctx context.Context, args []string) ([]byte, error) {
+			if hasArg(args, "run") {
+				script := args[len(args)-1]
+				seenScripts = append(seenScripts, script)
+				if !strings.HasPrefix(script, "rm -f ") {
+					return []byte("blk:ingest\n"), nil
+				}
+				return nil, nil
+			}
+			if hasArg(args, "cp") && len(args) >= 2 {
+				src := args[len(args)-2]
+				dst := args[len(args)-1]
+				if strings.HasSuffix(src, ".out") {
+					if err := os.WriteFile(dst, []byte(`{"acked_seq":7,"msg_id":"m-1"}`), 0o600); err != nil {
+						return nil, err
+					}
+				}
+				return nil, nil
+			}
+			return nil, nil
+		},
+	}
+
+	runner := &rexFleetRunner{
+		remoteClient: NewRexRemoteClient(RexRemoteOptions{
+			Config: RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+			Runner: cmdRunner,
+			Sleep:  func(context.Context, time.Duration) error { return nil },
+			IDGen:  func() string { return "ingest1" },
+		}),
+	}
+
+	ack, err := runner.IngestRemoteBoardMessage("remote-host", "BS-Alpha", FleetBoardMessage{
+		Seq:   7,
+		MsgID: "m-1",
+		From:  "BS-PM",
+		To:    "BS-Alpha",
+		Text:  "hello",
+	})
+	if err != nil {
+		t.Fatalf("IngestRemoteBoardMessage: %v", err)
+	}
+	if ack.AckedSeq != 7 {
+		t.Fatalf("AckedSeq = %d, want 7", ack.AckedSeq)
+	}
+	joined := strings.Join(seenScripts, "\n")
+	if !strings.Contains(joined, "bsq fleet board --ingest-json -") {
+		t.Fatalf("expected bsq fleet board command, got %q", joined)
+	}
+	if strings.Contains(joined, "flightdeck") {
+		t.Fatalf("must not invoke legacy flightdeck binary, got %q", joined)
 	}
 }

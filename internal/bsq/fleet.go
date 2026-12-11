@@ -526,7 +526,7 @@ func (r *rexFleetRunner) IngestRemoteBoardMessage(host, session string, msg Flee
 	}
 	res, err := r.remote().Run(context.Background(), host, RemoteRunRequest{
 		Session: session,
-		Command: `PATH="$HOME/.local/bin:$PATH" flightdeck fleet board --ingest-json -`,
+		Command: `PATH="$HOME/.local/bin:$PATH" bsq fleet board --ingest-json -`,
 		Stdin:   payload,
 	})
 	if err != nil {
@@ -1418,7 +1418,9 @@ func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *ti
 		return "", "", nil
 	}
 	for _, rec := range resp.Records {
-		if rec.App != "flightdeck-tests" {
+		// Accept both "bsq-tests" and legacy "flightdeck-tests" so live sessions
+		// running older binaries continue reporting test status during rollout.
+		if rec.App != "bsq-tests" && rec.App != "flightdeck-tests" {
 			continue
 		}
 		switch rec.State {
