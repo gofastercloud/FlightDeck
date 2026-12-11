@@ -49,10 +49,11 @@ For multi-repository projects, BorderSquirrel launches a **Pure PM** coordinator
   ```
 - **Idempotent Restore & Safe Pane Refresh (`bsq up --refresh`):** Re-running `bsq up` while `BS-PM-<project>` is live skips already-live tabs with zero disruption to active agents and restores any missing `always_on` tabs in roster order. Pass `--refresh` (or upgrade `bsq`) to safely bounce only non-agent TUI panes (`fleet`, `prs`, `issues`, `agents`, `tests`) — `orchestrator` panes are never touched.
 - **Clean Shutdown (`bsq down`) & Promote (`bsq promote`):** `bsq down --project <X>` (or `--session <S>`, `--dry-run`, `--force`) cleanly tears down project fleets and standalone sessions. `bsq promote --project <X>` moves a live `BS-<repo>` session into `BS-PM-<X>` as a tab with zero agent restarts.
-- **Event-Driven Fleet Board (`bsq fleet`):** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` with per-session read cursors (`<session>.seq`). High-signal posts (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) automatically wake `idle`/`waiting` sessions via zero-clobber hooks, backed by a deterministic safety-net sweep in `bsq fleet dash` and `bsq watch` (`bsq fleet board` opens the live board).
-- **Executive Summary, Scoped Stats & Retro (`bsq summary`, `bsq stats`, `bsq retro`):**
+- **Event-Driven Fleet Board & Rolling Upgrades (`bsq fleet`):** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` with per-session read cursors (`<session>.seq`). High-signal posts (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) automatically wake `idle`/`waiting` sessions via zero-clobber hooks and `flock` wake deduplication, backed by a deterministic safety-net sweep in `bsq fleet dash` and `bsq watch` (`bsq fleet board` opens the live board). Use `bsq fleet rollout` for warn-first rolling upgrades across active local and remote Rex fleets with `bsq doctor` and version-parity verification.
+- **Executive Summary, Scoped Stats, Eval & Retro (`bsq summary`, `bsq stats`, `bsq eval`, `bsq retro`):**
   - `bsq summary [N]` renders a concise **Shipped**, **In Flight**, and **Up Next** brief across a single repo or `--project <X>` fleet.
-  - `bsq stats` aggregates Delivery, Critic Quality & Rework, Layer-1 Automated Code Quality, and Tokens & Efficiency across `--scope repo|project|user|team` (`--since 24h|7d|30d|all`, `--json`).
+  - `bsq stats` aggregates Delivery, Critic Quality & Rework, Layer-1 Automated Code Quality, and Tokens & Efficiency across `--scope repo|project|user|team` (`--since 24h|7d|30d|all`, `--json`) with incremental transcript and disk-cached worktree rollups.
+  - `bsq eval` runs the deterministic 5-task golden benchmark harness (`repomap-prefix`, `lsp-navigation`, `transcript-rollup`, `critic-gate`, `acorn-governance`) with `--baseline`, `--save`, and `--json`.
   - `bsq retro` / `bsq fleet retro` summarises swarm telemetry, cache efficiency, peak CTO context, errors, compactions, role adherence, and Merge Queue metrics (`--json`, `--jsonl`).
 
 ## Hardened Factory, Code Intelligence & Merge Queue
@@ -164,7 +165,7 @@ bsq promote --project myproj              # move live BS-<repo> into BS-PM-mypro
 
 # Fleet, Panes & Diagnostics
 bsq ls [--project myproj]
-bsq fleet <status|dash|post|read|board|send|retro>
+bsq fleet <status|dash|post|read|board|send|retro|rollout>
 bsq issues [--project myproj] [--all-repos] [--once]
 bsq prs [--project myproj] [--once]
 bsq tests [--once .]
@@ -172,6 +173,7 @@ bsq dash [--once] [--json]
 bsq doctor [--remote <host>] [--backend agy|claude] [--acorn <name>]
 bsq summary [N] [--project myproj] [--repo owner/repo] [--json]
 bsq stats [--scope repo|project|user|team] [--project myproj] [--since 24h|7d|30d|all] [--json]
+bsq eval [--task ID] [--baseline PATH] [--save PATH] [--json]
 bsq retro [--last 2] [--json|--jsonl]
 
 # Code Intelligence, Specs & Hardened Controls

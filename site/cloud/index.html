@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>BorderSquirrel Cloud | Private Beta Coming Soon</title>
+  <meta name="description" content="BorderSquirrel Cloud — Private Beta Coming Soon. Managed multi-agent engineering teams, hosted workspaces, and team governance built on open-source bsq.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="BorderSquirrel Cloud | Private Beta Coming Soon">
+  <meta property="og:description" content="Managed multi-agent engineering teams, hosted workspaces, and team governance built on open-source bsq.">
+  <meta property="og:image" content="https://bordersquirrel.io/media/bordersquirrel-logo.jpg">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="site-logo" href="../">
+        <img class="logo-mark" src="../media/bordersquirrel-logo.jpg" width="28" height="28" alt="BorderSquirrel mascot logo">
+        <span>BorderSquirrel</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <button
+          class="menu-button"
+          type="button"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+          <span>Menu</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu" popover="auto">
+          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="../#workspace">Architecture</a></li>
+          <li><a href="../#acorns">Acorns</a></li>
+          <li><a href="../#web-approvals">Governance PWA</a></li>
+          <li><a href="/cloud/" aria-current="page">Cloud</a></li>
+          <li><a href="../#quickstart">Install</a></li>
+          <li><a class="nav-github" href="https://github.com/gofastercloud/bordersquirrel" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="cloud-title">
+      <div class="hero-backdrop" aria-hidden="true"></div>
+      <div class="hero-shell">
+        <div class="hero-eyebrow">
+          <span class="eyebrow-badge eyebrow-badge-emerald">Private Beta Coming Soon</span>
+          <span class="eyebrow-badge">Managed Multi-Agent Teams</span>
+          <span class="eyebrow-badge">Built on Open-Source bsq</span>
+        </div>
+
+        <h1 id="cloud-title">BorderSquirrel Cloud</h1>
+
+        <p class="hero-copy">
+          Managed multi-agent engineering teams, hosted workspaces, and shared governance—built on the same open-source <code>bsq</code> workflows you run locally today.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn-primary" href="../#quickstart">Run bsq Locally Today</a>
+          <a class="btn-secondary" href="/docs/">Read the Documentation</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" aria-labelledby="cloud-pillars-heading">
+      <div class="section-shell">
+        <div class="section-head">
+          <p class="section-kicker">What is coming</p>
+          <h2 id="cloud-pillars-heading">Same disciplined workflow, hosted for teams</h2>
+          <p class="section-intro">
+            BorderSquirrel Cloud is currently in private development. Local-first open-source <code>bsq</code> remains MIT-licensed and free to run anywhere.
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-card">
+            <span class="pillar-num">01</span>
+            <h3>Managed Agent Workspaces</h3>
+            <p>
+              Spin up persistent, isolated engineering teams without provisioning local machines or maintaining runner infrastructure.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">02</span>
+            <h3>Shared Team Governance</h3>
+            <p>
+              Centralised approvals, organisation-wide Acorn standards, and auditable decision trails across repositories.
+            </p>
+          </article>
+
+          <article class="pillar-card">
+            <span class="pillar-num">03</span>
+            <h3>Seamless Local-to-Cloud</h3>
+            <p>
+              Keep your existing <code>bsq.env</code>, specs, and Acorn cartridges—move between local Rex sessions and hosted teams without lock-in.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-shell">
+      <div class="footer-brand">
+        <strong>BorderSquirrel</strong>
+        <span>Open source under the MIT licence.</span>
+      </div>
+      <div class="footer-links">
+        <a href="/docs/">Documentation</a>
+        <a href="/cloud/" aria-current="page">Cloud</a>
+        <a href="https://github.com/gofastercloud/bordersquirrel" rel="noopener">GitHub</a>
+        <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/CONSTITUTION.md" rel="noopener">Constitution</a>
+        <a href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
