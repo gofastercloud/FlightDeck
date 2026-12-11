@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -290,12 +292,59 @@ func TestCollectAgyTranscriptUsage_Scale1000DirsFast(t *testing.T) {
 	}
 
 	start := time.Now()
-	usage := collectAgyTranscriptUsage(brainDir, []string{normaliseScopePath(workdir)}, &since, nil)
+	usage, _ := collectAgyTranscriptUsage(brainDir, []string{normaliseScopePath(workdir)}, &since, nil, dash.DefaultCacheHitMinPct)
 	elapsed := time.Since(start)
 	if usage.InputTokens != 0 {
 		t.Fatalf("expected 0 tokens from old mtime dirs, got %+v", usage)
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("scanning 1000 stale brain dirs took too long: %v", elapsed)
+	}
+}
+
+func TestCollectStats_CacheRegressionAlert(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	brainDir := t.TempDir()
+	workdir := t.TempDir()
+	convID := "conv-regress-1"
+	logDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	targetFile := filepath.Join(workdir, "main.go")
+	lines := []string{
+		fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":%q}}]}`, now.Add(-3*time.Minute).Format(time.RFC3339), targetFile),
+		fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":9000,"output_tokens":100}`, now.Add(-2*time.Minute).Format(time.RFC3339)),
+		fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":%q,"model":"gemini-4-neon-high","input_tokens":8000,"cache_read_tokens":2000,"output_tokens":100}`, now.Add(-1*time.Minute).Format(time.RFC3339)),
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "transcript.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := CollectStats(context.Background(), StatsOptions{
+		Scope:   StatsScopeRepo,
+		Repo:    "acme/widget",
+		Workdir: workdir,
+		Since:   "24h",
+	}, &StatsDeps{
+		Now:       func() time.Time { return now },
+		Getenv:    func(string) string { return "" },
+		BrainDir:  brainDir,
+		ClaudeDir: t.TempDir(),
+		FetchPRs:  func(context.Context, string, *time.Time) ([]StatsPR, error) { return nil, nil },
+	})
+	if err != nil {
+		t.Fatalf("CollectStats: %v", err)
+	}
+	if report.CacheRegressionAlert == nil {
+		t.Fatal("expected CacheRegressionAlert on StatsReport")
+	}
+	if report.CacheRegressionAlert.Agent != convID {
+		t.Fatalf("alert.Agent = %q, want %q", report.CacheRegressionAlert.Agent, convID)
+	}
+	text := FormatStatsText(report)
+	if !strings.Contains(text, "Cache Alert:") || !strings.Contains(text, "REGRESSION") {
+		t.Fatalf("expected Cache Alert line in FormatStatsText:\n%s", text)
 	}
 }

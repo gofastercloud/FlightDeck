@@ -50,6 +50,8 @@ type AgentSummary struct {
 	MaxContextTokens  int64
 	CacheReadTokens   int64
 	OutputTokens      int64
+	TurnCacheSamples  []TurnCacheSample     `json:"-"`
+	CacheRegression   *CacheRegressionAlert `json:"cache_regression,omitempty"`
 	LastAction        string
 	LastBoardPost     string
 	BgCmdDesc         string
@@ -104,32 +106,33 @@ type MergeQueueSummary struct {
 
 // Snapshot is the aggregated view across all active/recent conversations.
 type Snapshot struct {
-	GeneratedAt      time.Time
-	SwarmTitle       string
-	SwarmGoal        string
-	BoardHead        int
-	BoardPosts       []BoardPost
-	ActiveEscalation *EscalationAlert
-	LatestStatus     string
-	Agents           []AgentSummary
-	ActiveWorkers    int
-	WaitingWorkers   int
-	StalledWorkers   int
-	TotalWorkers     int
-	ExternalSessions int
-	ExternalActive   int
-	TotalInput       int64
-	TotalCacheRead   int64
-	TotalOutput      int64
-	TotalToolCalls   int
-	ActivityBuckets  []int // newest bucket last
-	RecentEvents     []EventEntry
-	Quota            *QuotaSnapshot
-	CriticStats      *CriticStats
-	MergeQueue       *MergeQueueSummary
-	Watchdog         *WatchdogSummary
-	WorktreeCount    int
-	LocalBranchCount int
+	GeneratedAt          time.Time
+	SwarmTitle           string
+	SwarmGoal            string
+	BoardHead            int
+	BoardPosts           []BoardPost
+	ActiveEscalation     *EscalationAlert
+	LatestStatus         string
+	Agents               []AgentSummary
+	ActiveWorkers        int
+	WaitingWorkers       int
+	StalledWorkers       int
+	TotalWorkers         int
+	ExternalSessions     int
+	ExternalActive       int
+	TotalInput           int64
+	TotalCacheRead       int64
+	TotalOutput          int64
+	TotalToolCalls       int
+	ActivityBuckets      []int // newest bucket last
+	RecentEvents         []EventEntry
+	Quota                *QuotaSnapshot
+	CriticStats          *CriticStats
+	MergeQueue           *MergeQueueSummary
+	Watchdog             *WatchdogSummary
+	CacheRegressionAlert *CacheRegressionAlert
+	WorktreeCount        int
+	LocalBranchCount     int
 }
 
 type transcriptEntry struct {
@@ -777,6 +780,14 @@ func populateFallbackSnapshot(
 }
 
 func recordAgent(snap *Snapshot, a AgentSummary) {
+	if a.State != StateKilled {
+		if alert := DetectCacheRegression(a.TurnCacheSamples, a.Name, ResolveCacheHitMinPct(os.Getenv)); alert != nil {
+			a.CacheRegression = alert
+			if snap.CacheRegressionAlert == nil || alert.DropPct > snap.CacheRegressionAlert.DropPct {
+				snap.CacheRegressionAlert = alert
+			}
+		}
+	}
 	snap.Agents = append(snap.Agents, a)
 	snap.TotalInput += a.InputTokens
 	snap.TotalCacheRead += a.CacheReadTokens
@@ -1097,6 +1108,10 @@ func parseTranscriptWithCache(
 			}
 			entry.res.summary.CacheReadTokens += e.CacheReadTokens
 			entry.res.summary.OutputTokens += e.OutputTokens
+			entry.res.summary.TurnCacheSamples = AppendTurnCacheSample(entry.res.summary.TurnCacheSamples, TurnCacheSample{
+				InputTokens:     e.InputTokens,
+				CacheReadTokens: e.CacheReadTokens,
+			})
 
 			if !ts.IsZero() {
 				entry.bucketHits = append(entry.bucketHits, bucketHit{

@@ -196,16 +196,17 @@ type StatsRollupRow struct {
 
 // StatsReport is the complete structured output for `bsq stats`.
 type StatsReport struct {
-	SchemaVersion int              `json:"schema_version"`
-	Scope         StatsScope       `json:"scope"`
-	Window        string           `json:"window"`
-	Since         *time.Time       `json:"since,omitempty"`
-	Project       string           `json:"project,omitempty"`
-	Repos         []string         `json:"repos"`
-	GeneratedAt   time.Time        `json:"generated_at"`
-	Totals        StatsMetrics     `json:"totals"`
-	Rollups       []StatsRollupRow `json:"rollups"`
-	Warnings      []string         `json:"warnings,omitempty"`
+	SchemaVersion        int                        `json:"schema_version"`
+	Scope                StatsScope                 `json:"scope"`
+	Window               string                     `json:"window"`
+	Since                *time.Time                 `json:"since,omitempty"`
+	Project              string                     `json:"project,omitempty"`
+	Repos                []string                   `json:"repos"`
+	GeneratedAt          time.Time                  `json:"generated_at"`
+	Totals               StatsMetrics               `json:"totals"`
+	Rollups              []StatsRollupRow           `json:"rollups"`
+	CacheRegressionAlert *dash.CacheRegressionAlert `json:"cache_regression_alert,omitempty"`
+	Warnings             []string                   `json:"warnings,omitempty"`
 }
 
 // StatsDeps allows injecting external I/O for deterministic unit tests.
@@ -803,7 +804,9 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			normWD := normaliseScopePath(target.Workdir)
 			if !scannedWorkdirs[normWD] {
 				scannedWorkdirs[normWD] = true
-				txUsage := collectTranscriptUsage(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage)
+				minCachePct := dash.ResolveCacheHitMinPct(deps.Getenv)
+				txUsage, cacheAlert := collectTranscriptUsageWithAlerts(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage, minCachePct)
+				report.CacheRegressionAlert = pickWorstCacheAlert(report.CacheRegressionAlert, cacheAlert)
 				if txUsage.InputTokens > 0 || txUsage.CachedTokens > 0 || txUsage.OutputTokens > 0 || txUsage.EstCostMicrosUSD > 0 {
 					totalsAcc.addUsage(&txUsage)
 					switch scope {
@@ -1752,6 +1755,14 @@ func FormatStatsText(r StatsReport) string {
 		t.Tokens.InputTokens, t.Tokens.CachedTokens, t.Tokens.CacheHitRate*100,
 		t.Tokens.OutputTokens, t.Tokens.EstCostUSD,
 		t.Tokens.TokensPerMergedPR, t.Tokens.TokensPerKLoC))
+
+	if r.CacheRegressionAlert != nil {
+		if r.CacheRegressionAlert.Agent != "" {
+			b.WriteString(fmt.Sprintf("Cache Alert:   REGRESSION (%s): %s\n", r.CacheRegressionAlert.Agent, r.CacheRegressionAlert.Reason))
+		} else {
+			b.WriteString(fmt.Sprintf("Cache Alert:   REGRESSION: %s\n", r.CacheRegressionAlert.Reason))
+		}
+	}
 
 	if t.LSP.Calls > 0 {
 		b.WriteString(fmt.Sprintf("LSP:           calls=%d  hits=%d  daemon=%d  saved_calls=%d  saved_tok=%d\n",

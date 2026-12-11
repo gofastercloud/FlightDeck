@@ -630,6 +630,10 @@ func buildClaudeParsedSession(
 		sess.summary.InputTokens += uncachedIn
 		sess.summary.CacheReadTokens += turn.usage.CacheReadInputTokens
 		sess.summary.OutputTokens += turn.usage.OutputTokens
+		sess.summary.TurnCacheSamples = AppendTurnCacheSample(sess.summary.TurnCacheSamples, TurnCacheSample{
+			InputTokens:     uncachedIn,
+			CacheReadTokens: turn.usage.CacheReadInputTokens,
+		})
 
 		if len(buckets) > 0 && bucketWidth > 0 && !turn.ts.IsZero() && !turn.ts.Before(windowStart) && !turn.ts.After(now) {
 			idx := int(turn.ts.Sub(windowStart) / bucketWidth)

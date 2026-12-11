@@ -456,7 +456,20 @@ func renderAgentSummaryLines(s Snapshot, maxW int) []string {
 	if s.MergeQueue != nil && s.MergeQueue.Total > 0 {
 		lines = append(lines, renderMergeQueueStrip(s.MergeQueue, maxW)...)
 	}
+	if s.CacheRegressionAlert != nil {
+		lines = append(lines, renderCacheRegressionLine(s.CacheRegressionAlert, maxW))
+	}
 	return lines
+}
+
+func renderCacheRegressionLine(a *CacheRegressionAlert, maxW int) string {
+	agent := a.Agent
+	if agent == "" {
+		agent = "agent"
+	}
+	line := fmt.Sprintf("%s%sCache Alert:%s    %s%s: %s%s",
+		ansiRed, ansiBold, ansiReset, ansiYellow, agent, a.Reason, ansiReset)
+	return clipVisible(line, maxW)
 }
 
 func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
@@ -756,6 +769,9 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 		ansiDim, ansiReset, cacheBar, cachePct,
 	)
 	b.WriteString(clipVisible(actLine, w) + "\n")
+	if s.CacheRegressionAlert != nil {
+		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
+	}
 	if s.CriticStats != nil && s.CriticStats.Total > 0 {
 		b.WriteString(renderCriticIndicator(s.CriticStats, w) + "\n")
 	}
@@ -849,6 +865,9 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 	b.WriteString(clipVisible(workersLine, w) + "\n")
 	b.WriteString(clipVisible(toolsLine, w) + "\n")
 	b.WriteString(clipVisible(cacheLine, w) + "\n")
+	if s.CacheRegressionAlert != nil {
+		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
+	}
 	b.WriteString(clipVisible(actLine, w) + "\n")
 
 	if s.Quota != nil {
