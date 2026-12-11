@@ -159,15 +159,15 @@ bindTabKeyboard(policyTabs, activatePolicyTab);
 const qsTabs = Array.from(document.querySelectorAll("[data-qs-backend]"));
 const QS_CONTENT = {
   agy: {
-    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
     c1: "curl -fsSL https://bordersquirrel.io/install.sh | sh",
-    d2: "Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).",
+    d2: "Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>BS-PM-&lt;project&gt;</code> Pure PM session (or pass <code>--standalone</code> for <code>BS-&lt;repo&gt;</code>).",
     c2: "bsq up"
   },
   claude: {
-    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (with a <code>flightdeck</code> compatibility symlink; macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
+    d1: "Downloads the SHA-256 verified binary to <code>~/.local/bin/bsq</code> (macOS &amp; Linux, <code>amd64</code> &amp; <code>arm64</code>). Upgrade later with <code>bsq upgrade</code> (<code>--check</code> supported).",
     c1: "curl -fsSL https://bordersquirrel.io/install.sh | sh",
-    d2: "Configures <code>~/.claude/settings.json</code> with Agent Teams, writes CoS/PM rules, and launches a persistent <code>FD-&lt;repo&gt;</code> workspace driven by Claude Code Agent Teams.",
+    d2: "Configures <code>~/.claude/settings.json</code> with Agent Teams, writes CoS/PM rules, and launches a persistent <code>BS-PM-&lt;project&gt;</code> or <code>BS-&lt;repo&gt;</code> workspace driven by Claude Code Agent Teams.",
     c2: "bsq up --backend claude"
   }
 };

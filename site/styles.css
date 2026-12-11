@@ -148,6 +148,11 @@ h3 {
 code {
   font-family: var(--font-mono);
   font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+pre code {
+  overflow-wrap: normal;
 }
 
 .mono {
