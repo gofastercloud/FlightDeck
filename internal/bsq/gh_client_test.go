@@ -82,6 +82,7 @@ func TestGHClient_HeadersAndErrorSafety(t *testing.T) {
 }
 
 func TestGHClient_ListPullRequestsAndVerify(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	mergedAt := now.Add(-2 * time.Minute)
 
@@ -163,6 +164,7 @@ func TestGHClient_ListPullRequestsAndVerify(t *testing.T) {
 }
 
 func TestGHClient_GetCommentMergePR(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var gotComment string
 	var gotMerge GHMergeRequest
 
@@ -225,6 +227,7 @@ func TestGHClient_GetCommentMergePR(t *testing.T) {
 }
 
 func TestGHClient_ReviewCommentsChecksAndIssues(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/7/comments":
@@ -296,6 +299,7 @@ func TestGHClient_ReviewCommentsChecksAndIssues(t *testing.T) {
 }
 
 func TestGHClient_TimelineAndPRProvenance(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {

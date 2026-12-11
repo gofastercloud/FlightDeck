@@ -77,6 +77,7 @@ prunable gitdir file points to non-existent location
 }
 
 func TestDeleteRemoteBranch_HTTP(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var seenMethod, seenPath, seenAuth string
 	var statusToReturn int
 	var bodyToReturn string

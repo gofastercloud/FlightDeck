@@ -207,7 +207,11 @@ func (c *GHCache) PutEntry(canonicalURL string, entry GHCacheEntry) error {
 		return nil
 	}
 	entry.URL = canonicalURL
-	return writeJSONAtomic(c.entryPath(canonicalURL), entry, 0o600)
+	target := c.entryPath(canonicalURL)
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	return writeJSONAtomic(target, entry, 0o600)
 }
 
 // GetRateLimit loads the shared rate-limit state for the bucket of baseURL.
@@ -296,7 +300,11 @@ func (c *GHCache) UpdateRateLimitFromResponse(baseURL string, resp *http.Respons
 		state.Reason = ""
 	}
 
-	if err := writeJSONAtomic(c.rateLimitPath(bucket), state, 0o600); err != nil {
+	rlTarget := c.rateLimitPath(bucket)
+	if err := os.MkdirAll(filepath.Dir(rlTarget), 0o700); err != nil {
+		return state, rateLimited, err
+	}
+	if err := writeJSONAtomic(rlTarget, state, 0o600); err != nil {
 		return state, rateLimited, err
 	}
 	return state, isHTTP429 || isHTTP403RateLimit, nil

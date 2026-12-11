@@ -727,10 +727,12 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 				res.RateLimitResetAt = st.ResetAt
 			}
 			if err != nil {
+				var isRLErr bool
 				if rlErr, ok := IsGHRateLimitError(err); ok {
 					res.RateLimitResetAt = rlErr.ResetAt
+					isRLErr = true
 				}
-				if prev, ok := lastPRs[repo]; ok && len(prev) > 0 && !res.RateLimitResetAt.IsZero() {
+				if prev, ok := lastPRs[repo]; ok && len(prev) > 0 && (!res.RateLimitResetAt.IsZero() || isRLErr) {
 					res.PRs = prev
 				} else {
 					res.Err = err.Error()

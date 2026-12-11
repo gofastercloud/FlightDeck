@@ -451,10 +451,12 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 				res.RateLimitResetAt = st.ResetAt
 			}
 			if err != nil {
+				var isRLErr bool
 				if rlErr, ok := IsGHRateLimitError(err); ok {
 					res.RateLimitResetAt = rlErr.ResetAt
+					isRLErr = true
 				}
-				if prev, ok := lastIssues[repo]; ok && len(prev) > 0 && !res.RateLimitResetAt.IsZero() {
+				if prev, ok := lastIssues[repo]; ok && len(prev) > 0 && (!res.RateLimitResetAt.IsZero() || isRLErr) {
 					res.Issues = prev
 				} else {
 					res.Err = err.Error()
