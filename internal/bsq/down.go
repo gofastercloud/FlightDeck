@@ -110,6 +110,9 @@ func RunDown(opts DownOptions) (DownResult, error) {
 			}
 			session = DeriveSessionName("", workdir, nil)
 		}
+		if err := validateDownSessionName(session); err != nil {
+			return res, err
+		}
 		res.Session = session
 	}
 
@@ -167,7 +170,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 
 		seenTargets := make(map[string]bool)
 		hasPMTab := false
-		var pmChildren []FleetSession
 		for _, s := range report.Sessions {
 			matches := s.Project == project || s.Session == pmSession || s.ParentSession == pmSession
 			if !matches {
@@ -179,7 +181,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 			}
 			if s.ParentSession == pmSession {
 				hasPMTab = true
-				pmChildren = append(pmChildren, s)
 				continue
 			}
 			if !seenTargets[s.Session] {
@@ -203,7 +204,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 				Kind:    DownTargetKillSession,
 			})
 		}
-		_ = pmChildren
 	} else {
 		associated[session] = true
 		for _, m := range metaMap {
@@ -405,11 +405,28 @@ func formatActiveWorkerWarning(s FleetSession) string {
 	return fmt.Sprintf("%s (state=%s)", s.Session, s.State)
 }
 
+func validateDownSessionName(session string) error {
+	s := strings.TrimSpace(session)
+	if s == "" {
+		return errors.New("session name is required")
+	}
+	if strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+		return fmt.Errorf("invalid session name %q: must not contain path separators or traversal segments", session)
+	}
+	return nil
+}
+
 func transientSessionStatePaths(stateDir, baseStateDir, session string) []string {
+	if validateDownSessionName(session) != nil {
+		return nil
+	}
 	safe := SanitiseSessionName(session)
-	paths := []string{
-		filepath.Join(stateDir, session+".json"),
-		filepath.Join(stateDir, session+".json.tmp"),
+	var paths []string
+	if stateDir != "" {
+		paths = append(paths,
+			filepath.Join(stateDir, session+".json"),
+			filepath.Join(stateDir, session+".json.tmp"),
+		)
 	}
 	if baseStateDir != "" {
 		paths = append(paths,

@@ -528,3 +528,36 @@ func TestRunDown_PermissionErrorPropagates(t *testing.T) {
 		t.Fatalf("expected EACCES error from RexKill, got %v", err)
 	}
 }
+
+func TestRunDown_RejectsPathTraversalSession(t *testing.T) {
+	base := t.TempDir()
+	stateDir := filepath.Join(base, "sessions")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatalf("mkdir stateDir: %v", err)
+	}
+	outsideFile := filepath.Join(base, "keep.json")
+	if err := os.WriteFile(outsideFile, []byte("keep\n"), 0o644); err != nil {
+		t.Fatalf("write outsideFile: %v", err)
+	}
+
+	for _, bad := range []string{"../keep", "../../foo", ".", "..", "a/b", `a\b`} {
+		_, err := RunDown(DownOptions{
+			Session:      bad,
+			StateDir:     stateDir,
+			PortStateDir: base,
+			BrainDir:     filepath.Join(base, "brain"),
+			ClaudeDir:    filepath.Join(base, "claude"),
+			Runner:       &fakeFleetRunner{},
+		})
+		if err == nil {
+			t.Fatalf("expected error for invalid session %q, got nil", bad)
+		}
+		if paths := transientSessionStatePaths(stateDir, base, bad); len(paths) != 0 {
+			t.Fatalf("transientSessionStatePaths(%q) = %v, want nil/empty", bad, paths)
+		}
+	}
+
+	if _, err := os.Stat(outsideFile); err != nil {
+		t.Fatalf("outsideFile was unexpectedly affected: %v", err)
+	}
+}
