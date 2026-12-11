@@ -320,7 +320,7 @@ func atomicCopyFile(src, dst string) error {
 		return fmt.Errorf("create destination directory %q: %w", dstDir, err)
 	}
 
-	tmp, err := os.CreateTemp(dstDir, ".fd-copy-*")
+	tmp, err := os.CreateTemp(dstDir, ".bsq-copy-*")
 	if err != nil {
 		return fmt.Errorf("create temp file in %q: %w", dstDir, err)
 	}

@@ -4,7 +4,7 @@
 
 A single, zero-dependency Go binary for running AI coding agents in a persistent 4-pane [Rex](https://www.superlogical.com/rex/docs) workspace, with first-class support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `BSQ_BACKEND=claude`).
 
-**Site & Demo:** [bordersquirrel.io](https://bordersquirrel.io/) · [Why BorderSquirrel loves Rex](https://davebarton.cc/blog/2026-12-09-why-flightdeck-loves-rex/)
+**Site:** [bordersquirrel.io](https://bordersquirrel.io/)
 
 ---
 
@@ -14,14 +14,14 @@ When one agent tries to plan, edit, test, and review everything in a single cont
 
 ## Workspace Layout
 
-Sessions are named `BS-<repo>` by default (for example `BS-bordersquirrel`, with backwards-compatible discovery for legacy `FD-*` sessions), so multiple workspaces sit neatly alongside your other Rex sessions.
+Sessions are named `BS-<repo>` by default (for example `BS-bordersquirrel`), so multiple workspaces sit neatly alongside your other Rex sessions.
 
 | Pane | Label | Geometry | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Pane 1** | `orchestrator` | Left (45% width, full height) | Interactive **Chief of Staff** (`agy` or `claude`) guided by `~/.gemini/config/rules/flightdeck-cos.md` (or `~/.claude/flightdeck-cos.md`) and [AGENTS.md](AGENTS.md). Stays light and responsive, delegating engineering work to a persistent `cto` worker. |
+| **Pane 1** | `orchestrator` | Left (45% width, full height) | Interactive **Chief of Staff** (`agy` or `claude`) guided by `~/.gemini/config/rules/bsq-cos.md` (or `~/.claude/bsq-cos.md`) and [AGENTS.md](AGENTS.md). Stays light and responsive, delegating engineering work to a persistent `cto` worker. |
 | **Pane 2** | `agents` | Top-Right (55% width, 50% height) | Live 3-tier Go dashboard (`bsq dash`) showing the `CoS → CTO → Builders` hierarchy, working vs waiting counts, 10m activity sparkline, cache hit bar, quota burn rate (`agy`), swarm board feed, recent events, and optional Blinkt! LED control. Subscribes to `rex events --json` for immediate updates with slow safety-net reconciliation and automatic `--interval` polling fallback when Rex events are unavailable. |
 | **Pane 3** | `prs` | Middle-Right (55% width, 25% height) | Clickable OSC 8 GitHub Pull Request board (`bsq prs`) with open PR count, `r`-to-refresh, and automatic repo detection once a GitHub remote is added. |
-| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`bsq tests`) with `.bsq.env` / `.flightdeck.env` / script precedence, `PASS`/`FAIL`/amber `TIMEOUT` status, configurable timeout (`5m` default on `arm64`, `3m` elsewhere), and `r`-to-re-run. |
+| **Pane 4** | `tests` | Bottom-Right (55% width, 25% height) | Greenfield-aware project test runner (`bsq tests`) with `bsq.env` / `.bsq.env` / script precedence, `PASS`/`FAIL`/amber `TIMEOUT` status, configurable timeout (`5m` default on `arm64`, `3m` elsewhere), and `r`-to-re-run. |
 
 ## The Lean-CTO + Critic Pattern (`CoS → CTO → Builders`)
 
@@ -44,9 +44,9 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
   BSQ_TEAM_4='name=docs dir=~/src/my-app acorn=press mode=on_demand'
   ```
 - **Idempotent Restore & Safe Pane Refresh (`bsq up --refresh`):** Re-running `bsq up` while `BS-PM-<project>` is live skips already-live tabs with zero disruption to active agents and restores any missing `always_on` tabs in roster order. Pass `--refresh` (or upgrade `bsq`, which detects binary version changes via `SessionMeta`) to safely bounce only non-agent TUI panes (`fleet`, `prs`, `issues`, `agents`, `tests`) — `orchestrator` panes are never touched.
-- **Multi-Tab Project Sessions:** Running `bsq up --pm=false --standalone=false --project <X>` on a Rex host where `BS-PM-<X>` (or legacy `FD-PM-<X>`) is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `BS-PM-<X>`.
-- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session BS-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `BSQ_PROJECT=<X>` in `bsq.env`, launch `BS-PM-<X>` if needed, and move the live window into `BS-PM-<X>` as a `<repo>` tab with zero agent restarts (legacy `FD-*` / `FD-PM-*` sessions remain fully supported).
-- **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` (falling back to legacy `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` if present) with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
+- **Multi-Tab Project Sessions:** Running `bsq up --pm=false --standalone=false --project <X>` on a Rex host where `BS-PM-<X>` is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `BS-PM-<X>`.
+- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session BS-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `BSQ_PROJECT=<X>` in `bsq.env`, launch `BS-PM-<X>` if needed, and move the live window into `BS-PM-<X>` as a `<repo>` tab with zero agent restarts.
+- **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
 - **Cross-Project Retro (`bsq retro` / `bsq fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
 - **Executive Summary & Scoped Stats (`bsq summary` & `bsq stats`):**
   - `bsq summary [N]` renders a concise **Shipped**, **In Flight**, and **Up Next** brief for a single repo or across all repos in a `--project <X>` fleet (`--repo`, `--workdir`, `--json`, `-n N`).
@@ -54,10 +54,10 @@ For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator
 
 ## Hardened Factory & Merge Queue
 
-- **Mechanical `PreToolUse` Grants (`bsq grant`):** Host-signed `.flightdeck/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
-- **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.flightdeck/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` / `FLIGHTDECK_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
+- **Mechanical `PreToolUse` Grants (`bsq grant`):** Host-signed `.bsq/worktree-grant.json` manifests (`init-key`, `issue`, `verify`, `show`) enforce role, task, and file-ownership globs in-process across `agy` and `claude`.
+- **Zero-Context Adversarial Critic & One-Command Landing (`bsq review --mode critic`, `bsq verify-and-land <PR#>`):** Runs isolated headless PR verification with anti-falsification revert checks against a **6-axis review rubric** (Contract & Correctness, Security & Trust Boundaries, Failure Boundaries/Concurrency/Cleanup, DRY & Minimum Surface, Maintainability & Readability, and Repo Standards) before candidates enter the merge queue. Findings are split into **`BLOCKING`** (fails the PR) and **`ADVISORY`** (recorded in the Critic receipt while still letting clean work pass without an extra bounce). Drop an optional `.bsq/critic-rubric.md` into any repo (or point `BSQ_CRITIC_RUBRIC` at your own file, capped at 16 KB) to plug in your team's coding standards with zero code changes. `bsq verify-and-land <PR#>` automates the bounded Critic bounce loop, bisecting Merge Queue check, `Approved by CTO` comment, and `--match-head-commit` squash landing (omitting `--delete-branch`).
 - **Serialised & Bisecting Merge Queue (`bsq mq`, `bsq review --mode mq`):** Zero-worktree `git merge-tree` conflict pre-checks, speculative batching, flaky-guarded binary bisect, `human-approval` partitioning, and `--match-head-commit` TOCTOU landing (`enqueue`, `status`, `run`, `eject`, `pause`, `resume`).
-- **Crash-Durable Run Ledger & Watchdog (`bsq ledger`):** Append-only CRC32-verified `.flightdeck/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings on `bsq reset`, and per-worktree ephemeral port leases (`FLIGHTDECK_PORT_*`) reaped by `PGID`.
+- **Crash-Durable Run Ledger, Stall Watchdog & Auto-Resume (`bsq ledger`):** Append-only CRC32-verified `.bsq/ledger.jsonl` with torn-tail repair, atomic snapshot compaction, incremental `tail` sync, `<4k`-token Recovery Briefings and post-reset auto-resume on `bsq reset`, stall detection (`BSQ_STALL_TIMEOUT`) with bounded auto-nudge, and per-worktree ephemeral port leases (`BSQ_PORT_*`) reaped by `PGID`.
 - **Pluggable 6-Language Linters (`bsq lint`) & Unified Standards (`bsq standards`):** Auto-detected adapters for Go (`go vet`, `gofmt`, `golangci-lint`, `staticcheck`), Python (`ruff`, `ty`/`pyright`, `pytest`), JS/TS (`biome`/`eslint`, `tsc --noEmit`), Rust (`cargo check`, `clippy`, `rustfmt`, `rust-analyzer`), and Java (`mvn`, `gradle`, `checkstyle`, `spotbugs`, `jdtls`) plus declarative `.bsq/linters.json` (monotonically merged with `--org-pack`), wired into Critic Layer 1 and `.githooks/pre-push`. Run `bsq standards init|analyze|show [--mode code|publishing|auto]` to generate `.bsq/standards.md`, `.bsq/publishing-standards.md`, and optional `.bsq/linters.json` / `.vale.ini` (4-tier monotonic loader: `org > repo > user > built-in`), backed by 15 embedded progressive-disclosure `SKILL.md` packs (`go`, `python`, `javascript`, `typescript`, `rust`, `java`, `react-nextjs`, `vue-nuxt`, `svelte-sveltekit`, `astro`, `tailwind-modern-css`, `fastapi`, `spring-boot`, `axum`, `hono-express`).
   ```bash
   bsq lint [--workdir .] [--org-pack /path/to/pack] [--changed-only] [--skip-builtin] [--json]
@@ -108,11 +108,11 @@ Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DI
 
 ## Tailscale Push Approval PWA (`bsq web`)
 
-`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment). It pairs a **decoupled durable approval loop** (`APPROVAL_OPENED`/`APPROVAL_RESOLVED` ledger events, atomic `0600` file-backed IPC queue wired directly to `PreToolUse` hooks and ACP `session/request_permission`, idempotent 1:1 Web Push + Inbox sync, and `approvals.snapshot` SSE resync with zero ghost cards; Rex PTY scraping is an optional legacy fallback) with a Project/Repo/User/Team **Stats** switcher (`/api/stats`), a one-tap **Status Update** modal (`/api/summary` & `/api/v1/summary` with Copy/Web Share), **Browse Documents** for `security/**` and `architecture/**` with a zero-Node CSP-safe Mermaid SVG viewer, a read-only **Governance** (Decisions & Requirements) viewer (`/api/governance` & `/api/governance/doc` across `FR`, `NFR`, `ADR`, and `SDR` docs with repo/type/status/inferred-backfill filters and symlink-confined Markdown rendering), and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
+`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` (default `/bsq`). It pairs a **decoupled durable approval loop** (`APPROVAL_OPENED`/`APPROVAL_RESOLVED` ledger events, atomic `0600` file-backed IPC queue wired directly to `PreToolUse` hooks and ACP `session/request_permission`, idempotent 1:1 Web Push + Inbox sync, and `approvals.snapshot` SSE resync with zero ghost cards; Rex PTY scraping is an optional legacy fallback) with a Project/Repo/User/Team **Stats** switcher (`/api/stats`), a one-tap **Status Update** modal (`/api/summary` & `/api/v1/summary` with Copy/Web Share), **Browse Documents** for `security/**` and `architecture/**` with a zero-Node CSP-safe Mermaid SVG viewer, a read-only **Governance** (Decisions & Requirements) viewer (`/api/governance` & `/api/governance/doc` across `FR`, `NFR`, `ADR`, and `SDR` docs with repo/type/status/inferred-backfill filters and symlink-confined Markdown rendering), and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
 
 ```bash
 bsq web init                       # Initialise VAPID keys and push store
-bsq web serve --tailscale-serve    # Foreground server + tailscale serve --bg --set-path /bsq (+ /flightdeck)
+bsq web serve --tailscale-serve    # Foreground server + tailscale serve --bg --set-path /bsq
 bsq web status                     # Check health, Tailscale origin, and Funnel state
 bsq web daemon --install           # Install launchd (macOS) or systemd --user (Linux)
 ```
@@ -121,7 +121,7 @@ bsq web daemon --install           # Install launchd (macOS) or systemd --user (
 
 - **Atomic Layout & In-Place Reset:** `bsq up` provisions panes atomically, `bsq reset [orchestrator|agents|fleet|prs|issues|tests]` replaces a single pane in-place, `bsq review` toggles floating review drawers (`pr`, `git`, `retro`, `builder`, `critic`, `mq`, or custom commands), and `bsq clip` opens an unwrapped command-snippet / last-response copy drawer (`--set`, `--copy`, `--last-response`, `--drawer`, `--host`).
 - **Rex Skill Bridge:** BorderSquirrel wraps routine `rex` calls for you, and `bsq install` automatically bridges Superlogical's `rex` skill if `rex skill setup` is installed.
-- **Rex Lua Module (`bordersquirrel.lua`):** `bsq install` writes `$XDG_CONFIG_HOME/rex/bordersquirrel.lua` alongside a backwards-compatible `flightdeck.lua` shim. Add `require("bordersquirrel")` (or keep `require("flightdeck")`) in `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, `BorderSquirrel:` Command Palette actions, and the `ctrl+alt+d` leader key mode:
+- **Rex Lua Module (`bordersquirrel.lua`):** `bsq install` writes `$XDG_CONFIG_HOME/rex/bordersquirrel.lua`. Add `require("bordersquirrel")` in `~/.config/rex/init.lua` and run `rex config reload` to enable OSC 7577 Program Resume, `BorderSquirrel:` Command Palette actions, and the `ctrl+alt+d` leader key mode:
 
 | Leader Sequence | Command Palette Action | Description |
 | :--- | :--- | :--- |
@@ -147,7 +147,7 @@ bsq web daemon --install           # Install launchd (macOS) or systemd --user (
 
 ```bash
 # 1. Install the pre-built binary (macOS & Linux, amd64 & arm64)
-#    Installs ~/.local/bin/bsq plus a `flightdeck` compatibility symlink
+#    Installs ~/.local/bin/bsq
 curl -fsSL https://bordersquirrel.io/install.sh | sh
 
 # 2. Launch in any repository (auto-detects agy/claude and installs hooks, rules, and Rex module on first run)
@@ -169,7 +169,7 @@ bsq up --backend claude
 To upgrade an existing installation in-place:
 
 ```bash
-bsq upgrade          # downloads, SHA-256 verifies, and replaces the binary (+ flightdeck symlink)
+bsq upgrade          # downloads, SHA-256 verifies, and replaces the binary
 bsq upgrade --check  # check if a newer release is available without modifying anything
 ```
 
@@ -229,12 +229,12 @@ bsq git-credential <get|store|erase>
 All BorderSquirrel configuration resolves in one order:
 
 1. **CLI flag** (e.g. `--merge-policy`, `--yolo`, `--project`)
-2. **Environment variable** (`BSQ_*` with automatic fallback to `FLIGHTDECK_*`)
-3. **Per-repo `bsq.env`** (precedence: `bsq.env` > `.bsq.env` > `.flightdeck.env` in the repository root)
+2. **Environment variable** (`BSQ_*`)
+3. **Per-repo `bsq.env`** (precedence: `bsq.env` > `.bsq.env` in the repository root)
 4. **Per-project `~/.config/bsq/projects/<project>.env`** (project-wide defaults and `BSQ_TEAM_<N>` roster)
 5. **Documented default** (defined in `internal/bsq/config.go`)
 
-Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`, or `6` via `DefaultYOLOMaxParallelBuilders=6` when `BSQ_YOLO=1` unless explicitly overridden), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` (`agy`), `BSQ_MERGE_POLICY` (`auto`), `BSQ_YOLO`, `BSQ_PROJECT`, `BSQ_COS_MODEL`, `BSQ_CTO_MODEL`, `BSQ_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_STALL_TIMEOUT` (stall detection threshold for bounded auto-nudge), `BSQ_MAX_PARALLEL_BUILDERS` (`2`, or `6` via `DefaultYOLOMaxParallelBuilders=6` when `BSQ_YOLO=1` unless explicitly overridden), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.bsq/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

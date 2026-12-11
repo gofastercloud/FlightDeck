@@ -176,14 +176,14 @@ func ConsumeResumeToken() string {
 	return token
 }
 
-// ResolveExecutable returns the absolute path to the current flightdeck binary,
-// falling back to "flightdeck" if it cannot be resolved.
+// ResolveExecutable returns the absolute path to the current bsq binary,
+// falling back to "bsq" if it cannot be resolved.
 func ResolveExecutable() string {
 	exe, err := os.Executable()
 	if err == nil && filepath.IsAbs(exe) {
 		return exe
 	}
-	return "flightdeck"
+	return "bsq"
 }
 
 // EmitResume formats and writes an OSC 7577 resume sequence for the current

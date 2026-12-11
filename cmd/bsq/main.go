@@ -1,4 +1,4 @@
-// Command bsq is the BorderSquirrel CLI binary powering the FlightDeck
+// Command bsq is the BorderSquirrel CLI binary powering the
 // Rex + Chief of Staff workspace.
 package main
 

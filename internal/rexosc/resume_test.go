@@ -61,7 +61,7 @@ func TestFormatResume_EmptyTokenNoOp(t *testing.T) {
 	got, err := FormatResume(ResumeRecord{
 		PID:  123,
 		Time: time.Unix(1795543200, 0),
-		Argv: []string{"flightdeck", "dash"},
+		Argv: []string{"bsq", "dash"},
 		Cwd:  "/tmp",
 	}, "")
 	if err != nil || got != "" {
@@ -81,25 +81,25 @@ func TestFormatResume_ValidationErrors(t *testing.T) {
 		name string
 		rec  ResumeRecord
 	}{
-		{"zero_pid", ResumeRecord{PID: 0, Time: validTime, Argv: []string{"flightdeck"}}},
-		{"negative_pid", ResumeRecord{PID: -1, Time: validTime, Argv: []string{"flightdeck"}}},
-		{"zero_time", ResumeRecord{PID: 1, Time: time.Time{}, Argv: []string{"flightdeck"}}},
-		{"negative_time", ResumeRecord{PID: 1, Time: time.Unix(-5, 0), Argv: []string{"flightdeck"}}},
+		{"zero_pid", ResumeRecord{PID: 0, Time: validTime, Argv: []string{"bsq"}}},
+		{"negative_pid", ResumeRecord{PID: -1, Time: validTime, Argv: []string{"bsq"}}},
+		{"zero_time", ResumeRecord{PID: 1, Time: time.Time{}, Argv: []string{"bsq"}}},
+		{"negative_time", ResumeRecord{PID: 1, Time: time.Unix(-5, 0), Argv: []string{"bsq"}}},
 		{"empty_argv", ResumeRecord{PID: 1, Time: validTime, Argv: nil}},
 		{"empty_arg0", ResumeRecord{PID: 1, Time: validTime, Argv: []string{""}}},
-		{"relative_dot_slash", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"./flightdeck"}}},
-		{"relative_subdir", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bin/flightdeck"}}},
-		{"backslash_arg0", ResumeRecord{PID: 1, Time: validTime, Argv: []string{`bin\flightdeck`}}},
-		{"leading_dash_arg0", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"-flightdeck"}}},
-		{"relative_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck"}, Cwd: "relative/dir"}},
-		{"c0_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck", "bad\narg"}}},
-		{"del_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck", "bad\x7farg"}}},
-		{"c1_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck", "bad\u0085arg"}}},
-		{"c0_control_in_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck"}, Cwd: "/tmp/bad\x00dir"}},
-		{"invalid_utf8_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck", string([]byte{0xff})}}},
-		{"invalid_utf8_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck"}, Cwd: "/tmp/" + string([]byte{0xff})}},
+		{"relative_dot_slash", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"./bsq"}}},
+		{"relative_subdir", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bin/bsq"}}},
+		{"backslash_arg0", ResumeRecord{PID: 1, Time: validTime, Argv: []string{`bin\bsq`}}},
+		{"leading_dash_arg0", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"-bsq"}}},
+		{"relative_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq"}, Cwd: "relative/dir"}},
+		{"c0_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq", "bad\narg"}}},
+		{"del_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq", "bad\x7farg"}}},
+		{"c1_control_in_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq", "bad\u0085arg"}}},
+		{"c0_control_in_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq"}, Cwd: "/tmp/bad\x00dir"}},
+		{"invalid_utf8_argv", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq", string([]byte{0xff})}}},
+		{"invalid_utf8_cwd", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq"}, Cwd: "/tmp/" + string([]byte{0xff})}},
 		{"too_many_args", ResumeRecord{PID: 1, Time: validTime, Argv: makeTooManyArgs(65)}},
-		{"exceeds_2048_bytes", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"flightdeck", strings.Repeat("a", 1600)}}},
+		{"exceeds_2048_bytes", ResumeRecord{PID: 1, Time: validTime, Argv: []string{"bsq", strings.Repeat("a", 1600)}}},
 	}
 
 	for _, tc := range cases {
@@ -139,14 +139,14 @@ func TestResolveExecutable(t *testing.T) {
 	if exe == "" {
 		t.Fatal("ResolveExecutable returned empty string")
 	}
-	if exe != "flightdeck" && !filepath.IsAbs(exe) {
-		t.Fatalf("expected absolute path or fallback 'flightdeck', got %q", exe)
+	if exe != "bsq" && !filepath.IsAbs(exe) {
+		t.Fatalf("expected absolute path or fallback 'bsq', got %q", exe)
 	}
 }
 
 func TestEmitResumeAndClear(t *testing.T) {
 	var buf bytes.Buffer
-	if err := EmitResume(&buf, specTestToken, []string{"/usr/local/bin/flightdeck", "dash"}, "/tmp"); err != nil {
+	if err := EmitResume(&buf, specTestToken, []string{"/usr/local/bin/bsq", "dash"}, "/tmp"); err != nil {
 		t.Fatalf("EmitResume error: %v", err)
 	}
 	if !strings.HasPrefix(buf.String(), osc7577Prefix) || !strings.HasSuffix(buf.String(), osc7577Suffix) {
@@ -183,14 +183,11 @@ func TestBorderSquirrelResumeTrustLua(t *testing.T) {
 			t.Errorf("BorderSquirrelResumeTrustLua missing %s", needle)
 		}
 	}
-	if !strings.Contains(FlightDeckResumeTrustLua, `rex.set("resume.trust.flightdeck"`) {
-		t.Error("FlightDeckResumeTrustLua compat constant missing resume.trust.flightdeck")
-	}
 }
 
 func makeTooManyArgs(n int) []string {
 	out := make([]string, n)
-	out[0] = "flightdeck"
+	out[0] = "bsq"
 	for i := 1; i < n; i++ {
 		out[i] = "x"
 	}

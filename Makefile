@@ -14,9 +14,6 @@ install: build
 	mkdir -p $(LOCAL_BIN)
 	rm -f $(LOCAL_BIN)/$(notdir $(BIN))
 	install -m 755 $(BIN) $(LOCAL_BIN)/$(notdir $(BIN))
-ifneq ($(notdir $(BIN)),flightdeck)
-	ln -sfn $(notdir $(BIN)) $(LOCAL_BIN)/flightdeck
-endif
 	$(LOCAL_BIN)/$(notdir $(BIN)) install --bin $(LOCAL_BIN)/$(notdir $(BIN))
 
 build-pi:

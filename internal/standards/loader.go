@@ -97,13 +97,11 @@ func loadStandards(kind string, opts LoadOptions) (Resolved, error) {
 		if kind == "publishing" {
 			candidates = []string{
 				filepath.Join(".bsq", "publishing-standards.md"),
-				filepath.Join(".flightdeck", "publishing-standards.md"),
 				filepath.Join("bible", "style-sheet.md"),
 			}
 		} else {
 			candidates = []string{
 				filepath.Join(".bsq", "standards.md"),
-				filepath.Join(".flightdeck", "standards.md"),
 			}
 		}
 		layer, ok, err := readContainedLayer(TierRepo, workdir, candidates)
@@ -156,10 +154,7 @@ func resolveOrgPackDir(explicit string, getenv func(string) string) string {
 	if v := strings.TrimSpace(explicit); v != "" {
 		return v
 	}
-	if v := strings.TrimSpace(getenv("BSQ_ORG_PACK_DIR")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(getenv("FLIGHTDECK_ORG_PACK_DIR"))
+	return strings.TrimSpace(getenv("BSQ_ORG_PACK_DIR"))
 }
 
 func resolveUserConfigDir(xdgExplicit, homeExplicit string, getenv func(string) string) string {
