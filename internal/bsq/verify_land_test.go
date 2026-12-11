@@ -450,3 +450,160 @@ echo '{"number":204,"title":"Test PR","headRefName":"feat/test","headRefOid":"ab
 		t.Fatalf("unexpected PR metadata: %+v", meta)
 	}
 }
+
+func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
+	repoDir := initCleanupTestGitRepo(t)
+	ledgerDir := filepath.Join(t.TempDir(), "ledger")
+	wtClean := filepath.Join(t.TempDir(), "wt-vl-clean")
+	wtExtra := filepath.Join(t.TempDir(), "wt-vl-extra")
+	addSquashMergedWorktree(t, repoDir, "feat/vl-clean", wtClean)
+	addSquashMergedWorktree(t, repoDir, "feat/vl-extra", wtExtra)
+	runGitTest(t, repoDir, "merge", "--no-ff", "feat/vl-extra", "-m", "merge extra")
+
+	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	var remoteDeleted []string
+	getenv := func(k string) string {
+		if k == EnvCleanupThreshold {
+			return "2"
+		}
+		return ""
+	}
+
+	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
+		Workdir:  repoDir,
+		PRNumber: 310,
+		Getenv:   getenv,
+		ViewPR: func(_ context.Context, _ string, pr int) (PRMetadata, error) {
+			return PRMetadata{
+				Number:      pr,
+				Title:       "feat: cleanup wiring",
+				HeadRefName: "feat/vl-clean",
+				HeadRefOid:  "deadbeef3100",
+				BaseRefName: "main",
+				State:       "OPEN",
+			}, nil
+		},
+		RunCritic: func(_ context.Context, opts CriticRunOptions) (CriticRunResult, error) {
+			return CriticRunResult{
+				Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef},
+			}, nil
+		},
+		Git: fakeVerifyLandGit{},
+		GH:  gh,
+		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
+			return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
+		},
+		CleanupOptions: &PostMergeCleanupOptions{
+			LedgerDir: ledgerDir,
+			Owner:     "org",
+			Repo:      "repo",
+			DeleteRemoteBranchFn: func(_ context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error) {
+				remoteDeleted = append(remoteDeleted, branch)
+				return RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: branch, Deleted: true}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunVerifyAndLand failed: %v", err)
+	}
+	if !receipt.Merged || receipt.Status != "merged" {
+		t.Fatalf("expected merged receipt, got %+v", receipt)
+	}
+	if len(receipt.CleanupWarnings) != 0 {
+		t.Fatalf("unexpected cleanup warnings: %v", receipt.CleanupWarnings)
+	}
+	if receipt.Cleanup == nil || !receipt.Cleanup.RemoteDeleted || !receipt.Cleanup.WorktreeRemoved || !receipt.Cleanup.LocalBranchDeleted {
+		t.Fatalf("expected full post-merge cleanup, got %+v", receipt.Cleanup)
+	}
+	if len(remoteDeleted) != 1 || remoteDeleted[0] != "feat/vl-clean" {
+		t.Fatalf("unexpected remoteDeleted: %v", remoteDeleted)
+	}
+	if receipt.ThresholdSweep == nil || !receipt.ThresholdSweep.Exceeded {
+		t.Fatalf("expected threshold sweep to trigger, got %+v", receipt.ThresholdSweep)
+	}
+	if _, err := os.Stat(wtClean); !os.IsNotExist(err) {
+		t.Fatalf("expected wtClean to be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(wtExtra); !os.IsNotExist(err) {
+		t.Fatalf("expected wtExtra to be removed by threshold sweep, stat err=%v", err)
+	}
+}
+
+func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
+	repoDir := initCleanupTestGitRepo(t)
+	ledgerDir := filepath.Join(t.TempDir(), "ledger")
+	wtDirty := filepath.Join(t.TempDir(), "wt-vl-dirty")
+	wtClean2 := filepath.Join(t.TempDir(), "wt-vl-clean2")
+	addSquashMergedWorktree(t, repoDir, "feat/vl-dirty", wtDirty)
+	addSquashMergedWorktree(t, repoDir, "feat/vl-clean2", wtClean2)
+
+	untracked := filepath.Join(wtDirty, "uncommitted.txt")
+	if err := os.WriteFile(untracked, []byte("dirty\n"), 0o644); err != nil {
+		t.Fatalf("write dirty file: %v", err)
+	}
+
+	runLand := func(pr int, branch, sha string) VerifyAndLandReceipt {
+		t.Helper()
+		gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+		receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
+			Workdir:  repoDir,
+			PRNumber: pr,
+			Getenv:   func(string) string { return "" },
+			ViewPR: func(_ context.Context, _ string, prNum int) (PRMetadata, error) {
+				return PRMetadata{
+					Number:      prNum,
+					Title:       "feat: " + branch,
+					HeadRefName: branch,
+					HeadRefOid:  sha,
+					BaseRefName: "main",
+					State:       "OPEN",
+				}, nil
+			},
+			RunCritic: func(_ context.Context, opts CriticRunOptions) (CriticRunResult, error) {
+				return CriticRunResult{
+					Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef},
+				}, nil
+			},
+			Git: fakeVerifyLandGit{},
+			GH:  gh,
+			CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
+				return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
+			},
+			CleanupOptions: &PostMergeCleanupOptions{
+				LedgerDir: ledgerDir,
+				Owner:     "org",
+				Repo:      "repo",
+				DeleteRemoteBranchFn: func(_ context.Context, owner, repo, br string) (RemoteBranchDeleteResult, error) {
+					return RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: br, Deleted: true}, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunVerifyAndLand(%s) failed: %v", branch, err)
+		}
+		return receipt
+	}
+
+	r1 := runLand(311, "feat/vl-dirty", "deadbeef3110")
+	if !r1.Merged || r1.Status != "merged" {
+		t.Fatalf("merge must succeed even when cleanup is deferred: %+v", r1)
+	}
+	if r1.Cleanup == nil || !r1.Cleanup.Deferred || r1.Cleanup.DeferReason != CleanupDeferReasonDirtyWorktree {
+		t.Fatalf("expected dirty worktree defer, got %+v", r1.Cleanup)
+	}
+	if _, err := os.Stat(wtDirty); err != nil {
+		t.Fatalf("expected dirty worktree to remain, stat err=%v", err)
+	}
+
+	// Clean the dirty file; next RunVerifyAndLand should sweep the deferred worktree.
+	if err := os.Remove(untracked); err != nil {
+		t.Fatalf("remove dirty file: %v", err)
+	}
+	r2 := runLand(312, "feat/vl-clean2", "deadbeef3120")
+	if !r2.Merged || r2.Sweep == nil || r2.Sweep.Cleaned < 1 {
+		t.Fatalf("expected second verify-and-land to sweep deferred worktree, got sweep=%+v", r2.Sweep)
+	}
+	if _, err := os.Stat(wtDirty); !os.IsNotExist(err) {
+		t.Fatalf("expected previously deferred wtDirty to be removed, stat err=%v", err)
+	}
+}

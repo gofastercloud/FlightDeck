@@ -53,23 +53,28 @@ type VerifyAndLandOptions struct {
 	Git            MQGitRunner
 	GH             MQGHRunner
 	CheckRunner    func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
+	CleanupOptions *PostMergeCleanupOptions
 }
 
 // VerifyAndLandReceipt is the concise, deterministic outcome emitted by `bsq verify-and-land`.
 type VerifyAndLandReceipt struct {
-	PR             int             `json:"pr" yaml:"pr"`
-	HeadSHA        string          `json:"head_sha" yaml:"head_sha"`
-	Status         string          `json:"status" yaml:"status"`
-	Stage          string          `json:"stage" yaml:"stage"`
-	CriticVerdict  string          `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
-	Bounces        int             `json:"bounces" yaml:"bounces"`
-	BounceHistory  []BounceAttempt `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
-	Advisories     int             `json:"advisories" yaml:"advisories"`
-	MQStatus       string          `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
-	CIStatus       string          `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
-	Merged         bool            `json:"merged" yaml:"merged"`
-	EscalationCard string          `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
-	Error          string          `json:"error,omitempty" yaml:"error,omitempty"`
+	PR              int                     `json:"pr" yaml:"pr"`
+	HeadSHA         string                  `json:"head_sha" yaml:"head_sha"`
+	Status          string                  `json:"status" yaml:"status"`
+	Stage           string                  `json:"stage" yaml:"stage"`
+	CriticVerdict   string                  `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
+	Bounces         int                     `json:"bounces" yaml:"bounces"`
+	BounceHistory   []BounceAttempt         `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
+	Advisories      int                     `json:"advisories" yaml:"advisories"`
+	MQStatus        string                  `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
+	CIStatus        string                  `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
+	Merged          bool                    `json:"merged" yaml:"merged"`
+	EscalationCard  string                  `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
+	Error           string                  `json:"error,omitempty" yaml:"error,omitempty"`
+	Cleanup         *PostMergeCleanupResult `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
+	Sweep           *SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
+	ThresholdSweep  *ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
+	CleanupWarnings []string                `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
 }
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
@@ -379,7 +384,68 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	receipt.Status = "merged"
 	receipt.MQStatus = "merged"
 	receipt.Merged = true
+	runPostMergeCleanupAfterLand(ctx, opts, workdir, branch, baseRef, taskID, getenv, nowFn, &receipt)
 	return receipt, nil
+}
+
+func runPostMergeCleanupAfterLand(
+	ctx context.Context,
+	opts VerifyAndLandOptions,
+	workdir, branch, baseRef, taskID string,
+	getenv func(string) string,
+	nowFn func() time.Time,
+	receipt *VerifyAndLandReceipt,
+) {
+	var cleanupOpts PostMergeCleanupOptions
+	if opts.CleanupOptions != nil {
+		cleanupOpts = *opts.CleanupOptions
+	}
+	if strings.TrimSpace(cleanupOpts.Workdir) == "" {
+		cleanupOpts.Workdir = workdir
+	}
+	if strings.TrimSpace(cleanupOpts.Branch) == "" {
+		cleanupOpts.Branch = branch
+	}
+	if strings.TrimSpace(cleanupOpts.DefaultBranch) == "" {
+		cleanupOpts.DefaultBranch = baseRef
+	}
+	if cleanupOpts.PRNumber == 0 {
+		cleanupOpts.PRNumber = opts.PRNumber
+	}
+	if strings.TrimSpace(cleanupOpts.TaskID) == "" {
+		cleanupOpts.TaskID = taskID
+	}
+	if strings.TrimSpace(cleanupOpts.Session) == "" {
+		cleanupOpts.Session = opts.Session
+	}
+	if cleanupOpts.Getenv == nil {
+		cleanupOpts.Getenv = getenv
+	}
+	if cleanupOpts.Now == nil {
+		cleanupOpts.Now = nowFn
+	}
+
+	cleanupRes, cleanupErr := CleanupMergedBranch(ctx, cleanupOpts)
+	if cleanupErr != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("post-merge cleanup: %v", cleanupErr))
+	}
+	if cleanupErr == nil || cleanupRes.Branch != "" {
+		receipt.Cleanup = &cleanupRes
+	}
+
+	sweepRes, sweepErr := SweepDeferredCleanups(ctx, cleanupOpts)
+	if sweepErr != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("deferred cleanup sweep: %v", sweepErr))
+	} else {
+		receipt.Sweep = &sweepRes
+	}
+
+	threshRes, threshErr := EvaluateAndSweepThreshold(ctx, cleanupOpts)
+	if threshErr != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("threshold cleanup sweep: %v", threshErr))
+	} else {
+		receipt.ThresholdSweep = &threshRes
+	}
 }
 
 func resolveMergePolicyFromValue(raw string) (MergePolicy, error) {
@@ -441,6 +507,24 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 		}
 		if r.Error != "" {
 			fmt.Fprintf(&b, "error: %s\n", yamlScalar(r.Error))
+		}
+		if r.Cleanup != nil {
+			fmt.Fprintf(&b, "cleanup_deferred: %t\n", r.Cleanup.Deferred)
+			if r.Cleanup.DeferReason != "" {
+				fmt.Fprintf(&b, "cleanup_defer_reason: %s\n", yamlScalar(r.Cleanup.DeferReason))
+			}
+		}
+		if r.Sweep != nil {
+			fmt.Fprintf(&b, "sweep_cleaned: %d\n", r.Sweep.Cleaned)
+		}
+		if r.ThresholdSweep != nil && r.ThresholdSweep.Exceeded {
+			fmt.Fprintf(&b, "threshold_exceeded: %t\n", r.ThresholdSweep.Exceeded)
+		}
+		if len(r.CleanupWarnings) > 0 {
+			b.WriteString("cleanup_warnings:\n")
+			for _, w := range r.CleanupWarnings {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(w))
+			}
 		}
 		return b.String(), nil
 	case "json":

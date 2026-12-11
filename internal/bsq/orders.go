@@ -41,10 +41,10 @@ const (
 	// OrderApprovalPWAFaceID indicates the order produces a draft awaiting PWA Face ID sign-off.
 	OrderApprovalPWAFaceID = "pwa-faceid"
 
-	ordersHistoryFileName  = "orders-history.jsonl"
-	defaultOrderTimeout    = 2 * time.Minute
+	ordersHistoryFileName   = "orders-history.jsonl"
+	defaultOrderTimeout     = 2 * time.Minute
 	defaultStaleWorktreeAge = 24 * time.Hour
-	maxOrderOutputBytes    = 8 * 1024
+	maxOrderOutputBytes     = 8 * 1024
 )
 
 var githubSlugRegexp = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -743,7 +743,7 @@ func executeOrder(ctx context.Context, sp OrderSpec, workdir string, getenv func
 		if nowFn == nil {
 			nowFn = time.Now
 		}
-		return runStaleWorktreeReap(workdir, getenv, nowFn(), staleAge, runCmd)
+		return runStaleWorktreeReap(ctx, workdir, opts.LedgerDir, getenv, nowFn, staleAge, runCmd)
 	case OrderKindCustom:
 		return runCustomOrder(ctx, sp, workdir, runCmd)
 	case OrderKindAcorn:
@@ -1007,67 +1007,93 @@ func runRetroSummaryOrder(workdir string, getenv func(string) string) (string, s
 }
 
 func runStaleWorktreeReap(
+	ctx context.Context,
 	workdir string,
+	ledgerDir string,
 	getenv func(string) string,
-	now time.Time,
+	nowFn func() time.Time,
 	staleAge time.Duration,
 	runCmd func(context.Context, string, string, ...string) ([]byte, error),
 ) (string, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+
 	wtRoot := StateWorktreesDir(getenv)
 	entries, err := os.ReadDir(wtRoot)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "ok", "no worktrees directory present", nil
-		}
-		return "error", "", fmt.Errorf("read worktrees dir %s: %w", wtRoot, err)
-	}
-
-	absWorkdir, _ := filepath.Abs(workdir)
 	reaped := 0
 	kept := 0
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "error", "", fmt.Errorf("read worktrees dir %s: %w", wtRoot, err)
+		}
+	} else {
+		absWorkdir, _ := filepath.Abs(workdir)
 
-	// Build a set of active port-lease worktree paths so we never reap active ones.
-	activeLeasePaths := make(map[string]bool)
-	if leases, lErr := ListPortLeases(PortLeaseOptions{Getenv: getenv}); lErr == nil {
-		for _, l := range leases {
-			if l.WorktreePath != "" {
-				if abs, aErr := filepath.Abs(l.WorktreePath); aErr == nil {
-					activeLeasePaths[abs] = true
+		// Build a set of active port-lease worktree paths so we never reap active ones.
+		activeLeasePaths := make(map[string]bool)
+		if leases, lErr := ListPortLeases(PortLeaseOptions{Getenv: getenv}); lErr == nil {
+			for _, l := range leases {
+				if l.WorktreePath != "" {
+					if abs, aErr := filepath.Abs(l.WorktreePath); aErr == nil {
+						activeLeasePaths[abs] = true
+					}
 				}
+			}
+		}
+
+		for _, ent := range entries {
+			if !ent.IsDir() {
+				continue
+			}
+			candidate := filepath.Join(wtRoot, ent.Name())
+			absCandidate, _ := filepath.Abs(candidate)
+			if absCandidate == absWorkdir || activeLeasePaths[absCandidate] {
+				kept++
+				continue
+			}
+			info, iErr := ent.Info()
+			if iErr != nil {
+				kept++
+				continue
+			}
+			if now.Sub(info.ModTime()) < staleAge {
+				kept++
+				continue
+			}
+			if runCmd != nil {
+				_, _ = runCmd(ctx, workdir, "git", "worktree", "remove", "--force", candidate)
+			}
+			if rmErr := os.RemoveAll(candidate); rmErr == nil {
+				reaped++
+			} else {
+				kept++
 			}
 		}
 	}
 
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		candidate := filepath.Join(wtRoot, ent.Name())
-		absCandidate, _ := filepath.Abs(candidate)
-		if absCandidate == absWorkdir || activeLeasePaths[absCandidate] {
-			kept++
-			continue
-		}
-		info, iErr := ent.Info()
-		if iErr != nil {
-			kept++
-			continue
-		}
-		if now.Sub(info.ModTime()) < staleAge {
-			kept++
-			continue
-		}
-		if runCmd != nil {
-			_, _ = runCmd(context.Background(), workdir, "git", "worktree", "remove", "--force", candidate)
-		}
-		if rmErr := os.RemoveAll(candidate); rmErr == nil {
-			reaped++
-		} else {
-			kept++
-		}
+	cleanupOpts := PostMergeCleanupOptions{
+		Workdir:    workdir,
+		LedgerDir:  ledgerDir,
+		Getenv:     getenv,
+		Now:        nowFn,
+		SkipRemote: true,
 	}
+	sweepRes, sweepErr := SweepDeferredCleanups(ctx, cleanupOpts)
+	threshRes, threshErr := EvaluateAndSweepThreshold(ctx, cleanupOpts)
 
-	return "ok", fmt.Sprintf("reaped %d stale worktrees, kept %d", reaped, kept), nil
+	summary := fmt.Sprintf("reaped %d stale worktrees, kept %d; deferred_swept=%d", reaped, kept, sweepRes.Cleaned)
+	if sweepErr != nil {
+		summary += fmt.Sprintf(" (sweep_err=%v)", sweepErr)
+	}
+	if threshErr == nil {
+		summary += fmt.Sprintf("; worktrees=%d branches=%d threshold_exceeded=%t", threshRes.Worktrees, threshRes.LocalBranches, threshRes.Exceeded)
+	}
+	return "ok", summary, nil
 }
 
 func runCustomOrder(

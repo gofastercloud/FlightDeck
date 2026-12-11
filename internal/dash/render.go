@@ -36,6 +36,8 @@ type RenderOptions struct {
 	YOLO              bool
 	ContextWarnTokens int64
 	ContextCritTokens int64
+	WorktreeCount     int
+	LocalBranchCount  int
 }
 
 func resolveContextThresholds(opts RenderOptions) (warn, crit int64) {
@@ -91,6 +93,17 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
 	fmt.Fprintf(&b, "  •  %s  •  %s", blinktBadge, s.GeneratedAt.Format("15:04:05"))
+	wtCount := opts.WorktreeCount
+	if wtCount == 0 {
+		wtCount = s.WorktreeCount
+	}
+	brCount := opts.LocalBranchCount
+	if brCount == 0 {
+		brCount = s.LocalBranchCount
+	}
+	if wtCount > 0 || brCount > 0 {
+		fmt.Fprintf(&b, "  •  %swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset)
+	}
 	return clipVisible(b.String(), maxW)
 }
 

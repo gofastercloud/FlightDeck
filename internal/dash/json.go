@@ -17,20 +17,22 @@ type JSONOptions struct {
 
 // JSONSnapshot is the machine-readable representation of a dashboard Snapshot.
 type JSONSnapshot struct {
-	Session        string          `json:"session"`
-	Project        string          `json:"project"`
-	Role           string          `json:"role"`
-	Workspace      string          `json:"workspace"`
-	State          string          `json:"state"`
-	GeneratedAt    time.Time       `json:"generated_at"`
-	ActiveWorkers  int             `json:"active_workers"`
-	WaitingWorkers int             `json:"waiting_workers"`
-	TotalWorkers   int             `json:"total_workers"`
-	Agents         []JSONAgent        `json:"agents"`
-	Escalation     *JSONEscalation    `json:"escalation,omitempty"`
-	LatestStatus   string             `json:"latest_status,omitempty"`
-	MergeQueue     *MergeQueueSummary `json:"merge_queue,omitempty"`
-	CriticStats    *CriticStats       `json:"critic_stats,omitempty"`
+	Session          string             `json:"session"`
+	Project          string             `json:"project"`
+	Role             string             `json:"role"`
+	Workspace        string             `json:"workspace"`
+	State            string             `json:"state"`
+	GeneratedAt      time.Time          `json:"generated_at"`
+	ActiveWorkers    int                `json:"active_workers"`
+	WaitingWorkers   int                `json:"waiting_workers"`
+	TotalWorkers     int                `json:"total_workers"`
+	WorktreeCount    int                `json:"worktree_count"`
+	LocalBranchCount int                `json:"local_branch_count"`
+	Agents           []JSONAgent        `json:"agents"`
+	Escalation       *JSONEscalation    `json:"escalation,omitempty"`
+	LatestStatus     string             `json:"latest_status,omitempty"`
+	MergeQueue       *MergeQueueSummary `json:"merge_queue,omitempty"`
+	CriticStats      *CriticStats       `json:"critic_stats,omitempty"`
 }
 
 // JSONAgent is the machine-readable summary of a single agent in JSONSnapshot.
@@ -111,20 +113,22 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 	}
 
 	out := JSONSnapshot{
-		Session:        opts.Session,
-		Project:        opts.Project,
-		Role:           opts.Role,
-		Workspace:      opts.Workspace,
-		State:          deriveOverallState(snap),
-		GeneratedAt:    snap.GeneratedAt,
-		ActiveWorkers:  snap.ActiveWorkers,
-		WaitingWorkers: snap.WaitingWorkers,
-		TotalWorkers:   snap.TotalWorkers,
-		Agents:         agents,
-		Escalation:     esc,
-		LatestStatus:   latestStatus,
-		MergeQueue:     snap.MergeQueue,
-		CriticStats:    snap.CriticStats,
+		Session:          opts.Session,
+		Project:          opts.Project,
+		Role:             opts.Role,
+		Workspace:        opts.Workspace,
+		State:            deriveOverallState(snap),
+		GeneratedAt:      snap.GeneratedAt,
+		ActiveWorkers:    snap.ActiveWorkers,
+		WaitingWorkers:   snap.WaitingWorkers,
+		TotalWorkers:     snap.TotalWorkers,
+		WorktreeCount:    snap.WorktreeCount,
+		LocalBranchCount: snap.LocalBranchCount,
+		Agents:           agents,
+		Escalation:       esc,
+		LatestStatus:     latestStatus,
+		MergeQueue:       snap.MergeQueue,
+		CriticStats:      snap.CriticStats,
 	}
 	return json.Marshal(out)
 }

@@ -199,6 +199,60 @@ func TestRunOrdersStaleWorktreeReap(t *testing.T) {
 	}
 }
 
+func TestRunOrdersStaleWorktreeReap_SweepsDeferredAndThreshold(t *testing.T) {
+	repoDir := initCleanupTestGitRepo(t)
+	ledgerDir := filepath.Join(t.TempDir(), "ledger")
+	wtDeferred := filepath.Join(t.TempDir(), "wt-order-deferred")
+	wtMerged := filepath.Join(t.TempDir(), "wt-order-merged")
+	addSquashMergedWorktree(t, repoDir, "feat/order-deferred", wtDeferred)
+	addSquashMergedWorktree(t, repoDir, "feat/order-merged", wtMerged)
+	runGitTest(t, repoDir, "merge", "--no-ff", "feat/order-merged", "-m", "merge order-merged")
+
+	// Defer feat/order-deferred by making it dirty first, then cleaning it.
+	untracked := filepath.Join(wtDeferred, "dirty.txt")
+	if err := os.WriteFile(untracked, []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := CleanupMergedBranch(context.Background(), PostMergeCleanupOptions{
+		Workdir:    repoDir,
+		LedgerDir:  ledgerDir,
+		Branch:     "feat/order-deferred",
+		SkipRemote: true,
+	})
+	if err != nil || !res.Deferred {
+		t.Fatalf("expected deferred cleanup, got res=%+v err=%v", res, err)
+	}
+	if err := os.Remove(untracked); err != nil {
+		t.Fatal(err)
+	}
+
+	getenv := testEnvMap(map[string]string{
+		"XDG_STATE_HOME":    t.TempDir(),
+		EnvCleanupThreshold: "2",
+	})
+	results, err := RunOrders(context.Background(), OrdersRunOptions{
+		Workdir:   repoDir,
+		LedgerDir: ledgerDir,
+		Name:      "stale-worktree-reap",
+		Getenv:    getenv,
+	})
+	if err != nil {
+		t.Fatalf("RunOrders stale-worktree-reap: %v", err)
+	}
+	if len(results) != 1 || results[0].Status != "ok" {
+		t.Fatalf("unexpected result: %+v", results)
+	}
+	if !strings.Contains(results[0].Summary, "deferred_swept=1") || !strings.Contains(results[0].Summary, "threshold_exceeded=true") {
+		t.Fatalf("expected deferred_swept=1 and threshold_exceeded=true in summary, got %q", results[0].Summary)
+	}
+	if _, err := os.Stat(wtDeferred); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected wtDeferred to be swept, stat err=%v", err)
+	}
+	if _, err := os.Stat(wtMerged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected wtMerged to be reaped by threshold sweep, stat err=%v", err)
+	}
+}
+
 func TestOrderSpecValidationCronSourcesAndApproval(t *testing.T) {
 	valid := OrderSpec{
 		Name:     "daily-brief",

@@ -766,6 +766,12 @@ func runDash(opts dashOptions) int {
 				snap.Quota = quotaPoller.Snapshot()
 			}
 		}
+		if strings.TrimSpace(opts.workdir) != "" {
+			if wtCount, brCount, err := bsq.CountWorktreesAndBranches(opts.workdir); err == nil {
+				snap.WorktreeCount = wtCount
+				snap.LocalBranchCount = brCount
+			}
+		}
 
 		if opts.json {
 			data, err := dash.FormatJSON(snap, dash.JSONOptions{
@@ -794,11 +800,13 @@ func runDash(opts dashOptions) int {
 
 		w, h := termSize()
 		out := dash.Render(snap, dash.RenderOptions{
-			Session:      opts.session,
-			Width:        w,
-			Height:       h,
-			BlinktActive: blinkt != nil && blinkt.Reachable,
-			YOLO:         opts.yolo,
+			Session:          opts.session,
+			Width:            w,
+			Height:           h,
+			BlinktActive:     blinkt != nil && blinkt.Reachable,
+			YOLO:             opts.yolo,
+			WorktreeCount:    snap.WorktreeCount,
+			LocalBranchCount: snap.LocalBranchCount,
 		})
 		if !opts.once {
 			fmt.Print("\033[H\033[2J")

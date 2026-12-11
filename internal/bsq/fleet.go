@@ -585,6 +585,8 @@ type FleetSession struct {
 	Escalation          string     `json:"escalation,omitempty"`
 	LatestStatus        string     `json:"latest_status,omitempty"`
 	UnreadMessages      int        `json:"unread_messages,omitempty"`
+	WorktreeCount       int        `json:"worktree_count,omitempty"`
+	LocalBranchCount    int        `json:"local_branch_count,omitempty"`
 }
 
 // UnreachableHost records a Rex host that failed to respond during discovery.
@@ -1049,6 +1051,12 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 	fs.TotalWorkers = snap.TotalWorkers
 	fs.LatestStatus = strings.TrimSpace(snap.LatestStatus)
 	fs.State = deriveFleetSessionState(snap)
+	if strings.TrimSpace(fs.Workspace) != "" {
+		if wtCount, brCount, err := CountWorktreesAndBranches(fs.Workspace); err == nil {
+			fs.WorktreeCount = wtCount
+			fs.LocalBranchCount = brCount
+		}
+	}
 	if snap.ActiveEscalation != nil {
 		reason := strings.TrimSpace(snap.ActiveEscalation.Reason)
 		agent := strings.TrimSpace(snap.ActiveEscalation.Agent)
@@ -1497,9 +1505,9 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 		testsTexts[i] = tests
 	}
 
-	rowFmt := fmt.Sprintf("%%-12s %%-18s %%-14s %%-12s %%-15s %%-8s %%-5s %%-%ds %%s\n", testsColW)
+	rowFmt := fmt.Sprintf("%%-12s %%-18s %%-14s %%-12s %%-15s %%-8s %%-5s %%-10s %%-%ds %%s\n", testsColW)
 	fmt.Fprintf(&b, rowFmt,
-		"HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "TESTS", "STATUS / ALERT")
+		"HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "GIT", "TESTS", "STATUS / ALERT")
 	for i, s := range report.Sessions {
 		proj := s.Project
 		if proj == "" {
@@ -1510,6 +1518,7 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 		if s.OpenPRs >= 0 {
 			prs = strconv.Itoa(s.OpenPRs)
 		}
+		gitSummary := formatFleetGitSummary(s)
 		detail := formatStatusOrAlert(s)
 		fmt.Fprintf(&b, rowFmt,
 			truncateFleetCol(s.Host, 12),
@@ -1519,6 +1528,7 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 			truncateFleetCol(s.State, 15),
 			agents,
 			prs,
+			gitSummary,
 			testsTexts[i],
 			detail,
 		)
@@ -1607,17 +1617,24 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		projLabel = "all"
 	}
 	approvals := 0
+	totalWT := 0
+	totalBR := 0
 	for _, s := range report.Sessions {
 		if s.State == "approval_needed" {
 			approvals++
 		}
+		totalWT += s.WorktreeCount
+		totalBR += s.LocalBranchCount
 	}
 	headerRight := fmt.Sprintf("%d sessions", len(report.Sessions))
+	plainRightLen := len([]rune(headerRight))
+	if totalWT > 0 || totalBR > 0 {
+		gitPart := fmt.Sprintf(" · wt:%d br:%d", totalWT, totalBR)
+		headerRight += gitPart
+		plainRightLen += len([]rune(gitPart))
+	}
 	if approvals > 0 {
 		headerRight += fmt.Sprintf("  \033[1;31m▲ %d approval\033[0m", approvals)
-	}
-	plainRightLen := len([]rune(fmt.Sprintf("%d sessions", len(report.Sessions))))
-	if approvals > 0 {
 		plainRightLen += len([]rune(fmt.Sprintf("  ▲ %d approval", approvals)))
 	}
 	maxProj := width - len("FLEET    ()") - plainRightLen
@@ -1849,6 +1866,13 @@ func formatAgentsSummary(s FleetSession) string {
 		return "0"
 	}
 	return fmt.Sprintf("%da/%dw", s.ActiveWorkers, s.WaitingWorkers)
+}
+
+func formatFleetGitSummary(s FleetSession) string {
+	if s.WorktreeCount == 0 && s.LocalBranchCount == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%dwt/%dbr", s.WorktreeCount, s.LocalBranchCount)
 }
 
 func formatStatusOrAlert(s FleetSession) string {

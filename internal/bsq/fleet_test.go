@@ -1083,7 +1083,6 @@ func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
 	})
 }
 
-
 func TestIsDispatchMessage(t *testing.T) {
 	cases := []struct {
 		text string
@@ -2362,5 +2361,63 @@ func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
 	}
 	if len(unread) != 1 || unread[0].To != "FD-PM-alpha" || unread[0].From != "BS-core" {
 		t.Fatalf("unexpected board messages: %+v", unread)
+	}
+}
+
+func TestRenderFleetStatusAndDash_WorktreeAndBranchCounts(t *testing.T) {
+	report := FleetReport{
+		Project: "demo",
+		Sessions: []FleetSession{
+			{
+				Host:             "local",
+				Session:          "BS-app",
+				Project:          "demo",
+				Role:             "orchestrator",
+				State:            "working",
+				OpenPRs:          1,
+				TestsStatus:      "PASS",
+				WorktreeCount:    3,
+				LocalBranchCount: 6,
+			},
+			{
+				Host:             "local",
+				Session:          "BS-PM-demo",
+				Project:          "demo",
+				Role:             "pm",
+				State:            "waiting",
+				OpenPRs:          0,
+				WorktreeCount:    1,
+				LocalBranchCount: 2,
+			},
+		},
+	}
+
+	statusOut := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{})
+	for _, want := range []string{"GIT", "3wt/6br", "1wt/2br"} {
+		if !strings.Contains(statusOut, want) {
+			t.Errorf("RenderFleetStatusWithOptions missing %q:\n%s", want, statusOut)
+		}
+	}
+
+	dashOut := stripTerminalEscapesForTest(RenderFleetDash(report, 120))
+	if !strings.Contains(dashOut, "wt:4 br:8") {
+		t.Errorf("RenderFleetDash missing aggregated wt:4 br:8:\n%s", dashOut)
+	}
+}
+
+func TestEnrichLocalSession_WorktreeAndBranchCounts(t *testing.T) {
+	repoDir := initCleanupTestGitRepo(t)
+	wt := filepath.Join(t.TempDir(), "wt-fleet")
+	addSquashMergedWorktree(t, repoDir, "feat/fleet-wt", wt)
+
+	fs := FleetSession{
+		Host:      "local",
+		Session:   "BS-test",
+		Role:      "orchestrator",
+		Workspace: repoDir,
+	}
+	enrichLocalSession(&fs, "antigravity", t.TempDir(), t.TempDir())
+	if fs.WorktreeCount != 2 || fs.LocalBranchCount != 2 {
+		t.Fatalf("expected WorktreeCount=2 LocalBranchCount=2, got (%d, %d)", fs.WorktreeCount, fs.LocalBranchCount)
 	}
 }
