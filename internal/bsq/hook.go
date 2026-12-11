@@ -52,13 +52,13 @@ type hookPayload struct {
 }
 
 type hookDeps struct {
-	scanBrain  func(dash.ScanOptions) dash.Snapshot
-	scanClaude func(dash.ClaudeScanOptions) dash.Snapshot
-	brainDir   string
-	claudeDir  string
-	workdir    string
-	boardsDir  string
-	hooksDir        string
+	scanBrain             func(dash.ScanOptions) dash.Snapshot
+	scanClaude            func(dash.ClaudeScanOptions) dash.Snapshot
+	brainDir              string
+	claudeDir             string
+	workdir               string
+	boardsDir             string
+	hooksDir              string
 	now                   func() time.Time
 	approvalIPC           *ApprovalIPCStore
 	approvalTimeout       time.Duration
@@ -1308,7 +1308,11 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		lspHint = formatLSPAvailabilityHint("")
 	}
 	if role != "orchestrator" && role != "pm" {
-		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay, lspHint); extra != "" {
+		var repomapPrefix string
+		if role != "" {
+			repomapPrefix = buildSessionStartRepomapPrefix(workdir, env)
+		}
+		if extra := joinNonEmpty("\n\n", repomapPrefix, portAd, resetBriefing, acornOverlay, lspHint); extra != "" {
 			resp := map[string]any{
 				"injectSteps": []map[string]any{
 					{
@@ -1432,6 +1436,9 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, cosNotice, resetBriefing, acornOverlay); extra != "" {
 		msg += "\n\n" + extra
 	}
+	if repomapPrefix := buildSessionStartRepomapPrefix(workdir, env); repomapPrefix != "" {
+		msg = repomapPrefix + "\n\n" + msg
+	}
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
 			{
@@ -1479,7 +1486,13 @@ func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string)
 		}
 		parts = append(parts, grantCtx)
 	}
-	if len(parts) > 0 || LookupEnv(env, "BSQ_ROLE") != "" || LookupEnv(env, "BSQ_SESSION") != "" {
+	subagentRole := LookupEnv(env, "BSQ_ROLE")
+	if len(parts) > 0 || subagentRole != "" || LookupEnv(env, "BSQ_SESSION") != "" {
+		if subagentRole != "pm" {
+			if repomapPrefix := buildSessionStartRepomapPrefix(workdir, env); repomapPrefix != "" {
+				parts = append([]string{repomapPrefix}, parts...)
+			}
+		}
 		if lspHint := formatLSPAvailabilityHint(""); lspHint != "" {
 			parts = append(parts, lspHint)
 		}
