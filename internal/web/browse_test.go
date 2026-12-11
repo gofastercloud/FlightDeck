@@ -66,16 +66,16 @@ func TestLocalDocBackendSecurityArchitectureAndCaps(t *testing.T) {
 	outside := t.TempDir()
 
 	files := map[string]string{
-		"README.md":                              "# Root",
-		"security/README.md":                     "# Security",
-		"security/threats/model.yaml":            "threats: []\n",
-		"security/dfd/01-system-context.mmd":     "flowchart LR\n  a --> b\n",
-		"security/sarif/scan.json":               "{}\n",
-		"security/credentials.json":              `{"secret":"nope"}`,
-		"architecture/README.md":                 "# Arch",
+		"README.md":                               "# Root",
+		"security/README.md":                      "# Security",
+		"security/threats/model.yaml":             "threats: []\n",
+		"security/dfd/01-system-context.mmd":      "flowchart LR\n  a --> b\n",
+		"security/sarif/scan.json":                "{}\n",
+		"security/credentials.json":               `{"secret":"nope"}`,
+		"architecture/README.md":                  "# Arch",
 		"architecture/diagrams/c4-containers.mmd": "flowchart TD\n  cli --> web\n",
-		"architecture/adrs/0001.md":              "# ADR 1",
-		"architecture/ignored.txt":               "not whitelisted",
+		"architecture/adrs/0001.md":               "# ADR 1",
+		"architecture/ignored.txt":                "not whitelisted",
 	}
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))

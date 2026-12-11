@@ -181,7 +181,6 @@ func TestStatusEmitterEscalationApprovalLifecycle(t *testing.T) {
 	}
 }
 
-
 func TestStatusEmitter_TransitionTime(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	var buf bytes.Buffer

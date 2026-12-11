@@ -68,8 +68,8 @@ func (f *fakeEscalationSource) ListEscalations(_ context.Context) ([]EscalationI
 }
 
 type fakeDispatcher struct {
-	mu        sync.Mutex
-	rexInputs []string
+	mu         sync.Mutex
+	rexInputs  []string
 	escReplies []ResolveRequest
 }
 
