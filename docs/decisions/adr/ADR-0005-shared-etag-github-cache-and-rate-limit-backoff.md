@@ -5,7 +5,7 @@ status: proposed
 date: 2026-12-11
 owners:
   - cto
-  - software-architect
+  - architect
 tags:
   - github
   - caching

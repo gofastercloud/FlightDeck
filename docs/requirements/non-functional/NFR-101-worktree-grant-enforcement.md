@@ -36,4 +36,4 @@ Every autonomous agent tool call mediated by `bsq hook` or headless ACP MUST be 
 ## Verification Criteria
 
 - Unit tests confirm forged/expired grants, out-of-scope file globs, opaque shell constructs, and credential-path accesses are denied deterministically.
-- `bsq acorn check threat-model .` validates all linked threat anchors (`TM-GOV-001`, `TM-GOV-002`).
+- `bsq acorn check security .` validates all linked threat anchors (`TM-GOV-001`, `TM-GOV-002`).

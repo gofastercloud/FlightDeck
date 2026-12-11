@@ -5,7 +5,7 @@ status: proposed
 date: 2026-12-11
 owners:
   - cto
-  - software-architect
+  - architect
 tags:
   - orchestration
   - swarm
@@ -41,7 +41,7 @@ BorderSquirrel (`bsq`) MUST coordinate multi-agent engineering through a strict 
    - Repositories and projects declare ordered `TeamMember` entries via `BSQ_TEAM_*` configuration, specifying working directory, optional Acorn cartridge, launch mode (`always_on` or `on_demand`), model overrides, backend (`agy` or `claude`), YOLO mode, and merge policy.
    - `bsq up` defaults to launching the Pure PM host session (`BS-PM-<project>`) with `always_on` member tabs, supports idempotent restore of existing sessions, and summons individual on-demand members via `bsq up --member <name>`.
 3. **On-Demand Specialist Lifecycle (`internal/bsq/specialist_lifecycle.go:15-79`):**
-   - `SpecialistLifecycleController` listens for project milestones (`major_change`, `pre_minor_release`, `stage_resolved`, `specialist_done`) and drives the `idle → review_gate → documentation → completed` state machine to summon and cleanly retire `software-architect`, `threat-model`, and `press` specialist tabs.
+   - `SpecialistLifecycleController` listens for project milestones (`major_change`, `pre_minor_release`, `stage_resolved`, `specialist_done`) and drives the `idle → review_gate → documentation → completed` state machine to summon and cleanly retire `architect`, `security`, and `press` specialist tabs.
 
 ## Acceptance Criteria
 
