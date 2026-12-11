@@ -75,6 +75,7 @@ Subcommands:
   tests    Run the auto-updating project test dashboard
   lsp      Navigate code via LSP (def, refs, hover, syms, status)
   repomap  Generate deterministic AST/symbol repository map (--budget, --lang, --prefix, --json)
+  eval     Run deterministic 5-task golden benchmark harness (--json, --baseline, --save, --task)
   lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
   review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
   reset    Cleanly replace a single BorderSquirrel pane in-place (orchestrator|agents|fleet|prs|issues|tests)
@@ -663,6 +664,9 @@ func Main(argv []string, version string) int {
 
 	case "repomap":
 		return runRepomapCmd(args, os.Stdout, os.Stderr, nil)
+
+	case "eval":
+		return runEvalCmd(args, version, os.Stdout, os.Stderr)
 
 	case "summary":
 		return runSummaryCmd(args, os.Stdout, os.Stderr, nil)
