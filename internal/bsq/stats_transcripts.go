@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -96,31 +97,60 @@ func collectTranscriptUsage(
 	since *time.Time,
 	ledgerSessionsWithUsage map[string]bool,
 ) ledger.UsageAttribution {
+	usage, _ := collectTranscriptUsageWithAlerts(brainDir, claudeDir, workdirs, since, ledgerSessionsWithUsage, dash.DefaultCacheHitMinPct)
+	return usage
+}
+
+func collectTranscriptUsageWithAlerts(
+	brainDir string,
+	claudeDir string,
+	workdirs []string,
+	since *time.Time,
+	ledgerSessionsWithUsage map[string]bool,
+	minCachePct float64,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	normWorkdirs := normaliseWorkdirList(workdirs)
 	if len(normWorkdirs) == 0 {
-		return ledger.UsageAttribution{}
+		return ledger.UsageAttribution{}, nil
 	}
 
 	var total ledger.UsageAttribution
+	var worstAlert *dash.CacheRegressionAlert
 	if strings.TrimSpace(brainDir) != "" {
-		agy := collectAgyTranscriptUsage(brainDir, normWorkdirs, since, ledgerSessionsWithUsage)
+		agy, agyAlert := collectAgyTranscriptUsage(brainDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct)
 		total.InputTokens += agy.InputTokens
 		total.CachedTokens += agy.CachedTokens
 		total.OutputTokens += agy.OutputTokens
 		total.EstCostMicrosUSD += agy.EstCostMicrosUSD
+		worstAlert = pickWorstCacheAlert(worstAlert, agyAlert)
 	}
 	if strings.TrimSpace(claudeDir) != "" {
-		cl := collectClaudeTranscriptUsage(claudeDir, normWorkdirs, since, ledgerSessionsWithUsage)
+		cl, clAlert := collectClaudeTranscriptUsage(claudeDir, normWorkdirs, since, ledgerSessionsWithUsage, minCachePct)
 		total.InputTokens += cl.InputTokens
 		total.CachedTokens += cl.CachedTokens
 		total.OutputTokens += cl.OutputTokens
 		total.EstCostMicrosUSD += cl.EstCostMicrosUSD
+		worstAlert = pickWorstCacheAlert(worstAlert, clAlert)
 	}
-	return total
+	return total, worstAlert
+}
+
+func pickWorstCacheAlert(a, b *dash.CacheRegressionAlert) *dash.CacheRegressionAlert {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if b.DropPct > a.DropPct {
+		return b
+	}
+	return a
 }
 
 type agyParsedUsage struct {
 	usage   ledger.UsageAttribution
+	alert   *dash.CacheRegressionAlert
 	touched bool
 }
 
@@ -129,13 +159,15 @@ func collectAgyTranscriptUsage(
 	normWorkdirs []string,
 	since *time.Time,
 	ledgerSessionsWithUsage map[string]bool,
-) ledger.UsageAttribution {
+	minCachePct float64,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
-		return ledger.UsageAttribution{}
+		return ledger.UsageAttribution{}, nil
 	}
 
 	var total ledger.UsageAttribution
+	var worstAlert *dash.CacheRegressionAlert
 	seenConvs := make(map[string]struct{})
 
 	// Pass 1: Swarm runs via members.json. If any member workspace or tool call
@@ -194,6 +226,7 @@ func collectAgyTranscriptUsage(
 		}
 
 		var swarmUsage ledger.UsageAttribution
+		var swarmAlert *dash.CacheRegressionAlert
 		for _, m := range members {
 			if _, already := seenConvs[m.convID]; already {
 				continue
@@ -203,7 +236,7 @@ func collectAgyTranscriptUsage(
 				continue
 			}
 			tPath := filepath.Join(brainDir, m.convID, ".system_generated", "logs", "transcript.jsonl")
-			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, normWorkdirs, since)
+			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, m.convID, normWorkdirs, since, minCachePct)
 			if parsed.touched {
 				swarmTouched = true
 			}
@@ -211,6 +244,7 @@ func collectAgyTranscriptUsage(
 			swarmUsage.CachedTokens += parsed.usage.CachedTokens
 			swarmUsage.OutputTokens += parsed.usage.OutputTokens
 			swarmUsage.EstCostMicrosUSD += parsed.usage.EstCostMicrosUSD
+			swarmAlert = pickWorstCacheAlert(swarmAlert, parsed.alert)
 		}
 
 		if swarmTouched {
@@ -221,6 +255,7 @@ func collectAgyTranscriptUsage(
 			total.CachedTokens += swarmUsage.CachedTokens
 			total.OutputTokens += swarmUsage.OutputTokens
 			total.EstCostMicrosUSD += swarmUsage.EstCostMicrosUSD
+			worstAlert = pickWorstCacheAlert(worstAlert, swarmAlert)
 		}
 	}
 
@@ -237,7 +272,7 @@ func collectAgyTranscriptUsage(
 			continue
 		}
 		tPath := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
-		parsed := parseAgyTranscriptUsage(tPath, "", normWorkdirs, since)
+		parsed := parseAgyTranscriptUsage(tPath, "", convID, normWorkdirs, since, minCachePct)
 		if !parsed.touched {
 			continue
 		}
@@ -245,12 +280,13 @@ func collectAgyTranscriptUsage(
 		total.CachedTokens += parsed.usage.CachedTokens
 		total.OutputTokens += parsed.usage.OutputTokens
 		total.EstCostMicrosUSD += parsed.usage.EstCostMicrosUSD
+		worstAlert = pickWorstCacheAlert(worstAlert, parsed.alert)
 	}
 
-	return total
+	return total, worstAlert
 }
 
-func parseAgyTranscriptUsage(path, defaultModel string, normWorkdirs []string, since *time.Time) agyParsedUsage {
+func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs []string, since *time.Time, minCachePct float64) agyParsedUsage {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return agyParsedUsage{}
@@ -270,6 +306,7 @@ func parseAgyTranscriptUsage(path, defaultModel string, normWorkdirs []string, s
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 	var out agyParsedUsage
+	var samples []dash.TurnCacheSample
 	model := defaultModel
 
 	for scanner.Scan() {
@@ -310,8 +347,14 @@ func parseAgyTranscriptUsage(path, defaultModel string, normWorkdirs []string, s
 		out.usage.CachedTokens += e.CacheReadTokens
 		out.usage.OutputTokens += e.OutputTokens
 		out.usage.EstCostMicrosUSD += EstimateCostMicrosUSD(turnModel, e.InputTokens, e.CacheReadTokens, e.OutputTokens)
+		samples = append(samples, dash.TurnCacheSample{
+			Agent:           agentLabel,
+			InputTokens:     e.InputTokens,
+			CacheReadTokens: e.CacheReadTokens,
+		})
 	}
 
+	out.alert = dash.DetectCacheRegression(samples, agentLabel, minCachePct)
 	return out
 }
 
@@ -320,11 +363,12 @@ func collectClaudeTranscriptUsage(
 	normWorkdirs []string,
 	since *time.Time,
 	ledgerSessionsWithUsage map[string]bool,
-) ledger.UsageAttribution {
+	minCachePct float64,
+) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	projectsDir := filepath.Join(claudeDir, "projects")
 	projEntries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return ledger.UsageAttribution{}
+		return ledger.UsageAttribution{}, nil
 	}
 
 	var jsonlPaths []string
@@ -358,6 +402,7 @@ func collectClaudeTranscriptUsage(
 	}
 
 	var total ledger.UsageAttribution
+	var worstAlert *dash.CacheRegressionAlert
 	for _, p := range jsonlPaths {
 		sessionID := strings.TrimSuffix(filepath.Base(p), ".jsonl")
 		if ledgerSessionsWithUsage[sessionID] {
@@ -370,19 +415,20 @@ func collectClaudeTranscriptUsage(
 		if since != nil && !since.IsZero() && info.ModTime().Before(*since) {
 			continue
 		}
-		u := parseClaudeTranscriptUsage(p, normWorkdirs, since)
+		u, alert := parseClaudeTranscriptUsage(p, sessionID, normWorkdirs, since, minCachePct)
 		total.InputTokens += u.InputTokens
 		total.CachedTokens += u.CachedTokens
 		total.OutputTokens += u.OutputTokens
 		total.EstCostMicrosUSD += u.EstCostMicrosUSD
+		worstAlert = pickWorstCacheAlert(worstAlert, alert)
 	}
-	return total
+	return total, worstAlert
 }
 
-func parseClaudeTranscriptUsage(path string, normWorkdirs []string, since *time.Time) ledger.UsageAttribution {
+func parseClaudeTranscriptUsage(path, sessionID string, normWorkdirs []string, since *time.Time, minCachePct float64) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ledger.UsageAttribution{}
+		return ledger.UsageAttribution{}, nil
 	}
 	defer f.Close()
 
@@ -452,10 +498,11 @@ func parseClaudeTranscriptUsage(path string, normWorkdirs []string, since *time.
 	}
 
 	if !touched {
-		return ledger.UsageAttribution{}
+		return ledger.UsageAttribution{}, nil
 	}
 
 	var out ledger.UsageAttribution
+	var samples []dash.TurnCacheSample
 	for _, tt := range turns {
 		if !inStatsWindow(tt.ts, since) {
 			continue
@@ -467,6 +514,11 @@ func parseClaudeTranscriptUsage(path string, normWorkdirs []string, since *time.
 		out.CachedTokens += cached
 		out.OutputTokens += output
 		out.EstCostMicrosUSD += EstimateCostMicrosUSD(tt.turn.model, uncachedIn, cached, output)
+		samples = append(samples, dash.TurnCacheSample{
+			Agent:           sessionID,
+			InputTokens:     uncachedIn,
+			CacheReadTokens: cached,
+		})
 	}
-	return out
+	return out, dash.DetectCacheRegression(samples, sessionID, minCachePct)
 }

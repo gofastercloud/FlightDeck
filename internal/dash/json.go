@@ -33,8 +33,9 @@ type JSONSnapshot struct {
 	Agents           []JSONAgent        `json:"agents"`
 	Escalation       *JSONEscalation    `json:"escalation,omitempty"`
 	LatestStatus     string             `json:"latest_status,omitempty"`
-	MergeQueue       *MergeQueueSummary `json:"merge_queue,omitempty"`
-	CriticStats      *CriticStats       `json:"critic_stats,omitempty"`
+	MergeQueue           *MergeQueueSummary    `json:"merge_queue,omitempty"`
+	CriticStats          *CriticStats          `json:"critic_stats,omitempty"`
+	CacheRegressionAlert *CacheRegressionAlert `json:"cache_regression_alert,omitempty"`
 }
 
 // JSONAgent is the machine-readable summary of a single agent in JSONSnapshot.
@@ -53,9 +54,10 @@ type JSONAgent struct {
 	BgCmdDesc     string     `json:"bg_cmd_desc,omitempty"`
 	BgCmdSince    *time.Time `json:"bg_cmd_since,omitempty"`
 	LastActivity  *time.Time `json:"last_activity,omitempty"`
-	Turns         int        `json:"turns"`
-	ToolCalls     int        `json:"tool_calls"`
-	UnreadBoard   int        `json:"unread_board,omitempty"`
+	Turns           int                   `json:"turns"`
+	ToolCalls       int                   `json:"tool_calls"`
+	UnreadBoard     int                   `json:"unread_board,omitempty"`
+	CacheRegression *CacheRegressionAlert `json:"cache_regression,omitempty"`
 }
 
 // JSONEscalation describes an active approval or escalation alert.
@@ -89,9 +91,10 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 			Task:          a.Task,
 			LastAction:    a.LastAction,
 			BgCmdDesc:     a.BgCmdDesc,
-			Turns:         a.Turns,
-			ToolCalls:     a.ToolCalls,
-			UnreadBoard:   a.UnreadBoard,
+			Turns:           a.Turns,
+			ToolCalls:       a.ToolCalls,
+			UnreadBoard:     a.UnreadBoard,
+			CacheRegression: a.CacheRegression,
 		}
 		if !a.BgCmdSince.IsZero() {
 			t := a.BgCmdSince
@@ -144,8 +147,9 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		Agents:           agents,
 		Escalation:       esc,
 		LatestStatus:     latestStatus,
-		MergeQueue:       snap.MergeQueue,
-		CriticStats:      snap.CriticStats,
+		MergeQueue:           snap.MergeQueue,
+		CriticStats:          snap.CriticStats,
+		CacheRegressionAlert: snap.CacheRegressionAlert,
 	}
 	return json.Marshal(out)
 }
