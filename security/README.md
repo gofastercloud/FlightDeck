@@ -19,7 +19,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 - [05-reverse-proxy-secret-boundary.yaml](threats/05-reverse-proxy-secret-boundary.yaml) — Upstream OIDC/reverse-proxy `X-BSQ-Principal`, ephemeral `0600` tmpfs secret mounts, and Tailscale Funnel exposure (`TM-HCP-001` to `TM-HCP-003`).
 
 ### Machine-Readable Output (`security/sarif/`)
-- [threat-model.sarif.json](sarif/threat-model.sarif.json) — SARIF 2.1.0 report (`tool.driver.name: "bordersquirrel-threat-model"`, v1.1.0) mapping all 23 findings to verified repository locations.
+- [threat-model.sarif.json](sarif/threat-model.sarif.json) — SARIF 2.1.0 report (`tool.driver.name: "bordersquirrel-threat-model"`, v1.1.0) mapping all 21 active findings to verified repository locations (`TM-ACP-002` and `TM-ACP-003` retired with Wave 1 `#289` removal of `internal/acp` and `internal/runtime`).
 
 ### Governance Decision Records & Security NFRs
 - **Security Decision Records (`docs/decisions/sdr/`):** `SDR-0001` through `SDR-0008` capture the v1.1.0 security decisions (HMAC worktree grants, GitHub App token scoping & `0o700`/`0o600` ETag cache, trusted-actor triage & Per-Repo Issue Sovereignty, loopback/Tailscale WebAuthn console boundaries, zero-context Critic & Merge Queue TOCTOU guards, path-traversal containment & `EPERM`/`EACCES` fail-closed surfacing, ephemeral `0o600` tmpfs secrets & PTY env allowlist, and Org Policy Pack / Acorn containment).
@@ -29,9 +29,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 
 | ID | Title | Severity | OWASP Agentic | Primary Anchor | Residual Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/acp/client.go:638-670` | Medium |
-| `TM-ACP-002` | Multi-Location ACP Permission Bypass | High | `ASI02` | `internal/acp/client.go:700-718` | Low |
-| `TM-ACP-003` | Headless PTY Env Inheritance & Escape Injection | High | `ASI05` | `internal/runtime/pty_linux.go:109-145` | Medium |
+| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/bsq/critic.go:1148-1160` | Medium |
 | `TM-ACP-004` | Runaway Agent Loops & Run Ledger Integrity | Medium | `ASI08` | `internal/ledger/store.go:113-189` | Low |
 | `TM-ACP-005` | Fleet Board Context Poisoning & Spoofing | High | `ASI06`, `ASI07` | `internal/bsq/fleet_board.go:101-160` | Medium |
 | `TM-ACP-006` | Session/Project Path Traversal & Silent EPERM/EACCES Masking | High | `ASI02`, `ASI05` | `internal/bsq/down.go:410-442` | Low |

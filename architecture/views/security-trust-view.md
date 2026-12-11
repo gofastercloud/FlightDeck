@@ -9,14 +9,14 @@ This viewpoint maps BorderSquirrel's SABSA security attributes, explicit trust b
 | **Fail-Closed Authorisation** | Unrecognised, expired, or unsigned `WorktreeGrant` manifests deny all writes and shell mutations in-process. | `internal/bsq/policy.go:35-60` |
 | **Least Privilege & Containment** | Builders are restricted to explicit `AllowedGlobs` inside canonicalised `filepath.EvalSymlinks` worktree roots; `Critic` and `CoS` cannot edit repo code. | `internal/bsq/grant.go:41-55` |
 | **Cryptographic Non-Repudiation** | Human approvals record sanitised `BSQ-Approved-By` trailers (`Principal.ApprovedByTrailer`) backed by ES256 WebAuthn assertions. | `internal/web/auth.go:37-50`, `internal/web/webauthn.go:27-44` |
-| **Credential Isolation** | Child PTY blocks receive only allowlisted base env vars; ephemeral secrets load from `0600` files into mutable byte slices zeroed via `Scrub`. | `internal/runtime/env_filter.go:8-50`, `internal/bsq/secrets.go:19-45` |
+| **Credential Isolation** | Ephemeral secrets load from `0600` files into mutable byte slices zeroed via `Scrub`. | `internal/bsq/secrets.go:19-45` |
 | **Input Canonicalisation** | Doc browser and Acorn verifiers resolve symlinks and enforce root containment (`ErrDocForbidden`, `MaxDocBytes = 512 KiB`). | `internal/web/browse.go:20-50`, `internal/acorn/check_software_architect.go:50-104` |
 
 ## 2. Explicit Trust Boundaries
 
 1. **TB-1 — Untrusted Repo / Prompt Content → Agent Runtime (`TM-ACP-001`..`TM-ACP-003`):**
    - Untrusted repository files and external PR diffs enter agent context windows.
-   - **Control:** ACP permission requests bridge directly to `EvaluatePolicy` (`internal/acp/client.go:1-50`), and Linux PTY processes start with `filterBlockBaseEnv` (`internal/runtime/env_filter.go:40-50`) stripping host API keys and unrelated environment variables.
+   - **Control:** `PreToolUse` hooks evaluate all tool actions in-process via `EvaluatePolicy` (`internal/bsq/policy.go:35-60`), and Critics run in read-only plan mode (`internal/bsq/critic.go:30-45`) with disallowed write tools.
 2. **TB-2 — Agent Process → Host Filesystem & GitHub (`TM-GOV-001`..`TM-GOV-004`):**
    - `agy` and `claude` builders invoke tools under `PreToolUse` hooks.
    - **Control:** `WorktreeGrant` HMAC-SHA256 signatures prevent role spoofing; `MergeQueue` enforces `HeadSHA` parity with `--match-head-commit` (`internal/bsq/mq.go:38-45`) and zero-context Critic verification (`internal/bsq/critic.go:30-45`).

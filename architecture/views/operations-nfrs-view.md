@@ -5,9 +5,7 @@ This viewpoint defines the **Technology / Deployment** topology, measurable NFR 
 ## 1. Deployment Topology
 
 - **Single-Binary Footprint:** `bsq` compiles statically (`CGO_ENABLED=0`, `go.mod:1-3`) for macOS (`darwin/arm64`) workstations and headless Raspberry Pi nodes (`linux/arm64` `hobby-pi`).
-- **Dual Runtime Support (`internal/runtime/driver.go:11-50`):**
-  - `RuntimeRex`: Coordinates local and remote SSH/Rex terminal panes (`orchestrator`, `agents`, `prs`, `tests`).
-  - `RuntimeHeadless`: Runs Linux PTY blocks directly without Rex, suited for headless `hobby-pi` or CI execution.
+- **Rex Terminal Runtime (`internal/bsq/up.go`, `internal/bsq/rex_remote.go`):** Coordinates local and remote SSH/Rex terminal panes (`orchestrator`, `agents`, `prs`, `tests`).
 - **Network Surface:** `bsq web` binds `127.0.0.1:19501` by default (`internal/web/server.go:18`), optionally fronted by Tailscale Serve for zero-port-forwarding mobile HTTPS access.
 
 ## 2. Measurable NFR and Failure-Boundary Table
@@ -19,7 +17,7 @@ This viewpoint defines the **Technology / Deployment** topology, measurable NFR 
 | **Web Console & SSE** (`internal/web/server.go:17-49`) | `2s` poll interval; `15s` SSE keepalive; `1500ms` approval grace | `ReadHeaderTimeout = 10s`; `MaxDocBytes = 512 KiB`; `ChatIdempotencyMax = 1024` | Concurrent approval resolution returns HTTP `409 Conflict` (`internal/web/approvals.go:36-38`); doc oversizes return `ErrDocTooLarge`. |
 | **WebAuthn Step-Up** (`internal/web/webauthn.go:27-44`) | Replay-proof single-use challenges | `60s` step-up TTL; `2m` register TTL; `1024` max pending | Expired or replayed assertions fail closed (`ErrWebAuthnInvalid`); challenges auto-evict. |
 | **Web Push Delivery** (`internal/webpush/sender.go:19-28`) | `high` urgency notification delivery | `15s` HTTP timeout (`defaultHTTPTimeout`); `3600s` push TTL | Push relay failure logs non-blocking error; approval remains actionable via SSE and terminal OSC 7501. |
-| **Multi-Signal Watchdog & Stall Detector** (`internal/dash/watchdog.go:11-50`, `internal/bsq/stall.go:18-39`) | Stall detection without premature kills | `15s` watchdog tick; `5m` stall / `8m` bg-cmd timeout; `MaxNudges = 2` (`2m` cooldown); `MaxResets = 3` | Trips circuit breaker to `WatchdogBlockedEscalated` or one-shot stall escalation after bounded retries. |
+| **Multi-Signal Watchdog** (`internal/dash/watchdog.go:11-50`) | Stall detection without premature kills | `15s` watchdog tick; `MaxResets = 3` | Trips circuit breaker to `WatchdogBlockedEscalated` after bounded retries. |
 | **GitHub REST ETag Cache & Backoff** (`internal/bsq/gh_cache.go:20-78`, `internal/bsq/gh_client.go:18-50`) | Zero-quota `304` revalidation across panes | `60s` cache TTL; `<= 50` low-quota floor; `60s` fallback backoff; `15s` timeout; `4 MiB` max response | Returns typed `*GHRateLimitError` (`rate-limited — resets HH:MM`) and halts polling until reset. |
 | **Event-Driven Fleet Auto-Wake & Sweep** (`internal/bsq/fleet_wake.go:14-62`, `internal/bsq/rex_events.go:19-45`) | Instant wake on high-signal markers; zero idle spam | `30s` wake debounce; `5m` mechanical rewake cooldown; `250ms`–`15s` event stream backoff; `45s` reconcile tick | Routine `[status]` posts never wake; dropped wakes self-heal on the `5m` safety-net sweep. |
 | **Clean Teardown & Post-Merge Cleanup** (`internal/bsq/down.go:14-80`, `internal/bsq/post_merge_cleanup.go:25-41`, `internal/bsq/reaper_unix.go:17-45`) | Zero orphaned listeners or stale merged worktrees | `50ms` reap poll; `500ms` port grace; `2s` port lookup; `2h` worktree lease TTL; `20` cleanup sweep threshold | `bsq down` blocks on active workers without `--force`; post-merge cleanup defers dirty/active/leased worktrees (`CLEANUP_DEFERRED`). |

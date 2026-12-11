@@ -18,92 +18,19 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/acp/client.go:638-670
       - internal/bsq/critic.go:1148-1160
+      - internal/bsq/critic.go:618-658
     description: >
-      Headless agents invoked via acp.Client.Prompt (internal/acp/client.go:638-670)
-      or RunCritic (internal/bsq/critic.go:1148-1160) ingest untrusted
+      Agents and RunCritic (internal/bsq/critic.go:1148-1160) ingest untrusted
       repository files, PR diffs, and issue comments. Adversarial instructions
       embedded in diffs or comments can attempt to hijack the agent's objective
       or trick it into issuing out-of-scope tool calls.
     mitigation: >
-      Constrain all ACP tool requests through NewGrantPolicyPermissionHandler
-      (internal/acp/client.go:700-748), which evaluates every request against
-      bsq.EvaluatePolicy in-process and auto-denies out-of-scope actions
-      without forwarding to a human. Run Critics in read-only plan mode with
-      disallowed write tools (internal/bsq/critic.go:618-658).
-    residual_risk: Medium
-
-  - id: TM-ACP-002
-    title: Multi-Location ACP Permission Bypass via RawInput Path Mismatch
-    severity: High
-    stride:
-      - Elevation of Privilege
-      - Tampering
-    owasp_agentic:
-      - ASI02
-    csa_maestro:
-      - Agent Frameworks
-      - Security & Compliance
-    mitre_attack:
-      - T1203
-    mitre_atlas:
-      - AML.T0051.000
-    anchors:
-      - internal/acp/client.go:700-718
-      - internal/acp/client.go:750-780
-      - internal/acp/client.go:801-813
-    description: >
-      An ACP server emitting session/request_permission could supply an allowed
-      primary path in RawInput while smuggling a sensitive secondary path inside
-      ToolCall.Locations[1..n], or omit a command field when requesting execution.
-    mitigation: >
-      NewGrantPolicyPermissionHandler iterates every entry in ToolCall.Locations
-      and re-evaluates evaluateACPPolicy via cloneArgsWithFilePath
-      (internal/acp/client.go:707-718, 801-813), rejecting the entire request if
-      any location fails policy. mapACPRequestToTool normalises execute/bash
-      requests to Bash and populates args["command"] from Title if absent
-      (internal/acp/client.go:769-773).
-    residual_risk: Low
-
-  - id: TM-ACP-003
-    title: Headless PTY Environment Inheritance and Terminal Escape Injection
-    severity: High
-    stride:
-      - Information Disclosure
-      - Tampering
-    owasp_agentic:
-      - ASI05
-    csa_maestro:
-      - Deployment & Infrastructure
-      - Agent Frameworks
-    mitre_attack:
-      - T1059.004
-      - T1552.001
-    mitre_atlas:
-      - AML.T0051.000
-    anchors:
-      - internal/runtime/pty_linux.go:109-145
-      - internal/runtime/pty_linux.go:377-379
-      - internal/runtime/env_filter.go:8-88
-      - internal/runtime/osc_tap.go:139-160
-    description: >
-      HeadlessPTYDriver.SpawnBlock launches agent processes in a new session with
-      a controlling Linux PTY (Setsid and Setctty at internal/runtime/pty_linux.go:134-138)
-      and constructs child environment variables via buildBlockEnv
-      (internal/runtime/pty_linux.go:377-379) and buildBlockEnvFrom
-      (internal/runtime/env_filter.go:65-88). Malicious child output can emit
-      crafted OSC/CSI escape sequences to spoof approval prompts or corrupt
-      terminal state captured by OSCTap (internal/runtime/osc_tap.go:139).
-    mitigation: >
-      Isolate child environments via filterBlockBaseEnv
-      (internal/runtime/env_filter.go:42-63) to an explicit allowlist of safe
-      host keys (PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, TMPDIR, TZ,
-      SSH_AUTH_SOCK, and LC_/XDG_/BSQ_ prefixes) plus
-      session-scoped 0600 tmpfs secrets rather than inheriting host credentials.
-      Sanitise all PTY excerpts through StripANSI and RedactSecrets before
-      rendering in the web console or push notifications
-      (internal/web/approvals.go:736-767).
+      Evaluate all builder tool requests against bsq.EvaluatePolicy
+      (internal/bsq/policy.go:34-60) in-process via PreToolUse hooks and
+      auto-deny out-of-scope actions without forwarding to a human. Run Critics
+      in read-only plan mode with disallowed write tools
+      (internal/bsq/critic.go:618-658).
     residual_risk: Medium
 
   - id: TM-ACP-004

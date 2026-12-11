@@ -44,7 +44,6 @@ BorderSquirrel MUST bound every file, subprocess, and HTTP read with explicit si
 | Web doc & governance browser | `MaxDocBytes = 512 KiB` | Canonical root check (`ErrDocForbidden`) | `internal/web/browse.go:20-50` |
 | Ephemeral secret bundles | `maxSecretEnvBytes = 1 MiB` | `0600` file check + `Scrub` zeroing | `internal/bsq/secrets.go:17-45` |
 | GitHub REST responses | `ghClientMaxRespBytes = 4 MiB` | Bounded `io.LimitReader` | `internal/bsq/gh_client.go:22` |
-| ACP subprocess stderr | `defaultStderrMaxBytes = 32 KiB` | `64 KiB` read buffer, `2s` close grace | `internal/acp/client.go:30-34` |
 
 ## Failure Boundary & Trade-Offs
 
