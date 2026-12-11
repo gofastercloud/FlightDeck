@@ -226,13 +226,13 @@ type statsTarget struct {
 }
 
 type statsAccumulator struct {
-	delivery       StatsDelivery
-	prsSeen        map[string]struct{}
-	mergedPRKeys   map[string]struct{}
-	verdicts       map[string][]CriticVerdict
-	codeQuality    StatsCodeQuality
-	tokens         StatsTokens
-	lsp            StatsLSP
+	delivery     StatsDelivery
+	prsSeen      map[string]struct{}
+	mergedPRKeys map[string]struct{}
+	verdicts     map[string][]CriticVerdict
+	codeQuality  StatsCodeQuality
+	tokens       StatsTokens
+	lsp          StatsLSP
 }
 
 func newStatsAccumulator() *statsAccumulator {
@@ -957,9 +957,9 @@ func defaultFetchStatsPRs(
 }
 
 const (
-	statsMaxPRs          = 1000
-	statsDetailWorkers   = 8
-	statsGraphQLQuery    = `query($owner: String!, $repo: String!, $cursor: String) {
+	statsMaxPRs        = 1000
+	statsDetailWorkers = 8
+	statsGraphQLQuery  = `query($owner: String!, $repo: String!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo {

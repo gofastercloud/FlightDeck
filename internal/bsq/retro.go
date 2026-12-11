@@ -27,26 +27,26 @@ type RetroOptions struct {
 
 // RetroAgent captures post-run telemetry and role-adherence signals for one swarm member.
 type RetroAgent struct {
-	Name            string   `json:"name"`
-	Role            string   `json:"role"`
-	Model           string   `json:"model,omitempty"`
-	WorkspaceMode   string   `json:"workspace_mode,omitempty"`
-	AddedBy         string   `json:"added_by,omitempty"`
-	Turns           int      `json:"turns"`
-	Tools           int      `json:"tools"`
+	Name             string   `json:"name"`
+	Role             string   `json:"role"`
+	Model            string   `json:"model,omitempty"`
+	WorkspaceMode    string   `json:"workspace_mode,omitempty"`
+	AddedBy          string   `json:"added_by,omitempty"`
+	Turns            int      `json:"turns"`
+	Tools            int      `json:"tools"`
 	InputTokens      int64    `json:"input_tokens"`
 	CacheReadTokens  int64    `json:"cache_read_tokens"`
 	OutputTokens     int64    `json:"output_tokens"`
 	EstCostMicrosUSD int64    `json:"est_cost_micros_usd,omitempty"`
-	PeakContext     int64    `json:"peak_context"`
-	LastContext     int64    `json:"last_context"`
-	CachePct        int      `json:"cache_pct"`
-	Errors          int      `json:"errors"`
-	Compactions     int      `json:"compactions"`
-	BoardPosts      int      `json:"board_posts"`
-	RepoEdits       int      `json:"repo_edits"`
-	Flags           []string `json:"flags,omitempty"`
-	InfoFlags       []string `json:"info_flags,omitempty"`
+	PeakContext      int64    `json:"peak_context"`
+	LastContext      int64    `json:"last_context"`
+	CachePct         int      `json:"cache_pct"`
+	Errors           int      `json:"errors"`
+	Compactions      int      `json:"compactions"`
+	BoardPosts       int      `json:"board_posts"`
+	RepoEdits        int      `json:"repo_edits"`
+	Flags            []string `json:"flags,omitempty"`
+	InfoFlags        []string `json:"info_flags,omitempty"`
 }
 
 // RetroCriticSummary aggregates adversarial Critic verdict metrics for a retro report.
@@ -75,15 +75,15 @@ type RetroMQSummary struct {
 
 // RetroSwarm summarises one historical or active /swarm run.
 type RetroSwarm struct {
-	CoordConvID   string              `json:"coord_conv_id"`
-	Title         string              `json:"title,omitempty"`
-	UpdatedAt     time.Time           `json:"updated_at"`
-	BoardHead     int                 `json:"board_head"`
+	CoordConvID      string              `json:"coord_conv_id"`
+	Title            string              `json:"title,omitempty"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+	BoardHead        int                 `json:"board_head"`
 	Agents           []RetroAgent        `json:"agents"`
 	EstCostMicrosUSD int64               `json:"est_cost_micros_usd,omitempty"`
 	CriticSummary    *RetroCriticSummary `json:"critic_summary,omitempty"`
-	MQSummary     *RetroMQSummary     `json:"mq_summary,omitempty"`
-	LSPSummary    *RetroLSPSummary    `json:"lsp_summary,omitempty"`
+	MQSummary        *RetroMQSummary     `json:"mq_summary,omitempty"`
+	LSPSummary       *RetroLSPSummary    `json:"lsp_summary,omitempty"`
 }
 
 // RetroLSPSummary aggregates `bsq lsp` usage and estimated savings for a retro report.
@@ -1037,10 +1037,10 @@ func formatRetroTokens(n int64) string {
 }
 
 type claudeTeamConfig struct {
-	Name          string               `json:"name"`
-	LeadAgentID   string               `json:"leadAgentId"`
-	LeadSessionID string               `json:"leadSessionId"`
-	Members       []claudeTeamMember   `json:"members"`
+	Name          string             `json:"name"`
+	LeadAgentID   string             `json:"leadAgentId"`
+	LeadSessionID string             `json:"leadSessionId"`
+	Members       []claudeTeamMember `json:"members"`
 }
 
 type claudeTeamMember struct {
@@ -1060,22 +1060,22 @@ type claudeInboxMessage struct {
 }
 
 type claudeRetroJournalEntry struct {
-	Type              string                    `json:"type"`
-	Subtype           string                    `json:"subtype"`
-	Timestamp         string                    `json:"timestamp"`
-	SessionID         string                    `json:"sessionId"`
-	Cwd               string                    `json:"cwd"`
-	AgentName         string                    `json:"agentName"`
-	TeamName          string                    `json:"teamName"`
-	IsAPIErrorMessage bool                      `json:"isApiErrorMessage"`
-	Error             json.RawMessage           `json:"error"`
-	Message           *claudeRetroMessage       `json:"message"`
+	Type              string              `json:"type"`
+	Subtype           string              `json:"subtype"`
+	Timestamp         string              `json:"timestamp"`
+	SessionID         string              `json:"sessionId"`
+	Cwd               string              `json:"cwd"`
+	AgentName         string              `json:"agentName"`
+	TeamName          string              `json:"teamName"`
+	IsAPIErrorMessage bool                `json:"isApiErrorMessage"`
+	Error             json.RawMessage     `json:"error"`
+	Message           *claudeRetroMessage `json:"message"`
 }
 
 type claudeRetroMessage struct {
-	ID      string           `json:"id"`
-	Model   string           `json:"model"`
-	Content json.RawMessage  `json:"content"`
+	ID      string            `json:"id"`
+	Model   string            `json:"model"`
+	Content json.RawMessage   `json:"content"`
 	Usage   *claudeRetroUsage `json:"usage"`
 }
 

@@ -155,7 +155,7 @@ func TestCollectTranscriptUsage_AgyAndClaudeAndDedup(t *testing.T) {
 			"id":    "msg_1",
 			"model": "claude-sonnet-4-6",
 			"usage": map[string]any{
-				"input_tokens":               400,
+				"input_tokens":                400,
 				"cache_creation_input_tokens": 100,
 				"cache_read_input_tokens":     250,
 				"output_tokens":               50,
@@ -170,7 +170,7 @@ func TestCollectTranscriptUsage_AgyAndClaudeAndDedup(t *testing.T) {
 			"id":    "msg_1",
 			"model": "claude-sonnet-4-6",
 			"usage": map[string]any{
-				"input_tokens":               400,
+				"input_tokens":                400,
 				"cache_creation_input_tokens": 100,
 				"cache_read_input_tokens":     250,
 				"output_tokens":               80,

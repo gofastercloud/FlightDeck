@@ -198,6 +198,8 @@ func TestCollectStatsRepoFullMetricsAndDeduplication(t *testing.T) {
 	deps := &StatsDeps{
 		Now:         func() time.Time { return now },
 		ResolveRepo: func(string) (string, string, error) { return "gofastercloud", "bordersquirrel", nil },
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
 		FetchPRs: func(context.Context, string, *time.Time) ([]StatsPR, error) {
 			return []StatsPR{
 				{Repo: "gofastercloud/bordersquirrel", Number: 10, Author: "alice", State: "MERGED", Additions: 300, Deletions: 100, CreatedAt: now.Add(-3 * time.Hour), MergedAt: &mergedAt10},
@@ -276,6 +278,8 @@ func TestCollectStatsOfflineFallbackAndDivByZeroGuards(t *testing.T) {
 	deps := &StatsDeps{
 		Now:         func() time.Time { return now },
 		ResolveRepo: func(string) (string, string, error) { return "gofastercloud", "bordersquirrel", nil },
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
 		FetchPRs: func(context.Context, string, *time.Time) ([]StatsPR, error) {
 			return nil, errors.New("gh not authenticated")
 		},
@@ -326,7 +330,9 @@ func TestCollectStatsProjectUserTeamScopes(t *testing.T) {
 
 	mergedAt := now.Add(-30 * time.Minute)
 	deps := &StatsDeps{
-		Now: func() time.Time { return now },
+		Now:       func() time.Time { return now },
+		BrainDir:  t.TempDir(),
+		ClaudeDir: t.TempDir(),
 		DiscoverFleet: func(opts FleetOptions) FleetReport {
 			return FleetReport{
 				Project: opts.Project,
@@ -362,6 +368,8 @@ func TestCollectStatsProjectUserTeamScopes(t *testing.T) {
 		Now:         deps.Now,
 		ResolveRepo: func(string) (string, string, error) { return "org", "repo-a", nil },
 		FetchPRs:    deps.FetchPRs,
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
 	}
 	userRep, err := CollectStats(context.Background(), StatsOptions{Scope: StatsScopeUser, Workdir: ws1, Since: "7d"}, userDeps)
 	if err != nil {
@@ -375,6 +383,8 @@ func TestCollectStatsProjectUserTeamScopes(t *testing.T) {
 	teamDeps := &StatsDeps{
 		Now:         deps.Now,
 		ResolveRepo: func(string) (string, string, error) { return "org", "repo-a", nil },
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
 		FetchPRs: func(_ context.Context, repo string, _ *time.Time) ([]StatsPR, error) {
 			return []StatsPR{
 				{Repo: repo, Number: 1, Author: "alice", State: "MERGED", CreatedAt: now.Add(-2 * time.Hour), MergedAt: &mergedAt},
@@ -452,6 +462,8 @@ func TestCollectStatsGHAppRESTClientAndCLIFallback(t *testing.T) {
 	}, &StatsDeps{
 		Now:         func() time.Time { return now },
 		GHAppConfig: &cfg,
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("GH App stats failed: %v", err)
@@ -481,7 +493,9 @@ echo '[{"number":7,"title":"cli pr","additions":40,"deletions":10,"state":"OPEN"
 		Workdir: t.TempDir(),
 		Since:   "7d",
 	}, &StatsDeps{
-		Now: func() time.Time { return now },
+		Now:       func() time.Time { return now },
+		BrainDir:  t.TempDir(),
+		ClaudeDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatalf("gh CLI fallback failed: %v", err)

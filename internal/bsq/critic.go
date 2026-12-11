@@ -730,19 +730,19 @@ type CriticLLMRequest struct {
 
 // CriticRunOptions configures RunCritic.
 type CriticRunOptions struct {
-	Workdir     string
-	TaskID      string
-	Contract    *AcceptanceContract
-	BaseRef     string
-	HeadRef     string
-	Attempt     int
-	PRNumber    int
-	Session     string
-	Pane        string
-	Config      CriticConfig
-	OrgPackDir  string
-	Acorn       string
-	StateDir    string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
+	Workdir        string
+	TaskID         string
+	Contract       *AcceptanceContract
+	BaseRef        string
+	HeadRef        string
+	Attempt        int
+	PRNumber       int
+	Session        string
+	Pane           string
+	Config         CriticConfig
+	OrgPackDir     string
+	Acorn          string
+	StateDir       string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
 	SkipLinters    bool
 	Getenv         func(string) string
 	Now            func() time.Time
