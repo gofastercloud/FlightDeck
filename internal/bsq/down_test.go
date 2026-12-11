@@ -501,7 +501,7 @@ func TestRunDown_PermissionErrorPropagates(t *testing.T) {
 			},
 		},
 	})
-	if err == nil || !isPermissionError(err) {
+	if err == nil || !IsPermissionError(err) {
 		t.Fatalf("expected permission error from ListSessions, got %v", err)
 	}
 
@@ -524,7 +524,7 @@ func TestRunDown_PermissionErrorPropagates(t *testing.T) {
 			return syscall.EACCES
 		},
 	})
-	if err == nil || !isPermissionError(err) {
+	if err == nil || !IsPermissionError(err) {
 		t.Fatalf("expected EACCES error from RexKill, got %v", err)
 	}
 }

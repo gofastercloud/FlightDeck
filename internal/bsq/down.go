@@ -3,7 +3,6 @@ package bsq
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,7 +133,7 @@ func RunDown(opts DownOptions) (DownResult, error) {
 	}
 
 	if _, err := os.ReadDir(stateDir); err != nil && !os.IsNotExist(err) {
-		if isPermissionError(err) {
+		if IsPermissionError(err) {
 			return res, fmt.Errorf("read session state dir %q: %w", stateDir, err)
 		}
 	}
@@ -147,8 +146,11 @@ func RunDown(opts DownOptions) (DownResult, error) {
 		BrainDir:  opts.BrainDir,
 		ClaudeDir: opts.ClaudeDir,
 	})
+	if err := report.LocalError(); err != nil {
+		return res, fmt.Errorf("discover local rex sessions: %w", err)
+	}
 	for _, u := range report.UnreachableHosts {
-		if u.Host == "local" && isPermissionErrorMsg(u.Error) {
+		if u.Host == "local" && IsPermissionError(errors.New(u.Error)) {
 			return res, fmt.Errorf("discover local rex sessions: %s", u.Error)
 		}
 	}
@@ -267,7 +269,7 @@ func RunDown(opts DownOptions) (DownResult, error) {
 	}
 	leasesPath := filepath.Join(portStateDir, portLeasesFileName)
 	if _, statErr := os.Stat(leasesPath); statErr != nil {
-		if isPermissionError(statErr) {
+		if IsPermissionError(statErr) {
 			return res, fmt.Errorf("stat port leases %q: %w", leasesPath, statErr)
 		}
 		if !os.IsNotExist(statErr) {
@@ -453,20 +455,4 @@ func defaultRexCloseWindow(hostSession, windowID string) error {
 		return formatRexCmdErr(err, out)
 	}
 	return nil
-}
-
-func isPermissionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, os.ErrPermission) || errors.Is(err, fs.ErrPermission) ||
-		errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-		return true
-	}
-	return isPermissionErrorMsg(err.Error())
-}
-
-func isPermissionErrorMsg(msg string) bool {
-	lower := strings.ToLower(msg)
-	return strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied")
 }
