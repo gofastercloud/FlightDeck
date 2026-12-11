@@ -11,12 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
@@ -796,4 +797,137 @@ func NewApprovalEngineWithIPC(
 		}
 	}
 	return eng, cleanup, nil
+}
+
+// WebRexEventHubOptions configures StartWebRexEventHub.
+type WebRexEventHubOptions struct {
+	Project    string
+	Hosts      []string // optional explicit hosts; when empty, discovers local + configured remote hosts
+	Runner     WebCommandRunner
+	Discover   FleetDiscoverFunc
+	Opener     bsq.RexEventStreamOpener
+	RexBin     string
+	ClientOpts bsq.RexEventClientOptions
+}
+
+// ResolveWebRexEventHosts returns "local" plus any configured or discovered
+// remote Rex hosts, deduplicated with "local" first.
+func ResolveWebRexEventHosts(ctx context.Context, opts WebRexEventHubOptions) []string {
+	seen := map[string]struct{}{"local": {}}
+	var remotes []string
+	addRemote := func(raw string) {
+		h := strings.TrimSpace(raw)
+		if h == "" || h == "local" {
+			return
+		}
+		if _, ok := seen[h]; ok {
+			return
+		}
+		seen[h] = struct{}{}
+		remotes = append(remotes, h)
+	}
+
+	if len(opts.Hosts) > 0 {
+		for _, h := range opts.Hosts {
+			addRemote(h)
+		}
+	} else {
+		runner := opts.Runner
+		if runner == nil {
+			runner = execWebCommandRunner{}
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, defaultWebCommandTimeout)
+		out, err := runner.Run(probeCtx, nil, "rex", "--timeout", defaultWebCommandTimeout.String(), "--autostart=false", "hosts", "list", "--json")
+		cancel()
+		if err == nil {
+			for _, h := range parseWebRexHostsList(out) {
+				addRemote(h)
+			}
+		}
+		if opts.Discover != nil {
+			report := opts.Discover(bsq.FleetOptions{Project: opts.Project})
+			for _, s := range report.Sessions {
+				addRemote(s.Host)
+			}
+		}
+	}
+
+	sort.Strings(remotes)
+	return append([]string{"local"}, remotes...)
+}
+
+func parseWebRexHostsList(data []byte) []string {
+	var resp struct {
+		Hosts []struct {
+			Host struct {
+				Label     string   `json:"label"`
+				Endpoints []string `json:"endpoints"`
+			} `json:"host"`
+			Held bool `json:"held"`
+		} `json:"hosts"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range resp.Hosts {
+		if entry.Held {
+			continue
+		}
+		label := strings.TrimSpace(entry.Host.Label)
+		if label == "" {
+			continue
+		}
+		hasEndpoint := false
+		for _, ep := range entry.Host.Endpoints {
+			if strings.TrimSpace(ep) != "" {
+				hasEndpoint = true
+				break
+			}
+		}
+		if hasEndpoint {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
+// StartWebRexEventHub creates and runs a multi-host bsq.RexEventHub covering
+// local and configured remote Rex hosts. The returned stop function cancels the
+// hub, waits for all host goroutines and child processes to exit, and
+// unsubscribes the returned event channel.
+func StartWebRexEventHub(parentCtx context.Context, opts WebRexEventHubOptions) (<-chan bsq.RexEvent, func(), *bsq.RexEventHub) {
+	hosts := ResolveWebRexEventHosts(parentCtx, opts)
+
+	baseOpts := opts.ClientOpts
+	baseOpts.All = true
+	if opts.Opener != nil {
+		baseOpts.Opener = opts.Opener
+	}
+	if strings.TrimSpace(opts.RexBin) != "" {
+		baseOpts.RexBin = opts.RexBin
+	}
+
+	hub := bsq.NewRexEventHub(baseOpts)
+	for _, h := range hosts {
+		hub.AddHost(h)
+	}
+
+	ch, unsub := hub.Subscribe()
+	hubCtx, cancel := context.WithCancel(parentCtx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = hub.Run(hubCtx)
+	}()
+
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			cancel()
+			<-done
+			unsub()
+		})
+	}
+	return ch, stop, hub
 }

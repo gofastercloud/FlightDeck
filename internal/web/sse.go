@@ -21,6 +21,7 @@ const (
 	EventApprovalsSnapshot = "approvals.snapshot"
 	EventChatMessage       = "chat.message"
 	EventMQUpdated         = "mq.updated"
+	EventRexEvent          = "rex_event"
 )
 
 // SSEEvent represents a single Server-Sent Event broadcast to connected clients.

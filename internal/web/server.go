@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
@@ -15,16 +17,18 @@ import (
 
 // Default tuneable values for Config.
 const (
-	DefaultListenAddr         = "127.0.0.1:19501"
-	DefaultPollInterval       = 2 * time.Second
-	DefaultApprovalGrace      = 1500 * time.Millisecond
-	DefaultPushTTL            = 3600 * time.Second
-	DefaultSSEKeepalive       = 15 * time.Second
-	DefaultMaxDocBytes        = 512 * 1024
-	DefaultCaptureLines       = 25
-	DefaultChatIdempotencyTTL = 10 * time.Minute
-	DefaultChatIdempotencyMax = 1024
-	DefaultReadHeaderTimeout  = 10 * time.Second
+	DefaultListenAddr            = "127.0.0.1:19501"
+	DefaultPollInterval          = 2 * time.Second
+	DefaultReconcilePollInterval = 45 * time.Second
+	DefaultEventDebounce         = 25 * time.Millisecond
+	DefaultApprovalGrace         = 1500 * time.Millisecond
+	DefaultPushTTL               = 3600 * time.Second
+	DefaultSSEKeepalive          = 15 * time.Second
+	DefaultMaxDocBytes           = 512 * 1024
+	DefaultCaptureLines          = 25
+	DefaultChatIdempotencyTTL    = 10 * time.Minute
+	DefaultChatIdempotencyMax    = 1024
+	DefaultReadHeaderTimeout     = 10 * time.Second
 )
 
 // ErrNonLoopbackBind is returned when ListenAndServe is called with a
@@ -33,19 +37,21 @@ var ErrNonLoopbackBind = errors.New("refusing to bind non-loopback address witho
 
 // Config holds all tuneable parameters for the FlightDeck web server.
 type Config struct {
-	ListenAddr         string
-	AllowNonLoopback   bool
-	PollInterval       time.Duration
-	ApprovalGrace      time.Duration
-	PushTTL            time.Duration
-	SSEKeepalive       time.Duration
-	MaxDocBytes        int64
-	CaptureLines       int
-	ChatIdempotencyTTL time.Duration
-	ChatIdempotencyMax int
-	ReadHeaderTimeout  time.Duration
-	Project            string
-	BasePath           string
+	ListenAddr            string
+	AllowNonLoopback      bool
+	PollInterval          time.Duration
+	ReconcilePollInterval time.Duration
+	EventDebounce         time.Duration
+	ApprovalGrace         time.Duration
+	PushTTL               time.Duration
+	SSEKeepalive          time.Duration
+	MaxDocBytes           int64
+	CaptureLines          int
+	ChatIdempotencyTTL    time.Duration
+	ChatIdempotencyMax    int
+	ReadHeaderTimeout     time.Duration
+	Project               string
+	BasePath              string
 }
 
 // WithDefaults returns a copy of Config with zero-valued fields populated
@@ -56,6 +62,9 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.PollInterval <= 0 {
 		c.PollInterval = DefaultPollInterval
+	}
+	if c.ReconcilePollInterval <= 0 {
+		c.ReconcilePollInterval = DefaultReconcilePollInterval
 	}
 	if c.ApprovalGrace <= 0 {
 		c.ApprovalGrace = DefaultApprovalGrace
@@ -124,6 +133,8 @@ type ServerDependencies struct {
 	Docs          DocBackend
 	Chat          *ChatBridge
 	SSE           *SSEHub
+	RexEvents     <-chan bsq.RexEvent
+	ErrorLog      io.Writer
 	Identity      IdentityResolver
 	Authenticator Authenticator
 	WebAuthn      *WebAuthnGate
@@ -141,6 +152,9 @@ type Server struct {
 	docs      DocBackend
 	chat      *ChatBridge
 	sse       *SSEHub
+	mu        sync.RWMutex
+	rexEvents <-chan bsq.RexEvent
+	errorLog  io.Writer
 	identity  IdentityResolver
 	auth      Authenticator
 	webauthn  *WebAuthnGate
@@ -199,6 +213,8 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 		docs:      deps.Docs,
 		chat:      chat,
 		sse:       sse,
+		rexEvents: deps.RexEvents,
+		errorLog:  deps.ErrorLog,
 		identity:  identity,
 		auth:      auth,
 		webauthn:  deps.WebAuthn,
@@ -430,4 +446,144 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeErrorJSON(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// SetRexEvents sets the incoming Rex event stream channel used by RunEventLoop.
+// Must be called before RunEventLoop starts.
+func (s *Server) SetRexEvents(ch <-chan bsq.RexEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rexEvents = ch
+}
+
+// SetErrorLog configures an optional writer for background poll error messages.
+func (s *Server) SetErrorLog(w io.Writer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.errorLog = w
+}
+
+// RunEventLoop drives approval polling and SSE fleet/event broadcasts until ctx
+// is cancelled. When RexEvents is configured, live Rex events broadcast
+// EventRexEvent immediately and schedule a debounced approval/fleet refresh while
+// slowing the background poll timer to ReconcilePollInterval (45s default). On
+// RexEventStreamError or channel close, it gracefully falls back to PollInterval.
+func (s *Server) RunEventLoop(ctx context.Context) {
+	s.mu.RLock()
+	rexEvents := s.rexEvents
+	errLog := s.errorLog
+	s.mu.RUnlock()
+
+	pollInterval := s.cfg.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = DefaultPollInterval
+	}
+	reconcileInterval := s.cfg.ReconcilePollInterval
+	if reconcileInterval <= 0 {
+		reconcileInterval = DefaultReconcilePollInterval
+	}
+	debounce := s.cfg.EventDebounce
+	if debounce == 0 {
+		debounce = DefaultEventDebounce
+	} else if debounce < 0 {
+		debounce = 0
+	}
+
+	pollOnce := func() {
+		if s.approvals != nil {
+			if err := s.approvals.Poll(ctx); err != nil && errLog != nil && ctx.Err() == nil {
+				fmt.Fprintf(errLog, "flightdeck web poll: %v\n", err)
+			}
+		}
+		if s.sse != nil {
+			s.sse.Broadcast(SSEEvent{
+				Type: EventFleetTick,
+				Data: map[string]any{
+					"ts": time.Now().UTC(),
+				},
+			})
+		}
+	}
+
+	pollOnce()
+
+	streamHealthy := rexEvents != nil
+	initialInterval := pollInterval
+	if streamHealthy {
+		initialInterval = reconcileInterval
+	}
+	ticker := time.NewTicker(initialInterval)
+	defer ticker.Stop()
+
+	var debounceTimer *time.Timer
+	var debounceCh <-chan time.Time
+	defer stopEventTimer(&debounceTimer, &debounceCh)
+
+	scheduleRefresh := func() {
+		if debounce == 0 {
+			pollOnce()
+			return
+		}
+		if debounceTimer == nil {
+			debounceTimer = time.NewTimer(debounce)
+			debounceCh = debounceTimer.C
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			stopEventTimer(&debounceTimer, &debounceCh)
+			pollOnce()
+		case <-debounceCh:
+			debounceTimer = nil
+			debounceCh = nil
+			pollOnce()
+		case ev, ok := <-rexEvents:
+			if !ok {
+				rexEvents = nil
+				if streamHealthy {
+					streamHealthy = false
+					ticker.Reset(pollInterval)
+				}
+				continue
+			}
+			switch ev.Kind {
+			case bsq.RexEventStreamError:
+				if streamHealthy {
+					streamHealthy = false
+					ticker.Reset(pollInterval)
+				}
+			case bsq.RexEventReconcile:
+				scheduleRefresh()
+			default:
+				if !streamHealthy {
+					streamHealthy = true
+					ticker.Reset(reconcileInterval)
+				}
+				if s.sse != nil {
+					s.sse.Broadcast(SSEEvent{
+						Type: EventRexEvent,
+						Data: ev,
+					})
+				}
+				scheduleRefresh()
+			}
+		}
+	}
+}
+
+func stopEventTimer(timer **time.Timer, ch *<-chan time.Time) {
+	if *timer != nil {
+		if !(*timer).Stop() {
+			select {
+			case <-(*timer).C:
+			default:
+			}
+		}
+		*timer = nil
+	}
+	*ch = nil
 }

@@ -7,11 +7,14 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -584,5 +587,116 @@ func TestNewApprovalEngineWithIPC(t *testing.T) {
 	}
 	if eng.Revision() != 2 {
 		t.Fatalf("Revision = %d, want 2", eng.Revision())
+	}
+}
+
+func TestResolveWebRexEventHosts(t *testing.T) {
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			if name == "rex" && len(args) >= 3 && args[len(args)-3] == "hosts" {
+				return []byte(`{
+					"hosts": [
+						{"host": {"label": "remote-b", "endpoints": ["ssh://remote-b"]}, "held": false},
+						{"host": {"label": "held-node", "endpoints": ["ssh://held-node"]}, "held": true},
+						{"host": {"label": "empty-ep", "endpoints": []}, "held": false},
+						{"host": {"label": "remote-a", "endpoints": ["tcp://10.0.0.2:7777"]}, "held": false}
+					]
+				}`), nil
+			}
+			return nil, nil
+		},
+	}
+
+	got := ResolveWebRexEventHosts(context.Background(), WebRexEventHubOptions{
+		Runner: runner,
+		Discover: func(bsq.FleetOptions) bsq.FleetReport {
+			return bsq.FleetReport{
+				Sessions: []bsq.FleetSession{
+					{Host: "local", Session: "BS-1"},
+					{Host: "remote-c", Session: "BS-2"},
+				},
+			}
+		},
+	})
+
+	want := []string{"local", "remote-a", "remote-b", "remote-c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ResolveWebRexEventHosts = %v, want %v", got, want)
+	}
+}
+
+func TestStartWebRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var mu sync.Mutex
+	writers := make(map[string]*io.PipeWriter)
+
+	events, stopHub, hub := StartWebRexEventHub(ctx, WebRexEventHubOptions{
+		Hosts: []string{"local", "remote-pi"},
+		ClientOpts: bsq.RexEventClientOptions{
+			ReconcileInterval: 30 * time.Second,
+		},
+		Opener: func(_ context.Context, host, _ string, _ bool) (io.ReadCloser, error) {
+			pr, pw := io.Pipe()
+			mu.Lock()
+			writers[host] = pw
+			mu.Unlock()
+			return pr, nil
+		},
+	})
+	defer stopHub()
+
+	if hosts := hub.Hosts(); !reflect.DeepEqual(hosts, []string{"local", "remote-pi"}) {
+		t.Fatalf("hub.Hosts() = %v, want [local remote-pi]", hosts)
+	}
+
+	// Wait for both host openers to connect.
+	deadline := time.Now().Add(1 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(writers)
+		mu.Unlock()
+		if n == 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	localPW := writers["local"]
+	remotePW := writers["remote-pi"]
+	mu.Unlock()
+	if localPW == nil || remotePW == nil {
+		t.Fatalf("expected both local and remote-pi openers, got %d", len(writers))
+	}
+
+	_, _ = io.WriteString(localPW, `{"type":"status_changed","session":"BS-Local","status":"working"}`+"\n")
+	_, _ = io.WriteString(remotePW, `{"type":"block_created","session":"BS-Remote","block_id":"b-9"}`+"\n")
+
+	seen := make(map[string]bsq.RexEvent)
+	waitDeadline := time.After(1 * time.Second)
+	for len(seen) < 2 {
+		select {
+		case ev := <-events:
+			if ev.Kind == bsq.RexEventStatusChanged || ev.Kind == bsq.RexEventBlockCreated {
+				seen[ev.Host] = ev
+			}
+		case <-waitDeadline:
+			t.Fatalf("timed out waiting for multi-host events, seen=%v", seen)
+		}
+	}
+
+	if seen["local"].Status != "working" {
+		t.Fatalf("local event = %+v, want status=working", seen["local"])
+	}
+	if seen["remote-pi"].BlockID != "b-9" {
+		t.Fatalf("remote-pi event = %+v, want block_id=b-9", seen["remote-pi"])
+	}
+
+	stopHub()
+	// Calling stopHub twice must be idempotent and leave events channel closed.
+	stopHub()
+	if _, ok := <-events; ok {
+		t.Fatal("expected events channel to be closed after stopHub")
 	}
 }
