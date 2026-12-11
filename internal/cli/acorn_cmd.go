@@ -162,18 +162,18 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 type acornDetailView struct {
-	Name          string              `json:"name"`
-	Version       string              `json:"version,omitempty"`
-	Source        acorn.SourceKind    `json:"source"`
-	ArtifactMode  acorn.ArtifactMode   `json:"artifact_mode,omitempty"`
-	Models        *acorn.ModelDefaults `json:"models,omitempty"`
-	Description   string               `json:"description,omitempty"`
-	Personas      []string            `json:"personas,omitempty"`
-	Skills        []string            `json:"skills,omitempty"`
-	GrantDefaults acorn.GrantDefaults `json:"grant_defaults"`
-	RevertCheck   bool                `json:"revert_check"`
+	Name          string                `json:"name"`
+	Version       string                `json:"version,omitempty"`
+	Source        acorn.SourceKind      `json:"source"`
+	ArtifactMode  acorn.ArtifactMode    `json:"artifact_mode,omitempty"`
+	Models        *acorn.ModelDefaults  `json:"models,omitempty"`
+	Description   string                `json:"description,omitempty"`
+	Personas      []string              `json:"personas,omitempty"`
+	Skills        []string              `json:"skills,omitempty"`
+	GrantDefaults acorn.GrantDefaults   `json:"grant_defaults"`
+	RevertCheck   bool                  `json:"revert_check"`
 	Layer1Cmds    []acorn.Layer1Command `json:"layer1_commands,omitempty"`
-	Runtime       acorn.RuntimeConfig `json:"runtime"`
+	Runtime       acorn.RuntimeConfig   `json:"runtime"`
 }
 
 func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
