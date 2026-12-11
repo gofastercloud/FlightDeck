@@ -353,14 +353,21 @@ func runOrdersDaemonCmd(args []string, stdout, stderr io.Writer, opts DaemonOpti
 
 // RenderOrdersSystemdService renders the Linux systemd --user oneshot service unit for `bsq orders run --due`.
 func RenderOrdersSystemdService(binPath string) string {
+	home, _ := os.UserHomeDir()
+	return RenderOrdersSystemdServiceWithEnv(binPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderOrdersSystemdServiceWithEnv renders the Linux systemd --user oneshot
+// service unit for `bsq orders run --due` with explicit HOME and PATH.
+func RenderOrdersSystemdServiceWithEnv(binPath, home, pathEnv string) string {
 	return fmt.Sprintf(`[Unit]
 Description=BorderSquirrel Maintenance Orders Runner
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%s orders run --due
-`, binPath)
+%sExecStart=%s orders run --due
+`, renderSystemdEnvBlock(home, pathEnv), binPath)
 }
 
 // RenderOrdersSystemdTimer renders the Linux systemd --user timer unit for `bsq orders`.
@@ -406,6 +413,13 @@ func RenderOrdersLaunchdPlist(binPath, logPath string, interval time.Duration) s
 // RenderOrdersLaunchdPlistForIntervals renders a macOS launchd user agent plist
 // using StartCalendarInterval when calendar intervals are provided, or StartInterval otherwise.
 func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []bsq.LaunchdCalendarInterval, interval time.Duration) string {
+	home, _ := os.UserHomeDir()
+	return RenderOrdersLaunchdPlistForIntervalsWithEnv(binPath, logPath, intervals, interval, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
+}
+
+// RenderOrdersLaunchdPlistForIntervalsWithEnv renders a macOS launchd user
+// agent plist with explicit HOME and PATH environment variables.
+func RenderOrdersLaunchdPlistForIntervalsWithEnv(binPath, logPath string, intervals []bsq.LaunchdCalendarInterval, interval time.Duration, home, pathEnv string) string {
 	scheduleBlock := ""
 	if len(intervals) > 0 {
 		scheduleBlock = renderLaunchdCalendarXML(intervals)
@@ -429,7 +443,7 @@ func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []b
     <string>run</string>
     <string>--due</string>
   </array>
-  <key>RunAtLoad</key>
+%s  <key>RunAtLoad</key>
   <true/>
 %s  <key>StandardOutPath</key>
   <string>%s</string>
@@ -437,7 +451,7 @@ func RenderOrdersLaunchdPlistForIntervals(binPath, logPath string, intervals []b
   <string>%s</string>
 </dict>
 </plist>
-`, ordersLaunchdLabel, xmlEscape(binPath), scheduleBlock, xmlEscape(logPath), xmlEscape(logPath))
+`, ordersLaunchdLabel, xmlEscape(binPath), renderLaunchdEnvBlock(home, pathEnv), scheduleBlock, xmlEscape(logPath), xmlEscape(logPath))
 }
 
 func renderLaunchdCalendarXML(intervals []bsq.LaunchdCalendarInterval) string {
@@ -537,10 +551,12 @@ func resolveOrdersDaemonConfig(opts DaemonOptions, interval time.Duration, workd
 
 	calendars, launchdIntervals := collectCronDaemonSchedules(workdir, ordersFile, wrapped)
 
+	daemonPATH := bsq.BuildDaemonPATH(home, binPath, getenv("PATH"))
+
 	switch targetOS {
 	case "darwin":
 		servicePath = filepath.Join(home, "Library", "LaunchAgents", ordersLaunchdPlistName)
-		serviceContent = RenderOrdersLaunchdPlistForIntervals(binPath, logPath, launchdIntervals, interval)
+		serviceContent = RenderOrdersLaunchdPlistForIntervalsWithEnv(binPath, logPath, launchdIntervals, interval, home, daemonPATH)
 	case "linux":
 		base := xdgConfig
 		if base == "" {
@@ -549,7 +565,7 @@ func resolveOrdersDaemonConfig(opts DaemonOptions, interval time.Duration, workd
 		systemdDir := filepath.Join(base, "systemd", "user")
 		servicePath = filepath.Join(systemdDir, ordersSystemdService)
 		timerPath = filepath.Join(systemdDir, ordersSystemdTimer)
-		serviceContent = RenderOrdersSystemdService(binPath)
+		serviceContent = RenderOrdersSystemdServiceWithEnv(binPath, home, daemonPATH)
 		timerContent = RenderOrdersSystemdTimerForCalendars(calendars, interval)
 	default:
 		return "", "", "", "", "", "", "", "", fmt.Errorf("unsupported OS %q for daemon management (supported: darwin, linux)", targetOS)

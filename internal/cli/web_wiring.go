@@ -783,6 +783,7 @@ func NewApprovalEngineWithIPC(
 	push web.PushSender,
 	sse web.SSEBroadcaster,
 ) (*web.ApprovalEngine, func(), error) {
+	bsq.EnsureRuntimePATH()
 	ipcStore, ledgerStore, err := NewApprovalIPCStoreForWorkspace(workdir, getenv)
 	if err != nil {
 		return nil, nil, err
@@ -897,6 +898,7 @@ func parseWebRexHostsList(data []byte) []string {
 // hub, waits for all host goroutines and child processes to exit, and
 // unsubscribes the returned event channel.
 func StartWebRexEventHub(parentCtx context.Context, opts WebRexEventHubOptions) (<-chan bsq.RexEvent, func(), *bsq.RexEventHub) {
+	bsq.EnsureRuntimePATH()
 	hosts := ResolveWebRexEventHosts(parentCtx, opts)
 
 	baseOpts := opts.ClientOpts

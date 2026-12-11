@@ -84,7 +84,9 @@ func TestOrdersDaemonLinuxSystemdAndDarwinLaunchd(t *testing.T) {
 	}
 	printed := out.String()
 	if !strings.Contains(printed, "ExecStart=/usr/local/bin/bsq orders run --due") ||
-		!strings.Contains(printed, "OnUnitActiveSec=2h0m0s") {
+		!strings.Contains(printed, "OnUnitActiveSec=2h0m0s") ||
+		!strings.Contains(printed, `Environment="HOME=`+home+`"`) ||
+		!strings.Contains(printed, `Environment="PATH=`) {
 		t.Fatalf("unexpected systemd service+timer:\n%s", printed)
 	}
 
@@ -124,7 +126,11 @@ func TestOrdersDaemonLinuxSystemdAndDarwinLaunchd(t *testing.T) {
 	if err := PrintOrdersDaemon(darwinOpts, time.Hour); err != nil {
 		t.Fatalf("PrintOrdersDaemon darwin: %v", err)
 	}
-	if !strings.Contains(out.String(), "<integer>3600</integer>") || !strings.Contains(out.String(), ordersLaunchdLabel) {
+	if !strings.Contains(out.String(), "<integer>3600</integer>") ||
+		!strings.Contains(out.String(), ordersLaunchdLabel) ||
+		!strings.Contains(out.String(), "<key>EnvironmentVariables</key>") ||
+		!strings.Contains(out.String(), "<key>HOME</key>") ||
+		!strings.Contains(out.String(), "<key>PATH</key>") {
 		t.Fatalf("unexpected launchd plist:\n%s", out.String())
 	}
 }

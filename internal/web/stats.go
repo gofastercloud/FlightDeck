@@ -53,10 +53,23 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if project == "" {
 		project = s.cfg.Project
 	}
+	repo := strings.TrimSpace(q.Get("repo"))
 	if project == "" && scope == bsq.StatsScopeProject && s.fleet != nil {
 		project = autoDetectFleetProject(s.fleet.Discover(r.Context(), ""))
 	}
-	repo := strings.TrimSpace(q.Get("repo"))
+	if scope == bsq.StatsScopeRepo && repo == "" && s.fleet != nil {
+		if _, _, err := bsq.ResolveGitHubRepo("."); err != nil {
+			rep := s.fleet.Discover(r.Context(), project)
+			if project == "" {
+				project = autoDetectFleetProject(rep)
+			}
+			if project != "" && strings.TrimSpace(q.Get("scope")) == "" {
+				scope = bsq.StatsScopeProject
+			} else if discoveredRepo := autoDetectFleetRepo(rep); discoveredRepo != "" {
+				repo = discoveredRepo
+			}
+		}
+	}
 
 	report, err := s.stats.Collect(r.Context(), bsq.StatsOptions{
 		Scope:   scope,
@@ -88,6 +101,36 @@ func autoDetectFleetProject(rep bsq.FleetReport) string {
 		}
 		if fallback == "" {
 			fallback = p
+		}
+	}
+	return fallback
+}
+
+func autoDetectFleetRepo(rep bsq.FleetReport) string {
+	var fallback string
+	for _, sess := range rep.Sessions {
+		for _, r := range sess.Repos {
+			trimmed := strings.TrimSpace(r)
+			if trimmed == "" {
+				continue
+			}
+			if sess.State != "idle" && sess.State != "" {
+				return trimmed
+			}
+			if fallback == "" {
+				fallback = trimmed
+			}
+		}
+		if ws := strings.TrimSpace(sess.Workspace); ws != "" {
+			if owner, name, err := bsq.ResolveGitHubRepo(ws); err == nil {
+				repo := owner + "/" + name
+				if sess.State != "idle" && sess.State != "" {
+					return repo
+				}
+				if fallback == "" {
+					fallback = repo
+				}
+			}
 		}
 	}
 	return fallback
