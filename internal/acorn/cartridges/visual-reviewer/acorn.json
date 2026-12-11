@@ -1,0 +1,76 @@
+{
+  "name": "visual-reviewer",
+  "version": "1.0.0",
+  "tier": 1,
+  "description": "Autonomous UI/UX visual inspection, responsive layout verification, WCAG 2.2 colour contrast and focus checks, and headless Playwright browser diagnostics.",
+  "artifact_mode": "code",
+  "models": {
+    "cto": "gemini-4-neon-high",
+    "worker": "gemini-4-neon-medium",
+    "critic": "gemini-4-neon-high"
+  },
+  "grant_defaults": {
+    "read_only_repo": true,
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "visual-reviewer-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "visual-reviewer",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "**/*.html",
+          "**/*.css",
+          "**/*.js",
+          "**/*.jsx",
+          "**/*.ts",
+          "**/*.tsx",
+          "**/*.astro",
+          "**/*.vue",
+          "**/*.svelte"
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "preview_port": true,
+    "watchdog_active_procs": [
+      "chromium",
+      "chrome",
+      "playwright",
+      "python3",
+      "node"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "playwright",
+        "required": false,
+        "install": "uv pip install playwright && playwright install chromium (optional headless browser visual harness)"
+      },
+      {
+        "name": "chromium",
+        "required": false,
+        "install": "playwright install chromium (optional headless Chromium browser)"
+      },
+      {
+        "name": "python3",
+        "required": false,
+        "install": "brew install python (optional Playwright Python runtime)"
+      },
+      {
+        "name": "node",
+        "required": false,
+        "install": "brew install node (optional Playwright Node runtime)"
+      }
+    ]
+  }
+}

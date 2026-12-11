@@ -75,3 +75,41 @@ func TestVerifyAndLandCmd_FailureAndUsage(t *testing.T) {
 		t.Fatalf("expected yaml failure receipt, got:\n%s", out.String())
 	}
 }
+
+func TestVerifyAndLandCmd_VisualFlags(t *testing.T) {
+	cases := []struct {
+		name     string
+		args     []string
+		wantMode string
+		wantCmd  string
+		wantURL  string
+		wantCode int
+	}{
+		{name: "default auto", args: []string{"42"}, wantMode: "auto", wantCode: 0},
+		{name: "bool --visual", args: []string{"42", "--visual"}, wantMode: "on", wantCode: 0},
+		{name: "explicit --visual=off", args: []string{"42", "--visual=off"}, wantMode: "off", wantCode: 0},
+		{name: "explicit --visual=auto with cmd/url", args: []string{"42", "--visual=auto", "--visual-cmd", "npm run dev", "--visual-url", "http://127.0.0.1:4173"}, wantMode: "auto", wantCmd: "npm run dev", wantURL: "http://127.0.0.1:4173", wantCode: 0},
+		{name: "invalid --visual=bogus", args: []string{"42", "--visual=bogus"}, wantCode: 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotOpts bsq.VerifyAndLandOptions
+			var out, errBuf bytes.Buffer
+			code := runVerifyAndLandCmdWithRunner(tc.args, &out, &errBuf, func(_ context.Context, opts bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error) {
+				gotOpts = opts
+				return bsq.VerifyAndLandReceipt{PR: opts.PRNumber, Status: "merged", Stage: "complete", Merged: true}, nil
+			})
+			if code != tc.wantCode {
+				t.Fatalf("code = %d, want %d (stderr=%s)", code, tc.wantCode, errBuf.String())
+			}
+			if tc.wantCode != 0 {
+				return
+			}
+			if gotOpts.VisualMode != tc.wantMode || gotOpts.VisualCommand != tc.wantCmd || gotOpts.VisualURL != tc.wantURL {
+				t.Fatalf("got VisualMode=%q VisualCommand=%q VisualURL=%q, want %q / %q / %q",
+					gotOpts.VisualMode, gotOpts.VisualCommand, gotOpts.VisualURL, tc.wantMode, tc.wantCmd, tc.wantURL)
+			}
+		})
+	}
+}
