@@ -59,6 +59,8 @@ threats:
       - internal/bsq/gh_app.go:137-240
       - internal/bsq/gh_app.go:282-327
       - internal/bsq/gh_app.go:536-560
+      - internal/bsq/gh_exec.go:89-131
+      - internal/bsq/gh_exec.go:221-283
     description: >
       A long-lived GitHub App RSA private key with permissive file permissions
       or overly broad installation tokens shared with builder worktrees could
@@ -68,8 +70,11 @@ threats:
       permissions on both github-app.env and the .pem private key
       (internal/bsq/gh_app.go:536-578). GHAppTokenSource mints short-lived
       repository- and role-scoped installation tokens via RolePermissions
-      (internal/bsq/gh_app.go:282-327, 368-415), keeping the .pem key
-      strictly out of agent worktrees and env exports.
+      (internal/bsq/gh_app.go:282-327, 368-415), injected via bsq gh
+      (internal/bsq/gh_exec.go:89-131) and bsq git-credential
+      (internal/bsq/gh_exec.go:221-283, restricted to https://github.com with
+      CR/LF rejection and no-op store/erase), keeping the .pem key strictly out
+      of agent worktrees and env exports.
     residual_risk: Low
 
   - id: TM-EXT-003
@@ -104,3 +109,74 @@ threats:
       errors (internal/bsq/rex_remote.go:425-471). RemoteDocBackend
       quotes all path arguments with shellQuote (internal/web/browse.go:482).
     residual_risk: Medium
+
+  - id: TM-EXT-004
+    title: GitHub REST ETag Cache Permission Leakage and Rate-Limit Exhaustion
+    severity: Medium
+    stride:
+      - Information Disclosure
+      - Denial of Service
+    owasp_agentic:
+      - ASI03
+      - ASI08
+    csa_maestro:
+      - Data Operations
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1552.001
+      - T1499
+    mitre_atlas:
+      - AML.T0029
+    anchors:
+      - internal/bsq/gh_cache.go:205-215
+      - internal/bsq/gh_cache.go:249-310
+      - internal/bsq/gh_cache.go:357-380
+    description: >
+      Multi-pane fleet polling shares a local GitHub REST ETag and rate-limit
+      cache on disk. World-readable cache files or persisted bearer tokens could
+      expose private repository metadata or credentials to other local users,
+      while uncoordinated polling could exhaust GitHub API rate limits.
+    mitigation: >
+      GHCache.PutEntry (internal/bsq/gh_cache.go:205-215) and
+      UpdateRateLimitFromResponse (internal/bsq/gh_cache.go:249-310) enforce
+      0o700 directories and atomic 0o600 files, persist zero authorisation
+      headers or tokens, coordinate cross-process rate-limit backoff, and spread
+      polling via JitteredInterval (internal/bsq/gh_cache.go:357-380).
+    residual_risk: Low
+
+  - id: TM-EXT-005
+    title: Untrusted Fork/Bot PR Execution and Cross-Repo Public/Private Metadata Leakage
+    severity: High
+    stride:
+      - Elevation of Privilege
+      - Information Disclosure
+    owasp_agentic:
+      - ASI01
+      - ASI06
+    csa_maestro:
+      - Security & Compliance
+      - Agent Ecosystem
+    mitre_attack:
+      - T1195.002
+      - T1530
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/bsq/triage.go:46-118
+      - internal/bsq/triage.go:132-160
+      - internal/bsq/pm.go:316-375
+      - internal/bsq/doctor.go:1350-1350
+    description: >
+      Untrusted external contributors, fork PRs, or bots could attempt to
+      trigger autonomous builders or test runs via issue labels or crafted PRs.
+      In multi-repo projects mixing public and private repositories, a Pure PM
+      could also leak private roadmap items or host details into a public
+      repository's issues.
+    mitigation: >
+      VerifyLabelActorGate (internal/bsq/triage.go:46-118) fails closed unless
+      the GitHub Timeline API confirms a trusted human actor applied the trigger
+      label, and EvaluatePRTrustGate (internal/bsq/triage.go:132-160) quarantines
+      fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
+      FormatMixedVisibilityWarning (internal/bsq/pm.go:316-375, surfaced in
+      internal/bsq/doctor.go:1350-1350) enforce Per-Repo Issue Sovereignty.
+    residual_risk: Low

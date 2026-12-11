@@ -23,15 +23,15 @@ threats:
       - internal/bsq/grant.go:408-478
       - internal/bsq/policy.go:888-945
     description: >
-      Builders could attempt to forge .flightdeck/worktree-grant.json to expand
+      Builders could attempt to forge .bsq/worktree-grant.json to expand
       allowed_globs or escalate their role to cto/cos by reading the host HMAC
-      signing key (grant.key) or spoofing FLIGHTDECK_ROLE.
+      signing key (grant.key) or spoofing BSQ_ROLE.
     mitigation: >
       LoadOrCreateGrantKey stores grant.key with strict 0600 permissions inside a
       0700 state directory (internal/bsq/grant.go:73-74).
       ResolveEffectiveRole fails closed whenever a grant is missing, expired,
       outside worktree_root, or has an invalid HMAC-SHA256 signature, and
-      rejects ungranted builder/cto FLIGHTDECK_ROLE values
+      rejects ungranted builder/cto BSQ_ROLE values
       (internal/bsq/grant.go:218-257, 450-477). isDeniedCredentialPath
       blocks all agent reads/writes to grant.key, .ssh, .aws, .netrc, and .env*
       files (internal/bsq/policy.go:888-945).
@@ -97,7 +97,7 @@ threats:
       EvaluatePolicy denies repo writes for Critic, CTO, CoS, and PM roles
       (internal/bsq/policy.go:185-203), and BuildAgyCriticCommand /
       BuildClaudeCriticCommand run Critics in isolated read-only mode with
-      FLIGHTDECK_ROLE=critic (internal/bsq/critic.go:595-667).
+      BSQ_ROLE=critic (internal/bsq/critic.go:595-667).
       VerifyVerdictFreshness binds every CriticVerdict to the exact base/head
       DiffSHA (internal/bsq/critic.go:705-715).
     residual_risk: Low

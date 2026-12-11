@@ -1,0 +1,38 @@
+---
+id: NFR-103
+title: Per-Repo Issue Sovereignty and Untrusted Contributor Triage Quarantine
+status: proposed
+date: 2026-12-11
+owners:
+  - bordersquirrel-maintainers
+tags:
+  - security
+  - nfr
+  - triage
+  - privacy
+links:
+  - SDR-0003
+  - security/threats/04-github-orgpack-remote.yaml
+source: backfill
+inferred: true
+confidence: high
+evidence:
+  - "internal/bsq/triage.go:46-118"
+  - "internal/bsq/triage.go:132-160"
+  - "internal/bsq/pm.go:316-375"
+  - "internal/bsq/doctor.go:1350-1350"
+---
+
+# NFR-103: Per-Repo Issue Sovereignty and Untrusted Contributor Triage Quarantine
+
+## Requirement
+
+Multi-repository orchestration and GitHub watch automation MUST protect local hosts from untrusted external code execution and prevent private-to-public metadata leakage:
+
+1. **Fail-closed label provenance:** Trigger labels MUST be verified via the GitHub Timeline API (`internal/bsq/triage.go:46-118`) to confirm the most recent label actor is a trusted human maintainer; API errors, empty timelines, bots, or untrusted users MUST fail closed.
+2. **Fork and bot PR quarantine:** External fork PRs and bot/Dependabot PRs MUST be blocked from autonomous builder or test execution (`internal/bsq/triage.go:132-160`) and routed to read-only PM triage until explicitly approved.
+3. **Per-Repo Issue Sovereignty:** Multi-repo projects mixing public and private repositories MUST be detected (`internal/bsq/pm.go:316-375`, `internal/bsq/doctor.go:1350-1350`), and private roadmap items, internal architecture details, personal hostnames, or workstation paths MUST NEVER be written to public repositories.
+
+## Verification Criteria
+
+- Unit tests in `triage_test.go` and `pm_test.go` verify fail-closed label/fork/bot gating and mixed-visibility privacy warnings.

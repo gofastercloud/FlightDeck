@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "bordersquirrel-threat-model",
-          "version": "1.0.0",
+          "version": "1.1.0",
           "informationUri": "https://github.com/gofastercloud/bordersquirrel",
           "rules": [
             {
@@ -33,6 +33,11 @@
               "id": "TM-ACP-005",
               "name": "FleetBoardContextPoisoning",
               "shortDescription": { "text": "Inter-agent fleet board context poisoning and message spoofing (ASI06, ASI07, T1565.001)" }
+            },
+            {
+              "id": "TM-ACP-006",
+              "name": "SessionPathTraversalAndPermissionMasking",
+              "shortDescription": { "text": "Session/project path traversal and silent EPERM/EACCES sandbox masking (ASI02, ASI05, T1083)" }
             },
             {
               "id": "TM-GOV-001",
@@ -95,6 +100,16 @@
               "shortDescription": { "text": "Remote Rex RPC command injection and transient transport failure (ASI05, T1059.004)" }
             },
             {
+              "id": "TM-EXT-004",
+              "name": "GitHubCacheLeakageAndRateLimit",
+              "shortDescription": { "text": "GitHub REST ETag cache permission leakage and rate-limit exhaustion (ASI03, ASI08, T1552.001)" }
+            },
+            {
+              "id": "TM-EXT-005",
+              "name": "UntrustedForkPRAndCrossRepoLeakage",
+              "shortDescription": { "text": "Untrusted fork/bot PR execution and cross-repo public/private metadata leakage (ASI01, ASI06, T1195.002)" }
+            },
+            {
               "id": "TM-HCP-001",
               "name": "PrincipalHeaderSpoofing",
               "shortDescription": { "text": "Principal header spoofing (X-BSQ-Principal / Tailscale-User-Login) without trusted proxy (ASI03, T1078)" }
@@ -142,6 +157,12 @@
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Inter-agent Fleet Board context poisoning and message spoofing (ASI06, ASI07). Mitigated by role-restricted evalSwarmSpawn and WorktreeGrant verification." },
           "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/fleet_board.go" }, "region": { "startLine": 101 } } }]
+        },
+        {
+          "ruleId": "TM-ACP-006",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Session/project path traversal in bsq down / fleet_wake and silent EPERM/EACCES sandbox masking (ASI02, ASI05). Mitigated by validateDownSessionName, fleetWakeDebouncePath, and IsPermissionError/LocalError fail-closed surfacing." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/down.go" }, "region": { "startLine": 410 } } }]
         },
         {
           "ruleId": "TM-GOV-001",
@@ -214,6 +235,18 @@
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Remote Rex RPC command injection and transient transport failure (ASI05). Mitigated by sanitiseRPCID, shellQuote, atomic temp-file traps, and block cleanup." },
           "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/rex_remote.go" }, "region": { "startLine": 564 } } }]
+        },
+        {
+          "ruleId": "TM-EXT-004",
+          "level": "warning",
+          "message": { "text": "Medium (Residual: Low) — GitHub REST ETag cache permission leakage and cross-process rate-limit exhaustion (ASI03, ASI08). Mitigated by 0o700/0o600 atomic cache writes, zero token persistence, and shared backoff." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/gh_cache.go" }, "region": { "startLine": 205 } } }]
+        },
+        {
+          "ruleId": "TM-EXT-005",
+          "level": "error",
+          "message": { "text": "High (Residual: Low) — Untrusted fork/bot PR execution and cross-repo public/private metadata leakage (ASI01, ASI06). Mitigated by VerifyLabelActorGate, EvaluatePRTrustGate, and CheckMixedRepoVisibility." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/triage.go" }, "region": { "startLine": 46 } } }]
         },
         {
           "ruleId": "TM-HCP-001",
