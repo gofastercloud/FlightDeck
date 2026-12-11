@@ -630,7 +630,11 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		var events []ledger.Envelope
 		var allWorkdirs []string
 		if target.Workdir != "" {
-			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePathsCached(target.Workdir, now, cacheTTL, noCache)...)
+			wtCacheDir := ""
+			if useRollupCache {
+				wtCacheDir = cacheDir
+			}
+			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePathsCached(wtCacheDir, target.Workdir, now, cacheTTL, noCache)...)
 			verdicts = collectLocalCriticVerdictsForDirs(allWorkdirs, sincePtr)
 			var ledgerWarn string
 			events, ledgerWarn = collectLocalLedgerEventsForDirs(allWorkdirs)

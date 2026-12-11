@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	statsTranscriptCacheVersion = 1
-	statsTranscriptCacheFile    = "stats-transcripts-v1.json"
+	statsTranscriptCacheVersion = 2
+	statsTranscriptCacheFile    = "stats-transcripts-v2.json"
 	statsRollupCacheDir         = "pr-rollups"
 
 	// DefaultStatsRollupTTL is the short freshness window for cached GitHub PR
@@ -358,7 +358,18 @@ func putCachedPRRollup(cacheDir, repo, window string, fetchedAt time.Time, prs [
 	_ = writeCompactJSONAtomic(statsPRRollupDiskPath(cacheDir, key), entry, 0o600)
 }
 
-func collectGitWorktreePathsCached(workdir string, now time.Time, ttl time.Duration, noCache bool) []string {
+type statsWorktreeCacheEntry struct {
+	Key       string    `json:"key"`
+	FetchedAt time.Time `json:"fetched_at"`
+	Paths     []string  `json:"paths,omitempty"`
+}
+
+func statsWorktreeDiskPath(cacheDir, normWorkdir string) string {
+	sum := sha256.Sum256([]byte("wt|" + normWorkdir))
+	return filepath.Join(cacheDir, statsRollupCacheDir, "wt-"+hex.EncodeToString(sum[:])+".json")
+}
+
+func collectGitWorktreePathsCached(cacheDir, workdir string, now time.Time, ttl time.Duration, noCache bool) []string {
 	if noCache || ttl <= 0 {
 		return collectGitWorktreePaths(workdir)
 	}
@@ -379,6 +390,28 @@ func collectGitWorktreePathsCached(workdir string, now time.Time, ttl time.Durat
 	}
 	worktreeMemMu.RUnlock()
 
+	if strings.TrimSpace(cacheDir) != "" {
+		if data, err := os.ReadFile(statsWorktreeDiskPath(cacheDir, norm)); err == nil {
+			var diskEntry statsWorktreeCacheEntry
+			if err := json.Unmarshal(data, &diskEntry); err == nil && diskEntry.Key == norm && !diskEntry.FetchedAt.IsZero() {
+				age := now.Sub(diskEntry.FetchedAt)
+				if age >= 0 && age < ttl {
+					stored := make([]string, len(diskEntry.Paths))
+					copy(stored, diskEntry.Paths)
+					worktreeMemMu.Lock()
+					worktreeMem[norm] = cachedWorktreeEntry{
+						fetchedAt: diskEntry.FetchedAt,
+						paths:     stored,
+					}
+					worktreeMemMu.Unlock()
+					out := make([]string, len(diskEntry.Paths))
+					copy(out, diskEntry.Paths)
+					return out
+				}
+			}
+		}
+	}
+
 	paths := collectGitWorktreePaths(workdir)
 	stored := make([]string, len(paths))
 	copy(stored, paths)
@@ -389,6 +422,14 @@ func collectGitWorktreePathsCached(workdir string, now time.Time, ttl time.Durat
 		paths:     stored,
 	}
 	worktreeMemMu.Unlock()
+
+	if strings.TrimSpace(cacheDir) != "" {
+		_ = writeCompactJSONAtomic(statsWorktreeDiskPath(cacheDir, norm), statsWorktreeCacheEntry{
+			Key:       norm,
+			FetchedAt: now,
+			Paths:     stored,
+		}, 0o600)
+	}
 
 	return paths
 }

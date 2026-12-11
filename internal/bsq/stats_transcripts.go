@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
@@ -57,16 +58,68 @@ func collectGitWorktreePaths(workdir string) []string {
 	return extra
 }
 
-func pathTouchesAnyWorkdir(candidate string, normWorkdirs []string) bool {
-	if strings.TrimSpace(candidate) == "" {
+type scopePathNormaliser struct {
+	mu    sync.Mutex
+	cache map[string]string
+}
+
+func newScopePathNormaliser() *scopePathNormaliser {
+	return &scopePathNormaliser{cache: make(map[string]string)}
+}
+
+func (n *scopePathNormaliser) normalise(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if n != nil {
+		n.mu.Lock()
+		if v, ok := n.cache[p]; ok {
+			n.mu.Unlock()
+			return v
+		}
+		n.mu.Unlock()
+	}
+	v := normaliseScopePath(p)
+	if n != nil {
+		n.mu.Lock()
+		n.cache[p] = v
+		n.mu.Unlock()
+	}
+	return v
+}
+
+func normPathTouchesAnyWorkdir(normPath string, normWorkdirs []string) bool {
+	if normPath == "" {
 		return false
 	}
 	for _, nw := range normWorkdirs {
-		if pathTouchesWorkdir(candidate, nw) {
+		if normPath == nw || strings.HasPrefix(normPath, nw+string(filepath.Separator)) {
 			return true
 		}
 	}
 	return false
+}
+
+// normaliseAndCompactTranscriptPath resolves symlinks once at parse/cache-write
+// time and collapses regular file paths to their parent directory so cached
+// Paths stay compact and warm lookups are pure-string prefix checks.
+func normaliseAndCompactTranscriptPath(raw string, norm *scopePathNormaliser) string {
+	np := norm.normalise(raw)
+	if np == "" {
+		return ""
+	}
+	if st, err := os.Stat(np); err == nil && !st.IsDir() {
+		return filepath.Dir(np)
+	}
+	return np
+}
+
+func pathTouchesAnyWorkdir(candidate string, normWorkdirs []string) bool {
+	if strings.TrimSpace(candidate) == "" {
+		return false
+	}
+	return normPathTouchesAnyWorkdir(normaliseScopePath(candidate), normWorkdirs)
 }
 
 func normaliseWorkdirList(workdirs []string) []string {
@@ -195,6 +248,7 @@ func collectAgyTranscriptUsageWithCache(
 	var total ledger.UsageAttribution
 	var worstAlert *dash.CacheRegressionAlert
 	seenConvs := make(map[string]struct{})
+	norm := newScopePathNormaliser()
 
 	// Pass 1: Swarm runs via members.json. If any member workspace or tool call
 	// touches normWorkdirs, attribute all in-window member turns to this repo.
@@ -230,7 +284,7 @@ func collectAgyTranscriptUsageWithCache(
 			if convID == coordID {
 				hasCoord = true
 			}
-			if !swarmTouched && filepath.IsAbs(strings.TrimSpace(m.Workspace)) && pathTouchesAnyWorkdir(m.Workspace, normWorkdirs) {
+			if !swarmTouched && filepath.IsAbs(strings.TrimSpace(m.Workspace)) && normPathTouchesAnyWorkdir(norm.normalise(m.Workspace), normWorkdirs) {
 				swarmTouched = true
 			}
 			if convID != "" {
@@ -262,7 +316,7 @@ func collectAgyTranscriptUsageWithCache(
 				continue
 			}
 			tPath := filepath.Join(brainDir, m.convID, ".system_generated", "logs", "transcript.jsonl")
-			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, m.convID, normWorkdirs, since, minCachePct, cache)
+			parsed := parseAgyTranscriptUsage(tPath, m.defaultModel, m.convID, normWorkdirs, since, minCachePct, cache, norm)
 			if parsed.touched {
 				swarmTouched = true
 			}
@@ -298,7 +352,7 @@ func collectAgyTranscriptUsageWithCache(
 			continue
 		}
 		tPath := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
-		parsed := parseAgyTranscriptUsage(tPath, "", convID, normWorkdirs, since, minCachePct, cache)
+		parsed := parseAgyTranscriptUsage(tPath, "", convID, normWorkdirs, since, minCachePct, cache, norm)
 		if !parsed.touched {
 			continue
 		}
@@ -312,7 +366,7 @@ func collectAgyTranscriptUsageWithCache(
 	return total, worstAlert
 }
 
-func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache) agyParsedUsage {
+func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache, norm *scopePathNormaliser) agyParsedUsage {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return agyParsedUsage{}
@@ -329,7 +383,7 @@ func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs
 	entry, hit := cache.get(canonPath, transcriptKindAgy, mtimeNs, size)
 	if !hit {
 		var ok bool
-		entry, ok = parseAgyTranscriptFile(canonPath, mtimeNs, size, cache)
+		entry, ok = parseAgyTranscriptFile(canonPath, mtimeNs, size, cache, norm)
 		if !ok {
 			return agyParsedUsage{}
 		}
@@ -338,7 +392,7 @@ func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs
 
 	var out agyParsedUsage
 	for _, p := range entry.Paths {
-		if pathTouchesAnyWorkdir(p, normWorkdirs) {
+		if normPathTouchesAnyWorkdir(p, normWorkdirs) {
 			out.touched = true
 			break
 		}
@@ -376,7 +430,7 @@ func parseAgyTranscriptUsage(path, defaultModel, agentLabel string, normWorkdirs
 	return out
 }
 
-func parseAgyTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache) (cachedTranscriptEntry, bool) {
+func parseAgyTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache, norm *scopePathNormaliser) (cachedTranscriptEntry, bool) {
 	cache.notifyParse(canonPath)
 	f, err := os.Open(canonPath)
 	if err != nil {
@@ -393,6 +447,7 @@ func parseAgyTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsT
 		MtimeNano: mtimeNs,
 		Size:      size,
 	}
+	rawSeen := make(map[string]struct{})
 	pathSeen := make(map[string]struct{})
 
 	for scanner.Scan() {
@@ -410,10 +465,18 @@ func parseAgyTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsT
 
 		for _, tc := range e.ToolCalls {
 			target := extractAgyRetroToolPath(tc.Args)
-			if target != "" {
-				if _, ok := pathSeen[target]; !ok {
-					pathSeen[target] = struct{}{}
-					entry.Paths = append(entry.Paths, target)
+			if target == "" {
+				continue
+			}
+			if _, ok := rawSeen[target]; ok {
+				continue
+			}
+			rawSeen[target] = struct{}{}
+			normTarget := normaliseAndCompactTranscriptPath(target, norm)
+			if normTarget != "" {
+				if _, ok := pathSeen[normTarget]; !ok {
+					pathSeen[normTarget] = struct{}{}
+					entry.Paths = append(entry.Paths, normTarget)
 				}
 			}
 		}
@@ -489,6 +552,7 @@ func collectClaudeTranscriptUsageWithCache(
 
 	var total ledger.UsageAttribution
 	var worstAlert *dash.CacheRegressionAlert
+	norm := newScopePathNormaliser()
 	for _, p := range jsonlPaths {
 		sessionID := strings.TrimSuffix(filepath.Base(p), ".jsonl")
 		if ledgerSessionsWithUsage[sessionID] {
@@ -501,7 +565,7 @@ func collectClaudeTranscriptUsageWithCache(
 		if since != nil && !since.IsZero() && info.ModTime().Before(*since) {
 			continue
 		}
-		u, alert := parseClaudeTranscriptUsage(p, info, sessionID, normWorkdirs, since, minCachePct, cache)
+		u, alert := parseClaudeTranscriptUsage(p, info, sessionID, normWorkdirs, since, minCachePct, cache, norm)
 		total.InputTokens += u.InputTokens
 		total.CachedTokens += u.CachedTokens
 		total.OutputTokens += u.OutputTokens
@@ -511,7 +575,7 @@ func collectClaudeTranscriptUsageWithCache(
 	return total, worstAlert
 }
 
-func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
+func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string, normWorkdirs []string, since *time.Time, minCachePct float64, cache *statsTranscriptCache, norm *scopePathNormaliser) (ledger.UsageAttribution, *dash.CacheRegressionAlert) {
 	canonPath := filepath.Clean(path)
 	var mtimeNs, size int64
 	if info != nil {
@@ -525,7 +589,7 @@ func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string,
 	entry, hit := cache.get(canonPath, transcriptKindClaude, mtimeNs, size)
 	if !hit {
 		var ok bool
-		entry, ok = parseClaudeTranscriptFile(canonPath, mtimeNs, size, cache)
+		entry, ok = parseClaudeTranscriptFile(canonPath, mtimeNs, size, cache, norm)
 		if !ok {
 			return ledger.UsageAttribution{}, nil
 		}
@@ -534,7 +598,7 @@ func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string,
 
 	touched := false
 	for _, p := range entry.Paths {
-		if pathTouchesAnyWorkdir(p, normWorkdirs) {
+		if normPathTouchesAnyWorkdir(p, normWorkdirs) {
 			touched = true
 			break
 		}
@@ -566,7 +630,7 @@ func parseClaudeTranscriptUsage(path string, info os.FileInfo, sessionID string,
 	return out, dash.DetectCacheRegression(samples, sessionID, minCachePct)
 }
 
-func parseClaudeTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache) (cachedTranscriptEntry, bool) {
+func parseClaudeTranscriptFile(canonPath string, mtimeNs, size int64, cache *statsTranscriptCache, norm *scopePathNormaliser) (cachedTranscriptEntry, bool) {
 	cache.notifyParse(canonPath)
 	f, err := os.Open(canonPath)
 	if err != nil {
@@ -581,15 +645,25 @@ func parseClaudeTranscriptFile(canonPath string, mtimeNs, size int64, cache *sta
 
 	var turns []*claudeTimedTurn
 	turnByMsgID := map[string]*claudeTimedTurn{}
+	rawSeen := make(map[string]struct{})
 	pathSeen := make(map[string]struct{})
 	var paths []string
 	addPath := func(p string) {
+		p = strings.TrimSpace(p)
 		if p == "" {
 			return
 		}
-		if _, ok := pathSeen[p]; !ok {
-			pathSeen[p] = struct{}{}
-			paths = append(paths, p)
+		if _, ok := rawSeen[p]; ok {
+			return
+		}
+		rawSeen[p] = struct{}{}
+		np := normaliseAndCompactTranscriptPath(p, norm)
+		if np == "" {
+			return
+		}
+		if _, ok := pathSeen[np]; !ok {
+			pathSeen[np] = struct{}{}
+			paths = append(paths, np)
 		}
 	}
 
