@@ -65,7 +65,7 @@ func sampleSummaryReport() bsq.SummaryReport {
 			},
 			Sessions: []bsq.SummarySession{
 				{
-					Session: "FD-FlightDeck",
+					Session: "BS-App",
 					Host:    "local",
 					Role:    "orchestrator",
 					State:   "working",

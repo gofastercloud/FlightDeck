@@ -21,7 +21,7 @@ type SubscriptionKeys struct {
 	Auth   string `json:"auth"`
 }
 
-// Subscription represents a browser Web Push subscription persisted by FlightDeck.
+// Subscription represents a browser Web Push subscription persisted by BorderSquirrel.
 type Subscription struct {
 	Endpoint    string           `json:"endpoint"`
 	Keys        SubscriptionKeys `json:"keys"`
@@ -38,7 +38,7 @@ type persistedSubscriptions struct {
 
 // DefaultStorePath returns the default path for persisted Web Push subscriptions:
 // $XDG_STATE_HOME/bsq/webpush-subs.json, falling back to existing legacy
-// $XDG_STATE_HOME/flightdeck/webpush-subs.json if present.
+// $XDG_STATE_HOME/bsq/webpush-subs.json if present.
 func DefaultStorePath() string {
 	return bsq.ResolveStateFile(nil, "webpush-subs.json")
 }

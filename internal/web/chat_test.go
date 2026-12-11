@@ -44,9 +44,9 @@ func TestChatBridgePostGetRoundTripAndChronologicalMerge(t *testing.T) {
 				ID:        "board-1",
 				Source:    "fleet_board",
 				Host:      "local",
-				Session:   "FD-FlightDeck",
-				From:      "FD-PM",
-				To:        "FD-FlightDeck",
+				Session:   "BS-BorderSquirrel",
+				From:      "BS-PM",
+				To:        "BS-BorderSquirrel",
 				Text:      "Initial dispatch",
 				Timestamp: base,
 				Seq:       1,
@@ -55,8 +55,8 @@ func TestChatBridgePostGetRoundTripAndChronologicalMerge(t *testing.T) {
 				ID:        "assistant-1",
 				Source:    "assistant_response",
 				Host:      "local",
-				Session:   "FD-FlightDeck",
-				From:      "FD-FlightDeck",
+				Session:   "BS-BorderSquirrel",
+				From:      "BS-BorderSquirrel",
 				To:        "operator",
 				Text:      "Working on it now",
 				Timestamp: base.Add(20 * time.Second),
@@ -73,7 +73,7 @@ func TestChatBridgePostGetRoundTripAndChronologicalMerge(t *testing.T) {
 
 	// POST outbound message.
 	body := `{"msg_id":"m-100","text":"Status check please"}`
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/chat", bytes.NewBufferString(body))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:19501/api/v1/sessions/local/BS-BorderSquirrel/chat", bytes.NewBufferString(body))
 	req.Header.Set("Origin", "http://127.0.0.1:19501")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Tailscale-User-Login", "dave")
@@ -85,7 +85,7 @@ func TestChatBridgePostGetRoundTripAndChronologicalMerge(t *testing.T) {
 
 	// Simulate page reload by calling GET twice.
 	for attempt := 1; attempt <= 2; attempt++ {
-		getReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/FD-FlightDeck/chat", nil)
+		getReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/BS-BorderSquirrel/chat", nil)
 		getRec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(getRec, getReq)
 		if getRec.Code != http.StatusOK {
@@ -119,7 +119,7 @@ func TestChatBridgeDeduplication(t *testing.T) {
 
 	// Duplicate POST with same msg_id should only record once and send once.
 	for i := 0; i < 2; i++ {
-		res, err := bridge.Send(context.Background(), "local", "FD-FlightDeck", ChatSendRequest{
+		res, err := bridge.Send(context.Background(), "local", "BS-BorderSquirrel", ChatSendRequest{
 			MsgID: "dup-1",
 			Text:  "Hello CoS",
 			From:  "dave",
@@ -141,15 +141,15 @@ func TestChatBridgeDeduplication(t *testing.T) {
 			ID:        "board-99",
 			Source:    "fleet_board",
 			Host:      "local",
-			Session:   "FD-FlightDeck",
+			Session:   "BS-BorderSquirrel",
 			From:      "dave",
-			To:        "FD-FlightDeck",
+			To:        "BS-BorderSquirrel",
 			Text:      "Hello CoS",
 			Timestamp: now.Add(1 * time.Second),
 			Seq:       99,
 		},
 	}
-	msgs, err := bridge.ListMessages(context.Background(), "local", "FD-FlightDeck", "FlightDeck")
+	msgs, err := bridge.ListMessages(context.Background(), "local", "BS-BorderSquirrel", "BorderSquirrel")
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestChatBridgeRingBufferBounds(t *testing.T) {
 
 	total := DefaultChatHistoryMax + 15
 	for i := 0; i < total; i++ {
-		if _, err := bridge.Send(context.Background(), "local", "FD-FlightDeck", ChatSendRequest{
+		if _, err := bridge.Send(context.Background(), "local", "BS-BorderSquirrel", ChatSendRequest{
 			MsgID: fmt.Sprintf("m-%d", i),
 			Text:  fmt.Sprintf("msg %d", i),
 		}); err != nil {
@@ -177,7 +177,7 @@ func TestChatBridgeRingBufferBounds(t *testing.T) {
 		}
 	}
 
-	msgs, err := bridge.ListMessages(context.Background(), "local", "FD-FlightDeck", "")
+	msgs, err := bridge.ListMessages(context.Background(), "local", "BS-BorderSquirrel", "")
 	if err != nil {
 		t.Fatalf("ListMessages: %v", err)
 	}
@@ -263,7 +263,7 @@ func writeChatTranscript(t *testing.T, brainDir, conv string, lines []string) {
 func chatTranscriptLines(base time.Time, assistantTexts ...string) []string {
 	ts := func(d time.Duration) string { return base.Add(d).UTC().Format(time.RFC3339) }
 	lines := []string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + ts(0) + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-Chat)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"` + ts(0) + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-Chat)"}`,
 		`{"step_index":1,"source":"USER","type":"USER_INPUT","status":"DONE","created_at":"` + ts(time.Second) + `","content":"Work in /Users/dave/Code/chatrepo"}`,
 	}
 	for i, txt := range assistantTexts {
@@ -281,7 +281,7 @@ func TestDefaultChatSourceKeepsRealTranscriptTimestamps(t *testing.T) {
 	writeChatTranscript(t, brainDir, "conv-a", chatTranscriptLines(base, "older reply"))
 
 	src := &DefaultChatSource{BrainDir: brainDir, ClaudeDir: t.TempDir()}
-	msgs, err := src.ListMessages(context.Background(), "local", "FD-Chat", "")
+	msgs, err := src.ListMessages(context.Background(), "local", "BS-Chat", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestDefaultChatSourceKeepsRealTranscriptTimestamps(t *testing.T) {
 	// Operator message posted now must sort after the older assistant reply, and
 	// a newer assistant reply must sort last.
 	bridge := NewChatBridge(src, &stubChatSender{}, nil, time.Minute, 16, nil)
-	if _, err := bridge.Send(context.Background(), "local", "FD-Chat", ChatSendRequest{MsgID: "op-1", Text: "any update?"}); err != nil {
+	if _, err := bridge.Send(context.Background(), "local", "BS-Chat", ChatSendRequest{MsgID: "op-1", Text: "any update?"}); err != nil {
 		t.Fatal(err)
 	}
 	// The newest reply lands after the operator message was sent.
@@ -314,7 +314,7 @@ func TestDefaultChatSourceKeepsRealTranscriptTimestamps(t *testing.T) {
 		time.Now().UTC().Add(time.Second).Format(time.RFC3339)+`","model":"gemini-4-neon-high","content":"newest reply"}`)
 	writeChatTranscript(t, brainDir, "conv-a", lines)
 
-	got, err := bridge.ListMessages(context.Background(), "local", "FD-Chat", "")
+	got, err := bridge.ListMessages(context.Background(), "local", "BS-Chat", "")
 	if err != nil {
 		t.Fatal(err)
 	}

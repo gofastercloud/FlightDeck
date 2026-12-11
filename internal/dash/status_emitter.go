@@ -11,7 +11,7 @@ import (
 )
 
 // StatusEmitter emits diff-based Rex OSC 7501 hierarchical status records
-// for a FlightDeck dashboard Snapshot.
+// for a BorderSquirrel dashboard Snapshot.
 type StatusEmitter struct {
 	w           io.Writer
 	now         func() time.Time
@@ -191,11 +191,11 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 
 	rootTitle := strings.TrimSpace(snap.SwarmTitle)
 	if rootTitle == "" {
-		rootTitle = "FlightDeck"
+		rootTitle = "BorderSquirrel"
 	}
 	records[""] = rexosc.FormatStatus(rexosc.StatusRecord{
 		State: rootState,
-		App:   "flightdeck",
+		App:   "bsq",
 		Title: rootTitle,
 		Msg:   rootMsg,
 	})
@@ -240,7 +240,7 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 			State: oscState,
 			Kind:  oscKind,
 			ID:    id,
-			App:   "flightdeck",
+			App:   "bsq",
 			Title: title,
 			Msg:   agentStatusMsg(a),
 		})
@@ -263,7 +263,7 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 			State: "blocked",
 			Kind:  "permission",
 			ID:    "approval",
-			App:   "flightdeck",
+			App:   "bsq",
 			Title: "Approval needed",
 			Msg:   msg,
 		})

@@ -410,7 +410,7 @@
     }
     if (window.navigator && navigator.serviceWorker && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({
-        type: 'flightdeck.badge',
+        type: 'bsq.badge',
         count: pendingCount,
       });
     }
@@ -663,8 +663,11 @@
 
   function sessionStateBadgeClass(sessionState) {
     switch (sessionState) {
+      case 'stalled':
+        return 'pill pill-danger pill-stalled';
       case 'approval_needed':
       case 'error':
+      case 'blocked':
         return 'pill pill-danger';
       case 'working':
       case 'bg-cmd':
@@ -674,6 +677,24 @@
       default:
         return 'pill pill-muted';
     }
+  }
+
+  function countSessionStalled(s) {
+    if (!s) return 0;
+    if (Array.isArray(s.stalled_workers)) {
+      return s.stalled_workers.length;
+    }
+    if (typeof s.stalled_workers === 'number' && s.stalled_workers > 0) {
+      return s.stalled_workers;
+    }
+    if (typeof s.stalled_count === 'number' && s.stalled_count > 0) {
+      return s.stalled_count;
+    }
+    const list = Array.isArray(s.workers) ? s.workers : (Array.isArray(s.agents) ? s.agents : null);
+    if (list) {
+      return list.filter((w) => w && (w.state === 'stalled' || w.stalled)).length;
+    }
+    return 0;
   }
 
   function renderFleet() {
@@ -716,7 +737,9 @@
       }
 
       for (const s of hostSessions) {
-        const card = el('article', 'card session-card');
+        const stalledCount = countSessionStalled(s);
+        const isStalled = s.state === 'stalled' || Boolean(s.stalled) || stalledCount > 0;
+        const card = el('article', isStalled ? 'card session-card session-card-stalled' : 'card session-card');
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
         card.setAttribute('aria-label', `Open ${s.session} chat`);
@@ -737,11 +760,19 @@
         titleWrap.appendChild(el('span', 'session-name', s.session));
         titleWrap.appendChild(el('span', 'pill pill-subtle', formatSessionRole(s.role)));
         top.appendChild(titleWrap);
-        top.appendChild(el('span', sessionStateBadgeClass(s.state), s.state || 'idle'));
+        const stateLabel = s.state === 'stalled' ? 'STALLED' : (s.state || 'idle');
+        top.appendChild(el('span', sessionStateBadgeClass(s.state), stateLabel));
+        if (isStalled && s.state !== 'stalled') {
+          const badgeText = stalledCount > 0 ? `STALLED (${stalledCount})` : 'STALLED';
+          top.appendChild(el('span', 'pill pill-danger pill-stalled', badgeText));
+        }
         card.appendChild(top);
 
         const stats = el('div', 'session-stats');
         stats.appendChild(el('span', 'stat-pill', `Workers: ${s.active_workers || 0} active / ${s.waiting_workers || 0} wait (${s.total_workers || 0})`));
+        if (stalledCount > 0) {
+          stats.appendChild(el('span', 'stat-pill stat-pill-stalled', `Stalled: ${stalledCount}`));
+        }
         const prText = (typeof s.open_prs === 'number' && s.open_prs >= 0) ? String(s.open_prs) : '—';
         stats.appendChild(el('span', 'stat-pill', `PRs: ${prText}`));
         if (s.tests_status) {
@@ -2559,7 +2590,7 @@
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', (ev) => {
-        if (ev.data && ev.data.type === 'flightdeck.navigate' && ev.data.url) {
+        if (ev.data && ev.data.type === 'bsq.navigate' && ev.data.url) {
           window.history.replaceState(null, '', ev.data.url);
           applyDeepLink();
           renderInbox();

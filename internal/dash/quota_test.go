@@ -241,7 +241,7 @@ func TestRender_WithQuotaAndBackwardCompat(t *testing.T) {
 	}
 
 	// Backward compatibility when Quota == nil
-	plainOut := Render(baseSnap, RenderOptions{Session: "FD-Test", Width: 80})
+	plainOut := Render(baseSnap, RenderOptions{Session: "BS-Test", Width: 80})
 	if strings.Contains(plainOut, "Quota") {
 		t.Fatalf("expected no Quota output when s.Quota == nil:\n%s", plainOut)
 	}
@@ -262,7 +262,7 @@ func TestRender_WithQuotaAndBackwardCompat(t *testing.T) {
 	withQuota := baseSnap
 	withQuota.Quota = q
 
-	out := Render(withQuota, RenderOptions{Session: "FD-Test", Width: 80})
+	out := Render(withQuota, RenderOptions{Session: "BS-Test", Width: 80})
 	stripped := stripANSI(out)
 
 	for _, want := range []string{"Quota (Gemini)", "5h:", "Wk:", "empty ~24m", "proj ", "rst ", "(stale)"} {

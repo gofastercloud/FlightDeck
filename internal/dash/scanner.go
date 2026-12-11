@@ -68,7 +68,7 @@ type EventEntry struct {
 	Summary string
 }
 
-// CriticStats summarises repo-local .flightdeck/verdicts/*.json telemetry.
+// CriticStats summarises repo-local .bsq/verdicts/*.json telemetry.
 type CriticStats struct {
 	Total        int    `json:"total"`
 	Passed       int    `json:"passed"`
@@ -77,7 +77,7 @@ type CriticStats struct {
 	LatestResult string `json:"latest_result,omitempty"`
 }
 
-// MergeQueueItem summarises a single PR entry in .flightdeck/mq/queue.json.
+// MergeQueueItem summarises a single PR entry in .bsq/mq/queue.json.
 type MergeQueueItem struct {
 	PRNumber    int    `json:"pr_number"`
 	TaskID      string `json:"task_id,omitempty"`
@@ -87,7 +87,7 @@ type MergeQueueItem struct {
 	EjectReason string `json:"eject_reason,omitempty"`
 }
 
-// MergeQueueSummary summarises repo-local .flightdeck/mq/queue.json telemetry.
+// MergeQueueSummary summarises repo-local .bsq/mq/queue.json telemetry.
 type MergeQueueSummary struct {
 	BaseBranch    string           `json:"base_branch,omitempty"`
 	Paused        bool             `json:"paused"`
@@ -112,6 +112,7 @@ type Snapshot struct {
 	Agents           []AgentSummary
 	ActiveWorkers    int
 	WaitingWorkers   int
+	StalledWorkers   int
 	TotalWorkers     int
 	ExternalSessions int
 	ExternalActive   int
@@ -783,6 +784,8 @@ func recordAgent(snap *Snapshot, a AgentSummary) {
 			snap.ActiveWorkers++
 		case StateWaiting:
 			snap.WaitingWorkers++
+		case StateStalled:
+			snap.StalledWorkers++
 		}
 	}
 }
@@ -831,16 +834,18 @@ func stateRank(s AgentState) int {
 		return 0
 	case StateBgCmd:
 		return 1
-	case StateError:
+	case StateStalled:
 		return 2
-	case StateWaiting:
+	case StateError:
 		return 3
-	case StateIdle:
+	case StateWaiting:
 		return 4
-	case StateKilled:
+	case StateIdle:
 		return 5
-	default:
+	case StateKilled:
 		return 6
+	default:
+		return 7
 	}
 }
 
@@ -1301,8 +1306,8 @@ func parseSessionLabelAndRole(content string) (string, string) {
 		prefix string
 		role   string
 	}{
-		{"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
-		{"FLIGHTDECK_ROLE=pm is ACTIVE (session: ", "pm"},
+		{"BSQ_ROLE=orchestrator is ACTIVE (session: ", "orchestrator"},
+		{"BSQ_ROLE=pm is ACTIVE (session: ", "pm"},
 	}
 	for _, m := range markers {
 		idx := strings.Index(content, m.prefix)
@@ -1468,13 +1473,13 @@ func CacheHitPct(inputTokens, cacheReadTokens int64) int {
 
 const (
 	// EnvWatchdogStallAfter configures the stall threshold before watchdog probes a flat transcript.
-	EnvWatchdogStallAfter = "FLIGHTDECK_WATCHDOG_STALL_AFTER"
+	EnvWatchdogStallAfter = "BSQ_WATCHDOG_STALL_AFTER"
 	// DefaultWatchdogStallAfter is the default watchdog stall threshold.
 	DefaultWatchdogStallAfter = 5 * time.Minute
 
 	// EnvWatchdogActiveProcs configures the comma-separated allowlist of build/test child process names
 	// that exempt a pane from watchdog stall escalation.
-	EnvWatchdogActiveProcs = "FLIGHTDECK_WATCHDOG_ACTIVE_PROCS"
+	EnvWatchdogActiveProcs = "BSQ_WATCHDOG_ACTIVE_PROCS"
 	// DefaultWatchdogActiveProcs is the default comma-separated list of active build/test process names.
 	DefaultWatchdogActiveProcs = "go,compile,link,gcc,clang,rustc,cargo,pytest,node,tsc,make,ninja"
 
@@ -1521,18 +1526,6 @@ func resolveDashGetenv(getenv func(string) string) func(string) string {
 	return os.Getenv
 }
 
-func dualDashEnvKeys(key string) (bsqKey, legacyKey string) {
-	key = strings.TrimSpace(key)
-	switch {
-	case strings.HasPrefix(key, "BSQ_"):
-		return key, "FLIGHTDECK_" + strings.TrimPrefix(key, "BSQ_")
-	case strings.HasPrefix(key, "FLIGHTDECK_"):
-		return "BSQ_" + strings.TrimPrefix(key, "FLIGHTDECK_"), key
-	default:
-		return key, ""
-	}
-}
-
 func readDashEnvFileKey(envPath, key string) string {
 	if strings.TrimSpace(key) == "" {
 		return ""
@@ -1567,29 +1560,23 @@ func readDashEnvFileKey(envPath, key string) string {
 
 func resolveDashDualCandidates(workdir, key string, getenv func(string) string, match func(string) bool) {
 	get := resolveDashGetenv(getenv)
-	bsqKey, legacyKey := dualDashEnvKeys(key)
-	if bsqKey != "" && match(get(bsqKey)) {
-		return
-	}
-	if legacyKey != "" && match(get(legacyKey)) {
+	key = strings.TrimSpace(key)
+	if key != "" && match(get(key)) {
 		return
 	}
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	for _, filename := range []string{"bsq.env", ".bsq.env", ".flightdeck.env"} {
+	for _, filename := range []string{"bsq.env", ".bsq.env"} {
 		path := filepath.Join(workdir, filename)
-		if bsqKey != "" && match(readDashEnvFileKey(path, bsqKey)) {
-			return
-		}
-		if legacyKey != "" && match(readDashEnvFileKey(path, legacyKey)) {
+		if key != "" && match(readDashEnvFileKey(path, key)) {
 			return
 		}
 	}
 }
 
-// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 7-tier precedence:
-// explicit (> 0) -> BSQ_* env -> FLIGHTDECK_* env -> bsq.env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogStallAfter.
+// ResolveWatchdogStallAfter resolves the watchdog stall threshold:
+// explicit (> 0) -> BSQ_* env -> bsq.env -> .bsq.env -> DefaultWatchdogStallAfter.
 func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
 	if explicit > 0 {
 		return explicit
@@ -1605,8 +1592,8 @@ func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv fu
 	return out
 }
 
-// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 7-tier precedence:
-// explicit (non-empty) -> BSQ_* env -> FLIGHTDECK_* env -> bsq.env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogActiveProcs.
+// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist:
+// explicit (non-empty) -> BSQ_* env -> bsq.env -> .bsq.env -> DefaultWatchdogActiveProcs.
 func ResolveWatchdogActiveProcs(explicit []string, workdir string, getenv func(string) string) []string {
 	if len(explicit) > 0 {
 		if parsed := ParseActiveProcNames(strings.Join(explicit, ",")); len(parsed) > 0 {
@@ -2027,9 +2014,6 @@ func loadCriticStats(workdir string) *CriticStats {
 		return nil
 	}
 	verdictsDir := filepath.Join(workdir, ".bsq", "verdicts")
-	if _, err := os.Stat(verdictsDir); os.IsNotExist(err) {
-		verdictsDir = filepath.Join(workdir, ".flightdeck", "verdicts")
-	}
 	entries, err := os.ReadDir(verdictsDir)
 	if err != nil {
 		return nil
@@ -2085,9 +2069,6 @@ func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
 		return nil
 	}
 	queuePath := filepath.Join(workdir, ".bsq", "mq", "queue.json")
-	if _, err := os.Stat(queuePath); os.IsNotExist(err) {
-		queuePath = filepath.Join(workdir, ".flightdeck", "mq", "queue.json")
-	}
 	raw, err := os.ReadFile(queuePath)
 	if err != nil {
 		return nil

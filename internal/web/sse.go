@@ -1,4 +1,4 @@
-// Package web implements the FlightDeck loopback-hardened HTTP API,
+// Package web implements the BorderSquirrel loopback-hardened HTTP API,
 // dual-channel approval engine, read-only document browser, chat bridge,
 // and real-time Server-Sent Events (SSE) hub.
 package web

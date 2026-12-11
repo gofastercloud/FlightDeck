@@ -10,60 +10,57 @@ import (
 
 func TestResolveWatchdogConfig_Precedence(t *testing.T) {
 	dir := t.TempDir()
-	envFile := filepath.Join(dir, ".flightdeck.env")
+	envFile := filepath.Join(dir, ".bsq.env")
 	if err := os.WriteFile(envFile, []byte(strings.Join([]string{
-		"FLIGHTDECK_WATCHDOG_INTERVAL=20s",
-		"FLIGHTDECK_WATCHDOG_STALL_AFTER=6m",
-		"FLIGHTDECK_WATCHDOG_MAX_RESETS=5",
-		"FLIGHTDECK_WATCHDOG_BACKOFF_BASE=45s",
-		"FLIGHTDECK_WATCHDOG_ACTIVE_PROCS=go,cargo",
+		"BSQ_WATCHDOG_INTERVAL=20s",
+		"BSQ_WATCHDOG_STALL_AFTER=6m",
+		"BSQ_WATCHDOG_MAX_RESETS=5",
+		"BSQ_WATCHDOG_BACKOFF_BASE=45s",
+		"BSQ_WATCHDOG_ACTIVE_PROCS=go,cargo",
+		"BSQ_STALL_BG_TIMEOUT=10m",
 	}, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Defaults when no env and no workdir
 	def := ResolveWatchdogConfig("", func(string) string { return "" })
-	if def.Interval != 15*time.Second || def.StallAfter != 5*time.Minute || def.MaxResets != 3 || def.BackoffBase != 30*time.Second {
+	if def.Interval != 15*time.Second || def.StallAfter != 5*time.Minute || def.BgStallAfter != 8*time.Minute || def.MaxResets != 3 || def.BackoffBase != 30*time.Second {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 	if def.ProbeGrace != 5*time.Minute/3 {
 		t.Fatalf("ProbeGrace = %v, want %v", def.ProbeGrace, 5*time.Minute/3)
 	}
 
-	// 2. .flightdeck.env overrides defaults
+	// 2. .bsq.env overrides defaults
 	fromFile := ResolveWatchdogConfig(dir, func(string) string { return "" })
-	if fromFile.Interval != 20*time.Second || fromFile.StallAfter != 6*time.Minute || fromFile.MaxResets != 5 || fromFile.BackoffBase != 45*time.Second {
-		t.Fatalf("unexpected .flightdeck.env config: %+v", fromFile)
+	if fromFile.Interval != 20*time.Second || fromFile.StallAfter != 6*time.Minute || fromFile.BgStallAfter != 10*time.Minute || fromFile.MaxResets != 5 || fromFile.BackoffBase != 45*time.Second {
+		t.Fatalf("unexpected .bsq.env config: %+v", fromFile)
 	}
 	if len(fromFile.ActiveProcs) != 2 || fromFile.ActiveProcs[0] != "go" || fromFile.ActiveProcs[1] != "cargo" {
 		t.Fatalf("ActiveProcs = %v, want [go cargo]", fromFile.ActiveProcs)
 	}
 
-	// 3. Process env overrides .flightdeck.env
+	// 3. Process env overrides .bsq.env
 	fromEnv := ResolveWatchdogConfig(dir, func(k string) string {
 		switch k {
 		case EnvWatchdogInterval:
 			return "10s"
 		case EnvWatchdogMaxResets:
 			return "2"
+		case EnvStallTimeout:
+			return "4m"
+		case EnvStallBgTimeout:
+			return "12m"
 		default:
 			return ""
 		}
 	})
-	if fromEnv.Interval != 10*time.Second || fromEnv.MaxResets != 2 || fromEnv.StallAfter != 6*time.Minute {
+	if fromEnv.Interval != 10*time.Second || fromEnv.MaxResets != 2 || fromEnv.StallAfter != 4*time.Minute || fromEnv.BgStallAfter != 12*time.Minute {
 		t.Fatalf("unexpected env override config: %+v", fromEnv)
 	}
 
-	// 4. .bsq.env beats .flightdeck.env, and bsq.env beats .bsq.env
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_WATCHDOG_INTERVAL=25s\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fromDotBsq := ResolveWatchdogConfig(dir, func(string) string { return "" })
-	if fromDotBsq.Interval != 25*time.Second || fromDotBsq.StallAfter != 6*time.Minute {
-		t.Fatalf("unexpected .bsq.env override config: %+v", fromDotBsq)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_WATCHDOG_INTERVAL=30s\nBSQ_WATCHDOG_INTERVAL=35s\nBSQ_WATCHDOG_STALL_AFTER=9m\n"), 0o644); err != nil {
+	// 4. bsq.env beats .bsq.env
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_WATCHDOG_INTERVAL=35s\nBSQ_WATCHDOG_STALL_AFTER=9m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fromBsq := ResolveWatchdogConfig(dir, func(string) string { return "" })
@@ -282,5 +279,73 @@ func TestWatchdog_Signals_StopFailure_TeammateIdle_ActiveBuild(t *testing.T) {
 	})
 	if st.State != WatchdogHealthy {
 		t.Fatalf("ActiveBuild state = %s, want HEALTHY", st.State)
+	}
+}
+
+func TestWatchdog_StallTimeouts_WorkingAndBgCmd_InjectableClock(t *testing.T) {
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	wd := NewWatchdog(WatchdogOptions{
+		Config: ResolveWatchdogConfig("", func(string) string { return "" }),
+		Now:    func() time.Time { return now },
+	})
+
+	snap := &Snapshot{
+		GeneratedAt: now,
+		Agents: []AgentSummary{
+			{ID: "w-work", Name: "w-work", Role: "worker", State: StateWorking, LastActivity: now, LastGrowthAt: now},
+			{ID: "w-bg", Name: "w-bg", Role: "worker", State: StateBgCmd, LastActivity: now, BgCmdSince: now},
+			{ID: "w-wait", Name: "w-wait", Role: "worker", State: StateWaiting, LastActivity: now},
+		},
+	}
+
+	// At +4m: neither working (5m) nor bg-cmd (8m) is stalled.
+	now = now.Add(4 * time.Minute)
+	wd.ApplySnapshot(snap)
+	if snap.StalledWorkers != 0 || snap.ActiveWorkers != 2 {
+		t.Fatalf("at +4m: StalledWorkers=%d ActiveWorkers=%d, want 0/2", snap.StalledWorkers, snap.ActiveWorkers)
+	}
+
+	// At +5m1s: working transitions to StateStalled, bg-cmd remains StateBgCmd.
+	now = now.Add(1*time.Minute + time.Second)
+	wd.ApplySnapshot(snap)
+	if snap.Agents[0].State != StateStalled {
+		t.Fatalf("at +5m1s: working agent state = %s, want %s", snap.Agents[0].State, StateStalled)
+	}
+	if snap.Agents[1].State != StateBgCmd {
+		t.Fatalf("at +5m1s: bg-cmd agent state = %s, want %s", snap.Agents[1].State, StateBgCmd)
+	}
+	if snap.Agents[2].State != StateWaiting {
+		t.Fatalf("at +5m1s: waiting agent state = %s, want %s", snap.Agents[2].State, StateWaiting)
+	}
+	if snap.StalledWorkers != 1 || snap.ActiveWorkers != 1 {
+		t.Fatalf("at +5m1s: StalledWorkers=%d ActiveWorkers=%d, want 1/1", snap.StalledWorkers, snap.ActiveWorkers)
+	}
+
+	// At +8m1s: bg-cmd transitions to StateStalled as well.
+	now = now.Add(3 * time.Minute)
+	wd.ApplySnapshot(snap)
+	if snap.Agents[1].State != StateStalled {
+		t.Fatalf("at +8m1s: bg-cmd agent state = %s, want %s", snap.Agents[1].State, StateStalled)
+	}
+	if snap.StalledWorkers != 2 || snap.ActiveWorkers != 0 {
+		t.Fatalf("at +8m1s: StalledWorkers=%d ActiveWorkers=%d, want 2/0", snap.StalledWorkers, snap.ActiveWorkers)
+	}
+
+	// Watchdog.Evaluate also distinguishes StateWorking (5m) vs StateBgCmd (8m).
+	evalNow := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	wd2 := NewWatchdog(WatchdogOptions{
+		Config: ResolveWatchdogConfig("", func(string) string { return "" }),
+		Now:    func() time.Time { return evalNow },
+	})
+	wd2.Evaluate(WatchdogSignal{PaneID: "p-bg", AgentState: StateBgCmd, Cursor: TailCursor{ByteOffset: 10, LastGrowthAt: evalNow}})
+	evalNow = evalNow.Add(6 * time.Minute)
+	stBg := wd2.Evaluate(WatchdogSignal{PaneID: "p-bg", AgentState: StateBgCmd, Cursor: TailCursor{ByteOffset: 10}})
+	if stBg.State != WatchdogHealthy {
+		t.Fatalf("bg-cmd at 6m (<8m): Watchdog state = %s, want HEALTHY", stBg.State)
+	}
+	evalNow = evalNow.Add(3 * time.Minute)
+	stBg = wd2.Evaluate(WatchdogSignal{PaneID: "p-bg", AgentState: StateBgCmd, Cursor: TailCursor{ByteOffset: 10}})
+	if stBg.State != WatchdogSuspect {
+		t.Fatalf("bg-cmd at 9m (>8m): Watchdog state = %s, want SUSPECT", stBg.State)
 	}
 }

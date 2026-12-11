@@ -408,14 +408,14 @@ func TestDeclarativePayloadAndSenderBroadcast(t *testing.T) {
 	payload, err := BuildDeclarativePayload(
 		"Approval Required",
 		verboseBody,
-		"https://flightdeck.local/approvals/apr-123",
-		FlightDeckMeta{
+		"https://bsq.local/approvals/apr-123",
+		BSQMeta{
 			ApprovalID: "apr-123",
-			Session:    "FD-FlightDeck",
+			Session:    "BS-App",
 			Host:       "macbook",
 			Kind:       "exec",
 			Severity:   "high",
-			DeepLink:   "flightdeck://approvals/apr-123",
+			DeepLink:   "bsq://approvals/apr-123",
 		},
 	)
 	if err != nil {
@@ -494,7 +494,7 @@ func TestDeclarativePayloadAndSenderBroadcast(t *testing.T) {
 		VAPID:             vapid,
 		Store:             store,
 		Client:            srv.Client(),
-		Subject:           "mailto:flightdeck@localhost",
+		Subject:           "mailto:bsq@localhost",
 		endpointValidator: func(string) error { return nil },
 	}
 

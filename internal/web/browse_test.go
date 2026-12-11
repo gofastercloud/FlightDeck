@@ -27,7 +27,7 @@ func TestValidateDocPathSecurityAndArchitecture(t *testing.T) {
 		"architecture/views/runtime.md",
 		"architecture/catalog.yml",
 		".bsq/contracts/contract.json",
-		".flightdeck/verdicts/verdict.json",
+		".bsq/verdicts/verdict.json",
 	}
 	for _, p := range allowed {
 		got, err := ValidateDocPath(p)
@@ -100,8 +100,8 @@ func TestLocalDocBackendSecurityArchitectureAndCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	backend := &LocalDocBackend{Resolver: staticWorkspaceResolver{roots: map[string]string{"local:FD-Test": root}}}
-	entries, err := backend.ListDocs(context.Background(), "local", "FD-Test", DefaultMaxDocBytes)
+	backend := &LocalDocBackend{Resolver: staticWorkspaceResolver{roots: map[string]string{"local:BS-Test": root}}}
+	entries, err := backend.ListDocs(context.Background(), "local", "BS-Test", DefaultMaxDocBytes)
 	if err != nil {
 		t.Fatalf("ListDocs failed: %v", err)
 	}
@@ -136,10 +136,10 @@ func TestLocalDocBackendSecurityArchitectureAndCaps(t *testing.T) {
 		}
 	}
 
-	if _, err := backend.ReadDoc(context.Background(), "local", "FD-Test", "architecture/escape.md", DefaultMaxDocBytes); !errors.Is(err, ErrDocForbidden) {
+	if _, err := backend.ReadDoc(context.Background(), "local", "BS-Test", "architecture/escape.md", DefaultMaxDocBytes); !errors.Is(err, ErrDocForbidden) {
 		t.Errorf("ReadDoc symlink escape: err = %v, want ErrDocForbidden", err)
 	}
-	if _, err := backend.ReadDoc(context.Background(), "local", "FD-Test", "architecture/huge.md", DefaultMaxDocBytes); !errors.Is(err, ErrDocTooLarge) {
+	if _, err := backend.ReadDoc(context.Background(), "local", "BS-Test", "architecture/huge.md", DefaultMaxDocBytes); !errors.Is(err, ErrDocTooLarge) {
 		t.Errorf("ReadDoc oversized: err = %v, want ErrDocTooLarge", err)
 	}
 }

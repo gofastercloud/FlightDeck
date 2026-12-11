@@ -29,7 +29,7 @@ func TestStaticHandlerSPAFallbackAndMissingAsset(t *testing.T) {
 	t.Parallel()
 	h := NewStaticHandler()
 
-	for _, p := range []string{"/", "/inbox", "/fleet/local/FD-FlightDeck"} {
+	for _, p := range []string{"/", "/inbox", "/fleet/local/BS-App"} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -329,7 +329,7 @@ func TestStaticNotificationTapNeverApproves(t *testing.T) {
 		}
 	}
 	// The navigate message handler only re-applies the deep link.
-	if idx := strings.Index(app, "'flightdeck.navigate'"); idx < 0 {
+	if idx := strings.Index(app, "'bsq.navigate'"); idx < 0 {
 		t.Fatal("navigate message handler missing")
 	} else if seg := app[idx : idx+400]; strings.Contains(seg, "resolveApproval") {
 		t.Error("navigate handler must not call resolveApproval")
@@ -408,8 +408,23 @@ func TestStaticChatLiveUpdateWiring(t *testing.T) {
 	if !strings.Contains(vis, "loadChatHistory") {
 		t.Error("visibilitychange handler must refetch chat when visible")
 	}
-	if strings.Contains(fetchStatic(t, "/sw.js"), "flightdeck-shell-v4") {
-		t.Error("service worker still references flightdeck-shell-v4")
+	if !strings.Contains(fetchStatic(t, "/sw.js"), "bsq-shell-") {
+		t.Error("service worker missing bsq-shell- cache prefix")
+	}
+}
+
+func TestPWA_StalledBadgeAndStyles(t *testing.T) {
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{"stalled_workers", "state === 'stalled'", "STALLED", "pill-stalled"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q for STALLED badge rendering", want)
+		}
+	}
+	css := fetchStatic(t, "/styles.css")
+	for _, want := range []string{".pill-stalled", ".session-card-stalled", ".stat-pill-stalled"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
 	}
 }
 

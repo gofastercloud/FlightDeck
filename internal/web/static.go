@@ -62,7 +62,7 @@ func NewStaticHandler() http.Handler {
 }
 
 // NewStaticHandlerWithBasePath returns the embedded PWA shell handler with
-// Service-Worker-Allowed scoped to basePath (e.g. "/flightdeck/" or "/").
+// Service-Worker-Allowed scoped to basePath (e.g. "/bsq/" or "/").
 func NewStaticHandlerWithBasePath(basePath string) http.Handler {
 	norm := normalizeBasePath(basePath)
 	scope := swScopeRoot

@@ -172,7 +172,7 @@ func newTestApprovalServer(t *testing.T, mode string, nowFn func() time.Time) (*
 		blocked: []RexBlockedItem{
 			{
 				Host:     "local",
-				Session:  "FD-FlightDeck",
+				Session:  "BS-App",
 				BlockID:  "b1",
 				Kind:     "permission",
 				StateSeq: "seq-1",
@@ -182,7 +182,7 @@ func newTestApprovalServer(t *testing.T, mode string, nowFn func() time.Time) (*
 			},
 			{
 				Host:     "local",
-				Session:  "FD-FlightDeck",
+				Session:  "BS-App",
 				BlockID:  "b2",
 				Kind:     "question",
 				StateSeq: "seq-2",

@@ -41,9 +41,9 @@ func TestScanBrain_SessionScoping_NoCrossSessionBleed(t *testing.T) {
 		}
 	}
 
-	// Unrelated swarm in FD-Other with newer activity and touching another repo.
+	// Unrelated swarm in BS-Other with newer activity and touching another repo.
 	writeConv("coord-other", []string{
-		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:58:00Z","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-Other, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:58:00Z","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-Other, CTO model: gemini-4-neon-high)"}`,
 		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T14:59:30Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"/other/repo/README.md"}}]}`,
 	})
 	writeSwarm("coord-other", "Other Session Swarm", map[string]SwarmMember{
@@ -51,19 +51,19 @@ func TestScanBrain_SessionScoping_NoCrossSessionBleed(t *testing.T) {
 		"cto":         {ConversationID: "cto-other", Role: "worker", Phase: "RUNNING", Workspace: "/other/repo"},
 	})
 
-	// Querying for FD-Mine / /repo/mine must NOT fall back to FD-Other's swarm.
+	// Querying for BS-Mine / /repo/mine must NOT fall back to BS-Other's swarm.
 	snap := ScanBrain(ScanOptions{
 		BrainDir: brainDir,
-		Session:  "FD-Mine",
+		Session:  "BS-Mine",
 		Workdir:  "/repo/mine",
 		Now:      now,
 		Since:    now.Add(-1 * time.Hour),
 	})
 	if snap.SwarmTitle != "" {
-		t.Fatalf("expected no swarm for FD-Mine, got %q", snap.SwarmTitle)
+		t.Fatalf("expected no swarm for BS-Mine, got %q", snap.SwarmTitle)
 	}
 	if len(snap.Agents) != 0 {
-		t.Fatalf("expected 0 agents for FD-Mine, got %d", len(snap.Agents))
+		t.Fatalf("expected 0 agents for BS-Mine, got %d", len(snap.Agents))
 	}
 	if snap.ExternalSessions != 1 {
 		t.Fatalf("expected ExternalSessions=1, got %d", snap.ExternalSessions)
@@ -109,9 +109,9 @@ func TestScanBrain_SessionScoping_PrefersSessionAndAllowsWorkdir(t *testing.T) {
 		"builder":     {ConversationID: "b-workdir", Role: "worker", Phase: "RUNNING", Workspace: "/repo/mine/worktree"},
 	})
 
-	// Swarm B: PM session label matches FD-Mine exactly (slightly older).
+	// Swarm B: PM session label matches BS-Mine exactly (slightly older).
 	writeConv("coord-session", []string{
-		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:50:00Z","content":"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-Mine, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:50:00Z","content":"BSQ_ROLE=pm is ACTIVE (session: BS-Mine, CTO model: gemini-4-neon-high)"}`,
 		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T14:55:00Z","status":"DONE","tool_calls":[]}`,
 	})
 	writeSwarm("coord-session", "Session Match Swarm", map[string]SwarmMember{
@@ -120,7 +120,7 @@ func TestScanBrain_SessionScoping_PrefersSessionAndAllowsWorkdir(t *testing.T) {
 
 	snap := ScanBrain(ScanOptions{
 		BrainDir: brainDir,
-		Session:  "FD-Mine",
+		Session:  "BS-Mine",
 		Workdir:  "/repo/mine",
 		Now:      now,
 		Since:    now.Add(-1 * time.Hour),
@@ -166,12 +166,12 @@ func TestScanBrain_SessionScoping_SharedWorkdirPMIsolation(t *testing.T) {
 		}
 	}
 
-	// FD-phasorlock (orchestrator) shares /repo/phasorlock with FD-PM-phasorlock (pm).
+	// BS-phasorlock (orchestrator) shares /repo/phasorlock with BS-PM-phasorlock (pm).
 	// Its coordinator transcript is older than Since (simulating an idle orchestrator),
 	// while its cto worker is recent and has no SessionStart header in its transcript.
 	oldTime := now.Add(-2 * time.Hour)
 	writeConv("coord-orch", []string{
-		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T12:55:00Z","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: FD-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T12:55:00Z","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-phasorlock, project: phasorlock, CTO model: gemini-4-neon-high)"}`,
 		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T12:59:00Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"/repo/phasorlock/README.md"}}]}`,
 	}, oldTime)
 	writeConv("cto-orch", []string{
@@ -182,11 +182,11 @@ func TestScanBrain_SessionScoping_SharedWorkdirPMIsolation(t *testing.T) {
 		"cto":         {ConversationID: "cto-orch", Role: "worker", Phase: "WAITING", Workspace: "/repo/phasorlock"},
 	})
 
-	// 1. FD-PM-phasorlock just restarted with no active conversation yet:
-	// must see ZERO agents/workers from FD-phasorlock.
+	// 1. BS-PM-phasorlock just restarted with no active conversation yet:
+	// must see ZERO agents/workers from BS-phasorlock.
 	snapEmpty := ScanBrain(ScanOptions{
 		BrainDir:      brainDir,
-		Session:       "FD-PM-phasorlock",
+		Session:       "BS-PM-phasorlock",
 		Workdir:       "/repo/phasorlock",
 		Role:          "pm",
 		StrictSession: true,
@@ -194,17 +194,17 @@ func TestScanBrain_SessionScoping_SharedWorkdirPMIsolation(t *testing.T) {
 		Since:         now.Add(-1 * time.Hour),
 	})
 	if snapEmpty.SwarmTitle != "" {
-		t.Fatalf("expected no swarm for FD-PM-phasorlock, got %q", snapEmpty.SwarmTitle)
+		t.Fatalf("expected no swarm for BS-PM-phasorlock, got %q", snapEmpty.SwarmTitle)
 	}
 	if len(snapEmpty.Agents) != 0 || snapEmpty.TotalWorkers != 0 || snapEmpty.WaitingWorkers != 0 {
-		t.Fatalf("expected 0 agents/workers for FD-PM-phasorlock, got agents=%d total=%d waiting=%d",
+		t.Fatalf("expected 0 agents/workers for BS-PM-phasorlock, got agents=%d total=%d waiting=%d",
 			len(snapEmpty.Agents), snapEmpty.TotalWorkers, snapEmpty.WaitingWorkers)
 	}
 
 	// Even without StrictSession, explicit foreign swarm members must never leak via workdir fallback.
 	snapNonStrict := ScanBrain(ScanOptions{
 		BrainDir: brainDir,
-		Session:  "FD-PM-phasorlock",
+		Session:  "BS-PM-phasorlock",
 		Workdir:  "/repo/phasorlock",
 		Now:      now,
 		Since:    now.Add(-1 * time.Hour),
@@ -214,15 +214,15 @@ func TestScanBrain_SessionScoping_SharedWorkdirPMIsolation(t *testing.T) {
 			len(snapNonStrict.Agents), snapNonStrict.TotalWorkers)
 	}
 
-	// 2. When FD-PM-phasorlock has its own PM conversation, it sees only itself and 0 workers.
+	// 2. When BS-PM-phasorlock has its own PM conversation, it sees only itself and 0 workers.
 	writeConv("coord-pm", []string{
-		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:57:00Z","content":"FLIGHTDECK_ROLE=pm is ACTIVE (session: FD-PM-phasorlock, project: phasorlock)"}`,
+		`{"type":"SYSTEM_MESSAGE","created_at":"2026-12-09T14:57:00Z","content":"BSQ_ROLE=pm is ACTIVE (session: BS-PM-phasorlock, project: phasorlock)"}`,
 		`{"type":"PLANNER_RESPONSE","created_at":"2026-12-09T14:59:00Z","status":"DONE","model":"gemini-4-neon-high","tool_calls":[]}`,
 	}, now.Add(-1*time.Minute))
 
 	snapPM := ScanBrain(ScanOptions{
 		BrainDir:      brainDir,
-		Session:       "FD-PM-phasorlock",
+		Session:       "BS-PM-phasorlock",
 		Workdir:       "/repo/phasorlock",
 		Role:          "pm",
 		StrictSession: true,
@@ -406,10 +406,10 @@ func TestFormatJSON_AndLatestStatus(t *testing.T) {
 	}
 
 	raw, err := FormatJSON(snap, JSONOptions{
-		Session:   "FD-FlightDeck",
-		Project:   "FlightDeck",
+		Session:   "BS-App",
+		Project:   "BorderSquirrel",
 		Role:      "orchestrator",
-		Workspace: "/repo/flightdeck",
+		Workspace: "/repo/bsq",
 	})
 	if err != nil {
 		t.Fatalf("FormatJSON failed: %v", err)
@@ -419,7 +419,7 @@ func TestFormatJSON_AndLatestStatus(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("json.Unmarshal failed: %v", err)
 	}
-	if decoded.Session != "FD-FlightDeck" || decoded.Project != "FlightDeck" || decoded.Role != "orchestrator" || decoded.Workspace != "/repo/flightdeck" {
+	if decoded.Session != "BS-App" || decoded.Project != "BorderSquirrel" || decoded.Role != "orchestrator" || decoded.Workspace != "/repo/bsq" {
 		t.Fatalf("unexpected metadata in JSONSnapshot: %+v", decoded)
 	}
 	if decoded.State != "bg-cmd" {
@@ -439,7 +439,7 @@ func TestFormatJSON_AndLatestStatus(t *testing.T) {
 		Tag:    "escalate",
 		Reason: "Breaking API change",
 	}
-	rawEsc, err := FormatJSON(snap, JSONOptions{Session: "FD-FlightDeck"})
+	rawEsc, err := FormatJSON(snap, JSONOptions{Session: "BS-App"})
 	if err != nil {
 		t.Fatalf("FormatJSON with escalation failed: %v", err)
 	}

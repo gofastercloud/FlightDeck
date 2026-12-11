@@ -122,7 +122,7 @@ func TestApprovalEngine_IPC_ConcurrentMultiSession_IdempotentPush(t *testing.T) 
 			req := bsq.ApprovalIPCRequest{
 				Source:    "hook",
 				Host:      "mac",
-				Session:   fmt.Sprintf("FD-sess-%d", idx%4),
+				Session:   fmt.Sprintf("BS-sess-%d", idx%4),
 				Pane:      fmt.Sprintf("pane-%d", idx),
 				Kind:      "permission",
 				RequestID: fmt.Sprintf("req-%d", idx),
@@ -195,7 +195,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 	rec, created, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
 		Source:    "acp",
 		Host:      "local",
-		Session:   "FD-ipc",
+		Session:   "BS-ipc",
 		Pane:      "builder-1",
 		Kind:      "permission",
 		RequestID: "tc-99",
@@ -256,7 +256,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 	rex.mu.Lock()
 	rex.items = []RexBlockedItem{{
 		Host:     "local",
-		Session:  "FD-ipc",
+		Session:  "BS-ipc",
 		BlockID:  "builder-1",
 		Kind:     "permission",
 		StateSeq: rec.ID,
@@ -299,7 +299,7 @@ func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testi
 
 	rec1, _, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
 		Source:    "hook",
-		Session:   "FD-cli",
+		Session:   "BS-cli",
 		RequestID: "r1",
 		Title:     "CLI resolve me",
 	})
@@ -308,7 +308,7 @@ func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testi
 	}
 	rec2, _, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
 		Source:    "hook",
-		Session:   "FD-ttl",
+		Session:   "BS-ttl",
 		RequestID: "r2",
 		Title:     "Expire me",
 		TTL:       50 * time.Millisecond,
@@ -380,7 +380,7 @@ func TestSSE_OnConnect_ApprovalsSnapshot_And_Revision(t *testing.T) {
 
 	if _, _, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
 		Source:    "hook",
-		Session:   "FD-snap",
+		Session:   "BS-snap",
 		RequestID: "snap-1",
 		Title:     "Snapshot check",
 	}); err != nil {
@@ -447,7 +447,7 @@ func TestApprovalEngine_IPC_WebAuthnStepUp_Enforced(t *testing.T) {
 	ap, created, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
 		Source:    "hook",
 		Host:      "localhost",
-		Session:   "FD-bio",
+		Session:   "BS-bio",
 		RequestID: "bio-1",
 		Kind:      "permission",
 		Title:     "Approve gated IPC action",

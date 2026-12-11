@@ -198,7 +198,7 @@ func TestSwarmEnrichmentAndScoping(t *testing.T) {
 		t.Fatalf("unexpected quota-dash: %+v", w)
 	}
 
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80, BlinktActive: true})
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 80, BlinktActive: true})
 	plain := stripANSI(out)
 
 	for _, want := range []string{
@@ -437,7 +437,7 @@ func TestInheritBuilderBadge(t *testing.T) {
 		t.Fatalf("did not expect [inherit] badge for cto in %q", gotCTO)
 	}
 
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 80})
 	assertAllLinesWithinWidth(t, out, 80)
 }
 

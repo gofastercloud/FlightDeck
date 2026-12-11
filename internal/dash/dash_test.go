@@ -74,8 +74,8 @@ func TestScanBrainAndRender(t *testing.T) {
 		t.Fatalf("expected 3 tool calls, got %d", snap.TotalToolCalls)
 	}
 
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 90, BlinktActive: true})
-	for _, want := range []string{"FD-FlightDeck", "PR Board Refresh", "Chief of Staff", "worker-pr", "Hydrogen M", "edit_file: pr-board.sh", "● blinkt", "1 working"} {
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 90, BlinktActive: true})
+	for _, want := range []string{"BS-App", "PR Board Refresh", "Chief of Staff", "worker-pr", "Hydrogen M", "edit_file: pr-board.sh", "● blinkt", "1 working"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered output missing %q:\n%s", want, out)
 		}
@@ -95,7 +95,7 @@ func TestCTOHierarchyRender(t *testing.T) {
 			{Name: "cli-builder", Role: "worker", State: StateWorking, Model: "gemini-4-hydrogen-medium", LastActivity: now},
 		},
 	}
-	out := Render(snap, RenderOptions{Session: "FD-Test", Width: 90})
+	out := Render(snap, RenderOptions{Session: "BS-Test", Width: 90})
 	for _, want := range []string{"1 working", "1 waiting", "2 total", "Chief of Staff", "cto", "  cli-builder"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered CTO hierarchy missing %q:\n%s", want, out)
@@ -121,7 +121,7 @@ func TestBlinktClient(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewBlinktClient(srv.URL, "FD-FlightDeck")
+	c := NewBlinktClient(srv.URL, "BS-App")
 	if !c.Probe() {
 		t.Fatal("expected Probe() to return true")
 	}
@@ -133,7 +133,7 @@ func TestBlinktClient(t *testing.T) {
 	if len(calls) != 6 {
 		t.Fatalf("expected 6 HTTP calls, got %d: %+v", len(calls), calls)
 	}
-	if calls[1].body["mode"] != "solid" || calls[1].body["source"] != "flightdeck-FD-FlightDeck" {
+	if calls[1].body["mode"] != "solid" || calls[1].body["source"] != "bsq-BS-App" {
 		t.Errorf("unexpected idle lease: %+v", calls[1])
 	}
 	if calls[2].body["mode"] != "bar" || calls[2].body["count"] != float64(2) {
@@ -142,10 +142,10 @@ func TestBlinktClient(t *testing.T) {
 	if calls[3].path != "/v1/effect" || calls[3].body["mode"] != "wipe-right" {
 		t.Errorf("unexpected effect call: %+v", calls[3])
 	}
-	if calls[4].method != http.MethodDelete || calls[4].path != "/v1/lease/flightdeck-FD-FlightDeck-orchestrator" {
+	if calls[4].method != http.MethodDelete || calls[4].path != "/v1/lease/bsq-BS-App-orchestrator" {
 		t.Errorf("unexpected orchestrator clear: %+v", calls[4])
 	}
-	if calls[5].method != http.MethodDelete || calls[5].path != "/v1/lease/flightdeck-FD-FlightDeck" {
+	if calls[5].method != http.MethodDelete || calls[5].path != "/v1/lease/bsq-BS-App" {
 		t.Errorf("unexpected base clear: %+v", calls[5])
 	}
 }
@@ -380,7 +380,7 @@ func TestChiefRepoEditBadgeAnd80ColWidth(t *testing.T) {
 		SwarmTitle:  "Signal Check",
 		Agents:      []AgentSummary{chiefEdited, workerEdited},
 	}
-	out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 80})
+	out := Render(snap, RenderOptions{Session: "BS-App", Width: 80})
 	assertAllLinesWithinWidth(t, out, 80)
 }
 

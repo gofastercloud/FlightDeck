@@ -51,7 +51,7 @@ func TestRender_CriticAndMergeQueueStrip(t *testing.T) {
 	}
 
 	for _, width := range []int{120, 86} {
-		out := Render(snap, RenderOptions{Session: "FD-Test", Width: width})
+		out := Render(snap, RenderOptions{Session: "BS-Test", Width: width})
 		if !strings.Contains(out, "Critic:") || !strings.Contains(out, "2 pass") || !strings.Contains(out, "1 fail") {
 			t.Fatalf("width=%d missing Critic indicator in:\n%s", width, out)
 		}
@@ -90,6 +90,32 @@ func TestRender_WorktreeAndBranchCounts(t *testing.T) {
 		})
 		if !strings.Contains(out, "wt:4 br:7") {
 			t.Fatalf("width=%d missing wt:4 br:7 in:\n%s", width, out)
+		}
+	}
+}
+
+func TestRender_StalledAlertAndBadge(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		GeneratedAt:    now,
+		StalledWorkers: 1,
+		TotalWorkers:   2,
+		ActiveWorkers:  1,
+		Agents: []AgentSummary{
+			{ID: "b1", Name: "worker-stalled", Role: "worker", State: StateStalled, LastActivity: now.Add(-6 * time.Minute)},
+			{ID: "b2", Name: "worker-ok", Role: "worker", State: StateWorking, LastActivity: now},
+		},
+	}
+	for _, width := range []int{120, 86, 65} {
+		out := Render(snap, RenderOptions{Session: "BS-Stall", Width: width})
+		if !strings.Contains(out, "[STALLED:1]") {
+			t.Fatalf("width=%d missing header [STALLED:1] badge in:\n%s", width, out)
+		}
+		if !strings.Contains(out, "stalled") {
+			t.Fatalf("width=%d missing stalled count in:\n%s", width, out)
+		}
+		if width >= 76 && !strings.Contains(out, "! STALLED") {
+			t.Fatalf("width=%d missing worker ! STALLED badge in:\n%s", width, out)
 		}
 	}
 }

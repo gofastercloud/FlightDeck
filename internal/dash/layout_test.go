@@ -100,7 +100,7 @@ func sampleLayoutSnapshot() Snapshot {
 		RecentEvents: []EventEntry{
 			{Time: now.Add(-5 * time.Second), Agent: "layout-split", Summary: "edit_file: internal/dash/render.go"},
 			{Time: now.Add(-15 * time.Second), Agent: "Chief of Staff", Summary: "swarm: status"},
-			{Time: now.Add(-25 * time.Second), Agent: "layout-split", Summary: "read_file: cmd/flightdeck/main.go"},
+			{Time: now.Add(-25 * time.Second), Agent: "layout-split", Summary: "read_file: cmd/bsq/main.go"},
 			{Time: now.Add(-35 * time.Second), Agent: "quota-worker", Summary: "cmd: go test ./..."},
 			{Time: now.Add(-45 * time.Second), Agent: "quota-worker", Summary: "edit_file: internal/dash/quota.go"},
 			{Time: now.Add(-55 * time.Second), Agent: "layout-split", Summary: "cmd: git status"},
@@ -121,7 +121,7 @@ func assertAllLinesWithinWidth(t *testing.T, out string, maxWidth int) {
 func TestRender_WideLayout(t *testing.T) {
 	snap := sampleLayoutSnapshot()
 	for _, w := range []int{100, 120, 140} {
-		out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: w, BlinktActive: true})
+		out := Render(snap, RenderOptions{Session: "BS-App", Width: w, BlinktActive: true})
 		assertAllLinesWithinWidth(t, out, w)
 
 		plain := stripANSI(out)
@@ -165,7 +165,7 @@ func TestRender_WideLayout(t *testing.T) {
 	}
 
 	// Verify Height softly caps RecentEvents without dropping below 2
-	outShort := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: 120, Height: 10})
+	outShort := Render(snap, RenderOptions{Session: "BS-App", Width: 120, Height: 10})
 	assertAllLinesWithinWidth(t, outShort, 120)
 	plainShort := stripANSI(outShort)
 	if !strings.Contains(plainShort, "RECENT EVENTS") {
@@ -176,7 +176,7 @@ func TestRender_WideLayout(t *testing.T) {
 func TestRender_MediumLayout(t *testing.T) {
 	snap := sampleLayoutSnapshot()
 	for _, w := range []int{80, 90} {
-		out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: w, BlinktActive: true})
+		out := Render(snap, RenderOptions{Session: "BS-App", Width: w, BlinktActive: true})
 		assertAllLinesWithinWidth(t, out, w)
 
 		plain := stripANSI(out)
@@ -201,7 +201,7 @@ func TestRender_MediumLayout(t *testing.T) {
 func TestRender_NarrowLayout(t *testing.T) {
 	snap := sampleLayoutSnapshot()
 	for _, w := range []int{52, 70} {
-		out := Render(snap, RenderOptions{Session: "FD-FlightDeck", Width: w, BlinktActive: false})
+		out := Render(snap, RenderOptions{Session: "BS-App", Width: w, BlinktActive: false})
 		assertAllLinesWithinWidth(t, out, w)
 
 		plain := stripANSI(out)
@@ -432,7 +432,7 @@ func TestRenderYOLOHeaderBadge(t *testing.T) {
 
 	for _, w := range []int{120, 80, 52, 30} {
 		out := Render(snap, RenderOptions{
-			Session: "FD-VeryLongRepositoryName",
+			Session: "BS-VeryLongRepositoryName",
 			Width:   w,
 			YOLO:    true,
 		})
@@ -446,7 +446,7 @@ func TestRenderYOLOHeaderBadge(t *testing.T) {
 	}
 
 	outNoYOLO := Render(snap, RenderOptions{
-		Session: "FD-Demo",
+		Session: "BS-Demo",
 		Width:   80,
 		YOLO:    false,
 	})

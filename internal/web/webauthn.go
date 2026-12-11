@@ -160,8 +160,7 @@ type WebAuthnGate struct {
 	stepUpNonces  map[string]stepUpChallengeEntry
 }
 
-// DefaultWebAuthnCredsPath returns $XDG_STATE_HOME/bsq/webauthn-creds.json,
-// falling back to existing legacy $XDG_STATE_HOME/flightdeck/webauthn-creds.json if present.
+// DefaultWebAuthnCredsPath returns $XDG_STATE_HOME/bsq/webauthn-creds.json.
 func DefaultWebAuthnCredsPath() string {
 	return bsq.ResolveStateFile(nil, "webauthn-creds.json")
 }
@@ -185,7 +184,7 @@ func NewWebAuthnGate(cfg WebAuthnConfig) (*WebAuthnGate, error) {
 	}
 	cfg.RPName = strings.TrimSpace(cfg.RPName)
 	if cfg.RPName == "" {
-		cfg.RPName = "FlightDeck"
+		cfg.RPName = "BorderSquirrel"
 	}
 	if strings.TrimSpace(cfg.CredsPath) == "" {
 		cfg.CredsPath = DefaultWebAuthnCredsPath()
@@ -304,7 +303,7 @@ func (g *WebAuthnGate) BeginRegistration() (WebAuthnCreationOptions, error) {
 		User: WebAuthnUser{
 			ID:          base64.RawURLEncoding.EncodeToString(userID[:]),
 			Name:        "operator",
-			DisplayName: "FlightDeck Operator",
+			DisplayName: "BorderSquirrel Operator",
 		},
 		PubKeyCredParams: []WebAuthnCredParam{
 			{Type: "public-key", Alg: WebAuthnAlgES256},

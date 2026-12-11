@@ -44,7 +44,7 @@ type persistedVAPID struct {
 
 // DefaultVAPIDPath returns the default path for persisted VAPID keys:
 // $XDG_STATE_HOME/bsq/webpush-vapid.json, falling back to existing legacy
-// $XDG_STATE_HOME/flightdeck/webpush-vapid.json if present.
+// $XDG_STATE_HOME/bsq/webpush-vapid.json if present.
 func DefaultVAPIDPath() string {
 	return bsq.ResolveStateFile(nil, "webpush-vapid.json")
 }

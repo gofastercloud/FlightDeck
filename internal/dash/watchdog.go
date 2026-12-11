@@ -10,19 +10,29 @@ import (
 
 const (
 	// EnvWatchdogInterval configures the watchdog evaluation tick interval.
-	EnvWatchdogInterval = "FLIGHTDECK_WATCHDOG_INTERVAL"
+	EnvWatchdogInterval = "BSQ_WATCHDOG_INTERVAL"
 	// DefaultWatchdogInterval is the default watchdog evaluation interval.
 	DefaultWatchdogInterval = 15 * time.Second
 
 	// EnvWatchdogMaxResets configures the maximum auto-resets before tripping the circuit breaker.
-	EnvWatchdogMaxResets = "FLIGHTDECK_WATCHDOG_MAX_RESETS"
+	EnvWatchdogMaxResets = "BSQ_WATCHDOG_MAX_RESETS"
 	// DefaultWatchdogMaxResets is the default circuit-breaker threshold.
 	DefaultWatchdogMaxResets = 3
 
 	// EnvWatchdogBackoffBase configures the base exponential backoff after an auto-reset.
-	EnvWatchdogBackoffBase = "FLIGHTDECK_WATCHDOG_BACKOFF_BASE"
+	EnvWatchdogBackoffBase = "BSQ_WATCHDOG_BACKOFF_BASE"
 	// DefaultWatchdogBackoffBase is the default base exponential backoff duration.
 	DefaultWatchdogBackoffBase = 30 * time.Second
+
+	// EnvStallTimeout configures the stall threshold for working agents.
+	EnvStallTimeout = "BSQ_STALL_TIMEOUT"
+	// DefaultStallTimeout is the default stall threshold for working agents.
+	DefaultStallTimeout = 5 * time.Minute
+
+	// EnvStallBgTimeout configures the stall threshold for bg-cmd agents.
+	EnvStallBgTimeout = "BSQ_STALL_BG_TIMEOUT"
+	// DefaultStallBgTimeout is the default stall threshold for bg-cmd agents.
+	DefaultStallBgTimeout = 8 * time.Minute
 
 	watchdogBackoffMaxMultiplier = 4
 	watchdogProbeGraceDivisor    = 3
@@ -44,6 +54,7 @@ const (
 type WatchdogConfig struct {
 	Interval     time.Duration
 	StallAfter   time.Duration
+	BgStallAfter time.Duration
 	ProbeGrace   time.Duration
 	ProbeTimeout time.Duration
 	MaxResets    int
@@ -51,11 +62,35 @@ type WatchdogConfig struct {
 	ActiveProcs  []string
 }
 
-// ResolveWatchdogConfig resolves all FLIGHTDECK_WATCHDOG_* settings using 3-tier precedence:
-// getenv -> .flightdeck.env in workdir -> documented RFC 3.5 defaults.
+// ResolveStallTimeout resolves the working-agent stall threshold:
+// explicit (> 0) -> BSQ_STALL_TIMEOUT -> BSQ_WATCHDOG_STALL_AFTER -> DefaultStallTimeout (5m).
+func ResolveStallTimeout(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
+	if explicit > 0 {
+		return explicit
+	}
+	get := resolveDashGetenv(getenv)
+	if d := resolveWatchdogDuration(EnvStallTimeout, 0, workdir, get); d > 0 {
+		return d
+	}
+	return ResolveWatchdogStallAfter(0, workdir, get)
+}
+
+// ResolveStallBgTimeout resolves the bg-cmd stall threshold:
+// explicit (> 0) -> BSQ_STALL_BG_TIMEOUT -> DefaultStallBgTimeout (8m).
+func ResolveStallBgTimeout(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
+	if explicit > 0 {
+		return explicit
+	}
+	get := resolveDashGetenv(getenv)
+	return resolveWatchdogDuration(EnvStallBgTimeout, DefaultStallBgTimeout, workdir, get)
+}
+
+// ResolveWatchdogConfig resolves all BSQ_WATCHDOG_* and BSQ_STALL_* settings using 3-tier precedence:
+// getenv -> bsq.env / .bsq.env in workdir -> documented defaults.
 func ResolveWatchdogConfig(workdir string, getenv func(string) string) WatchdogConfig {
 	get := resolveDashGetenv(getenv)
-	stallAfter := ResolveWatchdogStallAfter(0, workdir, get)
+	stallAfter := ResolveStallTimeout(0, workdir, get)
+	bgStallAfter := ResolveStallBgTimeout(0, workdir, get)
 	activeProcs := ResolveWatchdogActiveProcs(nil, workdir, get)
 
 	interval := resolveWatchdogDuration(EnvWatchdogInterval, DefaultWatchdogInterval, workdir, get)
@@ -70,6 +105,7 @@ func ResolveWatchdogConfig(workdir string, getenv func(string) string) WatchdogC
 	return WatchdogConfig{
 		Interval:     interval,
 		StallAfter:   stallAfter,
+		BgStallAfter: bgStallAfter,
 		ProbeGrace:   probeGrace,
 		ProbeTimeout: interval,
 		MaxResets:    maxResets,
@@ -123,6 +159,7 @@ type WatchdogSignal struct {
 	AgentName      string
 	Role           string
 	Session        string
+	AgentState     AgentState
 	OSCState       string
 	OSCTransition  time.Time
 	Cursor         TailCursor
@@ -181,7 +218,10 @@ func NewWatchdog(opts WatchdogOptions) *Watchdog {
 		cfg.Interval = DefaultWatchdogInterval
 	}
 	if cfg.StallAfter <= 0 {
-		cfg.StallAfter = DefaultWatchdogStallAfter
+		cfg.StallAfter = DefaultStallTimeout
+	}
+	if cfg.BgStallAfter <= 0 {
+		cfg.BgStallAfter = DefaultStallBgTimeout
 	}
 	if cfg.ProbeGrace <= 0 {
 		cfg.ProbeGrace = cfg.StallAfter / watchdogProbeGraceDivisor
@@ -324,6 +364,8 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 		}
 	}
 
+	stallThreshold := w.stallThresholdFor(sig.AgentState)
+
 	switch rec.State {
 	case WatchdogHealthy:
 		if sig.StopFailure {
@@ -333,7 +375,7 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 			if !sig.OSCTransition.IsZero() && sig.OSCTransition.After(flatSince) {
 				flatSince = sig.OSCTransition
 			}
-			if now.Sub(flatSince) > w.cfg.StallAfter {
+			if now.Sub(flatSince) > stallThreshold {
 				w.transition(rec, WatchdogSuspect, now)
 			}
 		}
@@ -357,7 +399,7 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 			w.transition(rec, WatchdogHealthy, now)
 		} else if now.Sub(rec.StateSince) >= w.cfg.ProbeTimeout {
 			if rec.ResetCount >= w.cfg.MaxResets {
-				card := formatWatchdogEscalationCard(paneID, sig.AgentName, rec.ResetCount, w.cfg.StallAfter)
+				card := formatWatchdogEscalationCard(paneID, sig.AgentName, rec.ResetCount, stallThreshold)
 				rec.EscalationCard = card
 				w.transition(rec, WatchdogBlockedEscalated, now)
 				if w.onEscalate != nil {
@@ -439,4 +481,84 @@ func AgentStateForWatchdog(ws WatchdogState) (AgentState, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (w *Watchdog) stallThresholdFor(state AgentState) time.Duration {
+	if state == StateBgCmd {
+		if w.cfg.BgStallAfter > 0 {
+			return w.cfg.BgStallAfter
+		}
+		return DefaultStallBgTimeout
+	}
+	if w.cfg.StallAfter > 0 {
+		return w.cfg.StallAfter
+	}
+	return DefaultStallTimeout
+}
+
+// ApplyStallTimeouts transitions working agents flat longer than cfg.StallAfter (default 5m)
+// and bg-cmd agents flat longer than cfg.BgStallAfter (default 8m) to StateStalled,
+// recomputing ActiveWorkers and StalledWorkers on snap.
+func ApplyStallTimeouts(snap *Snapshot, cfg WatchdogConfig, now time.Time) {
+	if snap == nil {
+		return
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	stallAfter := cfg.StallAfter
+	if stallAfter <= 0 {
+		stallAfter = DefaultStallTimeout
+	}
+	bgStallAfter := cfg.BgStallAfter
+	if bgStallAfter <= 0 {
+		bgStallAfter = DefaultStallBgTimeout
+	}
+
+	activeWorkers := 0
+	stalledWorkers := 0
+	for i := range snap.Agents {
+		a := &snap.Agents[i]
+		switch a.State {
+		case StateWorking:
+			since := agentFlatSince(*a)
+			if !since.IsZero() && now.Sub(since) > stallAfter {
+				a.State = StateStalled
+			}
+		case StateBgCmd:
+			since := a.BgCmdSince
+			if since.IsZero() {
+				since = agentFlatSince(*a)
+			}
+			if !since.IsZero() && now.Sub(since) > bgStallAfter {
+				a.State = StateStalled
+			}
+		}
+		if a.Role == "worker" || a.Role == "cto" {
+			switch a.State {
+			case StateWorking, StateBgCmd:
+				activeWorkers++
+			case StateStalled:
+				stalledWorkers++
+			}
+		}
+	}
+	snap.ActiveWorkers = activeWorkers
+	snap.StalledWorkers = stalledWorkers
+}
+
+// ApplySnapshot evaluates stall timeouts against snap using the Watchdog's config and injectable clock.
+func (w *Watchdog) ApplySnapshot(snap *Snapshot) {
+	if w == nil {
+		ApplyStallTimeouts(snap, WatchdogConfig{}, time.Now())
+		return
+	}
+	ApplyStallTimeouts(snap, w.cfg, w.now())
+}
+
+func agentFlatSince(a AgentSummary) time.Time {
+	if !a.LastGrowthAt.IsZero() {
+		return a.LastGrowthAt
+	}
+	return a.LastActivity
 }
