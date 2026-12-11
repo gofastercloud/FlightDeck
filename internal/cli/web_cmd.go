@@ -216,7 +216,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		fmt.Fprintf(stderr, "flightdeck web serve: warning: %s\n", warn)
 	}
 
-	srv, approvals, sse, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
+	srv, _, _, err := buildWebServeServer(cfg, *projectFlag, deps, runner)
 	if err != nil {
 		fmt.Fprintf(stderr, "flightdeck web serve: %v\n", err)
 		return 1
@@ -247,7 +247,17 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go runWebPollLoop(ctx, cfg.PollInterval, approvals, sse, stderr)
+	events, stopHub, _ := StartWebRexEventHub(ctx, WebRexEventHubOptions{
+		Project: *projectFlag,
+	})
+
+	srv.SetRexEvents(events)
+	srv.SetErrorLog(stderr)
+	go srv.RunEventLoop(ctx)
+	defer func() {
+		stop()
+		stopHub()
+	}()
 
 	listenPath := cfg.BasePath
 	if listenPath == "/" {
@@ -375,40 +385,6 @@ func resolveWebAuthnRPID(publicOrigin string) string {
 		return "localhost"
 	}
 	return host
-}
-
-func runWebPollLoop(ctx context.Context, interval time.Duration, approvals *web.ApprovalEngine, sse *web.SSEHub, stderr io.Writer) {
-	if interval <= 0 {
-		interval = bsq.DefaultWebPollInterval
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	pollOnce := func() {
-		if approvals != nil {
-			if err := approvals.Poll(ctx); err != nil && stderr != nil && ctx.Err() == nil {
-				fmt.Fprintf(stderr, "flightdeck web poll: %v\n", err)
-			}
-		}
-		if sse != nil {
-			sse.Broadcast(web.SSEEvent{
-				Type: web.EventFleetTick,
-				Data: map[string]any{
-					"ts": time.Now().UTC(),
-				},
-			})
-		}
-	}
-
-	pollOnce()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			pollOnce()
-		}
-	}
 }
 
 type webStatusReport struct {
