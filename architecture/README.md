@@ -28,6 +28,12 @@ This directory contains the code-grounded, OSS-only software architecture for `g
 - [ADR-004: Embedded Acorn Cartridges and 4-Tier Monotonic Standards](adrs/ADR-004-embedded-acorn-cartridges-and-tiered-standards.md)
 - [ADR-005: Loopback-Hardened PWA and WebAuthn Step-Up Approvals](adrs/ADR-005-loopback-hardened-pwa-and-webauthn-approvals.md)
 
+### Canonical Per-Repo Governance Records (`docs/`)
+Backfilled under `bsq backfill --acorn software-architect` (`status: proposed` until human/CTO sign-off):
+- **Functional Requirements (`docs/requirements/functional/`):** `FR-001` through `FR-008` (two-tier swarm & codified team rosters, mechanical grants, Blind Critic & bisecting MQ + post-merge cleanup, Acorn cartridges & backfill, event-driven Fleet Board & auto-wake, GitHub App auth & ETag-cached REST client, `bsq down` teardown, loopback PWA & governance viewer).
+- **Architectural Non-Functional Requirements (`docs/requirements/non-functional/`):** `NFR-001` through `NFR-006` (pure Go stdlib static binary, crash-durable ledger & `<4k`-token recovery briefing, GitHub API quota/ETag caching, stall detection & orphan reaping, explicit `EPERM`/`EACCES` error surfacing, bounded I/O & canonical path containment).
+- **Canonical MADR Decision Records (`docs/decisions/adr/`):** `ADR-0001` through `ADR-0006`.
+
 ## Verification
 
 Run the Layer-1 deterministic verifier against this repository:
