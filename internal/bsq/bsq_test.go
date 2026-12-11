@@ -62,9 +62,9 @@ func TestRunHookAndBlinkt(t *testing.T) {
 		switch k {
 		case "BLINKT_ADDR":
 			return srv.URL
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-FlightDeck"
 		}
 		return ""
@@ -269,19 +269,13 @@ func TestDetectTestCommand(t *testing.T) {
 		t.Fatalf("flightdeck_test.sh detection failed: %q", got)
 	}
 
-	// .flightdeck.env beats scripts/flightdeck_test.sh
-	_ = os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("# comment\nexport FLIGHTDECK_TEST_CMD=\"./scripts/custom.sh\"\n"), 0o644)
-	if got := DetectTestCommand(dir, ""); got != "./scripts/custom.sh" {
-		t.Fatalf(".flightdeck.env detection failed: %q", got)
-	}
-
-	// .bsq.env beats .flightdeck.env
-	_ = os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TEST_CMD=\"./scripts/dotbsq.sh\"\n"), 0o644)
+	// .bsq.env beats scripts/flightdeck_test.sh
+	_ = os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("# comment\nexport BSQ_TEST_CMD=\"./scripts/dotbsq.sh\"\n"), 0o644)
 	if got := DetectTestCommand(dir, ""); got != "./scripts/dotbsq.sh" {
 		t.Fatalf(".bsq.env detection failed: %q", got)
 	}
 
-	// bsq.env beats .bsq.env and .flightdeck.env
+	// bsq.env beats .bsq.env
 	_ = os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TEST_CMD=\"./scripts/bsq.sh\"\n"), 0o644)
 	if got := DetectTestCommand(dir, ""); got != "./scripts/bsq.sh" {
 		t.Fatalf("bsq.env detection failed: %q", got)
@@ -299,10 +293,10 @@ func TestRepoFingerprintGreenfield(t *testing.T) {
 	if fp1 == "" {
 		t.Fatalf("expected non-empty fingerprint after creating go.mod")
 	}
-	_ = os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_TEST_CMD=true\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TEST_CMD=true\n"), 0o644)
 	fp2 := RepoFingerprint(dir)
 	if fp2 == "" || fp2 == fp1 {
-		t.Fatalf("expected fingerprint to change after adding .flightdeck.env: fp1=%q fp2=%q", fp1, fp2)
+		t.Fatalf("expected fingerprint to change after adding .bsq.env: fp1=%q fp2=%q", fp1, fp2)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TEST_CMD=true\n"), 0o644)
 	fp3 := RepoFingerprint(dir)
@@ -348,7 +342,7 @@ func TestRunPRBoardDynamicDetect(t *testing.T) {
 func TestRunHookGuard(t *testing.T) {
 	var out bytes.Buffer
 	env := func(k string) string {
-		if k == "FLIGHTDECK_ROLE" {
+		if k == "BSQ_ROLE" {
 			return "orchestrator"
 		}
 		return ""
@@ -377,16 +371,16 @@ func TestRunHookSessionStart(t *testing.T) {
 	out.Reset()
 	RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-BlazeSSL"
-		case "FLIGHTDECK_CTO_MODEL":
+		case "BSQ_CTO_MODEL":
 			return "gemini-4-neon-high"
 		}
 		return ""
 	})
-	if !strings.Contains(out.String(), `"injectSteps"`) || !strings.Contains(out.String(), `FLIGHTDECK_ROLE=orchestrator is ACTIVE`) || !strings.Contains(out.String(), `FD-BlazeSSL`) {
+	if !strings.Contains(out.String(), `"injectSteps"`) || !strings.Contains(out.String(), `BSQ_ROLE=orchestrator is ACTIVE`) || !strings.Contains(out.String(), `FD-BlazeSSL`) {
 		t.Fatalf("expected SessionStart injectSteps with CoS identity, got %q", out.String())
 	}
 }
@@ -399,7 +393,7 @@ func TestEnsureCosRules(t *testing.T) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("missing flightdeck-cos.md: %v", err)
+		t.Fatalf("missing bsq-cos.md: %v", err)
 	}
 	content := string(data)
 	for _, want := range []string{
@@ -417,7 +411,7 @@ func TestEnsureCosRules(t *testing.T) {
 		".github/workflows",
 		"go vet ./... && go test -race -count=1 ./...",
 		"Approved by CTO",
-		"FLIGHTDECK_MERGE_POLICY",
+		"BSQ_MERGE_POLICY",
 		"4-line Escalation Card",
 		"Why this needs your approval",
 		"Blast radius",
@@ -444,9 +438,9 @@ func TestEnsureCosRules(t *testing.T) {
 		"cannot afford to fail",
 		"--delete-branch",
 		"ARM64",
-		"## Project PM Reporting (`FLIGHTDECK_PROJECT`)",
-		"BS-PM-$FLIGHTDECK_PROJECT",
-		"bsq fleet send --project $FLIGHTDECK_PROJECT BS-PM-$FLIGHTDECK_PROJECT",
+		"## Project PM Reporting (`BSQ_PROJECT`)",
+		"BS-PM-$BSQ_PROJECT",
+		"bsq fleet send --project $BSQ_PROJECT BS-PM-$BSQ_PROJECT",
 		"[blocked]",
 		"Never finish a PM-dispatched task silently",
 		".githooks/pre-push",
@@ -458,23 +452,23 @@ func TestEnsureCosRules(t *testing.T) {
 		"6-axis Critic Review Rubric",
 		"BLOCKING",
 		"ADVISORY",
-		".flightdeck/critic-rubric.md",
-		"FLIGHTDECK_CRITIC_RUBRIC",
+		".bsq/critic-rubric.md",
+		"BSQ_CRITIC_RUBRIC",
 	} {
 		if !strings.Contains(content, want) {
-			t.Fatalf("expected %q in flightdeck-cos.md:\n%s", want, content)
+			t.Fatalf("expected %q in bsq-cos.md:\n%s", want, content)
 		}
 	}
 }
 
 func TestResolveMergePolicy(t *testing.T) {
-	t.Setenv("FLIGHTDECK_MERGE_POLICY", "")
+	t.Setenv("BSQ_MERGE_POLICY", "")
 	got, err := ResolveMergePolicy("")
 	if err != nil || got != MergePolicyAuto {
 		t.Fatalf("default ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyAuto)
 	}
 
-	t.Setenv("FLIGHTDECK_MERGE_POLICY", "ci-green")
+	t.Setenv("BSQ_MERGE_POLICY", "ci-green")
 	got, err = ResolveMergePolicy("")
 	if err != nil || got != MergePolicyCIGreen {
 		t.Fatalf("env ResolveMergePolicy() = (%q, %v), want (%q, nil)", got, err, MergePolicyCIGreen)
@@ -518,11 +512,11 @@ func TestRunHookSessionStartMergePolicy(t *testing.T) {
 		var out bytes.Buffer
 		RunHook("session-start", strings.NewReader(`{}`), &out, "", func(k string) string {
 			switch k {
-			case "FLIGHTDECK_ROLE":
+			case "BSQ_ROLE":
 				return "orchestrator"
-			case "FLIGHTDECK_SESSION":
+			case "BSQ_SESSION":
 				return "FD-Test"
-			case "FLIGHTDECK_MERGE_POLICY":
+			case "BSQ_MERGE_POLICY":
 				return tc.policy
 			}
 			return ""
@@ -536,7 +530,7 @@ func TestRunHookSessionStartMergePolicy(t *testing.T) {
 func TestResolveSessionEnv(t *testing.T) {
 	got := ResolveSessionEnv(func(k string) string {
 		switch k {
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return " FD-Primary "
 		case "BUILDER_SESSION":
 			return "FD-Legacy"
@@ -560,14 +554,14 @@ func TestResolveSessionEnv(t *testing.T) {
 
 func TestDetectReposEnvAliases(t *testing.T) {
 	t.Setenv("BSQ_REPOS", "")
-	t.Setenv("FLIGHTDECK_REPOS", "org/one org/two")
+	t.Setenv("BSQ_REPOS", "org/one org/two")
 	t.Setenv("AGY_REPOS", "org/legacy")
 	got := DetectRepos(nil)
 	if len(got) != 2 || got[0] != "org/one" || got[1] != "org/two" {
-		t.Fatalf("DetectRepos(FLIGHTDECK_REPOS) = %v, want [org/one org/two]", got)
+		t.Fatalf("DetectRepos(BSQ_REPOS) = %v, want [org/one org/two]", got)
 	}
 
-	t.Setenv("FLIGHTDECK_REPOS", "")
+	t.Setenv("BSQ_REPOS", "")
 	got = DetectRepos(nil)
 	if len(got) != 1 || got[0] != "org/legacy" {
 		t.Fatalf("DetectRepos(AGY_REPOS fallback) = %v, want [org/legacy]", got)
@@ -584,9 +578,9 @@ func TestRunHookIgnoresIdlePrompt(t *testing.T) {
 
 	env := func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-Test"
 		case "BLINKT_ADDR":
 			return srv.URL
@@ -634,13 +628,13 @@ func TestRunHookNativeOSC7501SkipsTTY(t *testing.T) {
 	var out bytes.Buffer
 	RunHook("working", strings.NewReader(`{}`), &out, ttyFile, func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-Test"
 		case "BLINKT_ADDR":
 			return srv.URL
-		case "FLIGHTDECK_NATIVE_OSC7501":
+		case "BSQ_NATIVE_OSC7501":
 			return "1"
 		}
 		return ""
@@ -650,7 +644,7 @@ func TestRunHookNativeOSC7501SkipsTTY(t *testing.T) {
 		t.Fatalf("out = %q, want {}", out.String())
 	}
 	if ttyBytes, _ := os.ReadFile(ttyFile); len(ttyBytes) != 0 {
-		t.Fatalf("expected 0 OSC 7501 bytes when FLIGHTDECK_NATIVE_OSC7501=1, got %q", string(ttyBytes))
+		t.Fatalf("expected 0 OSC 7501 bytes when BSQ_NATIVE_OSC7501=1, got %q", string(ttyBytes))
 	}
 	if calls != 1 {
 		t.Fatalf("expected 1 Blinkt! call, got %d", calls)
@@ -661,18 +655,18 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 	var outYOLO bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{}`), &outYOLO, "", func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-YOLO"
-		case "FLIGHTDECK_YOLO":
+		case "BSQ_YOLO":
 			return "1"
 		}
 		return ""
 	})
 	gotYOLO := outYOLO.String()
 	for _, want := range []string{
-		"Merge policy: yolo — YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1)",
+		"Merge policy: yolo — YOLO MODE ACTIVE (BSQ_YOLO=1)",
 		"zero escalations",
 		"Approved by CTO",
 		"git push --force",
@@ -691,15 +685,15 @@ func TestRunHookSessionStartYOLO(t *testing.T) {
 	var outNormal bytes.Buffer
 	RunHook("session-start", strings.NewReader(`{}`), &outNormal, "", func(k string) string {
 		switch k {
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-Normal"
 		}
 		return ""
 	})
 	if strings.Contains(outNormal.String(), "YOLO MODE ACTIVE") {
-		t.Fatalf("did not expect YOLO directive when FLIGHTDECK_YOLO is unset:\n%s", outNormal.String())
+		t.Fatalf("did not expect YOLO directive when BSQ_YOLO is unset:\n%s", outNormal.String())
 	}
 }
 
@@ -722,13 +716,13 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		switch k {
 		case "XDG_STATE_HOME":
 			return xdg
-		case "FLIGHTDECK_PROJECT":
+		case "BSQ_PROJECT":
 			return "Alpha"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-Core"
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "orchestrator"
-		case "FLIGHTDECK_NATIVE_OSC7501":
+		case "BSQ_NATIVE_OSC7501":
 			return "1"
 		}
 		return ""
@@ -765,11 +759,11 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		switch k {
 		case "XDG_STATE_HOME":
 			return xdg
-		case "FLIGHTDECK_PROJECT":
+		case "BSQ_PROJECT":
 			return "Alpha"
-		case "FLIGHTDECK_SESSION":
+		case "BSQ_SESSION":
 			return "FD-PM-Alpha"
-		case "FLIGHTDECK_ROLE":
+		case "BSQ_ROLE":
 			return "pm"
 		}
 		return ""
@@ -805,25 +799,22 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 }
 
 func TestSessionPrefixHelpers(t *testing.T) {
-	if !IsManagedSessionName("BS-App") || !IsManagedSessionName("FD-App") {
-		t.Fatal("IsManagedSessionName should match BS-* and FD-*")
+	if !IsManagedSessionName("BS-App") {
+		t.Fatal("IsManagedSessionName should match BS-*")
 	}
-	if IsManagedSessionName("other") {
-		t.Fatal("IsManagedSessionName should reject non-managed session names")
+	if IsManagedSessionName("FD-App") || IsManagedSessionName("other") {
+		t.Fatal("IsManagedSessionName should reject non-BS session names")
 	}
 
-	if !IsPMSessionName("BS-PM-alpha") || !IsPMSessionName("FD-PM-alpha") {
-		t.Fatal("IsPMSessionName should match BS-PM-* and FD-PM-*")
+	if !IsPMSessionName("BS-PM-alpha") {
+		t.Fatal("IsPMSessionName should match BS-PM-*")
 	}
-	if IsPMSessionName("BS-alpha") || IsPMSessionName("FD-alpha") {
-		t.Fatal("IsPMSessionName should reject non-PM session names")
+	if IsPMSessionName("BS-alpha") || IsPMSessionName("FD-PM-alpha") {
+		t.Fatal("IsPMSessionName should reject non-BS-PM session names")
 	}
 
 	if got := TrimManagedSessionPrefix("BS-repo"); got != "repo" {
 		t.Fatalf("TrimManagedSessionPrefix(BS-repo) = %q, want repo", got)
-	}
-	if got := TrimManagedSessionPrefix("FD-repo"); got != "repo" {
-		t.Fatalf("TrimManagedSessionPrefix(FD-repo) = %q, want repo", got)
 	}
 	if got := TrimManagedSessionPrefix("custom"); got != "custom" {
 		t.Fatalf("TrimManagedSessionPrefix(custom) = %q, want custom", got)
@@ -832,29 +823,26 @@ func TestSessionPrefixHelpers(t *testing.T) {
 	if proj, ok := TrimPMSessionPrefix("BS-PM-alpha"); !ok || proj != "alpha" {
 		t.Fatalf("TrimPMSessionPrefix(BS-PM-alpha) = (%q, %v), want (alpha, true)", proj, ok)
 	}
-	if proj, ok := TrimPMSessionPrefix("FD-PM-beta"); !ok || proj != "beta" {
-		t.Fatalf("TrimPMSessionPrefix(FD-PM-beta) = (%q, %v), want (beta, true)", proj, ok)
-	}
 	if _, ok := TrimPMSessionPrefix("BS-alpha"); ok {
 		t.Fatal("TrimPMSessionPrefix(BS-alpha) should return false")
 	}
 
-	if PMSessionName("alpha") != "BS-PM-alpha" || LegacyPMSessionName("alpha") != "FD-PM-alpha" || LegacySessionName("repo") != "FD-repo" {
+	if PMSessionName("alpha") != "BS-PM-alpha" {
 		t.Fatal("unexpected session name helper output")
 	}
-	if !IsPMSessionForProject("BS-PM-alpha", "alpha") || !IsPMSessionForProject("FD-PM-alpha", "Alpha") {
-		t.Fatal("IsPMSessionForProject should match both BS-PM- and FD-PM- case-insensitively")
+	if !IsPMSessionForProject("BS-PM-alpha", "alpha") || !IsPMSessionForProject("BS-PM-alpha", "Alpha") {
+		t.Fatal("IsPMSessionForProject should match BS-PM- case-insensitively")
 	}
 	if IsPMSessionForProject("BS-PM-alpha", "beta") {
 		t.Fatal("IsPMSessionForProject should reject mismatched project")
 	}
 
-	onlyLegacy := []RexSessionInfo{{SessionID: "s1", Label: "FD-PM-alpha"}}
-	if got := ResolveLivePMSession(onlyLegacy, "alpha"); got != "FD-PM-alpha" {
-		t.Fatalf("ResolveLivePMSession(legacy) = %q, want FD-PM-alpha", got)
+	onlyBSQ := []RexSessionInfo{{SessionID: "s1", Label: "BS-PM-alpha"}}
+	if got := ResolveLivePMSession(onlyBSQ, "alpha"); got != "BS-PM-alpha" {
+		t.Fatalf("ResolveLivePMSession = %q, want BS-PM-alpha", got)
 	}
-	if got := ResolveActivePMSession(onlyLegacy, "alpha"); got != "FD-PM-alpha" {
-		t.Fatalf("ResolveActivePMSession(legacy) = %q, want FD-PM-alpha", got)
+	if got := ResolveActivePMSession(onlyBSQ, "alpha"); got != "BS-PM-alpha" {
+		t.Fatalf("ResolveActivePMSession = %q, want BS-PM-alpha", got)
 	}
 
 	both := []RexSessionInfo{

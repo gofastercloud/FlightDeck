@@ -117,11 +117,11 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 		t.Fatalf("unexpected claude deny response: %+v", claudeResp)
 	}
 
-	// 5. CoS (FLIGHTDECK_ROLE=orchestrator) in a non-grant repo is denied on Edit, allowed on Read.
+	// 5. CoS (BSQ_ROLE=orchestrator) in a non-grant repo is denied on Edit, allowed on Read.
 	cosRepo := t.TempDir()
 	cosEnv := testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE":    "orchestrator",
-		"FLIGHTDECK_BACKEND": "claude",
+		"BSQ_ROLE":    "orchestrator",
+		"BSQ_BACKEND": "claude",
 	})
 	out.Reset()
 	RunHook("pre-tool-use", strings.NewReader(`{"cwd":"`+cosRepo+`","tool_name":"Edit","tool_input":{"file_path":"internal/app.go"}}`), &out, "/dev/null", cosEnv)
@@ -137,7 +137,7 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 	// 6. Strict policy disabled -> allows.
 	out.Reset()
 	nonStrictEnv := testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": "orchestrator",
+		"BSQ_ROLE": "orchestrator",
 		EnvStrictPolicy:   "false",
 	})
 	RunHook("pre-tool-use", strings.NewReader(`{"cwd":"`+cosRepo+`","toolCall":{"name":"edit_file","args":{"Path":"internal/app.go"}}}`), &out, "/dev/null", nonStrictEnv)
@@ -186,8 +186,8 @@ func TestPreToolUse_TamperedGrantFailsClosedAndLatencyBudget(t *testing.T) {
 func TestPreToolUse_ClaudeBashEnvFlightdeckInjection(t *testing.T) {
 	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"**"}, nil)
 	if _, err := WriteWorktreeEnvFile(wt, map[string]string{
-		"FLIGHTDECK_PORT_BASE":   "41200",
-		"FLIGHTDECK_SCRATCH_DIR": filepath.Join(t.TempDir(), "scratch"),
+		"BSQ_PORT_BASE":   "41200",
+		"BSQ_SCRATCH_DIR": filepath.Join(t.TempDir(), "scratch"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -208,30 +208,30 @@ func TestPreToolUse_ClaudeBashEnvFlightdeckInjection(t *testing.T) {
 		t.Fatalf("unmarshal updatedInput %q: %v", out.String(), err)
 	}
 	cmd, _ := resp.HookSpecificOutput.UpdatedInput["command"].(string)
-	if !strings.Contains(cmd, ".env.flightdeck") || !strings.HasSuffix(cmd, "&& go test ./...") {
+	if !strings.Contains(cmd, ".env.bsq") || !strings.HasSuffix(cmd, "&& go test ./...") {
 		t.Fatalf("unexpected injected command: %q", cmd)
 	}
 	if resp.HookSpecificOutput.UpdatedInput["description"] != "run tests" {
 		t.Fatalf("expected description field preserved in updatedInput, got %+v", resp.HookSpecificOutput.UpdatedInput)
 	}
 
-	// When FLIGHTDECK_PORT_BASE is already set -> empty stdout.
+	// When BSQ_PORT_BASE is already set -> empty stdout.
 	out.Reset()
 	envWithPort := testEnvLookup(map[string]string{
 		EnvGrantKeyPath:        keyPath,
-		"FLIGHTDECK_PORT_BASE": "41200",
+		"BSQ_PORT_BASE": "41200",
 	})
 	RunHook("pre-tool-use", strings.NewReader(payload), &out, "/dev/null", envWithPort)
 	if out.String() != "" {
-		t.Fatalf("expected empty stdout when FLIGHTDECK_PORT_BASE is already set, got %q", out.String())
+		t.Fatalf("expected empty stdout when BSQ_PORT_BASE is already set, got %q", out.String())
 	}
 
-	// When command already sources .env.flightdeck -> empty stdout.
+	// When command already sources .env.bsq -> empty stdout.
 	out.Reset()
-	alreadySourced := `{"cwd":"` + wt + `","tool_name":"Bash","tool_input":{"command":". ` + filepath.Join(wt, ".env.flightdeck") + ` && go test ./..."}}`
+	alreadySourced := `{"cwd":"` + wt + `","tool_name":"Bash","tool_input":{"command":". ` + filepath.Join(wt, ".env.bsq") + ` && go test ./..."}}`
 	RunHook("pre-tool-use", strings.NewReader(alreadySourced), &out, "/dev/null", envNoPort)
 	if out.String() != "" {
-		t.Fatalf("expected empty stdout when command already sources .env.flightdeck, got %q", out.String())
+		t.Fatalf("expected empty stdout when command already sources .env.bsq, got %q", out.String())
 	}
 }
 
@@ -244,18 +244,18 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	}
 
 	env := testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE":                "orchestrator",
-		"FLIGHTDECK_SESSION":             "FD-Test",
+		"BSQ_ROLE":                "orchestrator",
+		"BSQ_SESSION":             "FD-Test",
 		"CLAUDE_ENV_FILE":                claudeEnvFile,
-		"FLIGHTDECK_PORT_BASE":           "42000",
-		"FLIGHTDECK_PORT_STRIDE":         "20",
-		"FLIGHTDECK_WORKTREE_SLOT":       "1",
-		"FLIGHTDECK_PORT_HTTP":           "42000",
-		"FLIGHTDECK_PORT_MCP":            "42001",
-		"FLIGHTDECK_PORT_METRICS":        "42002",
-		"FLIGHTDECK_SCRATCH_DIR":         filepath.Join(tmp, "scratch"),
-		"FLIGHTDECK_RESET_BRIEFING":      briefingPath,
-		"FLIGHTDECK_MAX_PARALLEL_BUILDERS": "4",
+		"BSQ_PORT_BASE":           "42000",
+		"BSQ_PORT_STRIDE":         "20",
+		"BSQ_WORKTREE_SLOT":       "1",
+		"BSQ_PORT_HTTP":           "42000",
+		"BSQ_PORT_MCP":            "42001",
+		"BSQ_PORT_METRICS":        "42002",
+		"BSQ_SCRATCH_DIR":         filepath.Join(tmp, "scratch"),
+		"BSQ_RESET_BRIEFING":      briefingPath,
+		"BSQ_MAX_PARALLEL_BUILDERS": "4",
 	})
 
 	var out bytes.Buffer
@@ -266,14 +266,14 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	if err != nil {
 		t.Fatalf("read CLAUDE_ENV_FILE: %v", err)
 	}
-	if !strings.Contains(string(envContent), "export FLIGHTDECK_PORT_BASE='42000'\n") {
-		t.Fatalf("missing FLIGHTDECK_PORT_BASE export in %q", string(envContent))
+	if !strings.Contains(string(envContent), "export BSQ_PORT_BASE='42000'\n") {
+		t.Fatalf("missing BSQ_PORT_BASE export in %q", string(envContent))
 	}
 	for _, wantExport := range []string{
-		"export FLIGHTDECK_WORKTREE_SLOT='1'\n",
-		"export FLIGHTDECK_PORT_HTTP='42000'\n",
-		"export FLIGHTDECK_PORT_MCP='42001'\n",
-		"export FLIGHTDECK_PORT_METRICS='42002'\n",
+		"export BSQ_WORKTREE_SLOT='1'\n",
+		"export BSQ_PORT_HTTP='42000'\n",
+		"export BSQ_PORT_MCP='42001'\n",
+		"export BSQ_PORT_METRICS='42002'\n",
 	} {
 		if !strings.Contains(string(envContent), wantExport) {
 			t.Fatalf("missing %q in %q", wantExport, string(envContent))
@@ -290,10 +290,10 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	if _, err := os.Stat(briefingPath + ".injected"); err != nil {
 		t.Fatalf("expected .injected briefing file: %v", err)
 	}
-	if !strings.Contains(out.String(), "FLIGHTDECK_PORT_BASE=42000") {
+	if !strings.Contains(out.String(), "BSQ_PORT_BASE=42000") {
 		t.Fatalf("expected port advertisement in session-start output, got %q", out.String())
 	}
-	if !strings.Contains(out.String(), "FLIGHTDECK_MAX_PARALLEL_BUILDERS): 4") {
+	if !strings.Contains(out.String(), "BSQ_MAX_PARALLEL_BUILDERS): 4") {
 		t.Fatalf("expected max parallel builders in session-start output, got %q", out.String())
 	}
 
@@ -304,8 +304,8 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 		t.Fatal(err)
 	}
 	if _, err := WriteWorktreeEnvFile(wtDir, map[string]string{
-		"FLIGHTDECK_PORT_BASE":   "43000",
-		"FLIGHTDECK_SCRATCH_DIR": filepath.Join(tmp, "wt-scratch"),
+		"BSQ_PORT_BASE":   "43000",
+		"BSQ_SCRATCH_DIR": filepath.Join(tmp, "wt-scratch"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -317,8 +317,8 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	if err != nil {
 		t.Fatalf("read syncEnvFile: %v", err)
 	}
-	if !strings.Contains(string(syncContent), "export FLIGHTDECK_PORT_BASE='43000'\n") {
-		t.Fatalf("expected FLIGHTDECK_PORT_BASE export in env-sync, got %q", string(syncContent))
+	if !strings.Contains(string(syncContent), "export BSQ_PORT_BASE='43000'\n") {
+		t.Fatalf("expected BSQ_PORT_BASE export in env-sync, got %q", string(syncContent))
 	}
 }
 
@@ -327,8 +327,8 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 	tmp := t.TempDir()
 	claudeEnvFile := filepath.Join(tmp, "must-not-exist.env")
 	if _, err := WriteWorktreeEnvFile(wt, map[string]string{
-		"FLIGHTDECK_PORT_BASE":   "44000",
-		"FLIGHTDECK_SCRATCH_DIR": filepath.Join(tmp, "scratch"),
+		"BSQ_PORT_BASE":   "44000",
+		"BSQ_SCRATCH_DIR": filepath.Join(tmp, "scratch"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 		t.Fatalf("SubagentStart MUST NOT write $CLAUDE_ENV_FILE")
 	}
 	if !strings.Contains(out.String(), `"hookEventName":"SubagentStart"`) ||
-		!strings.Contains(out.String(), "FLIGHTDECK_PORT_BASE=44000") ||
+		!strings.Contains(out.String(), "BSQ_PORT_BASE=44000") ||
 		!strings.Contains(out.String(), "role=builder") {
 		t.Fatalf("unexpected SubagentStart output: %q", out.String())
 	}
@@ -362,8 +362,8 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 	}
 	out.Reset()
 	RunHook("stop-failure", strings.NewReader(`{"cwd":"`+wt+`","error":"rate_limit"}`), &out, ttyFile, testEnvLookup(map[string]string{
-		"FLIGHTDECK_BACKEND": "claude",
-		"FLIGHTDECK_SESSION": "FD-Test",
+		"BSQ_BACKEND": "claude",
+		"BSQ_SESSION": "FD-Test",
 	}))
 	ttyBytes, _ := os.ReadFile(ttyFile)
 	if !strings.Contains(string(ttyBytes), "state=error:app=claude") {
@@ -384,14 +384,14 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 	stateHome := filepath.Join(tmp, "state")
 	out.Reset()
 	RunHook("teammate-idle", strings.NewReader(`{"name":"builder-1"}`), &out, ttyFile, testEnvLookup(map[string]string{
-		"FLIGHTDECK_BACKEND": "claude",
+		"BSQ_BACKEND": "claude",
 		"XDG_STATE_HOME":     stateHome,
 	}))
 	ttyBytes, _ = os.ReadFile(ttyFile)
 	if !strings.Contains(string(ttyBytes), "state=idle:app=claude") {
 		t.Fatalf("expected OSC 7501 idle sequence, got %q", string(ttyBytes))
 	}
-	if _, err := os.Stat(filepath.Join(stateHome, "flightdeck", "hooks", "teammate-builder-1.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(stateHome, "bsq", "hooks", "teammate-builder-1.json")); err != nil {
 		t.Fatalf("expected teammate idle state file: %v", err)
 	}
 }
@@ -433,10 +433,10 @@ func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 		"XDG_STATE_HOME":         stateHome,
 		EnvScratchRoot:           scratchRoot,
 		EnvGrantKeyPath:          keyPath,
-		"FLIGHTDECK_SESSION":     "FD-WT",
-		"FLIGHTDECK_RUN_ID":      "run-wt-1",
+		"BSQ_SESSION":     "FD-WT",
+		"BSQ_RUN_ID":      "run-wt-1",
 		"CLAUDE_ENV_FILE":        claudeEnvFile,
-		"FLIGHTDECK_PORT_STRIDE": "20",
+		"BSQ_PORT_STRIDE": "20",
 	})
 
 	var out bytes.Buffer
@@ -449,8 +449,8 @@ func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 	if _, err := os.Stat(claudeEnvFile); !os.IsNotExist(err) {
 		t.Fatalf("WorktreeCreate MUST NOT write $CLAUDE_ENV_FILE")
 	}
-	if _, err := os.Stat(filepath.Join(wtOut, ".env.flightdeck")); err != nil {
-		t.Fatalf("expected .env.flightdeck in %s: %v", wtOut, err)
+	if _, err := os.Stat(filepath.Join(wtOut, ".env.bsq")); err != nil {
+		t.Fatalf("expected .env.bsq in %s: %v", wtOut, err)
 	}
 	if _, err := os.Stat(filepath.Join(wtOut, WorktreeGrantRelPath)); err != nil {
 		t.Fatalf("expected worktree-grant.json in %s: %v", wtOut, err)
@@ -543,7 +543,7 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
 	wt := t.TempDir()
 	env := testEnvLookup(map[string]string{
-		"FLIGHTDECK_ROLE": RolePM,
+		"BSQ_ROLE": RolePM,
 	})
 
 	// 1. Agy allow: gh issue create & gh api milestones
@@ -602,7 +602,7 @@ func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
 	}
 }
 
-func TestHookDualReadBSQEnv(t *testing.T) {
+func TestHookBSQEnvOnly(t *testing.T) {
 	wt := t.TempDir()
 	env := func(k string) string {
 		switch k {
@@ -611,9 +611,9 @@ func TestHookDualReadBSQEnv(t *testing.T) {
 		case "BSQ_BACKEND":
 			return "claude"
 		case "FLIGHTDECK_ROLE":
-			return RoleBuilder // BSQ_ROLE must win
+			return RoleBuilder // legacy FLIGHTDECK_ROLE must be ignored
 		case "FLIGHTDECK_BACKEND":
-			return "agy" // BSQ_BACKEND must win
+			return "agy" // legacy FLIGHTDECK_BACKEND must be ignored
 		default:
 			return ""
 		}
@@ -641,13 +641,13 @@ func TestSessionStartMaxParallelBuildersYOLO(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", tmp)
 		env := testEnvLookup(map[string]string{
 			"HOME":               tmp,
-			"FLIGHTDECK_ROLE":    "orchestrator",
-			"FLIGHTDECK_SESSION": "BS-Test",
-			"FLIGHTDECK_YOLO":    "1",
+			"BSQ_ROLE":    "orchestrator",
+			"BSQ_SESSION": "BS-Test",
+			"BSQ_YOLO":    "1",
 		})
 		var out bytes.Buffer
 		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
-		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 6.") {
+		if !strings.Contains(out.String(), "Max parallel builders (BSQ_MAX_PARALLEL_BUILDERS): 6.") {
 			t.Fatalf("expected YOLO default 6 in session-start output, got %q", out.String())
 		}
 	})
@@ -658,12 +658,12 @@ func TestSessionStartMaxParallelBuildersYOLO(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", tmp)
 		env := testEnvLookup(map[string]string{
 			"HOME":               tmp,
-			"FLIGHTDECK_ROLE":    "orchestrator",
-			"FLIGHTDECK_SESSION": "BS-Test",
+			"BSQ_ROLE":    "orchestrator",
+			"BSQ_SESSION": "BS-Test",
 		})
 		var out bytes.Buffer
 		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
-		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 2.") {
+		if !strings.Contains(out.String(), "Max parallel builders (BSQ_MAX_PARALLEL_BUILDERS): 2.") {
 			t.Fatalf("expected non-YOLO default 2 in session-start output, got %q", out.String())
 		}
 	})
@@ -674,15 +674,14 @@ func TestSessionStartMaxParallelBuildersYOLO(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", tmp)
 		env := testEnvLookup(map[string]string{
 			"HOME":                             tmp,
-			"FLIGHTDECK_ROLE":                  "orchestrator",
-			"FLIGHTDECK_SESSION":               "BS-Test",
-			"FLIGHTDECK_YOLO":                  "1",
-			"BSQ_MAX_PARALLEL_BUILDERS":        "4",
-			"FLIGHTDECK_MAX_PARALLEL_BUILDERS": "9",
+			"BSQ_ROLE":                  "orchestrator",
+			"BSQ_SESSION":               "BS-Test",
+			"BSQ_YOLO":                  "1",
+			"BSQ_MAX_PARALLEL_BUILDERS": "4",
 		})
 		var out bytes.Buffer
 		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
-		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 4.") {
+		if !strings.Contains(out.String(), "Max parallel builders (BSQ_MAX_PARALLEL_BUILDERS): 4.") {
 			t.Fatalf("expected BSQ_MAX_PARALLEL_BUILDERS=4 in session-start output, got %q", out.String())
 		}
 	})

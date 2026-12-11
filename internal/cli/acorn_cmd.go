@@ -413,7 +413,7 @@ func resolveStudioOverflowURL(flagURL string, getenv func(string) string) string
 	if getenv == nil {
 		return ""
 	}
-	for _, key := range []string{"BSQ_PORT_HTTP", "FLIGHTDECK_PORT_HTTP"} {
+	for _, key := range []string{"BSQ_PORT_HTTP"} {
 		raw := strings.TrimSpace(getenv(key))
 		if raw == "" {
 			continue

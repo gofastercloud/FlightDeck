@@ -127,14 +127,14 @@ func TestFormatTestStatusOSC(t *testing.T) {
 
 func TestDefaultTestTimeoutFor(t *testing.T) {
 	dir := t.TempDir()
-	envFile := filepath.Join(dir, ".flightdeck.env")
-	if err := os.WriteFile(envFile, []byte("FLIGHTDECK_TEST_TIMEOUT=7m\n"), 0o644); err != nil {
+	envFile := filepath.Join(dir, "bsq.env")
+	if err := os.WriteFile(envFile, []byte("BSQ_TEST_TIMEOUT=7m\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. Env var overrides .flightdeck.env and platform defaults.
+	// 1. Env var overrides bsq.env and platform defaults.
 	got := defaultTestTimeoutFor("linux", "arm64", dir, func(k string) string {
-		if k == "FLIGHTDECK_TEST_TIMEOUT" {
+		if k == "BSQ_TEST_TIMEOUT" {
 			return "90s"
 		}
 		return ""
@@ -143,13 +143,13 @@ func TestDefaultTestTimeoutFor(t *testing.T) {
 		t.Fatalf("env override: got %s, want 90s", got)
 	}
 
-	// 2. .flightdeck.env overrides platform defaults.
+	// 2. bsq.env overrides platform defaults.
 	got = defaultTestTimeoutFor("darwin", "arm64", dir, func(string) string { return "" })
 	if got != 7*time.Minute {
-		t.Fatalf(".flightdeck.env override: got %s, want 7m", got)
+		t.Fatalf("bsq.env override: got %s, want 7m", got)
 	}
 
-	// 3. linux/arm64 defaults to 5m when no env or .flightdeck.env is set.
+	// 3. linux/arm64 defaults to 5m when no env or bsq.env is set.
 	emptyDir := t.TempDir()
 	got = defaultTestTimeoutFor("linux", "arm64", emptyDir, func(string) string { return "" })
 	if got != 5*time.Minute {

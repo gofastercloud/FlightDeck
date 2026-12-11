@@ -118,10 +118,10 @@ func TestRunCritic_AcornDocumentModeRevertSkipRubricAndPersona(t *testing.T) {
 	}
 
 	// Repo rubric.
-	if err := os.MkdirAll(filepath.Join(dir, ".flightdeck"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".bsq"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".flightdeck", "critic-rubric.md"), []byte("Repo rubric rule."), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".bsq", "critic-rubric.md"), []byte("Repo rubric rule."), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,7 +188,7 @@ func TestRunCritic_AcornDocumentModeRevertSkipRubricAndPersona(t *testing.T) {
 
 	// Zero-pollution check: without Acorn, no Acorn headings or persona overlay appear.
 	t.Setenv("BSQ_ACORN", "")
-	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_ACORN", "")
 	var zeroPrompt string
 	_, err = RunCritic(context.Background(), CriticRunOptions{
 		Workdir:     dir,

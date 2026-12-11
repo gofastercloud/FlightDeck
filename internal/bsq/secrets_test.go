@@ -39,24 +39,6 @@ func TestSecretEnvPathAndSanitisation(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, wantBSQ)
 	}
 
-	// Falls back to legacy flightdeck path when bsq path is absent and legacy exists.
-	legacyDir := filepath.Join(runtimeDir, "flightdeck", "secrets")
-	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	wantLegacy := filepath.Join(legacyDir, "FD-Test.env")
-	if err := os.WriteFile(wantLegacy, []byte("API_KEY=legacy\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err = SecretEnvPath("FD-Test", getenv)
-	if err != nil {
-		t.Fatalf("SecretEnvPath legacy fallback error: %v", err)
-	}
-	if got != wantLegacy {
-		t.Fatalf("got %q, want legacy %q", got, wantLegacy)
-	}
-
-	// Prefers bsq path when both exist.
 	bsqDir := filepath.Join(runtimeDir, "bsq", "secrets")
 	if err := os.MkdirAll(bsqDir, 0o700); err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 
 func TestLoadRepoLinters_ArrayObjectAndLegacyFallback(t *testing.T) {
 	repo := t.TempDir()
-	legacyDir := filepath.Join(repo, ".flightdeck")
+	legacyDir := filepath.Join(repo, ".bsq")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestLoadRepoLinters_ArrayObjectAndLegacyFallback(t *testing.T) {
 		t.Fatalf("unexpected legacy linters: %+v", got)
 	}
 
-	// .bsq/linters.json takes precedence over .flightdeck/linters.json and supports array shape.
+	// .bsq/linters.json takes precedence over .bsq/linters.json and supports array shape.
 	bsqDir := filepath.Join(repo, ".bsq")
 	if err := os.MkdirAll(bsqDir, 0o755); err != nil {
 		t.Fatal(err)

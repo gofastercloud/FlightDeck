@@ -344,12 +344,12 @@ func CriticVerdictJSONSchema() string {
 }`
 }
 
-// ContractPath returns `.bsq/contracts/<task-id>.json` (or legacy `.flightdeck/contracts/<task-id>.json`) under workdir.
+// ContractPath returns `.bsq/contracts/<task-id>.json` under workdir.
 func ContractPath(workdir, taskID string) string {
 	return ResolveRepoStatePath(workdir, "contracts", taskID+".json")
 }
 
-// VerdictPath returns `.bsq/verdicts/<task-id>-attempt-<N>.json` (or legacy `.flightdeck/verdicts/<task-id>-attempt-<N>.json`) under workdir.
+// VerdictPath returns `.bsq/verdicts/<task-id>-attempt-<N>.json` under workdir.
 func VerdictPath(workdir, taskID string, attempt int) string {
 	return ResolveRepoStatePath(workdir, "verdicts", fmt.Sprintf("%s-attempt-%d.json", taskID, attempt))
 }
@@ -363,7 +363,6 @@ func WriteAcceptanceContract(workdir string, c AcceptanceContract) error {
 		c.ForbiddenPaths = []string{}
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return writeJSONAtomic(ContractPath(workdir, c.TaskID), c, 0o644)
 }
 
@@ -398,7 +397,6 @@ func WriteCriticVerdict(workdir string, v CriticVerdict) error {
 		v.BlockingFindings = []BlockingFinding{}
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
 	return writeJSONAtomic(VerdictPath(workdir, v.TaskID, v.Attempt), v, 0o644)
 }
 
@@ -547,7 +545,7 @@ func (c CriticConfig) IsRevertCheck() bool {
 }
 
 // ResolveCriticConfig resolves all critic configuration settings with the
-// standard 4-tier FlightDeck precedence: explicit -> env -> .flightdeck.env -> defaults.
+// standard BorderSquirrel precedence: explicit -> env -> bsq.env -> .bsq.env -> defaults.
 func ResolveCriticConfig(workdir string, explicit CriticConfig, getenv func(string) string) CriticConfig {
 	enabled := ResolveBoolConfig(explicit.Enabled, workdir, EnvCriticEnabled, DefaultCriticEnabled, getenv)
 	revertCheck := ResolveBoolConfig(explicit.RevertCheck, workdir, EnvCriticRevertCheck, DefaultCriticRevertCheck, getenv)
@@ -625,7 +623,7 @@ func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt stri
 
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	cmd.Dir = workdir
-	env := withEnvOverride(os.Environ(), "FLIGHTDECK_ROLE", "critic")
+	env := withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
 	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
 		isolatedHome := filepath.Join(StateRootDir(os.Getenv), "agy-critic-home")
 		if _, err := WriteAgyGeminiSettings(isolatedHome); err == nil {
@@ -637,7 +635,7 @@ func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt stri
 }
 
 // BuildClaudeCriticCommand builds the Amendment 1.4 strict headless `claude -p`
-// critic command, enforcing `FLIGHTDECK_ROLE=critic` in cmd.Env and timeout via
+// critic command, enforcing `BSQ_ROLE=critic` in cmd.Env and timeout via
 // exec.CommandContext.
 func BuildClaudeCriticCommand(ctx context.Context, workdir, schemaJSON, prompt string, cfg CriticConfig) *exec.Cmd {
 	if ctx == nil {
@@ -662,7 +660,7 @@ func BuildClaudeCriticCommand(ctx context.Context, workdir, schemaJSON, prompt s
 
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	cmd.Dir = workdir
-	cmd.Env = withEnvOverride(os.Environ(), "FLIGHTDECK_ROLE", "critic")
+	cmd.Env = withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
 	return cmd
 }
 

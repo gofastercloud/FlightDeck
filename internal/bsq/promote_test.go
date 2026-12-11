@@ -98,44 +98,44 @@ func (f *fakeUpRunner) KillSession(session string) error {
 	return nil
 }
 
-func TestUpsertFlightdeckEnvKey_PreservesExistingAndUpdatesInPlace(t *testing.T) {
+func TestUpsertRepoEnvKey_PreservesExistingAndUpdatesInPlace(t *testing.T) {
 	dir := t.TempDir()
-	envPath := filepath.Join(dir, ".flightdeck.env")
-	initial := "# Project settings\nexport FLIGHTDECK_TEST_CMD='go test ./...'\nFLIGHTDECK_PROJECT=oldproj\nFLIGHTDECK_MAX_PARALLEL_BUILDERS=3\n"
+	envPath := filepath.Join(dir, "bsq.env")
+	initial := "# Project settings\nexport BSQ_TEST_CMD='go test ./...'\nBSQ_PROJECT=oldproj\nBSQ_MAX_PARALLEL_BUILDERS=3\n"
 	if err := os.WriteFile(envPath, []byte(initial), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := UpsertFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT", "newproj"); err != nil {
-		t.Fatalf("UpsertFlightdeckEnvKey update: %v", err)
+	if err := UpsertRepoEnvKey(dir, "BSQ_PROJECT", "newproj"); err != nil {
+		t.Fatalf("UpsertRepoEnvKey update: %v", err)
 	}
 	got, err := os.ReadFile(envPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "# Project settings\nexport FLIGHTDECK_TEST_CMD='go test ./...'\nFLIGHTDECK_PROJECT=newproj\nFLIGHTDECK_MAX_PARALLEL_BUILDERS=3\n"
+	want := "# Project settings\nexport BSQ_TEST_CMD='go test ./...'\nBSQ_PROJECT=newproj\nBSQ_MAX_PARALLEL_BUILDERS=3\n"
 	if string(got) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", string(got), want)
 	}
 
 	// Appending a new key preserves all existing lines.
-	if err := UpsertFlightdeckEnvKey(dir, "FLIGHTDECK_STANDALONE", "1"); err != nil {
-		t.Fatalf("UpsertFlightdeckEnvKey append: %v", err)
+	if err := UpsertRepoEnvKey(dir, "BSQ_STANDALONE", "1"); err != nil {
+		t.Fatalf("UpsertRepoEnvKey append: %v", err)
 	}
 	got2, err := os.ReadFile(envPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got2), "FLIGHTDECK_PROJECT=newproj\nFLIGHTDECK_MAX_PARALLEL_BUILDERS=3\nFLIGHTDECK_STANDALONE=1\n") {
+	if !strings.Contains(string(got2), "BSQ_PROJECT=newproj\nBSQ_MAX_PARALLEL_BUILDERS=3\nBSQ_STANDALONE=1\n") {
 		t.Fatalf("unexpected appended content:\n%s", string(got2))
 	}
 }
 
-func TestUpsertFlightdeckEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing.T) {
+func TestUpsertRepoEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing.T) {
 	t.Run("fresh repo creates bsq.env", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := UpsertFlightdeckEnvKey(dir, "BSQ_PROJECT", "alpha"); err != nil {
-			t.Fatalf("UpsertFlightdeckEnvKey: %v", err)
+		if err := UpsertRepoEnvKey(dir, "BSQ_PROJECT", "alpha"); err != nil {
+			t.Fatalf("UpsertRepoEnvKey: %v", err)
 		}
 		got, err := os.ReadFile(filepath.Join(dir, "bsq.env"))
 		if err != nil {
@@ -143,9 +143,6 @@ func TestUpsertFlightdeckEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing
 		}
 		if string(got) != "BSQ_PROJECT=alpha\n" {
 			t.Fatalf("bsq.env = %q, want BSQ_PROJECT=alpha\\n", string(got))
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".flightdeck.env")); !os.IsNotExist(err) {
-			t.Fatalf("expected .flightdeck.env not to be created on fresh repo")
 		}
 	})
 
@@ -155,8 +152,8 @@ func TestUpsertFlightdeckEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing
 		if err := os.WriteFile(dotBsq, []byte("BSQ_PROJECT=old\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := UpsertFlightdeckEnvKey(dir, "BSQ_PROJECT", "new"); err != nil {
-			t.Fatalf("UpsertFlightdeckEnvKey: %v", err)
+		if err := UpsertRepoEnvKey(dir, "BSQ_PROJECT", "new"); err != nil {
+			t.Fatalf("UpsertRepoEnvKey: %v", err)
 		}
 		got, err := os.ReadFile(dotBsq)
 		if err != nil {
@@ -182,10 +179,10 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 		homeDir := t.TempDir()
 		runner := &fakeUpRunner{
 			sessions: []RexSessionInfo{
-				{SessionID: "session:pm-1", Label: "FD-PM-alpha"},
+				{SessionID: "session:pm-1", Label: "BS-PM-alpha"},
 			},
 			views: map[string]rexViewResponse{
-				"FD-PM-alpha": {
+				"BS-PM-alpha": {
 					SessionID:      "session:pm-1",
 					ActiveWindowID: "window:pm",
 					Windows: []struct {
@@ -203,7 +200,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 							} `json:"blocks"`
 						} `json:"layers"`
 					}{
-						{WindowID: "window:pm", Label: "FD-PM-alpha"},
+						{WindowID: "window:pm", Label: "BS-PM-alpha"},
 					},
 				},
 			},
@@ -234,7 +231,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 		if !ok {
 			t.Fatalf("expected BS-myrepo metadata")
 		}
-		if meta.ParentSession != "FD-PM-alpha" || meta.WindowID != "window:myrepo-tab" || meta.WindowName != "myrepo" {
+		if meta.ParentSession != "BS-PM-alpha" || meta.WindowID != "window:myrepo-tab" || meta.WindowName != "myrepo" {
 			t.Fatalf("unexpected meta: %+v", meta)
 		}
 	})
@@ -244,10 +241,10 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 		homeDir := t.TempDir()
 		runner := &fakeUpRunner{
 			sessions: []RexSessionInfo{
-				{SessionID: "session:pm-1", Label: "FD-PM-alpha"},
+				{SessionID: "session:pm-1", Label: "BS-PM-alpha"},
 			},
 			views: map[string]rexViewResponse{
-				"FD-PM-alpha": {
+				"BS-PM-alpha": {
 					SessionID:      "session:pm-1",
 					ActiveWindowID: "window:pm",
 					Windows: []struct {
@@ -265,7 +262,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 							} `json:"blocks"`
 						} `json:"layers"`
 					}{
-						{WindowID: "window:pm", Label: "FD-PM-alpha"},
+						{WindowID: "window:pm", Label: "BS-PM-alpha"},
 						{WindowID: "window:existing-myrepo", Label: "myrepo"},
 					},
 				},
@@ -298,7 +295,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 		homeDir := t.TempDir()
 		runner := &fakeUpRunner{
 			sessions: []RexSessionInfo{
-				{SessionID: "session:pm-1", Label: "FD-PM-alpha"},
+				{SessionID: "session:pm-1", Label: "BS-PM-alpha"},
 			},
 			nextSessID: "session:standalone-1",
 		}
@@ -319,7 +316,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 		if len(runner.calls) != 1 || runner.calls[0].Method != "session.create" {
 			t.Fatalf("expected session.create, got %+v", runner.calls)
 		}
-		meta := ReadSessionMetaDir(stateDir)["FD-myrepo"]
+		meta := ReadSessionMetaDir(stateDir)["BS-myrepo"]
 		if meta.ParentSession != "" {
 			t.Fatalf("expected empty ParentSession for standalone, got %q", meta.ParentSession)
 		}
@@ -355,14 +352,14 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, ".flightdeck.env"), []byte("# keep me\nFLIGHTDECK_TEST_CMD='go test ./...'\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repoDir, "bsq.env"), []byte("# keep me\nBSQ_TEST_CMD='go test ./...'\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-phasorlock",
+		Session:   "BS-phasorlock",
 		Role:      "orchestrator",
 		Workspace: repoDir,
 		Backend:   "agy",
@@ -373,10 +370,10 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 
 	runner := &fakeUpRunner{
 		sessions: []RexSessionInfo{
-			{SessionID: "session:src-1", Label: "FD-phasorlock"},
+			{SessionID: "session:src-1", Label: "BS-phasorlock"},
 		},
 		views: map[string]rexViewResponse{
-			"FD-phasorlock": {
+			"BS-phasorlock": {
 				SessionID:      "session:src-1",
 				ActiveWindowID: "window:src-1",
 				Windows: []struct {
@@ -394,7 +391,7 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 						} `json:"blocks"`
 					} `json:"layers"`
 				}{
-					{WindowID: "window:src-1", Label: "FD-phasorlock"},
+					{WindowID: "window:src-1", Label: "BS-phasorlock"},
 				},
 			},
 		},
@@ -403,7 +400,7 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 
 	msg, err := RunPromote(PromoteOptions{
 		Project:  "alpha",
-		Session:  "FD-phasorlock",
+		Session:  "BS-phasorlock",
 		StateDir: stateDir,
 		HomeDir:  homeDir,
 		SelfBin:  "flightdeck",
@@ -417,16 +414,16 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 		t.Fatalf("unexpected promote message: %q", msg)
 	}
 
-	// Verify .flightdeck.env updated and preserved comment/test cmd.
-	envData, err := os.ReadFile(filepath.Join(repoDir, ".flightdeck.env"))
+	// Verify bsq.env updated and preserved comment/test cmd.
+	envData, err := os.ReadFile(filepath.Join(repoDir, "bsq.env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(envData), "# keep me\nFLIGHTDECK_TEST_CMD='go test ./...'\nFLIGHTDECK_PROJECT=alpha\n") {
-		t.Fatalf("unexpected .flightdeck.env:\n%s", string(envData))
+	if !strings.Contains(string(envData), "# keep me\nBSQ_TEST_CMD='go test ./...'\nBSQ_PROJECT=alpha\n") {
+		t.Fatalf("unexpected bsq.env:\n%s", string(envData))
 	}
 
-	// Verify RPC sequence: session.create (FD-PM-alpha with YOLO), session.transfer_window, session.set_window_label, KillSession.
+	// Verify RPC sequence: session.create (BS-PM-alpha with YOLO), session.transfer_window, session.set_window_label, KillSession.
 	if len(runner.calls) != 3 {
 		t.Fatalf("expected 3 RPC calls, got %d: %+v", len(runner.calls), runner.calls)
 	}
@@ -434,8 +431,8 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 		t.Fatalf("call[0] = %s, want session.create", runner.calls[0].Method)
 	}
 	rawCreate, _ := json.Marshal(runner.calls[0].Payload)
-	if !strings.Contains(string(rawCreate), "FLIGHTDECK_YOLO") || !strings.Contains(string(rawCreate), "--dangerously-skip-permissions") {
-		t.Fatalf("expected YOLO inheritance in FD-PM-alpha launch, got %s", string(rawCreate))
+	if !strings.Contains(string(rawCreate), "BSQ_YOLO") || !strings.Contains(string(rawCreate), "--dangerously-skip-permissions") {
+		t.Fatalf("expected YOLO inheritance in BS-PM-alpha launch, got %s", string(rawCreate))
 	}
 	if runner.calls[1].Method != "session.transfer_window" {
 		t.Fatalf("call[1] = %s, want session.transfer_window", runner.calls[1].Method)
@@ -446,11 +443,11 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 	if runner.calls[2].Method != "session.set_window_label" || runner.calls[2].Payload["label"] != "phasorlock" {
 		t.Fatalf("unexpected set_window_label call: %+v", runner.calls[2])
 	}
-	if len(runner.killed) != 1 || runner.killed[0] != "FD-phasorlock" {
-		t.Fatalf("expected KillSession(FD-phasorlock), got %v", runner.killed)
+	if len(runner.killed) != 1 || runner.killed[0] != "BS-phasorlock" {
+		t.Fatalf("expected KillSession(BS-phasorlock), got %v", runner.killed)
 	}
 
-	meta := ReadSessionMetaDir(stateDir)["FD-phasorlock"]
+	meta := ReadSessionMetaDir(stateDir)["BS-phasorlock"]
 	if meta.Project != "alpha" || meta.ParentSession != "BS-PM-alpha" || meta.WindowID != "window:src-1" || meta.WindowName != "phasorlock" {
 		t.Fatalf("unexpected updated meta: %+v", meta)
 	}
@@ -460,16 +457,16 @@ func TestRunPromote_ErrorCases(t *testing.T) {
 	stateDir := t.TempDir()
 	runner := &fakeUpRunner{}
 
-	if _, err := RunPromote(PromoteOptions{Project: "", Session: "FD-foo", StateDir: stateDir, Runner: runner}); err == nil {
+	if _, err := RunPromote(PromoteOptions{Project: "", Session: "BS-foo", StateDir: stateDir, Runner: runner}); err == nil {
 		t.Fatal("expected error for empty project")
 	}
-	if _, err := RunPromote(PromoteOptions{Project: "bad/proj", Session: "FD-foo", StateDir: stateDir, Runner: runner}); err == nil {
+	if _, err := RunPromote(PromoteOptions{Project: "bad/proj", Session: "BS-foo", StateDir: stateDir, Runner: runner}); err == nil {
 		t.Fatal("expected error for invalid project")
 	}
-	if _, err := RunPromote(PromoteOptions{Project: "alpha", Session: "FD-PM-alpha", StateDir: stateDir, Runner: runner}); err == nil {
-		t.Fatal("expected error for FD-PM-* source session")
+	if _, err := RunPromote(PromoteOptions{Project: "alpha", Session: "BS-PM-alpha", StateDir: stateDir, Runner: runner}); err == nil {
+		t.Fatal("expected error for BS-PM-* source session")
 	}
-	if _, err := RunPromote(PromoteOptions{Project: "alpha", Session: "FD-missing", Workdir: t.TempDir(), StateDir: stateDir, Runner: runner}); err == nil {
+	if _, err := RunPromote(PromoteOptions{Project: "alpha", Session: "BS-missing", Workdir: t.TempDir(), StateDir: stateDir, Runner: runner}); err == nil {
 		t.Fatal("expected error for non-live source session")
 	}
 }
@@ -482,7 +479,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 	}
 
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:   "FD-PM-alpha",
+		Session:   "BS-PM-alpha",
 		Project:   "alpha",
 		Role:      "pm",
 		Workspace: repoDir,
@@ -490,8 +487,8 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:       "FD-phasorlock",
-		ParentSession: "FD-PM-alpha",
+		Session:       "BS-phasorlock",
+		ParentSession: "BS-PM-alpha",
 		WindowID:      "window:repo-1",
 		WindowName:    "phasorlock",
 		Project:       "alpha",
@@ -502,7 +499,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Build a multi-window view for FD-PM-alpha.
+	// Build a multi-window view for BS-PM-alpha.
 	type blockJSON struct {
 		BlockID string `json:"block_id"`
 		Label   string `json:"label"`
@@ -525,7 +522,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 		"windows": []winJSON{
 			{
 				WindowID: "window:pm",
-				Label:    "FD-PM-alpha",
+				Label:    "BS-PM-alpha",
 				Layers: []layerJSON{{
 					LayerID: "l-pm",
 					Kind:    "tiled",
@@ -559,14 +556,14 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 
 	fr := &fakeFleetRunner{
 		sessions: map[string][]RexSessionInfo{
-			"local": {{SessionID: "session:pm-1", Label: "FD-PM-alpha"}},
+			"local": {{SessionID: "session:pm-1", Label: "BS-PM-alpha"}},
 		},
 		views: map[string]rexViewResponse{
-			"local/FD-PM-alpha": multiView,
+			"local/BS-PM-alpha": multiView,
 		},
 		captures: map[string]string{
-			"local/FD-PM-alpha/blk-pm-prs":   "OPEN PULL REQUESTS (2)\n",
-			"local/FD-PM-alpha/blk-repo-prs": "OPEN PULL REQUESTS (1)\n",
+			"local/BS-PM-alpha/blk-pm-prs":   "OPEN PULL REQUESTS (2)\n",
+			"local/BS-PM-alpha/blk-repo-prs": "OPEN PULL REQUESTS (1)\n",
 		},
 	}
 
@@ -584,10 +581,10 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 
 	var sawPM, sawRepo bool
 	for _, s := range report.Sessions {
-		if s.Session == "FD-PM-alpha" && s.Role == "pm" && s.OpenPRs == 2 {
+		if s.Session == "BS-PM-alpha" && s.Role == "pm" && s.OpenPRs == 2 {
 			sawPM = true
 		}
-		if s.Session == "FD-phasorlock" && s.ParentSession == "FD-PM-alpha" && s.WindowID == "window:repo-1" && s.OpenPRs == 1 {
+		if s.Session == "BS-phasorlock" && s.ParentSession == "BS-PM-alpha" && s.WindowID == "window:repo-1" && s.OpenPRs == 1 {
 			sawRepo = true
 		}
 	}
@@ -599,7 +596,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 	if err := FleetSend(FleetSendOptions{
 		Project:  "alpha",
 		Host:     "local",
-		Session:  "FD-phasorlock",
+		Session:  "BS-phasorlock",
 		Message:  "wake up",
 		Direct:   true,
 		Runner:   fr,
@@ -607,11 +604,11 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FleetSend --direct failed: %v", err)
 	}
-	if len(fr.sent) != 1 || fr.sent[0].session != "FD-PM-alpha" || fr.sent[0].block != "blk-repo-orch" {
+	if len(fr.sent) != 1 || fr.sent[0].session != "BS-PM-alpha" || fr.sent[0].block != "blk-repo-orch" {
 		t.Fatalf("unexpected direct send target: %+v", fr.sent)
 	}
 
-	// RunReset on FD-phasorlock must target FD-PM-alpha and only window:repo-1's block, preserving YOLO.
+	// RunReset on BS-phasorlock must target BS-PM-alpha and only window:repo-1's block, preserving YOLO.
 	var spawnedArgs []string
 	var closedSession, closedBlock string
 	resetRunner := &fakeMultiResetRunner{
@@ -623,7 +620,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 		onClose: func(sess, bid string) { closedSession, closedBlock = sess, bid },
 	}
 	if err := RunReset(ResetOptions{
-		Session:      "FD-phasorlock",
+		Session:      "BS-phasorlock",
 		Block:        "orchestrator",
 		StateDir:     stateDir,
 		HomeDir:      t.TempDir(),
@@ -634,19 +631,19 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("RunReset failed: %v", err)
 	}
-	if closedSession != "FD-PM-alpha" || closedBlock != "blk-repo-orch" {
-		t.Fatalf("RunReset closed (%q, %q), want (FD-PM-alpha, blk-repo-orch)", closedSession, closedBlock)
+	if closedSession != "BS-PM-alpha" || closedBlock != "blk-repo-orch" {
+		t.Fatalf("RunReset closed (%q, %q), want (BS-PM-alpha, blk-repo-orch)", closedSession, closedBlock)
 	}
 	joined := strings.Join(spawnedArgs, " ")
-	if !strings.Contains(joined, "-s FD-PM-alpha -b blk-repo-orch") || !strings.Contains(joined, "FLIGHTDECK_YOLO=1") {
+	if !strings.Contains(joined, "-s BS-PM-alpha -b blk-repo-orch") || !strings.Contains(joined, "BSQ_YOLO=1") {
 		t.Fatalf("unexpected reset spawn args: %s", joined)
 	}
 
-	// RunClipDrawer on FD-phasorlock must target FD-PM-alpha and window:repo-1.
+	// RunClipDrawer on BS-phasorlock must target BS-PM-alpha and window:repo-1.
 	var clipSess, clipMethod string
 	var clipPayload map[string]any
 	msg, err := RunClipDrawer(ClipOptions{
-		Session:  "FD-phasorlock",
+		Session:  "BS-phasorlock",
 		Action:   ClipDrawer,
 		Workdir:  repoDir,
 		StateDir: t.TempDir(),
@@ -665,7 +662,7 @@ func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunClipDrawer failed: %v", err)
 	}
-	if !strings.Contains(msg, "layer:clip-1") || clipSess != "FD-PM-alpha" || clipMethod != "session.new_layer" {
+	if !strings.Contains(msg, "layer:clip-1") || clipSess != "BS-PM-alpha" || clipMethod != "session.new_layer" {
 		t.Fatalf("unexpected RunClipDrawer result: msg=%q sess=%q method=%q", msg, clipSess, clipMethod)
 	}
 	if clipPayload["window_id"] != "window:repo-1" {
@@ -707,11 +704,11 @@ func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
 
 	runner := &fakeUpRunner{
 		sessions: []RexSessionInfo{
-			{SessionID: "session:fd-pm", Label: "FD-PM-alpha"},
-			{SessionID: "session:fd-src", Label: "FD-legacyapp"},
+			{SessionID: "session:fd-pm", Label: "BS-PM-alpha"},
+			{SessionID: "session:fd-src", Label: "BS-legacyapp"},
 		},
 		views: map[string]rexViewResponse{
-			"FD-PM-alpha": {
+			"BS-PM-alpha": {
 				SessionID:      "session:fd-pm",
 				ActiveWindowID: "window:pm",
 				Windows: []struct {
@@ -729,10 +726,10 @@ func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
 						} `json:"blocks"`
 					} `json:"layers"`
 				}{
-					{WindowID: "window:pm", Label: "FD-PM-alpha"},
+					{WindowID: "window:pm", Label: "BS-PM-alpha"},
 				},
 			},
-			"FD-legacyapp": {
+			"BS-legacyapp": {
 				SessionID:      "session:fd-src",
 				ActiveWindowID: "window:src-1",
 				Windows: []struct {
@@ -752,7 +749,7 @@ func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
 				}{
 					{
 						WindowID: "window:src-1",
-						Label:    "FD-legacyapp",
+						Label:    "BS-legacyapp",
 						Layers: []struct {
 							LayerID string     `json:"layer_id"`
 							Kind    string     `json:"kind"`
@@ -779,8 +776,8 @@ func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
 		},
 	}
 
-	// Empty Session + empty FLIGHTDECK_SESSION should discover live FD-legacyapp from workdir,
-	// and target existing live FD-PM-alpha without spawning a duplicate BS-PM-alpha.
+	// Empty Session + empty BSQ_SESSION should discover live BS-legacyapp from workdir,
+	// and target existing live BS-PM-alpha without spawning a duplicate BS-PM-alpha.
 	msg, err := RunPromote(PromoteOptions{
 		Project:  "alpha",
 		Workdir:  repoDir,
@@ -793,12 +790,12 @@ func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunPromote fallback failed: %v", err)
 	}
-	if !strings.Contains(msg, `Promoted "FD-legacyapp" into PM session "FD-PM-alpha" as tab "legacyapp"`) {
+	if !strings.Contains(msg, `Promoted "BS-legacyapp" into PM session "BS-PM-alpha" as tab "legacyapp"`) {
 		t.Fatalf("unexpected promote message: %q", msg)
 	}
 	for _, call := range runner.calls {
 		if call.Method == "session.create" {
-			t.Fatalf("expected no session.create when FD-PM-alpha is already live, got %+v", runner.calls)
+			t.Fatalf("expected no session.create when BS-PM-alpha is already live, got %+v", runner.calls)
 		}
 	}
 

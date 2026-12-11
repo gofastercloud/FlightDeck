@@ -196,6 +196,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 		results = append(results, checkRepoEnvFile(workdir)...)
+		results = append(results, legacyCleanupCheck(home, xdgConfigHome, workdir, getenv)...)
 		results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 		return results
 	}
@@ -220,6 +221,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 	results = append(results, checkRepoEnvFile(workdir)...)
+	results = append(results, legacyCleanupCheck(home, xdgConfigHome, workdir, getenv)...)
 	results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 	return results
 }
@@ -284,11 +286,11 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 		results = append(results, CheckResult{Name: "rex-fs-block", Status: CheckFail, Detail: "--no-fs active or fs block unavailable"})
 	}
 
-	// 4. flightdeck-remote
+	// 4. bsq-remote
 	if strings.TrimSpace(probe.FlightDeckBin) == "" {
-		results = append(results, CheckResult{Name: "flightdeck-remote", Status: CheckFail, Detail: "bsq/flightdeck binary missing on remote host"})
+		results = append(results, CheckResult{Name: "bsq-remote", Status: CheckFail, Detail: "bsq binary missing on remote host"})
 	} else {
-		results = append(results, CheckResult{Name: "flightdeck-remote", Status: CheckPass, Detail: probe.FlightDeckBin})
+		results = append(results, CheckResult{Name: "bsq-remote", Status: CheckPass, Detail: probe.FlightDeckBin})
 	}
 
 	// 5. agent-backend
@@ -469,7 +471,7 @@ gh_v=$(gh --version 2>/dev/null | head -n1 || true)
 gh_auth=0
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then gh_auth=1; fi
 agent_bin=$(command -v %s 2>/dev/null || true)
-fd_bin=$(command -v bsq 2>/dev/null || command -v flightdeck 2>/dev/null || true)
+fd_bin=$(command -v bsq 2>/dev/null || true)
 ts_ns=$(date +%%s%%N 2>/dev/null || true)
 case "$ts_ns" in
   ""|*N*) ts_ns="$(date +%%s 2>/dev/null || echo 0)000000000" ;;
@@ -538,8 +540,8 @@ printf 'RACE=%%s\n' "$race_ok"
 }
 
 // selectRemoteDoctorSession parses `rex ls --json` output and chooses an
-// existing live session for doctor probes, preferring any managed `BS-*` or
-// legacy `FD-*` session and otherwise falling back to the first live session.
+// existing live session for doctor probes, preferring any managed `BS-*`
+// session and otherwise falling back to the first live session.
 // Returns "" when no live sessions exist.
 func selectRemoteDoctorSession(lsOut []byte) string {
 	var resp struct {
@@ -814,22 +816,22 @@ func isNonEmptySlice(v any) bool {
 }
 
 func checkCosRules(home string) CheckResult {
-	return checkCosRulesAt(filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md"))
+	return checkCosRulesAt(filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md"))
 }
 
 func checkClaudeCosRules(home string) CheckResult {
-	return checkCosRulesAt(filepath.Join(home, ".claude", "flightdeck-cos.md"))
+	return checkCosRulesAt(filepath.Join(home, ".claude", "bsq-cos.md"))
 }
 
 func checkCosRulesAt(rulesPath string) CheckResult {
 	data, err := os.ReadFile(rulesPath)
 	if err != nil {
-		return CheckResult{Name: "flightdeck-cos.md", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", rulesPath, err)}
+		return CheckResult{Name: "bsq-cos.md", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", rulesPath, err)}
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		return CheckResult{Name: "flightdeck-cos.md", Status: CheckFail, Detail: fmt.Sprintf("%s is empty", rulesPath)}
+		return CheckResult{Name: "bsq-cos.md", Status: CheckFail, Detail: fmt.Sprintf("%s is empty", rulesPath)}
 	}
-	return CheckResult{Name: "flightdeck-cos.md", Status: CheckPass, Detail: rulesPath}
+	return CheckResult{Name: "bsq-cos.md", Status: CheckPass, Detail: rulesPath}
 }
 
 func checkRexSkill(home string) CheckResult {
@@ -965,8 +967,8 @@ func defaultRunPreToolUseDryRun(binPath string, backend Backend) ([]byte, error)
 	cmd := exec.Command(binPath, "hook", "pre-tool-use")
 	cmd.Stdin = strings.NewReader(payload)
 	cmd.Env = append(os.Environ(),
-		"FLIGHTDECK_ROLE=orchestrator",
-		"FLIGHTDECK_BACKEND="+string(backend),
+		"BSQ_ROLE=orchestrator",
+		"BSQ_BACKEND="+string(backend),
 	)
 	return cmd.CombinedOutput()
 }
@@ -1365,5 +1367,53 @@ func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(stri
 		Status: CheckPass,
 		Detail: fmt.Sprintf("project %q: %d repo(s) uniform visibility (public=%d, private=%d, unknown=%d)",
 			project, len(repos), len(vis.PublicRepos), len(vis.PrivateRepos), len(vis.UnknownRepos)),
+	}}
+}
+
+func legacyCleanupCheck(home, xdgConfigHome, workdir string, getenv func(string) string) []CheckResult {
+	var candidates []string
+	if h := strings.TrimSpace(home); h != "" {
+		candidates = append(candidates,
+			filepath.Join(h, ".gemini", "config", "rules", "flightdeck-cos.md"),
+			filepath.Join(h, ".gemini", "config", "rules", "flightdeck-pm.md"),
+			filepath.Join(h, ".claude", "flightdeck-cos.md"),
+			filepath.Join(h, ".claude", "flightdeck-pm.md"),
+		)
+	}
+	var stateDir string
+	if xdgState := strings.TrimSpace(resolveGetenv(getenv)("XDG_STATE_HOME")); xdgState != "" {
+		stateDir = filepath.Join(xdgState, "flightdeck")
+	} else if h := strings.TrimSpace(home); h != "" {
+		stateDir = filepath.Join(h, ".local", "state", "flightdeck")
+	}
+	if stateDir != "" {
+		candidates = append(candidates, stateDir)
+	}
+	if cfg := strings.TrimSpace(xdgConfigHome); cfg != "" {
+		candidates = append(candidates, filepath.Join(cfg, "flightdeck"))
+	} else if h := strings.TrimSpace(home); h != "" {
+		candidates = append(candidates, filepath.Join(h, ".config", "flightdeck"))
+	}
+	if wd := strings.TrimSpace(workdir); wd != "" {
+		candidates = append(candidates,
+			filepath.Join(wd, ".flightdeck"),
+			filepath.Join(wd, ".flightdeck.env"),
+			filepath.Join(wd, ".env.flightdeck"),
+		)
+	}
+
+	var found []string
+	for _, p := range candidates {
+		if _, err := os.Lstat(p); err == nil {
+			found = append(found, p)
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return []CheckResult{{
+		Name:   "legacy-paths",
+		Status: CheckWarn,
+		Detail: fmt.Sprintf("found legacy FlightDeck paths (%s); remove them or run `bsq install` to clean up stale rule files", strings.Join(found, ", ")),
 	}}
 }

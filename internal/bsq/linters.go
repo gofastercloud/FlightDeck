@@ -88,7 +88,7 @@ type LinterRunOptions struct {
 }
 
 // LoadRepoLinters loads declarative linters from .bsq/linters.json (or legacy
-// .flightdeck/linters.json via ResolveRepoStatePath). Returns nil, nil when absent.
+// .bsq/linters.json via ResolveRepoStatePath). Returns nil, nil when absent.
 func LoadRepoLinters(workdir string) ([]OrgPackLinter, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return nil, nil
@@ -1617,7 +1617,7 @@ func discoverFilesByExt(workdir string, exts []string) []string {
 		name := d.Name()
 		if d.IsDir() {
 			switch name {
-			case ".git", "node_modules", "vendor", ".venv", "venv", "__pycache__", "dist", "build", "target", ".gradle", ".bsq", ".flightdeck":
+			case ".git", "node_modules", "vendor", ".venv", "venv", "__pycache__", "dist", "build", "target", ".gradle", ".bsq":
 				return filepath.SkipDir
 			}
 			return nil

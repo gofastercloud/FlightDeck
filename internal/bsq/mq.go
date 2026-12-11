@@ -91,7 +91,7 @@ type MQConfig struct {
 }
 
 // MQStorePath returns the path to the merge-queue state file
-// (<workdir>/.bsq/mq/queue.json or legacy <workdir>/.flightdeck/mq/queue.json).
+// (<workdir>/.bsq/mq/queue.json).
 func MQStorePath(workdir string) string {
 	return ResolveRepoStatePath(workdir, "mq", "queue.json")
 }
@@ -101,7 +101,7 @@ func mqLockPath(workdir string) string {
 }
 
 // ResolveMQConfig resolves merge-queue configuration using 4-tier precedence:
-// explicit -> getenv -> .flightdeck.env -> compiled defaults from config.go.
+// explicit -> getenv -> bsq.env/.bsq.env -> compiled defaults from config.go.
 func ResolveMQConfig(workdir string, explicit MQConfig, getenv func(string) string) MQConfig {
 	batchSize := int(ResolveInt64Config(int64(explicit.BatchSize), workdir, EnvMQBatchSize, DefaultMQBatchSize, getenv))
 
@@ -133,7 +133,7 @@ func ResolveMQConfig(workdir string, explicit MQConfig, getenv func(string) stri
 	}
 	checkInterval := ResolveDurationConfig(explicitInterval, workdir, EnvMQCheckInterval, DefaultMQCheckInterval, false, getenv)
 
-	rawPolicy := strings.ToLower(strings.TrimSpace(ResolveStringConfig(string(explicit.MergePolicy), workdir, "FLIGHTDECK_MERGE_POLICY", string(MergePolicyAuto), getenv)))
+	rawPolicy := strings.ToLower(strings.TrimSpace(ResolveStringConfig(string(explicit.MergePolicy), workdir, "BSQ_MERGE_POLICY", string(MergePolicyAuto), getenv)))
 	var policy MergePolicy
 	switch rawPolicy {
 	case string(MergePolicyAuto):
@@ -235,7 +235,7 @@ func saveMQStoreUnlocked(workdir string, store MQStore) error {
 		store.UpdatedAt = time.Now().UTC()
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	_ = EnsureGitInfoExclude(workdir, ".flightdeck/")
+	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	return writeJSONAtomic(MQStorePath(workdir), store, 0o644)
 }
 
@@ -755,7 +755,7 @@ func (DefaultMQGitRunner) MergeTree(ctx context.Context, workdir, baseOID, branc
 }
 
 func (DefaultMQGitRunner) CommitTree(ctx context.Context, workdir, treeOID string, parents []string, message string) (string, error) {
-	args := []string{"-C", workdir, "-c", "user.name=FlightDeck MQ", "-c", "user.email=mq@flightdeck.local", "commit-tree", treeOID}
+	args := []string{"-C", workdir, "-c", "user.name=BorderSquirrel MQ", "-c", "user.email=mq@bsq.local", "commit-tree", treeOID}
 	for _, p := range parents {
 		args = append(args, "-p", p)
 	}
@@ -1359,7 +1359,7 @@ func assembleSpeculativeBatch(
 			parents = []string{curOID, item.HeadSHA}
 		}
 
-		commitOID, err := gitRunner.CommitTree(ctx, opts.Workdir, stepTreeOID, parents, fmt.Sprintf("flightdeck mq speculative fold PR #%d", item.PRNumber))
+		commitOID, err := gitRunner.CommitTree(ctx, opts.Workdir, stepTreeOID, parents, fmt.Sprintf("bsq mq speculative fold PR #%d", item.PRNumber))
 		if err != nil {
 			_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
 			return nil, baseOID, err
@@ -1389,7 +1389,7 @@ func verifyBatchCandidate(
 		if !mt.Clean {
 			return false, fmt.Sprintf("merge conflict on %s", strings.Join(mt.ConflictFiles, ", ")), nil
 		}
-		curOID, err = gitRunner.CommitTree(ctx, opts.Workdir, mt.TreeOID, []string{curOID, item.HeadSHA}, fmt.Sprintf("flightdeck mq verify PR #%d", item.PRNumber))
+		curOID, err = gitRunner.CommitTree(ctx, opts.Workdir, mt.TreeOID, []string{curOID, item.HeadSHA}, fmt.Sprintf("bsq mq verify PR #%d", item.PRNumber))
 		if err != nil {
 			return false, "", err
 		}
@@ -1397,7 +1397,7 @@ func verifyBatchCandidate(
 
 	batchID := fmt.Sprintf("%d", nowFn().UTC().UnixNano())
 	sanitised := sanitiseToken(batchID)
-	batchRef := "refs/flightdeck/mq/batch-" + sanitised
+	batchRef := "refs/bsq/mq/batch-" + sanitised
 	if err := gitRunner.UpdateRef(ctx, opts.Workdir, batchRef, curOID); err != nil {
 		return false, "", err
 	}
@@ -1405,7 +1405,7 @@ func verifyBatchCandidate(
 		_ = gitRunner.DeleteRef(opts.Workdir, batchRef)
 	}()
 
-	tmpWT := filepath.Join(os.TempDir(), fmt.Sprintf("flightdeck-mq-%s-%d", sanitised, time.Now().UnixNano()))
+	tmpWT := filepath.Join(os.TempDir(), fmt.Sprintf("bsq-mq-%s-%d", sanitised, time.Now().UnixNano()))
 	if err := gitRunner.AddWorktree(ctx, opts.Workdir, tmpWT, curOID); err != nil {
 		return false, "", err
 	}

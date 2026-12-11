@@ -44,7 +44,7 @@ func TestFleetBoardAppendAndRead(t *testing.T) {
 		t.Fatalf("invalid RFC3339 timestamp %q: %v", m1.TS, err)
 	}
 
-	m2, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "implement PR 1")
+	m2, err := AppendFleetMessage("Alpha", "BS-PM-Alpha", "FD-Core", "implement PR 1")
 	if err != nil {
 		t.Fatalf("AppendFleetMessage #2: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestFleetBoardAppendAndRead(t *testing.T) {
 		t.Fatalf("expected seq 2, got %d", m2.Seq)
 	}
 
-	m3, err := AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Web", "update UI")
+	m3, err := AppendFleetMessage("Alpha", "BS-PM-Alpha", "FD-Web", "update UI")
 	if err != nil {
 		t.Fatalf("AppendFleetMessage #3: %v", err)
 	}
@@ -126,9 +126,9 @@ func TestFleetBoardConcurrentAppend(t *testing.T) {
 func TestFleetBoardUnreadAndCursor(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 
-	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Core", "for core 1")
-	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "FD-Web", "for web 1")
-	_, _ = AppendFleetMessage("Alpha", "FD-PM-Alpha", "@all", "for everyone")
+	_, _ = AppendFleetMessage("Alpha", "BS-PM-Alpha", "FD-Core", "for core 1")
+	_, _ = AppendFleetMessage("Alpha", "BS-PM-Alpha", "FD-Web", "for web 1")
+	_, _ = AppendFleetMessage("Alpha", "BS-PM-Alpha", "@all", "for everyone")
 
 	// Peek without advancing cursor.
 	unread, err := ReadUnreadFleetMessages("Alpha", "FD-Core", false)
@@ -179,7 +179,7 @@ func TestRenderFleetBoard_WidthAware(t *testing.T) {
 			Seq:     1,
 			TS:      "2026-12-09T23:00:00Z",
 			Project: "Alpha",
-			From:    "FD-PM-Alpha",
+			From:    "BS-PM-Alpha",
 			To:      "FD-Core",
 			Text:    longText,
 		},
@@ -191,14 +191,14 @@ func TestRenderFleetBoard_WidthAware(t *testing.T) {
 			t.Errorf("line exceeds width 50 (%d chars): %q", len([]rune(line)), line)
 		}
 	}
-	if !strings.Contains(rendered, "#1") || !strings.Contains(rendered, "FD-PM-Alpha") || !strings.Contains(rendered, "FD-Core") {
+	if !strings.Contains(rendered, "#1") || !strings.Contains(rendered, "BS-PM-Alpha") || !strings.Contains(rendered, "FD-Core") {
 		t.Fatalf("rendered board missing expected metadata:\n%s", rendered)
 	}
 }
 
 func TestRunFleetBoard_OneShotAndView(t *testing.T) {
 	stateDir := t.TempDir()
-	_, err := appendFleetMessageInDir(stateDir, "Alpha", "FD-PM-Alpha", "FD-Core", "hello board")
+	_, err := appendFleetMessageInDir(stateDir, "Alpha", "BS-PM-Alpha", "FD-Core", "hello board")
 	if err != nil {
 		t.Fatalf("appendFleetMessageInDir: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
 	dir := t.TempDir()
 
 	// AppendFleetMessage generates a 16-byte hex MsgID (32 chars) and OriginHost "local".
-	m1, err := appendFleetMessageInDir(dir, "Alpha", "FD-PM-Alpha", "FD-Core", "first message")
+	m1, err := appendFleetMessageInDir(dir, "Alpha", "BS-PM-Alpha", "FD-Core", "first message")
 	if err != nil {
 		t.Fatalf("appendFleetMessageInDir: %v", err)
 	}
@@ -357,7 +357,7 @@ func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
 		TS:         "2026-12-10T03:00:00Z",
 		Project:    "Alpha",
 		From:       "FD-Core",
-		To:         "FD-PM-Alpha",
+		To:         "BS-PM-Alpha",
 		Text:       "[done] PR #42 merged",
 	}
 	ack1, err := IngestFleetMessageInDir(dir, replicated)
@@ -399,7 +399,7 @@ func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
 
 func TestRunFleetBoard_IngestJSON(t *testing.T) {
 	stateDir := t.TempDir()
-	payload := `{"msg_id":"00112233445566778899aabbccddeeff","origin_host":"mac-mini","project":"Alpha","from":"FD-PM-Alpha","to":"FD-Worker","text":"[dispatch] wave 1"}`
+	payload := `{"msg_id":"00112233445566778899aabbccddeeff","origin_host":"mac-mini","project":"Alpha","from":"BS-PM-Alpha","to":"FD-Worker","text":"[dispatch] wave 1"}`
 
 	var out bytes.Buffer
 	if err := RunFleetBoard(FleetBoardOptions{
@@ -443,19 +443,19 @@ func TestReadUnreadFleetMessages_MixedPMCompatibility(t *testing.T) {
 	if _, err := appendFleetMessageInDir(dir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := appendFleetMessageInDir(dir, "Alpha", "FD-Web", "FD-PM-Alpha", "[done] PR #2"); err != nil {
+	if _, err := appendFleetMessageInDir(dir, "Alpha", "FD-Web", "BS-PM-Alpha", "[done] PR #2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := appendFleetMessageInDir(dir, "Alpha", "FD-PM-Alpha", "BS-Core", "[dispatch] PR #3"); err != nil {
+	if _, err := appendFleetMessageInDir(dir, "Alpha", "BS-PM-Alpha", "BS-Core", "[dispatch] PR #3"); err != nil {
 		t.Fatal(err)
 	}
 
-	pmMsgs, err := readUnreadFleetMessagesInDir(dir, "Alpha", "FD-PM-Alpha", false)
+	pmMsgs, err := readUnreadFleetMessagesInDir(dir, "Alpha", "BS-PM-Alpha", false)
 	if err != nil {
-		t.Fatalf("readUnreadFleetMessagesInDir(FD-PM-Alpha): %v", err)
+		t.Fatalf("readUnreadFleetMessagesInDir(BS-PM-Alpha): %v", err)
 	}
 	if len(pmMsgs) != 2 {
-		t.Fatalf("expected 2 PM messages (BS-PM-Alpha + FD-PM-Alpha), got %d: %+v", len(pmMsgs), pmMsgs)
+		t.Fatalf("expected 2 PM messages (BS-PM-Alpha + BS-PM-Alpha), got %d: %+v", len(pmMsgs), pmMsgs)
 	}
 
 	coreMsgs, err := readUnreadFleetMessagesInDir(dir, "Alpha", "BS-Core", false)

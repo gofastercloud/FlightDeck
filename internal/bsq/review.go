@@ -457,7 +457,7 @@ func resolveSelfBin(explicit string) string {
 	if exe, err := os.Executable(); err == nil {
 		return exe
 	}
-	return "flightdeck"
+	return "bsq"
 }
 
 func resolveReviewWorkdir(explicit string) string {
@@ -475,7 +475,7 @@ func resolveReviewWorkdir(explicit string) string {
 }
 
 // FindLatestCriticVerdictFile locates and loads the most recent CriticVerdict
-// JSON file under <workdir>/.flightdeck/verdicts/.
+// JSON file under <workdir>/.bsq/verdicts/.
 func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return "", CriticVerdict{}, os.ErrNotExist

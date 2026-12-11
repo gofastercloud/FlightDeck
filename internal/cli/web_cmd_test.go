@@ -273,7 +273,7 @@ func TestWebServeBiometricFlagAndWiring(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("expected exit code 1 on invalid --biometric, got %d", code)
 	}
-	if !strings.Contains(stderr.String(), "FLIGHTDECK_WEB_BIOMETRIC") {
+	if !strings.Contains(stderr.String(), "BSQ_WEB_BIOMETRIC") {
 		t.Fatalf("expected descriptive biometric error, got %q", stderr.String())
 	}
 

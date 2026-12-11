@@ -52,7 +52,7 @@ func runACPSubcommand(args []string, stdout, stderr io.Writer) int {
 	maxParallelBuilders := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
 	timeout := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
 	autoApprove := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
-	runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(nil, bsq.EnvRuntime), "runtime driver: rex or headless")
+	runtimeFlag := fs.String("runtime", bsq.LookupEnv(nil, bsq.EnvRuntime), "runtime driver: rex or headless")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

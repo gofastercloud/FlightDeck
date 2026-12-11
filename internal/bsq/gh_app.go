@@ -449,7 +449,7 @@ func normaliseRepoList(repositories []string) []string {
 // and github-app.pem: BSQ_GH_APP_CONFIG_DIR > $XDG_CONFIG_HOME/bsq > ~/.config/bsq.
 func ResolveGHAppConfigDir(getenv func(string) string) string {
 	get := resolveGetenv(getenv)
-	if dir := strings.TrimSpace(LookupEnvDual(get, EnvGHAppConfigDir)); dir != "" {
+	if dir := strings.TrimSpace(LookupEnv(get, EnvGHAppConfigDir)); dir != "" {
 		return expandHomePrefix(dir, get)
 	}
 	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
@@ -479,25 +479,25 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	}
 
 	appID := firstNonEmpty(
-		LookupEnvDual(get, EnvGHAppID),
+		LookupEnv(get, EnvGHAppID),
 		envMap[EnvGHAppID],
 		envMap["GITHUB_APP_ID"],
 		envMap["APP_ID"],
 	)
 	instID := firstNonEmpty(
-		LookupEnvDual(get, EnvGHAppInstallationID),
+		LookupEnv(get, EnvGHAppInstallationID),
 		envMap[EnvGHAppInstallationID],
 		envMap["GITHUB_APP_INSTALLATION_ID"],
 		envMap["INSTALLATION_ID"],
 	)
 	explicitKey := firstNonEmpty(
-		LookupEnvDual(get, EnvGHAppPrivateKeyPath),
+		LookupEnv(get, EnvGHAppPrivateKeyPath),
 		envMap[EnvGHAppPrivateKeyPath],
 		envMap["GITHUB_APP_PRIVATE_KEY_PATH"],
 		envMap["PRIVATE_KEY_PATH"],
 	)
 	baseURL := firstNonEmpty(
-		LookupEnvDual(get, EnvGHAppAPIBaseURL),
+		LookupEnv(get, EnvGHAppAPIBaseURL),
 		envMap[EnvGHAppAPIBaseURL],
 		envMap["GITHUB_APP_API_BASE_URL"],
 		envMap["API_BASE_URL"],

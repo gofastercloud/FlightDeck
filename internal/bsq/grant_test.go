@@ -16,7 +16,7 @@ func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
 	if err := os.MkdirAll(workdir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("FLIGHTDECK_GRANT_KEY_PATH=/from/dotenv/grant.key\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workdir, ".bsq.env"), []byte("BSQ_GRANT_KEY_PATH=/from/dotenv/grant.key\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -220,7 +220,7 @@ func TestGrantWriteReissueAndLinkedWorktreeExclude(t *testing.T) {
 		t.Fatalf("re-issue WriteWorktreeGrant over 0444: %v", err)
 	}
 
-	// Ensure git status is clean (i.e. .flightdeck/ was excluded via git rev-parse --git-path info/exclude).
+	// Ensure git status is clean (i.e. .bsq/ was excluded via git rev-parse --git-path info/exclude).
 	statusOut := runGit(wt, "status", "--porcelain")
 	if strings.TrimSpace(statusOut) != "" {
 		t.Fatalf("expected clean git status after WriteWorktreeGrant, got:\n%s", statusOut)
@@ -257,9 +257,9 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected non-FlightDeck role, got %+v", res)
 	}
 
-	// 2. No grant + FLIGHTDECK_ROLE=orchestrator -> cos.
+	// 2. No grant + BSQ_ROLE=orchestrator -> cos.
 	res = ResolveEffectiveRole(root, nil, func(k string) string {
-		if k == "FLIGHTDECK_ROLE" {
+		if k == "BSQ_ROLE" {
 			return "orchestrator"
 		}
 		return ""
@@ -268,9 +268,9 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected cos role, got %+v", res)
 	}
 
-	// 3. No grant + FLIGHTDECK_ROLE=pm -> pm.
+	// 3. No grant + BSQ_ROLE=pm -> pm.
 	res = ResolveEffectiveRole(root, nil, func(k string) string {
-		if k == "FLIGHTDECK_ROLE" {
+		if k == "BSQ_ROLE" {
 			return "pm"
 		}
 		return ""
@@ -279,9 +279,9 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected pm role, got %+v", res)
 	}
 
-	// 4. No grant + FLIGHTDECK_ROLE=builder -> fail closed (prevents env spoofing).
+	// 4. No grant + BSQ_ROLE=builder -> fail closed (prevents env spoofing).
 	res = ResolveEffectiveRole(root, nil, func(k string) string {
-		if k == "FLIGHTDECK_ROLE" {
+		if k == "BSQ_ROLE" {
 			return "builder"
 		}
 		return ""
@@ -290,7 +290,7 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected ungranted builder to fail closed, got %+v", res)
 	}
 
-	// 5. Valid grant overrides FLIGHTDECK_ROLE=orchestrator (agy worker inheritance).
+	// 5. Valid grant overrides BSQ_ROLE=orchestrator (agy worker inheritance).
 	g := WorktreeGrant{
 		Version:      WorktreeGrantVersion,
 		RunID:        "run-1",
@@ -323,7 +323,7 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 	}
 
 	res = ResolveEffectiveRole(root, nil, func(k string) string {
-		if k == "FLIGHTDECK_ROLE" {
+		if k == "BSQ_ROLE" {
 			return "orchestrator"
 		}
 		return ""
@@ -332,7 +332,7 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected grant role builder overriding orchestrator env, got %+v", res)
 	}
 
-	// 6. Expired grant -> fail closed even if FLIGHTDECK_ROLE is empty.
+	// 6. Expired grant -> fail closed even if BSQ_ROLE is empty.
 	res = ResolveEffectiveRole(root, nil, func(string) string { return "" }, key, now.Add(2*time.Hour))
 	if !res.FailClosed {
 		t.Fatalf("expected expired grant to fail closed, got %+v", res)
