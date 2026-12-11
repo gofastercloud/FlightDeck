@@ -349,3 +349,31 @@ func TestDefaultPRFetcher_GHAppIntegration(t *testing.T) {
 		t.Fatalf("MergeApprovalLabel = %q, want Approved by CTO", MergeApprovalLabel(prs[1]))
 	}
 }
+
+func TestRenderPRBoardWithWidth_RateLimitedWithCachedSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	resetAt := time.Date(2026, 12, 11, 10, 42, 0, 0, time.Local)
+	out := RenderPRBoardWithWidth([]RepoPRs{
+		{
+			Repo:             "gofastercloud/bordersquirrel",
+			RateLimitResetAt: resetAt,
+			PRs: []PRItem{
+				{
+					Number:      239,
+					Title:       "Reduce GitHub REST polling pressure",
+					URL:         "https://github.com/gofastercloud/bordersquirrel/pull/239",
+					HeadRefName: "feat/gh-ratelimit-cache-239",
+					State:       "OPEN",
+					UpdatedAt:   now.Add(-2 * time.Minute),
+				},
+			},
+		},
+	}, now, 100)
+	plain := stripTerminalEscapesForTest(out)
+	if !strings.Contains(plain, "rate-limited — resets 10:42") {
+		t.Fatalf("expected rate-limit banner in PR board:\n%s", plain)
+	}
+	if !strings.Contains(plain, "#239") || !strings.Contains(plain, "OPEN PULL REQUESTS (1)") {
+		t.Fatalf("expected cached PR #239 to remain visible when rate-limited:\n%s", plain)
+	}
+}

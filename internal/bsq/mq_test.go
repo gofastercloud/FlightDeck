@@ -58,12 +58,12 @@ type fakeGHCall struct {
 }
 
 type fakeGHRunner struct {
-	mu          sync.Mutex
-	calls       []fakeGHCall
-	checkSeq    map[int][]MQGHChecksStatus
-	checkIdx    map[int]int
-	mergeErr    error
-	onMerge     func(opts MQGHMergeOptions)
+	mu       sync.Mutex
+	calls    []fakeGHCall
+	checkSeq map[int][]MQGHChecksStatus
+	checkIdx map[int]int
+	mergeErr error
+	onMerge  func(opts MQGHMergeOptions)
 }
 
 func (f *fakeGHRunner) CommentPR(_ context.Context, _ string, prNumber int, body string) error {
@@ -143,9 +143,9 @@ func TestMQResolveConfig(t *testing.T) {
 
 	// Tier 2: getenv overrides .bsq.env (including 0 flaky retries and invalid method fallback).
 	envMap := map[string]string{
-		EnvMQBatchSize:        "8",
-		EnvMQFlakyRetries:     "0",
-		EnvMQMergeMethod:      "merge",
+		EnvMQBatchSize:     "8",
+		EnvMQFlakyRetries:  "0",
+		EnvMQMergeMethod:   "merge",
 		"BSQ_MERGE_POLICY": "human-approval",
 	}
 	envCfg := ResolveMQConfig(dir, MQConfig{}, func(k string) string { return envMap[k] })
@@ -1185,6 +1185,7 @@ func TestResolveMQGHRunner_AndGHAppMQRunner(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	mqRunner := &GHAppMQRunner{
 		Client: NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client()),
 	}

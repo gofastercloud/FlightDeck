@@ -48,6 +48,7 @@ func TestParseGitHubRemoteURL(t *testing.T) {
 }
 
 func TestGHClient_HeadersAndErrorSafety(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	const secretToken = "ghs_super_secret_token_never_leak"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
@@ -81,6 +82,7 @@ func TestGHClient_HeadersAndErrorSafety(t *testing.T) {
 }
 
 func TestGHClient_ListPullRequestsAndVerify(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	mergedAt := now.Add(-2 * time.Minute)
 
@@ -162,6 +164,7 @@ func TestGHClient_ListPullRequestsAndVerify(t *testing.T) {
 }
 
 func TestGHClient_GetCommentMergePR(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var gotComment string
 	var gotMerge GHMergeRequest
 
@@ -224,6 +227,7 @@ func TestGHClient_GetCommentMergePR(t *testing.T) {
 }
 
 func TestGHClient_ReviewCommentsChecksAndIssues(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/7/comments":
@@ -295,6 +299,7 @@ func TestGHClient_ReviewCommentsChecksAndIssues(t *testing.T) {
 }
 
 func TestGHClient_TimelineAndPRProvenance(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
@@ -388,5 +393,188 @@ func TestGHClient_TimelineAndPRProvenance(t *testing.T) {
 	}
 	if len(prs) != 1 || prs[0].IsFork || prs[0].AuthorLogin != "dependabot[bot]" || prs[0].AuthorType != "Bot" {
 		t.Fatalf("unexpected ListPullRequestsWithProvenance: %+v", prs)
+	}
+}
+
+func TestGHClient_ETag304AndSharedCacheReuse(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	var hits int
+	var gotIfNoneMatch []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		gotIfNoneMatch = append(gotIfNoneMatch, r.Header.Get("If-None-Match"))
+		w.Header().Set("X-RateLimit-Remaining", "4999")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Reset", strconvFormatInt(now.Add(time.Hour).Unix()))
+		if r.Header.Get("If-None-Match") == `"etag-v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"etag-v1"`)
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"number":     7,
+				"title":      "Cached PR",
+				"html_url":   "https://github.com/org/repo/pull/7",
+				"state":      "open",
+				"updated_at": now,
+				"head":       map[string]string{"ref": "feat/cache", "sha": "abc"},
+				"base":       map[string]string{"ref": "main"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	nowFn := func() time.Time { return now }
+	client1 := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client())
+	client1.Cache = NewGHCache(GHCacheOptions{Dir: cacheDir, TTL: 60 * time.Second, Now: nowFn})
+
+	// Second independent client (simulating another pane) sharing the same cache dir.
+	client2 := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client())
+	client2.Cache = NewGHCache(GHCacheOptions{Dir: cacheDir, TTL: 60 * time.Second, Now: nowFn})
+
+	// 1. Cold fetch populates cache.
+	prs, err := client1.ListPullRequests(context.Background(), "org", "repo", "open", 30)
+	if err != nil {
+		t.Fatalf("client1 cold fetch: %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 7 || hits != 1 {
+		t.Fatalf("unexpected cold result: prs=%+v hits=%d", prs, hits)
+	}
+
+	// 2. Within TTL, client2 reuses cached entry with zero HTTP requests.
+	now = now.Add(20 * time.Second)
+	prs, err = client2.ListPullRequests(context.Background(), "org", "repo", "open", 30)
+	if err != nil {
+		t.Fatalf("client2 warm fetch: %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 7 || hits != 1 {
+		t.Fatalf("expected zero HTTP hits on warm cache, got hits=%d prs=%+v", hits, prs)
+	}
+
+	// 3. Force refresh bypasses TTL and sends If-None-Match, receiving 304 Not Modified.
+	prs, err = client2.ListPullRequests(WithGHForceRefresh(context.Background()), "org", "repo", "open", 30)
+	if err != nil {
+		t.Fatalf("client2 force refresh 304: %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 7 || hits != 2 {
+		t.Fatalf("expected 304 hit with cached payload, got hits=%d prs=%+v", hits, prs)
+	}
+	if gotIfNoneMatch[1] != `"etag-v1"` {
+		t.Fatalf("If-None-Match = %q, want %q", gotIfNoneMatch[1], `"etag-v1"`)
+	}
+
+	// 4. After 304 refreshed FetchedAt, TTL window resets so another fetch within 60s hits cache.
+	now = now.Add(30 * time.Second)
+	if _, err := client1.ListPullRequests(context.Background(), "org", "repo", "open", 30); err != nil {
+		t.Fatalf("post-304 warm fetch: %v", err)
+	}
+	if hits != 2 {
+		t.Fatalf("expected post-304 TTL refresh to avoid HTTP call, got hits=%d", hits)
+	}
+}
+
+func TestGHClient_RateLimitBackoffFallbackAndRecovery(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
+	resetAt := now.Add(15 * time.Minute)
+	var hits int
+	mode := "ok"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch mode {
+		case "ok":
+			w.Header().Set("ETag", `"v1"`)
+			w.Header().Set("X-RateLimit-Remaining", "4000")
+			w.Header().Set("X-RateLimit-Reset", strconvFormatInt(resetAt.Unix()))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":     11,
+					"title":      "Existing PR",
+					"html_url":   "https://github.com/org/repo/pull/11",
+					"state":      "open",
+					"updated_at": now,
+					"head":       map[string]string{"ref": "main", "sha": "def"},
+					"base":       map[string]string{"ref": "main"},
+				},
+			})
+		case "429":
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconvFormatInt(resetAt.Unix()))
+			w.Header().Set("Retry-After", "900")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		case "recovered":
+			w.Header().Set("X-RateLimit-Remaining", "4990")
+			w.Header().Set("X-RateLimit-Reset", strconvFormatInt(now.Add(time.Hour).Unix()))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":     12,
+					"title":      "Fresh After Reset",
+					"html_url":   "https://github.com/org/repo/pull/12",
+					"state":      "open",
+					"updated_at": now,
+					"head":       map[string]string{"ref": "feat", "sha": "ghi"},
+					"base":       map[string]string{"ref": "main"},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	cacheDir := t.TempDir()
+	nowFn := func() time.Time { return now }
+	client1 := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client())
+	client1.Cache = NewGHCache(GHCacheOptions{Dir: cacheDir, TTL: 60 * time.Second, Now: nowFn})
+	client2 := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client())
+	client2.Cache = NewGHCache(GHCacheOptions{Dir: cacheDir, TTL: 60 * time.Second, Now: nowFn})
+
+	// 1. Initial successful fetch caches PR #11.
+	prs, err := client1.ListPullRequests(context.Background(), "org", "repo", "open", 30)
+	if err != nil || len(prs) != 1 || prs[0].Number != 11 {
+		t.Fatalf("initial fetch: prs=%+v err=%v", prs, err)
+	}
+
+	// 2. Uncached endpoint hits 429 -> returns *GHRateLimitError and persists backoff.
+	mode = "429"
+	_, err = client1.ListIssues(context.Background(), "org", "repo", GHIssueListOpts{State: "open", Limit: 10})
+	rlErr, ok := IsGHRateLimitError(err)
+	if !ok {
+		t.Fatalf("expected *GHRateLimitError on uncached 429, got %v", err)
+	}
+	if !rlErr.ResetAt.Equal(resetAt) {
+		t.Fatalf("ResetAt = %v, want %v", rlErr.ResetAt, resetAt)
+	}
+
+	// 3. While backed off, client2 calling cached PRs (even with ForceRefresh) does NOT hit network
+	// and serves cached PR #11.
+	hitsBefore := hits
+	prs, err = client2.ListPullRequests(WithGHForceRefresh(context.Background()), "org", "repo", "open", 30)
+	if err != nil {
+		t.Fatalf("expected cached fallback during backoff, got %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 11 || hits != hitsBefore {
+		t.Fatalf("expected zero network hits during backoff, hits=%d->%d prs=%+v", hitsBefore, hits, prs)
+	}
+
+	// 4. While backed off, uncached endpoint on client2 also avoids network and returns *GHRateLimitError.
+	_, err = client2.ListIssues(context.Background(), "org", "repo", GHIssueListOpts{State: "open", Limit: 10})
+	if _, ok := IsGHRateLimitError(err); !ok || hits != hitsBefore {
+		t.Fatalf("expected *GHRateLimitError without network hit, hits=%d->%d err=%v", hitsBefore, hits, err)
+	}
+
+	// 5. After ResetAt, requests resume automatically.
+	now = resetAt.Add(2 * time.Second)
+	mode = "recovered"
+	prs, err = client1.ListPullRequests(context.Background(), "org", "repo", "open", 30)
+	if err != nil {
+		t.Fatalf("post-reset fetch: %v", err)
+	}
+	if len(prs) != 1 || prs[0].Number != 12 {
+		t.Fatalf("expected fresh PR #12 after reset, got %+v", prs)
 	}
 }

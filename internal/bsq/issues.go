@@ -40,9 +40,10 @@ type IssueItem struct {
 
 // RepoIssues holds the fetched issues (or error) for a single owner/repo.
 type RepoIssues struct {
-	Repo   string
-	Issues []IssueItem
-	Err    string
+	Repo             string
+	Issues           []IssueItem
+	Err              string
+	RateLimitResetAt time.Time
 }
 
 // IssueFetcher retrieves open issues for a repo (injectable for tests).
@@ -55,17 +56,21 @@ func DefaultIssueFetcherWithLimit(limit int64) IssueFetcher {
 	workdir, _ := os.Getwd()
 	resolvedLimit := ResolveInt64Config(limit, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
 	return func(repo string) ([]IssueItem, error) {
-		if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err != nil {
-			return nil, err
-		} else if ok {
-			return fetchIssuesViaGHApp(context.Background(), cfg, repo, int(resolvedLimit))
-		}
-		return fetchIssueList(
-			"issue", "list", "-R", repo, "--state", "open",
-			"--limit", strconv.FormatInt(resolvedLimit, 10),
-			"--json", "number,title,url,labels,milestone,state,updatedAt",
-		)
+		return defaultIssueFetcherWithContext(context.Background(), workdir, resolvedLimit, repo)
 	}
+}
+
+func defaultIssueFetcherWithContext(ctx context.Context, workdir string, resolvedLimit int64, repo string) ([]IssueItem, error) {
+	if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err != nil {
+		return nil, err
+	} else if ok {
+		return fetchIssuesViaGHApp(ctx, cfg, repo, int(resolvedLimit))
+	}
+	return fetchIssueList(
+		"issue", "list", "-R", repo, "--state", "open",
+		"--limit", strconv.FormatInt(resolvedLimit, 10),
+		"--json", "number,title,url,labels,milestone,state,updatedAt",
+	)
 }
 
 func fetchIssuesViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string, limit int) ([]IssueItem, error) {
@@ -231,10 +236,14 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 		width = 80
 	}
 	total := 0
+	var rateLimitReset time.Time
 	deduped := make([]RepoIssues, len(results))
 	for i, r := range results {
 		deduped[i] = r
-		if r.Err != "" {
+		if !r.RateLimitResetAt.IsZero() && (rateLimitReset.IsZero() || r.RateLimitResetAt.After(rateLimitReset)) {
+			rateLimitReset = r.RateLimitResetAt
+		}
+		if r.Err != "" && len(r.Issues) == 0 {
 			continue
 		}
 		deduped[i].Issues = deduplicateIssues(r.Issues)
@@ -254,6 +263,9 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
 	}
 	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
+	if !rateLimitReset.IsZero() {
+		fmt.Fprintf(&b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
+	}
 
 	if len(results) == 0 {
 		b.WriteString(trunc("No repo configured. Pass --repo owner/repo or set BSQ_REPOS.", width) + "\n")
@@ -263,8 +275,12 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 	multiRepo := len(deduped) > 1
 	for _, r := range deduped {
 		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
-		if r.Err != "" {
-			fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
+		if r.Err != "" && len(r.Issues) == 0 {
+			if !r.RateLimitResetAt.IsZero() {
+				fmt.Fprintf(&b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(r.RateLimitResetAt), maxInt(1, width-2)))
+			} else {
+				fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
+			}
 			continue
 		}
 		if len(r.Issues) == 0 {
@@ -395,9 +411,7 @@ func formatIssueLifecycleBadge(issue IssueItem, compact bool) (plain, ansi strin
 // If repos is empty and detectRepos is non-nil, it re-probes on each refresh so greenfield
 // repositories appear automatically once a GitHub remote is configured.
 func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher IssueFetcher) {
-	if fetcher == nil {
-		fetcher = DefaultIssueFetcher
-	}
+	useDefaultFetcher := fetcher == nil
 	if interval <= 0 {
 		interval = DefaultIssuesPoll
 	}
@@ -407,18 +421,46 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
 	}
 
-	renderOnce := func() {
+	workdir, _ := os.Getwd()
+	resolvedLimit := ResolveInt64Config(0, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
+	lastIssues := make(map[string][]IssueItem)
+	renderOnce := func(force bool) {
 		currentRepos := repos
 		if len(currentRepos) == 0 && detectRepos != nil {
 			currentRepos = detectRepos()
 		}
 		currentRepos = deduplicateRepoList(currentRepos)
+		ctx := context.Background()
+		if force {
+			ctx = WithGHForceRefresh(ctx)
+		}
 		var results []RepoIssues
 		for _, repo := range currentRepos {
-			issues, err := fetcher(repo)
+			var issues []IssueItem
+			var err error
+			if useDefaultFetcher {
+				issues, err = defaultIssueFetcherWithContext(ctx, workdir, resolvedLimit, repo)
+			} else {
+				issues, err = fetcher(repo)
+			}
+			if err == nil {
+				lastIssues[repo] = issues
+			}
 			res := RepoIssues{Repo: repo, Issues: issues}
+			if st, blocked := CurrentGHRateLimitStatus(""); blocked {
+				res.RateLimitResetAt = st.ResetAt
+			}
 			if err != nil {
-				res.Err = err.Error()
+				var isRLErr bool
+				if rlErr, ok := IsGHRateLimitError(err); ok {
+					res.RateLimitResetAt = rlErr.ResetAt
+					isRLErr = true
+				}
+				if prev, ok := lastIssues[repo]; ok && len(prev) > 0 && (!res.RateLimitResetAt.IsZero() || isRLErr) {
+					res.Issues = prev
+				} else {
+					res.Err = err.Error()
+				}
 			}
 			results = append(results, res)
 		}
@@ -428,7 +470,7 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 		_, _ = fmt.Fprint(out, RenderIssuesBoardWithWidth(results, time.Now(), detectPRBoardWidth()))
 	}
 
-	renderOnce()
+	renderOnce(false)
 	if once {
 		return
 	}
@@ -436,8 +478,8 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	keyCh := startKeyReader()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(JitteredInterval(interval, 0.15))
+	defer timer.Stop()
 
 	for {
 		select {
@@ -445,11 +487,18 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 			return
 		case k := <-keyCh:
 			if k == 'r' || k == 'R' {
-				renderOnce()
-				ticker.Reset(interval)
+				renderOnce(true)
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(JitteredInterval(interval, 0.15))
 			}
-		case <-ticker.C:
-			renderOnce()
+		case <-timer.C:
+			renderOnce(false)
+			timer.Reset(JitteredInterval(interval, 0.15))
 		}
 	}
 }

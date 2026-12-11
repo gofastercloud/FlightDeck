@@ -609,9 +609,9 @@ func MergeTreeCheck(ctx context.Context, workdir, baseOID, branchOID string) (Me
 
 // ParkedMQItem describes a downstream PR parked behind a pending human-approval PR.
 type ParkedMQItem struct {
-	Item          MQItem
-	BlockedByPRs  []int
-	OverlapPaths  []string
+	Item         MQItem
+	BlockedByPRs []int
+	OverlapPaths []string
 }
 
 // MQPartitionResult is the result of PartitionMQBatch.
@@ -943,11 +943,13 @@ func (r *GHAppMQRunner) CheckPR(ctx context.Context, workdir string, prNumber in
 	if err != nil {
 		return MQGHChecksFailed, "", err
 	}
-	pr, err := r.Client.GetPullRequest(ctx, owner, repo, prNumber)
+	// Always bypass TTL cache for merge-queue CI checks while still sending ETag If-None-Match.
+	checkCtx := WithGHForceRefresh(ctx)
+	pr, err := r.Client.GetPullRequest(checkCtx, owner, repo, prNumber)
 	if err != nil {
 		return MQGHChecksFailed, "", err
 	}
-	runs, err := r.Client.ListCheckRunsForRef(ctx, owner, repo, pr.HeadSHA)
+	runs, err := r.Client.ListCheckRunsForRef(checkCtx, owner, repo, pr.HeadSHA)
 	if err != nil {
 		return MQGHChecksFailed, "", err
 	}

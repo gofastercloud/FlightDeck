@@ -403,4 +403,30 @@ func TestRenderIssuesBoardWithWidth_MultiRepoAndDeduplication(t *testing.T) {
 			t.Fatalf("expected repo#N labels in output:\n%s", plain)
 		}
 	})
+
+	t.Run("RenderIssuesBoardWithWidth surfaces rate-limit banner with cached issues", func(t *testing.T) {
+		resetAt := time.Date(2026, 12, 11, 11, 15, 0, 0, time.Local)
+		out := RenderIssuesBoardWithWidth([]RepoIssues{
+			{
+				Repo:             "gofastercloud/bordersquirrel",
+				RateLimitResetAt: resetAt,
+				Issues: []IssueItem{
+					{
+						Number:    239,
+						Title:     "Reduce GitHub REST polling pressure",
+						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/239",
+						Labels:    []IssueLabel{{Name: "P0"}, {Name: "dispatched"}},
+						UpdatedAt: now.Add(-5 * time.Minute),
+					},
+				},
+			},
+		}, now, 100)
+		plain := stripTerminalEscapesForTest(out)
+		if !strings.Contains(plain, "rate-limited — resets 11:15") {
+			t.Fatalf("expected rate-limit banner in issues board:\n%s", plain)
+		}
+		if !strings.Contains(plain, "#239") || !strings.Contains(plain, "OPEN ISSUES (1)") {
+			t.Fatalf("expected cached issue #239 to remain visible:\n%s", plain)
+		}
+	})
 }

@@ -247,7 +247,7 @@ func Main(argv []string, version string) int {
 	case "prs":
 		fs := flag.NewFlagSet("prs", flag.ExitOnError)
 		once := fs.Bool("once", false, "render once and exit")
-		interval := fs.Duration("interval", 30*time.Second, "refresh interval")
+		interval := fs.Duration("interval", bsq.DefaultPRsPoll, "refresh interval")
 		projectFlag := fs.String("project", "", "project tag to aggregate repos across all project sessions")
 		var repoFlags stringSliceFlag
 		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
@@ -287,7 +287,7 @@ func Main(argv []string, version string) int {
 	case "issues":
 		fs := flag.NewFlagSet("issues", flag.ExitOnError)
 		once := fs.Bool("once", false, "render once and exit")
-		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to BSQ_ISSUES_POLL or 30s)")
+		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to BSQ_ISSUES_POLL or 90s)")
 		limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to BSQ_ISSUES_LIMIT or 50)")
 		projectFlag := fs.String("project", "", "project tag (defaults to current repo; combine with --all-repos to aggregate)")
 		allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
@@ -986,7 +986,7 @@ func fleetUsage() {
 
 Subcommands:
   status  Show cross-host fleet sessions (--project <X>, --json, --local-only, --verbose)
-  dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 5s, --quota-interval 60s, --once, --local-only)
+  dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 15s, --quota-interval 60s, --once, --local-only)
   send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
@@ -1076,9 +1076,14 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			fmt.Fprintln(stdout, string(data))
 			return 0
 		}
+		var rlReset time.Time
+		if st, blocked := bsq.CurrentGHRateLimitStatus(""); blocked {
+			rlReset = st.ResetAt
+		}
 		fmt.Fprint(stdout, bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
-			Verbose: *verbose,
-			Workdir: ".",
+			Verbose:          *verbose,
+			Workdir:          ".",
+			RateLimitResetAt: rlReset,
 		}))
 
 	case "retro":
@@ -1126,7 +1131,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to BSQ_PROJECT or bsq.env)")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend (agy or claude)")
-		interval := fs.Duration("interval", 5*time.Second, "refresh interval")
+		interval := fs.Duration("interval", bsq.DefaultFleetDashInterval, "refresh interval")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
@@ -1185,11 +1190,16 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			if quotaPoller != nil {
 				quota = quotaPoller.Snapshot()
 			}
+			var rlReset time.Time
+			if st, blocked := bsq.CurrentGHRateLimitStatus(""); blocked {
+				rlReset = st.ResetAt
+			}
 			out := bsq.RenderFleetDashWithOptions(report, bsq.FleetDashRenderOptions{
-				Width:   w,
-				Backend: backend,
-				Quota:   quota,
-				Workdir: ".",
+				Width:            w,
+				Backend:          backend,
+				Quota:            quota,
+				Workdir:          ".",
+				RateLimitResetAt: rlReset,
 			})
 			if !*once {
 				fmt.Print("\033[H\033[2J")
