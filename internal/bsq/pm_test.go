@@ -654,13 +654,57 @@ func TestDetectProjectRepos(t *testing.T) {
 }
 
 func TestRunUp_PMRequiresProject(t *testing.T) {
+	t.Setenv("BSQ_PROJECT", "")
 	t.Setenv("FLIGHTDECK_PROJECT", "")
+
+	tmpRoot := t.TempDir()
+	workdir := filepath.Join(tmpRoot, "my-app")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatalf("mkdir workdir: %v", err)
+	}
+	stateDir := t.TempDir()
+	homeDir := t.TempDir()
+	runner := &onboardFakeUpRunner{}
+	var out bytes.Buffer
+
+	if err := RunUp(UpOptions{
+		PM:       true,
+		Force:    true,
+		Workdir:  workdir,
+		StateDir: stateDir,
+		HomeDir:  homeDir,
+		Backend:  BackendAgy,
+		Runner:   runner,
+		LookPath: lookPathFor("rex", "agy"),
+		Stdout:   &out,
+		Getenv:   func(string) string { return "" },
+	}); err != nil {
+		t.Fatalf("RunUp default project derivation failed: %v", err)
+	}
+
+	metaMap := ReadSessionMetaDir(stateDir)
+	meta, ok := metaMap["BS-PM-my-app"]
+	if !ok {
+		t.Fatalf("expected BS-PM-my-app metadata, got %v", metaMap)
+	}
+	if meta.Project != "my-app" || meta.Role != "pm" {
+		t.Fatalf("unexpected SessionMeta: %+v", meta)
+	}
+
+	// Explicit invalid project name must still fail validation.
 	err := RunUp(UpOptions{
-		PM:      true,
-		Workdir: t.TempDir(),
+		PM:       true,
+		Project:  "../bad",
+		Workdir:  workdir,
+		StateDir: stateDir,
+		HomeDir:  homeDir,
+		Backend:  BackendAgy,
+		Runner:   runner,
+		LookPath: lookPathFor("rex", "agy"),
+		Getenv:   func(string) string { return "" },
 	})
 	if err == nil {
-		t.Fatal("expected error when --pm has no project")
+		t.Fatal("expected error when explicit project name is invalid")
 	}
 	if !strings.Contains(err.Error(), "project") {
 		t.Fatalf("unexpected error: %v", err)

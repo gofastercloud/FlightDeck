@@ -2,33 +2,34 @@
 // BorderSquirrel Rex + Chief of Staff workspace binary (Google Antigravity `agy`
 // default or Claude Code Agent Teams via `--backend claude`):
 //
-//   bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane BS-<repo> workspace (or tab in live BS-PM-<project>)
-//   bsq promote --project <X>          Convert live BS-<repo> session into a tab in BS-PM-<project>
-//   bsq dash                           Live agent & /swarm dashboard + Blinkt! driver
-//   bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
-//   bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
-//   bsq summary [N] [flags]            Executive summary of Shipped, In Flight, and Up Next
-//   bsq stats [flags]                  Delivery, Critic quality, code quality, and token rollups
-//   bsq tests [WORKDIR]                Auto-updating project test dashboard
-//   bsq review [flags] [-- CMD...]     Toggle minimisable floating review layer
-//   bsq clip [flags]                   Save, copy, or open unwrapped command snippet drawer
-//   bsq mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
-//   bsq ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
-//   bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
-//   bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
-//   bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
-//   bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
-//   bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
-//   bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
-//   bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
-//   bsq doctor [--backend agy|claude]  Verify local or remote BorderSquirrel environment & hooks
-//   bsq retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
-//   bsq version                        Print the bsq version
+//	bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane BS-<repo> workspace (or tab in live BS-PM-<project>)
+//	bsq promote --project <X>          Convert live BS-<repo> session into a tab in BS-PM-<project>
+//	bsq dash                           Live agent & /swarm dashboard + Blinkt! driver
+//	bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
+//	bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
+//	bsq summary [N] [flags]            Executive summary of Shipped, In Flight, and Up Next
+//	bsq stats [flags]                  Delivery, Critic quality, code quality, and token rollups
+//	bsq tests [WORKDIR]                Auto-updating project test dashboard
+//	bsq review [flags] [-- CMD...]     Toggle minimisable floating review layer
+//	bsq clip [flags]                   Save, copy, or open unwrapped command snippet drawer
+//	bsq mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
+//	bsq ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
+//	bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
+//	bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
+//	bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
+//	bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
+//	bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
+//	bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
+//	bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
+//	bsq doctor [--backend agy|claude]  Verify local or remote BorderSquirrel environment & hooks
+//	bsq retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
+//	bsq version                        Print the bsq version
 package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -40,8 +41,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 	"github.com/gofastercloud/bordersquirrel/internal/runtime"
 )
@@ -117,106 +118,62 @@ func Main(argv []string, version string) int {
 
 	switch sub {
 	case "up":
-		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", bsq.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default BS-<repo>, or BS-PM-<project> with --pm)")
-		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane BS-PM-<project> workspace, zero coding agents)")
-		standaloneFlag := fs.Bool("standalone", false, "create a standalone BS-<repo> session even when BS-PM-<project> is live on the same Rex host")
-		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
-		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
-		runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(nil, bsq.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
-		promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
-		acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
-		envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
-		authMethodFlag := fs.String("auth-method", "", "explicit ACP authenticate methodId (defaults to BSQ_ACP_AUTH_METHOD or auto gemini-api-key)")
-		thoughtLevelFlag := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
-		grantFlag := fs.String("grant", "", "optional path to signed worktree-grant.json for headless ACP")
-		maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
-		timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
-		autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
-		mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnvDual(nil, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval")
-		cosModel := fs.String("cos-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
-		ctoModel := fs.String("cto-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
-		workerModel := fs.String("worker-model", bsq.LookupEnvDual(nil, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
-		testCmd := fs.String("test-cmd", bsq.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
-		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
-		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
-		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
-		yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
-		_ = fs.Parse(args)
-
-		var backend bsq.Backend
-		if strings.TrimSpace(*backendFlag) != "" {
-			var err error
-			backend, err = bsq.ResolveBackend(*backendFlag)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
-				return 1
+		parsed, err := parseUpFlags(args, os.Getenv)
+		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
 			}
-		}
-		mergePolicy, err := bsq.ResolveMergePolicy(*mergePolicyFlag)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
-
-		rest := fs.Args()
-		workdir := "."
-		var repos []string
-		if len(rest) > 0 {
-			workdir = rest[0]
-			repos = rest[1:]
-		}
-		runtimeName, err := bsq.ResolveRuntime(*runtimeFlag, workdir, os.Getenv)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
-			return 1
-		}
-		if backend == bsq.BackendACP || (runtimeName == runtime.RuntimeHeadless && strings.TrimSpace(*promptFlag) != "") {
+		if parsed.Backend == bsq.BackendACP || (parsed.RuntimeName == runtime.RuntimeHeadless && strings.TrimSpace(parsed.Prompt) != "") {
 			return runHeadlessACP(context.Background(), headlessACPOptions{
-				Session:             *session,
-				Workdir:             workdir,
-				Model:               *cosModel,
-				ThoughtLevel:        *thoughtLevelFlag,
-				Prompt:              *promptFlag,
-				ACPCommand:          *acpCmdFlag,
-				EnvFile:             *envFileFlag,
-				GrantPath:           *grantFlag,
-				MaxParallelBuilders: *maxParallelBuildersFlag,
-				AuthMethodID:        *authMethodFlag,
-				Timeout:             *timeoutFlag,
-				AutoApprove:         *autoApproveFlag || *yoloFlag,
-				UseHeadlessPTY:      runtimeName == runtime.RuntimeHeadless,
+				Session:             parsed.Session,
+				Workdir:             parsed.Workdir,
+				Model:               parsed.CosModel,
+				ThoughtLevel:        parsed.ThoughtLevel,
+				Prompt:              parsed.Prompt,
+				ACPCommand:          parsed.ACPCmd,
+				EnvFile:             parsed.EnvFile,
+				GrantPath:           parsed.Grant,
+				MaxParallelBuilders: parsed.MaxParallelBuilders,
+				AuthMethodID:        parsed.AuthMethod,
+				Timeout:             parsed.Timeout,
+				AutoApprove:         parsed.AutoApprove || parsed.YOLO,
+				UseHeadlessPTY:      parsed.RuntimeName == runtime.RuntimeHeadless,
 				Getenv:              os.Getenv,
 			}, os.Stdout, os.Stderr)
 		}
-		project, err := bsq.ResolveProject(*projectFlag, workdir, os.Getenv)
+		project, err := bsq.ResolveProject(parsed.Project, parsed.Workdir, os.Getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
 		if err := bsq.RunUp(bsq.UpOptions{
-			Session:             *session,
+			Session:             parsed.Session,
 			Project:             project,
 			Role:                bsq.LookupEnvDual(nil, "FLIGHTDECK_ROLE"),
-			PM:                  *pmFlag,
-			Standalone:          *standaloneFlag,
-			Force:               *forceFlag,
-			Workdir:             workdir,
-			Repos:               repos,
-			Backend:             backend,
-			MergePolicy:         mergePolicy,
-			MaxParallelBuilders: *maxParallelBuildersFlag,
-			YOLO:                *yoloFlag,
-			CosModel:    *cosModel,
-			CtoModel:    *ctoModel,
-			WorkerModel: *workerModel,
-			TestCmd:     *testCmd,
-			BlinktAddr:  *blinktAddr,
-			OrgPackDir:  strings.TrimSpace(*orgPackFlag),
-			Acorn:       strings.TrimSpace(*acornFlag),
+			PM:                  parsed.PM,
+			Standalone:          parsed.Standalone,
+			Force:               parsed.Force,
+			Refresh:             parsed.Refresh,
+			Member:              parsed.Member,
+			BinaryVersion:       version,
+			Workdir:             parsed.Workdir,
+			Repos:               parsed.Repos,
+			Backend:             parsed.Backend,
+			MergePolicy:         parsed.MergePolicy,
+			MaxParallelBuilders: parsed.MaxParallelBuilders,
+			YOLO:                parsed.YOLO,
+			CosModel:            parsed.CosModel,
+			CtoModel:            parsed.CtoModel,
+			WorkerModel:         parsed.WorkerModel,
+			TestCmd:             parsed.TestCmd,
+			BlinktAddr:          parsed.BlinktAddr,
+			OrgPackDir:          parsed.OrgPackDir,
+			Acorn:               parsed.Acorn,
 		}); err != nil {
-			fmt.Fprintf(os.Stderr, "flightdeck up: %v\n", err)
+			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
 
@@ -226,7 +183,7 @@ func Main(argv []string, version string) int {
 	case "dash":
 		fs := flag.NewFlagSet("dash", flag.ExitOnError)
 		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "FlightDeck session label")
-		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy or claude")
 		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
@@ -373,7 +330,7 @@ func Main(argv []string, version string) int {
 		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
 		cmdOverride := fs.String("cmd", bsq.LookupEnvDual(nil, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
-		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via FLIGHTDECK_TEST_TIMEOUT, .flightdeck.env, or platform default)")
+		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via FLIGHTDECK_TEST_TIMEOUT, bsq.env, or platform default)")
 		_ = fs.Parse(args)
 
 		workdir := strings.TrimSpace(*workdirFlag)
@@ -594,7 +551,7 @@ func Main(argv []string, version string) int {
 		fs := flag.NewFlagSet("promote", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "target project name (required)")
 		sessionFlag := fs.String("session", "", "source BS-<repo> (or legacy FD-<repo>) Rex session name (defaults to FLIGHTDECK_SESSION or current repo)")
-		workdirFlag := fs.String("workdir", "", "repository working directory for .flightdeck.env (defaults to session workspace or current directory)")
+		workdirFlag := fs.String("workdir", "", "repository working directory for bsq.env (defaults to session workspace or current directory)")
 		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
 		_ = fs.Parse(args)
 
@@ -950,7 +907,7 @@ func runFleetCmd(args []string) int {
 	switch sub {
 	case "status":
 		fs := flag.NewFlagSet("fleet status", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		jsonOut := fs.Bool("json", false, "output FleetReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		verbose := fs.Bool("verbose", false, "show test failure context and age in TESTS column")
@@ -981,7 +938,7 @@ func runFleetCmd(args []string) int {
 
 	case "retro":
 		fs := flag.NewFlagSet("fleet retro", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		lastFlag := fs.Int("last", 3, "number of recent swarms per session to include")
 		jsonOut := fs.Bool("json", false, "output FleetRetroReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
@@ -994,7 +951,7 @@ func runFleetCmd(args []string) int {
 			return 1
 		}
 		if project == "" {
-			fmt.Fprintln(os.Stderr, "flightdeck fleet retro: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			fmt.Fprintln(os.Stderr, "flightdeck fleet retro: project is required (--project, FLIGHTDECK_PROJECT, or bsq.env)")
 			return 1
 		}
 		report, err := bsq.CollectFleetRetro(bsq.FleetRetroOptions{
@@ -1022,7 +979,7 @@ func runFleetCmd(args []string) int {
 
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "filter by project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend (agy or claude)")
 		interval := fs.Duration("interval", 5*time.Second, "refresh interval")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
@@ -1110,7 +1067,7 @@ func runFleetCmd(args []string) int {
 
 	case "send":
 		fs := flag.NewFlagSet("fleet send", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		hostFlag := fs.String("host", "", "disambiguate target Rex host")
 		directFlag := fs.Bool("direct", false, "inject directly into the target orchestrator terminal instead of the Fleet Board")
 		wakeFlag := fs.Bool("wake", false, "post to Fleet Board and force wake-up injection even if working or non-dispatch")
@@ -1154,7 +1111,7 @@ func runFleetCmd(args []string) int {
 
 	case "post":
 		fs := flag.NewFlagSet("fleet post", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		toFlag := fs.String("to", "@all", "target session name or @all")
 		_ = fs.Parse(rest)
 
@@ -1169,7 +1126,7 @@ func runFleetCmd(args []string) int {
 			return 1
 		}
 		if project == "" {
-			fmt.Fprintln(os.Stderr, "flightdeck fleet post: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			fmt.Fprintln(os.Stderr, "flightdeck fleet post: project is required (--project, FLIGHTDECK_PROJECT, or bsq.env)")
 			return 1
 		}
 		from := bsq.ResolveSessionEnv(os.Getenv)
@@ -1186,7 +1143,7 @@ func runFleetCmd(args []string) int {
 
 	case "read":
 		fs := flag.NewFlagSet("fleet read", flag.ExitOnError)
-		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+		projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 		sinceFlag := fs.Int64("since", 0, "return messages with seq > N")
 		unreadFlag := fs.Bool("unread", false, "return only unread messages for FLIGHTDECK_SESSION (or @all)")
 		markReadFlag := fs.Bool("mark-read", false, "advance the per-session read cursor when --unread is set")
@@ -1199,7 +1156,7 @@ func runFleetCmd(args []string) int {
 			return 1
 		}
 		if project == "" {
-			fmt.Fprintln(os.Stderr, "flightdeck fleet read: project is required (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+			fmt.Fprintln(os.Stderr, "flightdeck fleet read: project is required (--project, FLIGHTDECK_PROJECT, or bsq.env)")
 			return 1
 		}
 		var msgs []bsq.FleetBoardMessage
@@ -1407,7 +1364,7 @@ func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 	fs := flag.NewFlagSet("fleet board", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
+	projectFlag := fs.String("project", "", "required project tag (defaults to FLIGHTDECK_PROJECT or bsq.env)")
 	drawerFlag := fs.Bool("drawer", false, "open or toggle the floating Rex Fleet Board drawer")
 	closeFlag := fs.Bool("close", false, "close the floating Rex Fleet Board drawer")
 	limitFlag := fs.Int("limit", 50, "maximum number of recent messages to display")
@@ -1450,4 +1407,170 @@ func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return 1
 	}
 	return 0
+}
+
+type parsedUpFlags struct {
+	Session             string
+	Project             string
+	PM                  bool
+	Standalone          bool
+	Force               bool
+	Refresh             bool
+	Member              string
+	Backend             bsq.Backend
+	RuntimeName         string
+	Prompt              string
+	ACPCmd              string
+	EnvFile             string
+	AuthMethod          string
+	ThoughtLevel        string
+	Grant               string
+	MaxParallelBuilders int
+	Timeout             time.Duration
+	AutoApprove         bool
+	MergePolicy         bsq.MergePolicy
+	CosModel            string
+	CtoModel            string
+	WorkerModel         string
+	TestCmd             string
+	BlinktAddr          string
+	OrgPackDir          string
+	Acorn               string
+	YOLO                bool
+	Workdir             string
+	Repos               []string
+}
+
+func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	session := fs.String("session", bsq.ResolveUpSessionEnv(getenv), "override Rex session name (default BS-PM-<project>, or BS-<repo> with --standalone)")
+	projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to BSQ_PROJECT / FLIGHTDECK_PROJECT or bsq.env)")
+	pmFlag := fs.Bool("pm", true, "launch Pure PM mode (BS-PM-<project> workspace + codified team tabs, zero coding agents)")
+	standaloneFlag := fs.Bool("standalone", false, "create a standalone BS-<repo> session without a PM")
+	forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
+	refreshFlag := fs.Bool("refresh", false, "safely bounce non-agent TUI panes (fleet/prs/issues/agents/tests) without disrupting active orchestrator panes")
+	memberFlag := fs.String("member", "", "summon a codified team roster member (including on_demand specialists) into BS-PM-<project>")
+	backendFlag := fs.String("backend", bsq.LookupEnvDual(getenv, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
+	runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(getenv, bsq.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
+	promptFlag := fs.String("prompt", "", "prompt text when running --runtime headless --backend acp")
+	acpCmdFlag := fs.String("acp-cmd", "", "override ACP subprocess command (defaults to BSQ_ACP_COMMAND or 'opencode acp')")
+	envFileFlag := fs.String("env-file", "", "optional 0600 env file injected only into ACP subprocess env")
+	authMethodFlag := fs.String("auth-method", "", "explicit ACP authenticate methodId (defaults to BSQ_ACP_AUTH_METHOD or auto gemini-api-key)")
+	thoughtLevelFlag := fs.String("thought-level", "", "ACP thought level: low, medium, high, or xhigh (defaults to BSQ_ACP_THOUGHT_LEVEL)")
+	grantFlag := fs.String("grant", "", "optional path to signed worktree-grant.json for headless ACP")
+	maxParallelBuildersFlag := fs.Int("max-parallel-builders", 0, "maximum parallel builder workers (defaults to BSQ_MAX_PARALLEL_BUILDERS or 2)")
+	timeoutFlag := fs.Duration("timeout", 0, "ACP execution timeout (defaults to BSQ_ACP_TIMEOUT or 5m)")
+	autoApproveFlag := fs.Bool("auto-approve", false, "auto-approve in-scope ACP tool permissions")
+	mergePolicyFlag := fs.String("merge-policy", bsq.LookupEnvDual(getenv, "FLIGHTDECK_MERGE_POLICY"), "CTO PR merge policy: auto, ci-green, or human-approval")
+	cosModel := fs.String("cos-model", bsq.LookupEnvDual(getenv, "FLIGHTDECK_COS_MODEL"), "model for interactive Chief of Staff pane")
+	ctoModel := fs.String("cto-model", bsq.LookupEnvDual(getenv, "FLIGHTDECK_CTO_MODEL"), "model for persistent CTO /swarm worker")
+	workerModel := fs.String("worker-model", bsq.LookupEnvDual(getenv, "FLIGHTDECK_WORKER_MODEL"), "default model for /swarm builder workers")
+	testCmd := fs.String("test-cmd", bsq.LookupEnvDual(getenv, "FLIGHTDECK_TEST_CMD"), "override auto-detected test command")
+	blinktAddr := fs.String("blinkt-addr", getenv("BLINKT_ADDR"), "Blinkt control API address")
+	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+	acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
+	yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(getenv), "enable YOLO mode (auto-approve, fast PRs, zero escalations; keeps destructive-git & secrets safety floor)")
+
+	if err := fs.Parse(args); err != nil {
+		return parsedUpFlags{}, err
+	}
+
+	explicit := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		explicit[f.Name] = true
+	})
+
+	rest := fs.Args()
+	workdir := "."
+	var repos []string
+	if len(rest) > 0 {
+		workdir = rest[0]
+		repos = rest[1:]
+	}
+
+	member := strings.TrimSpace(*memberFlag)
+	pmExplicit := explicit["pm"]
+	standaloneExplicit := explicit["standalone"]
+
+	if pmExplicit && *pmFlag && standaloneExplicit && *standaloneFlag {
+		return parsedUpFlags{}, errors.New("cannot combine --pm=true and --standalone")
+	}
+	if member != "" {
+		if *standaloneFlag {
+			return parsedUpFlags{}, errors.New("cannot combine --member with --standalone")
+		}
+		if pmExplicit && !*pmFlag {
+			return parsedUpFlags{}, errors.New("cannot combine --member with --pm=false")
+		}
+	}
+
+	pm := *pmFlag
+	standalone := *standaloneFlag
+	if *standaloneFlag {
+		pm = false
+		standalone = true
+	} else if pmExplicit && !*pmFlag {
+		pm = false
+		if !standaloneExplicit {
+			standalone = true
+		}
+	} else if !pmExplicit && !standaloneExplicit && member == "" {
+		if bsq.ResolveBoolConfig(nil, workdir, "BSQ_UP_STANDALONE", false, getenv) ||
+			bsq.ResolveBoolConfig(nil, workdir, bsq.EnvUpStandalone, bsq.DefaultUpStandalone, getenv) {
+			pm = false
+			standalone = true
+		}
+	}
+
+	var backend bsq.Backend
+	if strings.TrimSpace(*backendFlag) != "" {
+		var err error
+		backend, err = bsq.ResolveBackend(*backendFlag)
+		if err != nil {
+			return parsedUpFlags{}, err
+		}
+	}
+	mergePolicy, err := bsq.ResolveMergePolicy(*mergePolicyFlag)
+	if err != nil {
+		return parsedUpFlags{}, err
+	}
+	runtimeName, err := bsq.ResolveRuntime(*runtimeFlag, workdir, getenv)
+	if err != nil {
+		return parsedUpFlags{}, err
+	}
+
+	return parsedUpFlags{
+		Session:             *session,
+		Project:             *projectFlag,
+		PM:                  pm,
+		Standalone:          standalone,
+		Force:               *forceFlag,
+		Refresh:             *refreshFlag,
+		Member:              member,
+		Backend:             backend,
+		RuntimeName:         runtimeName,
+		Prompt:              *promptFlag,
+		ACPCmd:              *acpCmdFlag,
+		EnvFile:             *envFileFlag,
+		AuthMethod:          *authMethodFlag,
+		ThoughtLevel:        *thoughtLevelFlag,
+		Grant:               *grantFlag,
+		MaxParallelBuilders: *maxParallelBuildersFlag,
+		Timeout:             *timeoutFlag,
+		AutoApprove:         *autoApproveFlag,
+		MergePolicy:         mergePolicy,
+		CosModel:            *cosModel,
+		CtoModel:            *ctoModel,
+		WorkerModel:         *workerModel,
+		TestCmd:             *testCmd,
+		BlinktAddr:          *blinktAddr,
+		OrgPackDir:          strings.TrimSpace(*orgPackFlag),
+		Acorn:               strings.TrimSpace(*acornFlag),
+		YOLO:                *yoloFlag,
+		Workdir:             workdir,
+		Repos:               repos,
+	}, nil
 }
