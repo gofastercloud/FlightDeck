@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,13 +124,28 @@ func writeSessionMetaToDir(dir string, meta SessionMeta) error {
 // returning a map keyed by session name. Missing directories or malformed files
 // are ignored gracefully.
 func ReadSessionMetaDir(dir string) map[string]SessionMeta {
+	out, err := ReadSessionMetaDirErr(dir)
+	if err != nil || out == nil {
+		return make(map[string]SessionMeta)
+	}
+	return out
+}
+
+// ReadSessionMetaDirErr reads all *.json session metadata files from dir,
+// returning a map keyed by session name. Missing directories (ENOENT) return an
+// empty map with nil error; permission or other directory-read errors are
+// returned explicitly.
+func ReadSessionMetaDirErr(dir string) (map[string]SessionMeta, error) {
 	out := make(map[string]SessionMeta)
 	if dir == "" {
-		return out
+		return out, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return out
+		if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
+			return out, nil
+		}
+		return nil, fmt.Errorf("read session metadata dir %s: %w", dir, err)
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
@@ -137,6 +153,9 @@ func ReadSessionMetaDir(dir string) map[string]SessionMeta {
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
+			if IsPermissionError(err) {
+				return nil, fmt.Errorf("read session metadata %s: %w", entry.Name(), err)
+			}
 			continue
 		}
 		var meta SessionMeta
@@ -150,7 +169,7 @@ func ReadSessionMetaDir(dir string) map[string]SessionMeta {
 		}
 		out[key] = meta
 	}
-	return out
+	return out, nil
 }
 
 // RexSessionInfo represents a single session returned by `rex ls --json`.
@@ -599,11 +618,37 @@ type UnreachableHost struct {
 
 // FleetReport aggregates discovered FlightDeck sessions across local and remote hosts.
 type FleetReport struct {
-	Project          string            `json:"project,omitempty"`
-	GeneratedAt      time.Time         `json:"generated_at"`
-	Sessions         []FleetSession    `json:"sessions"`
-	UnreachableHosts []UnreachableHost `json:"unreachable_hosts,omitempty"`
-	Warnings         []string          `json:"warnings,omitempty"`
+	Project              string            `json:"project,omitempty"`
+	GeneratedAt          time.Time         `json:"generated_at"`
+	Sessions             []FleetSession    `json:"sessions"`
+	UnreachableHosts     []UnreachableHost `json:"unreachable_hosts,omitempty"`
+	Warnings             []string          `json:"warnings,omitempty"`
+	LocalPermissionError string            `json:"local_permission_error,omitempty"`
+	localErr             error
+}
+
+// LocalError returns an error when local fleet discovery was blocked by
+// filesystem or socket permissions.
+func (r FleetReport) LocalError() error {
+	if r.localErr != nil {
+		return r.localErr
+	}
+	if strings.TrimSpace(r.LocalPermissionError) != "" {
+		return errors.New(r.LocalPermissionError)
+	}
+	return nil
+}
+
+func (r *FleetReport) recordLocalError(err error) {
+	if err == nil {
+		return
+	}
+	if r.localErr == nil {
+		r.localErr = err
+	}
+	if r.LocalPermissionError == "" {
+		r.LocalPermissionError = err.Error()
+	}
 }
 
 // FleetOptions configures DiscoverFleet.
@@ -646,10 +691,14 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 	if !opts.LocalOnly {
 		remoteHosts, err := runner.ListHosts()
 		if err != nil {
-			report.UnreachableHosts = append(report.UnreachableHosts, UnreachableHost{
-				Host:  "hosts",
-				Error: err.Error(),
-			})
+			if IsPermissionError(err) {
+				report.recordLocalError(err)
+			} else {
+				report.UnreachableHosts = append(report.UnreachableHosts, UnreachableHost{
+					Host:  "hosts",
+					Error: err.Error(),
+				})
+			}
 		} else {
 			for _, h := range remoteHosts {
 				if h != "" && h != "local" {
@@ -663,6 +712,7 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 		sessions    []FleetSession
 		warnings    []string
 		unreachable *UnreachableHost
+		localErr    error
 	}
 
 	results := make([]hostResult, len(hosts))
@@ -677,6 +727,10 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 			defer func() { <-sem }()
 			sessions, warnings, err := discoverHostSessions(h, runner, stateDir, brainDir, claudeDir)
 			if err != nil {
+				if h == "local" && IsPermissionError(err) {
+					results[i] = hostResult{localErr: err}
+					return
+				}
 				results[i] = hostResult{
 					unreachable: &UnreachableHost{Host: h, Error: err.Error()},
 				}
@@ -688,6 +742,9 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 	wg.Wait()
 
 	for _, res := range results {
+		if res.localErr != nil {
+			report.recordLocalError(res.localErr)
+		}
 		if res.unreachable != nil {
 			report.UnreachableHosts = append(report.UnreachableHosts, *res.unreachable)
 		}
@@ -749,7 +806,10 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 	var remoteUnread map[string]int
 	var warnings []string
 	if host == "local" {
-		metaMap = ReadSessionMetaDir(stateDir)
+		metaMap, err = ReadSessionMetaDirErr(stateDir)
+		if err != nil {
+			return nil, nil, err
+		}
 	} else if prober, ok := runner.(RemoteDiscoveryProber); ok {
 		disc, err := prober.ProbeRemoteHost(host, fdSessions)
 		if err != nil {
@@ -771,9 +831,15 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 	out := make([]FleetSession, 0, len(fdSessions))
 	for _, rs := range fdSessions {
 		view, viewErr := runner.SessionView(host, rs.Label)
+		if host == "local" && viewErr != nil && IsPermissionError(viewErr) {
+			return nil, nil, viewErr
+		}
 		if viewErr == nil && len(view.Windows) > 1 {
 			for winIdx := range view.Windows {
-				fs := discoverWindowSession(host, rs, view, winIdx, metaMap, remoteUnread, runner, brainDir, claudeDir)
+				fs, err := discoverWindowSession(host, rs, view, winIdx, metaMap, remoteUnread, runner, brainDir, claudeDir)
+				if err != nil {
+					return nil, nil, err
+				}
 				persistDiscoveredSessionMeta(host, stateDir, metaMap, fs)
 				out = append(out, fs)
 			}
@@ -797,7 +863,10 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 				}
 			}
 		}
-		fs := buildDiscoveredFleetSession(host, rs, rs.Label, "", winID, winLabel, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, "prs")
+		fs, err := buildDiscoveredFleetSession(host, rs, rs.Label, "", winID, winLabel, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, "prs")
+		if err != nil {
+			return nil, nil, err
+		}
 		persistDiscoveredSessionMeta(host, stateDir, metaMap, fs)
 		out = append(out, fs)
 	}
@@ -822,7 +891,7 @@ func discoverWindowSession(
 	remoteUnread map[string]int,
 	runner FleetRunner,
 	brainDir, claudeDir string,
-) FleetSession {
+) (FleetSession, error) {
 	win := view.Windows[winIdx]
 	blocks := map[string]string{}
 	for _, layer := range win.Layers {
@@ -839,7 +908,10 @@ func discoverWindowSession(
 		parentSession = rs.Label
 	}
 	prsTarget := blocks["prs"]
-	fs := buildDiscoveredFleetSession(host, rs, memberSession, parentSession, win.WindowID, win.Label, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, prsTarget)
+	fs, err := buildDiscoveredFleetSession(host, rs, memberSession, parentSession, win.WindowID, win.Label, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, prsTarget)
+	if err != nil {
+		return FleetSession{}, err
+	}
 	if parentSession != "" && fs.Project == "" {
 		if proj, ok := TrimPMSessionPrefix(rs.Label); ok {
 			fs.Project = proj
@@ -848,7 +920,7 @@ func discoverWindowSession(
 	if parentSession == "" && (fs.Role == "" || fs.Role == "orchestrator") && (hasPMBlocks || IsPMSessionName(rs.Label)) {
 		fs.Role = "pm"
 	}
-	return fs
+	return fs, nil
 }
 
 func persistDiscoveredSessionMeta(host, stateDir string, metaMap map[string]SessionMeta, fs FleetSession) {
@@ -916,7 +988,7 @@ func buildDiscoveredFleetSession(
 	remoteUnread map[string]int,
 	runner FleetRunner,
 	brainDir, claudeDir, prsTarget string,
-) FleetSession {
+) (FleetSession, error) {
 	fs := FleetSession{
 		Host:                host,
 		Session:             memberSession,
@@ -960,7 +1032,12 @@ func buildDiscoveredFleetSession(
 	if host == "local" {
 		enrichLocalSession(&fs, backend, brainDir, claudeDir)
 		if fs.Project != "" {
-			if unread, err := ReadUnreadFleetMessages(fs.Project, fs.Session, false); err == nil {
+			unread, err := ReadUnreadFleetMessages(fs.Project, fs.Session, false)
+			if err != nil {
+				if IsPermissionError(err) {
+					return FleetSession{}, err
+				}
+			} else {
 				fs.UnreadMessages = len(unread)
 			}
 		}
@@ -1008,7 +1085,7 @@ func buildDiscoveredFleetSession(
 	if fs.State == "" {
 		fs.State = "idle"
 	}
-	return fs
+	return fs, nil
 }
 
 func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
@@ -2063,6 +2140,9 @@ func FleetSend(opts FleetSendOptions) error {
 		Runner:    runner,
 		StateDir:  opts.StateDir,
 	})
+	if err := report.LocalError(); err != nil {
+		return err
+	}
 
 	var matches []FleetSession
 	for _, s := range report.Sessions {

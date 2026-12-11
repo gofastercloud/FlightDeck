@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -464,5 +466,54 @@ func TestReadUnreadFleetMessages_MixedPMCompatibility(t *testing.T) {
 	}
 	if len(coreMsgs) != 1 || coreMsgs[0].To != "BS-Core" {
 		t.Fatalf("expected 1 message for BS-Core, got %+v", coreMsgs)
+	}
+}
+
+func TestFleetBoard_ENOENTvsPermissionError(t *testing.T) {
+	// ENOENT on board and cursor returns empty slice cleanly.
+	missingDir := filepath.Join(t.TempDir(), "missing-boards")
+	msgs, err := readFleetMessagesInDir(missingDir, "demo", 0, "")
+	if err != nil {
+		t.Fatalf("readFleetMessagesInDir(ENOENT) error = %v, want nil", err)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("readFleetMessagesInDir(ENOENT) len = %d, want 0", len(msgs))
+	}
+	unread, err := readUnreadFleetMessagesInDir(missingDir, "demo", "BS-core", false)
+	if err != nil {
+		t.Fatalf("readUnreadFleetMessagesInDir(ENOENT) error = %v, want nil", err)
+	}
+	if len(unread) != 0 {
+		t.Fatalf("readUnreadFleetMessagesInDir(ENOENT) len = %d, want 0", len(unread))
+	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("skipping chmod 000 test as root")
+	}
+
+	// Unreadable board file returns permission error instead of empty slice.
+	boardsDir := t.TempDir()
+	if _, err := appendFleetMessageInDir(boardsDir, "demo", "BS-PM-demo", "BS-core", "hi"); err != nil {
+		t.Fatalf("appendFleetMessageInDir: %v", err)
+	}
+	boardPath := FleetBoardPath(boardsDir, "demo")
+	if err := os.Chmod(boardPath, 0o000); err != nil {
+		t.Fatalf("chmod board 000: %v", err)
+	}
+	defer os.Chmod(boardPath, 0o644)
+
+	if _, err := readFleetMessagesInDir(boardsDir, "demo", 0, ""); err == nil || !IsPermissionError(err) {
+		t.Fatalf("readFleetMessagesInDir(EACCES) = %v, want permission error", err)
+	}
+	if _, err := readUnreadFleetMessagesInDir(boardsDir, "demo", "BS-core", false); err == nil || !IsPermissionError(err) {
+		t.Fatalf("readUnreadFleetMessagesInDir(EACCES) = %v, want permission error", err)
+	}
+	var out strings.Builder
+	if err := RunFleetBoard(FleetBoardOptions{
+		Project:  "demo",
+		StateDir: boardsDir,
+		Out:      &out,
+	}); err == nil || !IsPermissionError(err) {
+		t.Fatalf("RunFleetBoard(EACCES) = %v, want permission error", err)
 	}
 }
