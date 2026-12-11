@@ -358,11 +358,12 @@ func TestEnsurePMRulesAndClaudePMRules(t *testing.T) {
 		"flightdeck fleet send",
 		"GitHub Issues Roadmap & Backlog",
 		"Per-Repo Issue Sovereignty",
-		"gh issue ... -R <owner>/<repo>",
+		"bsq gh",
+		"bsq gh issue ... -R <owner>/<repo>",
 		"NEVER** store private-repo roadmap items",
 		"Full issue-tracking autonomy (without asking)",
-		"gh issue",
-		"gh label",
+		"bsq gh issue",
+		"bsq gh label",
 		"repos/<owner>/<repo>/milestones",
 		"without asking the human",
 		"roadmap",
@@ -882,5 +883,50 @@ func TestPMMixedVisibilityHookWarning(t *testing.T) {
 	}
 	if got := pmMixedVisibilityHookWarning("alpha", env, offlineDeps); got != "" {
 		t.Fatalf("expected empty warning when offline, got %q", got)
+	}
+}
+
+func TestDefaultRepoVisibilityFetcher(t *testing.T) {
+	binDir := t.TempDir()
+	fakeGH := filepath.Join(binDir, "gh")
+	script := `#!/bin/sh
+set -eu
+if [ "${1:-}" = "repo" ] && [ "${2:-}" = "view" ]; then
+  if [ "${3:-}" = "org/private-repo" ]; then
+    printf '{"isPrivate":true}\n'
+    exit 0
+  fi
+  printf '{"isPrivate":false}\n'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeGH, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BSQ_GH_APP_ID", "")
+	t.Setenv("BSQ_GH_APP_INSTALLATION_ID", "")
+	t.Setenv("BSQ_GH_APP_PRIVATE_KEY_PATH", "")
+	t.Setenv("BSQ_GH_APP_CONFIG_DIR", t.TempDir())
+	t.Setenv("FLIGHTDECK_GH_APP_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	fetcher := DefaultRepoVisibilityFetcher(t.TempDir())
+	priv, err := fetcher(context.Background(), "org/private-repo")
+	if err != nil {
+		t.Fatalf("private repo fetch error: %v", err)
+	}
+	if !priv {
+		t.Fatalf("expected private=true, got false")
+	}
+
+	pub, err := fetcher(context.Background(), "org/public-repo")
+	if err != nil {
+		t.Fatalf("public repo fetch error: %v", err)
+	}
+	if pub {
+		t.Fatalf("expected private=false, got true")
 	}
 }

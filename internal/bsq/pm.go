@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -227,10 +226,10 @@ Coordinate work exclusively across the project's active FlightDeck sessions usin
 - ` + "`flightdeck fleet board`" + ` (or leader ` + "`b`" + `) — inspect the PM <-> CoS Fleet Board anytime.
 - ` + "`flightdeck fleet retro --project $FLIGHTDECK_PROJECT`" + ` — run a unified cross-project retro across all CoS sessions on demand or at milestone close.
 
-## GitHub Issues Roadmap & Backlog (` + "`gh issue`" + `) — Per-Repo Issue Sovereignty
-Every repository owns its own GitHub Issues and Milestones (surviving PM restarts and context compaction):
-- **Per-Repo Issue Sovereignty (hard guardrail):** Always create, update, label, milestone, comment on, and close issues inside the repository they belong to (` + "`gh issue ... -R <owner>/<repo>`" + `). **NEVER** store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones.
-- **Full issue-tracking autonomy (without asking):** You have full autonomy to create, update, label (` + "`gh label`" + `), milestone (` + "`gh api`" + ` on ` + "`repos/<owner>/<repo>/milestones`" + `), comment on, and close GitHub issues (` + "`gh issue`" + `) within each owning repository without asking the human. Keep issue hygiene autonomous at all times — only dispatching the next Milestone or wave requires human confirmation in normal mode.
+## GitHub Issues Roadmap & Backlog (` + "`bsq gh issue`" + `) — Per-Repo Issue Sovereignty
+Every repository owns its own GitHub Issues and Milestones (surviving PM restarts and context compaction). Always prefer ` + "`bsq gh`" + ` for GitHub CLI operations (it mints scoped GitHub App tokens when configured and falls back cleanly to local ` + "`gh`" + ` auth when unconfigured):
+- **Per-Repo Issue Sovereignty (hard guardrail):** Always create, update, label, milestone, comment on, and close issues inside the repository they belong to (` + "`bsq gh issue ... -R <owner>/<repo>`" + `). **NEVER** store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones.
+- **Full issue-tracking autonomy (without asking):** You have full autonomy to create, update, label (` + "`bsq gh label`" + `), milestone (` + "`bsq gh api`" + ` on ` + "`repos/<owner>/<repo>/milestones`" + `), comment on, and close GitHub issues (` + "`bsq gh issue`" + `) within each owning repository without asking the human. Keep issue hygiene autonomous at all times — only dispatching the next Milestone or wave requires human confirmation in normal mode.
 - **Standard minimal labels:** ` + "`roadmap`" + ` (with GitHub Milestones for release grouping), priority (` + "`P0`" + ` / ` + "`P1`" + ` / ` + "`P2`" + `), target module (` + "`mod:<repo>`" + `), and lifecycle state (` + "`ready`" + ` → ` + "`dispatched`" + ` → ` + "`blocked`" + `).
 - **Dispatch loop:** Once dependencies are met, flip the issue to ` + "`dispatched`" + `, send the issue URL and acceptance criteria to the target repo's CoS via ` + "`flightdeck fleet send`" + `, and link the resulting PR or tag before closing the owning repo's issue.
 
@@ -256,7 +255,6 @@ func EnsurePMRules(home string) (string, error) {
 	}
 	return p, nil
 }
-
 
 // RepoVisibilityFetcher resolves whether a GitHub repository (owner/repo) is private.
 type RepoVisibilityFetcher func(ctx context.Context, repo string) (bool, error)
@@ -293,14 +291,13 @@ func DefaultRepoVisibilityFetcher(workdir string) RepoVisibilityFetcher {
 				}
 			}
 		}
-		cmd := exec.CommandContext(ctx, "gh", "repo", "view", repo, "--json", "isPrivate")
-		out, err := cmd.CombinedOutput()
+		out, err := RunGHOutput(ctx, GHExecOptions{
+			Workdir: workdir,
+			Role:    "pm",
+			Repos:   []string{repo},
+		}, "repo", "view", repo, "--json", "isPrivate")
 		if err != nil {
-			msg := strings.TrimSpace(string(out))
-			if msg == "" {
-				msg = err.Error()
-			}
-			return false, errors.New(msg)
+			return false, err
 		}
 		var payload struct {
 			IsPrivate bool `json:"isPrivate"`
