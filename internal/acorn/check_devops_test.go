@@ -128,7 +128,7 @@ func TestCheckDevOpsFindings(t *testing.T) {
 
 		dir := t.TempDir()
 		if err := os.Symlink(outsideFile, filepath.Join(dir, "escape.tf")); err != nil {
-			t.Skipf("symlink not supported: %v", err)
+			t.Skipf("symlink not supported (#281): %v", err)
 		}
 		if _, err := CheckDevOps(dir); err == nil || !strings.Contains(err.Error(), "escapes repo root") {
 			t.Fatalf("expected symlink escape error, got %v", err)
@@ -183,7 +183,7 @@ func TestCheckDevOps_SkipsAgentsAndClaudeSkillSymlinks(t *testing.T) {
 			t.Fatalf("mkdir %s: %v", skillsDir, err)
 		}
 		if err := os.Symlink(outsideSkill, filepath.Join(skillsDir, "agentic-threat-model")); err != nil {
-			t.Skipf("symlink not supported: %v", err)
+			t.Skipf("symlink not supported (#281): %v", err)
 		}
 	}
 

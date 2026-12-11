@@ -189,7 +189,7 @@ func TestStartPreviewCommand_EphemeralPortAndPGIDCleanup(t *testing.T) {
 	// Start a minimal HTTP responder using python3 or sh/nc? Skip if python3 unavailable.
 	pyPath, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python3 unavailable; skipping live preview server PGID test")
+		t.Skip("python3 unavailable; skipping live preview server PGID test (#281)")
 	}
 	_ = pyPath
 

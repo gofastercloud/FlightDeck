@@ -285,7 +285,7 @@ func containsArg(args []string, target string) bool {
 
 func TestHeadlessPTYDriver_Linux(t *testing.T) {
 	if goruntime.GOOS != "linux" {
-		t.Skip("linux /dev/ptmx integration test")
+		t.Skip("linux /dev/ptmx integration test (#281)")
 	}
 
 	drv, err := NewHeadlessPTYDriver(HeadlessOptions{})

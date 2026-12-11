@@ -205,7 +205,7 @@ Valid markdown body.
 
 	symlinkPath := filepath.Join(repo, "docs", "decisions", "adr", "ADR-0009-escape.md")
 	if err := os.Symlink(outsideFile, symlinkPath); err != nil {
-		t.Skipf("symlinks unsupported in this environment: %v", err)
+		t.Skipf("symlinks unsupported in this environment (#281): %v", err)
 	}
 
 	srv := NewServer(Config{
