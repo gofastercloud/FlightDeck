@@ -390,7 +390,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 	ts := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
 	wantText := "## Plan\n\nRun `go test ./...` without wrapping."
 	transcript := strings.Join([]string{
-		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts + `","content":"FLIGHTDECK_ROLE=orchestrator is ACTIVE (session: BS-ClipLast)"}`,
+		`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"` + ts + `","content":"BSQ_ROLE=orchestrator is ACTIVE (session: BS-ClipLast)"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts + `","model":"gemini-4-neon-high","content":"## Plan\n\nRun ` + "`go test ./...`" + ` without wrapping."}`,
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(logsDir, "transcript.jsonl"), []byte(transcript), 0o644); err != nil {
