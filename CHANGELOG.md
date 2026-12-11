@@ -19,12 +19,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added event-driven `rex events --json` subscriptions in `bsq dash` with automatic `--interval` polling fallback, plus milestone-driven summon (`bsq up --member <name>`) and idempotent tab retirement for `on_demand` specialists.
 - **Mechanical Post-Merge Cleanup & Signed Leases (`#212`)**:
   - Added signed worktree leases and mechanical post-merge cleanup for completed builder worktrees and branches.
-- **Stall Detection, Bounded Auto-Nudge & Post-Reset Auto-Resume (`#222`)**:
-  - Added `BSQ_STALL_TIMEOUT` stall detection with bounded auto-nudge for stalled workers and post-reset auto-resume following `bsq reset`.
+- **Stall Detection, Bounded Auto-Nudge & Post-Reset Auto-Resume (`#222`, `#232`, `#233`, `#236`)**:
+  - Added `BSQ_STALL_TIMEOUT` stall detection with bounded auto-nudge for stalled workers, `STALLED` badges in `bsq dash`, `bsq fleet`, and the PWA, orphan lease reaping, and post-reset auto-resume following `bsq reset`.
+- **Clean Project & Session Shutdown (`bsq down`, `#242`)**:
+  - Added `bsq down` for clean teardown of project fleets and individual BorderSquirrel Rex sessions.
+- **Event-Driven Fleet Auto-Wake & Safety-Net Sweep (`#240`, `#248`)**:
+  - Added event-driven auto-wake for high-signal Fleet Board posts (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) plus a deterministic safety-net sweep in `bsq fleet dash` and `bsq watch`.
+- **Shared GitHub ETag Cache & Rate-Limit Backoff (`#246`)**:
+  - Added a shared GitHub ETag cache, rate-limit backoff, and longer jittered polling to reduce API quota consumption across `bsq prs`, `bsq issues`, and `bsq watch`.
 
 ### Changed
-- **Clean BSQ Cutover (`#209`)**:
+- **Clean BSQ Cutover (`#209`, `#231`)**:
   - Completed the clean cutover to `bsq`, `BSQ_*`, `bsq.env`, `.bsq/`, `BS-` / `BS-PM-`, `bsq-cos.md` / `bsq-pm.md`, and `bordersquirrel.lua` exclusively, removing legacy `flightdeck` runtime shims, `flightdeck.lua`, and `flightdeck_*` Rex palette aliases.
+- **v1.1.0 Architecture & Threat-Model Backfill (`#250`, `#251`)**:
+  - Backfilled `software-architect` (`FR`/`NFR`/`ADR` and v1.1.0 views) and security threat-model (`SDR` and security NFR) documentation for v1.1.0.
+
+### Fixed
+- **Daemon `PATH`/`HOME` Injection & Root `cwd=/` Fleet Discovery (`#235`)**:
+  - Injected `PATH` and `HOME` into `launchd`/`systemd` daemon units and fixed fleet repo discovery when daemons run from `cwd=/`.
+- **Fleet Local Permission Error Surfacing (`#241`)**:
+  - Surfaced local `EPERM`/`EACCES` errors in `bsq fleet` instead of misreporting sessions as offline or empty.
 
 ### Migration Note (`v1.1.0`)
 - Re-run `bsq install` to switch to `bsq-cos.md` / `bsq-pm.md` and remove legacy rules.
