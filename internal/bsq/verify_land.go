@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -75,15 +74,12 @@ type VerifyAndLandReceipt struct {
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
 func DefaultViewPRMetadata(ctx context.Context, workdir string, prNumber int) (PRMetadata, error) {
-	cmd := exec.CommandContext(
-		ctx,
-		"gh", "pr", "view", strconv.Itoa(prNumber),
+	out, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir},
+		"pr", "view", strconv.Itoa(prNumber),
 		"--json", "number,title,headRefName,headRefOid,baseRefName,state,url",
 	)
-	cmd.Dir = workdir
-	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return PRMetadata{}, fmt.Errorf("gh pr view #%d: %w (%s)", prNumber, err, strings.TrimSpace(string(out)))
+		return PRMetadata{}, fmt.Errorf("gh pr view #%d: %w", prNumber, err)
 	}
 	var meta PRMetadata
 	if err := json.Unmarshal(out, &meta); err != nil {

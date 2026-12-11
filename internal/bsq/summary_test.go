@@ -14,6 +14,8 @@ import (
 )
 
 func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
+	t.Setenv("FLIGHTDECK_PROJECT", "")
+	t.Setenv("BSQ_PROJECT", "")
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	deps := SummaryDeps{
@@ -378,6 +380,10 @@ fi
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("XDG_CONFIG_HOME", tmpHome)
+	t.Setenv("BSQ_GH_APP_ID", "")
+	t.Setenv("FLIGHTDECK_GH_APP_ID", "")
 	report, err := CollectSummary(context.Background(), SummaryOptions{
 		Repo:  "acme/cli",
 		Limit: 3,

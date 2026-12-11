@@ -3,11 +3,9 @@ package bsq
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -780,13 +778,9 @@ func (c *GHClient) listSummaryReleases(ctx context.Context, owner, repo string, 
 }
 
 func fetchSummaryIssueList(args ...string) ([]SummaryIssue, error) {
-	out, err := exec.Command("gh", args...).CombinedOutput()
+	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, errors.New(msg)
+		return nil, err
 	}
 	var items []SummaryIssue
 	if len(strings.TrimSpace(string(out))) == 0 {
@@ -799,13 +793,9 @@ func fetchSummaryIssueList(args ...string) ([]SummaryIssue, error) {
 }
 
 func fetchSummaryReleaseList(args ...string) ([]SummaryRelease, error) {
-	out, err := exec.Command("gh", args...).CombinedOutput()
+	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, errors.New(msg)
+		return nil, err
 	}
 	var items []SummaryRelease
 	if len(strings.TrimSpace(string(out))) == 0 {

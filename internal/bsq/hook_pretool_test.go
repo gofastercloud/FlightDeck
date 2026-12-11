@@ -634,6 +634,60 @@ func TestHookDualReadBSQEnv(t *testing.T) {
 	}
 }
 
+func TestSessionStartMaxParallelBuildersYOLO(t *testing.T) {
+	t.Run("YOLO default emits 6", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("HOME", tmp)
+		t.Setenv("XDG_STATE_HOME", tmp)
+		env := testEnvLookup(map[string]string{
+			"HOME":               tmp,
+			"FLIGHTDECK_ROLE":    "orchestrator",
+			"FLIGHTDECK_SESSION": "BS-Test",
+			"FLIGHTDECK_YOLO":    "1",
+		})
+		var out bytes.Buffer
+		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
+		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 6.") {
+			t.Fatalf("expected YOLO default 6 in session-start output, got %q", out.String())
+		}
+	})
+
+	t.Run("non-YOLO default emits 2", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("HOME", tmp)
+		t.Setenv("XDG_STATE_HOME", tmp)
+		env := testEnvLookup(map[string]string{
+			"HOME":               tmp,
+			"FLIGHTDECK_ROLE":    "orchestrator",
+			"FLIGHTDECK_SESSION": "BS-Test",
+		})
+		var out bytes.Buffer
+		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
+		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 2.") {
+			t.Fatalf("expected non-YOLO default 2 in session-start output, got %q", out.String())
+		}
+	})
+
+	t.Run("env override in YOLO emits configured value", func(t *testing.T) {
+		tmp := t.TempDir()
+		t.Setenv("HOME", tmp)
+		t.Setenv("XDG_STATE_HOME", tmp)
+		env := testEnvLookup(map[string]string{
+			"HOME":                             tmp,
+			"FLIGHTDECK_ROLE":                  "orchestrator",
+			"FLIGHTDECK_SESSION":               "BS-Test",
+			"FLIGHTDECK_YOLO":                  "1",
+			"BSQ_MAX_PARALLEL_BUILDERS":        "4",
+			"FLIGHTDECK_MAX_PARALLEL_BUILDERS": "9",
+		})
+		var out bytes.Buffer
+		RunHook("session-start", strings.NewReader(`{"cwd":"`+tmp+`"}`), &out, "/dev/null", env)
+		if !strings.Contains(out.String(), "Max parallel builders (FLIGHTDECK_MAX_PARALLEL_BUILDERS): 4.") {
+			t.Fatalf("expected BSQ_MAX_PARALLEL_BUILDERS=4 in session-start output, got %q", out.String())
+		}
+	})
+}
+
 func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

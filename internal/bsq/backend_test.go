@@ -482,6 +482,8 @@ func TestClaudeCosRulesYOLO(t *testing.T) {
 		"bsq fleet read --unread --mark-read",
 		"bsq fleet board",
 		"leader `b`",
+		"bsq gh",
+		"default `6` in YOLO mode vs `2` in normal mode",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("claude cos rules missing %q", want)

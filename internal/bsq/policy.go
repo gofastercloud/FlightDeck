@@ -355,6 +355,27 @@ func checkWildcardBind(cmd ShellCommand) error {
 	return nil
 }
 
+// ghArgsFromCommand returns the normalised `gh ...` argument slice when args
+// invokes `gh ...`, `bsq gh ...`, or `flightdeck gh ...`.
+func ghArgsFromCommand(args []string) ([]string, bool) {
+	if len(args) == 0 {
+		return nil, false
+	}
+	bin := filepath.Base(args[0])
+	if bin == "gh" {
+		return args, true
+	}
+	if (bin == "bsq" || bin == "flightdeck") && len(args) >= 2 && args[1] == "gh" {
+		return args[1:], true
+	}
+	return nil, false
+}
+
+func isGHPRMerge(args []string) bool {
+	ghArgs, ok := ghArgsFromCommand(args)
+	return ok && len(ghArgs) >= 3 && ghArgs[1] == "pr" && ghArgs[2] == "merge"
+}
+
 func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 	if len(cmd.Args) == 0 {
 		return nil
@@ -364,13 +385,9 @@ func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 			return fmt.Errorf("read-only role cannot redirect output to %q", r.Target)
 		}
 	}
-	bin := filepath.Base(cmd.Args[0])
-	switch bin {
-	case "bsq", "flightdeck", "rex":
-		return nil
-	case "gh":
-		if len(cmd.Args) >= 3 {
-			sub, act := cmd.Args[1], cmd.Args[2]
+	if ghArgs, ok := ghArgsFromCommand(cmd.Args); ok {
+		if len(ghArgs) >= 3 {
+			sub, act := ghArgs[1], ghArgs[2]
 			if sub == "pr" && (act == "list" || act == "view" || act == "status") {
 				return nil
 			}
@@ -381,12 +398,17 @@ func checkPMOrCoSShell(cmd ShellCommand, allowGHIssue bool) error {
 				if sub == "label" && isAllowedPMGHLabelAction(act) {
 					return nil
 				}
-				if sub == "api" && isAllowedPMGHAPICall(cmd.Args[2:]) {
+				if sub == "api" && isAllowedPMGHAPICall(ghArgs[2:]) {
 					return nil
 				}
 			}
 		}
-		return fmt.Errorf("gh subcommand %v is not permitted for this role", cmd.Args[1:])
+		return fmt.Errorf("gh subcommand %v is not permitted for this role", ghArgs[1:])
+	}
+	bin := filepath.Base(cmd.Args[0])
+	switch bin {
+	case "bsq", "flightdeck", "rex":
+		return nil
 	case "git":
 		sub := gitSubcommand(cmd.Args)
 		if sub == "status" || sub == "log" || sub == "diff" {
@@ -483,10 +505,10 @@ func checkCriticShell(cmd ShellCommand) error {
 	if isMutatorCommand(cmd.Args) {
 		return fmt.Errorf("critic cannot run mutator command %q", cmd.Args[0])
 	}
-	bin := filepath.Base(cmd.Args[0])
-	if bin == "gh" && len(cmd.Args) >= 3 && cmd.Args[1] == "pr" && cmd.Args[2] == "merge" {
+	if isGHPRMerge(cmd.Args) {
 		return fmt.Errorf("critic cannot run gh pr merge")
 	}
+	bin := filepath.Base(cmd.Args[0])
 	if bin == "git" {
 		sub := gitSubcommand(cmd.Args)
 		switch sub {
@@ -513,7 +535,7 @@ func checkCTOShell(cmd ShellCommand, mergePolicy MergePolicy) error {
 			return fmt.Errorf("cto cannot run git reset --hard")
 		}
 	}
-	if bin == "gh" && len(cmd.Args) >= 3 && cmd.Args[1] == "pr" && cmd.Args[2] == "merge" {
+	if isGHPRMerge(cmd.Args) {
 		if mergePolicy == MergePolicyHumanApproval {
 			return fmt.Errorf("cto cannot run gh pr merge when FLIGHTDECK_MERGE_POLICY=human-approval")
 		}
@@ -538,10 +560,10 @@ func checkBuilderShell(cmd ShellCommand, req PolicyRequest, home string) error {
 		return nil
 	}
 
-	bin := filepath.Base(cmd.Args[0])
-	if bin == "gh" && len(cmd.Args) >= 3 && cmd.Args[1] == "pr" && cmd.Args[2] == "merge" {
+	if isGHPRMerge(cmd.Args) {
 		return fmt.Errorf("builder cannot run gh pr merge")
 	}
+	bin := filepath.Base(cmd.Args[0])
 	if bin == "git" {
 		sub := gitSubcommand(cmd.Args)
 		if sub == "reset" && hasArg(cmd.Args, "--hard") {

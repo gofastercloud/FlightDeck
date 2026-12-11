@@ -145,14 +145,9 @@ func splitOwnerRepo(fullRepo string) (string, string, error) {
 }
 
 func fetchPRList(args ...string) ([]PRItem, error) {
-	cmd := exec.Command("gh", args...)
-	out, err := cmd.CombinedOutput()
+	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, err
 	}
 	var items []PRItem
 	if len(strings.TrimSpace(string(out))) == 0 {
@@ -459,7 +454,7 @@ func DetectRepos(args []string) []string {
 	if env := strings.TrimSpace(os.Getenv("AGY_REPOS")); env != "" {
 		return strings.Fields(env)
 	}
-	if out, err := exec.Command("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").Output(); err == nil {
+	if out, err := RunGHOutput(context.Background(), GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
 		if r := strings.TrimSpace(string(out)); r != "" {
 			return []string{r}
 		}

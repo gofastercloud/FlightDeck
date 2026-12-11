@@ -813,17 +813,21 @@ func (DefaultMQGitRunner) LogMessages(ctx context.Context, workdir, revRange str
 type DefaultMQGHRunner struct{}
 
 func (DefaultMQGHRunner) CommentPR(ctx context.Context, workdir string, prNumber int, body string) error {
-	cmd := exec.CommandContext(ctx, "gh", "pr", "comment", strconv.Itoa(prNumber), "--body", body)
-	cmd.Dir = workdir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gh pr comment #%d: %w (%s)", prNumber, err, strings.TrimSpace(string(out)))
+	if _, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Role: "mq"},
+		"pr", "comment", strconv.Itoa(prNumber), "--body", body,
+	); err != nil {
+		return fmt.Errorf("gh pr comment #%d: %w", prNumber, err)
 	}
 	return nil
 }
 
 func (DefaultMQGHRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
-	cmd := exec.CommandContext(ctx, "gh", "pr", "checks", strconv.Itoa(prNumber))
-	cmd.Dir = workdir
+	cmd, err := NewGHCommand(ctx, GHExecOptions{Workdir: workdir, Role: "mq"},
+		"pr", "checks", strconv.Itoa(prNumber),
+	)
+	if err != nil {
+		return MQGHChecksFailed, err.Error(), nil
+	}
 	out, err := cmd.CombinedOutput()
 	outStr := strings.TrimSpace(string(out))
 	if err == nil {
@@ -887,10 +891,8 @@ func BuildGHMergeArgs(opts MQGHMergeOptions) []string {
 
 func (DefaultMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
 	args := BuildGHMergeArgs(opts)
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.Dir = workdir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gh pr merge #%d: %w (%s)", opts.PRNumber, err, strings.TrimSpace(string(out)))
+	if _, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Role: "mq"}, args...); err != nil {
+		return fmt.Errorf("gh pr merge #%d: %w", opts.PRNumber, err)
 	}
 	return nil
 }

@@ -1283,3 +1283,45 @@ func TestCheckRepoEnvFile(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctorGHAuthOptionalWithGHApp(t *testing.T) {
+	home, _ := setupValidDoctorHome(t, true)
+	_, pkcs1, _ := generateTestRSAKeyPair(t)
+	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(keyPath, pkcs1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"BSQ_GH_APP_ID":               "12345",
+		"BSQ_GH_APP_INSTALLATION_ID":  "67890",
+		"BSQ_GH_APP_PRIVATE_KEY_PATH": keyPath,
+		"BSQ_GH_APP_OFFLINE":          "1",
+	}
+
+	results := RunDoctor(DoctorOptions{
+		Home:    home,
+		Workdir: t.TempDir(),
+		Getenv:  func(k string) string { return env[k] },
+		LookPath: func(name string) (string, error) {
+			return "/usr/local/bin/" + name, nil
+		},
+		RunCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "gh" && len(args) >= 2 && args[0] == "auth" && args[1] == "status" {
+				return []byte("not logged into any GitHub hosts"), errors.New("exit 1")
+			}
+			return []byte("ok"), nil
+		},
+		ProbeHTTP: func(string) bool { return true },
+	})
+
+	byName := map[string]CheckResult{}
+	for _, r := range results {
+		byName[r.Name] = r
+	}
+	if byName["github-app"].Status != CheckPass {
+		t.Fatalf("expected github-app CheckPass, got %+v", byName["github-app"])
+	}
+	if byName["gh auth"].Status != CheckPass || !strings.Contains(byName["gh auth"].Detail, "GitHub App") {
+		t.Fatalf("expected gh auth CheckPass with GitHub App detail, got %+v", byName["gh auth"])
+	}
+}

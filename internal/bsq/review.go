@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -264,6 +265,23 @@ func RunReview(opts ReviewOptions) (string, error) {
 	var reviewEnv map[string]string
 	if acornName := ResolveAcorn(opts.Acorn, workdir, nil); acornName != "" {
 		reviewEnv = map[string]string{EnvAcorn: acornName}
+	}
+	if len(command) > 0 && command[0] == "gh" {
+		env, configured, err := GHCommandEnv(context.Background(), GHExecOptions{Workdir: workdir, Role: "critic"})
+		if err != nil {
+			return "", err
+		}
+		if configured {
+			for _, entry := range env {
+				if val, ok := strings.CutPrefix(entry, "GH_TOKEN="); ok && val != "" {
+					if reviewEnv == nil {
+						reviewEnv = make(map[string]string)
+					}
+					reviewEnv["GH_TOKEN"] = val
+					break
+				}
+			}
+		}
 	}
 
 	req := rexNewLayerRequest{
