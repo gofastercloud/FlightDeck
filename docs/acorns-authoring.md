@@ -28,6 +28,12 @@ my-acorn/
   "version": "0.1.0",
   "description": "Domain cartridge for my workflow",
   "artifact_mode": "code",
+  "models": {
+    "cos": "Gemini 4 Neon (Medium)",
+    "cto": "gemini-4-neon-high",
+    "worker": "gemini-4-neon-medium",
+    "critic": "gemini-4-neon-high"
+  },
   "grant_defaults": {
     "read_only_repo": false,
     "allowed_write_globs": ["internal/**", "docs/**"],
@@ -51,6 +57,19 @@ my-acorn/
 ```
 
 Valid `artifact_mode` values are `code` (default), `proof`, and `document`.
+
+### Role Model Defaults (`models`) & Backend Gating
+
+An optional `models` object in `acorn.json` sets per-role default models for `cos`, `cto`, `worker`, and `critic`. Values must be non-empty, trimmed identifiers without shell metacharacters or path traversal.
+
+BorderSquirrel resolves each role's model in strict **4-tier precedence**:
+
+1. **Explicit CLI flag** (`--cos-model`, `--cto-model`, `--worker-model`, `--critic-model`)
+2. **Team-roster member override** or repository/project `bsq.env` (`BSQ_COS_MODEL`, `BSQ_CTO_MODEL`, `BSQ_WORKER_MODEL`, `BSQ_CRITIC_MODEL`)
+3. **Acorn manifest `models.<role>`** (Tier 3)
+4. **Global environment defaults** (`BSQ_*_MODEL`) followed by backend defaults (`DefaultModelsForBackend`)
+
+**Backend gating:** Tier 3 Agy Gemini defaults (such as `gemini-4-neon-high` or `Gemini 4 Neon (Medium)`) are applied only when `--backend` is `agy` (or unset). When running `--backend claude` or `--backend acp`, Agy Gemini Acorn defaults are skipped so they never override the active backend's Tier 4 defaults, while Tier 1 CLI flags and Tier 2 `bsq.env` / roster overrides continue to apply.
 
 ## 3-Tier Resolution & Monotonic Precedence
 

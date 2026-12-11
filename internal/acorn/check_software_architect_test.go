@@ -311,3 +311,18 @@ func TestCheckSoftwareArchitect_ValidatesGovernanceDocs(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSoftwareArchitect_DeduplicatesDuplicateAnchorDiags(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "main.go"), "package main\nfunc main() {}\n")
+	writeTestFile(t, filepath.Join(dir, "docs/requirements/non-functional/NFR-103-dup.md"),
+		"---\nid: NFR-103\ntitle: Dup\nstatus: proposed\ndate: 2026-12-11\nowners: [eng]\nsource: backfill\ninferred: true\nconfidence: high\nevidence:\n  - \"main.go:1-99\"\n---\nRefers to `main.go:1-99`.\n")
+
+	diags, err := CheckSoftwareArchitect(dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 1 {
+		t.Fatalf("expected 1 deduplicated diagnostic, got %d:\n%s", len(diags), strings.Join(diags, "\n"))
+	}
+}

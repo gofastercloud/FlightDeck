@@ -164,7 +164,7 @@ threats:
     anchors:
       - internal/bsq/triage.go:46-118
       - internal/bsq/triage.go:132-160
-      - internal/bsq/pm.go:316-375
+      - internal/bsq/pm.go:306-365
       - internal/bsq/doctor.go:1350-1350
     description: >
       Untrusted external contributors, fork PRs, or bots could attempt to
@@ -177,6 +177,6 @@ threats:
       the GitHub Timeline API confirms a trusted human actor applied the trigger
       label, and EvaluatePRTrustGate (internal/bsq/triage.go:132-160) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
-      FormatMixedVisibilityWarning (internal/bsq/pm.go:316-375, surfaced in
+      FormatMixedVisibilityWarning (internal/bsq/pm.go:306-365, surfaced in
       internal/bsq/doctor.go:1350-1350) enforce Per-Repo Issue Sovereignty.
     residual_risk: Low

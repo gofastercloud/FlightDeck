@@ -176,6 +176,7 @@ func Main(argv []string, version string) int {
 			CosModel:            parsed.CosModel,
 			CtoModel:            parsed.CtoModel,
 			WorkerModel:         parsed.WorkerModel,
+			CriticModel:         parsed.CriticModel,
 			TestCmd:             parsed.TestCmd,
 			BlinktAddr:          parsed.BlinktAddr,
 			OrgPackDir:          parsed.OrgPackDir,
@@ -1662,6 +1663,7 @@ type parsedUpFlags struct {
 	CosModel            string
 	CtoModel            string
 	WorkerModel         string
+	CriticModel         string
 	TestCmd             string
 	BlinktAddr          string
 	OrgPackDir          string
@@ -1698,6 +1700,7 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 	cosModel := fs.String("cos-model", "", "model for interactive Chief of Staff pane")
 	ctoModel := fs.String("cto-model", "", "model for persistent CTO /swarm worker")
 	workerModel := fs.String("worker-model", "", "default model for /swarm builder workers")
+	criticModel := fs.String("critic-model", "", "default model for adversarial /swarm critic reviewers")
 	testCmd := fs.String("test-cmd", bsq.LookupEnv(getenv, "BSQ_TEST_CMD"), "override auto-detected test command")
 	blinktAddr := fs.String("blinkt-addr", getenv("BLINKT_ADDR"), "Blinkt control API address")
 	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
@@ -1795,6 +1798,7 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 		CosModel:            *cosModel,
 		CtoModel:            *ctoModel,
 		WorkerModel:         *workerModel,
+		CriticModel:         *criticModel,
 		TestCmd:             *testCmd,
 		BlinktAddr:          *blinktAddr,
 		OrgPackDir:          strings.TrimSpace(*orgPackFlag),

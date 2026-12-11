@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"unicode"
 )
@@ -71,8 +70,7 @@ func CheckSoftwareArchitect(workdir string) ([]string, error) {
 	if len(diags) == 0 {
 		return nil, nil
 	}
-	sort.Strings(diags)
-	return diags, nil
+	return dedupeSortedDiags(diags), nil
 }
 
 func checkArchitectureDir(canonWorkdir string) ([]string, error) {

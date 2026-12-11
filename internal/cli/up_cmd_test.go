@@ -168,8 +168,16 @@ func TestParseUpFlags_Matrix(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parseUpFlags explicit: %v", err)
 		}
-		if explicit.WorkerModel != "cli-worker" || explicit.CosModel != "" || explicit.CtoModel != "" {
+		if explicit.WorkerModel != "cli-worker" || explicit.CosModel != "" || explicit.CtoModel != "" || explicit.CriticModel != "" {
 			t.Fatalf("unexpected explicit model flags: %+v", explicit)
+		}
+
+		criticExplicit, err := parseUpFlags([]string{"--critic-model", "cli-critic"}, modelEnv)
+		if err != nil {
+			t.Fatalf("parseUpFlags --critic-model: %v", err)
+		}
+		if criticExplicit.CriticModel != "cli-critic" {
+			t.Fatalf("CriticModel = %q, want cli-critic", criticExplicit.CriticModel)
 		}
 	})
 }

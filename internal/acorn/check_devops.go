@@ -90,6 +90,13 @@ func CheckDevOpsWithOptions(repoRoot string, opts DevOpsCheckOptions) ([]string,
 		if wErr != nil {
 			return wErr
 		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", ".agents", ".claude", "node_modules", "vendor", ".terraform", ".venv", "dist", "build":
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.Type()&os.ModeSymlink != 0 {
 			resolved, err := filepath.EvalSymlinks(p)
 			if err != nil {
@@ -98,13 +105,6 @@ func CheckDevOpsWithOptions(repoRoot string, opts DevOpsCheckOptions) ([]string,
 			if !pathWithinRoot(resolved, canonRoot) {
 				return fmt.Errorf("path %q escapes repo root %q via symlink", p, canonRoot)
 			}
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "vendor", ".terraform", ".venv", "dist", "build":
-				return filepath.SkipDir
-			}
-			return nil
 		}
 
 		rel, err := filepath.Rel(canonRoot, p)

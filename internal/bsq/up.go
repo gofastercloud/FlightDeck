@@ -169,6 +169,7 @@ type UpOptions struct {
 	CosModel              string
 	CtoModel              string
 	WorkerModel           string
+	CriticModel           string
 	TestCmd               string
 	BlinktAddr            string
 	SelfBin               string
@@ -195,6 +196,7 @@ type UpOptions struct {
 	explicitCosModel      string
 	explicitCtoModel      string
 	explicitWorkerModel   string
+	explicitCriticModel   string
 }
 
 // BackendDetectOptions configures ResolveUpBackend for testable backend
@@ -653,11 +655,13 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		agentsEnv[EnvAcorn] = acornName
 		if ac != nil {
 			if criticModel := ResolveAcornRoleModels(AcornModelResolutionInput{
-				Workdir: absDir,
-				Project: opts.Project,
-				HomeDir: opts.HomeDir,
-				Acorn:   ac,
-				Getenv:  opts.Getenv,
+				ExplicitCritic: opts.CriticModel,
+				Workdir:        absDir,
+				Project:        opts.Project,
+				HomeDir:        opts.HomeDir,
+				Acorn:          ac,
+				Backend:        backend,
+				Getenv:         opts.Getenv,
 			}).Critic; criticModel != "" {
 				orchEnv[EnvCriticModel] = criticModel
 			}
@@ -674,6 +678,12 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 			if opts.PortLease != nil {
 				orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort + 0)
 			}
+		}
+	}
+
+	if orchEnv[EnvCriticModel] == "" {
+		if criticModel := strings.TrimSpace(opts.CriticModel); criticModel != "" {
+			orchEnv[EnvCriticModel] = criticModel
 		}
 	}
 
@@ -792,6 +802,9 @@ func RunUp(opts UpOptions) error {
 	}
 	if opts.explicitWorkerModel == "" {
 		opts.explicitWorkerModel = strings.TrimSpace(opts.WorkerModel)
+	}
+	if opts.explicitCriticModel == "" {
+		opts.explicitCriticModel = strings.TrimSpace(opts.CriticModel)
 	}
 	opts = applyProjectEnvDefaults(opts, absDir, getenv)
 	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
@@ -998,6 +1011,7 @@ func RunUp(opts UpOptions) error {
 		ExplicitCos:    opts.CosModel,
 		ExplicitCto:    opts.CtoModel,
 		ExplicitWorker: opts.WorkerModel,
+		ExplicitCritic: opts.CriticModel,
 		Workdir:        absDir,
 		Project:        opts.Project,
 		HomeDir:        home,
@@ -1433,6 +1447,7 @@ func createTeamTab(
 		ExplicitCos:    parentOpts.explicitCosModel,
 		ExplicitCto:    parentOpts.explicitCtoModel,
 		ExplicitWorker: parentOpts.explicitWorkerModel,
+		ExplicitCritic: parentOpts.explicitCriticModel,
 		RosterCos:      member.CosModel,
 		RosterCto:      member.CtoModel,
 		RosterWorker:   member.WorkerModel,
