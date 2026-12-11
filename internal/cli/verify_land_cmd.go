@@ -12,6 +12,37 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
+type visualModeFlag string
+
+func (v *visualModeFlag) String() string {
+	if v == nil || *v == "" {
+		return "auto"
+	}
+	return string(*v)
+}
+
+func (v *visualModeFlag) Set(s string) error {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || strings.EqualFold(trimmed, "true") {
+		*v = "on"
+		return nil
+	}
+	if strings.EqualFold(trimmed, "false") {
+		*v = "off"
+		return nil
+	}
+	norm, err := bsq.ResolveVisualMode(trimmed)
+	if err != nil {
+		return err
+	}
+	*v = visualModeFlag(norm)
+	return nil
+}
+
+func (v *visualModeFlag) IsBoolFlag() bool {
+	return true
+}
+
 func verifyAndLandUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: bsq verify-and-land <PR#> [flags]
 
@@ -20,7 +51,10 @@ Flags:
   --format yaml|json                     Receipt output format (default yaml)
   --merge-policy auto|ci-green|human-approval  Merge policy override
   --workdir <dir>                        Repository working directory (default .)
-  --dry-run                              Run Critic, MQ, and CI checks without commenting or merging`)
+  --dry-run                              Run Critic, MQ, and CI checks without commenting or merging
+  --visual[=auto|on|off]                 Run visual-reviewer UI gate (auto on UI PRs; --visual sets on)
+  --visual-cmd <cmd>                     Preview server command for visual-reviewer gate
+  --visual-url <url>                     Preview URL for visual-reviewer gate`)
 }
 
 func runVerifyAndLandCmd(args []string, stdout, stderr io.Writer) int {
@@ -49,6 +83,10 @@ func runVerifyAndLandCmdWithRunner(
 	policyFlag := fs.String("merge-policy", "", "merge policy: auto, ci-green, or human-approval")
 	workdirFlag := fs.String("workdir", ".", "repository working directory")
 	dryRunFlag := fs.Bool("dry-run", false, "run verification without commenting or merging")
+	visualMode := visualModeFlag("auto")
+	fs.Var(&visualMode, "visual", "run visual-reviewer UI gate: auto, on, or off (--visual sets on)")
+	visualCmdFlag := fs.String("visual-cmd", "", "preview server command for visual-reviewer gate")
+	visualURLFlag := fs.String("visual-url", "", "preview URL for visual-reviewer gate")
 
 	// Support both `bsq verify-and-land <PR#> [flags]` and `bsq verify-and-land [flags] <PR#>`.
 	var prNumber int
@@ -86,13 +124,16 @@ func runVerifyAndLandCmdWithRunner(
 	}
 
 	receipt, runErr := runner(context.Background(), bsq.VerifyAndLandOptions{
-		Workdir:     strings.TrimSpace(*workdirFlag),
-		PRNumber:    prNumber,
-		MaxBounces:  *maxBouncesFlag,
-		MergePolicy: bsq.MergePolicy(strings.TrimSpace(*policyFlag)),
-		Format:      format,
-		DryRun:      *dryRunFlag,
-		Session:     bsq.ResolveSessionEnv(os.Getenv),
+		Workdir:       strings.TrimSpace(*workdirFlag),
+		PRNumber:      prNumber,
+		MaxBounces:    *maxBouncesFlag,
+		MergePolicy:   bsq.MergePolicy(strings.TrimSpace(*policyFlag)),
+		Format:        format,
+		DryRun:        *dryRunFlag,
+		Session:       bsq.ResolveSessionEnv(os.Getenv),
+		VisualMode:    visualMode.String(),
+		VisualCommand: strings.TrimSpace(*visualCmdFlag),
+		VisualURL:     strings.TrimSpace(*visualURLFlag),
 	})
 	formatted, fmtErr := bsq.FormatVerifyAndLandReceipt(receipt, format)
 	if fmtErr != nil {

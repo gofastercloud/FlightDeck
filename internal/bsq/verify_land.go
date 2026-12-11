@@ -11,15 +11,43 @@ import (
 	"time"
 )
 
+// PRChangedFile represents a file entry returned by `gh pr view --json files`.
+type PRChangedFile struct {
+	Path string `json:"path" yaml:"path"`
+}
+
 // PRMetadata holds the GitHub pull request fields inspected by `bsq verify-and-land`.
 type PRMetadata struct {
-	Number      int    `json:"number" yaml:"number"`
-	Title       string `json:"title" yaml:"title"`
-	HeadRefName string `json:"headRefName" yaml:"head_ref_name"`
-	HeadRefOid  string `json:"headRefOid" yaml:"head_ref_oid"`
-	BaseRefName string `json:"baseRefName" yaml:"base_ref_name"`
-	State       string `json:"state" yaml:"state"`
-	URL         string `json:"url" yaml:"url"`
+	Number       int             `json:"number" yaml:"number"`
+	Title        string          `json:"title" yaml:"title"`
+	HeadRefName  string          `json:"headRefName" yaml:"head_ref_name"`
+	HeadRefOid   string          `json:"headRefOid" yaml:"head_ref_oid"`
+	BaseRefName  string          `json:"baseRefName" yaml:"base_ref_name"`
+	State        string          `json:"state" yaml:"state"`
+	URL          string          `json:"url" yaml:"url"`
+	Files        []PRChangedFile `json:"files,omitempty" yaml:"files,omitempty"`
+	ChangedFiles []string        `json:"changed_files,omitempty" yaml:"changed_files,omitempty"`
+}
+
+// EffectiveChangedFiles returns all changed file paths recorded on the PR metadata.
+func (m PRMetadata) EffectiveChangedFiles() []string {
+	seen := make(map[string]bool, len(m.ChangedFiles)+len(m.Files))
+	var out []string
+	for _, p := range m.ChangedFiles {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	for _, f := range m.Files {
+		trimmed := strings.TrimSpace(f.Path)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // BounceAttempt records a single Critic failure round during `verify-and-land`.
@@ -54,6 +82,11 @@ type VerifyAndLandOptions struct {
 	GH             MQGHRunner
 	CheckRunner    func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
 	CleanupOptions *PostMergeCleanupOptions
+	VisualMode     string
+	VisualCommand  string
+	VisualURL      string
+	VisualOutDir   string
+	RunVisualGate  func(ctx context.Context, opts VisualGateOptions) (VisualGateResult, error)
 }
 
 // VerifyAndLandReceipt is the concise, deterministic outcome emitted by `bsq verify-and-land`.
@@ -75,13 +108,19 @@ type VerifyAndLandReceipt struct {
 	Sweep           *SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
 	ThresholdSweep  *ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
 	CleanupWarnings []string                `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
+	VisualStatus    string                  `json:"visual_status,omitempty" yaml:"visual_status,omitempty"`
+	VisualBlocking  []string                `json:"visual_blocking,omitempty" yaml:"visual_blocking,omitempty"`
+	VisualAdvisories []string               `json:"visual_advisories,omitempty" yaml:"visual_advisories,omitempty"`
+	VisualArtifacts []string                `json:"visual_artifacts,omitempty" yaml:"visual_artifacts,omitempty"`
+	VisualSkipped   bool                    `json:"visual_skipped,omitempty" yaml:"visual_skipped,omitempty"`
+	VisualSkipReason string                 `json:"visual_skip_reason,omitempty" yaml:"visual_skip_reason,omitempty"`
 }
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
 func DefaultViewPRMetadata(ctx context.Context, workdir string, prNumber int) (PRMetadata, error) {
 	out, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir},
 		"pr", "view", strconv.Itoa(prNumber),
-		"--json", "number,title,headRefName,headRefOid,baseRefName,state,url",
+		"--json", "number,title,headRefName,headRefOid,baseRefName,state,url,files",
 	)
 	if err != nil {
 		return PRMetadata{}, fmt.Errorf("gh pr view #%d: %w", prNumber, err)
@@ -150,6 +189,11 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		policyInput = LookupEnv(getenv, "BSQ_MERGE_POLICY")
 	}
 	mergePolicy, err := resolveMergePolicyFromValue(policyInput)
+	if err != nil {
+		receipt.Error = err.Error()
+		return receipt, err
+	}
+	visualMode, err := ResolveVisualMode(opts.VisualMode)
 	if err != nil {
 		receipt.Error = err.Error()
 		return receipt, err
@@ -289,6 +333,48 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if !criticPassed {
 		receipt.Error = fmt.Sprintf("critic failed after %d bounce(s)", maxBounces)
 		return receipt, errors.New(receipt.Error)
+	}
+
+	// Stage 1.5: Visual-Reviewer UI-PR gate (auto-triggered on UI globs or --visual=on).
+	changedFiles := meta.EffectiveChangedFiles()
+	uiFiles := DetectUIFiles(changedFiles)
+	if visualMode == "on" || (visualMode == "auto" && len(uiFiles) > 0) {
+		receipt.Stage = "visual"
+		runVisual := opts.RunVisualGate
+		if runVisual == nil {
+			runVisual = DefaultRunVisualGate
+		}
+		vRes, vErr := runVisual(ctx, VisualGateOptions{
+			Workdir:       workdir,
+			PRNumber:      opts.PRNumber,
+			ChangedFiles:  changedFiles,
+			VisualMode:    visualMode,
+			VisualCommand: opts.VisualCommand,
+			VisualURL:     opts.VisualURL,
+			VisualOutDir:  opts.VisualOutDir,
+			Getenv:        getenv,
+		})
+		if vErr != nil {
+			receipt.VisualStatus = "failed"
+			receipt.Error = fmt.Sprintf("visual-reviewer gate error: %v", vErr)
+			return receipt, errors.New(receipt.Error)
+		}
+		receipt.VisualStatus = vRes.Status
+		receipt.VisualArtifacts = append(receipt.VisualArtifacts, vRes.Artifacts...)
+		receipt.VisualSkipped = vRes.Skipped
+		receipt.VisualSkipReason = vRes.SkipReason
+		for _, adv := range vRes.Advisories {
+			receipt.VisualAdvisories = append(receipt.VisualAdvisories, fmt.Sprintf("%s:%d: [%s] %s", adv.File, adv.Line, adv.Rule, adv.Message))
+		}
+		for _, blk := range vRes.Blocking {
+			receipt.VisualBlocking = append(receipt.VisualBlocking, fmt.Sprintf("%s:%d: [%s] %s", blk.File, blk.Line, blk.Rule, blk.Message))
+		}
+		if !vRes.Passed || len(vRes.Blocking) > 0 {
+			receipt.Status = "failed"
+			receipt.VisualStatus = "failed"
+			receipt.Error = fmt.Sprintf("visual-reviewer gate failed with %d blocking finding(s)", len(vRes.Blocking))
+			return receipt, errors.New(receipt.Error)
+		}
 	}
 
 	// Stage 2: Enqueue into bisecting Merge Queue.
@@ -524,6 +610,33 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 			b.WriteString("cleanup_warnings:\n")
 			for _, w := range r.CleanupWarnings {
 				fmt.Fprintf(&b, "  - %s\n", yamlScalar(w))
+			}
+		}
+		if r.VisualStatus != "" {
+			fmt.Fprintf(&b, "visual_status: %s\n", yamlScalar(r.VisualStatus))
+		}
+		if r.VisualSkipped {
+			fmt.Fprintf(&b, "visual_skipped: %t\n", r.VisualSkipped)
+		}
+		if r.VisualSkipReason != "" {
+			fmt.Fprintf(&b, "visual_skip_reason: %s\n", yamlScalar(r.VisualSkipReason))
+		}
+		if len(r.VisualBlocking) > 0 {
+			b.WriteString("visual_blocking:\n")
+			for _, f := range r.VisualBlocking {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(f))
+			}
+		}
+		if len(r.VisualAdvisories) > 0 {
+			b.WriteString("visual_advisories:\n")
+			for _, f := range r.VisualAdvisories {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(f))
+			}
+		}
+		if len(r.VisualArtifacts) > 0 {
+			b.WriteString("visual_artifacts:\n")
+			for _, a := range r.VisualArtifacts {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(a))
 			}
 		}
 		return b.String(), nil

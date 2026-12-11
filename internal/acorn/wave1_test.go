@@ -20,12 +20,12 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 		gotNames = append(gotNames, s.Name)
 	}
 
-	wantNames := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "web-designer"}
+	wantNames := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "visual-reviewer", "web-designer"}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Fatalf("List(builtin) names = %v, want %v", gotNames, wantNames)
 	}
 
-	for _, parked := range []string{"scout", "visual-reviewer"} {
+	for _, parked := range []string{"scout"} {
 		if slices.Contains(gotNames, parked) {
 			t.Fatalf("List(builtin) unexpectedly contains parked/future cartridge %q", parked)
 		}
@@ -33,7 +33,7 @@ func TestWave1BuiltinCatalogue(t *testing.T) {
 }
 
 func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
-	wave1 := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "web-designer"}
+	wave1 := []string{"architect", "devops", "press", "proof", "qa-engineer", "security", "studio", "technical-writer", "visual-reviewer", "web-designer"}
 	for _, name := range wave1 {
 		t.Run(name, func(t *testing.T) {
 			opts := LoadOptions{XDGConfigHome: t.TempDir()}
@@ -46,7 +46,7 @@ func TestWave1CartridgesLoadAndSyncSkills(t *testing.T) {
 			}
 			wantMode := ArtifactModeDocument
 			switch name {
-			case "web-designer", "devops", "qa-engineer":
+			case "web-designer", "devops", "qa-engineer", "visual-reviewer":
 				wantMode = ArtifactModeCode
 			case "proof":
 				wantMode = ArtifactModeProof

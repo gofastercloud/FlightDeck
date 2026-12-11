@@ -365,13 +365,16 @@ func formatModelOrInherit(model string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <security|architect|devops|qa-engineer|web-designer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <security|architect|devops|qa-engineer|web-designer|visual-reviewer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--cmd <preview-cmd>] [--out <artifact-dir>] [--skip-playwright] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	urlFlag := fs.String("url", "", "loopback preview URL for web-designer or studio-overflow")
+	urlFlag := fs.String("url", "", "loopback preview URL for web-designer, visual-reviewer, or studio-overflow")
+	cmdFlag := fs.String("cmd", "", "preview server command for visual-reviewer")
+	outFlag := fs.String("out", "", "artifact output directory for visual-reviewer screenshots")
+	skipPlaywrightFlag := fs.Bool("skip-playwright", false, "skip headless Playwright browser checks in visual-reviewer")
 	jsonFlag := fs.Bool("json", false, "output JSON report")
 	fs.Usage = func() { acornCheckUsage(stdout) }
 
@@ -457,6 +460,8 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
 	case "web-designer":
 		return runWebDesignerCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
+	case "visual-reviewer":
+		return runVisualReviewerCheckCmd(workdir, *urlFlag, *cmdFlag, *outFlag, *skipPlaywrightFlag, *jsonFlag, stdout, stderr)
 	case "hostmaster":
 		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
 	case "web-agency":
@@ -622,6 +627,44 @@ func runWebAgencyCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stde
 	}
 	if report.LighthouseSkipped && report.SkipReason != "" {
 		fmt.Fprintf(stdout, "lighthouse: skipped (%s)\n", report.SkipReason)
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func runVisualReviewerCheckCmd(workdir, previewURL, previewCmd, outDir string, skipPlaywright, jsonOut bool, stdout, stderr io.Writer) int {
+	report, err := acorn.CheckVisualReviewer(workdir, acorn.VisualReviewerCheckOptions{
+		PreviewURL:     strings.TrimSpace(previewURL),
+		PreviewCommand: strings.TrimSpace(previewCmd),
+		OutDir:         strings.TrimSpace(outDir),
+		SkipPlaywright: skipPlaywright,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check visual-reviewer: %v\n", err)
+		return 1
+	}
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check visual-reviewer: encode json: %v\n", err)
+			return 1
+		}
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	}
+	for _, f := range report.Findings {
+		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	for _, art := range report.Artifacts {
+		fmt.Fprintf(stdout, "artifact: %s\n", art)
+	}
+	if report.PlaywrightSkipped && report.SkipReason != "" {
+		fmt.Fprintf(stdout, "playwright: skipped (%s)\n", report.SkipReason)
 	}
 	if !report.Passed {
 		return 1

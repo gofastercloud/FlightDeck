@@ -814,12 +814,28 @@ func TestAcornShowDeprecationAndInitAndNewChecks(t *testing.T) {
 		t.Fatalf("unexpected init result: %+v", initRes)
 	}
 
-	// New Tier 1 checks: qa-engineer, technical-writer, proof, web-designer.
+	// New Tier 1 checks: qa-engineer, technical-writer, proof, web-designer, visual-reviewer.
 	workDir := t.TempDir()
-	for _, checkName := range []string{"qa-engineer", "technical-writer", "proof", "web-designer"} {
+	for _, checkName := range []string{"qa-engineer", "technical-writer", "proof", "web-designer", "visual-reviewer"} {
 		var chkOut, chkErr bytes.Buffer
 		if code := runAcornCmd([]string{"check", checkName, workDir, "--json"}, &chkOut, &chkErr); code != 0 {
 			t.Fatalf("check %s empty dir code = %d, out=%s err=%s", checkName, code, chkOut.String(), chkErr.String())
 		}
+	}
+
+	// visual-reviewer check flags blocking HTML issues and supports --skip-playwright --json.
+	if err := os.WriteFile(filepath.Join(workDir, "bad.html"), []byte("<html><body><img src=\"x.png\"></body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var vrOut, vrErr bytes.Buffer
+	if code := runAcornCmd([]string{"check", "visual-reviewer", workDir, "--skip-playwright", "--json"}, &vrOut, &vrErr); code != 1 {
+		t.Fatalf("check visual-reviewer bad html code = %d, want 1 (out=%s err=%s)", code, vrOut.String(), vrErr.String())
+	}
+	var vrRep acorn.VisualReviewerCheckReport
+	if err := json.Unmarshal(vrOut.Bytes(), &vrRep); err != nil {
+		t.Fatalf("unmarshal visual-reviewer report: %v\n%s", err, vrOut.String())
+	}
+	if vrRep.Passed || len(vrRep.Findings) == 0 {
+		t.Fatalf("expected failing visual-reviewer report, got %+v", vrRep)
 	}
 }
