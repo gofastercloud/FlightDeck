@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
 const (
@@ -742,6 +743,7 @@ type CriticRunOptions struct {
 	Config         CriticConfig
 	OrgPackDir     string
 	Acorn          string
+	SpecPath       string // Optional path to .bsq/spec.json (auto-detected under Workdir if empty).
 	StateDir       string // Optional override for detached worktree state root (defaults to StateWorktreesDir).
 	SkipLinters    bool
 	Getenv         func(string) string
@@ -818,6 +820,11 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		return CriticRunResult{}, err
 	}
 
+	activeSpec, err := loadOptionalCriticSpec(opts.Workdir, opts.SpecPath)
+	if err != nil {
+		return CriticRunResult{}, err
+	}
+
 	baseRef := strings.TrimSpace(opts.BaseRef)
 	if baseRef == "" {
 		baseRef = strings.TrimSpace(contract.BaseRef)
@@ -883,6 +890,16 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}()
 
 	ownershipFindings := CheckPathOwnership(changedFiles, contract)
+	if activeSpec != nil {
+		for _, sf := range spec.CheckFiles(activeSpec, changedFiles) {
+			ownershipFindings = append(ownershipFindings, BlockingFinding{
+				Code:        FindingOwnershipViolation,
+				Severity:    SeverityBlocking,
+				Message:     sf.Message,
+				Remediation: "revert out-of-scope or denied file changes, or update .bsq/spec.json",
+			})
+		}
+	}
 	staticFindings := ScanDiffAntiFalsification(diffU0)
 
 	revertCheckEnabled := cfg.IsRevertCheck()
@@ -990,6 +1007,14 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}
 	mergedRubric := MergeAcornCriticRubric(orgRubric, acornRubric, customRubric)
 	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, mergedRubric)
+	if activeSpec != nil {
+		specSection := spec.FormatCriticContract(activeSpec) + "\n"
+		if strings.Contains(prompt, "## Git Diff\n") {
+			prompt = strings.Replace(prompt, "## Git Diff\n", specSection+"## Git Diff\n", 1)
+		} else {
+			prompt += "\n" + specSection
+		}
+	}
 	if acornPersona != "" {
 		prompt = acornPersona + "\n\n" + prompt
 	}
@@ -1638,4 +1663,29 @@ func RecordCriticVerdict(opts RecordCriticVerdictOptions) (RecordCriticVerdictRe
 		VerdictPaths: paths,
 		Recorded:     recorded,
 	}, nil
+}
+
+func loadOptionalCriticSpec(workdir, explicitPath string) (*spec.Spec, error) {
+	path := strings.TrimSpace(explicitPath)
+	explicit := path != ""
+	if !explicit {
+		candidate := filepath.Join(workdir, spec.DefaultRelPath)
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() {
+			return nil, nil
+		}
+		path = candidate
+	}
+	s, err := spec.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	rep := spec.Validate(s, spec.ValidateOptions{})
+	if !rep.Valid {
+		if explicit {
+			return nil, fmt.Errorf("spec %s failed validation (%d blocking finding(s))", path, len(rep.Blocking))
+		}
+		return nil, nil
+	}
+	return s, nil
 }

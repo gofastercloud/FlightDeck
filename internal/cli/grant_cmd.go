@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
 const defaultGrantTTL = 4 * time.Hour
@@ -71,6 +72,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		criticFlag := fs.String("critic", "", "optional critic ID")
 		allowFlag := fs.String("allow", "", "comma-separated allowed file globs")
 		denyFlag := fs.String("deny", "", "comma-separated denied file globs")
+		specFlag := fs.String("spec", "", "path to .bsq/spec.json contract to bind into the grant")
 		ttlFlag := fs.Duration("ttl", defaultGrantTTL, "grant validity duration")
 		keyFlag := fs.String("key", "", "override grant signing key path")
 		if err := fs.Parse(rest); err != nil {
@@ -81,8 +83,31 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		role := strings.TrimSpace(*roleFlag)
 		taskID := strings.TrimSpace(*taskFlag)
 		agentID := strings.TrimSpace(*agentFlag)
+		allowedGlobs := splitCSVList(*allowFlag)
+		deniedGlobs := splitCSVList(*denyFlag)
+		var specDigest string
+
+		if specPath := strings.TrimSpace(*specFlag); specPath != "" {
+			s, err := spec.Load(specPath)
+			if err != nil {
+				fmt.Fprintf(stderr, "bsq grant issue: %v\n", err)
+				return 1
+			}
+			report := spec.Validate(s, spec.ValidateOptions{})
+			if !report.Valid {
+				fmt.Fprintf(stderr, "bsq grant issue: spec %s failed validation (%d blocking finding(s))\n", specPath, len(report.Blocking))
+				return 1
+			}
+			if taskID == "" {
+				taskID = strings.TrimSpace(s.TaskID)
+			}
+			allowedGlobs = mergeUniqueGlobs(allowedGlobs, s.OwnedGlobs)
+			deniedGlobs = mergeUniqueGlobs(deniedGlobs, s.DeniedGlobs)
+			specDigest = report.Digest
+		}
+
 		if worktree == "" || role == "" || taskID == "" || agentID == "" {
-			fmt.Fprintln(stderr, "bsq grant issue: --worktree, --role, --task, and --agent are required")
+			fmt.Fprintln(stderr, "bsq grant issue: --worktree, --role, --task (or --spec), and --agent are required")
 			return 2
 		}
 		switch role {
@@ -124,8 +149,9 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			TaskID:       taskID,
 			AgentID:      agentID,
 			CriticID:     strings.TrimSpace(*criticFlag),
-			AllowedGlobs: nonNilSlice(splitCSVList(*allowFlag)),
-			DeniedGlobs:  nonNilSlice(splitCSVList(*denyFlag)),
+			SpecDigest:   specDigest,
+			AllowedGlobs: nonNilSlice(allowedGlobs),
+			DeniedGlobs:  nonNilSlice(deniedGlobs),
 			IssuedAt:     now.Format(time.RFC3339),
 			ExpiresAt:    now.Add(*ttlFlag).Format(time.RFC3339),
 		}
@@ -230,6 +256,25 @@ func nonNilSlice(in []string) []string {
 		return []string{}
 	}
 	return in
+}
+
+func mergeUniqueGlobs(base, extra []string) []string {
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	out := make([]string, 0, len(base)+len(extra))
+	for _, list := range [][]string{base, extra} {
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func readGrantFile(path string) (bsq.WorktreeGrant, error) {

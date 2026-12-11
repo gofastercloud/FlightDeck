@@ -338,3 +338,52 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 		t.Fatalf("expected expired grant to fail closed, got %+v", res)
 	}
 }
+
+func TestWorktreeGrantSpecDigestCompatibilityAndBinding(t *testing.T) {
+	rawRoot := t.TempDir()
+	root, err := canonicaliseExistingPath(rawRoot)
+	if err != nil {
+		t.Fatalf("canonicaliseExistingPath: %v", err)
+	}
+	key := []byte("0123456789abcdef0123456789abcdef")
+	now := time.Now().UTC()
+
+	// Legacy v1 grant without SpecDigest signs identically whether SpecDigest is omitted.
+	base := WorktreeGrant{
+		Version:      WorktreeGrantVersion,
+		RunID:        "run-compat",
+		Session:      "BS-Test",
+		Role:         RoleBuilder,
+		TaskID:       "task-1",
+		AgentID:      "builder-1",
+		WorktreeRoot: root,
+		AllowedGlobs: []string{"internal/**"},
+		DeniedGlobs:  []string{},
+		IssuedAt:     now.Add(-time.Minute).Format(time.RFC3339),
+		ExpiresAt:    now.Add(time.Hour).Format(time.RFC3339),
+	}
+	payload, err := canonicalGrantPayload(base)
+	if err != nil {
+		t.Fatalf("canonicalGrantPayload: %v", err)
+	}
+	if strings.Contains(string(payload), "spec_digest") {
+		t.Fatalf("expected spec_digest to be omitted when empty, got %s", string(payload))
+	}
+
+	// Grant with SpecDigest binds it into the HMAC signature.
+	withSpec := base
+	withSpec.SpecDigest = strings.Repeat("a", 64)
+	signed, err := SignWorktreeGrant(withSpec, key)
+	if err != nil {
+		t.Fatalf("SignWorktreeGrant with spec_digest: %v", err)
+	}
+	if err := VerifyWorktreeGrant(signed, root, key, now); err != nil {
+		t.Fatalf("VerifyWorktreeGrant valid spec_digest: %v", err)
+	}
+
+	tampered := signed
+	tampered.SpecDigest = strings.Repeat("b", 64)
+	if err := VerifyWorktreeGrant(tampered, root, key, now); err == nil {
+		t.Fatal("expected tampered spec_digest to fail HMAC verification")
+	}
+}
