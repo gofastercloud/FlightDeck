@@ -513,7 +513,7 @@ func RunReset(opts ResetOptions) error {
 			}
 		}
 		if err := reapOrphans(context.Background(), workdir, snap); err != nil {
-			return fmt.Errorf("reap orphan worktrees after orchestrator reset: %w", err)
+			fmt.Fprintf(os.Stderr, "bsq reset warning: reap orphan worktrees: %v\n", err)
 		}
 
 		if project != "" {
@@ -523,7 +523,7 @@ func RunReset(opts ResetOptions) error {
 			}
 			msg := formatOrchestratorResetPMStatus(session, waveID, attempt, opts.Reason)
 			if err := notifyPM(project, session, "BS-PM-"+project, msg); err != nil {
-				return fmt.Errorf("notify project PM on orchestrator reset: %w", err)
+				fmt.Fprintf(os.Stderr, "bsq reset warning: notify project PM: %v\n", err)
 			}
 		}
 
@@ -532,7 +532,7 @@ func RunReset(opts ResetOptions) error {
 			wakePane = defaultResetWakePane
 		}
 		if err := wakePane(rexSession, targetWindow, block, briefingPath); err != nil {
-			return fmt.Errorf("wake reset orchestrator pane: %w", err)
+			fmt.Fprintf(os.Stderr, "bsq reset warning: wake orchestrator pane: %v\n", err)
 		}
 	}
 
@@ -576,6 +576,9 @@ func defaultResetNotifyPM(project, from, to, text string) error {
 }
 
 func defaultResetWakePane(rexSession, window, block, briefingPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
 	msg := "Execute your Recovery Briefing immediately and resume in-flight work."
 	if strings.TrimSpace(briefingPath) != "" {
 		msg = fmt.Sprintf("Execute your Recovery Briefing at %s immediately and resume in-flight work.", briefingPath)
@@ -585,7 +588,7 @@ func defaultResetWakePane(rexSession, window, block, briefingPath string) error 
 		sendArgs = append(sendArgs, "-w", window)
 	}
 	sendArgs = append(sendArgs, "-b", block, "--", msg)
-	if out, err := exec.Command("rex", sendArgs...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "rex", sendArgs...).CombinedOutput(); err != nil {
 		return fmt.Errorf("rex %s failed: %w: %s", strings.Join(sendArgs, " "), err, strings.TrimSpace(string(out)))
 	}
 
@@ -594,7 +597,7 @@ func defaultResetWakePane(rexSession, window, block, briefingPath string) error 
 		keyArgs = append(keyArgs, "-w", window)
 	}
 	keyArgs = append(keyArgs, "-b", block, "enter")
-	if out, err := exec.Command("rex", keyArgs...).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "rex", keyArgs...).CombinedOutput(); err != nil {
 		return fmt.Errorf("rex %s failed: %w: %s", strings.Join(keyArgs, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil

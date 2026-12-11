@@ -3,6 +3,7 @@ package bsq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -545,10 +546,11 @@ func (d *StallDetector) Evaluate(ctx context.Context) (StallEvalResult, error) {
 		}
 	}
 
+	var actionErrs []error
 	if d.nudgeFn != nil {
 		for _, n := range nudges {
 			if err := d.nudgeFn(ctx, n); err != nil {
-				return res, err
+				actionErrs = append(actionErrs, err)
 			}
 		}
 	}
@@ -556,12 +558,12 @@ func (d *StallDetector) Evaluate(ctx context.Context) (StallEvalResult, error) {
 	if d.escalateFn != nil {
 		for _, esc := range escalations {
 			if err := d.escalateFn(ctx, esc); err != nil {
-				return res, err
+				actionErrs = append(actionErrs, err)
 			}
 		}
 	}
 
-	return res, nil
+	return res, errors.Join(actionErrs...)
 }
 
 func (d *StallDetector) thresholdForStatus(status string) (time.Duration, bool) {

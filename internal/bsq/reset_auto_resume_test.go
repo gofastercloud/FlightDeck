@@ -3,6 +3,7 @@ package bsq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,5 +282,71 @@ func TestDefaultResetReapOrphans_PreservesDirtyWorktree(t *testing.T) {
 	}
 	if data, err := os.ReadFile(dirtyFile); err != nil || string(data) != "keep me\n" {
 		t.Fatalf("expected dirty worktree uncommitted file to be preserved, err=%v data=%q", err, string(data))
+	}
+}
+
+func TestRunReset_PostSwapHooksNonFatalAndIndependent(t *testing.T) {
+	t.Parallel()
+
+	stateDir := t.TempDir()
+	portStateDir := t.TempDir()
+	homeDir := t.TempDir()
+	workdir := t.TempDir()
+
+	st, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(workdir)})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
+	}
+	if _, err := st.Append(ledger.Envelope{
+		Type:    ledger.EventWaveDispatched,
+		Session: "BS-nonfatal",
+		Pane:    "cto",
+		TaskID:  "wave-222",
+		Payload: json.RawMessage(`{"wave_id":"wave-222"}`),
+	}); err != nil {
+		_ = st.Close()
+		t.Fatalf("ledger.Append: %v", err)
+	}
+	_ = st.Close()
+
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:   "BS-nonfatal",
+		Project:   "bordersquirrel",
+		Role:      "orchestrator",
+		Workspace: workdir,
+		Backend:   "agy",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeResetRunner{
+		blocks: []RexBlockInfo{{BlockID: "block:orch-1", Label: "orchestrator"}},
+	}
+
+	var wakeCalled bool
+	err = RunReset(ResetOptions{
+		Session:      "BS-nonfatal",
+		Block:        "orchestrator",
+		StateDir:     stateDir,
+		PortStateDir: portStateDir,
+		HomeDir:      homeDir,
+		SelfBin:      "bsq",
+		Runner:       runner,
+		ReapOrphansFn: func(_ context.Context, _ string, _ ledger.SnapshotState) error {
+			return errors.New("reap failed")
+		},
+		NotifyPMFn: func(_, _, _, _ string) error {
+			return errors.New("pm notify failed")
+		},
+		WakePaneFn: func(_, _, _, _ string) error {
+			wakeCalled = true
+			return errors.New("wake failed")
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected RunReset to succeed when post-swap hooks fail, got: %v", err)
+	}
+	if !wakeCalled {
+		t.Fatalf("expected WakePaneFn to still execute when ReapOrphansFn and NotifyPMFn fail")
 	}
 }
