@@ -767,7 +767,7 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		return ""
 	}
 
-	// First working hook delivers #1 and #3 and advances FD-Core's cursor.
+	// First working hook delivers #1 and #3 without advancing the Fleet Board read cursor.
 	var out1 bytes.Buffer
 	RunHook("working", strings.NewReader(`{}`), &out1, filepath.Join(t.TempDir(), "no-tty"), envCore)
 	var resp1 struct {
@@ -783,11 +783,27 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		t.Fatalf("unexpected working hook systemMessage:\n%s", resp1.SystemMessage)
 	}
 
-	// Second working hook has no unread messages -> emits {}.
+	// Second working hook does not re-inject already-delivered messages -> emits {}.
 	var out2 bytes.Buffer
 	RunHook("working", strings.NewReader(`{}`), &out2, filepath.Join(t.TempDir(), "no-tty"), envCore)
 	if strings.TrimSpace(out2.String()) != "{}" {
 		t.Fatalf("expected {} on second working hook, got %q", out2.String())
+	}
+
+	// Fleet Board read cursor is still unread until explicit --unread --mark-read.
+	coreUnread, err := ReadUnreadFleetMessages("Alpha", "FD-Core", true)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages FD-Core: %v", err)
+	}
+	if len(coreUnread) != 2 {
+		t.Fatalf("expected 2 unread FD-Core messages after working hook, got %d", len(coreUnread))
+	}
+	coreAfterMark, err := ReadUnreadFleetMessages("Alpha", "FD-Core", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages FD-Core after mark: %v", err)
+	}
+	if len(coreAfterMark) != 0 {
+		t.Fatalf("expected 0 unread FD-Core messages after mark-read, got %d", len(coreAfterMark))
 	}
 
 	// Session-start for PM receives unread messages addressed to FD-PM-Alpha or @all.
@@ -827,13 +843,20 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 		!strings.Contains(gotPM, "#4 FD-Core -> FD-PM-Alpha: [done] PR #42 merged") {
 		t.Fatalf("expected unread Fleet Board message in PM session-start output:\n%s", gotPM)
 	}
-	// Cursor advanced for PM too.
-	unreadPM, err := ReadUnreadFleetMessages("Alpha", "FD-PM-Alpha", false)
+	// Session-start hook must NOT advance the Fleet Board read cursor for PM (#3 @all and #4).
+	unreadPM, err := ReadUnreadFleetMessages("Alpha", "FD-PM-Alpha", true)
 	if err != nil {
 		t.Fatalf("ReadUnreadFleetMessages PM: %v", err)
 	}
-	if len(unreadPM) != 0 {
-		t.Fatalf("expected 0 unread PM messages after session-start, got %d", len(unreadPM))
+	if len(unreadPM) != 2 || unreadPM[0].Seq != 3 || unreadPM[1].Seq != 4 {
+		t.Fatalf("expected #3 and #4 unread for PM after session-start, got %+v", unreadPM)
+	}
+	unreadPMAfter, err := ReadUnreadFleetMessages("Alpha", "FD-PM-Alpha", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages PM after mark: %v", err)
+	}
+	if len(unreadPMAfter) != 0 {
+		t.Fatalf("expected 0 unread PM messages after mark-read, got %d", len(unreadPMAfter))
 	}
 }
 
