@@ -3,6 +3,11 @@
   "version": "0.10.0",
   "description": "Scheduled news and repository synthesis and static site/blog publishing with monotonic publishing standards, frontmatter and link checks, and a Blind Editorial & Fact-Checker Critic",
   "artifact_mode": "document",
+  "models": {
+    "cto": "gemini-4-neon-high",
+    "worker": "gemini-4-neon-medium",
+    "critic": "gemini-4-neon-medium"
+  },
   "grant_defaults": {
     "read_only_repo": false,
     "allow_web_research": true,

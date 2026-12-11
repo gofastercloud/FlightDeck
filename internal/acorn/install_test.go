@@ -422,6 +422,71 @@ func TestSplitGitSourceAndRef(t *testing.T) {
 	}
 }
 
+func TestVerifyPath_RejectsBlankAndMalformedModels(t *testing.T) {
+	cases := []struct {
+		name     string
+		manifest string
+	}{
+		{
+			name:     "empty worker model",
+			manifest: `{"name":"bad-model","models":{"worker":""}}`,
+		},
+		{
+			name:     "whitespace critic model",
+			manifest: `{"name":"bad-model","models":{"critic":"   "}}`,
+		},
+		{
+			name:     "leading space cos model",
+			manifest: `{"name":"bad-model","models":{"cos":" gemini-4-neon-medium"}}`,
+		},
+		{
+			name:     "shell injection in cto model",
+			manifest: `{"name":"bad-model","models":{"cto":"gemini-4-neon-high;rm -rf /"}}`,
+		},
+		{
+			name:     "path traversal in worker model",
+			manifest: `{"name":"bad-model","models":{"worker":"../evil"}}`,
+		},
+		{
+			name:     "newline in critic model",
+			manifest: `{"name":"bad-model","models":{"critic":"foo\nbar"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "bad-model")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "acorn.json"), []byte(tc.manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := VerifyPath(dir)
+			if err != nil {
+				t.Fatalf("VerifyPath error: %v", err)
+			}
+			if rep.Passed {
+				t.Fatalf("expected VerifyPath to fail for %s, got passed=true", tc.name)
+			}
+			assertHasIssueCode(t, rep, "manifest_invalid")
+		})
+	}
+
+	t.Run("all builtin cartridges pass VerifyInstalled", func(t *testing.T) {
+		opts := LoadOptions{XDGConfigHome: t.TempDir(), HomeDir: t.TempDir()}
+		for _, name := range []string{"software-architect", "threat-model", "devops", "hostmaster", "press", "studio", "web-agency"} {
+			rep, err := VerifyInstalled(name, opts)
+			if err != nil {
+				t.Fatalf("VerifyInstalled(%q) error = %v", name, err)
+			}
+			if !rep.Passed {
+				t.Fatalf("VerifyInstalled(%q) failed: %+v", name, rep.Issues)
+			}
+		}
+	})
+}
+
 func assertHasIssueCode(t *testing.T, rep VerifyReport, code string) {
 	t.Helper()
 	for _, iss := range rep.Issues {

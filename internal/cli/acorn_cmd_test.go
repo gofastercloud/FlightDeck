@@ -134,6 +134,41 @@ func TestRunAcornCmdListAndShow(t *testing.T) {
 			t.Fatalf("unexpected show json: %+v", view)
 		}
 	})
+
+	t.Run("show builtin models text and json", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := runAcornCmd([]string{"show", "threat-model"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Models:        cos=inherit cto=gemini-4-neon-high worker=gemini-4-neon-medium critic=gemini-4-neon-high") {
+			t.Fatalf("unexpected Models line in show output:\n%s", out.String())
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		code = runAcornCmd([]string{"show", "web-agency"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Models:        inherit") {
+			t.Fatalf("expected inherit Models line for web-agency:\n%s", out.String())
+		}
+
+		out.Reset()
+		errBuf.Reset()
+		code = runAcornCmd([]string{"show", "--json", "software-architect"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("code = %d, stderr = %s", code, errBuf.String())
+		}
+		var view acornDetailView
+		if err := json.Unmarshal(out.Bytes(), &view); err != nil {
+			t.Fatalf("unmarshal json: %v", err)
+		}
+		if view.Models == nil || view.Models.Worker != "gemini-4-neon-medium" || view.Models.Critic != "gemini-4-neon-high" {
+			t.Fatalf("unexpected Models in json view: %+v", view.Models)
+		}
+	})
 }
 
 func TestRunAcornCmdErrors(t *testing.T) {

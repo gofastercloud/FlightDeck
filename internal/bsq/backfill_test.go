@@ -328,3 +328,59 @@ func TestRunBackfill_DispatchDryRunAndJSON(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildBackfillPlan_ModelPrecedence(t *testing.T) {
+	t.Parallel()
+
+	globalEnv := func(k string) string {
+		switch k {
+		case "BSQ_WORKER_MODEL":
+			return "global-worker"
+		case "BSQ_CRITIC_MODEL":
+			return "global-critic"
+		}
+		return ""
+	}
+
+	t.Run("acorn manifest models render in brief above global env", func(t *testing.T) {
+		t.Parallel()
+		plan, err := BuildBackfillPlan(BackfillOptions{
+			Acorn:   "threat-model",
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Getenv:  globalEnv,
+		})
+		if err != nil {
+			t.Fatalf("BuildBackfillPlan: %v", err)
+		}
+		if plan.WorkerModel != "gemini-4-neon-medium" || plan.CriticModel != "gemini-4-neon-high" {
+			t.Fatalf("unexpected resolved models: worker=%q critic=%q", plan.WorkerModel, plan.CriticModel)
+		}
+		if !strings.Contains(plan.Instruction, "## Target Models") ||
+			!strings.Contains(plan.Instruction, "`gemini-4-neon-medium`") ||
+			!strings.Contains(plan.Instruction, "`gemini-4-neon-high`") {
+			t.Fatalf("instruction missing target models:\n%s", plan.Instruction)
+		}
+	})
+
+	t.Run("bsq.env beats acorn and explicit CLI beats bsq.env", func(t *testing.T) {
+		t.Parallel()
+		workdir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_WORKER_MODEL=env-worker\nBSQ_CRITIC_MODEL=env-critic\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := BuildBackfillPlan(BackfillOptions{
+			Acorn:       "software-architect",
+			Workdir:     workdir,
+			HomeDir:     t.TempDir(),
+			WorkerModel: "cli-worker",
+			Getenv:      globalEnv,
+		})
+		if err != nil {
+			t.Fatalf("BuildBackfillPlan: %v", err)
+		}
+		if plan.WorkerModel != "cli-worker" || plan.CriticModel != "env-critic" {
+			t.Fatalf("unexpected precedence: worker=%q critic=%q", plan.WorkerModel, plan.CriticModel)
+		}
+	})
+}

@@ -366,3 +366,92 @@ func TestWebAgencyAcornStandardsAndCredentialDenylist(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveAcornRoleModels_FourTierPrecedence(t *testing.T) {
+	t.Parallel()
+
+	ac := &acorn.Acorn{
+		Manifest: acorn.Manifest{
+			Name: "threat-model",
+			Models: &acorn.ModelDefaults{
+				CoS:    "acorn-cos",
+				CTO:    "acorn-cto",
+				Worker: "acorn-worker",
+				Critic: "acorn-critic",
+			},
+		},
+	}
+
+	globalEnv := testEnvLookup(map[string]string{
+		"BSQ_COS_MODEL":    "global-cos",
+		"BSQ_CTO_MODEL":    "global-cto",
+		"BSQ_WORKER_MODEL": "global-worker",
+		"BSQ_CRITIC_MODEL": "global-critic",
+	})
+
+	t.Run("tier 4 global env when acorn/bsq.env/cli unset", func(t *testing.T) {
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Backend: BackendAgy,
+			Getenv:  globalEnv,
+		})
+		if got.Cos != "global-cos" || got.Cto != "global-cto" || got.Worker != "global-worker" || got.Critic != "global-critic" {
+			t.Fatalf("tier 4 global env = %+v", got)
+		}
+	})
+
+	t.Run("tier 3 acorn beats tier 4 global env", func(t *testing.T) {
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			Workdir: t.TempDir(),
+			HomeDir: t.TempDir(),
+			Acorn:   ac,
+			Backend: BackendAgy,
+			Getenv:  globalEnv,
+		})
+		if got.Cos != "acorn-cos" || got.Cto != "acorn-cto" || got.Worker != "acorn-worker" || got.Critic != "acorn-critic" {
+			t.Fatalf("tier 3 acorn = %+v", got)
+		}
+	})
+
+	t.Run("tier 2 bsq.env and roster beat tier 3 acorn", func(t *testing.T) {
+		workdir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_WORKER_MODEL=repo-worker\nBSQ_CRITIC_MODEL=repo-critic\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			RosterCos: "roster-cos",
+			Workdir:   workdir,
+			HomeDir:   t.TempDir(),
+			Acorn:     ac,
+			Backend:   BackendAgy,
+			Getenv:    globalEnv,
+		})
+		if got.Cos != "roster-cos" || got.Cto != "acorn-cto" || got.Worker != "repo-worker" || got.Critic != "repo-critic" {
+			t.Fatalf("tier 2 bsq.env/roster = %+v", got)
+		}
+	})
+
+	t.Run("tier 1 explicit CLI beats tier 2 bsq.env/roster and tier 3 acorn", func(t *testing.T) {
+		workdir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(workdir, "bsq.env"), []byte("BSQ_WORKER_MODEL=repo-worker\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ResolveAcornRoleModels(AcornModelResolutionInput{
+			ExplicitCos:    "cli-cos",
+			ExplicitCto:    "cli-cto",
+			ExplicitWorker: "cli-worker",
+			ExplicitCritic: "cli-critic",
+			RosterCos:      "roster-cos",
+			RosterWorker:   "roster-worker",
+			Workdir:        workdir,
+			HomeDir:        t.TempDir(),
+			Acorn:          ac,
+			Backend:        BackendAgy,
+			Getenv:         globalEnv,
+		})
+		if got.Cos != "cli-cos" || got.Cto != "cli-cto" || got.Worker != "cli-worker" || got.Critic != "cli-critic" {
+			t.Fatalf("tier 1 cli = %+v", got)
+		}
+	})
+}

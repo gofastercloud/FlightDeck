@@ -82,6 +82,14 @@ type RuntimeConfig struct {
 	DoctorBinaries      []DoctorBinary `json:"doctor_binaries,omitempty"`
 }
 
+// ModelDefaults configures optional per-role default model identifiers for an Acorn.
+type ModelDefaults struct {
+	CoS    string `json:"cos,omitempty"`
+	CTO    string `json:"cto,omitempty"`
+	Worker string `json:"worker,omitempty"`
+	Critic string `json:"critic,omitempty"`
+}
+
 // BackfillSpec configures declarative governance document backfilling for an Acorn.
 type BackfillSpec struct {
 	Description string   `json:"description,omitempty"`
@@ -94,14 +102,15 @@ type BackfillSpec struct {
 
 // Manifest represents the parsed acorn.json cartridge manifest.
 type Manifest struct {
-	Name          string        `json:"name"`
-	Version       string        `json:"version,omitempty"`
-	Description   string        `json:"description,omitempty"`
-	ArtifactMode  ArtifactMode  `json:"artifact_mode,omitempty"`
-	GrantDefaults GrantDefaults `json:"grant_defaults,omitempty"`
-	Verify        VerifyConfig  `json:"verify,omitempty"`
-	Runtime       RuntimeConfig `json:"runtime,omitempty"`
-	Backfill      *BackfillSpec `json:"backfill,omitempty"`
+	Name          string         `json:"name"`
+	Version       string         `json:"version,omitempty"`
+	Description   string         `json:"description,omitempty"`
+	ArtifactMode  ArtifactMode   `json:"artifact_mode,omitempty"`
+	Models        *ModelDefaults `json:"models,omitempty"`
+	GrantDefaults GrantDefaults  `json:"grant_defaults,omitempty"`
+	Verify        VerifyConfig   `json:"verify,omitempty"`
+	Runtime       RuntimeConfig  `json:"runtime,omitempty"`
+	Backfill      *BackfillSpec  `json:"backfill,omitempty"`
 }
 
 // Skill represents a cartridge-bundled skill directory.

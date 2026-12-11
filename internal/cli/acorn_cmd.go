@@ -165,8 +165,9 @@ type acornDetailView struct {
 	Name          string              `json:"name"`
 	Version       string              `json:"version,omitempty"`
 	Source        acorn.SourceKind    `json:"source"`
-	ArtifactMode  acorn.ArtifactMode  `json:"artifact_mode,omitempty"`
-	Description   string              `json:"description,omitempty"`
+	ArtifactMode  acorn.ArtifactMode   `json:"artifact_mode,omitempty"`
+	Models        *acorn.ModelDefaults `json:"models,omitempty"`
+	Description   string               `json:"description,omitempty"`
 	Personas      []string            `json:"personas,omitempty"`
 	Skills        []string            `json:"skills,omitempty"`
 	GrantDefaults acorn.GrantDefaults `json:"grant_defaults"`
@@ -226,6 +227,7 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 			Version:       ac.Manifest.Version,
 			Source:        ac.Source,
 			ArtifactMode:  mode,
+			Models:        ac.Manifest.Models,
 			Description:   ac.Manifest.Description,
 			Personas:      personas,
 			Skills:        skills,
@@ -249,6 +251,16 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Source:        %s\n", ac.Source)
 	fmt.Fprintf(stdout, "Artifact Mode: %s\n", mode)
+	if m := ac.Manifest.Models; m != nil && (m.CoS != "" || m.CTO != "" || m.Worker != "" || m.Critic != "") {
+		fmt.Fprintf(stdout, "Models:        cos=%s cto=%s worker=%s critic=%s\n",
+			formatModelOrInherit(m.CoS),
+			formatModelOrInherit(m.CTO),
+			formatModelOrInherit(m.Worker),
+			formatModelOrInherit(m.Critic),
+		)
+	} else {
+		fmt.Fprintln(stdout, "Models:        inherit")
+	}
 	if ac.Manifest.Description != "" {
 		fmt.Fprintf(stdout, "Description:   %s\n", ac.Manifest.Description)
 	}
@@ -290,6 +302,13 @@ func formatListOrNone(items []string) string {
 		return "none"
 	}
 	return strings.Join(items, ", ")
+}
+
+func formatModelOrInherit(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return "inherit"
+	}
+	return model
 }
 
 func acornCheckUsage(w io.Writer) {

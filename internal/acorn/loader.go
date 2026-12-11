@@ -19,11 +19,69 @@ import (
 const maxEmbeddedSkillBytes = 512 * 1024
 
 var nameRegexp = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var modelIdentifierRegexp = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/ ()-]{0,127}$`)
 
 // ValidateName validates that an Acorn or skill name is a safe lowercase identifier.
 func ValidateName(name string) error {
 	if !nameRegexp.MatchString(name) {
 		return fmt.Errorf("invalid acorn name %q: must match ^[a-z0-9][a-z0-9_-]{0,63}$", name)
+	}
+	return nil
+}
+
+// ValidateModelIdentifier validates that a model identifier is non-blank and free
+// of control characters, path traversal, or shell metacharacters.
+func ValidateModelIdentifier(model string) error {
+	if strings.TrimSpace(model) == "" {
+		return errors.New("model identifier cannot be blank")
+	}
+	if model != strings.TrimSpace(model) {
+		return fmt.Errorf("invalid model identifier %q: must not have leading or trailing whitespace", model)
+	}
+	if strings.Contains(model, "..") {
+		return fmt.Errorf("invalid model identifier %q: must not contain '..'", model)
+	}
+	if !modelIdentifierRegexp.MatchString(model) {
+		return fmt.Errorf("invalid model identifier %q: must match ^[A-Za-z0-9][A-Za-z0-9._:/ ()-]{0,127}$", model)
+	}
+	return nil
+}
+
+// UnmarshalJSON decodes ModelDefaults strictly, rejecting unknown fields and
+// distinguishing omitted keys from explicit blank or malformed model identifiers.
+func (m *ModelDefaults) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		CoS    *string `json:"cos"`
+		CTO    *string `json:"cto"`
+		Worker *string `json:"worker"`
+		Critic *string `json:"critic"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("unexpected trailing data in models")
+	}
+	for _, entry := range []struct {
+		role string
+		val  *string
+		dst  *string
+	}{
+		{role: "cos", val: raw.CoS, dst: &m.CoS},
+		{role: "cto", val: raw.CTO, dst: &m.CTO},
+		{role: "worker", val: raw.Worker, dst: &m.Worker},
+		{role: "critic", val: raw.Critic, dst: &m.Critic},
+	} {
+		if entry.val == nil {
+			continue
+		}
+		if err := ValidateModelIdentifier(*entry.val); err != nil {
+			return fmt.Errorf("models.%s: %w", entry.role, err)
+		}
+		*entry.dst = *entry.val
 	}
 	return nil
 }

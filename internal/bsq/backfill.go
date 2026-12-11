@@ -15,15 +15,18 @@ import (
 
 // BackfillOptions configures declarative Acorn governance document backfilling.
 type BackfillOptions struct {
-	Acorn      string                                           // optional explicit --acorn <name>; falls back to ResolveAcorn (BSQ_ACORN / .bsq.env)
-	Workdir    string                                           // target repo directory (defaults to ".")
-	OrgPackDir string                                           // optional --org-pack / BSQ_ORG_PACK_DIR
-	HomeDir    string                                           // optional test override
-	Session    string                                           // optional live Rex session to dispatch instruction into
-	DryRun     bool                                             // print rendered declarative instruction without dispatching
-	JSON       bool                                             // emit structured JSON payload
-	Getenv     func(string) string                              // optional test override
-	DispatchFn func(session, workdir, instruction string) error // optional test override for live session handoff
+	Acorn       string                                           // optional explicit --acorn <name>; falls back to ResolveAcorn (BSQ_ACORN / .bsq.env)
+	Workdir     string                                           // target repo directory (defaults to ".")
+	Project     string                                           // optional project name for project env fallback
+	OrgPackDir  string                                           // optional --org-pack / BSQ_ORG_PACK_DIR
+	HomeDir     string                                           // optional test override
+	WorkerModel string                                           // optional explicit --worker-model override
+	CriticModel string                                           // optional explicit --critic-model override
+	Session     string                                           // optional live Rex session to dispatch instruction into
+	DryRun      bool                                             // print rendered declarative instruction without dispatching
+	JSON        bool                                             // emit structured JSON payload
+	Getenv      func(string) string                              // optional test override
+	DispatchFn  func(session, workdir, instruction string) error // optional test override for live session handoff
 }
 
 // BackfillPlan holds the resolved declarative backfill specification and the
@@ -32,6 +35,8 @@ type BackfillPlan struct {
 	Acorn        string   `json:"acorn"`
 	Workdir      string   `json:"workdir"`
 	Description  string   `json:"description,omitempty"`
+	WorkerModel  string   `json:"worker_model,omitempty"`
+	CriticModel  string   `json:"critic_model,omitempty"`
 	Artifacts    []string `json:"artifacts,omitempty"`
 	Inputs       []string `json:"inputs,omitempty"`
 	Provenance   []string `json:"provenance,omitempty"`
@@ -87,10 +92,21 @@ func BuildBackfillPlan(opts BackfillOptions) (BackfillPlan, error) {
 	}
 
 	spec := ac.Manifest.Backfill
+	resolvedModels := ResolveAcornRoleModels(AcornModelResolutionInput{
+		ExplicitWorker: opts.WorkerModel,
+		ExplicitCritic: opts.CriticModel,
+		Workdir:        absDir,
+		Project:        opts.Project,
+		HomeDir:        opts.HomeDir,
+		Acorn:          ac,
+		Getenv:         getenv,
+	})
 	plan := BackfillPlan{
 		Acorn:       ac.Manifest.Name,
 		Workdir:     absDir,
 		Description: strings.TrimSpace(spec.Description),
+		WorkerModel: resolvedModels.Worker,
+		CriticModel: resolvedModels.Critic,
 		Artifacts:   append([]string(nil), spec.Artifacts...),
 		Inputs:      append([]string(nil), spec.Inputs...),
 		Provenance:  append([]string(nil), spec.Provenance...),
@@ -177,6 +193,17 @@ func renderBackfillInstruction(plan BackfillPlan) string {
 
 	if plan.Description != "" {
 		fmt.Fprintf(&b, "## Overview\n%s\n\n", plan.Description)
+	}
+
+	if plan.WorkerModel != "" || plan.CriticModel != "" {
+		b.WriteString("## Target Models\n")
+		if plan.WorkerModel != "" {
+			fmt.Fprintf(&b, "- Target worker model for CTO builder delegation: `%s`\n", plan.WorkerModel)
+		}
+		if plan.CriticModel != "" {
+			fmt.Fprintf(&b, "- Target critic model for CTO review delegation: `%s`\n", plan.CriticModel)
+		}
+		b.WriteByte('\n')
 	}
 
 	writeBulletSection(&b, "Target Artefacts", plan.Artifacts)
