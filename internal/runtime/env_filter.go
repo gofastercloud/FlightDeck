@@ -22,7 +22,6 @@ var allowedBlockBaseEnvPrefixes = []string{
 	"LC_",
 	"XDG_",
 	"BSQ_",
-	"FLIGHTDECK_",
 }
 
 func isAllowedBlockBaseEnvKey(key string) bool {

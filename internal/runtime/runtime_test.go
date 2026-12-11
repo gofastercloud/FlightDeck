@@ -107,7 +107,7 @@ func TestOSCTap_7577(t *testing.T) {
 		resumes = append(resumes, rec)
 	}, nil)
 
-	arg0 := base64.StdEncoding.EncodeToString([]byte("flightdeck"))
+	arg0 := base64.StdEncoding.EncodeToString([]byte("bsq"))
 	arg1 := base64.StdEncoding.EncodeToString([]byte("dash"))
 	cwd := base64.StdEncoding.EncodeToString([]byte("/workspace/app"))
 	seq := fmt.Sprintf("\x1b]7577;pid=4242:time=1700000000:argv=%s,%s:cwd=%s:mac=deadbeef\x1b\\", arg0, arg1, cwd)
@@ -184,9 +184,9 @@ func TestRexDriver_MockRunner(t *testing.T) {
 			calls = append(calls, append([]string(nil), args...))
 			switch {
 			case containsArg(args, "ls") && !containsArg(args, "block"):
-				return []byte(`{"sessions":[{"name":"FD-Existing"}]}`), nil
+				return []byte(`{"sessions":[{"name":"BS-Existing"}]}`), nil
 			case containsArg(args, "new"):
-				return []byte(`{"session":"FD-New"}`), nil
+				return []byte(`{"session":"BS-New"}`), nil
 			case containsArg(args, "run"):
 				return []byte(`{"block_id":"blk-99"}`), nil
 			case containsArg(args, "block") && containsArg(args, "ls"):
@@ -200,15 +200,15 @@ func TestRexDriver_MockRunner(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	if err := drv.EnsureSession(ctx, "FD-Existing", "/tmp/work"); err != nil {
+	if err := drv.EnsureSession(ctx, "BS-Existing", "/tmp/work"); err != nil {
 		t.Fatalf("EnsureSession(existing): %v", err)
 	}
-	if err := drv.EnsureSession(ctx, "FD-New", "/tmp/work"); err != nil {
+	if err := drv.EnsureSession(ctx, "BS-New", "/tmp/work"); err != nil {
 		t.Fatalf("EnsureSession(new): %v", err)
 	}
 
 	blockID, err := drv.SpawnBlock(ctx, BlockSpec{
-		Session: "FD-New",
+		Session: "BS-New",
 		Label:   "cto",
 		Workdir: "/tmp/work",
 		Argv:    []string{"claude", "--print"},
@@ -221,7 +221,7 @@ func TestRexDriver_MockRunner(t *testing.T) {
 		t.Fatalf("blockID = %q, want blk-99", blockID)
 	}
 
-	blocks, err := drv.ListBlocks(ctx, "FD-New")
+	blocks, err := drv.ListBlocks(ctx, "BS-New")
 	if err != nil {
 		t.Fatalf("ListBlocks: %v", err)
 	}
@@ -229,11 +229,11 @@ func TestRexDriver_MockRunner(t *testing.T) {
 		t.Fatalf("unexpected blocks: %+v", blocks)
 	}
 
-	if err := drv.SendInput(ctx, "FD-New", "blk-99", []byte("hello\n")); err != nil {
+	if err := drv.SendInput(ctx, "BS-New", "blk-99", []byte("hello\n")); err != nil {
 		t.Fatalf("SendInput: %v", err)
 	}
 
-	tail, err := drv.CaptureTail(ctx, "FD-New", "blk-99", 2)
+	tail, err := drv.CaptureTail(ctx, "BS-New", "blk-99", 2)
 	if err != nil {
 		t.Fatalf("CaptureTail: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestRexDriver_MockRunner(t *testing.T) {
 		t.Fatalf("CaptureTail(2) = %q, want %q", tail, "l3\nl4")
 	}
 
-	if err := drv.CloseBlock(ctx, "FD-New", "blk-99"); err != nil {
+	if err := drv.CloseBlock(ctx, "BS-New", "blk-99"); err != nil {
 		t.Fatalf("CloseBlock: %v", err)
 	}
 
@@ -296,13 +296,13 @@ func TestHeadlessPTYDriver_Linux(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := drv.EnsureSession(ctx, "FD-Headless", t.TempDir()); err != nil {
+	if err := drv.EnsureSession(ctx, "BS-Headless", t.TempDir()); err != nil {
 		t.Fatalf("EnsureSession: %v", err)
 	}
 
 	script := `printf '\033]7501;state=working\033\\booted\n'; IFS= read -r line; printf 'echo:%s\n' "$line"; printf '\033]7501;state=done\033\\'; sleep 30`
 	blockID, err := drv.SpawnBlock(ctx, BlockSpec{
-		Session: "FD-Headless",
+		Session: "BS-Headless",
 		Label:   "worker",
 		Argv:    []string{"sh", "-c", script},
 	})
@@ -311,28 +311,28 @@ func TestHeadlessPTYDriver_Linux(t *testing.T) {
 	}
 
 	waitUntil(t, 3*time.Second, func() bool {
-		tail, _ := drv.CaptureTail(ctx, "FD-Headless", blockID, 10)
+		tail, _ := drv.CaptureTail(ctx, "BS-Headless", blockID, 10)
 		return strings.Contains(tail, "booted")
 	})
 
-	if err := drv.SendInput(ctx, "FD-Headless", blockID, []byte("ping\n")); err != nil {
+	if err := drv.SendInput(ctx, "BS-Headless", blockID, []byte("ping\n")); err != nil {
 		t.Fatalf("SendInput: %v", err)
 	}
 
 	waitUntil(t, 3*time.Second, func() bool {
-		blocks, err := drv.ListBlocks(ctx, "FD-Headless")
+		blocks, err := drv.ListBlocks(ctx, "BS-Headless")
 		if err != nil || len(blocks) != 1 {
 			return false
 		}
-		tail, _ := drv.CaptureTail(ctx, "FD-Headless", blockID, 10)
+		tail, _ := drv.CaptureTail(ctx, "BS-Headless", blockID, 10)
 		return blocks[0].OSC7501 == StatusDone && strings.Contains(tail, "echo:ping")
 	})
 
-	if err := drv.CloseBlock(ctx, "FD-Headless", blockID); err != nil {
+	if err := drv.CloseBlock(ctx, "BS-Headless", blockID); err != nil {
 		t.Fatalf("CloseBlock: %v", err)
 	}
 
-	blocks, err := drv.ListBlocks(ctx, "FD-Headless")
+	blocks, err := drv.ListBlocks(ctx, "BS-Headless")
 	if err != nil {
 		t.Fatalf("ListBlocks after close: %v", err)
 	}

@@ -21,7 +21,7 @@ func TestFormatStatusWireFormatAndBase64RoundTrip(t *testing.T) {
 	seq := FormatStatus(StatusRecord{
 		State:    "working",
 		ID:       "cto/builder 1",
-		App:      "flightdeck",
+		App:      "bsq",
 		Title:    "Builder #1\n(Go)",
 		Msg:      "Running\tgo test\x07 ./...",
 		Progress: &prog,
@@ -50,8 +50,8 @@ func TestFormatStatusWireFormatAndBase64RoundTrip(t *testing.T) {
 	if kv["id"] != "cto/builder-1" {
 		t.Fatalf("id = %q, want cto/builder-1", kv["id"])
 	}
-	if kv["app"] != "flightdeck" {
-		t.Fatalf("app = %q, want flightdeck", kv["app"])
+	if kv["app"] != "bsq" {
+		t.Fatalf("app = %q, want bsq", kv["app"])
 	}
 	if kv["progress"] != "42" {
 		t.Fatalf("progress = %q, want 42", kv["progress"])
@@ -150,7 +150,7 @@ func TestSanitiseSingleLineControlCharsAndUTF8(t *testing.T) {
 func TestFormatStatusLengthLimits(t *testing.T) {
 	seq := FormatStatus(StatusRecord{
 		State: "working",
-		App:   "flightdeck",
+		App:   "bsq",
 		Title: strings.Repeat("t", 500),
 		Msg:   strings.Repeat("m", 5000),
 	})

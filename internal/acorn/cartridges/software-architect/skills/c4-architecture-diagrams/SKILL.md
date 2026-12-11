@@ -20,7 +20,7 @@ Author crisp, sharded C4 Model diagrams in Mermaid under `architecture/diagrams/
   flowchart LR
     subgraph tb_host["Host Boundary: Local Workstation"]
       cli["bsq CLI (Go binary)"]
-      ledger[("Run Ledger (.flightdeck/ledger.jsonl)")]
+      ledger[("Run Ledger (.bsq/ledger.jsonl)")]
     end
     cli -->|"Unix socket / JSON-RPC"| ledger
   ```
