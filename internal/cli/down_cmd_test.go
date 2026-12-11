@@ -1,0 +1,110 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+)
+
+func TestRunDownCmd_FlagsAndValidation(t *testing.T) {
+	t.Run("help exits 0", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runDownCmdWithRunner([]string{"--help"}, &stdout, &stderr, nil)
+		if code != 0 {
+			t.Fatalf("code = %d, want 0", code)
+		}
+		if !strings.Contains(stderr.String(), "Usage: bsq down") {
+			t.Fatalf("expected usage in stderr, got %q", stderr.String())
+		}
+	})
+
+	t.Run("mutually exclusive project and session exits 2", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		called := false
+		code := runDownCmdWithRunner([]string{"--project", "alpha", "--session", "BS-alpha"}, &stdout, &stderr, func(bsq.DownOptions) (bsq.DownResult, error) {
+			called = true
+			return bsq.DownResult{}, nil
+		})
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+		if called {
+			t.Fatalf("runner must not be called when --project and --session are both set")
+		}
+		if !strings.Contains(stderr.String(), "mutually exclusive") {
+			t.Fatalf("expected mutually exclusive message, got %q", stderr.String())
+		}
+	})
+
+	t.Run("unexpected positional arg exits 2", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runDownCmdWithRunner([]string{"extra"}, &stdout, &stderr, nil)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+	})
+
+	t.Run("passes flags and renders summary", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		var gotOpts bsq.DownOptions
+		code := runDownCmdWithRunner([]string{"--project", "alpha", "--dry-run", "--force"}, &stdout, &stderr, func(opts bsq.DownOptions) (bsq.DownResult, error) {
+			gotOpts = opts
+			return bsq.DownResult{
+				Mode:    "project",
+				Project: "alpha",
+				DryRun:  true,
+				Force:   true,
+				Targets: []bsq.DownTarget{{Session: "BS-PM-alpha", Kind: bsq.DownTargetKillSession}},
+			}, nil
+		})
+		if code != 0 {
+			t.Fatalf("code = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+		if gotOpts.Project != "alpha" || !gotOpts.DryRun || !gotOpts.Force {
+			t.Fatalf("unexpected opts: %+v", gotOpts)
+		}
+		if !strings.Contains(stdout.String(), "[dry-run]") || !strings.Contains(stdout.String(), "BS-PM-alpha") {
+			t.Fatalf("unexpected stdout:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("runner error exits 1", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := runDownCmdWithRunner([]string{"--session", "BS-alpha"}, &stdout, &stderr, func(bsq.DownOptions) (bsq.DownResult, error) {
+			return bsq.DownResult{}, errors.New("permission denied")
+		})
+		if code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(stderr.String(), "bsq down: permission denied") {
+			t.Fatalf("unexpected stderr: %q", stderr.String())
+		}
+	})
+}
+
+func TestUsageIncludesDown(t *testing.T) {
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stderr = w
+	usage()
+	_ = w.Close()
+	os.Stderr = origStderr
+
+	out, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	text := string(out)
+	if !strings.Contains(text, "\n  down ") {
+		t.Fatalf("expected down in usage(), got:\n%s", text)
+	}
+}
