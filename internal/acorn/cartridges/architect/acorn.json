@@ -1,0 +1,92 @@
+{
+  "name": "architect",
+  "version": "0.1.0",
+  "tier": 1,
+  "aliases": [
+    "software-architect"
+  ],
+  "description": "C4 architecture diagrams, TOGAF viewpoints and NFRs, SABSA trust boundaries, and MADR decision records with exact codebase anchors and a blind Architecture & Trade-Off Critic.",
+  "artifact_mode": "document",
+  "models": {
+    "cto": "gemini-4-neon-high",
+    "worker": "gemini-4-neon-medium",
+    "critic": "gemini-4-neon-high"
+  },
+  "grant_defaults": {
+    "read_only_repo": true,
+    "allowed_write_globs": [
+      "architecture/**",
+      "docs/requirements/functional/**",
+      "docs/requirements/non-functional/**",
+      "docs/decisions/adr/**"
+    ],
+    "locked_globs": [
+      "architecture/principles.md",
+      "architecture/tech-radar.md"
+    ],
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "architect-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "architect",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "architecture/**",
+          "docs/requirements/functional/**",
+          "docs/requirements/non-functional/**",
+          "docs/decisions/adr/**"
+        ]
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "mmdc"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "mmdc",
+        "required": false,
+        "install": "npm install -g @mermaid-js/mermaid-cli (optional Mermaid diagram renderer)"
+      }
+    ]
+  },
+  "backfill": {
+    "description": "Infer draft functional requirements (FR), non-functional requirements (NFR), and MADR architectural decision records (ADR) from existing repository code, git history, and PRs.",
+    "artifacts": [
+      "docs/requirements/functional/FR-*.md",
+      "docs/requirements/non-functional/NFR-*.md",
+      "docs/decisions/adr/ADR-*.md"
+    ],
+    "inputs": [
+      "codebase source files and manifests",
+      "git log and merged PR history",
+      "existing architecture/** and docs/** artefacts",
+      "4-tier monotonic standards (org-pack > repo > user > builtin)"
+    ],
+    "provenance": [
+      "source: backfill",
+      "inferred: true",
+      "confidence: high|medium|low",
+      "evidence: [PR #N, commit SHA, or file:line anchors]",
+      "status: proposed"
+    ],
+    "guardrails": [
+      "Never overwrite or clobber existing FR, NFR, or ADR documents; allocate the next unused numeric ID.",
+      "Enforce Per-Repo Sovereignty: all governance documents live strictly inside the owning repository's docs/ tree.",
+      "Never mark inferred backfill drafts as accepted; status MUST remain proposed until human or CTO review.",
+      "Every evidence file:line anchor must resolve to an actual file and line range in the repository."
+    ],
+    "prompt": "Inspect the repository codebase, git history, and merged PRs to infer missing functional requirements (docs/requirements/functional/FR-NNN-<slug>.md), non-functional requirements (docs/requirements/non-functional/NFR-NNN-<slug>.md), and MADR decision records (docs/decisions/adr/ADR-NNNN-<slug>.md). Populate required YAML frontmatter (id, title, status: proposed, date, owners, tags, links) and mandatory backfill provenance (source: backfill, inferred: true, confidence, non-empty evidence anchors). Never overwrite existing documents, enforce Per-Repo Sovereignty, and verify with bsq acorn check architect ."
+  }
+}

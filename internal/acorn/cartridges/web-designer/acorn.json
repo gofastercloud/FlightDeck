@@ -1,0 +1,100 @@
+{
+  "name": "web-designer",
+  "version": "1.0.0",
+  "tier": 1,
+  "aliases": [
+    "web-agency",
+    "hostmaster"
+  ],
+  "description": "Consolidated web design, design systems, static site & blog publishing factory with WCAG 2.2 accessibility, Lighthouse 100 targets, frontmatter/link checks, and monotonic publishing standards",
+  "artifact_mode": "code",
+  "grant_defaults": {
+    "read_only_repo": false,
+    "locked_globs": [
+      "design-system/**",
+      "styles/tokens.*",
+      "bible/**",
+      ".bsq/publishing-standards.md",
+      ".vale.ini"
+    ],
+    "allow_web_research": true
+  },
+  "verify": {
+    "revert_check": false,
+    "layer1_commands": [
+      {
+        "name": "web-designer-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "web-designer",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line",
+        "patterns": [
+          "**/*.html",
+          "**/*.css",
+          "content/**/*.md",
+          "posts/**/*.md",
+          "docs/**/*.md"
+        ]
+      },
+      {
+        "name": "vale",
+        "command": "vale",
+        "args": [
+          "content",
+          "posts",
+          "docs"
+        ],
+        "severity": "advisory",
+        "optional": true,
+        "skip_if_missing": true
+      }
+    ]
+  },
+  "runtime": {
+    "preview_port": true,
+    "watchdog_active_procs": [
+      "vale",
+      "lighthouse",
+      "chromium",
+      "chrome",
+      "npx",
+      "node",
+      "vite",
+      "astro",
+      "next",
+      "hugo"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "vale",
+        "required": false,
+        "install": "brew install vale (prose style linter)"
+      },
+      {
+        "name": "lighthouse",
+        "required": false,
+        "install": "npm install -g lighthouse (local Core Web Vitals and accessibility audit)"
+      },
+      {
+        "name": "chromium",
+        "required": false,
+        "install": "brew install --cask chromium (headless browser for Lighthouse audits)"
+      },
+      {
+        "name": "npx",
+        "required": false,
+        "install": "brew install node (optional frontend build and preview tooling)"
+      },
+      {
+        "name": "hugo",
+        "required": false,
+        "install": "brew install hugo (optional static site generator)"
+      }
+    ]
+  }
+}

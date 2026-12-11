@@ -261,7 +261,7 @@ func TestLoadAcornPublishingAndCodingStandards(t *testing.T) {
 	if !strings.Contains(pub.Merged, "Org publishing rule.") ||
 		!strings.Contains(pub.Merged, "Repo publishing rule.") ||
 		!strings.Contains(pub.Merged, "User publishing rule.") ||
-		!strings.Contains(pub.Merged, "Blind Editorial & Fact-Checker Critic Rubric") {
+		!strings.Contains(pub.Merged, "Design, Accessibility, Performance, Publishing & Copy Critic Rubric") {
 		t.Fatalf("merged publishing standards missing expected tier content:\n%s", pub.Merged)
 	}
 

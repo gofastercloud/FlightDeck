@@ -26,9 +26,10 @@ func acornUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: bsq acorn <subcommand> [flags]
 
 Subcommands:
-  list     List available Acorn domain cartridges (--json, --org-pack <dir>)
+  list     List available Acorn domain cartridges (--all, --tier <1|2|3|4|all>, --json, --org-pack <dir>)
   show     Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check    Run deterministic Layer-1 Acorn checks (<threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency|devops> [workdir] [--url <loopback-url>] [--json])
+  check    Run deterministic Layer-1 Acorn checks (<security|architect|devops|qa-engineer|web-designer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--json])
+  init     Scaffold a new Tier 4 custom Acorn cartridge (<name> [--dir <path>] [--mode code|document|proof] [--tier 4] [--json])
   install  Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
   remove   Remove an installed user-tier Acorn cartridge (<name> [--json])
   verify   Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])`)
@@ -54,6 +55,8 @@ func runAcornCmd(args []string, stdout, stderr io.Writer) int {
 		return runAcornShowCmd(rest, stdout, stderr)
 	case "check":
 		return runAcornCheckCmd(rest, stdout, stderr)
+	case "init":
+		return runAcornInitCmd(rest, stdout, stderr)
 	case "install":
 		return runAcornInstallCmd(rest, stdout, stderr)
 	case "remove":
@@ -72,6 +75,9 @@ func runAcornCmd(args []string, stdout, stderr io.Writer) int {
 
 type acornSummaryView struct {
 	Name         string             `json:"name"`
+	Tier         int                `json:"tier"`
+	TierLabel    string             `json:"tier_label"`
+	Aliases      []string           `json:"aliases,omitempty"`
 	Version      string             `json:"version,omitempty"`
 	Source       acorn.SourceKind   `json:"source"`
 	SourceTier   string             `json:"source_tier,omitempty"`
@@ -96,6 +102,8 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn list", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonFlag := fs.Bool("json", false, "output JSON array")
+	allFlag := fs.Bool("all", false, "include built-in Tier 2 and Tier 3 cartridges")
+	tierFlag := fs.String("tier", "", "filter by tier (1, 2, 3, 4, or all)")
 	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -108,8 +116,24 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	filterAll := *allFlag
+	filterTier := 0
+	if rawTier := strings.TrimSpace(*tierFlag); rawTier != "" {
+		if strings.EqualFold(rawTier, "all") {
+			filterAll = true
+		} else {
+			norm := strings.TrimPrefix(strings.ToLower(rawTier), "tier-")
+			n, err := strconv.Atoi(norm)
+			if err != nil || n < acorn.TierCore || n > acorn.TierCustom {
+				fmt.Fprintf(stderr, "bsq acorn list: invalid --tier %q (must be 1, 2, 3, 4, or all)\n", rawTier)
+				return 2
+			}
+			filterTier = n
+		}
+	}
+
 	orgPackDir := bsq.ResolveOrgPackDir(strings.TrimSpace(*orgPackFlag), ".", os.Getenv)
-	summaries, err := acorn.List(acorn.LoadOptions{
+	allSummaries, err := acorn.List(acorn.LoadOptions{
 		OrgPackDir: orgPackDir,
 		Getenv:     os.Getenv,
 	})
@@ -118,11 +142,27 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	summaries := make([]acorn.Summary, 0, len(allSummaries))
+	for _, s := range allSummaries {
+		if filterTier > 0 {
+			if s.Tier == filterTier {
+				summaries = append(summaries, s)
+			}
+			continue
+		}
+		if filterAll || s.Tier == acorn.TierCore || s.Source == acorn.SourceUser || s.Source == acorn.SourceOrg {
+			summaries = append(summaries, s)
+		}
+	}
+
 	if *jsonFlag {
 		views := make([]acornSummaryView, 0, len(summaries))
 		for _, s := range summaries {
 			views = append(views, acornSummaryView{
 				Name:         s.Name,
+				Tier:         s.Tier,
+				TierLabel:    acorn.FormatTierLabel(s.Tier),
+				Aliases:      s.Aliases,
 				Version:      s.Version,
 				Source:       s.Source,
 				SourceTier:   formatSourceTier(s.Source),
@@ -145,7 +185,7 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tVERSION\tSOURCE\tMODE\tDESCRIPTION")
+	fmt.Fprintln(tw, "NAME\tTIER\tVERSION\tSOURCE\tMODE\tDESCRIPTION")
 	for _, s := range summaries {
 		version := strings.TrimSpace(s.Version)
 		if version == "" {
@@ -155,7 +195,7 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 		if mode == "" {
 			mode = string(acorn.ArtifactModeCode)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Name, version, formatSourceTier(s.Source), mode, s.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, acorn.FormatTierLabel(s.Tier), version, formatSourceTier(s.Source), mode, s.Description)
 	}
 	_ = tw.Flush()
 	return 0
@@ -163,6 +203,9 @@ func runAcornListCmd(args []string, stdout, stderr io.Writer) int {
 
 type acornDetailView struct {
 	Name          string                `json:"name"`
+	Tier          int                   `json:"tier"`
+	TierLabel     string                `json:"tier_label"`
+	Aliases       []string              `json:"aliases,omitempty"`
 	Version       string                `json:"version,omitempty"`
 	Source        acorn.SourceKind      `json:"source"`
 	ArtifactMode  acorn.ArtifactMode    `json:"artifact_mode,omitempty"`
@@ -202,6 +245,9 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bsq acorn show: %v\n", err)
 		return 1
 	}
+	if ac.LoadedViaAlias != "" {
+		fmt.Fprintf(stderr, "warning: acorn %q is deprecated; use %q instead\n", ac.LoadedViaAlias, ac.Manifest.Name)
+	}
 
 	personas := make([]string, 0, len(ac.Personas))
 	for role := range ac.Personas {
@@ -224,6 +270,9 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 	if *jsonFlag {
 		view := acornDetailView{
 			Name:          ac.Manifest.Name,
+			Tier:          ac.Manifest.Tier,
+			TierLabel:     acorn.FormatTierLabel(ac.Manifest.Tier),
+			Aliases:       ac.Manifest.Aliases,
 			Version:       ac.Manifest.Version,
 			Source:        ac.Source,
 			ArtifactMode:  mode,
@@ -246,6 +295,10 @@ func runAcornShowCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	fmt.Fprintf(stdout, "Name:          %s\n", ac.Manifest.Name)
+	fmt.Fprintf(stdout, "Tier:          %s\n", acorn.FormatTierLabel(ac.Manifest.Tier))
+	if len(ac.Manifest.Aliases) > 0 {
+		fmt.Fprintf(stdout, "Aliases:       %s\n", strings.Join(ac.Manifest.Aliases, ", "))
+	}
 	if ac.Manifest.Version != "" {
 		fmt.Fprintf(stdout, "Version:       %s\n", ac.Manifest.Version)
 	}
@@ -312,14 +365,14 @@ func formatModelOrInherit(model string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <threat-model|software-architect|studio-density|studio-overflow|hostmaster|web-agency|devops> [workdir] [--url <loopback-url>] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <security|architect|devops|qa-engineer|web-designer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	urlFlag := fs.String("url", "", "loopback preview URL for studio-overflow")
-	jsonFlag := fs.Bool("json", false, "output JSON report (hostmaster, web-agency, software-architect, devops)")
+	urlFlag := fs.String("url", "", "loopback preview URL for web-designer or studio-overflow")
+	jsonFlag := fs.Bool("json", false, "output JSON report")
 	fs.Usage = func() { acornCheckUsage(stdout) }
 
 	positional, err := parseFlagsMixed(fs, args)
@@ -346,12 +399,50 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		workdir = remaining[0]
 	}
 
+	if canon, deprecated := acorn.ResolveAlias(checkName); deprecated {
+		fmt.Fprintf(stderr, "warning: acorn check %q is deprecated; use %q instead\n", checkName, canon)
+	}
+
 	var diags []string
 	switch checkName {
-	case "threat-model":
-		diags, err = acorn.CheckThreatModel(workdir)
-	case "software-architect":
-		diags, err = acorn.CheckSoftwareArchitect(workdir)
+	case "security", "threat-model":
+		diags, err = acorn.CheckSecurity(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
+	case "architect", "software-architect":
+		diags, err = acorn.CheckArchitect(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
+	case "qa-engineer":
+		diags, err = acorn.CheckQAEngineer(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
+	case "technical-writer":
+		diags, err = acorn.CheckTechnicalWriter(workdir)
+		if err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
+		if *jsonFlag {
+			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
+		}
+	case "proof":
+		diags, err = acorn.CheckProof(workdir)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
 			return 1
@@ -364,6 +455,8 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	case "studio-overflow":
 		previewURL := resolveStudioOverflowURL(*urlFlag, os.Getenv)
 		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
+	case "web-designer":
+		return runWebDesignerCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
 	case "hostmaster":
 		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
 	case "web-agency":
@@ -465,6 +558,38 @@ func runHostmasterCheckCmd(workdir string, jsonOut bool, stdout, stderr io.Write
 	}
 	for _, f := range report.Findings {
 		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func runWebDesignerCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stderr io.Writer) int {
+	report, err := acorn.CheckWebDesigner(workdir, acorn.WebAgencyCheckOptions{
+		PreviewURL: strings.TrimSpace(previewURL),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn check web-designer: %v\n", err)
+		return 1
+	}
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check web-designer: encode json: %v\n", err)
+			return 1
+		}
+		if !report.Passed {
+			return 1
+		}
+		return 0
+	}
+	for _, f := range report.Findings {
+		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	}
+	if report.LighthouseSkipped && report.SkipReason != "" {
+		fmt.Fprintf(stdout, "lighthouse: skipped (%s)\n", report.SkipReason)
 	}
 	if !report.Passed {
 		return 1
@@ -761,4 +886,154 @@ func expandLeadingTilde(p string) string {
 		return home
 	}
 	return filepath.Join(home, p[2:])
+}
+
+type acornInitResult struct {
+	Name   string             `json:"name"`
+	Tier   int                `json:"tier"`
+	Mode   acorn.ArtifactMode `json:"mode"`
+	Dir    string             `json:"dir"`
+	Report acorn.VerifyReport `json:"report"`
+}
+
+func runAcornInitCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("acorn init", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dirFlag := fs.String("dir", "", "target directory for the new Acorn cartridge (defaults to ./<name>)")
+	modeFlag := fs.String("mode", string(acorn.ArtifactModeCode), "artifact mode (code, document, or proof)")
+	tierFlag := fs.Int("tier", acorn.TierCustom, "acorn tier (1..4, default 4)")
+	jsonFlag := fs.Bool("json", false, "output JSON")
+
+	positional, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bsq acorn init: requires <name> [--dir <path>] [--mode code|document|proof] [--tier 4] [--json]")
+		return 2
+	}
+	name := strings.TrimSpace(positional[0])
+	if err := acorn.ValidateName(name); err != nil {
+		fmt.Fprintf(stderr, "bsq acorn init: %v\n", err)
+		return 2
+	}
+
+	mode := acorn.ArtifactMode(strings.TrimSpace(*modeFlag))
+	switch mode {
+	case acorn.ArtifactModeCode, acorn.ArtifactModeDocument, acorn.ArtifactModeProof:
+	default:
+		fmt.Fprintf(stderr, "bsq acorn init: invalid --mode %q (must be code, document, or proof)\n", *modeFlag)
+		return 2
+	}
+
+	if *tierFlag < acorn.TierCore || *tierFlag > acorn.TierCustom {
+		fmt.Fprintf(stderr, "bsq acorn init: invalid --tier %d (must be between 1 and 4)\n", *tierFlag)
+		return 2
+	}
+
+	targetDir := strings.TrimSpace(*dirFlag)
+	if targetDir == "" {
+		targetDir = filepath.Join(".", name)
+	}
+	targetDir = expandLeadingTilde(targetDir)
+	absTarget, err := filepath.Abs(targetDir)
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn init: resolve dir: %v\n", err)
+		return 1
+	}
+	if _, err := os.Stat(filepath.Join(absTarget, "acorn.json")); err == nil {
+		fmt.Fprintf(stderr, "bsq acorn init: %s already contains acorn.json\n", absTarget)
+		return 1
+	}
+
+	if err := scaffoldAcornCartridge(absTarget, name, mode, *tierFlag); err != nil {
+		fmt.Fprintf(stderr, "bsq acorn init: %v\n", err)
+		return 1
+	}
+
+	report, err := acorn.VerifyPath(absTarget)
+	if err != nil {
+		fmt.Fprintf(stderr, "bsq acorn init: verify %s: %v\n", absTarget, err)
+		return 1
+	}
+	if !report.Passed {
+		fmt.Fprintf(stderr, "bsq acorn init: scaffolded cartridge failed verification: %+v\n", report.Issues)
+		return 1
+	}
+
+	if *jsonFlag {
+		res := acornInitResult{
+			Name:   name,
+			Tier:   *tierFlag,
+			Mode:   mode,
+			Dir:    absTarget,
+			Report: report,
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn init: encode json: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "Initialised Tier %d Acorn %q (%s) at %s\n", *tierFlag, name, mode, absTarget)
+	fmt.Fprintf(stdout, "Verified: %d personas, %d skill(s)\n", report.PersonaCount, report.SkillCount)
+	fmt.Fprintf(stdout, "Next: bsq acorn install %s\n", absTarget)
+	return 0
+}
+
+func scaffoldAcornCartridge(dir string, name string, mode acorn.ArtifactMode, tier int) error {
+	for _, sub := range []string{
+		dir,
+		filepath.Join(dir, "personas"),
+		filepath.Join(dir, "skills", name),
+	} {
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return fmt.Errorf("create dir %s: %w", sub, err)
+		}
+	}
+
+	revertCheck := mode == acorn.ArtifactModeCode
+	manifest := acorn.Manifest{
+		Name:         name,
+		Version:      "0.1.0",
+		Tier:         tier,
+		Description:  fmt.Sprintf("Custom %s Acorn cartridge (%s mode).", name, mode),
+		ArtifactMode: mode,
+		GrantDefaults: acorn.GrantDefaults{
+			ReadOnlyRepo:     false,
+			AllowWebResearch: false,
+		},
+		Verify: acorn.VerifyConfig{
+			RevertCheck: &revertCheck,
+		},
+	}
+	rawManifest, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal acorn.json: %w", err)
+	}
+	rawManifest = append(rawManifest, '\n')
+	if err := os.WriteFile(filepath.Join(dir, "acorn.json"), rawManifest, 0o644); err != nil {
+		return fmt.Errorf("write acorn.json: %w", err)
+	}
+
+	files := map[string]string{
+		filepath.Join(dir, "personas", "cos.md"):       fmt.Sprintf("# %s Lead (`cos`)\n\nTranslate user goals into crisp requirements, constraints, and acceptance criteria for `--acorn %s`.\n", name, name),
+		filepath.Join(dir, "personas", "cto.md"):       fmt.Sprintf("# %s Architect (`cto`)\n\nDecompose work into focused builder PRs, enforce domain standards, and delegate cold review to Critics.\n", name),
+		filepath.Join(dir, "personas", "builder.md"):   fmt.Sprintf("# %s Builder (`builder`)\n\nImplement assigned tasks within owned file globs and run verification checks before opening a PR.\n", name),
+		filepath.Join(dir, "personas", "critic.md"):    fmt.Sprintf("# %s Critic (`critic`)\n\nReview PRs cold against `critic-rubric.md`, classifying findings as `BLOCKING` or `ADVISORY`.\n", name),
+		filepath.Join(dir, "critic-rubric.md"):         fmt.Sprintf("# Critic Rubric (`%s`)\n\n## BLOCKING\n1. Fails domain correctness, security, or verification checks.\n\n## ADVISORY\n1. Non-blocking clarity or style improvements.\n", name),
+		filepath.Join(dir, "skills", name, "SKILL.md"): fmt.Sprintf("---\nname: %s\ndescription: Domain workflow and verification standards for the %s Acorn.\n---\n\n# %s Workflow\n\nDocument domain rules, verification commands, and output contracts here.\n", name, name, name),
+	}
+	for p, content := range files {
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", p, err)
+		}
+	}
+	return nil
 }

@@ -11,6 +11,14 @@ const (
 	MaxRubricBytes = 16 * 1024
 )
 
+// Tier constants classify Acorn cartridges by packaging and support boundary.
+const (
+	TierCore     = 1 // Software Core (embedded built-in)
+	TierBusiness = 2 // Business & Product (opt-in/installable)
+	TierExternal = 3 // Externals/Publishing (opt-in/installable)
+	TierCustom   = 4 // 3P/Custom Acorns
+)
+
 // ArtifactMode defines the primary output mode of an Acorn cartridge.
 type ArtifactMode string
 
@@ -104,6 +112,8 @@ type BackfillSpec struct {
 type Manifest struct {
 	Name          string         `json:"name"`
 	Version       string         `json:"version,omitempty"`
+	Tier          int            `json:"tier,omitempty"`
+	Aliases       []string       `json:"aliases,omitempty"`
 	Description   string         `json:"description,omitempty"`
 	ArtifactMode  ArtifactMode   `json:"artifact_mode,omitempty"`
 	Models        *ModelDefaults `json:"models,omitempty"`
@@ -122,18 +132,21 @@ type Skill struct {
 
 // Acorn holds a fully loaded and validated Acorn cartridge.
 type Acorn struct {
-	Manifest     Manifest
-	Source       SourceKind
-	RootDir      string
-	Personas     map[string]string
-	CriticRubric string
-	Skills       []Skill
+	Manifest       Manifest
+	Source         SourceKind
+	RootDir        string
+	LoadedViaAlias string
+	Personas       map[string]string
+	CriticRubric   string
+	Skills         []Skill
 }
 
 // Summary provides lightweight metadata for cartridge listing.
 type Summary struct {
 	Name         string
 	Version      string
+	Tier         int
+	Aliases      []string
 	Description  string
 	ArtifactMode ArtifactMode
 	Source       SourceKind

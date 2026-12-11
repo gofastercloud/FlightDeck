@@ -133,8 +133,8 @@ func TestRunBackfillSubcommand_EndToEnd(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("unmarshal JSON output: %v\nraw: %s", err, stdout.String())
 	}
-	if plan.Acorn != "software-architect" {
-		t.Errorf("plan.Acorn = %q, want software-architect", plan.Acorn)
+	if plan.Acorn != "architect" {
+		t.Errorf("plan.Acorn = %q, want architect", plan.Acorn)
 	}
 	if !strings.Contains(plan.Instruction, "source: backfill") {
 		t.Errorf("expected provenance in instruction, got: %s", plan.Instruction)

@@ -351,9 +351,9 @@ func TestListDeduplicationAndOrdering(t *testing.T) {
 	}
 
 	want := []Summary{
-		{Name: "alpha", Version: "user", ArtifactMode: ArtifactModeCode, Source: SourceUser},
-		{Name: "beta", Version: "builtin", ArtifactMode: ArtifactModeCode, Source: SourceBuiltin},
-		{Name: "zeta", Version: "org", ArtifactMode: ArtifactModeCode, Source: SourceOrg},
+		{Name: "alpha", Version: "user", Tier: TierCustom, ArtifactMode: ArtifactModeCode, Source: SourceUser},
+		{Name: "beta", Version: "builtin", Tier: TierCore, ArtifactMode: ArtifactModeCode, Source: SourceBuiltin},
+		{Name: "zeta", Version: "org", Tier: TierCustom, ArtifactMode: ArtifactModeCode, Source: SourceOrg},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("List() = %+v, want %+v", got, want)
@@ -637,7 +637,7 @@ func TestManifestModelsParsingAndBuiltinDefaults(t *testing.T) {
 	t.Run("built-in judgement-heavy acorns default to Neon and coding roles inherit", func(t *testing.T) {
 		opts := LoadOptions{XDGConfigHome: t.TempDir(), HomeDir: t.TempDir()}
 
-		for _, name := range []string{"software-architect", "threat-model", "press", "studio", "hostmaster"} {
+		for _, name := range []string{"architect", "security", "software-architect", "threat-model", "press", "studio", "proof"} {
 			a, err := Load(name, opts)
 			if err != nil {
 				t.Fatalf("Load(%q) error = %v", name, err)
@@ -661,12 +661,14 @@ func TestManifestModelsParsingAndBuiltinDefaults(t *testing.T) {
 			t.Fatalf("devops: expected empty worker (inherit) and non-empty critic, got %+v", devops.Manifest.Models)
 		}
 
-		webAgency, err := Load("web-agency", opts)
-		if err != nil {
-			t.Fatalf("Load(web-agency) error = %v", err)
-		}
-		if webAgency.Manifest.Models != nil {
-			t.Fatalf("web-agency: expected nil models (inherit global defaults), got %+v", webAgency.Manifest.Models)
+		for _, name := range []string{"web-designer", "web-agency", "hostmaster"} {
+			webDesigner, err := Load(name, opts)
+			if err != nil {
+				t.Fatalf("Load(%q) error = %v", name, err)
+			}
+			if webDesigner.Manifest.Models != nil {
+				t.Fatalf("%s: expected nil models (inherit global defaults), got %+v", name, webDesigner.Manifest.Models)
+			}
 		}
 	})
 }

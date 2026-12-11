@@ -40,6 +40,13 @@ var knownSourceExts = map[string]bool{
 	".ini": true,
 }
 
+// CheckSecurity runs deterministic Layer-1 verification on security threat-model
+// artefacts under <workdir>/security and Security Decision Records under
+// <workdir>/docs/decisions/sdr.
+func CheckSecurity(workdir string) ([]string, error) {
+	return CheckThreatModel(workdir)
+}
+
 // CheckThreatModel runs deterministic Layer-1 verification on threat-model
 // artefacts under <workdir>/security and Security Decision Records under
 // <workdir>/docs/decisions/sdr. It returns deterministically sorted

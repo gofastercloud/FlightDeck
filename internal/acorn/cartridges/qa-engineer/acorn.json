@@ -1,0 +1,52 @@
+{
+  "name": "qa-engineer",
+  "version": "1.0.0",
+  "tier": 1,
+  "description": "End-to-end testing, exploratory QA, regression suites, and flake triage with deterministic Layer-1 test hygiene checks and a blind QA Critic.",
+  "artifact_mode": "code",
+  "models": {
+    "critic": "gemini-4-neon-high"
+  },
+  "grant_defaults": {
+    "read_only_repo": false,
+    "allow_web_research": false
+  },
+  "verify": {
+    "revert_check": true,
+    "layer1_commands": [
+      {
+        "name": "qa-engineer-check",
+        "command": "bsq",
+        "args": [
+          "acorn",
+          "check",
+          "qa-engineer",
+          "."
+        ],
+        "severity": "blocking",
+        "format": "line"
+      }
+    ]
+  },
+  "runtime": {
+    "watchdog_active_procs": [
+      "playwright",
+      "vitest",
+      "jest",
+      "pytest",
+      "go"
+    ],
+    "doctor_binaries": [
+      {
+        "name": "playwright",
+        "required": false,
+        "install": "npx playwright install (optional browser E2E runner)"
+      },
+      {
+        "name": "pytest",
+        "required": false,
+        "install": "uv tool install pytest (optional Python test runner)"
+      }
+    ]
+  }
+}
