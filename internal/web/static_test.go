@@ -483,7 +483,7 @@ func TestStaticStatsTabWiring(t *testing.T) {
 	css := fetchStatic(t, "/styles.css")
 	for _, want := range []string{
 		`[data-active-tab="stats"] .pane-stats`,
-		`grid-template-columns: repeat(5, 1fr)`,
+		`grid-template-columns: repeat(6, 1fr)`,
 		`.stats-kpi-grid`,
 		`.stats-table`,
 	} {
@@ -676,6 +676,44 @@ func TestStaticPWAPolishFeaturesAndMobileHeader(t *testing.T) {
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("styles.css missing %q", want)
+		}
+	}
+}
+
+func TestStaticMobileLayoutAndWebAgencyCompliance(t *testing.T) {
+	t.Parallel()
+
+	css := fetchStatic(t, "/styles.css")
+	for _, want := range []string{
+		`grid-template-columns: repeat(6, 1fr);`,
+		`.topbar-actions .desktop-stats-btn`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
+	}
+	if strings.Contains(css, "grid-template-columns: repeat(5, 1fr);") {
+		t.Error("styles.css still has 5-column .bottom-nav grid; expected repeat(6, 1fr)")
+	}
+
+	idx := fetchStatic(t, "/index.html")
+	if !strings.Contains(idx, `href="./icons/icon-180.png"`) {
+		t.Error("index.html should reference ./icons/icon-180.png for apple-touch-icon")
+	}
+	if h1Count := strings.Count(idx, "<h1"); h1Count != 1 {
+		t.Errorf("index.html has %d <h1> tags, want exactly 1", h1Count)
+	}
+
+	app := fetchStatic(t, "/app.js")
+	for _, want := range []string{
+		`docsRequestSeq`,
+		`name === 'orchestrator'`,
+		`name === 'chief of staff'`,
+		`role === 'acorn-sme'`,
+		`name.startsWith('qa-')`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
 		}
 	}
 }

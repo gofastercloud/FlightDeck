@@ -360,11 +360,11 @@ a {
   display: flex;
 }
 
-.desktop-stats-btn {
+.topbar-actions .desktop-stats-btn {
   display: none;
 }
 
-.desktop-stats-btn.is-active {
+.topbar-actions .desktop-stats-btn.is-active {
   background: rgba(56, 189, 248, 0.16);
   color: var(--accent);
   border-color: rgba(56, 189, 248, 0.4);
@@ -1294,7 +1294,7 @@ a {
 /* Translucent iOS-style bottom tab bar */
 .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   min-height: calc(var(--nav-height) + env(safe-area-inset-bottom));
   padding: 4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--surface-glass);
@@ -1310,17 +1310,25 @@ a {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  min-width: 0;
   min-height: 44px;
-  padding: 4px 2px;
+  padding: 4px 1px;
   border: 0;
   border-radius: 10px;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   cursor: pointer;
   transition: color 0.15s ease, transform 0.12s ease;
+}
+
+.bottom-nav .nav-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-btn:active {
@@ -1414,7 +1422,7 @@ a {
 }
 
 @media (min-width: 1024px) {
-  .desktop-stats-btn {
+  .topbar-actions .desktop-stats-btn {
     display: inline-flex;
   }
 
