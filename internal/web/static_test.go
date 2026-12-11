@@ -558,3 +558,56 @@ func TestStaticPWAExperienceControlsAndMermaidCSP(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticGovernanceViewAndSafety(t *testing.T) {
+	t.Parallel()
+
+	idx := fetchStatic(t, "/index.html")
+	for _, want := range []string{
+		`id="tab-governance"`,
+		`data-tab="governance"`,
+		`id="desktop-governance-toggle"`,
+		`id="gov-repo-select"`,
+		`id="gov-type-group"`,
+		`data-gov-type="FR"`,
+		`data-gov-type="NFR"`,
+		`data-gov-type="ADR"`,
+		`data-gov-type="SDR"`,
+		`id="gov-status-select"`,
+		`id="gov-inferred-only"`,
+		`id="gov-list"`,
+		`id="gov-viewer"`,
+		`id="gov-doc-body"`,
+	} {
+		if !strings.Contains(idx, want) {
+			t.Errorf("index.html missing %q", want)
+		}
+	}
+
+	css := fetchStatic(t, "/styles.css")
+	for _, want := range []string{
+		`[data-active-tab="governance"] .pane-governance`,
+		`.gov-controls`,
+		`.gov-card`,
+		`.gov-badge-inferred`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("styles.css missing %q", want)
+		}
+	}
+
+	app := fetchStatic(t, "/app.js")
+	if strings.Contains(app, ".innerHTML") {
+		t.Error("app.js must not use .innerHTML")
+	}
+	for _, want := range []string{
+		`./api/governance`,
+		`./api/governance/doc`,
+		`Inferred Backfill`,
+		`renderMarkdown`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+}

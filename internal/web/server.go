@@ -129,6 +129,7 @@ type ServerDependencies struct {
 	Fleet         FleetProvider
 	Stats         StatsProvider
 	Summary       SummaryProvider
+	Governance    GovernanceProvider
 	Approvals     *ApprovalEngine
 	Docs          DocBackend
 	Chat          *ChatBridge
@@ -144,21 +145,22 @@ type ServerDependencies struct {
 
 // Server exposes the hardened HTTP API, SSE hub, and extension hooks.
 type Server struct {
-	cfg       Config
-	fleet     FleetProvider
-	stats     StatsProvider
-	summary   SummaryProvider
-	approvals *ApprovalEngine
-	docs      DocBackend
-	chat      *ChatBridge
-	sse       *SSEHub
-	mu        sync.RWMutex
-	rexEvents <-chan bsq.RexEvent
-	errorLog  io.Writer
-	identity  IdentityResolver
-	auth      Authenticator
-	webauthn  *WebAuthnGate
-	handler   http.Handler
+	cfg        Config
+	fleet      FleetProvider
+	stats      StatsProvider
+	summary    SummaryProvider
+	governance GovernanceProvider
+	approvals  *ApprovalEngine
+	docs       DocBackend
+	chat       *ChatBridge
+	sse        *SSEHub
+	mu         sync.RWMutex
+	rexEvents  <-chan bsq.RexEvent
+	errorLog   io.Writer
+	identity   IdentityResolver
+	auth       Authenticator
+	webauthn   *WebAuthnGate
+	handler    http.Handler
 }
 
 // NewServer constructs a configured Server with all API routes wired behind
@@ -181,6 +183,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	summary := deps.Summary
 	if summary == nil {
 		summary = DefaultSummaryProvider{}
+	}
+	governance := deps.Governance
+	if governance == nil {
+		governance = DefaultGovernanceProvider{Fleet: fleet}
 	}
 	approvals := deps.Approvals
 	if approvals == nil {
@@ -205,19 +211,20 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	}
 
 	s := &Server{
-		cfg:       cfg,
-		fleet:     fleet,
-		stats:     stats,
-		summary:   summary,
-		approvals: approvals,
-		docs:      deps.Docs,
-		chat:      chat,
-		sse:       sse,
-		rexEvents: deps.RexEvents,
-		errorLog:  deps.ErrorLog,
-		identity:  identity,
-		auth:      auth,
-		webauthn:  deps.WebAuthn,
+		cfg:        cfg,
+		fleet:      fleet,
+		stats:      stats,
+		summary:    summary,
+		governance: governance,
+		approvals:  approvals,
+		docs:       deps.Docs,
+		chat:       chat,
+		sse:        sse,
+		rexEvents:  deps.RexEvents,
+		errorLog:   deps.ErrorLog,
+		identity:   identity,
+		auth:       auth,
+		webauthn:   deps.WebAuthn,
 	}
 	// Emit an authoritative approvals.snapshot immediately on SSE connect/reconnect.
 	sse.SetOnConnectHook(func(send func(SSEEvent)) {
@@ -240,6 +247,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("GET /api/summary", s.handleSummary)
 	mux.HandleFunc("GET /api/v1/summary", s.handleSummary)
+	mux.HandleFunc("GET /api/governance", s.handleGovernanceList)
+	mux.HandleFunc("GET /api/v1/governance", s.handleGovernanceList)
+	mux.HandleFunc("GET /api/governance/doc", s.handleGovernanceDoc)
+	mux.HandleFunc("GET /api/v1/governance/doc", s.handleGovernanceDoc)
 	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs", s.handleListDocs)

@@ -77,6 +77,7 @@ bsq acorn check web-agency .                      # run deterministic Layer-1 ca
 bsq acorn install <git-url|path>@v1.0.0           # fail-closed third-party Acorn install (tag/SHA pinned)
 bsq acorn verify <name|path>                      # validate cartridge manifest, grants, and skills
 bsq acorn remove <name>                           # remove a user-installed Acorn
+bsq backfill --acorn software-architect --dry-run # preview Acorn-guided FR/NFR/ADR/SDR backfill plan
 ```
 
 | Cartridge | Purpose | Writes / Locks | Critic & Deterministic Checks |
@@ -107,7 +108,7 @@ Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DI
 
 ## Tailscale Push Approval PWA (`bsq web`)
 
-`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment). It pairs a **decoupled durable approval loop** (`APPROVAL_OPENED`/`APPROVAL_RESOLVED` ledger events, atomic `0600` file-backed IPC queue wired directly to `PreToolUse` hooks and ACP `session/request_permission`, idempotent 1:1 Web Push + Inbox sync, and `approvals.snapshot` SSE resync with zero ghost cards; Rex PTY scraping is an optional legacy fallback) with a Project/Repo/User/Team **Stats** switcher (`/api/stats`), a one-tap **Status Update** modal (`/api/summary` & `/api/v1/summary` with Copy/Web Share), **Browse Documents** for `security/**` and `architecture/**` with a zero-Node CSP-safe Mermaid SVG viewer, and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
+`bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` / `FLIGHTDECK_WEB_BASE_PATH` (default `/bsq`, with seamless `/flightdeck` compatibility so existing iOS Home Screen PWAs and Face ID passkeys keep working with zero re-enrolment). It pairs a **decoupled durable approval loop** (`APPROVAL_OPENED`/`APPROVAL_RESOLVED` ledger events, atomic `0600` file-backed IPC queue wired directly to `PreToolUse` hooks and ACP `session/request_permission`, idempotent 1:1 Web Push + Inbox sync, and `approvals.snapshot` SSE resync with zero ghost cards; Rex PTY scraping is an optional legacy fallback) with a Project/Repo/User/Team **Stats** switcher (`/api/stats`), a one-tap **Status Update** modal (`/api/summary` & `/api/v1/summary` with Copy/Web Share), **Browse Documents** for `security/**` and `architecture/**` with a zero-Node CSP-safe Mermaid SVG viewer, a read-only **Governance** (Decisions & Requirements) viewer (`/api/governance` & `/api/governance/doc` across `FR`, `NFR`, `ADR`, and `SDR` docs with repo/type/status/inferred-backfill filters and symlink-confined Markdown rendering), and opt-in Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`). Remote access across your tailnet goes exclusively through `tailscale serve` (never Tailscale Funnel — `bsq doctor` flags public Funnels on the web port).
 
 ```bash
 bsq web init                       # Initialise VAPID keys and push store
@@ -205,6 +206,7 @@ bsq retro [--last 2] [--json|--jsonl]
 
 # Hardened Controls, Review & Snippets
 bsq acorn <list|show|check|install|verify|remove>
+bsq backfill --acorn <name> [--workdir <dir>] [--org-pack <dir>] [--session <S>] [--dry-run] [--json]
 bsq standards <init|analyze|show> [--mode code|publishing|auto]
 bsq grant <init-key|issue|verify|show>
 bsq verify-and-land <PR#> [--dry-run]
