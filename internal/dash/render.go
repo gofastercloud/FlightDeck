@@ -145,9 +145,9 @@ func classifyAgentBadge(a AgentSummary, session string) roles.Badge {
 	lowerRole := strings.ToLower(strings.TrimSpace(a.Role))
 	if (lowerRole == "chief" || lowerRole == "cos" || lowerRole == "orchestrator" || lowerRole == "pm") &&
 		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(session)), "BS-PM-") {
-		return roles.Classify(session, a.Role, "")
+		return roles.Classify(session, a.Role, a.Acorn)
 	}
-	return roles.Classify(a.Name, a.Role, "")
+	return roles.Classify(a.Name, a.Role, a.Acorn)
 }
 
 func renderAgentNameCell(a AgentSummary, b roles.Badge, hasCTO bool, width int) string {
@@ -765,7 +765,7 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 		}
 	}
 	if s.Quota != nil {
-		renderQuotaBlock(&b, s.Quota)
+		renderQuotaBlock(&b, s.Quota, w)
 	}
 	b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 
@@ -1263,13 +1263,14 @@ func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
 	return lines
 }
 
-func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot) {
+func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot, w int) {
 	if q == nil {
 		return
 	}
 	if q.Err != "" && len(q.Groups) == 0 {
 		msg := truncate(q.Err, 58)
-		fmt.Fprintf(b, "%sQuota: unavailable (%s)%s\n", ansiDim, msg, ansiReset)
+		line := fmt.Sprintf("%sQuota: unavailable (%s)%s", ansiDim, msg, ansiReset)
+		b.WriteString(clipVisible(line, w) + "\n")
 		return
 	}
 
@@ -1337,8 +1338,9 @@ func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot) {
 				lineStale = staleTag
 			}
 
-			fmt.Fprintf(b, "%s%s%s:%s %s%s%s  %s%s%s\n",
+			line := fmt.Sprintf("%s%s%s:%s %s%s%s  %s%s%s",
 				lead, ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr, lineStale)
+			b.WriteString(clipVisible(line, w) + "\n")
 		}
 		firstGroup = false
 	}

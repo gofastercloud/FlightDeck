@@ -12,20 +12,21 @@ import (
 
 // ClaudeScanOptions controls how Claude Code JSONL transcripts are discovered and windowed.
 type ClaudeScanOptions struct {
-	ClaudeDir     string        // root ~/.claude directory (defaults to DefaultClaudeDir())
-	Workdir       string        // optional project cwd to filter project dir; if empty, scans all dirs under <ClaudeDir>/projects/
-	Since         time.Time     // ignore sessions with no activity since this time
-	Now           time.Time     // reference clock (defaults to time.Now())
-	Buckets       int           // activity sparkline bucket count (default 20)
-	BucketWidth   time.Duration // duration per bucket (default 30s)
-	MaxEvents     int           // max recent events to keep (default 6)
-	MaxBoardPosts int           // max board posts to keep (default 3)
-	TailCache     *TailCache    // optional incremental transcript cache
-	StallAfter    time.Duration // optional watchdog stall threshold override
+	ClaudeDir      string        // root ~/.claude directory (defaults to DefaultClaudeDir())
+	Workdir        string        // optional project cwd to filter project dir; if empty, scans all dirs under <ClaudeDir>/projects/
+	Acorn          string        // optional explicit Acorn cartridge name
+	Since          time.Time     // ignore sessions with no activity since this time
+	Now            time.Time     // reference clock (defaults to time.Now())
+	Buckets        int           // activity sparkline bucket count (default 20)
+	BucketWidth    time.Duration // duration per bucket (default 30s)
+	MaxEvents      int           // max recent events to keep (default 6)
+	MaxBoardPosts  int           // max board posts to keep (default 3)
+	TailCache      *TailCache    // optional incremental transcript cache
+	StallAfter     time.Duration // optional watchdog stall threshold override
 	WorkingUserTTL time.Duration // optional TTL for working state after user turn (default 2m)
 	WorkingToolTTL time.Duration // optional TTL for working state after tool call (default 90s)
-	WaitingTTL    time.Duration // optional TTL for waiting state after end_turn (default 15m)
-	Getenv        func(string) string
+	WaitingTTL     time.Duration // optional TTL for waiting state after end_turn (default 15m)
+	Getenv         func(string) string
 }
 
 // DefaultClaudeDir returns ~/.claude when the user's home directory is available.
@@ -170,6 +171,7 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		extra := discoverClaudeMemberTranscripts(claudeDir, opts.Workdir, team, opts.Since, now, buckets, bucketWidth, paths)
 		sessions = append(sessions, extra...)
 		populateClaudeTeamSnapshot(&snap, team, sessions, opts.Workdir, maxEvents)
+		applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
 		return snap
 	}
 
@@ -186,6 +188,7 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		allEvents = append(allEvents, sess.events...)
 	}
 
+	applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
 	sortClaudeSnapshotAgents(snap.Agents)
 	snap.RecentEvents = finaliseClaudeEvents(allEvents, snap.Agents, maxEvents)
 

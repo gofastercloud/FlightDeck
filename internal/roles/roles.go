@@ -57,18 +57,6 @@ func Classify(name, role, acorn string) Badge {
 		}
 	}
 
-	if isCoS(lowerName, lowerRole) {
-		return Badge{
-			Kind:       KindCoS,
-			Label:      "CoS",
-			ShortBadge: "[CoS]",
-			ANSIColor:  "\033[36m",
-			Bold:       true,
-			CSSClass:   "role-cos",
-			HexColor:   "#38bdf8",
-		}
-	}
-
 	if isCTO(lowerName, lowerRole) {
 		return Badge{
 			Kind:       KindCTO,
@@ -78,23 +66,6 @@ func Classify(name, role, acorn string) Badge {
 			Bold:       true,
 			CSSClass:   "role-cto",
 			HexColor:   "#fbbf24",
-		}
-	}
-
-	if extracted, ok := matchAcornSME(lowerName, lowerRole, cleanAcorn); ok {
-		short := "[SME]"
-		if extracted != "" {
-			short = fmt.Sprintf("[SME:%s]", extracted)
-		}
-		return Badge{
-			Kind:       KindAcornSME,
-			Label:      "Acorn SME",
-			ShortBadge: short,
-			Acorn:      extracted,
-			ANSIColor:  "\033[32m",
-			Bold:       true,
-			CSSClass:   "role-acorn-sme",
-			HexColor:   "#34d399",
 		}
 	}
 
@@ -110,6 +81,26 @@ func Classify(name, role, acorn string) Badge {
 		}
 	}
 
+	if cleanAcorn != "" {
+		return acornSMEBadge(cleanAcorn)
+	}
+
+	if isCoS(lowerName, lowerRole) {
+		return Badge{
+			Kind:       KindCoS,
+			Label:      "CoS",
+			ShortBadge: "[CoS]",
+			ANSIColor:  "\033[36m",
+			Bold:       true,
+			CSSClass:   "role-cos",
+			HexColor:   "#38bdf8",
+		}
+	}
+
+	if extracted, ok := matchAcornSME(lowerName, lowerRole, cleanAcorn); ok {
+		return acornSMEBadge(extracted)
+	}
+
 	return Badge{
 		Kind:       KindBuilder,
 		Label:      "Builder",
@@ -118,6 +109,23 @@ func Classify(name, role, acorn string) Badge {
 		Bold:       false,
 		CSSClass:   "role-builder",
 		HexColor:   "#60a5fa",
+	}
+}
+
+func acornSMEBadge(extracted string) Badge {
+	short := "[SME]"
+	if extracted != "" {
+		short = fmt.Sprintf("[SME:%s]", extracted)
+	}
+	return Badge{
+		Kind:       KindAcornSME,
+		Label:      "Acorn SME",
+		ShortBadge: short,
+		Acorn:      extracted,
+		ANSIColor:  "\033[32m",
+		Bold:       true,
+		CSSClass:   "role-acorn-sme",
+		HexColor:   "#34d399",
 	}
 }
 
@@ -164,7 +172,8 @@ func isCritic(lowerName, lowerRole string) bool {
 		lowerName == "critic" ||
 		strings.HasPrefix(lowerName, "critic-") ||
 		lowerName == "qa-builder" ||
-		strings.HasPrefix(lowerName, "qa-builder-")
+		strings.HasPrefix(lowerName, "qa-builder-") ||
+		strings.HasPrefix(lowerName, "qa-")
 }
 
 // FormatBadgeANSI formats the compact role badge with ANSI colour and bold

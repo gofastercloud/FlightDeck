@@ -35,6 +35,7 @@ type AgentSummary struct {
 	ID                string
 	Name              string
 	Role              string // "chief" or "worker"
+	Acorn             string `json:"acorn,omitempty"`
 	Model             string
 	WorkspaceMode     string
 	Task              string
@@ -156,6 +157,7 @@ type ScanOptions struct {
 	Session        string
 	Workdir        string
 	Role           string        // optional role filter (e.g. "pm", "orchestrator")
+	Acorn          string        // optional explicit Acorn cartridge name
 	StrictSession  bool          // when true and Session != "", never fall back to Workdir matching
 	Since          time.Time     // ignore conversations with no activity since this time
 	Now            time.Time     // reference clock (defaults to time.Now())
@@ -307,6 +309,7 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	}
 
 	// Sort: Chief of Staff first, then CTO, then workers by state and recency.
+	applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
 	sort.Slice(snap.Agents, func(i, j int) bool {
 		if snap.Agents[i].Role != snap.Agents[j].Role {
 			return roleRank(snap.Agents[i].Role) < roleRank(snap.Agents[j].Role)
@@ -2099,4 +2102,57 @@ func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
 		}
 	}
 	return summary
+}
+
+func applySessionAcorn(agents []AgentSummary, acorn string) {
+	acorn = strings.TrimSpace(acorn)
+	if acorn == "" {
+		return
+	}
+	for i := range agents {
+		if agents[i].Role == "chief" && strings.TrimSpace(agents[i].Acorn) == "" {
+			agents[i].Acorn = acorn
+		}
+	}
+}
+
+func resolveDashAcorn(explicit, workdir string, getenv func(string) string) string {
+	if v := strings.TrimSpace(explicit); v != "" {
+		return v
+	}
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv("BSQ_ACORN")); v != "" {
+			return v
+		}
+	}
+	if strings.TrimSpace(workdir) != "" {
+		return readDashRepoEnvAcorn(workdir)
+	}
+	return ""
+}
+
+func readDashRepoEnvAcorn(workdir string) string {
+	for _, name := range []string{"bsq.env", ".bsq.env"} {
+		data, err := os.ReadFile(filepath.Join(workdir, name))
+		if err != nil {
+			continue
+		}
+		for _, rawLine := range strings.Split(string(data), "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			line = strings.TrimPrefix(line, "export ")
+			k, v, ok := strings.Cut(line, "=")
+			if !ok || strings.TrimSpace(k) != "BSQ_ACORN" {
+				continue
+			}
+			v = strings.TrimSpace(v)
+			v = strings.Trim(v, `"'`)
+			if v != "" {
+				return v
+			}
+		}
+	}
+	return ""
 }
