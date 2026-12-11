@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
@@ -16,12 +17,122 @@ type StatsProvider interface {
 	Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error)
 }
 
-// DefaultStatsProvider delegates to bsq.CollectStats.
-type DefaultStatsProvider struct{}
+type cachedWebStatsEntry struct {
+	fetchedAt time.Time
+	report    bsq.StatsReport
+}
+
+type statsReportCache struct {
+	mu      sync.RWMutex
+	entries map[string]cachedWebStatsEntry
+}
+
+func newStatsReportCache() *statsReportCache {
+	return &statsReportCache{
+		entries: make(map[string]cachedWebStatsEntry),
+	}
+}
+
+var defaultWebStatsCache = newStatsReportCache()
+
+func webStatsCacheKey(opts bsq.StatsOptions) string {
+	return fmt.Sprintf("%s|%s|%s|%s|%s",
+		strings.ToLower(strings.TrimSpace(string(opts.Scope))),
+		strings.TrimSpace(opts.Project),
+		strings.ToLower(strings.TrimSpace(opts.Repo)),
+		strings.TrimSpace(opts.Workdir),
+		strings.ToLower(strings.TrimSpace(opts.Since)),
+	)
+}
+
+func cloneStatsReport(r bsq.StatsReport) bsq.StatsReport {
+	out := r
+	if r.Repos != nil {
+		out.Repos = append([]string(nil), r.Repos...)
+	}
+	if r.Warnings != nil {
+		out.Warnings = append([]string(nil), r.Warnings...)
+	}
+	if r.Rollups != nil {
+		out.Rollups = make([]bsq.StatsRollupRow, len(r.Rollups))
+		copy(out.Rollups, r.Rollups)
+		for i := range out.Rollups {
+			if r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics != nil {
+				m := make(map[string]bsq.ToolDiagCount, len(r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics))
+				for k, v := range r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics {
+					m[k] = v
+				}
+				out.Rollups[i].Metrics.CodeQuality.ToolDiagnostics = m
+			}
+		}
+	}
+	if r.Totals.CodeQuality.ToolDiagnostics != nil {
+		m := make(map[string]bsq.ToolDiagCount, len(r.Totals.CodeQuality.ToolDiagnostics))
+		for k, v := range r.Totals.CodeQuality.ToolDiagnostics {
+			m[k] = v
+		}
+		out.Totals.CodeQuality.ToolDiagnostics = m
+	}
+	return out
+}
+
+// DefaultStatsProvider delegates to bsq.CollectStats with a short-TTL
+// in-memory response cache so warm /api/stats requests return in <1ms.
+type DefaultStatsProvider struct {
+	cache   *statsReportCache
+	ttl     time.Duration
+	now     func() time.Time
+	collect func(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error)
+}
 
 // Collect implements StatsProvider.
-func (DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
-	return bsq.CollectStats(ctx, opts, nil)
+func (p DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
+	cache := p.cache
+	if cache == nil {
+		cache = defaultWebStatsCache
+	}
+	ttl := p.ttl
+	if ttl <= 0 {
+		ttl = bsq.DefaultStatsRollupTTL
+	}
+	nowFn := p.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	collectFn := p.collect
+	if collectFn == nil {
+		collectFn = func(c context.Context, o bsq.StatsOptions) (bsq.StatsReport, error) {
+			return bsq.CollectStats(c, o, nil)
+		}
+	}
+
+	key := webStatsCacheKey(opts)
+	now := nowFn()
+	if !opts.NoCache {
+		cache.mu.RLock()
+		entry, ok := cache.entries[key]
+		cache.mu.RUnlock()
+		if ok {
+			age := now.Sub(entry.fetchedAt)
+			if age >= 0 && age < ttl {
+				return cloneStatsReport(entry.report), nil
+			}
+		}
+	}
+
+	report, err := collectFn(ctx, opts)
+	if err != nil {
+		return bsq.StatsReport{}, err
+	}
+
+	cache.mu.Lock()
+	cache.entries[key] = cachedWebStatsEntry{
+		fetchedAt: nowFn(),
+		report:    cloneStatsReport(report),
+	}
+	cache.mu.Unlock()
+
+	return report, nil
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -88,12 +199,15 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		fleetWarnings = append(fleetWarnings, "No active project detected; showing local repository telemetry.")
 	}
 
+	noCache := strings.TrimSpace(q.Get("nocache")) == "1" || strings.TrimSpace(q.Get("no_cache")) == "1"
+
 	report, err := s.stats.Collect(r.Context(), bsq.StatsOptions{
 		Scope:   scope,
 		Project: project,
 		Repo:    repo,
 		Workdir: workdir,
 		Since:   rawSince,
+		NoCache: noCache,
 	})
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, "failed to collect stats")

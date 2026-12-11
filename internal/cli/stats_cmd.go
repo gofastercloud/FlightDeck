@@ -35,8 +35,9 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 	workdirFlag := fs.String("workdir", ".", "working directory for repo, ledger, and bsq.env resolution")
 	sinceFlag := fs.String("since", bsq.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
+	noCacheFlag := fs.Bool("no-cache", false, "bypass transcript and GitHub PR rollup caches")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: bsq stats [--scope repo|project|user|team] [--project <name>] [--repo <owner/repo>] [--workdir <dir>] [--since 24h|7d|30d|all] [--json]")
+		fmt.Fprintln(stderr, "Usage: bsq stats [--scope repo|project|user|team] [--project <name>] [--repo <owner/repo>] [--workdir <dir>] [--since 24h|7d|30d|all] [--json] [--no-cache]")
 		fs.PrintDefaults()
 	}
 
@@ -70,6 +71,7 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		Workdir: strings.TrimSpace(*workdirFlag),
 		Since:   strings.TrimSpace(*sinceFlag),
 		JSON:    *jsonFlag,
+		NoCache: *noCacheFlag,
 	}
 
 	report, err := collector(context.Background(), opts, nil)

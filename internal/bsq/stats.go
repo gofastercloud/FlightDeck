@@ -98,6 +98,7 @@ type StatsOptions struct {
 	Workdir string
 	Since   string
 	JSON    bool
+	NoCache bool
 }
 
 // StatsPR represents a normalised pull request record for stats aggregation.
@@ -211,14 +212,18 @@ type StatsReport struct {
 
 // StatsDeps allows injecting external I/O for deterministic unit tests.
 type StatsDeps struct {
-	Now           func() time.Time
-	Getenv        func(string) string
-	ResolveRepo   func(workdir string) (string, string, error)
-	DiscoverFleet func(opts FleetOptions) FleetReport
-	FetchPRs      func(ctx context.Context, repo string, since *time.Time) ([]StatsPR, error)
-	GHAppConfig   *GHAppConfig
-	BrainDir      string
-	ClaudeDir     string
+	Now               func() time.Time
+	Getenv            func(string) string
+	ResolveRepo       func(workdir string) (string, string, error)
+	DiscoverFleet     func(opts FleetOptions) FleetReport
+	FetchPRs          func(ctx context.Context, repo string, since *time.Time) ([]StatsPR, error)
+	GHAppConfig       *GHAppConfig
+	BrainDir          string
+	ClaudeDir         string
+	StatsCacheDir     string
+	CacheTTL          time.Duration
+	NoCache           bool
+	OnTranscriptParse func(path string)
 }
 
 type statsTarget struct {
@@ -539,12 +544,36 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	}
 	sort.Strings(report.Repos)
 
-	fetchPRs := deps.FetchPRs
-	if fetchPRs == nil {
-		fetchPRs = func(fctx context.Context, repo string, since *time.Time) ([]StatsPR, error) {
+	noCache := opts.NoCache || deps.NoCache || strings.TrimSpace(getenv("BSQ_STATS_NO_CACHE")) == "1"
+	cacheDir := resolveStatsCacheDir(opts, deps, getenv)
+	cacheTTL := deps.CacheTTL
+	if cacheTTL <= 0 {
+		cacheTTL = DefaultStatsRollupTTL
+	}
+	useRollupCache := !noCache && cacheDir != ""
+
+	rawFetchPRs := deps.FetchPRs
+	if rawFetchPRs == nil {
+		rawFetchPRs = func(fctx context.Context, repo string, since *time.Time) ([]StatsPR, error) {
 			return defaultFetchStatsPRs(fctx, repo, workdir, since, getenv, deps.GHAppConfig)
 		}
 	}
+	fetchPRs := rawFetchPRs
+	if useRollupCache {
+		fetchPRs = func(fctx context.Context, repo string, since *time.Time) ([]StatsPR, error) {
+			if cached, ok := getCachedPRRollup(cacheDir, repo, window, now, cacheTTL); ok {
+				return cached, nil
+			}
+			prs, err := rawFetchPRs(fctx, repo, since)
+			if err != nil {
+				return nil, err
+			}
+			putCachedPRRollup(cacheDir, repo, window, now, prs)
+			return prs, nil
+		}
+	}
+
+	txCache := loadStatsTranscriptCache(cacheDir, deps.OnTranscriptParse)
 
 	totalsAcc := newStatsAccumulator()
 	rollups := make(map[string]*statsAccumulator)
@@ -601,7 +630,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		var events []ledger.Envelope
 		var allWorkdirs []string
 		if target.Workdir != "" {
-			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePaths(target.Workdir)...)
+			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePathsCached(target.Workdir, now, cacheTTL, noCache)...)
 			verdicts = collectLocalCriticVerdictsForDirs(allWorkdirs, sincePtr)
 			var ledgerWarn string
 			events, ledgerWarn = collectLocalLedgerEventsForDirs(allWorkdirs)
@@ -805,7 +834,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			if !scannedWorkdirs[normWD] {
 				scannedWorkdirs[normWD] = true
 				minCachePct := dash.ResolveCacheHitMinPct(deps.Getenv)
-				txUsage, cacheAlert := collectTranscriptUsageWithAlerts(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage, minCachePct)
+				txUsage, cacheAlert := collectTranscriptUsageWithCache(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage, minCachePct, txCache)
 				report.CacheRegressionAlert = pickWorstCacheAlert(report.CacheRegressionAlert, cacheAlert)
 				if txUsage.InputTokens > 0 || txUsage.CachedTokens > 0 || txUsage.OutputTokens > 0 || txUsage.EstCostMicrosUSD > 0 {
 					totalsAcc.addUsage(&txUsage)
