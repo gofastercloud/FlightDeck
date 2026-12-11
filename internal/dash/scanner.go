@@ -106,33 +106,33 @@ type MergeQueueSummary struct {
 
 // Snapshot is the aggregated view across all active/recent conversations.
 type Snapshot struct {
-	GeneratedAt      time.Time
-	SwarmTitle       string
-	SwarmGoal        string
-	BoardHead        int
-	BoardPosts       []BoardPost
-	ActiveEscalation *EscalationAlert
-	LatestStatus     string
-	Agents           []AgentSummary
-	ActiveWorkers    int
-	WaitingWorkers   int
-	StalledWorkers   int
-	TotalWorkers     int
-	ExternalSessions int
-	ExternalActive   int
-	TotalInput       int64
-	TotalCacheRead   int64
-	TotalOutput      int64
-	TotalToolCalls   int
-	ActivityBuckets  []int // newest bucket last
-	RecentEvents     []EventEntry
-	Quota            *QuotaSnapshot
+	GeneratedAt          time.Time
+	SwarmTitle           string
+	SwarmGoal            string
+	BoardHead            int
+	BoardPosts           []BoardPost
+	ActiveEscalation     *EscalationAlert
+	LatestStatus         string
+	Agents               []AgentSummary
+	ActiveWorkers        int
+	WaitingWorkers       int
+	StalledWorkers       int
+	TotalWorkers         int
+	ExternalSessions     int
+	ExternalActive       int
+	TotalInput           int64
+	TotalCacheRead       int64
+	TotalOutput          int64
+	TotalToolCalls       int
+	ActivityBuckets      []int // newest bucket last
+	RecentEvents         []EventEntry
+	Quota                *QuotaSnapshot
 	CriticStats          *CriticStats
 	MergeQueue           *MergeQueueSummary
 	Watchdog             *WatchdogSummary
 	CacheRegressionAlert *CacheRegressionAlert
 	WorktreeCount        int
-	LocalBranchCount int
+	LocalBranchCount     int
 }
 
 type transcriptEntry struct {

@@ -2,7 +2,6 @@ package repomap
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 )
@@ -21,7 +20,7 @@ var (
 )
 
 func extractFallbackFile(absPath, relPath, lang string, enricher SymbolEnricher) (FileMap, error) {
-	src, err := os.ReadFile(absPath)
+	src, err := readFileBounded(absPath, maxRepomapFileBytes)
 	if err != nil {
 		return FileMap{}, err
 	}

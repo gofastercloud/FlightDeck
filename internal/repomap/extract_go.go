@@ -7,13 +7,12 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"os"
 	"sort"
 	"strings"
 )
 
 func extractGoFile(absPath, relPath string) (FileMap, error) {
-	src, err := os.ReadFile(absPath)
+	src, err := readFileBounded(absPath, maxRepomapFileBytes)
 	if err != nil {
 		return FileMap{}, err
 	}

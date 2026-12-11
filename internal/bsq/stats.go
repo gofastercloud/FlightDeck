@@ -196,13 +196,13 @@ type StatsRollupRow struct {
 
 // StatsReport is the complete structured output for `bsq stats`.
 type StatsReport struct {
-	SchemaVersion int              `json:"schema_version"`
-	Scope         StatsScope       `json:"scope"`
-	Window        string           `json:"window"`
-	Since         *time.Time       `json:"since,omitempty"`
-	Project       string           `json:"project,omitempty"`
-	Repos         []string         `json:"repos"`
-	GeneratedAt   time.Time        `json:"generated_at"`
+	SchemaVersion        int                        `json:"schema_version"`
+	Scope                StatsScope                 `json:"scope"`
+	Window               string                     `json:"window"`
+	Since                *time.Time                 `json:"since,omitempty"`
+	Project              string                     `json:"project,omitempty"`
+	Repos                []string                   `json:"repos"`
+	GeneratedAt          time.Time                  `json:"generated_at"`
 	Totals               StatsMetrics               `json:"totals"`
 	Rollups              []StatsRollupRow           `json:"rollups"`
 	CacheRegressionAlert *dash.CacheRegressionAlert `json:"cache_regression_alert,omitempty"`

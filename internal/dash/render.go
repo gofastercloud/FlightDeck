@@ -869,9 +869,6 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
 	}
 	b.WriteString(clipVisible(actLine, w) + "\n")
-	if s.CacheRegressionAlert != nil {
-		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
-	}
 
 	if s.Quota != nil {
 		for _, line := range renderQuotaLinesCompact(s.Quota, w) {

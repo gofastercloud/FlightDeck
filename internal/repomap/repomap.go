@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +20,9 @@ const (
 
 	// DefaultBudgetTokens is the default token budget when Options.BudgetTokens == 0.
 	DefaultBudgetTokens = 2000
+
+	// maxRepomapFileBytes caps per-file reads to 2 MiB to prevent OOM on huge generated files.
+	maxRepomapFileBytes int64 = 2 << 20
 )
 
 // SymbolKind classifies an extracted code or document symbol.
@@ -166,6 +170,9 @@ func Generate(root string, opts Options) (Result, error) {
 			if skippedDirs[name] || strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
 		if strings.HasPrefix(name, ".") {
@@ -325,14 +332,27 @@ func sortSymbols(syms []Symbol) {
 
 func sortFiles(files []FileMap) {
 	sort.Slice(files, func(i, j int) bool {
-		if files[i].Package != files[j].Package {
-			// Files with same package group naturally, empty packages sort after or lexicographically.
-			if files[i].Path != files[j].Path {
-				return files[i].Path < files[j].Path
-			}
-		}
 		return files[i].Path < files[j].Path
 	})
+}
+
+func readFileBounded(absPath string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds %d byte cap", absPath, maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file %s exceeds %d byte cap", absPath, maxBytes)
+	}
+	return data, nil
 }
 
 func hashText(s string) string {
