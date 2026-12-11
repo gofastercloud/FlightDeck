@@ -34,15 +34,15 @@ Subcommands:
 }
 
 type webRuntimeDeps struct {
-	Runner         WebCommandRunner
-	LookPath       func(string) (string, error)
-	Getenv         func(string) string
+	Runner            WebCommandRunner
+	LookPath          func(string) (string, error)
+	Getenv            func(string) string
 	VAPIDPath         string
 	SubsPath          string
 	WebAuthnCredsPath string
 	HTTPClient        *http.Client
-	DaemonOpts     *DaemonOptions
-	DiscoverOrigin func() string
+	DaemonOpts        *DaemonOptions
+	DiscoverOrigin    func() string
 	// GitEmail returns `git config --get user.email`; injectable for tests.
 	GitEmail func() string
 }
@@ -184,7 +184,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	biometricFlag := fs.String("biometric", "", "WebAuthn biometric gate mode: off|approvals|destructive (default off)")
 	tsServeFlag := fs.Bool("tailscale-serve", false, "configure tailscale serve --bg --set-path <base-path> http://<listen><base-path> on startup")
 	projectFlag := fs.String("project", "", "optional project filter")
-	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
+	workdirFlag := fs.String("workdir", ".", "working directory for bsq.env lookup")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -440,7 +440,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	listenFlag := fs.String("listen", "", "loopback listen address to probe")
 	originFlag := fs.String("origin", "", "public HTTPS origin URL")
 	basePathFlag := fs.String("base-path", "", "URL base path for the web console (default /bsq)")
-	workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env lookup")
+	workdirFlag := fs.String("workdir", ".", "working directory for bsq.env lookup")
 	jsonFlag := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2

@@ -32,7 +32,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 	limitFlag := fs.Int("n", bsq.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT / FLIGHTDECK_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
-	workdirFlag := fs.String("workdir", ".", "working directory for repo and .bsq.env resolution")
+	workdirFlag := fs.String("workdir", ".", "working directory for repo and bsq.env resolution")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: bsq summary [N] [--project <name>] [--repo <owner/repo>] [--workdir <dir>] [--json] [-n N]")

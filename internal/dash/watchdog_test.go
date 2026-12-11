@@ -53,6 +53,23 @@ func TestResolveWatchdogConfig_Precedence(t *testing.T) {
 	if fromEnv.Interval != 10*time.Second || fromEnv.MaxResets != 2 || fromEnv.StallAfter != 6*time.Minute {
 		t.Fatalf("unexpected env override config: %+v", fromEnv)
 	}
+
+	// 4. .bsq.env beats .flightdeck.env, and bsq.env beats .bsq.env
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_WATCHDOG_INTERVAL=25s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fromDotBsq := ResolveWatchdogConfig(dir, func(string) string { return "" })
+	if fromDotBsq.Interval != 25*time.Second || fromDotBsq.StallAfter != 6*time.Minute {
+		t.Fatalf("unexpected .bsq.env override config: %+v", fromDotBsq)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_WATCHDOG_INTERVAL=30s\nBSQ_WATCHDOG_INTERVAL=35s\nBSQ_WATCHDOG_STALL_AFTER=9m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fromBsq := ResolveWatchdogConfig(dir, func(string) string { return "" })
+	if fromBsq.Interval != 35*time.Second || fromBsq.StallAfter != 9*time.Minute {
+		t.Fatalf("unexpected bsq.env override config: %+v", fromBsq)
+	}
 }
 
 func TestBackoffDuration_ExponentialCap(t *testing.T) {

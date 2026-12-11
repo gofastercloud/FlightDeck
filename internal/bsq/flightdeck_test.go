@@ -274,6 +274,18 @@ func TestDetectTestCommand(t *testing.T) {
 	if got := DetectTestCommand(dir, ""); got != "./scripts/custom.sh" {
 		t.Fatalf(".flightdeck.env detection failed: %q", got)
 	}
+
+	// .bsq.env beats .flightdeck.env
+	_ = os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_TEST_CMD=\"./scripts/dotbsq.sh\"\n"), 0o644)
+	if got := DetectTestCommand(dir, ""); got != "./scripts/dotbsq.sh" {
+		t.Fatalf(".bsq.env detection failed: %q", got)
+	}
+
+	// bsq.env beats .bsq.env and .flightdeck.env
+	_ = os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TEST_CMD=\"./scripts/bsq.sh\"\n"), 0o644)
+	if got := DetectTestCommand(dir, ""); got != "./scripts/bsq.sh" {
+		t.Fatalf("bsq.env detection failed: %q", got)
+	}
 }
 
 func TestRepoFingerprintGreenfield(t *testing.T) {
@@ -291,6 +303,11 @@ func TestRepoFingerprintGreenfield(t *testing.T) {
 	fp2 := RepoFingerprint(dir)
 	if fp2 == "" || fp2 == fp1 {
 		t.Fatalf("expected fingerprint to change after adding .flightdeck.env: fp1=%q fp2=%q", fp1, fp2)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_TEST_CMD=true\n"), 0o644)
+	fp3 := RepoFingerprint(dir)
+	if fp3 == "" || fp3 == fp2 {
+		t.Fatalf("expected fingerprint to change after adding bsq.env: fp2=%q fp3=%q", fp2, fp3)
 	}
 }
 
