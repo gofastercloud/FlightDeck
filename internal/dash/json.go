@@ -42,6 +42,7 @@ type JSONAgent struct {
 	ID            string     `json:"id"`
 	Name          string     `json:"name"`
 	Role          string     `json:"role"`
+	Acorn         string     `json:"acorn,omitempty"`
 	Model         string     `json:"model,omitempty"`
 	WorkspaceMode string     `json:"workspace_mode,omitempty"`
 	State         string     `json:"state"`
@@ -79,6 +80,7 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 			ID:            a.ID,
 			Name:          a.Name,
 			Role:          a.Role,
+			Acorn:         a.Acorn,
 			Model:         a.Model,
 			WorkspaceMode: a.WorkspaceMode,
 			State:         string(a.State),

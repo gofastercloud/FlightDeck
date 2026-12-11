@@ -70,6 +70,7 @@ type SessionMeta struct {
 	OrchestratorBlockID string    `json:"orchestrator_block_id,omitempty"`
 	Project             string    `json:"project,omitempty"`
 	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
+	Acorn               string    `json:"acorn,omitempty"`
 	Workspace           string    `json:"workspace,omitempty"`
 	Repos               []string  `json:"repos,omitempty"`
 	Backend             string    `json:"backend,omitempty"`
@@ -590,6 +591,7 @@ type FleetSession struct {
 	SessionID           string     `json:"session_id,omitempty"`
 	Project             string     `json:"project,omitempty"`
 	Role                string     `json:"role"` // "orchestrator" or "pm"
+	Acorn               string     `json:"acorn,omitempty"`
 	Backend             string     `json:"backend,omitempty"`
 	Workspace           string     `json:"workspace,omitempty"`
 	Repos               []string   `json:"repos,omitempty"`
@@ -1011,6 +1013,7 @@ func buildDiscoveredFleetSession(
 		if strings.TrimSpace(meta.Role) != "" {
 			fs.Role = meta.Role
 		}
+		fs.Acorn = strings.TrimSpace(meta.Acorn)
 		fs.Workspace = meta.Workspace
 		fs.Repos = append([]string(nil), meta.Repos...)
 		fs.Backend = meta.Backend
@@ -1090,6 +1093,9 @@ func buildDiscoveredFleetSession(
 }
 
 func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
+	if strings.TrimSpace(fs.Acorn) == "" && strings.TrimSpace(fs.Workspace) != "" {
+		fs.Acorn = ResolveAcorn("", fs.Workspace, func(string) string { return "" })
+	}
 	now := time.Now()
 	since := now.Add(-60 * time.Minute)
 	var snap dash.Snapshot
@@ -1100,6 +1106,7 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 			snap = dash.ScanClaude(dash.ClaudeScanOptions{
 				ClaudeDir: claudeDir,
 				Workdir:   fs.Workspace,
+				Acorn:     fs.Acorn,
 				Since:     since,
 				Now:       now,
 			})
@@ -1110,6 +1117,7 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 			Session:       fs.Session,
 			Workdir:       fs.Workspace,
 			Role:          fs.Role,
+			Acorn:         fs.Acorn,
 			StrictSession: strings.EqualFold(fs.Role, "pm"),
 			Since:         since,
 			Now:           now,
@@ -1227,6 +1235,9 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 		if be := strings.TrimSpace(rec.Env["BSQ_BACKEND"]); be != "" && *backend == "" {
 			*backend = be
 		}
+		if acorn := strings.TrimSpace(rec.Env["BSQ_ACORN"]); acorn != "" && fs.Acorn == "" {
+			fs.Acorn = acorn
+		}
 	}
 	if isFleetDashCommand(rec.Command) && (fs.Role == "" || fs.Role == "orchestrator") {
 		fs.Role = "pm"
@@ -1266,6 +1277,17 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 			if role := strings.TrimSpace(strings.TrimPrefix(arg, "--role=")); role != "" && (fs.Role == "" || fs.Role == "orchestrator") {
 				fs.Role = role
 			}
+			continue
+		}
+		if arg == "--acorn" && i+1 < len(rec.Command) {
+			if acorn := strings.TrimSpace(rec.Command[i+1]); acorn != "" && fs.Acorn == "" {
+				fs.Acorn = acorn
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--acorn=") && fs.Acorn == "" {
+			fs.Acorn = strings.TrimSpace(strings.TrimPrefix(arg, "--acorn="))
 		}
 	}
 }
@@ -1831,7 +1853,7 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 			} else if s.UnreadMessages > 0 {
 				detail = "\033[36m" + detail + "\033[0m"
 			}
-			roleBadge := roles.Classify(s.Session, s.Role, "")
+			roleBadge := roles.Classify(s.Session, s.Role, s.Acorn)
 			sessionCell := dash.PadVisible(roles.FormatNameANSI(roleBadge, truncateFleetCol(s.Session, cols.session)), cols.session)
 			roleCell := dash.PadVisible(roles.FormatBadgeANSI(roleBadge), cols.role)
 			dataRow := fmt.Sprintf(dataFmt,
@@ -1923,13 +1945,13 @@ func computeFleetCols(width int) fleetCols {
 		cut := minInt(over, *ptr-minVal)
 		*ptr -= cut
 	}
-	shrink(&c.role, 7)
 	shrink(&c.host, 7)
 	shrink(&c.state, 11)
 	shrink(&c.session, 13)
 	shrink(&c.tests, 5)
 	shrink(&c.agents, 5)
 	shrink(&c.prs, 3)
+	shrink(&c.role, 8)
 
 	c.status = width - fixed()
 	if c.status < 4 {
@@ -2068,6 +2090,9 @@ func padVisible(s string, width int) string {
 }
 
 func truncateFleetCol(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	runes := []rune(s)
 	if len(runes) <= max {
 		return s

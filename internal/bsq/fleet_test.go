@@ -2610,3 +2610,50 @@ func TestRenderFleetDash_RoleBadgesAndColors(t *testing.T) {
 		t.Errorf("RenderFleetDash expected bold ANSI styling for leadership/specialists")
 	}
 }
+
+func TestRenderFleetDash_Width80_CriticAndSMEBadgesNotTruncated(t *testing.T) {
+	report := FleetReport{
+		Sessions: []FleetSession{
+			{Host: "local", Session: "BS-devops", Project: "sec", Role: "orchestrator", Acorn: "devops", State: "working"},
+			{Host: "local", Session: "qa-acorns", Project: "sec", Role: "worker", State: "waiting"},
+		},
+	}
+
+	out := RenderFleetDash(report, 80)
+	plain := stripTerminalEscapesForTest(out)
+	if !strings.Contains(plain, "[CRITIC]") {
+		t.Errorf("expected unclipped [CRITIC] at width 80:\n%s", plain)
+	}
+	if strings.Contains(plain, "[CRITI…") {
+		t.Errorf("unexpected truncated [CRITI… at width 80:\n%s", plain)
+	}
+	if !strings.Contains(plain, "[SME:devops]") {
+		t.Errorf("expected [SME:devops] at width 80:\n%s", plain)
+	}
+}
+
+func TestTruncateFleetCol_NonPositiveMax(t *testing.T) {
+	if got := truncateFleetCol("hello", 0); got != "" {
+		t.Errorf("truncateFleetCol(hello, 0) = %q, want empty", got)
+	}
+	if got := truncateFleetCol("hello", -5); got != "" {
+		t.Errorf("truncateFleetCol(hello, -5) = %q, want empty", got)
+	}
+}
+
+func TestApplyResumeRecords_Acorn(t *testing.T) {
+	rawEnv := []byte(`{"records":[{"chosen":true,"env":{"BSQ_ACORN":"security"}}]}`)
+	var fsEnv FleetSession
+	var be string
+	applyResumeRecords(&fsEnv, &be, rawEnv)
+	if fsEnv.Acorn != "security" {
+		t.Errorf("env BSQ_ACORN: Acorn = %q, want security", fsEnv.Acorn)
+	}
+
+	rawFlag := []byte(`{"records":[{"chosen":true,"command":["bsq","up","--acorn=devops"]}]}`)
+	var fsFlag FleetSession
+	applyResumeRecords(&fsFlag, &be, rawFlag)
+	if fsFlag.Acorn != "devops" {
+		t.Errorf("--acorn= flag: Acorn = %q, want devops", fsFlag.Acorn)
+	}
+}

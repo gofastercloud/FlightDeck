@@ -106,7 +106,7 @@ func stalledFallbackAgents(sess bsq.FleetSession, seen map[string]bool) []FleetA
 		if seen != nil && seen[strings.ToLower(name)] {
 			continue
 		}
-		badge := roles.Classify(name, "worker", "")
+		badge := roles.Classify(name, "worker", sess.Acorn)
 		out = append(out, FleetAgentNode{
 			ID:        name,
 			Name:      name,
@@ -120,12 +120,16 @@ func stalledFallbackAgents(sess bsq.FleetSession, seen map[string]bool) []FleetA
 }
 
 func classifyWebAgent(session, rawRole, name string) roles.Badge {
+	return classifyWebAgentWithAcorn(session, rawRole, name, "")
+}
+
+func classifyWebAgentWithAcorn(session, rawRole, name, acorn string) roles.Badge {
 	lowerRole := strings.ToLower(strings.TrimSpace(rawRole))
 	if (lowerRole == "chief" || lowerRole == "cos" || lowerRole == "orchestrator" || lowerRole == "pm") &&
 		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(session)), "BS-PM-") {
-		return roles.Classify(session, rawRole, "")
+		return roles.Classify(session, rawRole, acorn)
 	}
-	return roles.Classify(name, rawRole, "")
+	return roles.Classify(name, rawRole, acorn)
 }
 
 func sortFleetAgents(agents []FleetAgentNode) {
@@ -157,6 +161,7 @@ type FleetAgentNode struct {
 	ID         string       `json:"id,omitempty"`
 	Name       string       `json:"name"`
 	Role       string       `json:"role"`
+	Acorn      string       `json:"acorn,omitempty"`
 	RoleBadge  *roles.Badge `json:"role_badge,omitempty"`
 	State      string       `json:"state"`
 	Model      string       `json:"model,omitempty"`
@@ -212,11 +217,11 @@ func buildFleetAPIResponse(ctx context.Context, report bsq.FleetReport, scanner 
 		agents := scanner.ScanAgents(ctx, sess)
 		for i := range agents {
 			if agents[i].RoleBadge == nil {
-				b := classifyWebAgent(sess.Session, agents[i].Role, agents[i].Name)
+				b := classifyWebAgentWithAcorn(sess.Session, agents[i].Role, agents[i].Name, agents[i].Acorn)
 				agents[i].RoleBadge = &b
 			}
 		}
-		sessBadge := roles.Classify(sess.Session, sess.Role, "")
+		sessBadge := roles.Classify(sess.Session, sess.Role, sess.Acorn)
 		grouped[proj] = append(grouped[proj], FleetSessionNode{
 			FleetSession: sess,
 			RoleBadge:    &sessBadge,

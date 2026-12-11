@@ -213,3 +213,87 @@ func TestRender_PerAgentSparklinesCtxAndCachePolish(t *testing.T) {
 		t.Errorf("medium width should not duplicate cache percentage:\n%s", medOut)
 	}
 }
+
+func TestRenderMediumWidth76_QuotaClipped(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	reset := now.Add(4*time.Hour + 15*time.Minute)
+	snap := Snapshot{
+		GeneratedAt:   now,
+		SwarmTitle:    "Quota Clip Check",
+		ActiveWorkers: 1,
+		TotalWorkers:  1,
+		Agents: []AgentSummary{
+			{
+				ID:           "c1",
+				Name:         "Chief of Staff",
+				Role:         "chief",
+				Acorn:        "security",
+				State:        StateWorking,
+				Model:        "gemini-4-neon-high",
+				LastActivity: now.Add(-5 * time.Second),
+			},
+			{
+				ID:           "q1",
+				Name:         "qa-acorns",
+				Role:         "worker",
+				State:        StateWorking,
+				Model:        "gemini-4-hydrogen-medium",
+				LastActivity: now.Add(-3 * time.Second),
+			},
+		},
+		Quota: &QuotaSnapshot{
+			Stale: true,
+			Groups: []QuotaGroup{
+				{
+					Name: "Gemini 3 Pro & Ultra Models",
+					Buckets: []QuotaBucket{
+						{
+							Window:          Window5h,
+							UsedPct:         85,
+							BurnRatePerHour: 12.5,
+							WillExhaust:     true,
+							TimeToEmpty:     20 * time.Minute,
+							ResetTime:       reset,
+							TimeUntilReset:  4*time.Hour + 15*time.Minute,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	out := Render(snap, RenderOptions{Session: "BS-security", Width: 76})
+	plain := stripANSI(out)
+	for i, line := range strings.Split(strings.TrimSuffix(plain, "\n"), "\n") {
+		if w := len([]rune(line)); w > 76 {
+			t.Errorf("line %d exceeds width 76 (%d runes): %q", i+1, w, line)
+		}
+	}
+	if !strings.Contains(plain, "[SME:") {
+		t.Errorf("expected [SME:...] badge in output:\n%s", plain)
+	}
+	if !strings.Contains(plain, "[CRITIC]") {
+		t.Errorf("expected [CRITIC] badge for qa-acorns in output:\n%s", plain)
+	}
+
+	// Verify full [SME:devops] badge fits at width 84+ (ROLE column 12).
+	wideSnap := snap
+	wideSnap.Agents[0].Acorn = "devops"
+	widePlain := stripANSI(Render(wideSnap, RenderOptions{Session: "BS-devops", Width: 86}))
+	if !strings.Contains(widePlain, "[SME:devops]") {
+		t.Errorf("expected full [SME:devops] badge at width 86:\n%s", widePlain)
+	}
+
+	// Also verify quota error line is clipped at width 76.
+	errSnap := snap
+	errSnap.Quota = &QuotaSnapshot{
+		Err: strings.Repeat("quota-backend-unreachable-", 6),
+	}
+	errPlain := stripANSI(Render(errSnap, RenderOptions{Session: "BS-security", Width: 76}))
+	for i, line := range strings.Split(strings.TrimSuffix(errPlain, "\n"), "\n") {
+		if w := len([]rune(line)); w > 76 {
+			t.Errorf("error quota line %d exceeds width 76 (%d runes): %q", i+1, w, line)
+		}
+	}
+}
