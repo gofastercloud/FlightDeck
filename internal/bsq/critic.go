@@ -1463,3 +1463,179 @@ func sanitiseToken(s string) string {
 	}
 	return b.String()
 }
+
+// RecordCriticVerdictOptions configures recording a manual/CLI Critic verdict.
+type RecordCriticVerdictOptions struct {
+	Workdir string
+	PR      int
+	TaskID  string
+	Verdict CriticVerdictStatus
+	Bounces int
+	Summary string
+	Model   string
+	DiffSHA string
+	Session string
+	Pane    string
+	Getenv  func(string) string
+	Now     func() time.Time
+}
+
+// RecordCriticVerdictResult summarises the persisted verdict(s).
+type RecordCriticVerdictResult struct {
+	TaskID       string          `json:"task_id"`
+	Verdict      CriticVerdict   `json:"verdict"`
+	VerdictPaths []string        `json:"verdict_paths"`
+	Recorded     []CriticVerdict `json:"recorded"`
+}
+
+// RecordCriticVerdict validates, persists `.bsq/verdicts/` JSON receipt(s), and
+// appends `CRITIC_VERDICT` ledger event(s). When Bounces > 0 and Verdict is PASS,
+// it records Bounces prior FAIL attempt receipts so bounce/rejection metrics
+// remain consistent with automated Critic runs.
+func RecordCriticVerdict(opts RecordCriticVerdictOptions) (RecordCriticVerdictResult, error) {
+	wd := strings.TrimSpace(opts.Workdir)
+	if wd == "" {
+		wd = "."
+	}
+	taskID := strings.TrimSpace(opts.TaskID)
+	if taskID == "" && opts.PR > 0 {
+		taskID = fmt.Sprintf("pr-%d", opts.PR)
+	}
+	if taskID == "" {
+		return RecordCriticVerdictResult{}, errors.New("critic record requires --pr <N> or --task-id <id>")
+	}
+	if !taskIDRe.MatchString(taskID) {
+		return RecordCriticVerdictResult{}, fmt.Errorf("invalid task_id %q: must match ^[a-zA-Z0-9._-]+$", taskID)
+	}
+
+	verdict := CriticVerdictStatus(strings.ToUpper(strings.TrimSpace(string(opts.Verdict))))
+	if verdict != VerdictPass && verdict != VerdictFail {
+		return RecordCriticVerdictResult{}, fmt.Errorf("invalid --verdict %q: must be PASS or FAIL", opts.Verdict)
+	}
+	if opts.Bounces < 0 {
+		return RecordCriticVerdictResult{}, fmt.Errorf("invalid --bounces %d: must be >= 0", opts.Bounces)
+	}
+
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	now := nowFn().UTC()
+
+	diffSHA := strings.ToLower(strings.TrimSpace(opts.DiffSHA))
+	if !diffSHARe.MatchString(diffSHA) {
+		if shaOut, err := exec.Command("git", "-C", wd, "rev-parse", "HEAD").Output(); err == nil {
+			cand := strings.ToLower(strings.TrimSpace(string(shaOut)))
+			if diffSHARe.MatchString(cand) {
+				diffSHA = cand
+			}
+		}
+	}
+	if !diffSHARe.MatchString(diffSHA) {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d", taskID, verdict, now.UnixNano())))
+		diffSHA = hex.EncodeToString(sum[:])
+	}
+
+	model := strings.TrimSpace(opts.Model)
+	if model == "" {
+		model = "manual"
+	}
+	summary := strings.TrimSpace(opts.Summary)
+	if summary == "" {
+		if verdict == VerdictPass {
+			summary = "Recorded PASS verdict"
+		} else {
+			summary = "Recorded FAIL verdict"
+		}
+	}
+
+	baseAttempt := 1
+	if existing, err := ListCriticVerdicts(wd, taskID); err == nil && len(existing) > 0 {
+		baseAttempt = existing[len(existing)-1].Attempt + 1
+	}
+
+	pane := strings.TrimSpace(opts.Pane)
+	if pane == "" {
+		pane = "critic"
+	}
+
+	var recorded []CriticVerdict
+	var paths []string
+
+	// Record prior bounce FAIL attempts if requested on a PASS verdict.
+	if verdict == VerdictPass && opts.Bounces > 0 {
+		for i := 0; i < opts.Bounces; i++ {
+			attempt := baseAttempt + i
+			failV := CriticVerdict{
+				SchemaVersion:    VerdictSchemaVersion,
+				TaskID:           taskID,
+				Verdict:          VerdictFail,
+				Attempt:          attempt,
+				DiffSHA:          diffSHA,
+				CriticModel:      model,
+				EvidenceCommands: []EvidenceCommand{},
+				BlockingFindings: []BlockingFinding{{
+					Code:        FindingAssertionUnmet,
+					Severity:    SeverityBlocking,
+					File:        "",
+					Line:        0,
+					Message:     summary,
+					Remediation: "Address critic bounce feedback",
+				}},
+				CreatedAt: now.Add(-time.Duration(opts.Bounces-i) * time.Second),
+			}
+			if err := WriteCriticVerdict(wd, failV); err != nil {
+				return RecordCriticVerdictResult{}, err
+			}
+			appendCriticLedgerEventBestEffort(wd, opts.Getenv, ledger.EventCriticVerdict, opts.Session, pane, taskID, failV)
+			recorded = append(recorded, failV)
+			paths = append(paths, VerdictPath(wd, taskID, attempt))
+		}
+		baseAttempt += opts.Bounces
+	}
+
+	finalV := CriticVerdict{
+		SchemaVersion:    VerdictSchemaVersion,
+		TaskID:           taskID,
+		Verdict:          verdict,
+		Attempt:          baseAttempt,
+		DiffSHA:          diffSHA,
+		CriticModel:      model,
+		EvidenceCommands: []EvidenceCommand{},
+		BlockingFindings: []BlockingFinding{},
+		CreatedAt:        now,
+	}
+	if verdict == VerdictFail {
+		finalV.BlockingFindings = []BlockingFinding{{
+			Code:        FindingAssertionUnmet,
+			Severity:    SeverityBlocking,
+			File:        "",
+			Line:        0,
+			Message:     summary,
+			Remediation: "Address critic findings",
+		}}
+	} else if summary != "" {
+		finalV.AdvisoryFindings = []AdvisoryFinding{{
+			Code:        "RECORDED_SUMMARY",
+			Severity:    SeverityAdvisory,
+			File:        "",
+			Line:        0,
+			Message:     summary,
+			Remediation: "None",
+		}}
+	}
+
+	if err := WriteCriticVerdict(wd, finalV); err != nil {
+		return RecordCriticVerdictResult{}, err
+	}
+	appendCriticLedgerEventBestEffort(wd, opts.Getenv, ledger.EventCriticVerdict, opts.Session, pane, taskID, finalV)
+	recorded = append(recorded, finalV)
+	paths = append(paths, VerdictPath(wd, taskID, baseAttempt))
+
+	return RecordCriticVerdictResult{
+		TaskID:       taskID,
+		Verdict:      finalV,
+		VerdictPaths: paths,
+		Recorded:     recorded,
+	}, nil
+}

@@ -129,6 +129,7 @@ type retroBoardLine struct {
 type retroTranscriptEntry struct {
 	Type            string              `json:"type"`
 	Status          string              `json:"status"`
+	CreatedAt       string              `json:"created_at"`
 	Model           string              `json:"model"`
 	InputTokens     int64               `json:"input_tokens"`
 	CacheReadTokens int64               `json:"cache_read_tokens"`
@@ -988,7 +989,27 @@ func normaliseScopePath(p string) string {
 		p = abs
 	}
 	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
+		return filepath.Clean(real)
+	}
+	// Resolve symlinks on the longest existing ancestor so non-existent files
+	// (e.g. deleted files or macOS /var -> /private/var paths) still match.
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, real)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
 	}
 	return filepath.Clean(p)
 }
@@ -1041,6 +1062,7 @@ type claudeInboxMessage struct {
 type claudeRetroJournalEntry struct {
 	Type              string                    `json:"type"`
 	Subtype           string                    `json:"subtype"`
+	Timestamp         string                    `json:"timestamp"`
 	SessionID         string                    `json:"sessionId"`
 	Cwd               string                    `json:"cwd"`
 	AgentName         string                    `json:"agentName"`

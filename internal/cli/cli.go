@@ -374,6 +374,9 @@ func Main(argv []string, version string) int {
 		clearResumeOnInterrupt(sigCh, resumeToken)
 		return code
 
+	case "critic":
+		return runCriticCmd(args, os.Stdout, os.Stderr)
+
 	case "review":
 		fs := flag.NewFlagSet("review", flag.ExitOnError)
 		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
@@ -387,7 +390,21 @@ func Main(argv []string, version string) int {
 		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend for retro mode: agy or claude")
+		recordVerdictFlag := fs.String("record-verdict", "", "record a critic verdict (PASS or FAIL) for --pr and exit")
+		bouncesFlag := fs.Int("bounces", 0, "prior FAIL bounce rounds for --record-verdict")
+		summaryFlag := fs.String("summary", "", "summary for --record-verdict")
+		modelFlag := fs.String("model", "", "critic model for --record-verdict")
 		_ = fs.Parse(args)
+		if strings.TrimSpace(*recordVerdictFlag) != "" {
+			recArgs := []string{"record", "--pr", fmt.Sprintf("%d", *prNum), "--verdict", *recordVerdictFlag, "--bounces", fmt.Sprintf("%d", *bouncesFlag)}
+			if strings.TrimSpace(*summaryFlag) != "" {
+				recArgs = append(recArgs, "--summary", *summaryFlag)
+			}
+			if strings.TrimSpace(*modelFlag) != "" {
+				recArgs = append(recArgs, "--model", *modelFlag)
+			}
+			return runCriticCmd(recArgs, os.Stdout, os.Stderr)
+		}
 		if v := strings.TrimSpace(*orgPackFlag); v != "" {
 			_ = os.Setenv(bsq.EnvOrgPackDir, v)
 		}

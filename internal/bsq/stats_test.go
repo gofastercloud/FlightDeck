@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -243,14 +244,18 @@ func TestCollectStatsRepoFullMetricsAndDeduplication(t *testing.T) {
 		t.Fatalf("unexpected lint/test counts: %+v", cq)
 	}
 
-	// Tokens: Input 2000, Cached 1000 (50%), Output 1000, Cost 4000 micros ($0.004),
-	// Total tokens 3000 / 2 merged PRs = 1500; 3000 / 0.7 kLoC.
+	// Tokens: Input 2000, Cached 1000 (33.3% = 1000/(2000+1000)), Output 1000, Cost 4000 micros ($0.004),
+	// Total tokens 4000 / 2 merged PRs = 2000; 4000 / 0.7 kLoC.
 	tok := report.Totals.Tokens
-	if tok.InputTokens != 2000 || tok.CachedTokens != 1000 || tok.OutputTokens != 1000 || tok.CacheHitRate != 0.5 || tok.EstCostMicrosUSD != 4000 {
+	wantCacheHitRate := 1000.0 / 3000.0
+	if tok.InputTokens != 2000 || tok.CachedTokens != 1000 || tok.OutputTokens != 1000 || tok.EstCostMicrosUSD != 4000 {
 		t.Fatalf("unexpected token metrics: %+v", tok)
 	}
-	if tok.TokensPerMergedPR != 1500 {
-		t.Fatalf("expected TokensPerMergedPR=1500, got %v", tok.TokensPerMergedPR)
+	if tok.CacheHitRate < wantCacheHitRate-1e-9 || tok.CacheHitRate > wantCacheHitRate+1e-9 {
+		t.Fatalf("expected CacheHitRate=%v, got %v", wantCacheHitRate, tok.CacheHitRate)
+	}
+	if tok.TokensPerMergedPR != 2000 {
+		t.Fatalf("expected TokensPerMergedPR=2000, got %v", tok.TokensPerMergedPR)
 	}
 	if tok.TokensPerKLoC <= 0 {
 		t.Fatalf("expected positive TokensPerKLoC, got %v", tok.TokensPerKLoC)
@@ -494,5 +499,260 @@ func writeVerdictJSON(t *testing.T, path string, v CriticVerdict) {
 	}
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCollectStats_CacheHitRateCapAndScopeAttributionAndPRHistory(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	verdictsDir := filepath.Join(dir, ".bsq", "verdicts")
+	if err := os.MkdirAll(verdictsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Local verdict for pr-10 (owned by alice).
+	writeVerdictJSON(t, filepath.Join(verdictsDir, "pr-10-attempt-1.json"), CriticVerdict{
+		SchemaVersion: VerdictSchemaVersion,
+		TaskID:        "pr-10",
+		Verdict:       VerdictPass,
+		Attempt:       1,
+		DiffSHA:       strings.Repeat("a", 40),
+		CreatedAt:     now.Add(-2 * time.Hour),
+	})
+
+	// Ledger: approval for pr-10 (team-alpha) and pr-11 (bob, team-beta) + high-cache usage.
+	store, _, err := ledger.Open(ledger.Options{Dir: filepath.Join(dir, ".bsq")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap10, _ := json.Marshal(ledger.ApprovalResolvedPayload{
+		PRNumber: 10, UserID: "alice", OrgID: "team-alpha",
+	})
+	if _, err := store.Append(ledger.Envelope{
+		Type:    ledger.EventApprovalResolved,
+		Session: "sess-a",
+		Payload: ap10,
+		Usage: &ledger.UsageAttribution{
+			Backend: "acp", Model: "m", InputTokens: 1000, CachedTokens: 9000, OutputTokens: 500, EstCostMicrosUSD: 100,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ap11, _ := json.Marshal(ledger.ApprovalResolvedPayload{
+		PRNumber: 11, UserID: "bob", OrgID: "team-beta",
+	})
+	if _, err := store.Append(ledger.Envelope{
+		Type:    ledger.EventApprovalResolved,
+		Session: "sess-b",
+		Payload: ap11,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+
+	merged10 := now.Add(-1 * time.Hour)
+	merged11 := now.Add(-30 * time.Minute)
+	prs := []StatsPR{
+		{
+			Repo: "gofastercloud/bordersquirrel", Number: 10, Author: "alice", State: "MERGED",
+			Additions: 500, Deletions: 500, CreatedAt: now.Add(-3 * time.Hour), MergedAt: &merged10,
+		},
+		{
+			// No local verdict -> PR history fallback: 2 CHANGES_REQUESTED + Approved by CTO.
+			Repo: "gofastercloud/bordersquirrel", Number: 11, Author: "bob", State: "MERGED",
+			Additions: 200, Deletions: 0, CreatedAt: now.Add(-2 * time.Hour), MergedAt: &merged11,
+			ChangesRequests: 2, ApprovedByCTO: true,
+		},
+		{
+			// No local verdict -> PR history fallback: [CRITIC_VERDICT] PASS comment.
+			Repo: "gofastercloud/bordersquirrel", Number: 12, Author: "carol", State: "OPEN",
+			Additions: 50, Deletions: 0, CreatedAt: now.Add(-1 * time.Hour),
+			CriticComments: []string{"[CRITIC_VERDICT] PASS - looks good"},
+		},
+	}
+
+	// Verify scope=user attributes verdicts to alice, bob, carol instead of "local".
+	userRep, err := CollectStats(context.Background(), StatsOptions{
+		Scope:   StatsScopeUser,
+		Repo:    "gofastercloud/bordersquirrel",
+		Workdir: dir,
+		Since:   "7d",
+	}, &StatsDeps{
+		Now:         func() time.Time { return now },
+		ResolveRepo: func(string) (string, string, error) { return "gofastercloud", "bordersquirrel", nil },
+		FetchPRs:    func(context.Context, string, *time.Time) ([]StatsPR, error) { return prs, nil },
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("CollectStats scope=user failed: %v", err)
+	}
+
+	// Totals: CacheHitRate = 9000 / (1000+9000) = 0.90 (never >1.0).
+	if userRep.Totals.Tokens.CacheHitRate != 0.9 {
+		t.Fatalf("expected CacheHitRate=0.9, got %v", userRep.Totals.Tokens.CacheHitRate)
+	}
+	// Totals Quality: 3 evaluated (pr-10 pass, pr-11 2 bounces + pass, pr-12 pass), 1 rejected, 2 bounces, 2 first-pass.
+	q := userRep.Totals.Quality
+	if q.PRsEvaluated != 3 || q.PRsRejected != 1 || q.CriticRounds != 2 || q.FirstPassApproved != 2 {
+		t.Fatalf("unexpected Quality totals: %+v", q)
+	}
+
+	byUser := make(map[string]StatsRollupRow)
+	for _, r := range userRep.Rollups {
+		byUser[r.Key] = r
+	}
+	if byUser["alice"].Metrics.Quality.FirstPassApproved != 1 {
+		t.Fatalf("expected alice FirstPassApproved=1, got %+v", byUser["alice"].Metrics.Quality)
+	}
+	if byUser["bob"].Metrics.Quality.CriticRounds != 2 || byUser["bob"].Metrics.Quality.PRsRejected != 1 {
+		t.Fatalf("expected bob CriticRounds=2, PRsRejected=1, got %+v", byUser["bob"].Metrics.Quality)
+	}
+	if byUser["carol"].Metrics.Quality.FirstPassApproved != 1 {
+		t.Fatalf("expected carol FirstPassApproved=1, got %+v", byUser["carol"].Metrics.Quality)
+	}
+
+	// Verify scope=team attributes verdicts to team-alpha and team-beta.
+	teamRep, err := CollectStats(context.Background(), StatsOptions{
+		Scope:   StatsScopeTeam,
+		Repo:    "gofastercloud/bordersquirrel",
+		Workdir: dir,
+		Since:   "7d",
+	}, &StatsDeps{
+		Now:         func() time.Time { return now },
+		ResolveRepo: func(string) (string, string, error) { return "gofastercloud", "bordersquirrel", nil },
+		FetchPRs:    func(context.Context, string, *time.Time) ([]StatsPR, error) { return prs, nil },
+		BrainDir:    t.TempDir(),
+		ClaudeDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("CollectStats scope=team failed: %v", err)
+	}
+	byTeam := make(map[string]StatsRollupRow)
+	for _, r := range teamRep.Rollups {
+		byTeam[r.Key] = r
+	}
+	if byTeam["team-alpha"].Metrics.Quality.FirstPassApproved != 1 {
+		t.Fatalf("expected team-alpha FirstPassApproved=1, got %+v", byTeam["team-alpha"].Metrics.Quality)
+	}
+	if byTeam["team-beta"].Metrics.Quality.CriticRounds != 2 {
+		t.Fatalf("expected team-beta CriticRounds=2, got %+v", byTeam["team-beta"].Metrics.Quality)
+	}
+}
+
+func writeTestRSAPrivateKey(t *testing.T) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return keyPath
+}
+
+func TestFetchStatsPRsViaGHApp_GraphQLPaginationOver100(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	keyPath := writeTestRSAPrivateKey(t)
+
+	pageCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/access_tokens"):
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":      "ghs_test_token",
+				"expires_at": now.Add(time.Hour).Format(time.RFC3339),
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			pageCalls++
+			var body struct {
+				Variables struct {
+					Cursor *string `json:"cursor"`
+				} `json:"variables"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+
+			makeNodes := func(start, count int, oldTail bool) []map[string]any {
+				nodes := make([]map[string]any, 0, count)
+				for i := 0; i < count; i++ {
+					num := start - i
+					ts := now.Add(-time.Duration(i+1) * time.Minute)
+					if oldTail && i == count-1 {
+						ts = now.Add(-30 * 24 * time.Hour)
+					}
+					nodes = append(nodes, map[string]any{
+						"number":    num,
+						"title":     fmt.Sprintf("PR %d", num),
+						"state":     "MERGED",
+						"additions": 10,
+						"deletions": 2,
+						"createdAt": ts.Format(time.RFC3339),
+						"updatedAt": ts.Format(time.RFC3339),
+						"mergedAt":  ts.Format(time.RFC3339),
+						"author":    map[string]string{"login": "alice"},
+						"reviews": map[string]any{
+							"nodes": []map[string]string{{"state": "CHANGES_REQUESTED"}},
+						},
+						"comments": map[string]any{
+							"nodes": []map[string]string{{"body": "Approved by CTO"}},
+						},
+					})
+				}
+				return nodes
+			}
+
+			if body.Variables.Cursor == nil {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"repository": map[string]any{
+							"pullRequests": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cursor-2"},
+								"nodes":    makeNodes(200, 100, false),
+							},
+						},
+					},
+				})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"repository": map[string]any{
+							"pullRequests": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "cursor-3"},
+								"nodes":    makeNodes(100, 25, true),
+							},
+						},
+					},
+				})
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := GHAppConfig{
+		AppID:          "123",
+		InstallationID: "456",
+		PrivateKeyPath: keyPath,
+		APIBaseURL:     srv.URL,
+		HTTPClient:     srv.Client(),
+	}
+	since := now.Add(-7 * 24 * time.Hour)
+	prs, err := fetchStatsPRsViaGHApp(context.Background(), cfg, "gofastercloud", "bordersquirrel", &since)
+	if err != nil {
+		t.Fatalf("fetchStatsPRsViaGHApp GraphQL failed: %v", err)
+	}
+	// 100 from page 1 + 24 in-window from page 2 = 124 (>100 cap!), stopped at oldTail.
+	if len(prs) != 124 {
+		t.Fatalf("expected 124 PRs across 2 GraphQL pages, got %d", len(prs))
+	}
+	if pageCalls != 2 {
+		t.Fatalf("expected 2 GraphQL page calls, got %d", pageCalls)
+	}
+	if prs[0].ChangesRequests != 1 || !prs[0].ApprovedByCTO {
+		t.Fatalf("expected ChangesRequests=1 and ApprovedByCTO=true, got %+v", prs[0])
 	}
 }
