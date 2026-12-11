@@ -293,3 +293,100 @@ func TestGHClient_ReviewCommentsChecksAndIssues(t *testing.T) {
 		t.Fatalf("ListIssues = %+v, err=%v", issues, err)
 	}
 }
+
+func TestGHClient_TimelineAndPRProvenance(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
+			t.Fatalf("Accept = %q", got)
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/issues/15/timeline":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"event":      "labeled",
+					"created_at": now.Add(-time.Minute),
+					"actor":      map[string]string{"login": "external-user", "type": "User"},
+					"label":      map[string]string{"name": "bsq:ready"},
+				},
+				{
+					"event":      "labeled",
+					"created_at": now,
+					"actor":      map[string]string{"login": "org", "type": "User"},
+					"label":      map[string]string{"name": "bsq:ready"},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/101":
+			// Fork PR where head.repo != base.repo
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":             101,
+				"title":              "Fork PR",
+				"state":              "open",
+				"author_association": "NONE",
+				"user":               map[string]string{"login": "contributor", "type": "User"},
+				"head":               map[string]any{"ref": "patch-1", "sha": "sha101", "repo": map[string]string{"full_name": "contributor/repo"}},
+				"base":               map[string]any{"ref": "main", "repo": map[string]string{"full_name": "org/repo"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls/102":
+			// Deleted fork PR where head.repo is nil
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":             102,
+				"title":              "Deleted fork PR",
+				"state":              "open",
+				"author_association": "NONE",
+				"user":               map[string]string{"login": "ghost", "type": "User"},
+				"head":               map[string]any{"ref": "patch-2", "sha": "sha102", "repo": nil},
+				"base":               map[string]any{"ref": "main", "repo": map[string]string{"full_name": "org/repo"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/pulls":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number":             103,
+					"title":              "Bump go.mod",
+					"state":              "open",
+					"author_association": "CONTRIBUTOR",
+					"user":               map[string]string{"login": "dependabot[bot]", "type": "Bot"},
+					"head":               map[string]any{"ref": "dependabot/go", "sha": "sha103", "repo": map[string]string{"full_name": "ORG/REPO"}},
+					"base":               map[string]any{"ref": "main", "repo": map[string]string{"full_name": "org/repo"}},
+				},
+			})
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+		}
+	}))
+	defer srv.Close()
+
+	client := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client())
+
+	tl, err := client.ListIssueTimeline(context.Background(), "org", "repo", 15)
+	if err != nil {
+		t.Fatalf("ListIssueTimeline: %v", err)
+	}
+	if len(tl) != 2 || tl[1].Actor.Login != "org" || tl[1].Label == nil || tl[1].Label.Name != "bsq:ready" {
+		t.Fatalf("unexpected timeline: %+v", tl)
+	}
+
+	prFork, err := client.GetPullRequest(context.Background(), "org", "repo", 101)
+	if err != nil {
+		t.Fatalf("GetPullRequest 101: %v", err)
+	}
+	if !prFork.IsFork || prFork.HeadRepoFullName != "contributor/repo" || prFork.BaseRepoFullName != "org/repo" || prFork.AuthorLogin != "contributor" {
+		t.Fatalf("unexpected fork PR provenance: %+v", prFork)
+	}
+
+	prNilHead, err := client.GetPullRequest(context.Background(), "org", "repo", 102)
+	if err != nil {
+		t.Fatalf("GetPullRequest 102: %v", err)
+	}
+	if !prNilHead.IsFork || prNilHead.HeadRepoFullName != "" {
+		t.Fatalf("expected nil head.repo to set IsFork=true, got %+v", prNilHead)
+	}
+
+	prs, err := client.ListPullRequestsWithProvenance(context.Background(), "org", "repo", "open", 10)
+	if err != nil {
+		t.Fatalf("ListPullRequestsWithProvenance: %v", err)
+	}
+	if len(prs) != 1 || prs[0].IsFork || prs[0].AuthorLogin != "dependabot[bot]" || prs[0].AuthorType != "Bot" {
+		t.Fatalf("unexpected ListPullRequestsWithProvenance: %+v", prs)
+	}
+}

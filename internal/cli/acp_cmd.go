@@ -138,7 +138,7 @@ func runHeadlessACP(parentCtx context.Context, opts headlessACPOptions, stdout, 
 
 	session := strings.TrimSpace(opts.Session)
 	if session == "" {
-		session = "FD-headless"
+		session = bsq.DefaultSessionPrefix + "headless"
 	}
 
 	// Exercise the Linux headless PTY driver when --runtime headless is active.

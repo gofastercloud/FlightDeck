@@ -2,8 +2,8 @@
 // BorderSquirrel Rex + Chief of Staff workspace binary (Google Antigravity `agy`
 // default or Claude Code Agent Teams via `--backend claude`):
 //
-//   bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane FD-<repo> workspace (or tab in live FD-PM-<project>)
-//   bsq promote --project <X>          Convert live FD-<repo> session into a tab in FD-PM-<project>
+//   bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane BS-<repo> workspace (or tab in live BS-PM-<project>)
+//   bsq promote --project <X>          Convert live BS-<repo> session into a tab in BS-PM-<project>
 //   bsq dash                           Live agent & /swarm dashboard + Blinkt! driver
 //   bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
 //   bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
@@ -17,7 +17,7 @@
 //   bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
 //   bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
 //   bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
-//   bsq ls [--project <X>]             List active FD-* Rex sessions
+//   bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
 //   bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
 //   bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
 //   bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
@@ -58,9 +58,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `Usage: bsq <subcommand> [flags] (compatibility symlink: flightdeck)
 
 Subcommands:
-  up       Launch the 4-pane FD-<repo> Rex workspace (or add tab to live FD-PM-<project>; 4-pane FD-PM-<project> with --pm; headless ACP with --runtime headless --backend acp)
+  up       Launch the 4-pane BS-<repo> Rex workspace (or add tab to live BS-PM-<project>; 4-pane BS-PM-<project> with --pm; headless ACP with --runtime headless --backend acp)
   acp      Execute a headless ACP v1 prompt session (--prompt "...", --workdir, --model, --env-file)
-  promote  Convert a live FD-<repo> session into a tab inside FD-PM-<project> (--project <X>, --session <S>, --yolo)
+  promote  Convert a live BS-<repo> (or legacy FD-<repo>) session into a tab inside BS-PM-<project> (--project <X>, --session <S>, --yolo)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
   prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
   issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
@@ -81,7 +81,7 @@ Subcommands:
   acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
   standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
-  ls       List active BorderSquirrel Rex sessions (FD-*, --project <X>)
+  ls       List active BorderSquirrel Rex sessions (BS-* and legacy FD-*, --project <X>)
   fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send, post, read, board, retro)
   install  Register BorderSquirrel hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release (--check to check only)
@@ -118,10 +118,10 @@ func Main(argv []string, version string) int {
 	switch sub {
 	case "up":
 		fs := flag.NewFlagSet("up", flag.ExitOnError)
-		session := fs.String("session", bsq.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default FD-<repo>, or FD-PM-<project> with --pm)")
+		session := fs.String("session", bsq.ResolveUpSessionEnv(os.Getenv), "override Rex session name (default BS-<repo>, or BS-PM-<project> with --pm)")
 		projectFlag := fs.String("project", "", "project tag for fleet grouping (defaults to FLIGHTDECK_PROJECT or .flightdeck.env)")
-		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane FD-PM-<project> workspace, zero coding agents)")
-		standaloneFlag := fs.Bool("standalone", false, "create a standalone FD-<repo> session even when FD-PM-<project> is live on the same Rex host")
+		pmFlag := fs.Bool("pm", false, "launch Pure PM mode (4-pane BS-PM-<project> workspace, zero coding agents)")
+		standaloneFlag := fs.Bool("standalone", false, "create a standalone BS-<repo> session even when BS-PM-<project> is live on the same Rex host")
 		forceFlag := fs.Bool("force", false, "proceed even if unreachable hosts prevent verifying single-PM uniqueness (never overrides an existing live PM)")
 		backendFlag := fs.String("backend", bsq.LookupEnvDual(nil, "FLIGHTDECK_BACKEND"), "agent backend: agy, claude, or acp (auto-detected if unset)")
 		runtimeFlag := fs.String("runtime", bsq.LookupEnvDual(nil, bsq.EnvRuntime), "execution runtime driver: rex or headless (default rex)")
@@ -593,9 +593,9 @@ func Main(argv []string, version string) int {
 	case "promote":
 		fs := flag.NewFlagSet("promote", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "target project name (required)")
-		sessionFlag := fs.String("session", "", "source FD-<repo> Rex session name (defaults to FLIGHTDECK_SESSION or current repo)")
+		sessionFlag := fs.String("session", "", "source BS-<repo> (or legacy FD-<repo>) Rex session name (defaults to FLIGHTDECK_SESSION or current repo)")
 		workdirFlag := fs.String("workdir", "", "repository working directory for .flightdeck.env (defaults to session workspace or current directory)")
-		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching FD-PM-<project> (auto-inherited from source session if active)")
+		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
 		_ = fs.Parse(args)
 
 		msg, err := bsq.RunPromote(bsq.PromoteOptions{

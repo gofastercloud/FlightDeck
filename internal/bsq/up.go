@@ -349,7 +349,102 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 	}
 }
 
-// DeriveSessionName computes FD-<repo> when session is empty.
+const (
+	// DefaultSessionPrefix is the canonical Rex session prefix for BorderSquirrel workspaces.
+	DefaultSessionPrefix = "BS-"
+	// LegacySessionPrefix is the legacy FlightDeck Rex session prefix retained for backwards compatibility.
+	LegacySessionPrefix = "FD-"
+	// DefaultPMSessionPrefix is the canonical Rex session prefix for BorderSquirrel Pure PM workspaces.
+	DefaultPMSessionPrefix = "BS-PM-"
+	// LegacyPMSessionPrefix is the legacy FlightDeck Pure PM Rex session prefix retained for backwards compatibility.
+	LegacyPMSessionPrefix = "FD-PM-"
+)
+
+// IsManagedSessionName reports whether name carries a BorderSquirrel (BS-*) or
+// legacy FlightDeck (FD-*) Rex session prefix.
+func IsManagedSessionName(name string) bool {
+	return strings.HasPrefix(name, DefaultSessionPrefix) || strings.HasPrefix(name, LegacySessionPrefix)
+}
+
+// IsPMSessionName reports whether name carries a Pure PM session prefix
+// (BS-PM-* or legacy FD-PM-*).
+func IsPMSessionName(name string) bool {
+	return strings.HasPrefix(name, DefaultPMSessionPrefix) || strings.HasPrefix(name, LegacyPMSessionPrefix)
+}
+
+// TrimManagedSessionPrefix strips a leading BS- or FD- prefix from name, if present.
+func TrimManagedSessionPrefix(name string) string {
+	if strings.HasPrefix(name, DefaultSessionPrefix) {
+		return strings.TrimPrefix(name, DefaultSessionPrefix)
+	}
+	if strings.HasPrefix(name, LegacySessionPrefix) {
+		return strings.TrimPrefix(name, LegacySessionPrefix)
+	}
+	return name
+}
+
+// TrimPMSessionPrefix strips a leading BS-PM- or FD-PM- prefix from name and
+// reports whether a PM prefix was present.
+func TrimPMSessionPrefix(name string) (string, bool) {
+	if strings.HasPrefix(name, DefaultPMSessionPrefix) {
+		return strings.TrimPrefix(name, DefaultPMSessionPrefix), true
+	}
+	if strings.HasPrefix(name, LegacyPMSessionPrefix) {
+		return strings.TrimPrefix(name, LegacyPMSessionPrefix), true
+	}
+	return "", false
+}
+
+// PMSessionName returns the canonical BS-PM-<project> session name.
+func PMSessionName(project string) string {
+	return DefaultPMSessionPrefix + project
+}
+
+// LegacyPMSessionName returns the legacy FD-PM-<project> session name.
+func LegacyPMSessionName(project string) string {
+	return LegacyPMSessionPrefix + project
+}
+
+// LegacySessionName returns the legacy FD-<name> session name.
+func LegacySessionName(name string) string {
+	return LegacySessionPrefix + name
+}
+
+// IsPMSessionForProject reports whether name matches BS-PM-<project> or FD-PM-<project> (case-insensitive).
+func IsPMSessionForProject(name, project string) bool {
+	p, ok := TrimPMSessionPrefix(strings.TrimSpace(name))
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(p, strings.TrimSpace(project))
+}
+
+// ResolveLivePMSession returns the live PM session label for project from
+// sessions, preferring BS-PM-<project> and falling back to legacy FD-PM-<project>.
+// Returns "" if neither is live.
+func ResolveLivePMSession(sessions []RexSessionInfo, project string) string {
+	canonical := DerivePMSessionName("", project)
+	if hasRexSession(sessions, canonical) {
+		return canonical
+	}
+	legacy := LegacyPMSessionName(strings.TrimPrefix(canonical, DefaultPMSessionPrefix))
+	if hasRexSession(sessions, legacy) {
+		return legacy
+	}
+	return ""
+}
+
+// ResolveActivePMSession returns the live PM session label for project if
+// present (preferring BS-PM-<project>, then legacy FD-PM-<project>), or
+// BS-PM-<project> when no PM session is live yet.
+func ResolveActivePMSession(sessions []RexSessionInfo, project string) string {
+	if live := ResolveLivePMSession(sessions, project); live != "" {
+		return live
+	}
+	return DerivePMSessionName("", project)
+}
+
+// DeriveSessionName computes BS-<repo> when session is empty.
 func DeriveSessionName(explicit, workdir string, repos []string) string {
 	if strings.TrimSpace(explicit) != "" {
 		return strings.TrimSpace(explicit)
@@ -369,7 +464,7 @@ func DeriveSessionName(explicit, workdir string, repos []string) string {
 	if name == "" {
 		name = "workspace"
 	}
-	return "FD-" + name
+	return DefaultSessionPrefix + name
 }
 
 // rexTerminalFlavor is the Rex block flavor for terminal panes.
@@ -432,10 +527,8 @@ type RexNewWindowRequest struct {
 
 func deriveRepoWindowName(session string) string {
 	trimmed := strings.TrimSpace(session)
-	if strings.HasPrefix(trimmed, "FD-") {
-		if rest := strings.TrimPrefix(trimmed, "FD-"); rest != "" {
-			return rest
-		}
+	if rest := TrimManagedSessionPrefix(trimmed); rest != "" && rest != trimmed {
+		return rest
 	}
 	if trimmed == "" {
 		return "workspace"
@@ -766,8 +859,8 @@ func RunUp(opts UpOptions) error {
 		windowName string
 	)
 	if !opts.PM && !standalone && strings.TrimSpace(opts.Project) != "" {
-		pmSession = DerivePMSessionName("", opts.Project)
-		if hasRexSession(sessions, pmSession) {
+		pmSession = ResolveLivePMSession(sessions, opts.Project)
+		if pmSession != "" {
 			view, viewErr := runner.SessionView(pmSession)
 			if viewErr == nil && view.SessionID != "" {
 				windowName = deriveRepoWindowName(session)
@@ -1292,12 +1385,12 @@ type ListOptions struct {
 	Project string
 }
 
-// RunList lists active FlightDeck (FD-*) Rex sessions.
+// RunList lists active BorderSquirrel (BS-* and legacy FD-*) Rex sessions.
 func RunList() error {
 	return RunListWithOptions(ListOptions{})
 }
 
-// RunListWithOptions lists active FlightDeck (FD-*) Rex sessions, optionally
+// RunListWithOptions lists active BorderSquirrel (BS-* and legacy FD-*) Rex sessions, optionally
 // filtered by project and annotated with persisted session metadata.
 func RunListWithOptions(opts ListOptions) error {
 	if err := ValidateProjectName(opts.Project); err != nil {
@@ -1546,7 +1639,7 @@ When the user asks to design, build, fix, or refactor anything in a FlightDeck s
 3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
 
 ## Project PM Reporting (` + "`FLIGHTDECK_PROJECT`" + `)
-Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`FD-PM-$FLIGHTDECK_PROJECT`" + `) via ` + "`flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`flightdeck fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`flightdeck fleet board`" + ` or leader ` + "`b`" + `):
+Whenever ` + "`FLIGHTDECK_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`BS-PM-$FLIGHTDECK_PROJECT`" + `, or legacy ` + "`FD-PM-$FLIGHTDECK_PROJECT`" + ` if active) via ` + "`bsq fleet send --project $FLIGHTDECK_PROJECT BS-PM-$FLIGHTDECK_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`bsq fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`bsq fleet board`" + ` or leader ` + "`b`" + `):
 - **On completion (` + "`[done]`" + `):** Never finish a PM-dispatched task silently — immediately send a concise ` + "`[done]`" + ` report with session name, owning repo issue ` + "`#`" + ` (e.g. ` + "`repo#N`" + `, if any), PR ` + "`#`" + ` / tag, and verification summary.
 - **On blockers/escalations (` + "`[blocked]`" + ` / ` + "`[escalate]`" + `):** Notify the PM immediately if blocked on another module, missing dependency/secret, or needing a cross-repo decision.
 - **Periodic progress (` + "`[status]`" + `):** Relay terse, technical YAML ` + "`[status]`" + ` updates back to the PM while PM-dispatched work is in flight (at least every 15–30 minutes / on ` + "`@cto`" + ` status milestones; stop when idle — no idle heartbeat spam).

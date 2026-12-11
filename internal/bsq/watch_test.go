@@ -19,6 +19,9 @@ type stubWatchSource struct {
 	suitesBySHA map[string][]GHCheckSuite
 	comments    map[int][]GHReviewComment
 	issues      []IssueItem
+	timelines   map[int][]TimelineEvent
+	timelineErr map[int]error
+	prDetails   map[int]GHPullRequest
 }
 
 func (s *stubWatchSource) ListOpenPRs(_ context.Context, _, _ string) ([]PRItem, error) {
@@ -39,6 +42,64 @@ func (s *stubWatchSource) ListPRReviewComments(_ context.Context, _, _ string, n
 
 func (s *stubWatchSource) ListIssues(_ context.Context, _, _ string, _ GHIssueListOpts) ([]IssueItem, error) {
 	return s.issues, nil
+}
+
+func (s *stubWatchSource) ListIssueTimeline(_ context.Context, owner, _ string, number int) ([]TimelineEvent, error) {
+	if s.timelineErr != nil {
+		if err, ok := s.timelineErr[number]; ok {
+			return nil, err
+		}
+	}
+	if s.timelines != nil {
+		if tl, ok := s.timelines[number]; ok {
+			return tl, nil
+		}
+	}
+	// Default fixture for existing tests: repo owner applied bsq:ready.
+	return []TimelineEvent{
+		{
+			Event: "labeled",
+			Actor: TimelineActor{Login: owner, Type: "User"},
+			Label: &TimelineLabel{Name: DefaultWatchLabel},
+		},
+	}, nil
+}
+
+func (s *stubWatchSource) GetPullRequest(_ context.Context, owner, repo string, number int) (GHPullRequest, error) {
+	if s.prDetails != nil {
+		if pr, ok := s.prDetails[number]; ok {
+			return pr, nil
+		}
+	}
+	// Default fixture for existing tests: same-repo PR authored by repo owner.
+	full := owner + "/" + repo
+	for _, p := range s.prs {
+		if p.Number == number {
+			return GHPullRequest{
+				Number:            p.Number,
+				Title:             p.Title,
+				HTMLURL:           p.URL,
+				HeadRef:           p.HeadRefName,
+				HeadSHA:           p.HeadRefOid,
+				BaseRef:           p.BaseRefName,
+				HeadRepoFullName:  full,
+				BaseRepoFullName:  full,
+				IsFork:            false,
+				AuthorLogin:       owner,
+				AuthorType:        "User",
+				AuthorAssociation: "OWNER",
+				UpdatedAt:         p.UpdatedAt,
+			}, nil
+		}
+	}
+	return GHPullRequest{
+		Number:            number,
+		HeadRepoFullName:  full,
+		BaseRepoFullName:  full,
+		AuthorLogin:       owner,
+		AuthorType:        "User",
+		AuthorAssociation: "OWNER",
+	}, nil
 }
 
 type stubWatchDispatcher struct {
@@ -398,5 +459,94 @@ func TestRunWatchOnceScheduledOrdersTickAndDedup(t *testing.T) {
 	}
 	if sum2.OrdersRan != 0 || acornCalls != 1 {
 		t.Fatalf("expected 0 order runs on dedup tick, got ordersRan=%d calls=%d", sum2.OrdersRan, acornCalls)
+	}
+}
+
+func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
+
+	src := &stubWatchSource{
+		prs: []PRItem{
+			{Number: 51, Title: "External fork PR", HeadRefOid: "sha-fork", URL: "https://github.com/o/r/pull/51", UpdatedAt: now},
+			{Number: 52, Title: "Bump stdlib", HeadRefOid: "sha-dep", URL: "https://github.com/o/r/pull/52", UpdatedAt: now},
+		},
+		failedRuns: []GHCheckRun{
+			{ID: 1, Name: "test", Conclusion: "failure", HeadSHA: "sha-fork"},
+			{ID: 2, Name: "test", Conclusion: "failure", HeadSHA: "sha-dep"},
+		},
+		issues: []IssueItem{
+			{Number: 61, Title: "Spoofed issue", UpdatedAt: now},
+			{Number: 62, Title: "Bot labelled issue", UpdatedAt: now},
+			{Number: 63, Title: "Timeline error issue", UpdatedAt: now},
+		},
+		prDetails: map[int]GHPullRequest{
+			51: {
+				Number:           51,
+				Title:            "External fork PR",
+				HeadSHA:          "sha-fork",
+				HeadRepoFullName: "attacker/r",
+				BaseRepoFullName: "o/r",
+				IsFork:           true,
+				AuthorLogin:      "attacker",
+				AuthorType:       "User",
+				UpdatedAt:        now,
+			},
+			52: {
+				Number:           52,
+				Title:            "Bump stdlib",
+				HeadSHA:          "sha-dep",
+				HeadRepoFullName: "o/r",
+				BaseRepoFullName: "o/r",
+				IsFork:           false,
+				AuthorLogin:      "dependabot[bot]",
+				AuthorType:       "Bot",
+				UpdatedAt:        now,
+			},
+		},
+		timelines: map[int][]TimelineEvent{
+			51: {}, // no maintainer label
+			52: {}, // no maintainer label
+			61: {{Event: "labeled", Actor: TimelineActor{Login: "external-user", Type: "User"}, Label: &TimelineLabel{Name: DefaultWatchLabel}}},
+			62: {{Event: "labeled", Actor: TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &TimelineLabel{Name: DefaultWatchLabel}}},
+		},
+		timelineErr: map[int]error{
+			63: os.ErrNotExist,
+		},
+	}
+
+	disp := &stubWatchDispatcher{}
+	w, err := NewWatcher(WatchOptions{
+		Workdir:    dir,
+		Repos:      []string{"o/r"},
+		Source:     src,
+		Dispatcher: disp,
+		Now:        func() time.Time { return now },
+		Getenv:     func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+
+	sum, err := w.RunWatchOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunWatchOnce: %v", err)
+	}
+	if sum.Observed != 0 || sum.Dispatched != 0 || len(disp.requests) != 0 {
+		t.Fatalf("expected 0 dispatches for untrusted items, got sum=%+v requests=%d", sum, len(disp.requests))
+	}
+
+	// Verify read-only triage opened pending approval cards in ApprovalIPCStore.
+	store, err := NewApprovalIPCStore(filepath.Join(dir, ".bsq", "approvals"), nil)
+	if err != nil {
+		t.Fatalf("NewApprovalIPCStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	pending, err := store.ListPending()
+	if err != nil {
+		t.Fatalf("ListPending: %v", err)
+	}
+	if len(pending) != 5 {
+		t.Fatalf("expected 5 durable triage approval cards, got %d", len(pending))
 	}
 }

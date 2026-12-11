@@ -2155,3 +2155,212 @@ func TestResolveOrchestratorBlockTarget_MultiTabFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverFleet_MixedBSAndFDSessions(t *testing.T) {
+	stateDir := t.TempDir()
+	brainDir := t.TempDir()
+	claudeDir := t.TempDir()
+
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s:bs-pm", Label: "BS-PM-alpha"},
+				{SessionID: "s:fd-web", Label: "FD-web"},
+				{SessionID: "s:bs-api", Label: "BS-api"},
+				{SessionID: "s:fd-pm", Label: "FD-PM-beta"},
+				{SessionID: "s:ignored", Label: "plain-shell"},
+			},
+		},
+		views: map[string]rexViewResponse{
+			"local/BS-PM-alpha": {
+				SessionID: "s:bs-pm",
+				Windows: []struct {
+					WindowID       string `json:"window_id"`
+					Label          string `json:"label"`
+					FocusedBlockID string `json:"focused_block_id"`
+					Layers         []struct {
+						LayerID string     `json:"layer_id"`
+						Kind    string     `json:"kind"`
+						State   string     `json:"state"`
+						Bounds  [4]float64 `json:"bounds"`
+						Blocks  []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						} `json:"blocks"`
+					} `json:"layers"`
+				}{
+					{
+						WindowID: "w:pm-a",
+						Label:    "BS-PM-alpha",
+						Layers: []struct {
+							LayerID string     `json:"layer_id"`
+							Kind    string     `json:"kind"`
+							State   string     `json:"state"`
+							Bounds  [4]float64 `json:"bounds"`
+							Blocks  []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							} `json:"blocks"`
+						}{{Blocks: []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						}{{BlockID: "blk:pm-a-orch", Label: "orchestrator"}, {BlockID: "blk:pm-a-fleet", Label: "fleet"}}}},
+					},
+					{
+						WindowID: "w:tab-core",
+						Label:    "core",
+						Layers: []struct {
+							LayerID string     `json:"layer_id"`
+							Kind    string     `json:"kind"`
+							State   string     `json:"state"`
+							Bounds  [4]float64 `json:"bounds"`
+							Blocks  []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							} `json:"blocks"`
+						}{{Blocks: []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						}{{BlockID: "blk:core-orch", Label: "orchestrator"}}}},
+					},
+				},
+			},
+			"local/FD-web": makeTestView("s:fd-web", map[string]string{"orchestrator": "blk:web-orch"}),
+			"local/BS-api": makeTestView("s:bs-api", map[string]string{"orchestrator": "blk:api-orch"}),
+			"local/FD-PM-beta": {
+				SessionID: "s:fd-pm",
+				Windows: []struct {
+					WindowID       string `json:"window_id"`
+					Label          string `json:"label"`
+					FocusedBlockID string `json:"focused_block_id"`
+					Layers         []struct {
+						LayerID string     `json:"layer_id"`
+						Kind    string     `json:"kind"`
+						State   string     `json:"state"`
+						Bounds  [4]float64 `json:"bounds"`
+						Blocks  []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						} `json:"blocks"`
+					} `json:"layers"`
+				}{
+					{
+						WindowID: "w:pm-b",
+						Label:    "FD-PM-beta",
+						Layers: []struct {
+							LayerID string     `json:"layer_id"`
+							Kind    string     `json:"kind"`
+							State   string     `json:"state"`
+							Bounds  [4]float64 `json:"bounds"`
+							Blocks  []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							} `json:"blocks"`
+						}{{Blocks: []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						}{{BlockID: "blk:pm-b-orch", Label: "orchestrator"}, {BlockID: "blk:pm-b-fleet", Label: "fleet"}}}},
+					},
+					{
+						WindowID: "w:tab-ui",
+						Label:    "ui",
+						Layers: []struct {
+							LayerID string     `json:"layer_id"`
+							Kind    string     `json:"kind"`
+							State   string     `json:"state"`
+							Bounds  [4]float64 `json:"bounds"`
+							Blocks  []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							} `json:"blocks"`
+						}{{Blocks: []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						}{{BlockID: "blk:ui-orch", Label: "orchestrator"}}}},
+					},
+				},
+			},
+		},
+	}
+
+	report := DiscoverFleet(FleetOptions{
+		LocalOnly: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BrainDir:  brainDir,
+		ClaudeDir: claudeDir,
+	})
+
+	bySession := make(map[string]FleetSession, len(report.Sessions))
+	for _, s := range report.Sessions {
+		bySession[s.Session] = s
+	}
+
+	for _, want := range []string{"BS-PM-alpha", "BS-core", "FD-web", "BS-api", "FD-PM-beta", "FD-ui"} {
+		if _, ok := bySession[want]; !ok {
+			t.Fatalf("missing discovered session %q in %+v", want, bySession)
+		}
+	}
+	if _, ok := bySession["plain-shell"]; ok {
+		t.Fatal("non-managed session plain-shell should not be discovered")
+	}
+	if bySession["BS-PM-alpha"].Role != "pm" || bySession["FD-PM-beta"].Role != "pm" {
+		t.Fatalf("expected role=pm for both BS-PM and FD-PM: alpha=%+v beta=%+v", bySession["BS-PM-alpha"], bySession["FD-PM-beta"])
+	}
+	if bySession["BS-core"].Project != "alpha" || bySession["BS-core"].ParentSession != "BS-PM-alpha" {
+		t.Fatalf("unexpected BS-core session: %+v", bySession["BS-core"])
+	}
+	if bySession["FD-ui"].Project != "beta" || bySession["FD-ui"].ParentSession != "FD-PM-beta" {
+		t.Fatalf("unexpected FD-ui session: %+v", bySession["FD-ui"])
+	}
+}
+
+func TestFleetSend_MixedBSAndFDPMFallback(t *testing.T) {
+	stateDir := t.TempDir()
+	boardDir := filepath.Join(stateDir, "boards")
+	if err := writeSessionMetaToDir(stateDir, SessionMeta{
+		Session: "FD-PM-alpha",
+		Project: "alpha",
+		Role:    "pm",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeFleetRunner{
+		sessions: map[string][]RexSessionInfo{
+			"local": {
+				{SessionID: "s:pm", Label: "FD-PM-alpha"},
+				{SessionID: "s:bs", Label: "BS-core"},
+			},
+		},
+		views: map[string]rexViewResponse{
+			"local/FD-PM-alpha": makeTestView("s:pm", map[string]string{
+				"orchestrator": "blk:pm-orch",
+				"fleet":        "blk:pm-fleet",
+			}),
+			"local/BS-core": makeTestView("s:bs", map[string]string{
+				"orchestrator": "blk:bs-orch",
+			}),
+		},
+	}
+
+	// BS-core sends to BS-PM-alpha when FD-PM-alpha is live: should fall back cleanly to FD-PM-alpha.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "alpha",
+		Session:  "BS-PM-alpha",
+		From:     "BS-core",
+		Message:  "[done] shipped PR #198",
+		Runner:   runner,
+		StateDir: stateDir,
+		BoardDir: boardDir,
+	}); err != nil {
+		t.Fatalf("FleetSend mixed BS->FD PM fallback failed: %v", err)
+	}
+
+	unread, err := readUnreadFleetMessagesInDir(boardDir, "alpha", "FD-PM-alpha", false)
+	if err != nil {
+		t.Fatalf("readUnreadFleetMessagesInDir: %v", err)
+	}
+	if len(unread) != 1 || unread[0].To != "FD-PM-alpha" || unread[0].From != "BS-core" {
+		t.Fatalf("unexpected board messages: %+v", unread)
+	}
+}
