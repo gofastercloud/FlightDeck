@@ -493,10 +493,48 @@ func readUnreadFleetHookMessagesWithDeps(env func(string) string, deps hookDeps)
 			return nil, ""
 		}
 	}
-	msgs, err := readUnreadFleetMessagesInDir(dir, project, session, true)
+	// Never advance the Fleet Board read cursor from hook delivery; otherwise a
+	// woken session running `bsq fleet read --unread --mark-read` immediately
+	// after auto-wake sees an empty board. Track hook-injected seqs separately
+	// under hooksDir to prevent re-injecting the same unread message on
+	// subsequent hooks.
+	msgs, err := readUnreadFleetMessagesInDir(dir, project, session, false)
 	if err != nil || len(msgs) == 0 {
 		return nil, ""
 	}
+
+	hooksDir := deps.hooksDir
+	if hooksDir == "" {
+		if hd, hdErr := HookStateDir(env); hdErr == nil {
+			hooksDir = hd
+		}
+	}
+	if hooksDir != "" {
+		hookCursorPath := filepath.Join(hooksDir, SanitiseSessionName(project)+"-"+SanitiseSessionName(session)+"-fleet-hook.seq")
+		var hookCursor int64
+		if raw, readErr := os.ReadFile(hookCursorPath); readErr == nil {
+			if parsed, parseErr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); parseErr == nil && parsed > 0 {
+				hookCursor = parsed
+			}
+		}
+		var fresh []FleetBoardMessage
+		var maxSeq int64
+		for _, m := range msgs {
+			if m.Seq <= hookCursor {
+				continue
+			}
+			fresh = append(fresh, m)
+			if m.Seq > maxSeq {
+				maxSeq = m.Seq
+			}
+		}
+		if len(fresh) == 0 {
+			return nil, ""
+		}
+		_ = writeFleetCursor(hookCursorPath, maxSeq)
+		msgs = fresh
+	}
+
 	return msgs, FormatFleetUnreadHookMessage(project, msgs)
 }
 

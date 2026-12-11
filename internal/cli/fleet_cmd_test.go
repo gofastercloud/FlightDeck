@@ -157,6 +157,55 @@ func TestRunFleetCmd_BoardAndSendPermissionError(t *testing.T) {
 	}
 }
 
+func TestRunFleetCmd_UnreadMarkReadAfterHookDelivery(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	t.Setenv("BSQ_PROJECT", "demo")
+	t.Setenv("BSQ_SESSION", "BS-PM-demo")
+	t.Setenv("BSQ_ROLE", "pm")
+
+	if _, err := bsq.AppendFleetMessage("demo", "BS-core", "BS-PM-demo", "[done] PR #7 merged"); err != nil {
+		t.Fatalf("AppendFleetMessage: %v", err)
+	}
+
+	var hookOut bytes.Buffer
+	bsq.RunHook("working", strings.NewReader(`{}`), &hookOut, "", func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "BSQ_PROJECT":
+			return "demo"
+		case "BSQ_SESSION":
+			return "BS-PM-demo"
+		case "BSQ_ROLE":
+			return "pm"
+		}
+		return ""
+	})
+	if !strings.Contains(hookOut.String(), "[done] PR #7 merged") {
+		t.Fatalf("expected working hook to inject #1, got %q", hookOut.String())
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runFleetCmdWithDeps([]string{"read", "--project", "demo", "--unread", "--mark-read"}, nil, &stdout, &stderr, fleetCmdDeps{})
+	if code != 0 {
+		t.Fatalf("first fleet read --unread --mark-read: code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "[done] PR #7 merged") {
+		t.Fatalf("expected #1 on first --unread --mark-read, got %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runFleetCmdWithDeps([]string{"read", "--project", "demo", "--unread"}, nil, &stdout, &stderr, fleetCmdDeps{})
+	if code != 0 {
+		t.Fatalf("second fleet read --unread: code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "no messages on board yet") {
+		t.Fatalf("expected empty board after --mark-read, got %q", stdout.String())
+	}
+}
+
 type cliFakeFleetRunner struct {
 	bsq.FleetRunner
 	hosts            []string

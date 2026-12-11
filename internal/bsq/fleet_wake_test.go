@@ -17,11 +17,18 @@ func TestIsHighSignalFleetMessage(t *testing.T) {
 		{"[done] PR #42 merged", true},
 		{"[DONE] all checks green", true},
 		{"@BS-PM-alpha [escalate] needs approval", true},
+		{"@BS-PM-alpha: [done] PR #42 merged", true},
 		{"[Approval] security review needed", true},
 		{"[blocked] waiting on upstream", true},
 		{"[dispatch] implement #240", true},
 		{"[status] epic: on_track", false},
 		{"[STATUS] 50% complete", false},
+		{"[status] epic: auth | done: [PR #12] | next: review", false},
+		{"[status]\nepic: auth\ndone: [PR #12]\nblocked: []\nescalate: none\napproval: n/a\ndispatch: none", false},
+		{"@BS-PM-alpha [status] epic: auth\ndone: [PR #12]\n[done] quoted in yaml", false},
+		{"[status] checking [blocked] and [escalate] and [approval] and [dispatch] in body", false},
+		{"mid-sentence [done] marker without leading prefix", false},
+		{"@BS-PM-alpha", false},
 		{"plain unmarked note", false},
 		{"", false},
 	}
@@ -413,5 +420,205 @@ func TestWatcherRunWatchOnce_FleetWakeSweep(t *testing.T) {
 	}
 	if sum.FleetWoken != 1 || len(runner.sent) != 1 {
 		t.Fatalf("expected FleetWoken=1 and 1 sent wake, got sum=%+v sent=%+v", sum, runner.sent)
+	}
+}
+
+func TestFleetSend_StatusYAMLWithDoneDoesNotWake(t *testing.T) {
+	stateDir := t.TempDir()
+	boardDir := filepath.Join(stateDir, "boards")
+	runner := &fakeFleetRunner{
+		hosts: []string{"proxmox"},
+		sessions: map[string][]RexSessionInfo{
+			"proxmox": {{SessionID: "s:1", Label: "BS-PM-Alpha"}},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"proxmox": {
+				"BS-PM-Alpha": {Session: "BS-PM-Alpha", Project: "Alpha"},
+			},
+		},
+		views: map[string]rexViewResponse{
+			"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{
+				"orchestrator": "blk:orch",
+				"agents":       "blk:agents",
+			}),
+		},
+		blockMethod: map[string][]byte{
+			"proxmox/BS-PM-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"idle","msg":"idle"}]}`),
+		},
+	}
+
+	statusBodies := []string{
+		"[status] epic: auth | done: [PR #12] | next: review",
+		"[status]\nepic: auth\ndone: [PR #12]\nblocked: []\nescalate: none\napproval: n/a\ndispatch: none",
+		"@BS-PM-Alpha [status] epic: auth\ndone: [PR #12]\n[done] quoted in yaml",
+	}
+	for _, body := range statusBodies {
+		if err := FleetSend(FleetSendOptions{
+			Project:  "Alpha",
+			Session:  "BS-PM-Alpha",
+			From:     "BS-Core",
+			Message:  body,
+			Runner:   runner,
+			StateDir: stateDir,
+			BoardDir: boardDir,
+			Getenv:   func(string) string { return "" },
+		}); err != nil {
+			t.Fatalf("FleetSend(%q): %v", body, err)
+		}
+	}
+	if len(runner.sent) != 0 {
+		t.Fatalf("routine [status] posts with YAML done:/markers must not wake idle session, got %+v", runner.sent)
+	}
+
+	// Mechanical sweep must also skip those [status] messages.
+	res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+		Project: "Alpha",
+		Report: &FleetReport{
+			Project: "Alpha",
+			Sessions: []FleetSession{
+				{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:orch"},
+			},
+		},
+		Runner:   runner,
+		StateDir: stateDir,
+		BoardDir: boardDir,
+		Getenv:   func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+	}
+	if res.Woken != 0 || len(runner.sent) != 0 {
+		t.Fatalf("sweep must not wake on [status] YAML messages, got res=%+v sent=%+v", res, runner.sent)
+	}
+
+	// Explicit --wake still overrides and wakes even on [status].
+	if err := FleetSend(FleetSendOptions{
+		Project:   "Alpha",
+		Session:   "BS-PM-Alpha",
+		From:      "BS-Core",
+		Message:   statusBodies[0],
+		ForceWake: true,
+		Runner:    runner,
+		StateDir:  stateDir,
+		BoardDir:  boardDir,
+		Getenv:    func(string) string { return "" },
+	}); err != nil {
+		t.Fatalf("FleetSend(--wake): %v", err)
+	}
+	if len(runner.sent) != 1 {
+		t.Fatalf("expected --wake to wake on [status], got %d wakes", len(runner.sent))
+	}
+}
+
+func TestFleetWake_UnreadCursorSurvivesHookDelivery(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	stateDir := filepath.Join(xdg, "bsq")
+	boardDir := filepath.Join(stateDir, "boards")
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"proxmox"},
+		sessions: map[string][]RexSessionInfo{
+			"proxmox": {{SessionID: "s:1", Label: "BS-PM-Alpha"}},
+		},
+		remoteMeta: map[string]map[string]SessionMeta{
+			"proxmox": {
+				"BS-PM-Alpha": {Session: "BS-PM-Alpha", Project: "Alpha"},
+			},
+		},
+		views: map[string]rexViewResponse{
+			"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{
+				"orchestrator": "blk:orch",
+				"agents":       "blk:agents",
+			}),
+		},
+		blockMethod: map[string][]byte{
+			"proxmox/BS-PM-Alpha/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"idle","msg":"idle"}]}`),
+		},
+	}
+
+	// 1. High-signal FleetSend persists #1 and injects wake prompt.
+	if err := FleetSend(FleetSendOptions{
+		Project:  "Alpha",
+		Session:  "BS-PM-Alpha",
+		From:     "BS-Core",
+		Message:  "[done] PR #42 merged",
+		Runner:   runner,
+		StateDir: stateDir,
+		BoardDir: boardDir,
+		Getenv:   os.Getenv,
+	}); err != nil {
+		t.Fatalf("FleetSend: %v", err)
+	}
+	if len(runner.sent) != 1 {
+		t.Fatalf("expected 1 wake, got %d", len(runner.sent))
+	}
+
+	// 2. Wake prompt submission triggers UserPromptSubmit ("working") hook.
+	envPM := func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "BSQ_PROJECT":
+			return "Alpha"
+		case "BSQ_SESSION":
+			return "BS-PM-Alpha"
+		case "BSQ_ROLE":
+			return "pm"
+		}
+		return ""
+	}
+	var hookOut strings.Builder
+	RunHook("working", strings.NewReader(`{}`), &hookOut, filepath.Join(t.TempDir(), "no-tty"), envPM)
+	if !strings.Contains(hookOut.String(), "[done] PR #42 merged") {
+		t.Fatalf("expected working hook to inject #1, got %q", hookOut.String())
+	}
+
+	// 3. Subsequent working hook must NOT re-inject #1.
+	var hookOut2 strings.Builder
+	RunHook("working", strings.NewReader(`{}`), &hookOut2, filepath.Join(t.TempDir(), "no-tty"), envPM)
+	if strings.TrimSpace(hookOut2.String()) != "{}" {
+		t.Fatalf("expected {} on second working hook, got %q", hookOut2.String())
+	}
+
+	// 4. Woken agent runs `bsq fleet read --unread --mark-read` and MUST see #1.
+	unread, err := ReadUnreadFleetMessages("Alpha", "BS-PM-Alpha", true)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages(markRead=true): %v", err)
+	}
+	if len(unread) != 1 || unread[0].Seq != 1 {
+		t.Fatalf("expected #1 on first --unread --mark-read after wake+hook, got %+v", unread)
+	}
+
+	// 5. Subsequent `--unread` returns empty and sweep does NOT re-wake.
+	unread2, err := ReadUnreadFleetMessages("Alpha", "BS-PM-Alpha", false)
+	if err != nil {
+		t.Fatalf("ReadUnreadFleetMessages(markRead=false): %v", err)
+	}
+	if len(unread2) != 0 {
+		t.Fatalf("expected 0 unread after --mark-read, got %+v", unread2)
+	}
+
+	res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+		Project: "Alpha",
+		Report: &FleetReport{
+			Project: "Alpha",
+			Sessions: []FleetSession{
+				{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:orch"},
+			},
+		},
+		Runner:         runner,
+		StateDir:       stateDir,
+		BoardDir:       boardDir,
+		Getenv:         os.Getenv,
+		Now:            func() time.Time { return time.Now().UTC().Add(10 * time.Minute) },
+		DebounceWindow: DefaultFleetWakeDebounce,
+		RewakeCooldown: DefaultFleetRewakeCooldown,
+	})
+	if err != nil {
+		t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+	}
+	if res.Woken != 0 || len(runner.sent) != 1 {
+		t.Fatalf("expected no re-wake after --mark-read, got res=%+v sent=%+v", res, runner.sent)
 	}
 }

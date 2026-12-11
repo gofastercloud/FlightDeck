@@ -35,13 +35,23 @@ type fleetWakeDebounceState struct {
 	LastSeq    int64     `json:"last_seq"`
 }
 
-// IsHighSignalFleetMessage reports whether text carries a high-signal Fleet
-// Board marker ([done], [escalate], [approval], [blocked], or [dispatch],
-// case-insensitive). Routine [status] updates and unmarked text return false.
+// IsHighSignalFleetMessage reports whether text carries a leading high-signal
+// Fleet Board marker ([done], [escalate], [approval], [blocked], or [dispatch],
+// case-insensitive), optionally preceded by one or more @mention tokens.
+// Routine [status] updates (even if their YAML body mentions done: or other
+// markers) and unmarked text return false.
 func IsHighSignalFleetMessage(text string) bool {
-	lower := strings.ToLower(text)
+	s := strings.TrimSpace(text)
+	for strings.HasPrefix(s, "@") {
+		idx := strings.IndexAny(s, " \t\r\n")
+		if idx < 0 {
+			return false
+		}
+		s = strings.TrimSpace(s[idx:])
+	}
+	lower := strings.ToLower(s)
 	for _, marker := range highSignalFleetMarkers {
-		if strings.Contains(lower, marker) {
+		if strings.HasPrefix(lower, marker) {
 			return true
 		}
 	}
