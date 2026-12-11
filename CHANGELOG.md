@@ -88,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **RC1 Warn-First Live Rollout Readiness Skill (`#177`)**:
-  - Added `.agents/skills/live-rollout/SKILL.md` documenting a warn-first coordinated live rollout runbook for upgrading `bsq` across active local and remote (`hobby-pi`) Rex sessions without disrupting in-flight agents.
+  - Added `.agents/skills/live-rollout/SKILL.md` documenting a warn-first coordinated live rollout runbook for upgrading `bsq` across active local and remote Linux Rex sessions without disrupting in-flight agents.
 
 ### Security & Hardening
 - **Headless PTY Environment Allowlist, Org-Pack Skill Tree Validation & CLI Consistency (`#183`)**:
@@ -151,7 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Proactive Always-On Loop (`bsq watch` & `bsq orders`, `#109`)**:
   - Autonomous watcher for GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using `#92` native GitHub App tokens (or `gh` CLI fallback), headless ACP worker dispatch, autonomous `bsq verify-and-land`, and selective BorderSquirrel PWA Face ID sign-off buzz (green verified PRs or `K=3` escalations only).
-  - Declarative recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, custom `.bsq/orders.json`) persisted in `internal/ledger`, plus `systemd --user` / `launchd` daemon helpers (`bsq watch daemon`, `bsq orders daemon`) for `hobby-pi`.
+  - Declarative recurring maintenance orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, custom `.bsq/orders.json`) persisted in `internal/ledger`, plus `systemd --user` / `launchd` daemon helpers (`bsq watch daemon`, `bsq orders daemon`) for remote ARM64/Linux hosts.
 - **Native GitHub App Integration (`#92`)**:
   - Pure-stdlib GitHub REST client (`GHClient`) and thread-safe 1h cached installation token source (`GHAppTokenSource`) reading `0600`-verified `~/.config/bsq/github-app.{env,pem}` (honouring `BSQ_GH_APP_CONFIG_DIR` / `XDG_CONFIG_HOME/bsq`), wired into `bsq prs`, `bsq issues`, `bsq mq`, `bsq doctor`, and `bsq watch` with first-class local `gh` CLI fallback when unconfigured.
 - **OSS Multi-Repo & Teams Seams (`#124`)**:
