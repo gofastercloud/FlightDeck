@@ -140,3 +140,17 @@ func TestRunBackfillSubcommand_EndToEnd(t *testing.T) {
 		t.Errorf("expected provenance in instruction, got: %s", plan.Instruction)
 	}
 }
+
+func TestMain_BackfillDispatch(t *testing.T) {
+	t.Parallel()
+
+	code := Main([]string{"bsq", "backfill", "--acorn", "software-architect", "--workdir", t.TempDir(), "--dry-run", "--json"}, "dev")
+	if code != 0 {
+		t.Fatalf("Main(bsq backfill --dry-run --json) = %d, want 0", code)
+	}
+
+	badCode := Main([]string{"bsq", "backfill", "--bogus"}, "dev")
+	if badCode != 2 {
+		t.Fatalf("Main(bsq backfill --bogus) = %d, want 2", badCode)
+	}
+}

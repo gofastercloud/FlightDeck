@@ -26,6 +26,7 @@
       </div>
       <div class="topbar-actions">
         <button id="status-update-btn" class="btn btn-ghost btn-sm" type="button">Status</button>
+        <button id="desktop-governance-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Governance</button>
         <button id="desktop-stats-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Stats</button>
         <button id="settings-toggle" class="icon-btn" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">
           <svg class="icon-svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -175,6 +176,45 @@
         <div id="stats-kpis" class="stats-kpi-grid"></div>
         <div id="stats-rollups" class="stats-rollups"></div>
       </section>
+
+      <section id="tab-governance" class="pane pane-governance" aria-label="Governance Decisions and Requirements">
+        <header class="pane-header">
+          <div class="gov-title-wrap">
+            <h1 class="pane-title">Governance</h1>
+            <span id="gov-count" class="badge">0</span>
+          </div>
+          <button id="gov-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </header>
+        <div class="gov-controls">
+          <select id="gov-repo-select" class="select gov-select" aria-label="Filter by repository">
+            <option value="">All Repos</option>
+          </select>
+          <div id="gov-type-group" class="segmented" role="tablist" aria-label="Filter by document type">
+            <button class="seg-btn is-active" type="button" role="tab" aria-selected="true" data-gov-type="">All</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-gov-type="FR">FR</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-gov-type="NFR">NFR</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-gov-type="ADR">ADR</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-gov-type="SDR">SDR</button>
+          </div>
+          <select id="gov-status-select" class="select gov-select" aria-label="Filter by status">
+            <option value="">All Statuses</option>
+          </select>
+          <label class="gov-inferred-toggle">
+            <input id="gov-inferred-only" type="checkbox">
+            <span>Inferred Backfill</span>
+          </label>
+        </div>
+        <div id="gov-warnings" class="stats-warnings" role="status" hidden></div>
+        <div id="gov-list" class="doc-list gov-list"></div>
+        <article id="gov-viewer" class="doc-viewer" hidden>
+          <header class="doc-viewer-header">
+            <button id="gov-back-btn" class="btn btn-ghost btn-sm" type="button">&larr; Docs</button>
+            <span id="gov-doc-path" class="doc-path"></span>
+          </header>
+          <div id="gov-doc-meta" class="gov-doc-meta"></div>
+          <div id="gov-doc-body" class="doc-body"></div>
+        </article>
+      </section>
     </main>
 
     <nav class="bottom-nav" aria-label="Primary navigation">
@@ -217,6 +257,15 @@
           </svg>
         </span>
         <span class="nav-label">CoS Chat</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="governance">
+        <span class="nav-icon-wrap">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="m9 12 2 2 4-4"></path>
+          </svg>
+        </span>
+        <span class="nav-label">Governance</span>
       </button>
       <button class="nav-btn" type="button" data-tab="stats">
         <span class="nav-icon-wrap">

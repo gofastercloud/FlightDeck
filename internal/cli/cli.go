@@ -81,6 +81,7 @@ Subcommands:
   orders   List or run declarative recurring maintenance orders (list, run, daemon, history)
   acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
   standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
+  backfill   Plan or run Acorn-guided governance document backfill (--acorn, --workdir, --org-pack, --session, --dry-run, --json)
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active BorderSquirrel Rex sessions (BS-* and legacy FD-*, --project <X>)
   fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send, post, read, board, retro)
@@ -643,6 +644,9 @@ func Main(argv []string, version string) int {
 
 	case "standards":
 		return runStandardsCmd(args, os.Stdout, os.Stderr)
+
+	case "backfill":
+		return runBackfillSubcommand(args, os.Stdout, os.Stderr)
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(version))

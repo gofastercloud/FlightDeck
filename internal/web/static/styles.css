@@ -294,7 +294,8 @@ a {
 .app-shell[data-active-tab="fleet"] .pane-fleet,
 .app-shell[data-active-tab="browse"] .pane-detail,
 .app-shell[data-active-tab="chat"] .pane-detail,
-.app-shell[data-active-tab="stats"] .pane-stats {
+.app-shell[data-active-tab="stats"] .pane-stats,
+.app-shell[data-active-tab="governance"] .pane-governance {
   display: flex;
 }
 
@@ -1349,21 +1350,29 @@ a {
     border-right: 1px solid var(--border);
   }
 
-  .pane-stats {
+  .pane-stats,
+  .pane-governance {
     display: none !important;
   }
 
-  .app-shell[data-active-tab="stats"] .workspace {
+  .app-shell[data-active-tab="stats"] .workspace,
+  .app-shell[data-active-tab="governance"] .workspace {
     display: flex;
   }
 
   .app-shell[data-active-tab="stats"] .pane-inbox,
   .app-shell[data-active-tab="stats"] .pane-fleet,
-  .app-shell[data-active-tab="stats"] .pane-detail {
+  .app-shell[data-active-tab="stats"] .pane-detail,
+  .app-shell[data-active-tab="stats"] .pane-governance,
+  .app-shell[data-active-tab="governance"] .pane-inbox,
+  .app-shell[data-active-tab="governance"] .pane-fleet,
+  .app-shell[data-active-tab="governance"] .pane-detail,
+  .app-shell[data-active-tab="governance"] .pane-stats {
     display: none !important;
   }
 
-  .app-shell[data-active-tab="stats"] .pane-stats {
+  .app-shell[data-active-tab="stats"] .pane-stats,
+  .app-shell[data-active-tab="governance"] .pane-governance {
     display: flex !important;
     border-right: 0;
     width: 100%;
@@ -1852,6 +1861,150 @@ a {
   line-height: 1.5;
   background: var(--surface-input);
   color: var(--text);
+}
+
+/* Governance Tab */
+.gov-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gov-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.gov-select {
+  min-width: 130px;
+}
+
+.gov-inferred-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.gov-inferred-toggle input {
+  accent-color: var(--accent);
+}
+
+.gov-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.gov-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.gov-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-elevated);
+}
+
+.gov-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gov-card-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.gov-card-id {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  margin-right: 6px;
+}
+
+.gov-card-path {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.gov-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gov-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+}
+
+.gov-badge-type {
+  color: var(--accent);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.gov-badge-status-accepted {
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.gov-badge-status-proposed {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.gov-badge-inferred {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.gov-doc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {
