@@ -1,6 +1,6 @@
 # Technology Radar
 
-This technology radar records the approved, trialled, and prohibited technologies for `gofastercloud/bordersquirrel` (`bsq`). Under `internal/acorn/cartridges/software-architect/acorn.json:11-14`, this file is a locked architectural baseline.
+This technology radar records the approved, trialled, and prohibited technologies for `gofastercloud/bordersquirrel` (`bsq`). Under `internal/acorn/cartridges/architect/acorn.json:11-14`, this file is a locked architectural baseline.
 
 ## Adopt (Production Core)
 
@@ -21,7 +21,7 @@ This technology radar records the approved, trialled, and prohibited technologie
 | Technology | Surface | Scope & Guardrails |
 | :--- | :--- | :--- |
 | **Zero-Node Mermaid Client Viewer** | PWA architecture & doc browser | Client-side Mermaid rendering for `architecture/diagrams/*.mmd` and `security/dfd/*.mmd` without Node build steps. |
-| **Optional `mmdc` CLI** | Local Acorn verification | Marked `required: false` in `internal/acorn/cartridges/software-architect/acorn.json:41-47`; Layer-1 Go verifier remains self-sufficient. |
+| **Optional `mmdc` CLI** | Local Acorn verification | Marked `required: false` in `internal/acorn/cartridges/architect/acorn.json:41-47`; Layer-1 Go verifier remains self-sufficient. |
 | **Blinkt! GPIO LED Telemetry** | `hobby-pi` headless status | Hardware status strip driven by `internal/dash/blinkt.go` on Raspberry Pi nodes. |
 
 ## Hold (Explicitly Rejected)
