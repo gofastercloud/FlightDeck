@@ -74,3 +74,22 @@ func TestResolveContextThresholds(t *testing.T) {
 		t.Fatalf("custom thresholds = (%d, %d), want (100000, 180000)", w2, c2)
 	}
 }
+
+func TestRender_WorktreeAndBranchCounts(t *testing.T) {
+	snap := Snapshot{
+		GeneratedAt:      time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		WorktreeCount:    4,
+		LocalBranchCount: 7,
+	}
+	for _, width := range []int{120, 86, 65} {
+		out := Render(snap, RenderOptions{
+			Session:          "BS-Test",
+			Width:            width,
+			WorktreeCount:    4,
+			LocalBranchCount: 7,
+		})
+		if !strings.Contains(out, "wt:4 br:7") {
+			t.Fatalf("width=%d missing wt:4 br:7 in:\n%s", width, out)
+		}
+	}
+}

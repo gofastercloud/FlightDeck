@@ -125,6 +125,8 @@ type Snapshot struct {
 	CriticStats      *CriticStats
 	MergeQueue       *MergeQueueSummary
 	Watchdog         *WatchdogSummary
+	WorktreeCount    int
+	LocalBranchCount int
 }
 
 type transcriptEntry struct {

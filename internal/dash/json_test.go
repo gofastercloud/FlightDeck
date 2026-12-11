@@ -34,6 +34,8 @@ func TestFormatJSON_MergeQueueCriticAndWatchdog(t *testing.T) {
 			Queued:     1,
 			Items:      []MergeQueueItem{{PRNumber: 55, State: "QUEUED"}},
 		},
+		WorktreeCount:    5,
+		LocalBranchCount: 9,
 	}
 
 	raw, err := FormatJSON(snap, JSONOptions{Session: "FD-Test", Role: "orchestrator"})
@@ -43,6 +45,9 @@ func TestFormatJSON_MergeQueueCriticAndWatchdog(t *testing.T) {
 	var decoded JSONSnapshot
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if decoded.WorktreeCount != 5 || decoded.LocalBranchCount != 9 {
+		t.Fatalf("decoded counts = (%d, %d), want (5, 9)", decoded.WorktreeCount, decoded.LocalBranchCount)
 	}
 	if decoded.State != "blocked" {
 		t.Fatalf("decoded.State = %q, want blocked", decoded.State)

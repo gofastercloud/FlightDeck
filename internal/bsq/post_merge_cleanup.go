@@ -755,7 +755,7 @@ func resolveCleanupLedgerDir(opts PostMergeCleanupOptions) string {
 	return ""
 }
 
-func appendCleanupLedgerEventBestEffort(opts PostMergeCleanupOptions, evType ledger.EventType, payload CleanupLedgerPayload) {
+func appendCleanupLedgerEventBestEffort(opts PostMergeCleanupOptions, evType ledger.EventType, payload any) {
 	ledgerDir := resolveCleanupLedgerDir(opts)
 	if ledgerDir == "" {
 		return
@@ -1154,7 +1154,7 @@ func EvaluateAndSweepThreshold(ctx context.Context, opts PostMergeCleanupOptions
 		}
 	}
 
-	appendCleanupLedgerEventAnyBestEffort(opts, ledger.EventCleanupThresholdExceeded, CleanupThresholdPayload{
+	appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupThresholdExceeded, CleanupThresholdPayload{
 		Worktrees:     wtCount,
 		LocalBranches: branchCount,
 		Threshold:     threshold,
@@ -1223,40 +1223,4 @@ func listMergedLocalBranches(ctx context.Context, workdir, defaultBranch string)
 		}
 	}
 	return branches, nil
-}
-
-func appendCleanupLedgerEventAnyBestEffort(opts PostMergeCleanupOptions, evType ledger.EventType, payload any) {
-	ledgerDir := resolveCleanupLedgerDir(opts)
-	if ledgerDir == "" {
-		return
-	}
-	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
-		if err := os.MkdirAll(ledgerDir, 0o750); err != nil {
-			return
-		}
-	}
-	fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", opts.Workdir, EnvLedgerFsync, DefaultLedgerFsync, opts.Getenv))
-	compactEvery := int(ResolveInt64Config(0, opts.Workdir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, opts.Getenv))
-	store, _, err := ledger.Open(ledger.Options{
-		Dir:          ledgerDir,
-		Fsync:        fsyncPolicy,
-		CompactEvery: compactEvery,
-		Now:          opts.Now,
-	})
-	if err != nil {
-		return
-	}
-	defer func() { _ = store.Close() }()
-
-	rawPayload, err := json.Marshal(payload)
-	if err != nil {
-		rawPayload = []byte("{}")
-	}
-	_, _ = store.Append(ledger.Envelope{
-		Type:    evType,
-		Session: opts.Session,
-		Pane:    opts.Pane,
-		TaskID:  opts.TaskID,
-		Payload: rawPayload,
-	})
 }

@@ -497,8 +497,6 @@ func TestSweepDeferredCleanups(t *testing.T) {
 	if len(evs) != 3 {
 		t.Fatalf("expected 3 ledger events, got %d", len(evs))
 	}
-	var p ledger.Envelope
-	_ = p
 	var cleanedPayload CleanupLedgerPayload
 	if err := json.Unmarshal(evs[1].Payload, &cleanedPayload); err != nil {
 		t.Fatalf("unmarshal WORKTREE_CLEANED payload: %v", err)
