@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -147,8 +148,23 @@ type TestResult struct {
 	Output   string
 }
 
-// RenderTestBoard formats the test dashboard screen.
+// RenderTestBoard formats the test dashboard screen using the detected terminal size.
 func RenderTestBoard(res TestResult, now time.Time) string {
+	width, height := detectTestBoardSize()
+	return RenderTestBoardWithSize(res, now, width, height)
+}
+
+// RenderTestBoardWithSize formats the test dashboard screen for a given pane width and height.
+// When res.Status is "FAIL", failing "--- FAIL:" and "FAIL\t<pkg>" lines are pinned at the bottom
+// so failure names do not scroll off narrow or short panes.
+func RenderTestBoardWithSize(res TestResult, now time.Time, width, height int) string {
+	if width <= 0 {
+		width = 80
+	}
+	if height <= 0 {
+		height = 24
+	}
+
 	var badge string
 	switch res.Status {
 	case "PASS":
@@ -170,6 +186,14 @@ func RenderTestBoard(res TestResult, now time.Time) string {
 		ago = shortAgo(now, res.LastRun)
 	}
 
+	sepWidth := 74
+	if width < sepWidth {
+		sepWidth = width
+	}
+	if sepWidth < 10 {
+		sepWidth = 10
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "\033[1;36mTESTS\033[0m  %s  •  Last run: %s (%s)  •  %s\n",
 		badge, clock, ago, res.Duration.Round(100*time.Millisecond))
@@ -178,18 +202,167 @@ func RenderTestBoard(res TestResult, now time.Time) string {
 	} else {
 		b.WriteString("\033[90mSet FLIGHTDECK_TEST_CMD or add go.mod / Makefile / pytest\033[0m\n")
 	}
-	b.WriteString("\033[90m──────────────────────────────────────────────────────────────────────────\033[0m\n")
+	fmt.Fprintf(&b, "\033[90m%s\033[0m\n", strings.Repeat("─", sepWidth))
+
+	maxBodyLines := height - 4
+	if maxBodyLines < 3 {
+		maxBodyLines = 3
+	}
+	if maxBodyLines > 18 && height == 24 {
+		maxBodyLines = 18
+	}
 
 	if res.Output != "" {
 		lines := strings.Split(strings.TrimRight(res.Output, "\n"), "\n")
-		if len(lines) > 18 {
-			lines = lines[len(lines)-18:]
+		var pinned []string
+		if res.Status == "FAIL" {
+			pinnedBudget := maxBodyLines - 1
+			if pinnedBudget < 1 {
+				pinnedBudget = 1
+			}
+			pinned = extractPinnedFailures(res.Output, pinnedBudget)
 		}
-		b.WriteString(strings.Join(lines, "\n") + "\n")
+
+		if len(pinned) > 0 {
+			tailBudget := maxBodyLines - 1 - len(pinned)
+			if tailBudget > 0 {
+				tail := lines
+				if len(tail) > tailBudget {
+					tail = tail[len(tail)-tailBudget:]
+				}
+				for _, line := range tail {
+					b.WriteString(truncateDisplayLine(line, width) + "\n")
+				}
+			}
+			b.WriteString("\033[1;31m── Failures ──\033[0m\n")
+			for _, line := range pinned {
+				b.WriteString(truncateDisplayLine(line, width) + "\n")
+			}
+		} else {
+			if len(lines) > maxBodyLines {
+				lines = lines[len(lines)-maxBodyLines:]
+			}
+			for _, line := range lines {
+				b.WriteString(truncateDisplayLine(line, width) + "\n")
+			}
+		}
 	} else if res.Status == "RUNNING" {
 		b.WriteString("Running test suite...\n")
 	}
 	return b.String()
+}
+
+type pinnedFailureItem struct {
+	primary   string
+	secondary string
+}
+
+func extractPinnedFailures(output string, maxLines int) []string {
+	if maxLines <= 0 {
+		return nil
+	}
+	rawLines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+	var items []pinnedFailureItem
+	for i := 0; i < len(rawLines); i++ {
+		trimmed := strings.TrimSpace(rawLines[i])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "--- FAIL:") {
+			item := pinnedFailureItem{primary: trimmed}
+			if i+1 < len(rawLines) {
+				nextRaw := rawLines[i+1]
+				nextTrim := strings.TrimSpace(nextRaw)
+				isIndented := strings.HasPrefix(nextRaw, " ") || strings.HasPrefix(nextRaw, "\t")
+				if isIndented && nextTrim != "" &&
+					!strings.HasPrefix(nextTrim, "--- ") &&
+					!strings.HasPrefix(nextTrim, "=== ") &&
+					!strings.HasPrefix(nextTrim, "FAIL") &&
+					!strings.HasPrefix(nextTrim, "PASS") &&
+					!strings.HasPrefix(nextTrim, "ok ") {
+					item.secondary = "  " + nextTrim
+				}
+			}
+			items = append(items, item)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "FAIL\t") || strings.HasPrefix(trimmed, "FAIL ") {
+			items = append(items, pinnedFailureItem{primary: trimmed})
+		}
+	}
+	if len(items) == 0 {
+		return nil
+	}
+
+	var withSecondary []string
+	for _, it := range items {
+		withSecondary = append(withSecondary, it.primary)
+		if it.secondary != "" {
+			withSecondary = append(withSecondary, it.secondary)
+		}
+	}
+	if len(withSecondary) <= maxLines {
+		return withSecondary
+	}
+
+	primaries := make([]string, 0, len(items))
+	for _, it := range items {
+		primaries = append(primaries, it.primary)
+	}
+	if len(primaries) <= maxLines {
+		return primaries
+	}
+	if maxLines == 1 {
+		return []string{fmt.Sprintf("... (+%d more failures)", len(primaries))}
+	}
+	kept := append([]string(nil), primaries[:maxLines-1]...)
+	kept = append(kept, fmt.Sprintf("... (+%d more failures)", len(primaries)-(maxLines-1)))
+	return kept
+}
+
+func truncateDisplayLine(line string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return line
+	}
+	runes := []rune(line)
+	if len(runes) <= maxWidth {
+		return line
+	}
+	if maxWidth == 1 {
+		return "…"
+	}
+	return string(runes[:maxWidth-1]) + "…"
+}
+
+func detectTestBoardSize() (width, height int) {
+	width, height = 80, 24
+	if info, err := os.Stdout.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
+		cmd := exec.Command("stty", "size")
+		cmd.Stdin = os.Stdout
+		if out, err := cmd.Output(); err == nil {
+			fields := strings.Fields(string(out))
+			if len(fields) == 2 {
+				if rows, err := strconv.Atoi(fields[0]); err == nil && rows >= 6 {
+					height = rows
+				}
+				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
+					width = cols
+				}
+				return width, height
+			}
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("COLUMNS")); v != "" {
+		if cols, err := strconv.Atoi(v); err == nil && cols >= 20 {
+			width = cols
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LINES")); v != "" {
+		if rows, err := strconv.Atoi(v); err == nil && rows >= 6 {
+			height = rows
+		}
+	}
+	return width, height
 }
 
 // RunTestBoard runs the auto-updating test pane loop (or once if once=true).

@@ -187,6 +187,8 @@ func TestRunCritic_AcornDocumentModeRevertSkipRubricAndPersona(t *testing.T) {
 	}
 
 	// Zero-pollution check: without Acorn, no Acorn headings or persona overlay appear.
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	var zeroPrompt string
 	_, err = RunCritic(context.Background(), CriticRunOptions{
 		Workdir:     dir,

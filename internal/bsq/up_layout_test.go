@@ -15,6 +15,12 @@ import (
 )
 
 func TestBuildSessionCreateRequestAgy(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
+	t.Setenv("BSQ_YOLO", "")
+	t.Setenv("FLIGHTDECK_YOLO", "")
+	t.Setenv("BSQ_PROJECT", "")
+	t.Setenv("FLIGHTDECK_PROJECT", "")
 	opts := UpOptions{
 		Repos:      []string{"owner/repo1", "owner/repo2"},
 		TestCmd:    "go test -race ./...",

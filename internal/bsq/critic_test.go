@@ -573,6 +573,8 @@ func TestRunRevertCheckAllOutcomes(t *testing.T) {
 }
 
 func TestRunCriticEndToEnd(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	ctx := context.Background()
 
 	t.Run("Layer 2 PASS with detached worktree cleanup, zero-context prompt, and ledger event", func(t *testing.T) {
@@ -840,6 +842,8 @@ func TestBuildCriticPromptIncludes6AxisRubricAndTiers(t *testing.T) {
 }
 
 func TestCriticSeverityTiersBlockingVsAdvisory(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	diffSHA := strings.Repeat("0123456789abcdef", 4)
 
 	t.Run("parseCriticLLMOutput allows PASS with advisory_findings and normalises severity", func(t *testing.T) {
@@ -1109,6 +1113,8 @@ func TestLoadCriticRubricAndPromptInjection(t *testing.T) {
 }
 
 func TestRunCriticDetachedWorktreeUnderStateDir(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	repo, baseSHA := initTestGitRepo(t, map[string]string{
 		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
 	})
@@ -1182,6 +1188,8 @@ func TestBuildAgyCriticCommand_IsolatedGeminiSettings(t *testing.T) {
 }
 
 func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	repo, baseSHA := initTestGitRepo(t, map[string]string{
 		"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",
 	})
@@ -1253,6 +1261,8 @@ func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
 }
 
 func TestRunCritic_Layer1LinterIntegration(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	t.Run("blocking linter failure fast-fails Layer 1 with LINTER_FAILED", func(t *testing.T) {
 		repo, baseSHA := initTestGitRepo(t, map[string]string{
 			"internal/widget/widget.go": "package widget\nfunc Valid(s string) bool { return false }\n",

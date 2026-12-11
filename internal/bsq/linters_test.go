@@ -96,6 +96,8 @@ func TestLoadMergedLinters_MonotonicWithOrgPack(t *testing.T) {
 }
 
 func TestBuiltinLanguageDetectionAndGracefulSkip(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	t.Run("empty repo skips all built-in linters cleanly", func(t *testing.T) {
 		repo := t.TempDir()
 		res, err := RunLinters(context.Background(), LinterRunOptions{
@@ -229,6 +231,8 @@ func TestBuiltinLanguageDetectionAndGracefulSkip(t *testing.T) {
 }
 
 func TestGofmtAdapter_UnformattedFilesAdvisory(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -265,6 +269,8 @@ func TestGofmtAdapter_UnformattedFilesAdvisory(t *testing.T) {
 }
 
 func TestCustomLinterAdapter_ExecutionAndPolicies(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	t.Run("required custom linter fails when missing; optional skips", func(t *testing.T) {
 		repo := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(repo, ".bsq"), 0o755); err != nil {
@@ -373,6 +379,8 @@ func TestParseLinterDiagnostics_LineAndJSON(t *testing.T) {
 }
 
 func TestRunLinters_OrgPackUpgradesBuiltinLinterToBlocking(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	orgPack := t.TempDir()
 	if err := os.WriteFile(filepath.Join(orgPack, "linters.json"), []byte(`[
 		{"name": "golangci-lint", "command": "golangci-lint run", "severity": "blocking"}
@@ -422,6 +430,8 @@ func TestRunLinters_OrgPackUpgradesBuiltinLinterToBlocking(t *testing.T) {
 }
 
 func TestRunLinters_ChangedOnlySkipsDeletedFiles(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	repo, _ := initTestGitRepo(t, map[string]string{
 		"keep.py": "x = 1\n",
 		"gone.py": "y = 2\n",
@@ -462,6 +472,8 @@ func TestRunLinters_ChangedOnlySkipsDeletedFiles(t *testing.T) {
 }
 
 func TestBuiltinRustAndJavaLinters(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
 	t.Run("rust repo runs cargo-check blocking, cargo-clippy advisory, and rustfmt-check advisory", func(t *testing.T) {
 		repo := t.TempDir()
 		if err := os.WriteFile(filepath.Join(repo, "Cargo.toml"), []byte("[package]\nname = \"demo\"\n"), 0o644); err != nil {

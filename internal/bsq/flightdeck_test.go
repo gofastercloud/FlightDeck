@@ -559,6 +559,7 @@ func TestResolveSessionEnv(t *testing.T) {
 }
 
 func TestDetectReposEnvAliases(t *testing.T) {
+	t.Setenv("BSQ_REPOS", "")
 	t.Setenv("FLIGHTDECK_REPOS", "org/one org/two")
 	t.Setenv("AGY_REPOS", "org/legacy")
 	got := DetectRepos(nil)
