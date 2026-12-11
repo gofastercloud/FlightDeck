@@ -1250,3 +1250,36 @@ func TestSelectRemoteDoctorSession_PrefersManagedPrefixes(t *testing.T) {
 		t.Fatalf("selectRemoteDoctorSession(fallback) = %q, want plain", got)
 	}
 }
+
+func TestCheckRepoEnvFile(t *testing.T) {
+	t.Run("no env files returns nil", func(t *testing.T) {
+		if res := checkRepoEnvFile(t.TempDir()); len(res) != 0 {
+			t.Fatalf("expected nil, got %+v", res)
+		}
+	})
+
+	t.Run("legacy-only emits CheckWarn with bsq.env hint", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_PROJECT=alpha\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := checkRepoEnvFile(dir)
+		if len(res) != 1 || res[0].Status != CheckWarn || !strings.Contains(res[0].Detail, "bsq.env") || !strings.Contains(res[0].Detail, ".flightdeck.env") {
+			t.Fatalf("unexpected legacy check result: %+v", res)
+		}
+	})
+
+	t.Run("bsq.env emits CheckPass and notes legacy if also present", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_PROJECT=alpha\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_PROJECT=old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := checkRepoEnvFile(dir)
+		if len(res) != 1 || res[0].Status != CheckPass || !strings.Contains(res[0].Detail, "bsq.env") || !strings.Contains(res[0].Detail, ".bsq.env") {
+			t.Fatalf("unexpected bsq.env check result: %+v", res)
+		}
+	})
+}

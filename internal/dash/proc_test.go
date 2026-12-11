@@ -328,6 +328,27 @@ func TestResolveWatchdogThresholds(t *testing.T) {
 	if got := ResolveWatchdogActiveProcs([]string{"make", "tsc"}, dir, mockGetenv); strings.Join(got, ",") != "make,tsc" {
 		t.Errorf("explicit ActiveProcs = %v, want [make tsc]", got)
 	}
+
+	// 5. bsq.env beats .bsq.env which beats .flightdeck.env.
+	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_WATCHDOG_STALL_AFTER=11m\nBSQ_WATCHDOG_ACTIVE_PROCS=rustc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveWatchdogStallAfter(0, dir, emptyGetenv); got != 11*time.Minute {
+		t.Errorf(".bsq.env StallAfter = %v, want 11m", got)
+	}
+	if got := ResolveWatchdogActiveProcs(nil, dir, emptyGetenv); strings.Join(got, ",") != "rustc" {
+		t.Errorf(".bsq.env ActiveProcs = %v, want [rustc]", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_WATCHDOG_STALL_AFTER=14m\nBSQ_WATCHDOG_ACTIVE_PROCS=go,make\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveWatchdogStallAfter(0, dir, emptyGetenv); got != 14*time.Minute {
+		t.Errorf("bsq.env StallAfter = %v, want 14m", got)
+	}
+	if got := ResolveWatchdogActiveProcs(nil, dir, emptyGetenv); strings.Join(got, ",") != "go,make" {
+		t.Errorf("bsq.env ActiveProcs = %v, want [go make]", got)
+	}
 }
 
 func TestParseLinuxProcStat(t *testing.T) {

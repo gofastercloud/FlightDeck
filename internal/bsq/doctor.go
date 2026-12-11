@@ -36,27 +36,27 @@ type CheckResult struct {
 
 // DoctorOptions configures dependencies and paths for RunDoctor.
 type DoctorOptions struct {
-	Home              string
-	XDGConfigHome     string
-	Workdir           string
-	StateDir          string
-	Backend        Backend
-	BlinktAddr     string
-	WebListenAddr  string
-	WebAuthEnabled bool
-	RemoteHost     string
+	Home                  string
+	XDGConfigHome         string
+	Workdir               string
+	StateDir              string
+	Backend               Backend
+	BlinktAddr            string
+	WebListenAddr         string
+	WebAuthEnabled        bool
+	RemoteHost            string
 	Acorn                 string
 	OrgPackDir            string
 	Project               string
 	DetectProjectRepos    func(project string, explicit []string, opts FleetOptions) []string
 	RepoVisibilityFetcher RepoVisibilityFetcher
 	RemoteRunner          RemoteDoctorRunner
-	Getenv            func(string) string
-	LookPath          func(string) (string, error)
-	RunCmd            func(name string, args ...string) ([]byte, error)
-	ProbeHTTP         func(addr string) bool
-	CheckExecutable   func(binPath string) error
-	RunPreToolUseDryRun func(binPath string, backend Backend) ([]byte, error)
+	Getenv                func(string) string
+	LookPath              func(string) (string, error)
+	RunCmd                func(name string, args ...string) ([]byte, error)
+	ProbeHTTP             func(addr string) bool
+	CheckExecutable       func(binPath string) error
+	RunPreToolUseDryRun   func(binPath string, backend Backend) ([]byte, error)
 }
 
 // RemoteDoctorOptions configures `flightdeck doctor --remote <host>`.
@@ -193,6 +193,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
+		results = append(results, checkRepoEnvFile(workdir)...)
 		results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 		return results
 	}
@@ -214,6 +215,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
 	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
+	results = append(results, checkRepoEnvFile(workdir)...)
 	results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 	return results
 }
@@ -1271,6 +1273,38 @@ func checkAcorn(opts DoctorOptions, workdir, home, xdgConfigHome string, getenv 
 		})
 	}
 	return results
+}
+
+func checkRepoEnvFile(workdir string) []CheckResult {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
+		return nil
+	}
+	var present []string
+	for _, filename := range RepoEnvFileNames() {
+		if info, err := os.Stat(filepath.Join(workdir, filename)); err == nil && !info.IsDir() {
+			present = append(present, filename)
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	if present[0] == PrimaryEnvFileName {
+		detail := PrimaryEnvFileName
+		if len(present) > 1 {
+			detail = fmt.Sprintf("%s (active; legacy %s also present)", PrimaryEnvFileName, strings.Join(present[1:], ", "))
+		}
+		return []CheckResult{{
+			Name:   "repo-env",
+			Status: CheckPass,
+			Detail: detail,
+		}}
+	}
+	return []CheckResult{{
+		Name:   "repo-env",
+		Status: CheckWarn,
+		Detail: fmt.Sprintf("using legacy %s; consider renaming to %s", strings.Join(present, ", "), PrimaryEnvFileName),
+	}}
 }
 
 func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(string) string) []CheckResult {

@@ -833,8 +833,8 @@ func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
 	}
 
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_COS_WARN_CTX":          "140000",
-		"BSQ_COS_WARN_CTX":                 "190000",
+		"FLIGHTDECK_COS_WARN_CTX":            "140000",
+		"BSQ_COS_WARN_CTX":                   "190000",
 		"FLIGHTDECK_VERIFY_LAND_MAX_BOUNCES": "2",
 		"BSQ_VERIFY_LAND_MAX_BOUNCES":        "6",
 	})
@@ -1074,11 +1074,11 @@ func TestResolveWatchConfig(t *testing.T) {
 	}
 
 	env := testEnvMap(map[string]string{
-		"FLIGHTDECK_WATCH_REPOS":          "org/fd-env",
-		"BSQ_WATCH_REPOS":                 "org/env1, org/env2, org/env1",
-		"BSQ_WATCH_INTERVAL":              "90s",
-		"BSQ_WATCH_LABEL":                 "env:ready",
-		"BSQ_WATCH_MAX_CONCURRENT":        "5",
+		"FLIGHTDECK_WATCH_REPOS":   "org/fd-env",
+		"BSQ_WATCH_REPOS":          "org/env1, org/env2, org/env1",
+		"BSQ_WATCH_INTERVAL":       "90s",
+		"BSQ_WATCH_LABEL":          "env:ready",
+		"BSQ_WATCH_MAX_CONCURRENT": "5",
 	})
 	fromEnv := ResolveWatchConfig(dir, WatchConfig{}, env)
 	if len(fromEnv.Repos) != 2 || fromEnv.Repos[0] != "org/env1" || fromEnv.Repos[1] != "org/env2" {
@@ -1246,4 +1246,145 @@ func TestIsTrustedActor_FailClosedAndBotRejection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRepoEnvFileNames_DefensiveCopy(t *testing.T) {
+	names := RepoEnvFileNames()
+	if len(names) != 3 || names[0] != PrimaryEnvFileName || names[1] != ".bsq.env" || names[2] != ".flightdeck.env" {
+		t.Fatalf("unexpected RepoEnvFileNames: %v", names)
+	}
+	names[0] = "mutated.env"
+	if again := RepoEnvFileNames(); again[0] != PrimaryEnvFileName {
+		t.Fatalf("RepoEnvFileNames was mutated: %v", again)
+	}
+}
+
+func TestRepoEnvFilePrecedence_BsqEnvOverDotBsqEnvOverFlightdeckEnv(t *testing.T) {
+	emptyEnv := func(string) string { return "" }
+
+	t.Run("legacy .flightdeck.env fallback when alone", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("FLIGHTDECK_PROJECT=from-legacy\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-legacy" {
+			t.Fatalf("ReadEnvKeyDual = %q, want from-legacy", got)
+		}
+		if got := ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"); got != "from-legacy" {
+			t.Fatalf("ReadFlightdeckEnvKey = %q, want from-legacy", got)
+		}
+		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-legacy" {
+			t.Fatalf("ResolveStringConfig = %q, want from-legacy", got)
+		}
+	})
+
+	t.Run(".bsq.env beats .flightdeck.env", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BSQ_PROJECT=from-legacy\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("FLIGHTDECK_PROJECT=from-dotbsq\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-dotbsq" {
+			t.Fatalf("ReadEnvKeyDual = %q, want from-dotbsq", got)
+		}
+		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-dotbsq" {
+			t.Fatalf("ResolveStringConfig = %q, want from-dotbsq", got)
+		}
+	})
+
+	t.Run("bsq.env beats .bsq.env and .flightdeck.env, and BSQ_* beats FLIGHTDECK_* within bsq.env", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".flightdeck.env"), []byte("BSQ_PROJECT=from-legacy\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_PROJECT=from-dotbsq\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_PROJECT=from-bsq-legacy-key\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadEnvKeyDual(dir, "BSQ_PROJECT"); got != "from-bsq-legacy-key" {
+			t.Fatalf("ReadEnvKeyDual = %q, want from-bsq-legacy-key", got)
+		}
+		if got := ReadFlightdeckEnvKey(dir, "FLIGHTDECK_PROJECT"); got != "from-bsq-legacy-key" {
+			t.Fatalf("ReadFlightdeckEnvKey = %q, want from-bsq-legacy-key", got)
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("FLIGHTDECK_PROJECT=from-bsq-legacy-key\nBSQ_PROJECT=from-bsq-canonical\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ReadEnvKeyDual(dir, "FLIGHTDECK_PROJECT"); got != "from-bsq-canonical" {
+			t.Fatalf("ReadEnvKeyDual = %q, want from-bsq-canonical", got)
+		}
+		if got := ResolveStringConfig("", dir, "FLIGHTDECK_PROJECT", "fallback", emptyEnv); got != "from-bsq-canonical" {
+			t.Fatalf("ResolveStringConfig = %q, want from-bsq-canonical", got)
+		}
+	})
+}
+
+func TestReadEnvFileKeyDual(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "custom.env")
+	if err := os.WriteFile(path, []byte("FLIGHTDECK_ACORN=legacy-acorn\nBSQ_ACORN=canonical-acorn\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadEnvFileKeyDual(path, "FLIGHTDECK_ACORN"); got != "canonical-acorn" {
+		t.Fatalf("ReadEnvFileKeyDual = %q, want canonical-acorn", got)
+	}
+	if got := ReadEnvFileKeyDual(path, "MISSING_KEY"); got != "" {
+		t.Fatalf("ReadEnvFileKeyDual(MISSING_KEY) = %q, want empty", got)
+	}
+	if got := ReadEnvFileKeyDual("", "BSQ_ACORN"); got != "" {
+		t.Fatalf("ReadEnvFileKeyDual(empty path) = %q, want empty", got)
+	}
+}
+
+func TestResolveProjectEnvPath(t *testing.T) {
+	t.Run("XDG_CONFIG_HOME overrides homeDir", func(t *testing.T) {
+		got := ResolveProjectEnvPath("alpha", "/ignored/home", testEnvMap(map[string]string{
+			"XDG_CONFIG_HOME": "/tmp/xdg-cfg",
+		}))
+		want := filepath.Join("/tmp/xdg-cfg", "bsq", "projects", "alpha.env")
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("uses homeDir when XDG_CONFIG_HOME is unset", func(t *testing.T) {
+		got := ResolveProjectEnvPath("alpha", "/Users/example", func(string) string { return "" })
+		want := filepath.Join("/Users/example", ".config", "bsq", "projects", "alpha.env")
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("falls back to HOME or os.UserHomeDir when homeDir is empty", func(t *testing.T) {
+		got := ResolveProjectEnvPath("alpha", "", testEnvMap(map[string]string{
+			"HOME": "/tmp/fake-home",
+		}))
+		want := filepath.Join("/tmp/fake-home", ".config", "bsq", "projects", "alpha.env")
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+
+		sysHome, err := os.UserHomeDir()
+		if err == nil && sysHome != "" {
+			gotSys := ResolveProjectEnvPath("alpha", "", func(string) string { return "" })
+			wantSys := filepath.Join(sysHome, ".config", "bsq", "projects", "alpha.env")
+			if gotSys != wantSys {
+				t.Fatalf("got %q, want %q", gotSys, wantSys)
+			}
+		}
+	})
+
+	t.Run("empty or invalid project returns empty string", func(t *testing.T) {
+		if got := ResolveProjectEnvPath("", "/Users/example", func(string) string { return "" }); got != "" {
+			t.Fatalf("empty project: got %q, want empty", got)
+		}
+		if got := ResolveProjectEnvPath("../bad", "/Users/example", func(string) string { return "" }); got != "" {
+			t.Fatalf("invalid project: got %q, want empty", got)
+		}
+	})
 }

@@ -35,7 +35,7 @@ func ValidateProjectName(name string) error {
 }
 
 // ResolveProject resolves the project tag with precedence:
-// explicit flag -> BSQ_PROJECT / FLIGHTDECK_PROJECT env -> .bsq.env / .flightdeck.env in workdir.
+// explicit flag -> BSQ_PROJECT / FLIGHTDECK_PROJECT env -> bsq.env / .bsq.env / .flightdeck.env in workdir.
 // Empty values are allowed and return ("", nil); non-empty values are validated.
 func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
 	raw := strings.TrimSpace(explicit)
@@ -1192,9 +1192,9 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 }
 
 type programStatusRecord struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
-	Kind  string `json:"kind"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Kind      string `json:"kind"`
 	App       string `json:"app"`
 	Title     string `json:"title"`
 	Msg       string `json:"msg"`
@@ -1962,7 +1962,7 @@ type FleetSendOptions struct {
 	Direct       bool
 	ForceWake    bool   // --wake: post to board AND force wake-up injection even if working or non-dispatch
 	DisableWake  bool   // --no-wake: post to board only, never auto-wake
-	Workdir      string // directory used for .flightdeck.env lookup (defaults to target.Workspace for local targets, or ".")
+	Workdir      string // directory used for bsq.env lookup (defaults to target.Workspace for local targets, or ".")
 	Runner       FleetRunner
 	RemoteClient *RexRemoteClient // optional; used for remote board replication when Runner does not implement RemoteBoardIngester
 	StateDir     string
@@ -1986,7 +1986,7 @@ func FleetSend(opts FleetSendOptions) error {
 	}
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
-		return errors.New("fleet send requires a project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
+		return errors.New("fleet send requires a project (--project, BSQ_PROJECT, or bsq.env)")
 	}
 	if err := ValidateProjectName(project); err != nil {
 		return err

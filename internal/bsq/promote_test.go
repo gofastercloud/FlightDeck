@@ -131,6 +131,46 @@ func TestUpsertFlightdeckEnvKey_PreservesExistingAndUpdatesInPlace(t *testing.T)
 	}
 }
 
+func TestUpsertFlightdeckEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing.T) {
+	t.Run("fresh repo creates bsq.env", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := UpsertFlightdeckEnvKey(dir, "BSQ_PROJECT", "alpha"); err != nil {
+			t.Fatalf("UpsertFlightdeckEnvKey: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "bsq.env"))
+		if err != nil {
+			t.Fatalf("expected bsq.env to be created: %v", err)
+		}
+		if string(got) != "BSQ_PROJECT=alpha\n" {
+			t.Fatalf("bsq.env = %q, want BSQ_PROJECT=alpha\\n", string(got))
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".flightdeck.env")); !os.IsNotExist(err) {
+			t.Fatalf("expected .flightdeck.env not to be created on fresh repo")
+		}
+	})
+
+	t.Run("existing .bsq.env is updated in-place without creating bsq.env", func(t *testing.T) {
+		dir := t.TempDir()
+		dotBsq := filepath.Join(dir, ".bsq.env")
+		if err := os.WriteFile(dotBsq, []byte("BSQ_PROJECT=old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := UpsertFlightdeckEnvKey(dir, "BSQ_PROJECT", "new"); err != nil {
+			t.Fatalf("UpsertFlightdeckEnvKey: %v", err)
+		}
+		got, err := os.ReadFile(dotBsq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "BSQ_PROJECT=new\n" {
+			t.Fatalf(".bsq.env = %q, want BSQ_PROJECT=new\\n", string(got))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "bsq.env")); !os.IsNotExist(err) {
+			t.Fatalf("expected bsq.env not to be created when .bsq.env exists")
+		}
+	})
+}
+
 func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 	repoDir := filepath.Join(t.TempDir(), "myrepo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {

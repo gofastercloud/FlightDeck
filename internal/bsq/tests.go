@@ -23,7 +23,7 @@ import (
 )
 
 // DetectTestCommand picks the right test command for workdir.
-// Precedence: explicit override -> .flightdeck.env -> scripts/flightdeck_test.sh ->
+// Precedence: explicit override -> bsq.env (.bsq.env / .flightdeck.env) -> scripts/flightdeck_test.sh ->
 // scripts/test.sh -> Makefile (test:) -> go.mod -> pytest -> package.json.
 func DetectTestCommand(workdir, override string) string {
 	if strings.TrimSpace(override) != "" {
@@ -99,7 +99,7 @@ func RepoFingerprint(workdir string) string {
 	}
 
 	// Always hash key project trigger files so greenfield additions wake up the runner.
-	for _, rel := range []string{".bsq.env", ".flightdeck.env", "scripts/flightdeck_test.sh", "scripts/test.sh", "Makefile", "go.mod", "pyproject.toml", "package.json"} {
+	for _, rel := range append(RepoEnvFileNames(), "scripts/flightdeck_test.sh", "scripts/test.sh", "Makefile", "go.mod", "pyproject.toml", "package.json") {
 		if info, err := os.Stat(filepath.Join(workdir, rel)); err == nil {
 			fmt.Fprintf(h, "key:%s:%d:%d:%d\n", rel, info.ModTime().UnixNano(), info.Size(), info.Mode())
 			wrote = true
@@ -125,7 +125,7 @@ func RepoFingerprint(workdir string) string {
 }
 
 // DefaultTestTimeout resolves the per-run timeout for workdir.
-// Precedence: FLIGHTDECK_TEST_TIMEOUT env var -> .flightdeck.env FLIGHTDECK_TEST_TIMEOUT -> 5m on linux/arm64 -> 3m default.
+// Precedence: BSQ_TEST_TIMEOUT / FLIGHTDECK_TEST_TIMEOUT env var -> bsq.env (.bsq.env / .flightdeck.env) -> 5m on linux/arm64 -> 3m default.
 func DefaultTestTimeout(workdir string) time.Duration {
 	return defaultTestTimeoutFor(runtime.GOOS, runtime.GOARCH, workdir, os.Getenv)
 }

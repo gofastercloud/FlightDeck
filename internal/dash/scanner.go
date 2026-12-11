@@ -32,14 +32,14 @@ const (
 
 // AgentSummary captures live metrics for one Antigravity conversation (Chief of Staff or worker).
 type AgentSummary struct {
-	ID              string
-	Name            string
-	Role            string // "chief" or "worker"
-	Model           string
-	WorkspaceMode   string
-	Task            string
-	UnreadBoard     int
-	State           AgentState
+	ID                string
+	Name              string
+	Role              string // "chief" or "worker"
+	Model             string
+	WorkspaceMode     string
+	Task              string
+	UnreadBoard       int
+	State             AgentState
 	Turns             int
 	ToolCalls         int
 	RepoEdits         int
@@ -49,16 +49,16 @@ type AgentSummary struct {
 	MaxContextTokens  int64
 	CacheReadTokens   int64
 	OutputTokens      int64
-	LastAction      string
-	LastBoardPost   string
-	BgCmdDesc       string
-	BgCmdSince      time.Time
-	LastActivity    time.Time
-	FirstActivity   time.Time
-	TranscriptPath  string
-	ByteOffset      int64
-	LastGrowthAt    time.Time
-	WatchdogState   WatchdogState
+	LastAction        string
+	LastBoardPost     string
+	BgCmdDesc         string
+	BgCmdSince        time.Time
+	LastActivity      time.Time
+	FirstActivity     time.Time
+	TranscriptPath    string
+	ByteOffset        int64
+	LastGrowthAt      time.Time
+	WatchdogState     WatchdogState
 }
 
 // EventEntry is a single recent tool or swarm lifecycle event for the feed.
@@ -148,23 +148,23 @@ type transcriptTC struct {
 
 // ScanOptions controls how brain transcripts are discovered and windowed.
 type ScanOptions struct {
-	BrainDir      string
-	Session       string
-	Workdir       string
-	Role          string        // optional role filter (e.g. "pm", "orchestrator")
-	StrictSession bool          // when true and Session != "", never fall back to Workdir matching
-	Since         time.Time     // ignore conversations with no activity since this time
-	Now           time.Time     // reference clock (defaults to time.Now())
-	Buckets       int           // activity sparkline bucket count (default 20)
-	BucketWidth   time.Duration // duration per bucket (default 30s)
-	MaxEvents     int           // max recent events to keep (default 6)
-	MaxBoardPosts int           // max swarm board posts to keep (default 3)
-	TailCache     *TailCache    // optional incremental transcript cache
-	StallAfter    time.Duration // optional watchdog stall threshold override
+	BrainDir       string
+	Session        string
+	Workdir        string
+	Role           string        // optional role filter (e.g. "pm", "orchestrator")
+	StrictSession  bool          // when true and Session != "", never fall back to Workdir matching
+	Since          time.Time     // ignore conversations with no activity since this time
+	Now            time.Time     // reference clock (defaults to time.Now())
+	Buckets        int           // activity sparkline bucket count (default 20)
+	BucketWidth    time.Duration // duration per bucket (default 30s)
+	MaxEvents      int           // max recent events to keep (default 6)
+	MaxBoardPosts  int           // max swarm board posts to keep (default 3)
+	TailCache      *TailCache    // optional incremental transcript cache
+	StallAfter     time.Duration // optional watchdog stall threshold override
 	WorkingUserTTL time.Duration // optional TTL for working state after USER_INPUT (default 2m)
 	WorkingToolTTL time.Duration // optional TTL for working state after tool call (default 90s)
-	WaitingTTL    time.Duration // optional TTL for waiting state after PLANNER_RESPONSE (default 15m)
-	Getenv        func(string) string
+	WaitingTTL     time.Duration // optional TTL for waiting state after PLANNER_RESPONSE (default 15m)
+	Getenv         func(string) string
 }
 
 // DefaultBrainDir returns ~/.gemini/antigravity-cli/brain when present,
@@ -1575,7 +1575,7 @@ func resolveDashDualCandidates(workdir, key string, getenv func(string) string, 
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
+	for _, filename := range []string{"bsq.env", ".bsq.env", ".flightdeck.env"} {
 		path := filepath.Join(workdir, filename)
 		if bsqKey != "" && match(readDashEnvFileKey(path, bsqKey)) {
 			return
@@ -1586,8 +1586,8 @@ func resolveDashDualCandidates(workdir, key string, getenv func(string) string, 
 	}
 }
 
-// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 6-tier precedence:
-// explicit (> 0) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogStallAfter.
+// ResolveWatchdogStallAfter resolves the watchdog stall threshold with 7-tier precedence:
+// explicit (> 0) -> BSQ_* env -> FLIGHTDECK_* env -> bsq.env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogStallAfter.
 func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv func(string) string) time.Duration {
 	if explicit > 0 {
 		return explicit
@@ -1603,8 +1603,8 @@ func ResolveWatchdogStallAfter(explicit time.Duration, workdir string, getenv fu
 	return out
 }
 
-// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 6-tier precedence:
-// explicit (non-empty) -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogActiveProcs.
+// ResolveWatchdogActiveProcs resolves the watchdog active-process allowlist with 7-tier precedence:
+// explicit (non-empty) -> BSQ_* env -> FLIGHTDECK_* env -> bsq.env -> .bsq.env -> .flightdeck.env -> DefaultWatchdogActiveProcs.
 func ResolveWatchdogActiveProcs(explicit []string, workdir string, getenv func(string) string) []string {
 	if len(explicit) > 0 {
 		if parsed := ParseActiveProcNames(strings.Join(explicit, ",")); len(parsed) > 0 {
@@ -2012,7 +2012,6 @@ func findDescendantsFromList(rootPID int, all []ProcessInfo) []ProcessInfo {
 	}
 	return descendants
 }
-
 
 type criticVerdictFile struct {
 	TaskID    string    `json:"task_id"`

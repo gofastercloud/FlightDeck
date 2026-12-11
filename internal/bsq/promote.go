@@ -25,7 +25,7 @@ type PromoteOptions struct {
 
 // RunPromote converts a live standalone BS-<repo> (or legacy FD-<repo>) Chief of Staff session into a
 // named tab inside BS-PM-<project> (falling back to a live legacy FD-PM-<project> session if present),
-// persisting FLIGHTDECK_PROJECT=<project> in <repo>/.flightdeck.env, launching BS-PM-<project> if needed
+// persisting FLIGHTDECK_PROJECT=<project> in <repo>/bsq.env (or existing legacy env file), launching BS-PM-<project> if needed
 // (inheriting YOLO), and transferring the live window via Rex `session.transfer_window` without
 // restarting running agents.
 func RunPromote(opts PromoteOptions) (string, error) {
@@ -81,7 +81,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	}
 
 	if workdir == "" {
-		return "", errors.New("working directory could not be determined for .flightdeck.env")
+		return "", errors.New("working directory could not be determined for bsq.env")
 	}
 	absDir, err := filepath.Abs(workdir)
 	if err != nil {
@@ -146,7 +146,7 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	}
 
 	if err := UpsertFlightdeckEnvKey(absDir, "FLIGHTDECK_PROJECT", project); err != nil {
-		return "", fmt.Errorf("update .flightdeck.env: %w", err)
+		return "", fmt.Errorf("update bsq.env: %w", err)
 	}
 
 	yolo := (hasMeta && meta.Yolo) || opts.YOLO || ResolveYOLOEnv(getenv)

@@ -46,7 +46,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		fs := flag.NewFlagSet("grant init-key", flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		keyFlag := fs.String("key", "", "override grant signing key path")
-		workdirFlag := fs.String("workdir", ".", "working directory for .flightdeck.env config resolution")
+		workdirFlag := fs.String("workdir", ".", "working directory for bsq.env config resolution")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
@@ -259,10 +259,10 @@ func canonicaliseGrantCwd(dir string) (string, error) {
 func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *bsq.WorktreeGrant, verifyErr error) int {
 	if jsonOut {
 		payload := struct {
-			Valid     bool                      `json:"valid"`
-			GrantPath string                    `json:"grant_path,omitempty"`
+			Valid     bool               `json:"valid"`
+			GrantPath string             `json:"grant_path,omitempty"`
 			Grant     *bsq.WorktreeGrant `json:"grant,omitempty"`
-			Error     string                    `json:"error,omitempty"`
+			Error     string             `json:"error,omitempty"`
 		}{
 			Valid:     verifyErr == nil,
 			GrantPath: grantPath,

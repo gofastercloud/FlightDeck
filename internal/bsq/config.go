@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	// PrimaryEnvFileName is the canonical visible repository/project environment file name.
+	PrimaryEnvFileName = "bsq.env"
+
 	// EnvFleetAutoWake controls whether `flightdeck fleet send` automatically wakes
 	// idle or waiting target sessions when posting a `[dispatch]` message.
 	EnvFleetAutoWake = "FLIGHTDECK_FLEET_AUTO_WAKE"
@@ -594,40 +597,98 @@ func readEnvFileKey(envPath, key string) string {
 	return ""
 }
 
-// ReadFlightdeckEnvKey reads a KEY=VALUE entry from .flightdeck.env in workdir.
-// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
-// Returns "" if workdir is empty, the file is missing, or the key is absent.
-func ReadFlightdeckEnvKey(workdir, key string) string {
-	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
-		return ""
-	}
-	return readEnvFileKey(filepath.Join(workdir, ".flightdeck.env"), key)
+// RepoEnvFileNames returns the repository environment file names in precedence order:
+// bsq.env > .bsq.env > .flightdeck.env.
+func RepoEnvFileNames() []string {
+	return []string{PrimaryEnvFileName, ".bsq.env", ".flightdeck.env"}
 }
 
-// ReadEnvKeyDual reads a setting from .bsq.env (preferring BSQ_* then FLIGHTDECK_*)
-// and falls back to .flightdeck.env (preferring BSQ_* then FLIGHTDECK_*).
-func ReadEnvKeyDual(workdir, key string) string {
-	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+// ResolveProjectEnvPath resolves the per-project environment file path:
+// $XDG_CONFIG_HOME/bsq/projects/<project>.env when XDG_CONFIG_HOME is non-empty,
+// otherwise <homeDir>/.config/bsq/projects/<project>.env (falling back to $HOME
+// or os.UserHomeDir() when homeDir is empty).
+// Returns "" when project is empty or invalid.
+func ResolveProjectEnvPath(project, homeDir string, getenv func(string) string) string {
+	project = strings.TrimSpace(project)
+	if project == "" || ValidateProjectName(project) != nil {
+		return ""
+	}
+	get := resolveGetenv(getenv)
+	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "bsq", "projects", project+".env")
+	}
+	home := strings.TrimSpace(homeDir)
+	if home == "" {
+		home = strings.TrimSpace(get("HOME"))
+	}
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		home = strings.TrimSpace(home)
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "bsq", "projects", project+".env")
+}
+
+// ReadEnvFileKeyDual reads a setting from an explicit env file path,
+// preferring BSQ_* over FLIGHTDECK_*.
+func ReadEnvFileKeyDual(path, key string) string {
+	path = strings.TrimSpace(path)
+	key = strings.TrimSpace(key)
+	if path == "" || key == "" {
 		return ""
 	}
 	bsqKey, legacyKey := DualEnvKeys(key)
-	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
-		path := filepath.Join(workdir, filename)
-		if bsqKey != "" {
-			if v := readEnvFileKey(path, bsqKey); v != "" {
-				return v
-			}
+	if bsqKey != "" {
+		if v := readEnvFileKey(path, bsqKey); v != "" {
+			return v
 		}
-		if legacyKey != "" {
-			if v := readEnvFileKey(path, legacyKey); v != "" {
-				return v
-			}
+	}
+	if legacyKey != "" {
+		if v := readEnvFileKey(path, legacyKey); v != "" {
+			return v
 		}
 	}
 	return ""
 }
 
-// UpsertFlightdeckEnvKey writes or updates KEY=VALUE in <workdir>/.flightdeck.env,
+// ReadFlightdeckEnvKey reads an exact KEY=VALUE entry from the highest-precedence
+// repository env file in workdir (bsq.env > .bsq.env > .flightdeck.env).
+// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
+// Returns "" if workdir is empty, no env file is present, or the key is absent.
+func ReadFlightdeckEnvKey(workdir, key string) string {
+	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	for _, filename := range RepoEnvFileNames() {
+		if v := readEnvFileKey(filepath.Join(workdir, filename), key); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ReadEnvKeyDual reads a setting from repository env files in precedence order
+// (bsq.env > .bsq.env > .flightdeck.env), preferring BSQ_* then FLIGHTDECK_* within each file.
+func ReadEnvKeyDual(workdir, key string) string {
+	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	for _, filename := range RepoEnvFileNames() {
+		if v := ReadEnvFileKeyDual(filepath.Join(workdir, filename), key); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// UpsertFlightdeckEnvKey writes or updates KEY=VALUE in <workdir>/bsq.env
+// (or the highest-precedence existing .bsq.env/.flightdeck.env when bsq.env is absent),
 // preserving existing keys, comments, export prefixes, and formatting via an atomic write.
 func UpsertFlightdeckEnvKey(workdir, key, value string) error {
 	workdir = strings.TrimSpace(workdir)
@@ -642,7 +703,15 @@ func UpsertFlightdeckEnvKey(workdir, key, value string) error {
 		return fmt.Errorf("invalid env value for %q: contains newline", key)
 	}
 
-	envPath := filepath.Join(workdir, ".flightdeck.env")
+	targetName := PrimaryEnvFileName
+	for _, filename := range RepoEnvFileNames() {
+		candidate := filepath.Join(workdir, filename)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			targetName = filename
+			break
+		}
+	}
+	envPath := filepath.Join(workdir, targetName)
 	raw, err := os.ReadFile(envPath)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read %s: %w", envPath, err)
@@ -708,7 +777,7 @@ func resolveDualCandidates(workdir, key string, getenv func(string) string, matc
 	if strings.TrimSpace(workdir) == "" {
 		return
 	}
-	for _, filename := range []string{".bsq.env", ".flightdeck.env"} {
+	for _, filename := range RepoEnvFileNames() {
 		path := filepath.Join(workdir, filename)
 		if bsqKey != "" && match(readEnvFileKey(path, bsqKey)) {
 			return
@@ -719,8 +788,8 @@ func resolveDualCandidates(workdir, key string, getenv func(string) string, matc
 	}
 }
 
-// ResolveStringConfig resolves a string setting with 6-tier precedence:
-// explicit -> BSQ_* env -> FLIGHTDECK_* env -> .bsq.env (BSQ_* then FLIGHTDECK_*) -> .flightdeck.env (BSQ_* then FLIGHTDECK_*) -> fallback.
+// ResolveStringConfig resolves a string setting with precedence:
+// explicit -> BSQ_* env -> FLIGHTDECK_* env -> bsq.env -> .bsq.env -> .flightdeck.env (BSQ_* then FLIGHTDECK_* per file) -> fallback.
 func ResolveStringConfig(explicit, workdir, key, fallback string, getenv func(string) string) string {
 	if v := strings.TrimSpace(explicit); v != "" {
 		return v
