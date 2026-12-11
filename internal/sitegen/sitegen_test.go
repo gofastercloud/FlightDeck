@@ -84,18 +84,18 @@ func TestRenderMarkdownFeaturesAndXSS(t *testing.T) {
 
 func TestRelativeLinkRewriting(t *testing.T) {
 	docSet := map[string]string{
-		"README.md":             "/docs/",
-		"CONSTITUTION.md":       "/docs/constitution/",
-		"docs/acorns-authoring.md": "/docs/acorns-authoring/",
+		"README.md":                           "/docs/",
+		"CONSTITUTION.md":                     "/docs/constitution/",
+		"docs/acorns-authoring.md":            "/docs/acorns-authoring/",
 		"docs/decisions/adr/ADR-0001-test.md": "/docs/decisions/adr/ADR-0001-test/",
 	}
 	resolver := DefaultLinkResolver(docSet)
 
 	tests := []struct {
-		src      string
-		target   string
-		wantURL  string
-		wantExt  bool
+		src     string
+		target  string
+		wantURL string
+		wantExt bool
 	}{
 		{"docs/acorns-authoring.md", "../CONSTITUTION.md#article-1", "/docs/constitution/#article-1", false},
 		{"docs/decisions/adr/ADR-0001-test.md", "../../acorns-authoring.md", "/docs/acorns-authoring/", false},
@@ -118,6 +118,7 @@ func TestBuildEndToEnd(t *testing.T) {
 
 	// Static site fixtures
 	mustWrite(t, filepath.Join(siteDir, "index.html"), "<!DOCTYPE html><html lang=\"en\"><head><title>Test</title></head><body><main>Hi</main></body></html>")
+	mustWrite(t, filepath.Join(siteDir, "cloud", "index.html"), "<!DOCTYPE html><html lang=\"en\"><head><title>Cloud</title></head><body><main>Private Beta Coming Soon</main></body></html>")
 	mustWrite(t, filepath.Join(siteDir, "CNAME"), "bordersquirrel.io\n")
 	mustWrite(t, filepath.Join(siteDir, "media", "logo.txt"), "ok")
 
@@ -145,6 +146,7 @@ func TestBuildEndToEnd(t *testing.T) {
 
 	expectedFiles := []string{
 		"index.html",
+		"cloud/index.html",
 		"CNAME",
 		"media/logo.txt",
 		"docs/index.html",

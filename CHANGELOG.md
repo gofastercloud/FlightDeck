@@ -5,6 +5,45 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- **Pre-Build Spec Contract Gate (`bsq spec`, `#271`)**:
+  - Added `bsq spec init|check|show|verify-diff` to lock acceptance criteria and owned/denied path globs in `.bsq/spec.json` before builders touch code, binding them mechanically into `bsq grant` and Critic diff verification.
+- **Deterministic AST Repo-Map & Cache-Hit Regression Alerting (`bsq repomap`, `#265`, `#270`, `#285`)**:
+  - Added `bsq repomap` (`--budget`, `--lang`, `--prefix`, `--json`) to emit deterministic AST/symbol repository maps and inject an immutable repo-map prefix with `bsq lsp-first` navigation guidance on `SessionStart` hooks.
+  - Added per-turn prompt-cache hit regression alerting (`BSQ_CACHE_HIT_MIN_PCT`, default `65%`) in `bsq dash` and `bsq stats` once a session establishes a `>= 70%` baseline.
+- **Interactive Code Intelligence (`bsq lsp`, `#227`, `#260`, `#263`)**:
+  - Added pure-stdlib `bsq lsp <def|refs|hover|syms|status|stop>` symbol navigation (`<file>:<line>:<col>`) with warm socket daemons, `--json` output, hardened error handling, and smart `pre-push` test caching.
+- **Golden Benchmark Harness (`bsq eval`, `#284`)**:
+  - Added `bsq eval` (`--json`, `--baseline`, `--save`, `--task`) running a deterministic 5-task golden benchmark harness (`repomap-prefix`, `lsp-navigation`, `transcript-rollup`, `critic-gate`, `acorn-governance`).
+- **Warn-First Rolling Fleet Upgrade (`bsq fleet rollout`, `#282`, `#287`)**:
+  - Added `bsq fleet rollout` (`--target`, `--projects`, `--remote`, `--timeout`, `--dry-run`, `--yes`, `--json`) to warn active project fleets, wait for in-flight builders behind a straight-edge gate, upgrade binaries across local and remote Rex hosts, and verify `bsq doctor` and version parity before posting `[done]`.
+- **Tier 1–4 Acorn Taxonomy & `visual-reviewer` UI Gate (`#230`, `#264`, `#272`, `#274`, `#277`, `#278`)**:
+  - Normalised Acorns into four tiers (`Tier 1: Software Core`, `Tier 2: Business & Product`, `Tier 3: Externals & Publishing`, `Tier 4: Third-Party & Custom`) with `architect` (alias `software-architect`), `web-designer` (aliases `web-agency`, `hostmaster`), and default Tier-1 filtering in `bsq acorn list`.
+  - Added the Tier-1 `visual-reviewer` cartridge and `bsq verify-and-land --visual[=auto|on|off]` headless Playwright UI/UX gate across desktop (`1440x900`) and mobile (`390x844`) viewports.
+- **Per-Acorn Model Defaults & Precedence (`#247`, `#255`, `#267`)**:
+  - Added `models.{cos,cto,worker,critic}` in `acorn.json` resolved in strict 4-tier precedence (`CLI flag → team roster / bsq.env → Acorn manifest → global env / backend default`), with backend gating so Agy Gemini defaults are skipped on `--backend claude` or `acp`, plus `--critic-model`.
+- **30/70 Config-Driven Layouts & Role Visual Badges (`#244`, `#245`, `#259`, `#261`, `#269`)**:
+  - Switched CoS workspaces to a default 30/70 split (`orchestrator` left 30%, `agents` / `prs` / `tests` right 70%) with declarative `.bsq/layout.json` overrides (`repo → user → built-in`) and a redesigned `bsq dash`.
+  - Added colour-coded role badges (`[PM]`, `[CoS]`, `[CTO]`, `[BLDR]`, `[CRITIC]`, `[SME:<acorn>]`) across `bsq dash`, `bsq fleet`, and the Governance PWA.
+- **BorderSquirrel Constitution & Dynamic `/docs/` Generator (`#220`, `#253`, `#257`, `#275`, `#276`)**:
+  - Added `CONSTITUTION.md` codifying core engineering and governance principles, linked from `README.md` and `bordersquirrel.io`.
+  - Added `internal/sitegen` and `cmd/sitegen` to generate the searchable `/docs/` hub (ADRs, SDRs, FRs, NFRs, Constitution, Changelog, and live Acorn cartridge reference) alongside the rebuilt `bordersquirrel.io` site.
+
+### Changed
+- **Sub-Second Incremental `bsq stats` (`#268`, `#288`, `#290`)**:
+  - Added incremental transcript parsing, pre-normalised cached transcript paths, disk-cached worktree discovery, and short-TTL PR rollup caches, bringing warm `bsq stats` runs down to `0.16s`.
+  - Fixed transcript usage attribution, critic record counting, and GraphQL PR fetch formulas.
+- **Governance PWA Polish & Nested Fleet (`#243`, `#254`, `#266`)**:
+  - Polished the Governance PWA with nested project/session fleet views, scoped Stats switcher, mobile navigation, Browse Document race fixes, and nested fleet `BrainDir` discovery.
+
+### Fixed
+- **Zero-Clobber Fleet Auto-Wake (`#258`, `#262`, `#283`, `#291`)**:
+  - Preserved unread board cursors across hooks, enforced leading wake markers, and added a zero-clobber prompt guard with `flock` wake deduplication so auto-wakes never interrupt active user prompts.
+- **Deterministic Triage Clock & Test Hygiene (`#273`, `#286`)**:
+  - Injected a deterministic clock into the `bsq watch` triage approval store and documented environment-guarded `t.Skip` calls across the test suite.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added
