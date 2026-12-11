@@ -1339,8 +1339,9 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	if mergePolicy == "" {
 		mergePolicy = string(MergePolicyAuto)
 	}
+	yolo := ResolveYOLOEnv(env)
 	var policyGuidance string
-	if ResolveYOLOEnv(env) {
+	if yolo {
 		mergePolicy = "yolo"
 		policyGuidance = "YOLO MODE ACTIVE (FLIGHTDECK_YOLO=1): Keep the CoS → CTO → Builders hierarchy (never edit repo files or run builds/tests as CoS) and keep isolated workspace: \"share\" worktrees, feature branches, and `gh pr create` PRs. " +
 			"Relax ceremony: zero escalations, no Escalation Cards, pragmatic PR sizing; instruct `cto` to run a quick local build/test sanity check when a test suite exists, post `Approved by CTO`, and merge verified PRs immediately. " +
@@ -1370,7 +1371,7 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 		)
 	}
 
-	maxBuilders := ResolveInt64Config(0, workdir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, env)
+	maxBuilders := ResolveMaxParallelBuilders(0, workdir, yolo, env)
 	builderCapDirective := fmt.Sprintf(" Max parallel builders (%s): %d.", EnvMaxParallelBuilders, maxBuilders)
 
 	msg := fmt.Sprintf(

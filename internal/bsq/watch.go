@@ -943,15 +943,7 @@ type ghCLIWatchSource struct {
 }
 
 func (s *ghCLIWatchSource) runGH(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	if s.workdir != "" {
-		cmd.Dir = s.workdir
-	}
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("gh %s: %w", strings.Join(args, " "), err)
-	}
-	return out, nil
+	return RunGHOutput(ctx, GHExecOptions{Workdir: s.workdir}, args...)
 }
 
 func (s *ghCLIWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]PRItem, error) {

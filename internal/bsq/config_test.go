@@ -1388,3 +1388,51 @@ func TestResolveProjectEnvPath(t *testing.T) {
 		}
 	})
 }
+
+func TestResolveMaxParallelBuilders(t *testing.T) {
+	emptyEnv := func(string) string { return "" }
+
+	t.Run("non-YOLO default is 2", func(t *testing.T) {
+		if got := ResolveMaxParallelBuilders(0, t.TempDir(), false, emptyEnv); got != 2 {
+			t.Fatalf("got %d, want 2", got)
+		}
+	})
+
+	t.Run("YOLO default is 6", func(t *testing.T) {
+		if got := ResolveMaxParallelBuilders(0, t.TempDir(), true, emptyEnv); got != 6 {
+			t.Fatalf("got %d, want 6", got)
+		}
+	})
+
+	t.Run("explicit override beats YOLO default", func(t *testing.T) {
+		if got := ResolveMaxParallelBuilders(4, t.TempDir(), true, emptyEnv); got != 4 {
+			t.Fatalf("got %d, want 4", got)
+		}
+	})
+
+	t.Run("env override beats bsq.env and YOLO default", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_MAX_PARALLEL_BUILDERS=3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env := func(k string) string {
+			if k == "BSQ_MAX_PARALLEL_BUILDERS" {
+				return "5"
+			}
+			return ""
+		}
+		if got := ResolveMaxParallelBuilders(0, dir, true, env); got != 5 {
+			t.Fatalf("got %d, want 5", got)
+		}
+	})
+
+	t.Run("bsq.env override beats YOLO default", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_MAX_PARALLEL_BUILDERS=3\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := ResolveMaxParallelBuilders(0, dir, true, emptyEnv); got != 3 {
+			t.Fatalf("got %d, want 3", got)
+		}
+	})
+}

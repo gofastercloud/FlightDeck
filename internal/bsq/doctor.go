@@ -179,8 +179,10 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, checkBinary("rex", lookPath))
 		results = append(results, checkBinary("claude", lookPath))
 		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
-		results = append(results, checkGHAuth(lookPath, runCmd))
-		results = append(results, checkGHApp(home, xdgConfigHome, getenv))
+		ghAppRes := checkGHApp(home, xdgConfigHome, getenv)
+		ghAppHealthy := ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")
+		results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy))
+		results = append(results, ghAppRes)
 		settingsRes, hookBin := checkClaudeSettingsJSON(home, checkExec)
 		results = append(results, settingsRes)
 		results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
@@ -201,8 +203,10 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results := make([]CheckResult, 0, 14)
 	results = append(results, checkBinary("rex", lookPath))
 	results = append(results, checkBinary("agy", lookPath))
-	results = append(results, checkGHAuth(lookPath, runCmd))
-	results = append(results, checkGHApp(home, xdgConfigHome, getenv))
+	ghAppRes := checkGHApp(home, xdgConfigHome, getenv)
+	ghAppHealthy := ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")
+	results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy))
+	results = append(results, ghAppRes)
 	hooksRes, hookBin := checkHooksJSON(home, checkExec)
 	results = append(results, hooksRes)
 	results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
@@ -646,12 +650,15 @@ func checkBinary(name string, lookPath func(string) (string, error)) CheckResult
 	return CheckResult{Name: name, Status: CheckPass, Detail: path}
 }
 
-func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error)) CheckResult {
+func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error), ghAppHealthy bool) CheckResult {
 	if _, err := lookPath("gh"); err != nil {
 		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: "gh not found in PATH"}
 	}
 	out, err := runCmd("gh", "auth", "status")
 	if err != nil {
+		if ghAppHealthy {
+			return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional (authenticated via GitHub App)"}
+		}
 		detail := strings.TrimSpace(string(out))
 		if detail == "" {
 			detail = err.Error()

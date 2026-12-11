@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sort"
 	"strconv"
@@ -88,14 +87,9 @@ func DefaultIssueFetcher(repo string) ([]IssueItem, error) {
 }
 
 func fetchIssueList(args ...string) ([]IssueItem, error) {
-	cmd := exec.Command("gh", args...)
-	out, err := cmd.CombinedOutput()
+	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, err
 	}
 	var items []IssueItem
 	if len(strings.TrimSpace(string(out))) == 0 {

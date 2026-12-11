@@ -125,6 +125,8 @@ const (
 	EnvMaxParallelBuilders = "FLIGHTDECK_MAX_PARALLEL_BUILDERS"
 	// DefaultMaxParallelBuilders is the default maximum parallel builders.
 	DefaultMaxParallelBuilders int64 = 2
+	// DefaultYOLOMaxParallelBuilders is the default maximum parallel builders in YOLO mode.
+	DefaultYOLOMaxParallelBuilders int64 = 6
 
 	// EnvRetroLast configures the default number of recent sessions included in fleet retro.
 	EnvRetroLast = "FLIGHTDECK_RETRO_LAST"
@@ -849,6 +851,17 @@ func ResolveInt64Config(explicit int64, workdir, key string, fallback int64, get
 		return false
 	})
 	return out
+}
+
+// ResolveMaxParallelBuilders resolves the maximum parallel builder limit with
+// precedence: explicit (> 0) > BSQ_MAX_PARALLEL_BUILDERS / FLIGHTDECK_MAX_PARALLEL_BUILDERS
+// env > bsq.env/.bsq.env/.flightdeck.env > default (6 when yolo is true, else 2).
+func ResolveMaxParallelBuilders(explicit int64, workdir string, yolo bool, getenv func(string) string) int64 {
+	fallback := DefaultMaxParallelBuilders
+	if yolo {
+		fallback = DefaultYOLOMaxParallelBuilders
+	}
+	return ResolveInt64Config(explicit, workdir, EnvMaxParallelBuilders, fallback, getenv)
 }
 
 // ResolveNonNegativeInt64Config resolves a non-negative (>= 0) int64 setting with 6-tier precedence:

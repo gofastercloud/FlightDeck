@@ -3,6 +3,8 @@ package bsq
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -421,5 +423,30 @@ func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
 	}
 	if !receipt.Merged || len(gh.mergeCalls) != 1 || gh.mergeCalls[0].ApprovedBy != "Alice <alice@acme.io>" {
 		t.Fatalf("expected ApprovedBy propagated to MergePR, got %+v", gh.mergeCalls)
+	}
+}
+
+func TestDefaultViewPRMetadataIgnoresStderrHints(t *testing.T) {
+	binDir := t.TempDir()
+	ghScript := filepath.Join(binDir, "gh")
+	body := `#!/bin/sh
+echo "hint: some stderr warning from gh" >&2
+echo '{"number":204,"title":"Test PR","headRefName":"feat/test","headRefOid":"abc123","baseRefName":"main","state":"OPEN","url":"https://github.com/org/repo/pull/204"}'
+`
+	if err := os.WriteFile(ghScript, []byte(body), 0o755); err != nil {
+		t.Fatalf("write fake gh: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FLIGHTDECK_GH_APP_ID", "")
+	t.Setenv("BSQ_GH_APP_ID", "")
+
+	meta, err := DefaultViewPRMetadata(context.Background(), t.TempDir(), 204)
+	if err != nil {
+		t.Fatalf("DefaultViewPRMetadata failed: %v", err)
+	}
+	if meta.Number != 204 || meta.HeadRefOid != "abc123" || meta.HeadRefName != "feat/test" {
+		t.Fatalf("unexpected PR metadata: %+v", meta)
 	}
 }

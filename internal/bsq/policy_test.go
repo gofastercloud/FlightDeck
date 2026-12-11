@@ -214,6 +214,8 @@ func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
 		"cp -t " + outside + " internal/bsq/a.go",
 		"mv --target-directory=.github/workflows internal/bsq/a.go",
 		"gh pr merge 12",
+		"bsq gh pr merge 12",
+		"flightdeck gh pr merge 12",
 		"git push origin main",
 		"git push --force origin feat/x",
 		"git reset --hard HEAD~1",
@@ -332,6 +334,9 @@ func TestPolicyRoleMatrixPMCoSCriticCTO(t *testing.T) {
 	}
 	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: MergePolicyHumanApproval, ToolName: "run_command", Args: map[string]any{"CommandLine": "gh pr merge 42 --squash"}}); dec.Allowed {
 		t.Fatal("cto gh pr merge under human-approval must be denied")
+	}
+	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: MergePolicyHumanApproval, ToolName: "run_command", Args: map[string]any{"CommandLine": "bsq gh pr merge 42 --squash"}}); dec.Allowed {
+		t.Fatal("cto bsq gh pr merge under human-approval must be denied")
 	}
 
 	// FailClosed denies everything.
@@ -478,6 +483,7 @@ func TestPolicyPM_IssuesLabelsMilestonesAndHardDenies(t *testing.T) {
 
 	deniedShell := []string{
 		`gh pr merge 78 --squash`,
+		`bsq gh pr merge 78 --squash`,
 		`gh pr create --title "PM PR"`,
 		`gh pr close 78`,
 		`gh repo delete org/repo`,

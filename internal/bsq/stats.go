@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -968,17 +967,12 @@ func ghDoJSON(ctx context.Context, client *http.Client, tokens TokenProvider, ba
 }
 
 func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string) ([]StatsPR, error) {
-	cmd := exec.CommandContext(ctx,
-		"gh", "pr", "list", "-R", fullRepo, "--state", "all", "--limit", "100",
+	out, err := RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}},
+		"pr", "list", "-R", fullRepo, "--state", "all", "--limit", "100",
 		"--json", "number,title,additions,deletions,author,state,createdAt,mergedAt,closedAt",
 	)
-	out, err := cmd.CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("%s", msg)
+		return nil, err
 	}
 	if len(strings.TrimSpace(string(out))) == 0 {
 		return nil, nil

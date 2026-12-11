@@ -488,11 +488,9 @@ func ListIssueTimelineViaGHCLI(ctx context.Context, workdir, owner, repo string,
 	for page := 1; page <= ghClientMaxTimelinePages; page++ {
 		endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
 			url.PathEscape(owner), url.PathEscape(repo), number, page)
-		cmd := exec.CommandContext(ctx, "gh", "api", "-H", "Accept: "+ghClientAcceptHeader, endpoint)
-		if strings.TrimSpace(workdir) != "" {
-			cmd.Dir = workdir
-		}
-		out, err := cmd.Output()
+		out, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Repos: []string{owner + "/" + repo}},
+			"api", "-H", "Accept: "+ghClientAcceptHeader, endpoint,
+		)
 		if err != nil {
 			return nil, fmt.Errorf("gh api %s: %w", endpoint, err)
 		}
