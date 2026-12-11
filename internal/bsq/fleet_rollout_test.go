@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -385,5 +388,137 @@ func TestParseCSVList(t *testing.T) {
 	}
 	if got := ParseCSVList("   "); got != nil {
 		t.Fatalf("ParseCSVList(blank) = %v, want nil", got)
+	}
+}
+
+func TestFleetRolloutRemoteResolvesLiveSessionInsteadOfFallback(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		lsJSON      string
+		wantSession string
+	}{
+		{
+			name:        "prefers BS-* managed session",
+			lsJSON:      `{"sessions":[{"session_id":"s1","label":"devops"},{"session_id":"s2","label":"BS-App"}]}`,
+			wantSession: "BS-App",
+		},
+		{
+			name:        "falls back to first live non-BS session",
+			lsJSON:      `{"sessions":[{"session_id":"s1","label":"devops"}]}`,
+			wantSession: "devops",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var runSessions []string
+			var runCommands []string
+			runner := &mockRexRunner{}
+			runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+				if slices.Contains(args, "_fd_rpc") {
+					t.Fatalf("must never fall back to _fd_rpc, got args: %v", args)
+				}
+				switch {
+				case slices.Contains(args, "ls"):
+					return []byte(tc.lsJSON), nil
+				case slices.Contains(args, "run"):
+					script := args[len(args)-1]
+					if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+						return nil, nil
+					}
+					for i := 0; i+1 < len(args); i++ {
+						if args[i] == "-s" {
+							runSessions = append(runSessions, args[i+1])
+							break
+						}
+					}
+					runCommands = append(runCommands, script)
+					return []byte("blk_rollout_1\n"), nil
+				case slices.Contains(args, "cp"):
+					dst := args[len(args)-1]
+					if err := os.WriteFile(dst, []byte("v1.4.0\n"), 0o600); err != nil {
+						return nil, err
+					}
+					return nil, nil
+				default:
+					return nil, fmt.Errorf("unexpected rex args: %v", args)
+				}
+			}
+
+			client := NewRexRemoteClient(RexRemoteOptions{
+				Runner: runner,
+				IDGen:  func() string { return "roll1" },
+				Sleep:  func(context.Context, time.Duration) error { return nil },
+			})
+
+			ctx := context.Background()
+			if err := upgradeRemoteWithClient(ctx, client, "remote-host", "v1.4.0"); err != nil {
+				t.Fatalf("upgradeRemoteWithClient: %v", err)
+			}
+			if err := downProjectWithClient(ctx, client, "remote-host", "proj-alpha"); err != nil {
+				t.Fatalf("downProjectWithClient: %v", err)
+			}
+			if err := upProjectWithClient(ctx, client, "remote-host", "proj-alpha", "/srv/alpha", nil); err != nil {
+				t.Fatalf("upProjectWithClient: %v", err)
+			}
+			ver, err := remoteVersionWithClient(ctx, client, "remote-host")
+			if err != nil {
+				t.Fatalf("remoteVersionWithClient: %v", err)
+			}
+			if ver != "v1.4.0" {
+				t.Fatalf("remoteVersionWithClient = %q, want %q", ver, "v1.4.0")
+			}
+
+			if len(runSessions) != 4 {
+				t.Fatalf("expected 4 remote run calls, got %d (%v)", len(runSessions), runSessions)
+			}
+			for i, sess := range runSessions {
+				if sess != tc.wantSession {
+					t.Errorf("run %d targeted session %q, want %q", i, sess, tc.wantSession)
+				}
+			}
+			wantSubs := []string{"bsq upgrade", "bsq down --project", "bsq up --project", "bsq version"}
+			for i, sub := range wantSubs {
+				if !strings.Contains(runCommands[i], sub) {
+					t.Errorf("run %d script missing %q: %s", i, sub, runCommands[i])
+				}
+			}
+		})
+	}
+}
+
+func TestFleetRolloutRemoteErrorsWithoutLiveSession(t *testing.T) {
+	t.Parallel()
+
+	runner := &mockRexRunner{}
+	runner.handler = func(_ context.Context, args []string) ([]byte, error) {
+		if slices.Contains(args, "ls") {
+			return []byte(`{"sessions":[]}`), nil
+		}
+		t.Fatalf("expected no rex command beyond ls when no live session exists, got %v", args)
+		return nil, nil
+	}
+
+	client := NewRexRemoteClient(RexRemoteOptions{Runner: runner})
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		name string
+		fn   func() error
+	}{
+		{name: "upgrade", fn: func() error { return upgradeRemoteWithClient(ctx, client, "remote-host", "v1.4.0") }},
+		{name: "down", fn: func() error { return downProjectWithClient(ctx, client, "remote-host", "proj-alpha") }},
+		{name: "up", fn: func() error { return upProjectWithClient(ctx, client, "remote-host", "proj-alpha", "/srv/alpha", nil) }},
+		{name: "version", fn: func() error { _, err := remoteVersionWithClient(ctx, client, "remote-host"); return err }},
+	} {
+		err := tc.fn()
+		if err == nil || !strings.Contains(err.Error(), "no live Rex session found on remote-host") {
+			t.Fatalf("%s: expected clear no-live-session error, got %v", tc.name, err)
+		}
 	}
 }

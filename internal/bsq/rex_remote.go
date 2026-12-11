@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const defaultRexFallbackSession = "_fd_rpc"
+const defaultRexFallbackSession = "default"
 
 var fallbackRPCIDSeq atomic.Uint64
 
@@ -115,6 +115,61 @@ func NewRexRemoteClient(opts RexRemoteOptions) *RexRemoteClient {
 	}
 }
 
+// ResolveLiveSession queries `rex -S <host> ls --json` and returns a live target
+// session on host, preferring any managed `BS-*` session and otherwise falling back
+// to the first live session. Returns a clear error when no live session exists.
+func (c *RexRemoteClient) ResolveLiveSession(ctx context.Context, host string) (string, error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", fmt.Errorf("rex remote: host is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := c.cfg.Timeout
+	if timeout <= 0 {
+		timeout = DefaultRexTimeout
+	}
+	lsCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	lsOut, err := c.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"})
+	if err != nil {
+		return "", fmt.Errorf("rex -S %s ls --json failed: %w", host, formatRexCmdErr(err, lsOut))
+	}
+	session := selectLiveRemoteSession(lsOut)
+	if session == "" {
+		return "", fmt.Errorf("no live Rex session found on %s (start one with `rex -S %s new` or `bsq up`)", host, host)
+	}
+	return session, nil
+}
+
+func selectLiveRemoteSession(lsOut []byte) string {
+	var resp struct {
+		Sessions []RexSessionInfo `json:"sessions"`
+	}
+	if err := json.Unmarshal(lsOut, &resp); err != nil {
+		return ""
+	}
+	var fallback string
+	for _, s := range resp.Sessions {
+		name := strings.TrimSpace(s.Label)
+		if name == "" {
+			name = strings.TrimSpace(s.SessionID)
+		}
+		if name == "" {
+			continue
+		}
+		if IsManagedSessionName(name) {
+			return name
+		}
+		if fallback == "" {
+			fallback = name
+		}
+	}
+	return fallback
+}
+
 // RemoteRunRequest describes a remote POSIX shell command to run via `rex run --wait`.
 type RemoteRunRequest struct {
 	Session         string
@@ -172,7 +227,10 @@ func (c *RexRemoteClient) Run(ctx context.Context, host string, req RemoteRunReq
 
 	session := strings.TrimSpace(req.Session)
 	if session == "" {
-		session = c.cfg.FallbackSession
+		session = strings.TrimSpace(c.cfg.FallbackSession)
+	}
+	if session == "" {
+		session = defaultRexFallbackSession
 	}
 
 	start := c.now()
