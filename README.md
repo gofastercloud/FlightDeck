@@ -35,9 +35,17 @@ BorderSquirrel keeps orchestration strictly to **two management tiers** plus eph
 
 For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator (`BS-PM-<project>`) backed by an append-only **Hidden Fleet Board**:
 
-- **Pure PM Mode (`bsq up --pm --project <X>`):** Launches a 4-pane `BS-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` defaulting to `bsq issues --project <X> --all-repos` with `repo#N` badges). Pure PM coordinates across project sessions via `bsq fleet` and enforces per-repo issue sovereignty (`gh issue ... -R <owner>/<repo>`) with a hard mixed-visibility privacy guardrail (`bsq doctor` checks this too) — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
-- **Multi-Tab Project Sessions:** Running `bsq up --project <X>` on a Rex host where `BS-PM-<X>` (or legacy `FD-PM-<X>`) is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `BS-PM-<X>` (pass `--standalone` or set `BSQ_STANDALONE=1` / `FLIGHTDECK_STANDALONE=1` for a separate `BS-<repo>` session).
-- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session BS-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `BS-PM-<X>` if needed, and move the live window into `BS-PM-<X>` as a `<repo>` tab with zero agent restarts (legacy `FD-*` / `FD-PM-*` sessions remain fully supported).
+- **Pure PM Mode by Default (`bsq up`):** `bsq up` defaults to `--pm=true`, launching a 4-pane `BS-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` defaulting to `bsq issues --project <X> --all-repos` with `repo#N` badges) plus any `always_on` team tabs. If `--project` is omitted, `<project>` is resolved from `BSQ_PROJECT` / `bsq.env` or derived from the working directory name. Pass `--standalone` or `--pm=false` (or set `BSQ_UP_STANDALONE=true` in env / `bsq.env`) to opt out into a standalone `BS-<repo>` CoS session. Pure PM coordinates across project sessions via `bsq fleet` and enforces per-repo issue sovereignty (`gh issue ... -R <owner>/<repo>`) with a hard mixed-visibility privacy guardrail (`bsq doctor` checks this too) — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
+- **Codified Project Team Roster & On-Demand Specialists (`~/.config/bsq/projects/<project>.env`):** Define project-wide defaults (`BSQ_COS_MODEL`, `BSQ_CTO_MODEL`, `BSQ_WORKER_MODEL`, `BSQ_BACKEND`, `BSQ_MERGE_POLICY`, `BSQ_YOLO`, `BSQ_ORG_PACK_DIR`) and ordered `BSQ_TEAM_<N>` tabs (`mode=always_on|on_demand`, `dir`, `acorn`, and per-tab overrides). Default `bsq up` starts `always_on` tabs only; summon `on_demand` specialists anytime with `bsq up --member <name>`:
+  ```dotenv
+  BSQ_TEAM_1='name=app dir=~/src/my-app mode=always_on'
+  BSQ_TEAM_2='name=architect dir=~/src/my-app acorn=software-architect mode=on_demand'
+  BSQ_TEAM_3='name=security dir=~/src/my-app acorn=threat-model mode=on_demand'
+  BSQ_TEAM_4='name=docs dir=~/src/my-app acorn=press mode=on_demand'
+  ```
+- **Idempotent Restore & Safe Pane Refresh (`bsq up --refresh`):** Re-running `bsq up` while `BS-PM-<project>` is live skips already-live tabs with zero disruption to active agents and restores any missing `always_on` tabs in roster order. Pass `--refresh` (or upgrade `bsq`, which detects binary version changes via `SessionMeta`) to safely bounce only non-agent TUI panes (`fleet`, `prs`, `issues`, `agents`, `tests`) — `orchestrator` panes are never touched.
+- **Multi-Tab Project Sessions:** Running `bsq up --pm=false --standalone=false --project <X>` on a Rex host where `BS-PM-<X>` (or legacy `FD-PM-<X>`) is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `BS-PM-<X>`.
+- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session BS-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `BSQ_PROJECT=<X>` in `bsq.env`, launch `BS-PM-<X>` if needed, and move the live window into `BS-PM-<X>` as a `<repo>` tab with zero agent restarts (legacy `FD-*` / `FD-PM-*` sessions remain fully supported).
 - **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` (falling back to legacy `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` if present) with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
 - **Cross-Project Retro (`bsq retro` / `bsq fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
 - **Executive Summary & Scoped Stats (`bsq summary` & `bsq stats`):**
@@ -174,12 +182,14 @@ git config core.hooksPath .githooks
 
 ```bash
 # Workspaces & Projects
-bsq up [WORKDIR] [OWNER/REPO...]
-bsq up --merge-policy ci-green       # auto | ci-green | human-approval
-bsq up --yolo                         # auto-approve, fast PRs, zero escalations
-bsq up --pm --project myproj          # 4-pane Pure PM workspace
-bsq up --project myproj               # add <repo> tab to live BS-PM-myproj (or --standalone)
-bsq promote --project myproj          # move live BS-<repo> into BS-PM-myproj as a tab
+bsq up [WORKDIR] [OWNER/REPO...]          # default: BS-PM-<project> + always_on team tabs
+bsq up --standalone                       # standalone 4-pane BS-<repo> CoS session (or --pm=false)
+bsq up --member architect                 # summon an on_demand team specialist into BS-PM-<project>
+bsq up --refresh                          # safely bounce non-agent TUI panes (never orchestrator)
+bsq up --merge-policy ci-green            # auto | ci-green | human-approval
+bsq up --yolo                             # auto-approve, fast PRs, zero escalations
+bsq up --pm=false --standalone=false --project myproj  # add <repo> tab to live BS-PM-myproj
+bsq promote --project myproj              # move live BS-<repo> into BS-PM-myproj as a tab
 
 # Fleet, Panes & Diagnostics
 bsq ls [--project myproj]
@@ -216,8 +226,9 @@ All BorderSquirrel configuration resolves in one order:
 
 1. **CLI flag** (e.g. `--merge-policy`, `--yolo`, `--project`)
 2. **Environment variable** (`BSQ_*` with automatic fallback to `FLIGHTDECK_*`)
-3. **Per-repo `.bsq.env` / `.flightdeck.env`** (key=value in the repository root)
-4. **Documented default** (defined in `internal/bsq/config.go`)
+3. **Per-repo `bsq.env`** (precedence: `bsq.env` > `.bsq.env` > `.flightdeck.env` in the repository root)
+4. **Per-project `~/.config/bsq/projects/<project>.env`** (project-wide defaults and `BSQ_TEAM_<N>` roster)
+5. **Documented default** (defined in `internal/bsq/config.go`)
 
 Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 

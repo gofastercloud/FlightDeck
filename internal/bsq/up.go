@@ -152,41 +152,45 @@ func (r *rexUpRunner) KillSession(session string) error {
 
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
-	Session             string
-	Project             string
-	Role                string
-	PM                  bool
-	Standalone          bool
-	Force               bool
-	Workdir             string
-	Repos               []string
-	Backend             Backend
-	MergePolicy         MergePolicy
-	YOLO                bool
-	CosModel            string
-	CtoModel            string
-	WorkerModel         string
-	TestCmd             string
-	BlinktAddr          string
-	SelfBin             string
-	MaxParallelBuilders int
-	OrgPackDir          string
-	Acorn               string
-	RunID               string
-	PortLease           *PortLease
-	ScratchRoot         string
+	Session               string
+	Project               string
+	Role                  string
+	PM                    bool
+	Standalone            bool
+	Force                 bool
+	Refresh               bool
+	Member                string
+	BinaryVersion         string
+	Workdir               string
+	Repos                 []string
+	Backend               Backend
+	MergePolicy           MergePolicy
+	YOLO                  bool
+	CosModel              string
+	CtoModel              string
+	WorkerModel           string
+	TestCmd               string
+	BlinktAddr            string
+	SelfBin               string
+	MaxParallelBuilders   int
+	OrgPackDir            string
+	Acorn                 string
+	RunID                 string
+	PortLease             *PortLease
+	ScratchRoot           string
 	StateDir              string
 	HomeDir               string
 	Runner                UpRunner
+	ResetRunner           ResetRunner
 	RepoVisibilityFetcher RepoVisibilityFetcher
-	Getenv              func(string) string
-	LookPath            func(string) (string, error)
-	IsTTY               func() bool
-	Stdin               io.Reader
-	Stdout              io.Writer
-	Stderr              io.Writer
-	InstallBackend      func(selfBin string, backend Backend) error
-	loadedAcorn         *acorn.Acorn
+	Getenv                func(string) string
+	LookPath              func(string) (string, error)
+	IsTTY                 func() bool
+	Stdin                 io.Reader
+	Stdout                io.Writer
+	Stderr                io.Writer
+	InstallBackend        func(selfBin string, backend Backend) error
+	loadedAcorn           *acorn.Acorn
 }
 
 // BackendDetectOptions configures ResolveUpBackend for testable backend
@@ -547,8 +551,9 @@ func hasRexSession(sessions []RexSessionInfo, label string) bool {
 
 // BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
 // for the 4-pane FlightDeck workspace:
-//   Left  (45%): orchestrator (Chief of Staff)
-//   Right (55%): agents (50%) / prs (25%) / tests (25%)
+//
+//	Left  (45%): orchestrator (Chief of Staff)
+//	Right (55%): agents (50%) / prs (25%) / tests (25%)
 func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath string, backend Backend, mergePolicy MergePolicy) RexSessionCreateRequest {
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = MergePolicyAuto
@@ -764,14 +769,48 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 }
 
 // RunUp idempotently launches the 4-pane Chief of Staff Rex workspace:
-//   Left  (45%): orchestrator (Chief of Staff, Neon)
-//   Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
+//
+//	Left  (45%): orchestrator (Chief of Staff, Neon)
+//	Right (55%): agents (50%, flightdeck dash) / prs (25%, flightdeck prs) / tests (25%, flightdeck tests)
 func RunUp(opts UpOptions) error {
 	getenv := resolveGetenv(opts.Getenv)
 	stdout := opts.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
 	}
+	if strings.TrimSpace(opts.Member) != "" {
+		if opts.Standalone {
+			return errors.New("cannot combine --member with --standalone")
+		}
+		opts.PM = true
+	}
+	if err := ValidateProjectName(opts.Project); err != nil {
+		return err
+	}
+
+	absDir, err := filepath.Abs(opts.Workdir)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(absDir); err != nil || !info.IsDir() {
+		return fmt.Errorf("working directory does not exist: %s", absDir)
+	}
+
+	if opts.PM {
+		if strings.TrimSpace(opts.Project) == "" {
+			resolvedProj, err := ResolveProject("", absDir, getenv)
+			if err != nil {
+				return err
+			}
+			opts.Project = resolvedProj
+		}
+		if strings.TrimSpace(opts.Project) == "" {
+			opts.Project = DeriveDefaultProjectName(absDir)
+		}
+		opts.Role = "pm"
+	}
+
+	opts = applyProjectEnvDefaults(opts, absDir, getenv)
 	mergePolicy, err := ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
 		return err
@@ -779,22 +818,29 @@ func RunUp(opts UpOptions) error {
 	if err := ValidateMergePolicyYOLO(mergePolicy, opts.YOLO); err != nil {
 		return err
 	}
-	if err := ValidateProjectName(opts.Project); err != nil {
-		return err
-	}
+	opts.MergePolicy = mergePolicy
+
+	var roster TeamRoster
+	var summonedMember TeamMember
 	if opts.PM {
-		if strings.TrimSpace(opts.Project) == "" {
-			resolvedProj, err := ResolveProject("", opts.Workdir, getenv)
+		roster, err = LoadTeamRoster(TeamLoadOptions{
+			Project:    opts.Project,
+			Workdir:    absDir,
+			OrgPackDir: opts.OrgPackDir,
+			HomeDir:    opts.HomeDir,
+			Getenv:     getenv,
+		})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(opts.Member) != "" {
+			summonedMember, _, err = PlanMemberSummon(roster, opts.Member, nil)
 			if err != nil {
 				return err
 			}
-			opts.Project = resolvedProj
 		}
-		if strings.TrimSpace(opts.Project) == "" {
-			return errors.New("--pm requires a non-empty project (--project, FLIGHTDECK_PROJECT, or .flightdeck.env)")
-		}
-		opts.Role = "pm"
 	}
+
 	backend, err := ResolveUpBackend(BackendDetectOptions{
 		Explicit: string(opts.Backend),
 		Getenv:   getenv,
@@ -825,14 +871,6 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	absDir, err := filepath.Abs(opts.Workdir)
-	if err != nil {
-		return err
-	}
-	if info, err := os.Stat(absDir); err != nil || !info.IsDir() {
-		return fmt.Errorf("working directory does not exist: %s", absDir)
-	}
-
 	runner := opts.Runner
 	if runner == nil {
 		runner = &rexUpRunner{}
@@ -841,6 +879,15 @@ func RunUp(opts UpOptions) error {
 	if stateDir == "" {
 		stateDir = SessionMetaDir()
 	}
+	selfBin := opts.SelfBin
+	if selfBin == "" {
+		if exe, err := os.Executable(); err == nil {
+			selfBin = exe
+		} else {
+			selfBin = "flightdeck"
+		}
+	}
+	opts.MaxParallelBuilders = int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, getenv))
 
 	var session string
 	if opts.PM {
@@ -885,7 +932,39 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
+	if opts.PM && hasRexSession(sessions, session) {
+		return reconcileLivePMSession(opts, session, absDir, selfBin, stateDir, backend, roster, summonedMember, runner, stdout, getenv)
+	}
+
 	if !useNewTab && hasRexSession(sessions, session) {
+		metaMap := ReadSessionMetaDir(stateDir)
+		existingMeta, hasMeta := metaMap[session]
+		versionChanged := hasMeta && existingMeta.BinaryVersion != "" && opts.BinaryVersion != "" && existingMeta.BinaryVersion != opts.BinaryVersion
+		if opts.Refresh || versionChanged {
+			view, viewErr := runner.SessionView(session)
+			if viewErr != nil || view.SessionID == "" {
+				return fmt.Errorf("inspect live session %q for refresh: %w", session, viewErr)
+			}
+			refreshed, err := refreshNonAgentPanes(view, session, absDir, TeamRoster{}, metaMap, opts, stateDir, selfBin, getenv)
+			if err != nil {
+				return err
+			}
+			if opts.BinaryVersion != "" {
+				if !hasMeta {
+					existingMeta = SessionMeta{
+						Session:   session,
+						Project:   opts.Project,
+						Role:      "orchestrator",
+						Workspace: absDir,
+					}
+				}
+				existingMeta.BinaryVersion = opts.BinaryVersion
+				existingMeta.UpdatedAt = time.Now().UTC()
+				_ = writeSessionMetaToDir(stateDir, existingMeta)
+			}
+			_, _ = fmt.Fprintf(stdout, "Refreshed %d non-agent pane(s) in session %q.\n", refreshed, session)
+			return nil
+		}
 		fmt.Printf("Rex session %q already exists. Attach in Rex or kill it with: rex kill %s\n", session, session)
 		return nil
 	}
@@ -893,15 +972,6 @@ func RunUp(opts UpOptions) error {
 	if opts.PM {
 		if err := CheckSinglePMGuardrail(opts.Project, opts.Force, FleetOptions{Project: opts.Project, StateDir: stateDir, LocalOnly: opts.Runner != nil}, os.Stderr); err != nil {
 			return err
-		}
-	}
-
-	selfBin := opts.SelfBin
-	if selfBin == "" {
-		if exe, err := os.Executable(); err == nil {
-			selfBin = exe
-		} else {
-			selfBin = "flightdeck"
 		}
 	}
 
@@ -919,8 +989,7 @@ func RunUp(opts UpOptions) error {
 		workerModel = defWorker
 	}
 
-	maxParallelBuilders := int(ResolveInt64Config(int64(opts.MaxParallelBuilders), absDir, EnvMaxParallelBuilders, DefaultMaxParallelBuilders, getenv))
-	opts.MaxParallelBuilders = maxParallelBuilders
+	maxParallelBuilders := opts.MaxParallelBuilders
 
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir != "" {
@@ -1077,6 +1146,7 @@ func RunUp(opts UpOptions) error {
 			WorkerModel:         workerModel,
 			MergePolicy:         string(mergePolicy),
 			MaxParallelBuilders: maxParallelBuilders,
+			BinaryVersion:       opts.BinaryVersion,
 			UpdatedAt:           time.Now().UTC(),
 		})
 		fmt.Printf("Tab %q (%s) added to PM session %q (%s): [orchestrator | agents / prs / tests]\n", windowName, newWinResp.WindowID, pmSession, pmView.SessionID)
@@ -1113,15 +1183,406 @@ func RunUp(opts UpOptions) error {
 		WorkerModel:         workerModel,
 		MergePolicy:         string(mergePolicy),
 		MaxParallelBuilders: maxParallelBuilders,
+		BinaryVersion:       opts.BinaryVersion,
 		UpdatedAt:           time.Now().UTC(),
 	})
 
 	if opts.PM {
 		fmt.Printf("PM session %q (%s) ready for project %q: [orchestrator (pm) | fleet / prs]\n", session, sid, opts.Project)
+		pmView := rexViewResponse{SessionID: sid}
+		if strings.TrimSpace(opts.Member) != "" {
+			if err := createTeamTab(summonedMember, opts, session, pmView, selfBin, stateDir, backend, runner, true, getenv); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(stdout, "Member tab %q added to PM session %q.\n", summonedMember.Name, session)
+		} else if len(roster.Members) > 0 {
+			plan := PlanTabReconciliation(roster, nil)
+			for _, m := range plan.ToCreate {
+				if err := createTeamTab(m, opts, session, pmView, selfBin, stateDir, backend, runner, false, getenv); err != nil {
+					return err
+				}
+			}
+			if len(plan.ToCreate) > 0 {
+				_, _ = fmt.Fprintf(stdout, "PM session %q started %d team tab(s).\n", session, len(plan.ToCreate))
+			}
+		}
 	} else {
 		fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
 	}
 	return nil
+}
+
+func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) string) UpOptions {
+	projectEnvPath := ResolveProjectEnvPath(opts.Project, opts.HomeDir, getenv)
+	fallback := func(explicit, envKey string) string {
+		if v := strings.TrimSpace(explicit); v != "" {
+			return v
+		}
+		if v := LookupEnvDual(getenv, envKey); v != "" {
+			return v
+		}
+		if v := ReadEnvKeyDual(absDir, envKey); v != "" {
+			return v
+		}
+		if projectEnvPath != "" {
+			if v := ReadEnvFileKeyDual(projectEnvPath, envKey); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+
+	opts.CosModel = fallback(opts.CosModel, "BSQ_COS_MODEL")
+	opts.CtoModel = fallback(opts.CtoModel, "BSQ_CTO_MODEL")
+	opts.WorkerModel = fallback(opts.WorkerModel, "BSQ_WORKER_MODEL")
+	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
+	if opts.OrgPackDir == "" && projectEnvPath != "" {
+		if v := ReadEnvFileKeyDual(projectEnvPath, EnvOrgPackDir); v != "" {
+			home := resolveTeamHomeDir(opts.HomeDir)
+			opts.OrgPackDir = resolveTeamMemberDir(v, absDir, home)
+		}
+	}
+	if opts.Backend == "" {
+		if v := fallback("", "BSQ_BACKEND"); v != "" {
+			if b, err := ResolveBackend(v); err == nil {
+				opts.Backend = b
+			}
+		}
+	}
+	if opts.MergePolicy == "" {
+		if v := fallback("", "BSQ_MERGE_POLICY"); v != "" {
+			if mp, err := ResolveMergePolicy(v); err == nil {
+				opts.MergePolicy = mp
+			}
+		}
+	}
+	if !opts.YOLO && LookupEnvDual(getenv, "FLIGHTDECK_YOLO") == "" {
+		rawYOLO := ReadEnvKeyDual(absDir, "BSQ_YOLO")
+		if rawYOLO == "" && projectEnvPath != "" {
+			rawYOLO = ReadEnvFileKeyDual(projectEnvPath, "BSQ_YOLO")
+		}
+		switch strings.ToLower(strings.TrimSpace(rawYOLO)) {
+		case "1", "true", "yes", "on":
+			opts.YOLO = true
+		}
+	}
+	return opts
+}
+
+func reconcileLivePMSession(
+	opts UpOptions,
+	pmSession, absDir, selfBin, stateDir string,
+	parentBackend Backend,
+	roster TeamRoster,
+	summonedMember TeamMember,
+	runner UpRunner,
+	stdout io.Writer,
+	getenv func(string) string,
+) error {
+	view, viewErr := runner.SessionView(pmSession)
+	if viewErr != nil || view.SessionID == "" {
+		if strings.TrimSpace(opts.Member) != "" || opts.Refresh {
+			return fmt.Errorf("inspect live PM session %q: %w", pmSession, viewErr)
+		}
+		fmt.Printf("PM session %q already exists. Attach in Rex or kill it with: rex kill %s\n", pmSession, pmSession)
+		return nil
+	}
+
+	liveLabels := liveWindowLabelsFromView(view)
+	metaMap := ReadSessionMetaDir(stateDir)
+	existingMeta, hasMeta := metaMap[pmSession]
+	versionChanged := hasMeta && existingMeta.BinaryVersion != "" && opts.BinaryVersion != "" && existingMeta.BinaryVersion != opts.BinaryVersion
+
+	if strings.TrimSpace(opts.Member) != "" {
+		member, alreadyLive, err := PlanMemberSummon(roster, opts.Member, liveLabels)
+		if err != nil {
+			return err
+		}
+		if alreadyLive {
+			for _, w := range view.Windows {
+				if strings.EqualFold(strings.TrimSpace(w.Label), strings.TrimSpace(member.Name)) && w.WindowID != "" {
+					focusPayload, _ := json.Marshal(map[string]string{
+						"session_id": view.SessionID,
+						"window_id":  w.WindowID,
+					})
+					_, _ = runner.APICall(pmSession, "session.focus_window", focusPayload)
+					break
+				}
+			}
+			_, _ = fmt.Fprintf(stdout, "Member tab %q is already live in PM session %q; focused.\n", member.Name, pmSession)
+		} else {
+			if err := createTeamTab(member, opts, pmSession, view, selfBin, stateDir, parentBackend, runner, true, getenv); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(stdout, "Member tab %q added to PM session %q.\n", member.Name, pmSession)
+		}
+	} else {
+		plan := PlanTabReconciliation(roster, liveLabels)
+		for _, m := range plan.ToCreate {
+			if err := createTeamTab(m, opts, pmSession, view, selfBin, stateDir, parentBackend, runner, false, getenv); err != nil {
+				return err
+			}
+		}
+		_, _ = fmt.Fprintf(stdout, "PM session %q reconciled: %d tab(s) kept, %d tab(s) restored.\n", pmSession, len(plan.Kept), len(plan.ToCreate))
+	}
+
+	if opts.Refresh || versionChanged {
+		refreshed, err := refreshNonAgentPanes(view, pmSession, absDir, roster, metaMap, opts, stateDir, selfBin, getenv)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "Refreshed %d non-agent pane(s) in PM session %q.\n", refreshed, pmSession)
+	}
+
+	if opts.BinaryVersion != "" && (opts.Refresh || versionChanged || (hasMeta && existingMeta.BinaryVersion == "")) {
+		if !hasMeta {
+			existingMeta = SessionMeta{
+				Session:   pmSession,
+				Project:   opts.Project,
+				Role:      "pm",
+				Workspace: absDir,
+			}
+		}
+		existingMeta.BinaryVersion = opts.BinaryVersion
+		existingMeta.UpdatedAt = time.Now().UTC()
+		_ = writeSessionMetaToDir(stateDir, existingMeta)
+	}
+	return nil
+}
+
+func createTeamTab(
+	member TeamMember,
+	parentOpts UpOptions,
+	pmSession string,
+	pmView rexViewResponse,
+	selfBin, stateDir string,
+	parentBackend Backend,
+	runner UpRunner,
+	focus bool,
+	getenv func(string) string,
+) error {
+	tabOpts := parentOpts
+	tabOpts.PM = false
+	tabOpts.Role = "orchestrator"
+	tabOpts.Workdir = member.Dir
+	tabOpts.Acorn = member.Acorn
+	tabOpts.loadedAcorn = nil
+	if member.CosModel != "" {
+		tabOpts.CosModel = member.CosModel
+	}
+	if member.CtoModel != "" {
+		tabOpts.CtoModel = member.CtoModel
+	}
+	if member.WorkerModel != "" {
+		tabOpts.WorkerModel = member.WorkerModel
+	}
+	if member.Backend != "" {
+		tabOpts.Backend = member.Backend
+	}
+	if member.YOLO != nil {
+		tabOpts.YOLO = *member.YOLO
+	}
+	if member.MergePolicy != "" {
+		tabOpts.MergePolicy = member.MergePolicy
+	}
+	if member.TestCmd != "" {
+		tabOpts.TestCmd = member.TestCmd
+	}
+
+	tabMergePolicy, err := ResolveMergePolicy(string(tabOpts.MergePolicy))
+	if err != nil {
+		return err
+	}
+	if err := ValidateMergePolicyYOLO(tabMergePolicy, tabOpts.YOLO); err != nil {
+		return fmt.Errorf("team member %q: %w", member.Name, err)
+	}
+
+	tabBackend := parentBackend
+	if tabOpts.Backend != "" {
+		tabBackend = tabOpts.Backend
+	}
+	defCos, defCto, defWorker := DefaultModelsForBackend(tabBackend)
+	cosModel := tabOpts.CosModel
+	if cosModel == "" {
+		cosModel = defCos
+	}
+	ctoModel := tabOpts.CtoModel
+	if ctoModel == "" {
+		ctoModel = defCto
+	}
+	workerModel := tabOpts.WorkerModel
+	if workerModel == "" {
+		workerModel = defWorker
+	}
+
+	home := resolveTeamHomeDir(tabOpts.HomeDir)
+	xdgConfigHome := getenv("XDG_CONFIG_HOME")
+	if tabOpts.OrgPackDir != "" {
+		if _, err := SyncOrgPackSkills(tabOpts.OrgPackDir, member.Dir); err != nil {
+			return err
+		}
+	}
+	tabOpts.Acorn = ResolveAcorn(tabOpts.Acorn, member.Dir, getenv)
+	if tabOpts.Acorn != "" {
+		ac, err := acorn.Load(tabOpts.Acorn, acorn.LoadOptions{
+			OrgPackDir:    tabOpts.OrgPackDir,
+			XDGConfigHome: xdgConfigHome,
+			HomeDir:       home,
+			Getenv:        getenv,
+		})
+		if err != nil {
+			return fmt.Errorf("team member %q: load acorn %q: %w", member.Name, tabOpts.Acorn, err)
+		}
+		cacheRoot := filepath.Join(stateDir, "acorns-cache")
+		if strings.TrimSpace(tabOpts.StateDir) == "" {
+			cacheRoot = ResolveStateFile(getenv, "acorns-cache")
+		}
+		if _, err := acorn.SyncSkills(ac, member.Dir, cacheRoot); err != nil {
+			return fmt.Errorf("team member %q: sync acorn skills %q: %w", member.Name, tabOpts.Acorn, err)
+		}
+		tabOpts.loadedAcorn = ac
+	}
+
+	tabSession := strings.TrimSpace(member.Name)
+	if !IsManagedSessionName(tabSession) {
+		tabSession = DefaultSessionPrefix + tabSession
+	}
+	if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
+		Session:     tabSession,
+		Workdir:     member.Dir,
+		ScratchRoot: tabOpts.ScratchRoot,
+		StateDir:    stateDir,
+		Getenv:      getenv,
+	}); recErr == nil && recRes.LeaseOK {
+		leaseCopy := recRes.Lease
+		tabOpts.PortLease = &leaseCopy
+		if recRes.ScratchRoot != "" {
+			tabOpts.ScratchRoot = recRes.ScratchRoot
+		}
+	}
+
+	var cosRulesPath string
+	if tabBackend == BackendClaude {
+		if home == "" {
+			return errors.New("empty home directory")
+		}
+		cosRulesPath, err = EnsureClaudeCosRules(home)
+		if err != nil {
+			return fmt.Errorf("write Claude CoS rules: %w", err)
+		}
+	} else if home != "" {
+		_, _ = EnsureCosRules(home)
+	}
+
+	req := BuildSessionCreateRequest(tabOpts, tabSession, member.Dir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, tabBackend, tabMergePolicy)
+	newWinReq := RexNewWindowRequest{
+		SessionID:   pmView.SessionID,
+		WindowLabel: member.Name,
+		Focus:       &focus,
+		Layout:      req.InitialWindows[0].Layout,
+	}
+	payload, err := json.Marshal(newWinReq)
+	if err != nil {
+		return fmt.Errorf("marshal session.new_window request for %q: %w", member.Name, err)
+	}
+	out, err := runner.APICall(pmSession, "session.new_window", payload)
+	if err != nil {
+		return fmt.Errorf("rex session.new_window for %q failed: %w", member.Name, err)
+	}
+	var newWinResp struct {
+		WindowID string `json:"window_id"`
+	}
+	if err := json.Unmarshal(out, &newWinResp); err != nil || newWinResp.WindowID == "" {
+		return fmt.Errorf("failed to parse rex session.new_window output for %q: %s", member.Name, string(out))
+	}
+
+	_ = writeSessionMetaToDir(stateDir, SessionMeta{
+		Session:             tabSession,
+		ParentSession:       pmSession,
+		WindowID:            newWinResp.WindowID,
+		WindowName:          member.Name,
+		Project:             parentOpts.Project,
+		Role:                "orchestrator",
+		Workspace:           member.Dir,
+		Repos:               tabOpts.Repos,
+		Backend:             string(tabBackend),
+		Yolo:                tabOpts.YOLO,
+		CosModel:            cosModel,
+		CtoModel:            ctoModel,
+		WorkerModel:         workerModel,
+		MergePolicy:         string(tabMergePolicy),
+		MaxParallelBuilders: tabOpts.MaxParallelBuilders,
+		BinaryVersion:       parentOpts.BinaryVersion,
+		UpdatedAt:           time.Now().UTC(),
+	})
+	return nil
+}
+
+func refreshNonAgentPanes(
+	view rexViewResponse,
+	session, defaultWorkdir string,
+	roster TeamRoster,
+	metaMap map[string]SessionMeta,
+	opts UpOptions,
+	stateDir, selfBin string,
+	getenv func(string) string,
+) (int, error) {
+	targets := PlanNonAgentPaneRefresh(view)
+	resetRunner := opts.ResetRunner
+	if resetRunner == nil {
+		resetRunner = &rexResetRunner{}
+	}
+	refreshed := 0
+	for _, target := range targets {
+		if !IsRefreshablePane(target.PaneLabel) || strings.EqualFold(strings.TrimSpace(target.PaneLabel), "orchestrator") {
+			continue
+		}
+		winWorkdir := resolveTabWindowWorkdir(session, target, defaultWorkdir, roster, metaMap)
+		if err := RunReset(ResetOptions{
+			Session:      session,
+			Window:       target.WindowID,
+			Block:        target.PaneLabel,
+			StateDir:     stateDir,
+			HomeDir:      opts.HomeDir,
+			SelfBin:      selfBin,
+			Workdir:      winWorkdir,
+			Runner:       resetRunner,
+			SkipBriefing: true,
+			SkipReap:     true,
+			Getenv:       getenv,
+		}); err != nil {
+			return refreshed, fmt.Errorf("refresh pane %q in window %q: %w", target.PaneLabel, target.WindowLabel, err)
+		}
+		refreshed++
+	}
+	return refreshed, nil
+}
+
+func resolveTabWindowWorkdir(session string, target PaneRefreshTarget, defaultWorkdir string, roster TeamRoster, metaMap map[string]SessionMeta) string {
+	for _, cand := range metaMap {
+		if cand.ParentSession != session {
+			continue
+		}
+		if (target.WindowID != "" && cand.WindowID == target.WindowID) || (target.WindowLabel != "" && cand.WindowName == target.WindowLabel) {
+			if strings.TrimSpace(cand.Workspace) != "" {
+				return cand.Workspace
+			}
+		}
+	}
+	if m, ok := roster.LookupMember(target.WindowLabel); ok && strings.TrimSpace(m.Dir) != "" {
+		return m.Dir
+	}
+	return defaultWorkdir
+}
+
+func liveWindowLabelsFromView(view rexViewResponse) []string {
+	labels := make([]string, 0, len(view.Windows))
+	for _, w := range view.Windows {
+		if trimmed := strings.TrimSpace(w.Label); trimmed != "" {
+			labels = append(labels, trimmed)
+		}
+	}
+	return labels
 }
 
 // StartupReconcileOptions configures ReconcileStartup for RunUp and tests.

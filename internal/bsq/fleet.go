@@ -77,6 +77,7 @@ type SessionMeta struct {
 	WorkerModel         string    `json:"worker_model,omitempty"`
 	MergePolicy         string    `json:"merge_policy,omitempty"`
 	MaxParallelBuilders int       `json:"max_parallel_builders,omitempty"`
+	BinaryVersion       string    `json:"binary_version,omitempty"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
 
