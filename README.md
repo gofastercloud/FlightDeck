@@ -103,7 +103,7 @@ Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DI
   bsq orders history                   # inspect idempotent scheduled order run ledger
   bsq orders daemon install            # install launchd / systemd --user orders timer
   ```
-- **Native GitHub App Auth (Optional, `gh` CLI Fallback):** For unattended daemons (`bsq watch`, `bsq prs`, `bsq issues`, `bsq mq`), place `github-app.env` and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR` / `$XDG_CONFIG_HOME/bsq`) with `chmod 0600` and verify with `bsq doctor`. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
+- **Native GitHub App Auth (`bsq gh` & `bsq git-credential`, Optional `gh` CLI Fallback):** For unattended daemons (`bsq watch`, `bsq prs`, `bsq issues`, `bsq mq`) and agent GitHub/Git operations, place `github-app.env` (`BSQ_GH_APP_ID`, `BSQ_GH_APP_INSTALLATION_ID`, `BSQ_GH_APP_PRIVATE_KEY_PATH`) and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR` / `$XDG_CONFIG_HOME/bsq`) with `chmod 0600` and verify with `bsq doctor`. Use `bsq gh <args...>` to run `gh` with scoped installation tokens injected (`GH_TOKEN`), and `bsq git-credential <get|store|erase>` (e.g. `git config --global credential.https://github.com.helper "bsq git-credential"`) for HTTPS Git authentication. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
 - **Monotonic Organisation Packs (`--org-pack` / `BSQ_ORG_PACK_DIR`):** Point `bsq up`, `bsq review`, or `bsq lint` at a read-only org-pack directory containing `policy.json` (`forbidden_globs`, `required_checks`), `critic-rubric.md`, `linters.json`, and `skills/<name>/SKILL.md` (symlinked cleanly into `.agents/skills/` and `.claude/skills/`). Repo configs may tighten or extend org packs, never weaken them.
 
 ## Tailscale Push Approval PWA (`bsq web`)
@@ -217,9 +217,11 @@ bsq review --mode <pr|git|retro|builder|critic|mq>
 bsq clip <--set|--copy|--last-response|--drawer|--close>
 bsq reset [orchestrator|agents|fleet|prs|issues|tests]
 
-# Always-On Daemon & Orders
+# Always-On Daemon, Orders & GitHub App Helpers
 bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
 bsq orders <list|run --due|history|daemon install>
+bsq gh <args...>
+bsq git-credential <get|store|erase>
 ```
 
 ## Configuration Precedence (4-Tier)
@@ -232,7 +234,7 @@ All BorderSquirrel configuration resolves in one order:
 4. **Per-project `~/.config/bsq/projects/<project>.env`** (project-wide defaults and `BSQ_TEAM_<N>` roster)
 5. **Documented default** (defined in `internal/bsq/config.go`)
 
-Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`, or `6` via `DefaultYOLOMaxParallelBuilders=6` when `BSQ_YOLO=1` unless explicitly overridden), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

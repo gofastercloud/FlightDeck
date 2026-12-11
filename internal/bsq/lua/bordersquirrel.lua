@@ -688,7 +688,7 @@ register_action({
     local mode = rex.ui.pick({
       title = "Open Floating Review Drawer",
       items = {
-        { id = "pr", title = "PR Diff", subtitle = "gh pr diff", icon = "branch" },
+        { id = "pr", title = "PR Diff", subtitle = "bsq gh pr diff", icon = "branch" },
         { id = "git", title = "Lazygit", subtitle = "lazygit", icon = "code" },
         { id = "retro", title = "BorderSquirrel Retro", subtitle = "bsq retro", icon = "document" },
         { id = "shell", title = "Interactive Shell", subtitle = "Default shell", icon = "terminal" },
@@ -709,7 +709,7 @@ register_action({
     end
     if mode == "pr" then
       label = "review:pr"
-      opts.command = { "gh", "pr", "diff" }
+      opts.command = { bsq_bin, "gh", "pr", "diff" }
     elseif mode == "git" then
       label = "review:git"
       opts.command = { "lazygit" }

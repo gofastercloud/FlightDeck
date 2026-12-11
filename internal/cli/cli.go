@@ -19,6 +19,8 @@
 //	bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
 //	bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
 //	bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
+//	bsq gh <args...>                   Run GitHub CLI with GitHub App token injection (falls back to gh auth)
+//	bsq git-credential <op>            Git credential helper backed by GitHub App auth (get, store, erase)
 //	bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
 //	bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
 //	bsq doctor [--backend agy|claude]  Verify local or remote BorderSquirrel environment & hooks
@@ -86,6 +88,8 @@ Subcommands:
   hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
   ls       List active BorderSquirrel Rex sessions (BS-* and legacy FD-*, --project <X>)
   fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send, post, read, board, retro)
+  gh       Run GitHub CLI with GitHub App token injection (falls back to local gh auth)
+  git-credential  Git credential helper backed by GitHub App auth (get, store, erase)
   install  Register BorderSquirrel hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
   upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release (--check to check only)
   doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
@@ -648,6 +652,12 @@ func Main(argv []string, version string) int {
 
 	case "backfill":
 		return runBackfillSubcommand(args, os.Stdout, os.Stderr)
+
+	case "gh":
+		return runGHSubcommand(args, os.Stdin, os.Stdout, os.Stderr)
+
+	case "git-credential":
+		return runGitCredentialSubcommand(args, os.Stdin, os.Stdout, os.Stderr)
 
 	case "version", "--version", "-v":
 		fmt.Println(formatVersion(version))

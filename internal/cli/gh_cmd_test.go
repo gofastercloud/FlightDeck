@@ -116,3 +116,33 @@ func TestRunGitCredentialSubcommand(t *testing.T) {
 		t.Fatalf("unsupported op exit code = %d, want 1", code)
 	}
 }
+
+func TestMain_RoutesGHAndGitCredential(t *testing.T) {
+	binDir := t.TempDir()
+	fakeGH := filepath.Join(binDir, "gh")
+	script := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(fakeGH, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BSQ_GH_APP_ID", "")
+	t.Setenv("BSQ_GH_APP_INSTALLATION_ID", "")
+	t.Setenv("BSQ_GH_APP_PRIVATE_KEY_PATH", "")
+	t.Setenv("BSQ_GH_APP_CONFIG_DIR", t.TempDir())
+	t.Setenv("FLIGHTDECK_GH_APP_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	if code := Main([]string{"bsq", "gh", "pr", "list"}, "test"); code != 0 {
+		t.Fatalf("Main(gh) exit code = %d, want 0", code)
+	}
+	if code := Main([]string{"bsq", "git-credential"}, "test"); code != 2 {
+		t.Fatalf("Main(git-credential missing op) exit code = %d, want 2", code)
+	}
+	if code := Main([]string{"bsq", "git-credential", "store"}, "test"); code != 0 {
+		t.Fatalf("Main(git-credential store) exit code = %d, want 0", code)
+	}
+	if code := Main([]string{"bsq", "git-credential", "bogus"}, "test"); code != 1 {
+		t.Fatalf("Main(git-credential bogus) exit code = %d, want 1", code)
+	}
+}

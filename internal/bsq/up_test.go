@@ -61,7 +61,12 @@ func TestResolveUpBackend(t *testing.T) {
 
 	t.Run("env overrides detection", func(t *testing.T) {
 		got, err := ResolveUpBackend(BackendDetectOptions{
-			Getenv:   func(k string) string { if k == "FLIGHTDECK_BACKEND" { return "claude" }; return "" },
+			Getenv: func(k string) string {
+				if k == "FLIGHTDECK_BACKEND" {
+					return "claude"
+				}
+				return ""
+			},
 			LookPath: lookPathFor("agy"),
 		})
 		if err != nil {
@@ -311,4 +316,116 @@ func TestRunUpAutoInstallAndInitLuaTip(t *testing.T) {
 			t.Fatalf("expected init.lua tip when flightdeck is absent from init.lua, got %q", stdout.String())
 		}
 	})
+}
+
+func TestEnsureCosRules_IncludesBSQGHAndYOLOParallelism(t *testing.T) {
+	home := t.TempDir()
+	path, err := EnsureCosRules(home)
+	if err != nil {
+		t.Fatalf("EnsureCosRules: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	text := string(data)
+	for _, needle := range []string{
+		"bsq gh",
+		"bsq gh pr create",
+		"bsq gh pr merge",
+		"DefaultYOLOMaxParallelBuilders=6",
+		"BSQ_MAX_PARALLEL_BUILDERS",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Fatalf("expected %q in CoS rules, got:\n%s", needle, text)
+		}
+	}
+}
+
+func TestRunUp_ResolveMaxParallelBuilders(t *testing.T) {
+	runCase := func(t *testing.T, yolo bool, explicit int, want int) {
+		t.Helper()
+		home := t.TempDir()
+		xdg := filepath.Join(t.TempDir(), "xdg")
+		workdir := t.TempDir()
+		stateDir := t.TempDir()
+
+		runner := &onboardFakeUpRunner{}
+		var stdout bytes.Buffer
+		err := RunUp(UpOptions{
+			Session:             "BS-parallel-test",
+			Workdir:             workdir,
+			HomeDir:             home,
+			StateDir:            stateDir,
+			SelfBin:             "/usr/local/bin/bsq",
+			YOLO:                yolo,
+			MaxParallelBuilders: explicit,
+			Runner:              runner,
+			LookPath:            lookPathFor("agy"),
+			Getenv: func(k string) string {
+				if k == "XDG_CONFIG_HOME" {
+					return xdg
+				}
+				return ""
+			},
+			Stdout: &stdout,
+			InstallBackend: func(string, Backend) error {
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunUp: %v", err)
+		}
+
+		metas := ReadSessionMetaDir(stateDir)
+		meta, ok := metas["BS-parallel-test"]
+		if !ok {
+			t.Fatalf("expected session meta for BS-parallel-test, got %v", metas)
+		}
+		if meta.MaxParallelBuilders != want {
+			t.Fatalf("meta.MaxParallelBuilders = %d, want %d", meta.MaxParallelBuilders, want)
+		}
+	}
+
+	t.Run("non-yolo defaults to 2", func(t *testing.T) {
+		runCase(t, false, 0, 2)
+	})
+	t.Run("yolo defaults to 6", func(t *testing.T) {
+		runCase(t, true, 0, 6)
+	})
+	t.Run("explicit overrides yolo default", func(t *testing.T) {
+		runCase(t, true, 4, 4)
+	})
+}
+
+func TestDefaultListOpenPRs_UsesRunGHOutput(t *testing.T) {
+	binDir := t.TempDir()
+	fakeGH := filepath.Join(binDir, "gh")
+	script := `#!/bin/sh
+set -eu
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "list" ]; then
+  printf '[{"number":101},{"number":204}]\n'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeGH, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BSQ_GH_APP_ID", "")
+	t.Setenv("BSQ_GH_APP_INSTALLATION_ID", "")
+	t.Setenv("BSQ_GH_APP_PRIVATE_KEY_PATH", "")
+	t.Setenv("BSQ_GH_APP_CONFIG_DIR", t.TempDir())
+	t.Setenv("FLIGHTDECK_GH_APP_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+
+	nums, err := defaultListOpenPRs(t.TempDir(), 0)
+	if err != nil {
+		t.Fatalf("defaultListOpenPRs: %v", err)
+	}
+	if len(nums) != 2 || nums[0] != 101 || nums[1] != 204 {
+		t.Fatalf("got PRs %v, want [101 204]", nums)
+	}
 }
