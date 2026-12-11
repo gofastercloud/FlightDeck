@@ -1,6 +1,6 @@
 # Architectural Principles
 
-This document defines the immutable engineering principles governing `gofastercloud/bordersquirrel` (`bsq`). Under the `software-architect` Acorn cartridge (`internal/acorn/cartridges/software-architect/acorn.json:11-14`), this file is a locked architectural baseline.
+This document defines the immutable engineering principles governing `gofastercloud/bordersquirrel` (`bsq`). Under the `software-architect` Acorn cartridge (`internal/acorn/cartridges/architect/acorn.json:11-14`), this file is a locked architectural baseline.
 
 ## 1. Pure Go 1.24 Stdlib and Zero External Dependencies
 - **Principle:** The `bsq` binary compiles with `CGO_ENABLED=0` using only the Go 1.24 standard library (`go.mod:1-3`). Zero third-party Go modules, zero Node.js toolchains, and zero runtime C libraries are permitted.

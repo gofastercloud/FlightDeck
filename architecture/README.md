@@ -1,6 +1,6 @@
 # BorderSquirrel (`bsq`) Software Architecture
 
-This directory contains the code-grounded, OSS-only software architecture for `gofastercloud/bordersquirrel`, authored using the built-in `--acorn software-architect` cartridge (`internal/acorn/cartridges/software-architect/acorn.json:1-49`) across **C4 Model**, **TOGAF Viewpoints & NFRs**, **SABSA Trust Boundaries**, and **MADR Decision Records**.
+This directory contains the code-grounded, OSS-only software architecture for `gofastercloud/bordersquirrel`, authored using the built-in `--acorn software-architect` cartridge (`internal/acorn/cartridges/architect/acorn.json:1-49`) across **C4 Model**, **TOGAF Viewpoints & NFRs**, **SABSA Trust Boundaries**, and **MADR Decision Records**.
 
 > **OSS Local & Fleet Principle:** All local workstation, `hobby-pi` ARM64, and Tailscale OSS workflows are first-class, complete, and unrestricted.
 
