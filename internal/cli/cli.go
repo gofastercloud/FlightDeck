@@ -63,6 +63,7 @@ func usage() {
 
 Subcommands:
   up       Launch the 4-pane BS-<repo> Rex workspace (or add tab to live BS-PM-<project>; 4-pane BS-PM-<project> with --pm; headless ACP with --runtime headless --backend acp)
+  down     Cleanly shut down a running project (BS-PM-<X> + member tabs + standalone sessions) or single session (--project <X>, --session <S>, --dry-run, --force)
   acp      Execute a headless ACP v1 prompt session (--prompt "...", --workdir, --model, --env-file)
   promote  Convert a live BS-<repo> (or legacy FD-<repo>) session into a tab inside BS-PM-<project> (--project <X>, --session <S>, --yolo)
   dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
@@ -182,6 +183,9 @@ func Main(argv []string, version string) int {
 			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
+
+	case "down":
+		return runDownCmd(args, os.Stdout, os.Stderr)
 
 	case "acp":
 		return runACPSubcommand(args, os.Stdout, os.Stderr)
