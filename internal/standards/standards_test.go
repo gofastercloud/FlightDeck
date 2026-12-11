@@ -312,7 +312,7 @@ func TestLoaderMonotonicPrecedenceAndContainment(t *testing.T) {
 	writeTestFile(t, outsideFile, "escaped")
 	escapeOrg := t.TempDir()
 	if err := os.Symlink(outsideFile, filepath.Join(escapeOrg, "standards.md")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Skipf("symlink not supported (#281): %v", err)
 	}
 	if _, err := LoadCodingStandards(LoadOptions{OrgPackDir: escapeOrg}); err == nil {
 		t.Fatal("expected symlink escape error for org tier")

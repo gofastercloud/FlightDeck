@@ -398,7 +398,7 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 
 func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		t.Skip("git not installed (#281)")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	tmp := t.TempDir()
@@ -471,7 +471,7 @@ func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 
 func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		t.Skip("git not installed (#281)")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	// 1. SanitiseTrailerValue strips CR, LF, and control chars.

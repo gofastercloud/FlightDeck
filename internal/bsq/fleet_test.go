@@ -2550,7 +2550,7 @@ func TestReadSessionMetaDirErr_ENOENTvsEACCES(t *testing.T) {
 	}
 
 	if os.Geteuid() == 0 {
-		t.Skip("skipping chmod 000 test as root")
+		t.Skip("skipping chmod 000 test as root (#281)")
 	}
 	locked := t.TempDir()
 	if err := os.Chmod(locked, 0o000); err != nil {

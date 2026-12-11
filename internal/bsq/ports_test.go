@@ -297,7 +297,7 @@ func TestPortLeaseHeartbeatAndEnvFormatting(t *testing.T) {
 
 func TestWriteWorktreeEnvFileAndGitWorktreeExclude(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git binary not available")
+		t.Skip("git binary not available (#281)")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")

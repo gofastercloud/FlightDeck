@@ -200,7 +200,7 @@ func TestCheckStudioDensityRejectsSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideFile, filepath.Join(slidesDir, "escape.md")); err != nil {
-		t.Skipf("symlinks unsupported: %v", err)
+		t.Skipf("symlinks unsupported (#281): %v", err)
 	}
 
 	if _, err := CheckStudioDensity(dir); err == nil {

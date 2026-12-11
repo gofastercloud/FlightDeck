@@ -314,7 +314,7 @@ func TestInstall_LocalDir_NoClobber_Force_AndRemove(t *testing.T) {
 
 func TestInstall_GitRepoTagAndSHAPins(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git binary not available")
+		t.Skip("git binary not available (#281)")
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

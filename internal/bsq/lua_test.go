@@ -203,7 +203,7 @@ func TestInstallRexLuaModule_DoesNotTouchInitLua(t *testing.T) {
 
 func TestRexConfigCheckBorderSquirrelLua(t *testing.T) {
 	if _, err := exec.LookPath("rex"); err != nil {
-		t.Skip("rex binary not in PATH; skipping live rex config check")
+		t.Skip("rex binary not in PATH; skipping live rex config check (#281)")
 	}
 
 	cases := []struct {

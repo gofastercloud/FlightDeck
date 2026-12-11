@@ -488,7 +488,7 @@ func TestFleetBoard_ENOENTvsPermissionError(t *testing.T) {
 	}
 
 	if os.Geteuid() == 0 {
-		t.Skip("skipping chmod 000 test as root")
+		t.Skip("skipping chmod 000 test as root (#281)")
 	}
 
 	// Unreadable board file returns permission error instead of empty slice.

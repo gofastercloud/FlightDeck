@@ -210,7 +210,7 @@ func TestCheckThreatModel_RejectsSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideFile, filepath.Join(secDir, "escape.md")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Skipf("symlink not supported (#281): %v", err)
 	}
 
 	_, err := CheckThreatModel(dir)

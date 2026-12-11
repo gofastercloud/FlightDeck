@@ -339,7 +339,7 @@ func TestSweepUnreadHighSignalWakes(t *testing.T) {
 
 func TestSweepUnreadHighSignalWakes_PropagatesPermissionError(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("root bypasses chmod 0000 permissions")
+		t.Skip("root bypasses chmod 0000 permissions (#281)")
 	}
 	stateDir := t.TempDir()
 	boardDir := filepath.Join(stateDir, "boards")
