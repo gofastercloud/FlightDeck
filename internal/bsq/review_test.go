@@ -250,12 +250,15 @@ func TestRunReviewModes(t *testing.T) {
 }
 
 func TestRunReviewValidationErrors(t *testing.T) {
+	t.Setenv("BSQ_SESSION", "")
 	t.Setenv("FLIGHTDECK_SESSION", "")
 	t.Setenv("BUILDER_SESSION", "")
 	t.Setenv("REX_BLOCK", "")
 
 	if _, err := RunReview(ReviewOptions{}); err == nil {
 		t.Fatalf("expected error when no session is configured")
+	} else if !strings.Contains(err.Error(), "no Rex session specified") {
+		t.Fatalf("expected no-session error, got: %v", err)
 	}
 
 	if _, err := RunReview(ReviewOptions{
@@ -291,6 +294,7 @@ func TestRunReviewValidationErrors(t *testing.T) {
 }
 
 func TestRunReviewFallsBackToRexBlock(t *testing.T) {
+	t.Setenv("BSQ_SESSION", "")
 	t.Setenv("FLIGHTDECK_SESSION", "")
 	t.Setenv("BUILDER_SESSION", "")
 	t.Setenv("REX_BLOCK", "block:abc-123")
