@@ -31,10 +31,11 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) 
 		return stalledFallbackAgents(sess, nil)
 	}
 	snap := dash.ScanBrain(dash.ScanOptions{
-		Session: sess.Session,
-		Workdir: ws,
-		Role:    sess.Role,
-		Now:     time.Now().UTC(),
+		Session:  sess.Session,
+		Workdir:  ws,
+		Role:     sess.Role,
+		BrainDir: dash.DefaultBrainDir(),
+		Now:      time.Now().UTC(),
 	})
 	if len(snap.Agents) == 0 {
 		return stalledFallbackAgents(sess, nil)

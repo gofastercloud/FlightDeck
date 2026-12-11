@@ -37,6 +37,7 @@
     selectedHost: '',
     selectedSession: '',
     docs: [],
+    docsRequestSeq: 0,
     activeDoc: null,
     browseCollapsedFolders: new Set(),
     chatMessages: [],
@@ -992,7 +993,7 @@
     if (role === 'pm' || name === 'pm' || name.startsWith('bs-pm-')) {
       return { short_badge: '[PM]', css_class: 'role-pm', bold: true };
     }
-    if (role === 'orchestrator' || role === 'cos' || role === 'chief' || name === 'coordinator' || (name.startsWith('bs-') && !name.startsWith('bs-pm-'))) {
+    if (role === 'orchestrator' || role === 'cos' || role === 'chief' || name === 'coordinator' || name === 'orchestrator' || name === 'chief of staff' || (name.startsWith('bs-') && !name.startsWith('bs-pm-'))) {
       return { short_badge: '[CoS]', css_class: 'role-cos', bold: true };
     }
     if (role === 'cto' || name === 'cto' || name.startsWith('cto-')) {
@@ -1003,10 +1004,10 @@
       const cartridge = name.slice(acornIdx + 'acorn-'.length).replace(/^-+|-+$/g, '');
       return { short_badge: cartridge ? `[SME:${cartridge}]` : '[SME]', css_class: 'role-acorn-sme', bold: true };
     }
-    if (role === 'acorn' || role === 'sme' || role === 'specialist' || role === 'acorn_sme') {
+    if (role === 'acorn' || role === 'sme' || role === 'specialist' || role === 'acorn_sme' || role === 'acorn-sme') {
       return { short_badge: '[SME]', css_class: 'role-acorn-sme', bold: true };
     }
-    if (role === 'critic' || name === 'critic' || name.startsWith('critic-') || name === 'qa-builder' || name.startsWith('qa-builder-')) {
+    if (role === 'critic' || name === 'critic' || name.startsWith('critic-') || name === 'qa-builder' || name.startsWith('qa-builder-') || name.startsWith('qa-')) {
       return { short_badge: '[CRITIC]', css_class: 'role-critic', bold: true };
     }
     return { short_badge: '[BLDR]', css_class: 'role-builder', bold: false };
@@ -1157,6 +1158,7 @@
   }
 
   async function loadDocsList() {
+    const reqSeq = ++state.docsRequestSeq;
     const host = encodeURIComponent(state.selectedHost);
     const session = encodeURIComponent(state.selectedSession);
     clearNode(dom.browseList);
@@ -1169,8 +1171,12 @@
 
     try {
       const data = await apiGet(`./api/v1/sessions/${host}/${session}/docs`);
+      if (reqSeq !== state.docsRequestSeq) {
+        return;
+      }
       state.docs = data.docs || [];
       renderBrowseQuickPills();
+      clearNode(dom.browseList);
       if (state.docs.length === 0) {
         dom.browseList.appendChild(el('div', 'empty-state', 'No readable docs or contracts in this workspace.'));
         return;
@@ -1216,6 +1222,10 @@
         dom.browseList.appendChild(details);
       }
     } catch (err) {
+      if (reqSeq !== state.docsRequestSeq) {
+        return;
+      }
+      clearNode(dom.browseList);
       dom.browseList.appendChild(el('div', 'empty-state', `Unable to load docs: ${err.message}`));
     }
   }
