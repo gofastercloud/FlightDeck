@@ -1022,7 +1022,8 @@ Subcommands:
   post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
   read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
   board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view, --ingest-json <path|->)
-  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)`)
+  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)
+  rollout Warn-first rolling upgrade across active local and remote projects (--target, --projects, --remote, --timeout, --dry-run, --yes, --json)`)
 }
 
 type fleetCmdDeps struct {
@@ -1116,6 +1117,9 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			Workdir:          ".",
 			RateLimitResetAt: rlReset,
 		}))
+
+	case "rollout":
+		return runFleetRolloutCmd(rest, stdin, stdout, stderr, fleetRolloutDeps{getenv: deps.getenv})
 
 	case "retro":
 		fs := flag.NewFlagSet("fleet retro", flag.ExitOnError)
