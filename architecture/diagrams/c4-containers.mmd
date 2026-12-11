@@ -3,21 +3,28 @@ flowchart TD
     cli["bsq CLI (cmd/bsq)"]
     web["bsq web Server (internal/web)"]
     runtime["Runtime Driver (Rex / Headless PTY)"]
+    events["Rex Event Hub & Fleet Auto-Wake (internal/bsq)"]
     dash["Dash & Watchdog (internal/dash)"]
-    acorn["Acorn Loader & Verifiers (internal/acorn)"]
+    acorn["Acorn Loader, Verifiers & Backfill (internal/acorn)"]
     standards["4-Tier Standards Resolver (internal/standards)"]
+    ghcache[("Shared GitHub ETag Cache & Backoff")]
     ledger[("Run Ledger (.bsq/ledger.jsonl)")]
-    grants[("Signed Grants & Secrets (0600)")]
+    grants[("Signed Grants, Leases & Secrets (0600)")]
     fleet[("Fleet Board (.bsq/fleet-board.jsonl)")]
   end
 
-  cli -->|"Session & Pane Control"| runtime
-  cli -->|"Enqueue / Verify / Land"| acorn
+  cli -->|"Session, Teardown (bsq down) & Pane Control"| runtime
+  cli -->|"Enqueue / Verify / Land / Backfill"| acorn
   cli -->|"Resolve Monotonic Rules"| standards
+  cli -->|"Cached REST & App Tokens"| ghcache
   cli -->|"Append Events (flock)"| ledger
   cli -->|"Issue / Verify HMAC"| grants
   cli -->|"Post / Read Messages"| fleet
-  web -->|"SSE Stream & Approvals"| ledger
+  runtime -->|"Streaming rex events --json"| events
+  events -->|"High-Signal Auto-Wake & Sweep"| fleet
+  events -->|"Live Updates"| dash
+  events -->|"SSE Push"| web
+  web -->|"SSE Stream, Approvals & Governance Viewer"| ledger
   web -->|"OSC 7501 & Capture"| runtime
   dash -->|"Probe & Circuit-Break"| runtime
   acorn -->|"Tiered Overrides"| standards
