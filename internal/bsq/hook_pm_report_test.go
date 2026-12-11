@@ -109,7 +109,7 @@ func TestPMReportReminder_AgyAndClaudeBackends(t *testing.T) {
 			if resp["decision"] != tc.expected {
 				t.Fatalf("decision = %q, want %q (resp=%v)", resp["decision"], tc.expected, resp)
 			}
-			if !strings.Contains(resp["reason"], "dispatch #1") || !strings.Contains(resp["reason"], "FD-PM-alpha") {
+			if !strings.Contains(resp["reason"], "dispatch #1") || !strings.Contains(resp["reason"], "BS-PM-alpha") {
 				t.Fatalf("unexpected reason: %q", resp["reason"])
 			}
 		})

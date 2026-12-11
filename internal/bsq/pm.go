@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// DerivePMSessionName computes FD-PM-<project> when explicit is empty.
+// DerivePMSessionName computes BS-PM-<project> when explicit is empty.
 func DerivePMSessionName(explicit, project string) string {
 	if s := strings.TrimSpace(explicit); s != "" {
 		return s
@@ -29,7 +29,7 @@ func DerivePMSessionName(explicit, project string) string {
 	if name == "" {
 		name = "workspace"
 	}
-	return "FD-PM-" + name
+	return PMSessionName(name)
 }
 
 // CheckSinglePMGuardrail ensures at most one active PM session exists for

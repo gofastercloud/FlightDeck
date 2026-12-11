@@ -13,14 +13,14 @@ import (
 )
 
 func TestDeriveSessionName(t *testing.T) {
-	if got := DeriveSessionName("", "/home/pi/Code/FlightDeck", []string{"gofastercloud/FlightDeck"}); got != "FD-FlightDeck" {
-		t.Fatalf("got %q, want FD-FlightDeck", got)
+	if got := DeriveSessionName("", "/home/pi/Code/FlightDeck", []string{"gofastercloud/FlightDeck"}); got != "BS-FlightDeck" {
+		t.Fatalf("got %q, want BS-FlightDeck", got)
 	}
 	if got := DeriveSessionName("custom-fd", "/tmp/foo", nil); got != "custom-fd" {
 		t.Fatalf("got %q, want custom-fd", got)
 	}
-	if got := DeriveSessionName("", "/tmp/my-app", nil); got != "FD-my-app" {
-		t.Fatalf("got %q, want FD-my-app", got)
+	if got := DeriveSessionName("", "/tmp/my-app", nil); got != "BS-my-app" {
+		t.Fatalf("got %q, want BS-my-app", got)
 	}
 }
 
@@ -428,8 +428,8 @@ func TestEnsureCosRules(t *testing.T) {
 		"--delete-branch",
 		"ARM64",
 		"## Project PM Reporting (`FLIGHTDECK_PROJECT`)",
-		"FD-PM-$FLIGHTDECK_PROJECT",
-		"flightdeck fleet send --project $FLIGHTDECK_PROJECT FD-PM-$FLIGHTDECK_PROJECT",
+		"BS-PM-$FLIGHTDECK_PROJECT",
+		"bsq fleet send --project $FLIGHTDECK_PROJECT BS-PM-$FLIGHTDECK_PROJECT",
 		"[blocked]",
 		"Never finish a PM-dispatched task silently",
 		".githooks/pre-push",
@@ -783,5 +783,70 @@ func TestRunHookFleetBoardDelivery(t *testing.T) {
 	}
 	if len(unreadPM) != 0 {
 		t.Fatalf("expected 0 unread PM messages after session-start, got %d", len(unreadPM))
+	}
+}
+
+func TestSessionPrefixHelpers(t *testing.T) {
+	if !IsManagedSessionName("BS-App") || !IsManagedSessionName("FD-App") {
+		t.Fatal("IsManagedSessionName should match BS-* and FD-*")
+	}
+	if IsManagedSessionName("other") {
+		t.Fatal("IsManagedSessionName should reject non-managed session names")
+	}
+
+	if !IsPMSessionName("BS-PM-alpha") || !IsPMSessionName("FD-PM-alpha") {
+		t.Fatal("IsPMSessionName should match BS-PM-* and FD-PM-*")
+	}
+	if IsPMSessionName("BS-alpha") || IsPMSessionName("FD-alpha") {
+		t.Fatal("IsPMSessionName should reject non-PM session names")
+	}
+
+	if got := TrimManagedSessionPrefix("BS-repo"); got != "repo" {
+		t.Fatalf("TrimManagedSessionPrefix(BS-repo) = %q, want repo", got)
+	}
+	if got := TrimManagedSessionPrefix("FD-repo"); got != "repo" {
+		t.Fatalf("TrimManagedSessionPrefix(FD-repo) = %q, want repo", got)
+	}
+	if got := TrimManagedSessionPrefix("custom"); got != "custom" {
+		t.Fatalf("TrimManagedSessionPrefix(custom) = %q, want custom", got)
+	}
+
+	if proj, ok := TrimPMSessionPrefix("BS-PM-alpha"); !ok || proj != "alpha" {
+		t.Fatalf("TrimPMSessionPrefix(BS-PM-alpha) = (%q, %v), want (alpha, true)", proj, ok)
+	}
+	if proj, ok := TrimPMSessionPrefix("FD-PM-beta"); !ok || proj != "beta" {
+		t.Fatalf("TrimPMSessionPrefix(FD-PM-beta) = (%q, %v), want (beta, true)", proj, ok)
+	}
+	if _, ok := TrimPMSessionPrefix("BS-alpha"); ok {
+		t.Fatal("TrimPMSessionPrefix(BS-alpha) should return false")
+	}
+
+	if PMSessionName("alpha") != "BS-PM-alpha" || LegacyPMSessionName("alpha") != "FD-PM-alpha" || LegacySessionName("repo") != "FD-repo" {
+		t.Fatal("unexpected session name helper output")
+	}
+	if !IsPMSessionForProject("BS-PM-alpha", "alpha") || !IsPMSessionForProject("FD-PM-alpha", "Alpha") {
+		t.Fatal("IsPMSessionForProject should match both BS-PM- and FD-PM- case-insensitively")
+	}
+	if IsPMSessionForProject("BS-PM-alpha", "beta") {
+		t.Fatal("IsPMSessionForProject should reject mismatched project")
+	}
+
+	onlyLegacy := []RexSessionInfo{{SessionID: "s1", Label: "FD-PM-alpha"}}
+	if got := ResolveLivePMSession(onlyLegacy, "alpha"); got != "FD-PM-alpha" {
+		t.Fatalf("ResolveLivePMSession(legacy) = %q, want FD-PM-alpha", got)
+	}
+	if got := ResolveActivePMSession(onlyLegacy, "alpha"); got != "FD-PM-alpha" {
+		t.Fatalf("ResolveActivePMSession(legacy) = %q, want FD-PM-alpha", got)
+	}
+
+	both := []RexSessionInfo{
+		{SessionID: "s1", Label: "FD-PM-alpha"},
+		{SessionID: "s2", Label: "BS-PM-alpha"},
+	}
+	if got := ResolveLivePMSession(both, "alpha"); got != "BS-PM-alpha" {
+		t.Fatalf("ResolveLivePMSession(both) = %q, want BS-PM-alpha", got)
+	}
+	if got := ResolveActivePMSession(nil, "alpha"); got != "BS-PM-alpha" {
+		t.Fatalf("ResolveActivePMSession(none) = %q, want BS-PM-alpha", got)
 	}
 }

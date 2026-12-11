@@ -312,8 +312,8 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 		"bsq clip --set",
 		"bsq verify-and-land",
 		"BSQ_COS_WARN_CTX",
-		"flightdeck fleet read --unread --mark-read",
-		"flightdeck fleet board",
+		"bsq fleet read --unread --mark-read",
+		"bsq fleet board",
 		"leader `b`",
 	} {
 		if !strings.Contains(text, want) {

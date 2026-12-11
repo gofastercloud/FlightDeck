@@ -190,9 +190,9 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 			t.Fatalf("window_label = %v, want myrepo", runner.calls[0].Payload["window_label"])
 		}
 		metaMap := ReadSessionMetaDir(stateDir)
-		meta, ok := metaMap["FD-myrepo"]
+		meta, ok := metaMap["BS-myrepo"]
 		if !ok {
-			t.Fatalf("expected FD-myrepo metadata")
+			t.Fatalf("expected BS-myrepo metadata")
 		}
 		if meta.ParentSession != "FD-PM-alpha" || meta.WindowID != "window:myrepo-tab" || meta.WindowName != "myrepo" {
 			t.Fatalf("unexpected meta: %+v", meta)
@@ -373,7 +373,7 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunPromote failed: %v", err)
 	}
-	if !strings.Contains(msg, "FD-PM-alpha") || !strings.Contains(msg, "phasorlock") {
+	if !strings.Contains(msg, "BS-PM-alpha") || !strings.Contains(msg, "phasorlock") {
 		t.Fatalf("unexpected promote message: %q", msg)
 	}
 
@@ -411,7 +411,7 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 	}
 
 	meta := ReadSessionMetaDir(stateDir)["FD-phasorlock"]
-	if meta.Project != "alpha" || meta.ParentSession != "FD-PM-alpha" || meta.WindowID != "window:src-1" || meta.WindowName != "phasorlock" {
+	if meta.Project != "alpha" || meta.ParentSession != "BS-PM-alpha" || meta.WindowID != "window:src-1" || meta.WindowName != "phasorlock" {
 		t.Fatalf("unexpected updated meta: %+v", meta)
 	}
 }
@@ -655,4 +655,115 @@ func (f *fakeMultiResetRunner) CloseBlock(session, blockID string) error {
 		f.onClose(session, blockID)
 	}
 	return nil
+}
+
+func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
+	stateDir := t.TempDir()
+	homeDir := t.TempDir()
+	repoDir := filepath.Join(t.TempDir(), "legacyapp")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeUpRunner{
+		sessions: []RexSessionInfo{
+			{SessionID: "session:fd-pm", Label: "FD-PM-alpha"},
+			{SessionID: "session:fd-src", Label: "FD-legacyapp"},
+		},
+		views: map[string]rexViewResponse{
+			"FD-PM-alpha": {
+				SessionID:      "session:fd-pm",
+				ActiveWindowID: "window:pm",
+				Windows: []struct {
+					WindowID       string `json:"window_id"`
+					Label          string `json:"label"`
+					FocusedBlockID string `json:"focused_block_id"`
+					Layers         []struct {
+						LayerID string     `json:"layer_id"`
+						Kind    string     `json:"kind"`
+						State   string     `json:"state"`
+						Bounds  [4]float64 `json:"bounds"`
+						Blocks  []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						} `json:"blocks"`
+					} `json:"layers"`
+				}{
+					{WindowID: "window:pm", Label: "FD-PM-alpha"},
+				},
+			},
+			"FD-legacyapp": {
+				SessionID:      "session:fd-src",
+				ActiveWindowID: "window:src-1",
+				Windows: []struct {
+					WindowID       string `json:"window_id"`
+					Label          string `json:"label"`
+					FocusedBlockID string `json:"focused_block_id"`
+					Layers         []struct {
+						LayerID string     `json:"layer_id"`
+						Kind    string     `json:"kind"`
+						State   string     `json:"state"`
+						Bounds  [4]float64 `json:"bounds"`
+						Blocks  []struct {
+							BlockID string `json:"block_id"`
+							Label   string `json:"label"`
+						} `json:"blocks"`
+					} `json:"layers"`
+				}{
+					{
+						WindowID: "window:src-1",
+						Label:    "FD-legacyapp",
+						Layers: []struct {
+							LayerID string     `json:"layer_id"`
+							Kind    string     `json:"kind"`
+							State   string     `json:"state"`
+							Bounds  [4]float64 `json:"bounds"`
+							Blocks  []struct {
+								BlockID string `json:"block_id"`
+								Label   string `json:"label"`
+							} `json:"blocks"`
+						}{
+							{
+								Kind: "main",
+								Blocks: []struct {
+									BlockID string `json:"block_id"`
+									Label   string `json:"label"`
+								}{
+									{BlockID: "blk:orch", Label: "orchestrator"},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// Empty Session + empty FLIGHTDECK_SESSION should discover live FD-legacyapp from workdir,
+	// and target existing live FD-PM-alpha without spawning a duplicate BS-PM-alpha.
+	msg, err := RunPromote(PromoteOptions{
+		Project:  "alpha",
+		Workdir:  repoDir,
+		StateDir: stateDir,
+		HomeDir:  homeDir,
+		SelfBin:  "bsq",
+		Runner:   runner,
+		Getenv:   func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("RunPromote fallback failed: %v", err)
+	}
+	if !strings.Contains(msg, `Promoted "FD-legacyapp" into PM session "FD-PM-alpha" as tab "legacyapp"`) {
+		t.Fatalf("unexpected promote message: %q", msg)
+	}
+	for _, call := range runner.calls {
+		if call.Method == "session.create" {
+			t.Fatalf("expected no session.create when FD-PM-alpha is already live, got %+v", runner.calls)
+		}
+	}
+
+	// BS-PM-* must also be rejected as a source session.
+	if _, err := RunPromote(PromoteOptions{Project: "alpha", Session: "BS-PM-alpha", StateDir: stateDir, Runner: runner}); err == nil {
+		t.Fatal("expected error for BS-PM-* source session")
+	}
 }

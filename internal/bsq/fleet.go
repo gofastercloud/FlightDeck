@@ -721,7 +721,7 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 }
 
 func isFlightDeckSessionLabel(label string) bool {
-	return strings.HasPrefix(label, "FD-") || label == "builder"
+	return IsManagedSessionName(label) || label == "builder"
 }
 
 func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, claudeDir string) ([]FleetSession, []string, error) {
@@ -835,10 +835,12 @@ func discoverWindowSession(
 	}
 	prsTarget := blocks["prs"]
 	fs := buildDiscoveredFleetSession(host, rs, memberSession, parentSession, win.WindowID, win.Label, blocks, metaMap, remoteUnread, runner, brainDir, claudeDir, prsTarget)
-	if parentSession != "" && fs.Project == "" && strings.HasPrefix(rs.Label, "FD-PM-") {
-		fs.Project = strings.TrimPrefix(rs.Label, "FD-PM-")
+	if parentSession != "" && fs.Project == "" {
+		if proj, ok := TrimPMSessionPrefix(rs.Label); ok {
+			fs.Project = proj
+		}
 	}
-	if parentSession == "" && (fs.Role == "" || fs.Role == "orchestrator") && (hasPMBlocks || strings.HasPrefix(rs.Label, "FD-PM-")) {
+	if parentSession == "" && (fs.Role == "" || fs.Role == "orchestrator") && (hasPMBlocks || IsPMSessionName(rs.Label)) {
 		fs.Role = "pm"
 	}
 	return fs
@@ -888,8 +890,18 @@ func resolveWindowMemberSession(rexSession, winID, winLabel string, hasPMBlocks 
 		return rexSession
 	}
 	cand := winLabel
-	if cand != "" && !strings.HasPrefix(cand, "FD-") {
-		cand = "FD-" + cand
+	if cand != "" && !IsManagedSessionName(cand) {
+		bsCand := DefaultSessionPrefix + cand
+		legacyCand := LegacySessionName(cand)
+		if m, ok := metaMap[bsCand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
+			cand = bsCand
+		} else if m, ok := metaMap[legacyCand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
+			cand = legacyCand
+		} else if strings.HasPrefix(rexSession, LegacySessionPrefix) {
+			cand = legacyCand
+		} else {
+			cand = bsCand
+		}
 	}
 	if cand != "" {
 		if m, ok := metaMap[cand]; ok && (m.ParentSession == "" || m.ParentSession == rexSession) {
@@ -2010,6 +2022,22 @@ func FleetSend(opts FleetSendOptions) error {
 		matches = append(matches, s)
 	}
 
+	if len(matches) == 0 && IsPMSessionForProject(session, project) {
+		altSession := PMSessionName(project)
+		if session == altSession {
+			altSession = LegacyPMSessionName(project)
+		}
+		for _, s := range report.Sessions {
+			if s.Session != altSession {
+				continue
+			}
+			if opts.Host != "" && s.Host != opts.Host {
+				continue
+			}
+			matches = append(matches, s)
+		}
+	}
+
 	if len(matches) == 0 {
 		return fmt.Errorf("refusing to send to %q: not a live session in project %q", session, project)
 	}
@@ -2223,7 +2251,7 @@ func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rex
 			return matched[0]
 		}
 	} else {
-		trimmed := strings.TrimPrefix(target.Session, "FD-")
+		trimmed := TrimManagedSessionPrefix(target.Session)
 		var matched []string
 		for _, c := range candidates {
 			if c.label == target.Session || (trimmed != "" && c.label == trimmed) {
