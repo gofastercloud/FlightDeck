@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -167,8 +168,8 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 			}
 			t.Fatalf("unexpected cp args: %v", args)
 		case slices.Contains(args, "run"):
-			if !slices.Contains(args, "_fd_rpc") {
-				t.Fatalf("expected fallback session _fd_rpc, got %v", args)
+			if !slices.Contains(args, "custom-rpc") {
+				t.Fatalf("expected explicit fallback session custom-rpc, got %v", args)
 			}
 			script := args[len(args)-1]
 			if strings.HasPrefix(script, "rm -f ") {
@@ -183,6 +184,7 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 	}
 
 	client := NewRexRemoteClient(RexRemoteOptions{
+		Config: RexRemoteConfig{FallbackSession: "custom-rpc"},
 		Runner: runner,
 		IDGen:  func() string { return "inid" },
 	})
@@ -201,6 +203,108 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 	if string(res.Stdout) != "ok" {
 		t.Fatalf("unexpected stdout: %q", res.Stdout)
 	}
+}
+
+func TestRexRemoteRunDefaultsToDefaultSessionInsteadOfFDRPC(t *testing.T) {
+	t.Parallel()
+
+	var seenSessions []string
+	runner := &mockRexRunner{
+		handler: func(_ context.Context, args []string) ([]byte, error) {
+			if slices.Contains(args, "_fd_rpc") {
+				t.Fatalf("must never fall back to _fd_rpc, got %v", args)
+			}
+			switch {
+			case slices.Contains(args, "run"):
+				script := args[len(args)-1]
+				if strings.HasPrefix(script, "rm -f ") {
+					return nil, nil
+				}
+				for i := 0; i+1 < len(args); i++ {
+					if args[i] == "-s" {
+						seenSessions = append(seenSessions, args[i+1])
+						break
+					}
+				}
+				return []byte("blk_def_01\n"), nil
+			case slices.Contains(args, "cp"):
+				dst := args[len(args)-1]
+				return nil, os.WriteFile(dst, []byte("ok"), 0o600)
+			}
+			return nil, nil
+		},
+	}
+	client := NewRexRemoteClient(RexRemoteOptions{
+		Runner: runner,
+		IDGen:  func() string { return "def1" },
+	})
+	res, err := client.Run(context.Background(), "remote-host", RemoteRunRequest{
+		Command: "echo hi",
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if string(res.Stdout) != "ok" {
+		t.Fatalf("unexpected stdout: %q", res.Stdout)
+	}
+	if len(seenSessions) != 1 || seenSessions[0] != "default" {
+		t.Fatalf("expected session [default], got %v", seenSessions)
+	}
+}
+
+func TestRexRemoteResolveLiveSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("prefers BS-* managed session", func(t *testing.T) {
+		t.Parallel()
+		runner := &mockRexRunner{
+			handler: func(_ context.Context, args []string) ([]byte, error) {
+				if !slices.Contains(args, "ls") || !slices.Contains(args, "--json") {
+					return nil, fmt.Errorf("unexpected args: %v", args)
+				}
+				return []byte(`{"sessions":[{"session_id":"s1","label":"devops"},{"session_id":"s2","label":"BS-App"}]}`), nil
+			},
+		}
+		client := NewRexRemoteClient(RexRemoteOptions{Runner: runner})
+		sess, err := client.ResolveLiveSession(context.Background(), "remote-host")
+		if err != nil {
+			t.Fatalf("ResolveLiveSession failed: %v", err)
+		}
+		if sess != "BS-App" {
+			t.Fatalf("got session %q, want %q", sess, "BS-App")
+		}
+	})
+
+	t.Run("falls back to first live session or session_id", func(t *testing.T) {
+		t.Parallel()
+		runner := &mockRexRunner{
+			handler: func(_ context.Context, args []string) ([]byte, error) {
+				return []byte(`{"sessions":[{"session_id":"sess-42","label":""}]}`), nil
+			},
+		}
+		client := NewRexRemoteClient(RexRemoteOptions{Runner: runner})
+		sess, err := client.ResolveLiveSession(context.Background(), "remote-host")
+		if err != nil {
+			t.Fatalf("ResolveLiveSession failed: %v", err)
+		}
+		if sess != "sess-42" {
+			t.Fatalf("got session %q, want %q", sess, "sess-42")
+		}
+	})
+
+	t.Run("errors clearly when no live sessions exist", func(t *testing.T) {
+		t.Parallel()
+		runner := &mockRexRunner{
+			handler: func(_ context.Context, args []string) ([]byte, error) {
+				return []byte(`{"sessions":[]}`), nil
+			},
+		}
+		client := NewRexRemoteClient(RexRemoteOptions{Runner: runner})
+		_, err := client.ResolveLiveSession(context.Background(), "remote-host")
+		if err == nil || !strings.Contains(err.Error(), "no live Rex session found on remote-host") {
+			t.Fatalf("expected clear no-live-session error, got %v", err)
+		}
+	})
 }
 
 func TestRexRemoteRunNonZeroExitNoSpuriousRetry(t *testing.T) {
@@ -228,7 +332,7 @@ func TestRexRemoteRunNonZeroExitNoSpuriousRetry(t *testing.T) {
 				return nil, os.WriteFile(dst, []byte("boom on stderr\n"), 0o600)
 			}
 		case slices.Contains(args, "session.view"):
-			return []byte(`{"session_id":"_fd_rpc","windows":[]}`), nil
+			return []byte(`{"session_id":"devops","windows":[]}`), nil
 		}
 		return nil, nil
 	}
@@ -243,6 +347,7 @@ func TestRexRemoteRunNonZeroExitNoSpuriousRetry(t *testing.T) {
 	})
 
 	res, err := client.Run(context.Background(), "hobby-pi", RemoteRunRequest{
+		Session: "devops",
 		Command: "exit 42",
 	})
 	if err == nil {

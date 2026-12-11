@@ -721,43 +721,61 @@ func defaultUpgradeLocal(target, currentVersion string, stdout, stderr io.Writer
 	})
 }
 
+func runRemoteRolloutCommand(ctx context.Context, client *RexRemoteClient, host, action, command string) (RemoteRunResult, error) {
+	if client == nil {
+		client = NewRexRemoteClient(RexRemoteOptions{})
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	session, err := client.ResolveLiveSession(ctx, host)
+	if err != nil {
+		return RemoteRunResult{}, fmt.Errorf("remote %s on %s: %w", action, host, err)
+	}
+	res, err := client.Run(ctx, host, RemoteRunRequest{
+		Session: session,
+		Command: command,
+	})
+	if err != nil {
+		return RemoteRunResult{}, err
+	}
+	if res.ExitCode != 0 {
+		return res, fmt.Errorf("remote %s exited %d: %s", action, res.ExitCode, strings.TrimSpace(string(res.Stderr)))
+	}
+	return res, nil
+}
+
 func defaultUpgradeRemote(host, target string) error {
-	client := NewRexRemoteClient(RexRemoteOptions{})
+	return upgradeRemoteWithClient(context.Background(), nil, host, target)
+}
+
+func upgradeRemoteWithClient(ctx context.Context, client *RexRemoteClient, host, target string) error {
 	cmd := "bsq upgrade"
 	if strings.EqualFold(strings.TrimSpace(target), "local") {
 		cmd = "command -v bsq >/dev/null 2>&1"
 	}
-	res, err := client.Run(context.Background(), host, RemoteRunRequest{
-		Command: cmd,
-	})
-	if err != nil {
-		return err
-	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("remote upgrade exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
-	}
-	return nil
+	_, err := runRemoteRolloutCommand(ctx, client, host, "upgrade", cmd)
+	return err
 }
 
 func defaultDownProject(host, project string) error {
+	return downProjectWithClient(context.Background(), nil, host, project)
+}
+
+func downProjectWithClient(ctx context.Context, client *RexRemoteClient, host, project string) error {
 	if host == "local" || host == "" {
 		_, err := RunDown(DownOptions{Project: project})
 		return err
 	}
-	client := NewRexRemoteClient(RexRemoteOptions{})
-	res, err := client.Run(context.Background(), host, RemoteRunRequest{
-		Command: fmt.Sprintf("bsq down --project %s", shellQuote(project)),
-	})
-	if err != nil {
-		return err
-	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("remote down exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
-	}
-	return nil
+	_, err := runRemoteRolloutCommand(ctx, client, host, "down", fmt.Sprintf("bsq down --project %s", shellQuote(project)))
+	return err
 }
 
 func defaultUpProject(host, project, workspace string, repos []string) error {
+	return upProjectWithClient(context.Background(), nil, host, project, workspace, repos)
+}
+
+func upProjectWithClient(ctx context.Context, client *RexRemoteClient, host, project, workspace string, repos []string) error {
 	if host == "local" || host == "" {
 		return RunUp(UpOptions{
 			Project: project,
@@ -765,33 +783,22 @@ func defaultUpProject(host, project, workspace string, repos []string) error {
 			Repos:   repos,
 		})
 	}
-	client := NewRexRemoteClient(RexRemoteOptions{})
 	cmd := fmt.Sprintf("bsq up --project %s", shellQuote(project))
 	if workspace != "" {
 		cmd = fmt.Sprintf("cd %s && %s", shellQuote(workspace), cmd)
 	}
-	res, err := client.Run(context.Background(), host, RemoteRunRequest{
-		Command: cmd,
-	})
-	if err != nil {
-		return err
-	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("remote up exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
-	}
-	return nil
+	_, err := runRemoteRolloutCommand(ctx, client, host, "up", cmd)
+	return err
 }
 
 func defaultRemoteVersion(host string) (string, error) {
-	client := NewRexRemoteClient(RexRemoteOptions{})
-	res, err := client.Run(context.Background(), host, RemoteRunRequest{
-		Command: "bsq version",
-	})
+	return remoteVersionWithClient(context.Background(), nil, host)
+}
+
+func remoteVersionWithClient(ctx context.Context, client *RexRemoteClient, host string) (string, error) {
+	res, err := runRemoteRolloutCommand(ctx, client, host, "version", "bsq version")
 	if err != nil {
 		return "", err
-	}
-	if res.ExitCode != 0 {
-		return "", fmt.Errorf("remote version exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
 	}
 	return strings.TrimSpace(string(res.Stdout)), nil
 }
