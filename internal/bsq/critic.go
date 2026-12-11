@@ -1174,6 +1174,10 @@ func BuildCriticPromptWithRubric(
 
 	b.WriteString(DefaultCriticRubricText)
 	b.WriteString("\n\n")
+	if lspHint := formatLSPAvailabilityHint(""); lspHint != "" {
+		b.WriteString(lspHint)
+		b.WriteString("\n\n")
+	}
 
 	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
 		if strings.HasPrefix(trimmedRubric, OrgRubricHeading) || strings.HasPrefix(trimmedRubric, AcornRubricHeading) {

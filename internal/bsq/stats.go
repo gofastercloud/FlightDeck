@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
 
 const (
@@ -161,12 +162,22 @@ type StatsTokens struct {
 	TokensPerKLoC     float64 `json:"tokens_per_kloc"`
 }
 
-// StatsMetrics groups the four core metric domains.
+// StatsLSP tracks `bsq lsp` usage and estimated savings.
+type StatsLSP struct {
+	Calls             int `json:"calls"`
+	Hits              int `json:"hits"`
+	DaemonCalls       int `json:"daemon_calls"`
+	EstToolCallsSaved int `json:"est_tool_calls_saved"`
+	EstTokensSaved    int `json:"est_tokens_saved"`
+}
+
+// StatsMetrics groups the core metric domains.
 type StatsMetrics struct {
 	Delivery    StatsDelivery    `json:"delivery"`
 	Quality     StatsQuality     `json:"quality"`
 	CodeQuality StatsCodeQuality `json:"code_quality"`
 	Tokens      StatsTokens      `json:"tokens"`
+	LSP         StatsLSP         `json:"lsp,omitempty"`
 }
 
 // StatsRollupRow holds metrics for a single rollup key (repo, user, or team).
@@ -212,6 +223,7 @@ type statsAccumulator struct {
 	verdicts       map[string][]CriticVerdict
 	codeQuality    StatsCodeQuality
 	tokens         StatsTokens
+	lsp            StatsLSP
 }
 
 func newStatsAccumulator() *statsAccumulator {
@@ -367,6 +379,14 @@ func (a *statsAccumulator) addUsage(u *ledger.UsageAttribution) {
 	a.tokens.EstCostMicrosUSD += u.EstCostMicrosUSD
 }
 
+func (a *statsAccumulator) addLSPSummary(sum lsp.TelemetrySummary) {
+	a.lsp.Calls += sum.TotalCalls
+	a.lsp.Hits += sum.Hits
+	a.lsp.DaemonCalls += sum.DaemonCalls
+	a.lsp.EstToolCallsSaved += sum.EstToolCallsSaved
+	a.lsp.EstTokensSaved += sum.EstTokensSaved
+}
+
 func (a *statsAccumulator) finalise() StatsMetrics {
 	d := a.delivery
 	d.NetLoC = d.Additions - d.Deletions
@@ -425,6 +445,7 @@ func (a *statsAccumulator) finalise() StatsMetrics {
 		Quality:     q,
 		CodeQuality: cq,
 		Tokens:      tok,
+		LSP:         a.lsp,
 	}
 }
 
@@ -725,6 +746,15 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		// Ensure repo/project scope always has a row for each target repo even if 0 events.
 		if scope == StatsScopeRepo || scope == StatsScopeProject {
 			ensureRollup(repoLabel, repoLabel)
+		}
+
+		if strings.TrimSpace(target.Workdir) != "" {
+			if lspSum, lspErr := lsp.LoadTelemetry(target.Workdir, sincePtr); lspErr == nil && lspSum.TotalCalls > 0 {
+				totalsAcc.addLSPSummary(lspSum)
+				if scope == StatsScopeRepo || scope == StatsScopeProject {
+					ensureRollup(repoLabel, repoLabel).addLSPSummary(lspSum)
+				}
+			}
 		}
 	}
 
@@ -1210,6 +1240,11 @@ func FormatStatsText(r StatsReport) string {
 		t.Tokens.InputTokens, t.Tokens.CachedTokens, t.Tokens.CacheHitRate*100,
 		t.Tokens.OutputTokens, t.Tokens.EstCostUSD,
 		t.Tokens.TokensPerMergedPR, t.Tokens.TokensPerKLoC))
+
+	if t.LSP.Calls > 0 {
+		b.WriteString(fmt.Sprintf("LSP:           calls=%d  hits=%d  daemon=%d  saved_calls=%d  saved_tok=%d\n",
+			t.LSP.Calls, t.LSP.Hits, t.LSP.DaemonCalls, t.LSP.EstToolCallsSaved, t.LSP.EstTokensSaved))
+	}
 
 	if len(r.Rollups) > 0 {
 		b.WriteString("\nRollups:\n")

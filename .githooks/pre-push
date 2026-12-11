@@ -15,17 +15,97 @@ fi
 
 os="$(uname -s)"
 arch="$(uname -m)"
+race_flag="-race"
 
 if [ "$os" = "Linux" ] && { [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; }; then
   echo "pre-push: Linux $arch detected; probing -race support on ./internal/rexosc..."
-  if go test -race -count=1 ./internal/rexosc >/dev/null 2>&1; then
-    echo "pre-push: -race probe succeeded; running go test -race -count=1 ./..."
+  if ! go test -race -count=1 ./internal/rexosc >/dev/null 2>&1; then
+    echo "pre-push: WARNING: -race is unsupported on this Linux $arch host; omitting -race" >&2
+    race_flag=""
+  fi
+fi
+
+run_full_tests() {
+  if [ -n "$race_flag" ]; then
+    echo "pre-push: running full go test -race -count=1 ./..."
     go test -race -count=1 ./...
   else
-    echo "pre-push: WARNING: -race is unsupported on this Linux $arch host; falling back to go test -count=1 ./..." >&2
+    echo "pre-push: running full go test -count=1 ./..."
     go test -count=1 ./...
   fi
+}
+
+if [ "${BSQ_FULL_TEST:-0}" = "1" ]; then
+  echo "pre-push: BSQ_FULL_TEST=1 set"
+  run_full_tests
+  exit 0
+fi
+
+diff_base=""
+for candidate in origin/main main origin/master master HEAD~1; do
+  if git rev-parse --verify "$candidate" >/dev/null 2>&1; then
+    if mb="$(git merge-base "$candidate" HEAD 2>/dev/null)"; then
+      diff_base="$mb"
+      break
+    fi
+  fi
+done
+
+if [ -z "$diff_base" ]; then
+  echo "pre-push: diff base unavailable; falling back to full uncached tests"
+  run_full_tests
+  exit 0
+fi
+
+changed_files="$(git diff --name-only "$diff_base" HEAD)"
+
+if printf '%s\n' "$changed_files" | grep -Eq '^(go\.mod|go\.sum)$'; then
+  echo "pre-push: go.mod/go.sum changed; running full uncached tests"
+  run_full_tests
+  exit 0
+fi
+
+touched_pkgs=()
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
+  case "$f" in
+    *.go)
+      dir="$(dirname "$f")"
+      if [ -d "$dir" ]; then
+        if [ "$dir" = "." ]; then
+          pkg="."
+        else
+          pkg="./$dir"
+        fi
+        seen=0
+        for existing in "${touched_pkgs[@]+"${touched_pkgs[@]}"}"; do
+          if [ "$existing" = "$pkg" ]; then
+            seen=1
+            break
+          fi
+        done
+        if [ "$seen" -eq 0 ]; then
+          touched_pkgs+=("$pkg")
+        fi
+      fi
+      ;;
+  esac
+done <<< "$changed_files"
+
+if [ "${#touched_pkgs[@]}" -gt 0 ]; then
+  if [ -n "$race_flag" ]; then
+    echo "pre-push: running uncached -race tests on touched packages: ${touched_pkgs[*]}"
+    go test -race -count=1 "${touched_pkgs[@]}"
+  else
+    echo "pre-push: running uncached tests on touched packages: ${touched_pkgs[*]}"
+    go test -count=1 "${touched_pkgs[@]}"
+  fi
+fi
+
+if [ -n "$race_flag" ]; then
+  echo "pre-push: running cached go test -race ./..."
+  go test -race ./...
 else
-  echo "pre-push: running go test -race -count=1 ./..."
-  go test -race -count=1 ./...
+  echo "pre-push: running cached go test ./..."
+  go test ./...
 fi

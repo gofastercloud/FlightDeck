@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
 
 // RetroOptions configures swarm/team discovery and workspace scoping.
@@ -82,6 +83,17 @@ type RetroSwarm struct {
 	EstCostMicrosUSD int64               `json:"est_cost_micros_usd,omitempty"`
 	CriticSummary    *RetroCriticSummary `json:"critic_summary,omitempty"`
 	MQSummary     *RetroMQSummary     `json:"mq_summary,omitempty"`
+	LSPSummary    *RetroLSPSummary    `json:"lsp_summary,omitempty"`
+}
+
+// RetroLSPSummary aggregates `bsq lsp` usage and estimated savings for a retro report.
+type RetroLSPSummary struct {
+	TotalCalls        int            `json:"total_calls"`
+	Hits              int            `json:"hits"`
+	DaemonCalls       int            `json:"daemon_calls"`
+	EstToolCallsSaved int            `json:"est_tool_calls_saved"`
+	EstTokensSaved    int            `json:"est_tokens_saved"`
+	ByServer          map[string]int `json:"by_server,omitempty"`
 }
 
 // RetroReport is the structured JSON payload emitted by `flightdeck retro --json`.
@@ -659,6 +671,7 @@ func RenderRetroWithOptions(swarms []RetroSwarm, opts RetroRenderOptions) string
 		}
 		renderCriticSummary(&b, s.CriticSummary)
 		renderMQSummary(&b, s.MQSummary)
+		renderLSPSummary(&b, s.LSPSummary)
 	}
 	return b.String()
 }
@@ -701,6 +714,22 @@ func renderMQSummary(b *strings.Builder, mq *RetroMQSummary) {
 	)
 }
 
+func renderLSPSummary(b *strings.Builder, ls *RetroLSPSummary) {
+	if ls == nil || ls.TotalCalls == 0 {
+		return
+	}
+	b.WriteString("\n### LSP Navigation Summary\n\n")
+	b.WriteString("| Calls | Hits | Daemon Hits | Est. Tool Calls Saved | Est. Tokens Saved |\n")
+	b.WriteString("| ---: | ---: | ---: | ---: | ---: |\n")
+	fmt.Fprintf(b, "| %d | %d | %d | %d | %d |\n",
+		ls.TotalCalls,
+		ls.Hits,
+		ls.DaemonCalls,
+		ls.EstToolCallsSaved,
+		ls.EstTokensSaved,
+	)
+}
+
 func attachRepoRetroTelemetry(swarms []RetroSwarm, workdir string) {
 	workdir = strings.TrimSpace(workdir)
 	if workdir == "" || len(swarms) == 0 {
@@ -708,16 +737,39 @@ func attachRepoRetroTelemetry(swarms []RetroSwarm, workdir string) {
 	}
 	cs := CollectCriticSummary(workdir)
 	mq := CollectMQSummary(workdir)
+	ls := CollectLSPSummary(workdir)
 	ledgerCost := CollectLedgerUsageCostMicros(workdir)
-	if cs == nil && mq == nil && ledgerCost == 0 {
+	if cs == nil && mq == nil && ls == nil && ledgerCost == 0 {
 		return
 	}
 	for i := range swarms {
 		swarms[i].CriticSummary = cs
 		swarms[i].MQSummary = mq
+		swarms[i].LSPSummary = ls
 		if swarms[i].EstCostMicrosUSD == 0 && ledgerCost > 0 {
 			swarms[i].EstCostMicrosUSD = ledgerCost
 		}
+	}
+}
+
+// CollectLSPSummary aggregates `bsq lsp` telemetry under <workdir>/.bsq/lsp-telemetry.jsonl.
+// It returns nil if no LSP invocations were recorded.
+func CollectLSPSummary(workdir string) *RetroLSPSummary {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
+		return nil
+	}
+	sum, err := lsp.LoadTelemetry(workdir, nil)
+	if err != nil || sum.TotalCalls == 0 {
+		return nil
+	}
+	return &RetroLSPSummary{
+		TotalCalls:        sum.TotalCalls,
+		Hits:              sum.Hits,
+		DaemonCalls:       sum.DaemonCalls,
+		EstToolCallsSaved: sum.EstToolCallsSaved,
+		EstTokensSaved:    sum.EstTokensSaved,
+		ByServer:          sum.ByServer,
 	}
 }
 
