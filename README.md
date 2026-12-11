@@ -14,7 +14,7 @@ When one agent tries to plan, edit, test, and review everything in a single cont
 
 ## Workspace Layout
 
-Sessions are named `FD-<repo>` by default (for example `FD-FlightDeck`), so multiple workspaces sit neatly alongside your other Rex sessions.
+Sessions are named `BS-<repo>` by default (for example `BS-bordersquirrel`, with backwards-compatible discovery for legacy `FD-*` sessions), so multiple workspaces sit neatly alongside your other Rex sessions.
 
 | Pane | Label | Geometry | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -33,11 +33,11 @@ BorderSquirrel keeps orchestration strictly to **two management tiers** plus eph
 
 ## Pure PM Mode, Multi-Tab Sessions & Hidden Fleet Board
 
-For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator (`FD-PM-<project>`) backed by an append-only **Hidden Fleet Board**:
+For multi-repository projects, BorderSquirrel includes a **Pure PM** coordinator (`BS-PM-<project>`) backed by an append-only **Hidden Fleet Board**:
 
-- **Pure PM Mode (`bsq up --pm --project <X>`):** Launches a 4-pane `FD-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` defaulting to `bsq issues --project <X> --all-repos` with `repo#N` badges). Pure PM coordinates across project sessions via `bsq fleet` and enforces per-repo issue sovereignty (`gh issue ... -R <owner>/<repo>`) with a hard mixed-visibility privacy guardrail (`bsq doctor` checks this too) — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
-- **Multi-Tab Project Sessions:** Running `bsq up --project <X>` on a Rex host where `FD-PM-<X>` is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `FD-PM-<X>` (pass `--standalone` or set `BSQ_STANDALONE=1` / `FLIGHTDECK_STANDALONE=1` for a separate `FD-<repo>` session).
-- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session FD-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `FD-PM-<X>` if needed, and move the live window into `FD-PM-<X>` as a `<repo>` tab with zero agent restarts.
+- **Pure PM Mode (`bsq up --pm --project <X>`):** Launches a 4-pane `BS-PM-<project>` workspace (`orchestrator`, `fleet`, and a 50/50 split of `prs | issues` defaulting to `bsq issues --project <X> --all-repos` with `repo#N` badges). Pure PM coordinates across project sessions via `bsq fleet` and enforces per-repo issue sovereignty (`gh issue ... -R <owner>/<repo>`) with a hard mixed-visibility privacy guardrail (`bsq doctor` checks this too) — zero repo edits, zero `/swarm` workers. Enforces single-PM uniqueness across local and remote Rex hosts (`--force` to bypass unreachable-host checks).
+- **Multi-Tab Project Sessions:** Running `bsq up --project <X>` on a Rex host where `BS-PM-<X>` (or legacy `FD-PM-<X>`) is already live adds the repository's 4-pane workspace as a named `<repo>` tab inside `BS-PM-<X>` (pass `--standalone` or set `BSQ_STANDALONE=1` / `FLIGHTDECK_STANDALONE=1` for a separate `BS-<repo>` session).
+- **Promote Live Sessions (`bsq promote`):** Run `bsq promote --project <X> [--session BS-<repo>] [--yolo]` (or use the Rex Command Palette action `"BorderSquirrel: Convert Session to Project…"`) to persist `FLIGHTDECK_PROJECT=<X>` in `.flightdeck.env`, launch `BS-PM-<X>` if needed, and move the live window into `BS-PM-<X>` as a `<repo>` tab with zero agent restarts (legacy `FD-*` / `FD-PM-*` sessions remain fully supported).
 - **Hidden Fleet Board:** PM ↔ CoS messages flow through `$XDG_STATE_HOME/bsq/boards/<project>.jsonl` (falling back to legacy `$XDG_STATE_HOME/flightdeck/boards/<project>.jsonl` if present) with per-session read cursors (`<session>.seq`). `bsq fleet send` posts to the board by default (auto-waking `idle`/`waiting` sessions on `[dispatch]` unless `--no-wake` is passed, with `--direct` as a raw `rex send` escape hatch), and `SessionStart`/`PreInvocation` hooks inject unread messages cleanly via `systemMessage`.
 - **Cross-Project Retro (`bsq retro` / `bsq fleet retro`):** Summarises scoped swarms, token/cache efficiency, peak CTO context, errors, compactions, role adherence (`[!edit]`, `[inherit]`), Critic pass rates, and Merge Queue telemetry (`--json` and `--jsonl` supported).
 - **Executive Summary & Scoped Stats (`bsq summary` & `bsq stats`):**
@@ -85,7 +85,7 @@ Custom cartridges resolve in 3-tier precedence (highest wins): `$BSQ_ORG_PACK_DI
 
 ## Always-On Watch, Orders, GitHub App & Org Packs
 
-- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Recurring and scheduled orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) support 5-field cron expressions (`timezone`, `@hourly`/`@daily`/`@weekly`/`@monthly`), Acorn bindings (`acorn`, `sources`, `approval: auto|pwa-faceid`), idempotent ledger dedupe (`bsq orders history`), and native OS calendar timers (`systemd --user` `OnCalendar` / macOS `launchd` `StartCalendarInterval`):
+- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously watches GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`, buzzing the PWA only on green verified PRs or `K=3` escalations. Enforces a fail-closed **trusted-actor label & fork gate** (`BSQ_TRUSTED_ACTORS` + GitHub Issue/PR Timeline API verification) that blocks bots and untrusted fork/Dependabot PRs from autonomous execution, routing external items to a strictly read-only, prompt-injection-hardened PM triage loop with durable Yes/No owner approval cards (`APPROVAL_OPENED` / PWA Face ID). Recurring and scheduled orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) support 5-field cron expressions (`timezone`, `@hourly`/`@daily`/`@weekly`/`@monthly`), Acorn bindings (`acorn`, `sources`, `approval: auto|pwa-faceid`), idempotent ledger dedupe (`bsq orders history`), and native OS calendar timers (`systemd --user` `OnCalendar` / macOS `launchd` `StartCalendarInterval`):
   ```bash
   bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--max-concurrent 2] [--once] [--dry-run] [--json]
   bsq watch daemon install             # install launchd / systemd --user daemon (hobby-pi friendly)
@@ -178,8 +178,8 @@ bsq up [WORKDIR] [OWNER/REPO...]
 bsq up --merge-policy ci-green       # auto | ci-green | human-approval
 bsq up --yolo                         # auto-approve, fast PRs, zero escalations
 bsq up --pm --project myproj          # 4-pane Pure PM workspace
-bsq up --project myproj               # add <repo> tab to live FD-PM-myproj (or --standalone)
-bsq promote --project myproj          # move live FD-<repo> into FD-PM-myproj as a tab
+bsq up --project myproj               # add <repo> tab to live BS-PM-myproj (or --standalone)
+bsq promote --project myproj          # move live BS-<repo> into BS-PM-myproj as a tab
 
 # Fleet, Panes & Diagnostics
 bsq ls [--project myproj]
@@ -219,7 +219,7 @@ All BorderSquirrel configuration resolves in one order:
 3. **Per-repo `.bsq.env` / `.flightdeck.env`** (key=value in the repository root)
 4. **Documented default** (defined in `internal/bsq/config.go`)
 
-Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` / `FLIGHTDECK_BACKEND` (`agy`), `BSQ_MERGE_POLICY` / `FLIGHTDECK_MERGE_POLICY` (`auto`), `BSQ_YOLO` / `FLIGHTDECK_YOLO`, `BSQ_PROJECT` / `FLIGHTDECK_PROJECT`, `BSQ_COS_MODEL` / `FLIGHTDECK_COS_MODEL`, `BSQ_CTO_MODEL` / `FLIGHTDECK_CTO_MODEL`, `BSQ_WORKER_MODEL` / `FLIGHTDECK_WORKER_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_MAX_PARALLEL_BUILDERS` (`2`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.flightdeck/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

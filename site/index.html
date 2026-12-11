@@ -465,7 +465,7 @@
             <span class="pillar-num">01</span>
             <h3>Proactive <code>bsq watch</code> &amp; cron <code>bsq orders</code></h3>
             <p>
-              Watches GitHub <code>check_suite.failed</code>, PR review comments, and <code>bsq:ready</code> issues via headless ACP workers and <code>bsq verify-and-land</code>. Schedule 5-field cron and Acorn-bound orders (<code>timezone</code>, <code>@daily</code>, <code>bsq orders history</code>) with native <code>systemd</code> <code>OnCalendar</code> or <code>launchd</code> calendar timers.
+              Watches GitHub <code>check_suite.failed</code>, PR review comments, and <code>bsq:ready</code> issues via headless ACP workers and <code>bsq verify-and-land</code> with fail-closed trusted-actor label/fork gates (<code>BSQ_TRUSTED_ACTORS</code>) and read-only PM triage. Schedule 5-field cron and Acorn-bound orders (<code>timezone</code>, <code>@daily</code>, <code>bsq orders history</code>) with native <code>systemd</code> <code>OnCalendar</code> or <code>launchd</code> calendar timers.
             </p>
           </article>
 
@@ -628,7 +628,7 @@ bsq up --backend claude</code></pre>
             <li class="step-card">
               <span class="step-index">02</span>
               <h3>Launch your workspace</h3>
-              <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>FD-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
+              <p id="qs-desc-2">Auto-detects <code>agy</code>, installs hooks, CoS/PM rules, and the Rex module on first run, and opens a persistent <code>BS-&lt;repo&gt;</code> session (or add <code>--pm --project &lt;name&gt;</code> for Pure PM).</p>
               <div class="code-block">
                 <pre><code id="qs-cmd-2">bsq up</code></pre>
                 <button class="copy-btn" type="button" data-copy-target="qs-cmd-2" aria-label="Copy launch command">Copy</button>

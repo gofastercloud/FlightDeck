@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded **Browse Documents** to inspect `security/**` threat models and `architecture/**` docs (preserving the P0.2 credential denylist and 512 KB cap) with a zero-Node, pure-vanilla CSP/XSS-safe Mermaid SVG renderer supporting light/dark themes and a raw-source toggle.
   - Bumped the offline service worker shell cache to `bsq-shell-v8`.
 
+### Security & Hardening
+- **Trusted-Actor Label/Fork Gate & Read-Only PM Triage (`#194`, PR `#197`)**:
+  - Added a mechanical fail-closed trusted-actor label and fork gate (`BSQ_TRUSTED_ACTORS` 6-tier config, GitHub Issue/PR Timeline API verification via `GHClient` + `gh api` fallback), rejecting bots and untrusted fork or Dependabot PRs from autonomous builder/test execution.
+  - Added a strictly read-only, prompt-injection-hardened PM triage loop for external issues, external fork PRs, and Dependabot PRs that emits durable Yes/No owner approval cards (`APPROVAL_OPENED` / PWA Face ID Push & Inbox / CLI) before any label or dispatch occurs.
+
 ### Changed
 - **Decoupled Non-Rex Durable Approval Loop (`#180`, PR `#189`)**:
   - Replaced Rex PTY scraping as the primary approval path with durable `APPROVAL_OPENED` / `APPROVAL_RESOLVED` ledger events and an atomic `0600` file-backed approval IPC queue.
@@ -26,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Per-Repo Issue Sovereignty for Multi-Repo PMs (`#187`, PR `#191`)**:
   - Enforced per-repo GitHub Issue and Milestone ownership (`gh issue ... -R <owner>/<repo>`) with a hard privacy guardrail preventing private-repo roadmap or architecture details from leaking into public repositories.
   - Updated `bsq up --pm` to default the `issues` pane to `--all-repos` with `repo#N` labels, added multi-repo `bsq summary` rollups, and added a mixed-visibility guardrail to PM startup and `bsq doctor`.
+- **Default Rex Session & PM Prefixes Cutover to `BS-` / `BS-PM-` (`#198`, PR `#200`)**:
+  - Switched default Rex session and PM tab prefixes from `FD-<repo>` / `FD-PM-<project>` to `BS-<repo>` / `BS-PM-<project>` (`BS-headless` for headless ACP), while preserving 100% backwards-compatible discovery, promotion, and fleet routing for live legacy `FD-*` / `FD-PM-*` sessions.
 
 ## [1.0.0-rc1] - 2026-12-10
 
