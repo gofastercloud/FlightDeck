@@ -15,6 +15,67 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "visual-viewport-meta",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<meta\\b[^>]*(?:\\bname\\s*=\\s*[\"']viewport[\"'][^>]*\\bcontent\\s*=\\s*[\"'][^\"'\\s>]+|\\bcontent\\s*=\\s*[\"'][^\"'\\s>]+[^>]*\\bname\\s*=\\s*[\"']viewport[\"'])",
+        "mode": "require",
+        "message": "missing <meta name=\"viewport\" content=\"...\"> tag"
+      },
+      {
+        "name": "visual-img-alt",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<img\\b[^>]*>",
+        "match_pattern": "(?is)\\balt\\s*=",
+        "message": "<img> element is missing an alt attribute"
+      },
+      {
+        "name": "visual-skip-link",
+        "type": "regex_rule",
+        "severity": "advisory",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "when_content_matches": "(?is)<body\\b[^>]*>.*<nav\\b",
+        "pattern": "(?is)<a\\b[^>]*href\\s*=\\s*[\"']#[^\"']*(?:main|content|skip)[^\"']*[\"']",
+        "mode": "require",
+        "message": "page with <nav> has no skip-to-content link (#main/#content)"
+      },
+      {
+        "name": "outline-none-no-focus-visible",
+        "type": "regex_rule",
+        "severity": "advisory",
+        "globs": ["**/*.css", "**/*.html", "**/*.htm"],
+        "unless_content_matches": "(?i):focus-visible\\b",
+        "pattern": "(?i)\\boutline\\s*:\\s*(?:none|0(?:px|em|rem)?)\\b",
+        "mode": "forbid",
+        "message": "outline: none/0 found without a :focus-visible replacement"
+      },
+      {
+        "name": "visual-html-assets",
+        "type": "markdown_hygiene",
+        "globs": ["**/*.html", "**/*.htm"],
+        "check_relative_links": true
+      },
+      {
+        "name": "playwright-audit",
+        "type": "command_check",
+        "command": "node",
+        "args": ["scripts/audit.mjs"],
+        "when_any_path_exists": ["site/index.html"],
+        "requires_preview": true,
+        "optional": true,
+        "skip_if_missing": true,
+        "timeout_seconds": 60
+      }
+    ],
     "layer1_commands": [
       {
         "name": "visual-reviewer-check",

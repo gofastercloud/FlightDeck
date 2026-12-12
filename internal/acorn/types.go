@@ -1,6 +1,10 @@
 package acorn
 
-import "io/fs"
+import (
+	"context"
+	"io/fs"
+	"time"
+)
 
 const (
 	// MaxManifestBytes is the maximum permitted size of acorn.json.
@@ -61,10 +65,127 @@ type Layer1Command struct {
 	Format         string   `json:"format,omitempty"`
 }
 
+// VerifierSeverity classifies a declarative verifier finding.
+type VerifierSeverity = string
+
+// VerifierFinding represents a single diagnostic produced by RunVerifier.
+type VerifierFinding struct {
+	Severity VerifierSeverity `json:"severity"`
+	File     string           `json:"file"`
+	Line     int              `json:"line"`
+	Rule     string           `json:"rule"`
+	Message  string           `json:"message"`
+}
+
+// VerifierReport summarises a RunVerifier execution.
+type VerifierReport struct {
+	Passed          bool              `json:"passed"`
+	FilesChecked    int               `json:"files_checked"`
+	Findings        []VerifierFinding `json:"findings,omitempty"`
+	SkippedCommands []string          `json:"skipped_commands,omitempty"`
+}
+
+// VerifierOptions configures RunVerifier execution and deterministic test hooks.
+type VerifierOptions struct {
+	SkipCommands   bool
+	IncludeRootDir bool
+	AcornName      string
+	PreviewURL     string
+	PreviewCmd     string
+	OutDir         string
+	CartridgeDir   string
+	LookPath       func(string) (string, error)
+	CommandRunner  func(ctx context.Context, dir, bin string, args ...string) ([]byte, error)
+	CommandTimeout time.Duration
+}
+
+// FrontmatterCondition enforces extra frontmatter constraints when a trigger field matches.
+type FrontmatterCondition struct {
+	WhenField          string              `json:"when_field"`
+	WhenValue          string              `json:"when_value,omitempty"`
+	RequireFields      []string            `json:"require_fields,omitempty"`
+	NonEmptyListFields []string            `json:"non_empty_list_fields,omitempty"`
+	Enums              map[string][]string `json:"enums,omitempty"`
+}
+
+// VerifierRule defines a single declarative verification rule inside VerifyConfig.
+type VerifierRule struct {
+	Name         string           `json:"name"`
+	Type         string           `json:"type"`
+	Severity     VerifierSeverity `json:"severity,omitempty"`
+	Message      string           `json:"message,omitempty"`
+	Globs        []string         `json:"globs,omitempty"`
+	ExcludeGlobs []string         `json:"exclude_globs,omitempty"`
+
+	// file_exists
+	Paths         []string `json:"paths,omitempty"`
+	MinCount      int      `json:"min_count,omitempty"`
+	NonEmpty      bool     `json:"non_empty,omitempty"`
+	WhenDirExists string   `json:"when_dir_exists,omitempty"`
+
+	// regex_rule
+	Pattern                 string   `json:"pattern,omitempty"`
+	Mode                    string   `json:"mode,omitempty"`
+	MatchPattern            string   `json:"match_pattern,omitempty"`
+	ForbidMatchPattern      string   `json:"forbid_match_pattern,omitempty"`
+	IgnoreCommentPrefixes   []string `json:"ignore_comment_prefixes,omitempty"`
+	RequireOnSameOrPrevLine string   `json:"require_on_same_or_prev_line,omitempty"`
+	AllowPlaceholders       bool     `json:"allow_placeholders,omitempty"`
+	LastMatchForbid         []string `json:"last_match_forbid,omitempty"`
+	WhenContentMatches      string   `json:"when_content_matches,omitempty"`
+	UnlessContentMatches    string   `json:"unless_content_matches,omitempty"`
+	StripHTMLComments       bool     `json:"strip_html_comments,omitempty"`
+	MaxMatches              int      `json:"max_matches,omitempty"`
+	WholeFile               bool     `json:"whole_file,omitempty"`
+
+	// frontmatter_schema
+	Required             bool                   `json:"required,omitempty"`
+	FilenameRegex        string                 `json:"filename_regex,omitempty"`
+	IgnoreFilenames      []string               `json:"ignore_filenames,omitempty"`
+	IDField              string                 `json:"id_field,omitempty"`
+	IDPrefixFromFilename bool                   `json:"id_prefix_from_filename,omitempty"`
+	RequiredFields       []string               `json:"required_fields,omitempty"`
+	NonEmptyListFields   []string               `json:"non_empty_list_fields,omitempty"`
+	Enums                map[string][]string    `json:"enums,omitempty"`
+	DateFields           []string               `json:"date_fields,omitempty"`
+	AdvisoryTrueFields   []string               `json:"advisory_true_fields,omitempty"`
+	ConditionalRules     []FrontmatterCondition `json:"conditional_rules,omitempty"`
+	CheckEvidenceAnchors bool                   `json:"check_evidence_anchors,omitempty"`
+
+	// markdown_hygiene
+	CheckFences         bool     `json:"check_fences,omitempty"`
+	CheckMermaid        bool     `json:"check_mermaid,omitempty"`
+	CheckEmptyHeadings  bool     `json:"check_empty_headings,omitempty"`
+	SingleH1            bool     `json:"single_h1,omitempty"`
+	CheckHeadingOrder   bool     `json:"check_heading_order,omitempty"`
+	CheckRelativeLinks  bool     `json:"check_relative_links,omitempty"`
+	CheckCodeAnchors    bool     `json:"check_code_anchors,omitempty"`
+	IncludePlainAnchors bool     `json:"include_plain_anchors,omitempty"`
+	RequiredSections    []string `json:"required_sections,omitempty"`
+	SkipFrontmatter     bool     `json:"skip_frontmatter,omitempty"`
+
+	// json_schema
+	AllowJSONC    bool     `json:"allow_jsonc,omitempty"`
+	RequiredPaths []string `json:"required_paths,omitempty"`
+	CheckSARIF    bool     `json:"check_sarif,omitempty"`
+
+	// command_check
+	Command           string   `json:"command,omitempty"`
+	Args              []string `json:"args,omitempty"`
+	Optional          bool     `json:"optional,omitempty"`
+	SkipIfMissing     bool     `json:"skip_if_missing,omitempty"`
+	TimeoutSeconds    int      `json:"timeout_seconds,omitempty"`
+	WhenPathExists    string   `json:"when_path_exists,omitempty"`
+	WhenAnyPathExists []string `json:"when_any_path_exists,omitempty"`
+	RequiresPreview   bool     `json:"requires_preview,omitempty"`
+	ArgGlobs          []string `json:"arg_globs,omitempty"`
+}
+
 // VerifyConfig configures verification behaviour for an Acorn.
 type VerifyConfig struct {
 	RevertCheck    *bool           `json:"revert_check,omitempty"`
 	Layer1Commands []Layer1Command `json:"layer1_commands,omitempty"`
+	Rules          []VerifierRule  `json:"rules,omitempty"`
 }
 
 // EffectiveRevertCheck returns whether revert-based verification should run

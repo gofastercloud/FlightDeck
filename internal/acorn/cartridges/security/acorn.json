@@ -23,6 +23,86 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "sarif-valid",
+        "type": "json_schema",
+        "globs": ["security/**/*.sarif", "security/**/*.sarif.json"],
+        "check_sarif": true
+      },
+      {
+        "name": "mitre-attack-id",
+        "type": "regex_rule",
+        "globs": ["security/**/*.md", "security/**/*.json", "security/**/*.sarif", "security/**/*.yaml", "security/**/*.yml"],
+        "pattern": "(?i)\\b(?:MITRE\\s+)?ATT&CK[\"']?\\s*:\\s*[\"']?([^\\s,;\\)\\]`\"']+)",
+        "match_pattern": "^T[0-9]{4}(\\.[0-9]{3})?$",
+        "message": "malformed MITRE ATT&CK technique ID (expected T#### or T####.###)"
+      },
+      {
+        "name": "mitre-atlas-id",
+        "type": "regex_rule",
+        "globs": ["security/**/*.md", "security/**/*.json", "security/**/*.sarif", "security/**/*.yaml", "security/**/*.yml"],
+        "pattern": "\\bAML\\.T[A-Za-z0-9._-]*",
+        "match_pattern": "^AML\\.T[0-9]{4}(\\.[0-9]{3})?$",
+        "message": "malformed MITRE ATLAS technique ID (expected AML.T#### or AML.T####.###)"
+      },
+      {
+        "name": "security-anchors-md",
+        "type": "markdown_hygiene",
+        "globs": ["security/**/*.md"],
+        "check_code_anchors": true
+      },
+      {
+        "name": "security-anchors-yaml",
+        "type": "markdown_hygiene",
+        "globs": ["security/**/*.yaml", "security/**/*.yml"],
+        "check_code_anchors": true,
+        "include_plain_anchors": true
+      },
+      {
+        "name": "gov-sdr",
+        "type": "frontmatter_schema",
+        "globs": ["docs/decisions/sdr/*.md"],
+        "ignore_filenames": ["README.md", "INDEX.md", "TEMPLATE.md"],
+        "filename_regex": "^SDR-[0-9]{4,}-[a-z0-9][a-z0-9-]*\\.md$",
+        "required": true,
+        "id_field": "id",
+        "id_prefix_from_filename": true,
+        "required_fields": ["id", "title", "status", "date"],
+        "non_empty_list_fields": ["owners", "threats", "controls"],
+        "enums": {
+          "status": ["proposed", "accepted", "superseded", "deprecated"],
+          "risk_level": ["low", "medium", "high", "critical"]
+        },
+        "date_fields": ["date"],
+        "conditional_rules": [
+          {
+            "when_field": "source",
+            "when_value": "backfill",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "inferred": ["true"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          },
+          {
+            "when_field": "inferred",
+            "when_value": "true",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "source": ["backfill"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          }
+        ],
+        "check_evidence_anchors": true,
+        "check_code_anchors": true
+      }
+    ],
     "layer1_commands": [
       {
         "name": "security-check",

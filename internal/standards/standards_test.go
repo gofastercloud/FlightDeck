@@ -171,7 +171,7 @@ func TestResolveSafeSubpathAndReadTruncatedUTF8(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "escape.txt")
 	writeTestFile(t, outside, "secret")
 	if err := os.Symlink(outside, filepath.Join(root, "escape.txt")); err != nil {
-		t.Skipf("symlink not supported: %v", err)
+		t.Skipf("symlink not supported (#289): %v", err)
 	}
 	if _, err := ResolveSafeSubpath(canonRoot, "escape.txt"); !errors.Is(err, ErrPathEscape) {
 		t.Fatalf("expected ErrPathEscape, got %v", err)

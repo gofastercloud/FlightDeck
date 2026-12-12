@@ -21,6 +21,114 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "html-lang",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<html\\b[^>]*\\blang\\s*=\\s*[\"'][^\"'\\s>]+[\"']",
+        "mode": "require",
+        "message": "missing <html lang=\"...\"> attribute"
+      },
+      {
+        "name": "title",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<title\\b[^>]*>[^<]*\\S[^<]*</title>",
+        "mode": "require",
+        "message": "missing or empty <title> element"
+      },
+      {
+        "name": "viewport-meta",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<meta\\b[^>]*(?:\\bname\\s*=\\s*[\"']viewport[\"'][^>]*\\bcontent\\s*=\\s*[\"'][^\"'\\s>]+|\\bcontent\\s*=\\s*[\"'][^\"'\\s>]+[^>]*\\bname\\s*=\\s*[\"']viewport[\"'])",
+        "mode": "require",
+        "message": "missing <meta name=\"viewport\" content=\"...\"> element"
+      },
+      {
+        "name": "main-landmark",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "when_content_matches": "(?is)<body\\b",
+        "pattern": "(?is)<main\\b",
+        "mode": "require",
+        "message": "full HTML document with <body> is missing a <main> semantic landmark"
+      },
+      {
+        "name": "heading-multiple-h1",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<h1\\b",
+        "max_matches": 1,
+        "message": "multiple <h1> elements found; use a single primary <h1> per page"
+      },
+      {
+        "name": "img-alt",
+        "type": "regex_rule",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<img\\b[^>]*>",
+        "match_pattern": "(?is)\\balt\\s*=",
+        "message": "<img> element is missing an alt attribute"
+      },
+      {
+        "name": "img-dimensions",
+        "type": "regex_rule",
+        "severity": "advisory",
+        "globs": ["**/*.html", "**/*.htm"],
+        "strip_html_comments": true,
+        "whole_file": true,
+        "pattern": "(?is)<img\\b[^>]*>",
+        "match_pattern": "(?is)(?:\\bwidth\\s*=[^>]*\\bheight\\s*=|\\bheight\\s*=[^>]*\\bwidth\\s*=)",
+        "message": "<img> missing explicit width and height attributes (CLS risk)"
+      },
+      {
+        "name": "html-headings-links",
+        "type": "markdown_hygiene",
+        "globs": ["**/*.html", "**/*.htm"],
+        "check_heading_order": true,
+        "check_relative_links": true
+      },
+      {
+        "name": "content-markdown-hygiene",
+        "type": "markdown_hygiene",
+        "globs": ["content/**/*.md", "content/**/*.mdx", "posts/**/*.md", "posts/**/*.mdx", "docs/**/*.md", "docs/**/*.mdx"],
+        "skip_frontmatter": true,
+        "check_fences": true,
+        "check_empty_headings": true,
+        "single_h1": true,
+        "check_relative_links": true
+      },
+      {
+        "name": "content-posts-frontmatter",
+        "type": "frontmatter_schema",
+        "globs": ["content/**/*.md", "content/**/*.mdx", "posts/**/*.md", "posts/**/*.mdx"],
+        "required": true,
+        "required_fields": ["title", "date"],
+        "date_fields": ["date"],
+        "advisory_true_fields": ["draft"]
+      },
+      {
+        "name": "docs-frontmatter",
+        "type": "frontmatter_schema",
+        "globs": ["docs/**/*.md", "docs/**/*.mdx"],
+        "required": false,
+        "date_fields": ["date"],
+        "advisory_true_fields": ["draft"]
+      }
+    ],
     "layer1_commands": [
       {
         "name": "web-designer-check",
