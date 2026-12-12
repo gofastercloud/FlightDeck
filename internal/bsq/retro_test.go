@@ -831,14 +831,20 @@ func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
 	if err := SaveMQStore(workdir, store); err != nil {
 		t.Fatalf("SaveMQStore: %v", err)
 	}
-	ledgerContent := strings.Join([]string{
-		`{"seq":1,"type":"MQ_ENQUEUED","payload":{"pr":1}}`,
-		`{"seq":2,"type":"MQ_FLAKY_RETRY","payload":{"pr":2,"flaky_retry":1}}`,
-		`{"seq":3,"type":"PR_MERGED","payload":{"pr":1}}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(filepath.Join(ResolveLedgerDir(workdir), "ledger.jsonl"), []byte(ledgerContent), 0o644); err != nil {
-		t.Fatalf("write ledger.jsonl: %v", err)
+	storeLedger, _, err := ledger.Open(ledger.Options{Dir: ResolveLedgerDir(workdir), Fsync: ledger.FsyncNever})
+	if err != nil {
+		t.Fatalf("ledger.Open: %v", err)
 	}
+	for _, ev := range []ledger.Envelope{
+		{Type: "MQ_ENQUEUED", Payload: json.RawMessage(`{"pr":1}`)},
+		{Type: "MQ_FLAKY_RETRY", Payload: json.RawMessage(`{"pr":2,"flaky_retry":1}`)},
+		{Type: "PR_MERGED", Payload: json.RawMessage(`{"pr":1}`)},
+	} {
+		if _, err := storeLedger.Append(ev); err != nil {
+			t.Fatalf("ledger.Append: %v", err)
+		}
+	}
+	_ = storeLedger.Close()
 
 	mq := CollectMQSummary(workdir)
 	if mq == nil {
