@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // SchemaVersion is the stable JSON schema version for Report.
@@ -23,12 +25,14 @@ const (
 
 // Report is the top-level structured output of a `bsq eval` run.
 type Report struct {
-	SchemaVersion int          `json:"schema_version"`
-	GeneratedAt   string       `json:"generated_at"`
-	Version       string       `json:"version"`
-	Tasks         []TaskResult `json:"tasks"`
-	Summary       Summary      `json:"summary"`
-	Delta         *Delta       `json:"delta,omitempty"`
+	SchemaVersion int                          `json:"schema_version"`
+	GeneratedAt   string                       `json:"generated_at"`
+	Version       string                       `json:"version"`
+	Tasks         []TaskResult                 `json:"tasks"`
+	Summary       Summary                      `json:"summary"`
+	Efficiency    *telemetry.EfficiencySummary `json:"efficiency,omitempty"`
+	Delta         *Delta                       `json:"delta,omitempty"`
+	BaselineDiff  *telemetry.BaselineDiff      `json:"baseline_diff,omitempty"`
 }
 
 // TaskResult records the outcome, latency, and quantitative metrics of one task.
@@ -73,6 +77,33 @@ func (r Report) AllPassed() bool {
 	return r.Summary.TotalTasks > 0 && r.Summary.PassedTasks == r.Summary.TotalTasks
 }
 
+// ToBaselineSnapshot converts this eval Report into a compact, deterministic
+// telemetry.BaselineSnapshot for longitudinal persistence and comparison.
+func (r Report) ToBaselineSnapshot(branch string) telemetry.BaselineSnapshot {
+	var eff telemetry.EfficiencySummary
+	if r.Efficiency != nil {
+		eff = *r.Efficiency
+	}
+	return telemetry.BaselineSnapshot{
+		SchemaVersion: telemetry.BaselineSchemaVersion,
+		GeneratedAt:   r.GeneratedAt,
+		Release:       r.Version,
+		Branch:        branch,
+		Efficiency:    eff,
+		EvalSummary: &telemetry.EvalBaselineMetrics{
+			PassedTasks:         r.Summary.PassedTasks,
+			TotalTasks:          r.Summary.TotalTasks,
+			TokensPerPR:         r.Summary.TokensPerPR,
+			BaselineTokensPerPR: r.Summary.BaselineTokensPerPR,
+			CacheHitPct:         r.Summary.CacheHitPct,
+			LSPCallSavingsPct:   r.Summary.LSPCallSavingsPct,
+			LSPTokenSavings:     r.Summary.LSPTokenSavings,
+			CriticFirstPassPct:  r.Summary.CriticFirstPassPct,
+			WallClockMs:         r.Summary.WallClockMs,
+		},
+	}
+}
+
 // ComputeDelta calculates (current - baseline) across all headline summary metrics.
 func ComputeDelta(baseline, current Report) *Delta {
 	return &Delta{
@@ -112,6 +143,16 @@ func FormatText(r Report) string {
 	fmt.Fprintf(&b, "  Critic First-Pass  : %.1f%%\n", r.Summary.CriticFirstPassPct)
 	fmt.Fprintf(&b, "  Wall Clock         : %d ms\n", r.Summary.WallClockMs)
 
+	if r.Efficiency != nil && r.Efficiency.SampleCount > 0 {
+		b.WriteString("\nPR Efficiency\n")
+		fmt.Fprintf(&b, "  Samples / Merged   : %d / %d\n", r.Efficiency.SampleCount, r.Efficiency.MergedPRCount)
+		fmt.Fprintf(&b, "  Median / P90 Tok   : %.1f / %.1f\n", r.Efficiency.MedianTokensPerPR, r.Efficiency.P90TokensPerPR)
+		fmt.Fprintf(&b, "  Cycle Time Med/P90 : %d ms / %d ms\n", r.Efficiency.MedianCycleTimeMs, r.Efficiency.P90CycleTimeMs)
+		fmt.Fprintf(&b, "  Cache Hit %%        : %.1f%%\n", r.Efficiency.CacheHitPct)
+		fmt.Fprintf(&b, "  Critic 1st-Pass    : %.1f%% (avg %.2f bounces)\n", r.Efficiency.CriticFirstPassPct, r.Efficiency.AvgCriticBounces)
+		fmt.Fprintf(&b, "  Layer-1 Med / P90  : %d ms / %d ms\n", r.Efficiency.MedianLayer1DurationMs, r.Efficiency.P90Layer1DurationMs)
+	}
+
 	if r.Delta != nil {
 		b.WriteString("\nDelta vs Baseline")
 		if r.Delta.BaselineVersion != "" {
@@ -124,6 +165,10 @@ func FormatText(r Report) string {
 		fmt.Fprintf(&b, "  LSP Token Savings  : %+.0f tok\n", r.Delta.LSPTokenSavings)
 		fmt.Fprintf(&b, "  Critic First-Pass  : %+.1f%%\n", r.Delta.CriticFirstPassPct)
 		fmt.Fprintf(&b, "  Wall Clock         : %+d ms\n", r.Delta.WallClockMs)
+	}
+
+	if r.BaselineDiff != nil {
+		b.WriteString(telemetry.FormatBaselineDiffText(*r.BaselineDiff))
 	}
 
 	return b.String()
