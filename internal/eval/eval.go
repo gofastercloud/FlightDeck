@@ -7,14 +7,20 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // Options configures a `bsq eval` benchmark run.
 type Options struct {
-	Task     string
-	Baseline *Report
-	Version  string
-	Now      func() time.Time
+	Task             string
+	Baseline         *Report
+	BaselineSnapshot *telemetry.BaselineSnapshot
+	Efficiency       *telemetry.EfficiencySummary
+	Thresholds       telemetry.RegressionThresholds
+	Version          string
+	Branch           string
+	Now              func() time.Time
 }
 
 // Run executes the deterministic benchmark suite (all 5 tasks, or a single
@@ -56,9 +62,33 @@ func Run(opts Options) (Report, error) {
 		Version:       ver,
 		Tasks:         results,
 		Summary:       buildSummary(results, totalWallMs),
+		Efficiency:    opts.Efficiency,
 	}
 	if opts.Baseline != nil {
 		report.Delta = ComputeDelta(*opts.Baseline, report)
+		diff := telemetry.CompareBaselines(opts.Baseline.ToBaselineSnapshot(""), report.ToBaselineSnapshot(opts.Branch), opts.Thresholds)
+		report.BaselineDiff = &diff
+	} else if opts.BaselineSnapshot != nil {
+		diff := telemetry.CompareBaselines(*opts.BaselineSnapshot, report.ToBaselineSnapshot(opts.Branch), opts.Thresholds)
+		report.BaselineDiff = &diff
+		if opts.BaselineSnapshot.EvalSummary != nil {
+			baseRep := Report{
+				GeneratedAt: opts.BaselineSnapshot.GeneratedAt,
+				Version:     opts.BaselineSnapshot.Release,
+				Summary: Summary{
+					PassedTasks:         opts.BaselineSnapshot.EvalSummary.PassedTasks,
+					TotalTasks:          opts.BaselineSnapshot.EvalSummary.TotalTasks,
+					TokensPerPR:         opts.BaselineSnapshot.EvalSummary.TokensPerPR,
+					BaselineTokensPerPR: opts.BaselineSnapshot.EvalSummary.BaselineTokensPerPR,
+					CacheHitPct:         opts.BaselineSnapshot.EvalSummary.CacheHitPct,
+					LSPCallSavingsPct:   opts.BaselineSnapshot.EvalSummary.LSPCallSavingsPct,
+					LSPTokenSavings:     opts.BaselineSnapshot.EvalSummary.LSPTokenSavings,
+					CriticFirstPassPct:  opts.BaselineSnapshot.EvalSummary.CriticFirstPassPct,
+					WallClockMs:         opts.BaselineSnapshot.EvalSummary.WallClockMs,
+				},
+			}
+			report.Delta = ComputeDelta(baseRep, report)
+		}
 	}
 	return report, nil
 }
@@ -131,6 +161,42 @@ func LoadReport(path string) (Report, error) {
 		return Report{}, fmt.Errorf("baseline %q missing schema_version", path)
 	}
 	return r, nil
+}
+
+// LoadBaseline reads either a compact telemetry.BaselineSnapshot or a legacy
+// eval.Report JSON file and returns the normalised BaselineSnapshot.
+func LoadBaseline(path string) (telemetry.BaselineSnapshot, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return telemetry.BaselineSnapshot{}, fmt.Errorf("read baseline %q: %w", path, err)
+	}
+	var probe struct {
+		SchemaVersion int          `json:"schema_version"`
+		Tasks         []TaskResult `json:"tasks"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return telemetry.BaselineSnapshot{}, fmt.Errorf("parse baseline %q: %w", path, err)
+	}
+	if probe.SchemaVersion == 0 {
+		return telemetry.BaselineSnapshot{}, fmt.Errorf("baseline %q missing schema_version", path)
+	}
+	if len(probe.Tasks) > 0 {
+		var rep Report
+		if err := json.Unmarshal(raw, &rep); err != nil {
+			return telemetry.BaselineSnapshot{}, fmt.Errorf("parse baseline report %q: %w", path, err)
+		}
+		return rep.ToBaselineSnapshot(""), nil
+	}
+	var snap telemetry.BaselineSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return telemetry.BaselineSnapshot{}, fmt.Errorf("parse baseline snapshot %q: %w", path, err)
+	}
+	return snap, nil
+}
+
+// SaveBaseline writes a compact telemetry.BaselineSnapshot to path.
+func SaveBaseline(path string, r Report, branch string) error {
+	return telemetry.SaveBaselineSnapshot(path, r.ToBaselineSnapshot(branch))
 }
 
 // SaveReport writes a Report as indented JSON to path, creating parent dirs.
