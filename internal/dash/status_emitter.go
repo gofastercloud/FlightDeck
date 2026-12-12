@@ -103,37 +103,32 @@ func (e *StatusEmitter) Emit(snap Snapshot) {
 	}
 
 	// 2. Emit added or changed records in hierarchical order: root, cto, workers, approval.
-	orderedKeys := make([]string, 0, len(next))
-	if _, ok := next[""]; ok {
-		orderedKeys = append(orderedKeys, "")
-	}
-	if _, ok := next["cto"]; ok {
-		orderedKeys = append(orderedKeys, "cto")
-	}
-	var workerKeys []string
+	var orderedKeys, workerKeys []string
 	for k := range next {
 		if strings.HasPrefix(k, "cto/") {
 			workerKeys = append(workerKeys, k)
 		}
 	}
 	sort.Strings(workerKeys)
+	for _, k := range []string{"", "cto"} {
+		if _, ok := next[k]; ok {
+			orderedKeys = append(orderedKeys, k)
+		}
+	}
 	orderedKeys = append(orderedKeys, workerKeys...)
 	if _, ok := next["approval"]; ok {
 		orderedKeys = append(orderedKeys, "approval")
 	}
 
 	for _, k := range orderedKeys {
-		seq := next[k]
-		if e.prev[k] != seq {
+		if seq := next[k]; e.prev[k] != seq {
 			out.WriteString(seq)
 		}
 	}
-
 	if out.Len() > 0 {
 		_, _ = io.WriteString(e.w, out.String())
 	}
-	e.prev = next
-	e.prevStates = nextStates
+	e.prev, e.prevStates = next, nextStates
 }
 
 // ClearAll emits a root clear sequence and resets tracked state.
@@ -147,17 +142,9 @@ func (e *StatusEmitter) ClearAll() {
 	e.transitions = make(map[string]time.Time)
 }
 
-func buildStatusRecords(snap Snapshot) map[string]string {
-	records, _ := buildStatusRecordsWithStates(snap)
-	return records
-}
-
 func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]string) {
-	records := make(map[string]string)
-	states := make(map[string]string)
-
-	activeCount := 0
-	waitingCount := 0
+	records, states := make(map[string]string), make(map[string]string)
+	activeCount, waitingCount := 0, 0
 	for _, a := range snap.Agents {
 		if a.Role != "cto" && a.Role != "worker" {
 			continue
@@ -169,36 +156,23 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 			waitingCount++
 		}
 	}
-	if snap.ActiveWorkers > activeCount {
-		activeCount = snap.ActiveWorkers
-	}
-	if snap.WaitingWorkers > waitingCount {
-		waitingCount = snap.WaitingWorkers
-	}
+	activeCount, waitingCount = max(activeCount, snap.ActiveWorkers), max(waitingCount, snap.WaitingWorkers)
 
-	rootState := "idle"
-	rootMsg := "idle"
+	rootState, rootMsg := "idle", "idle"
 	if activeCount > 0 {
 		rootState = "working"
+		rootMsg = fmt.Sprintf("%d active", activeCount)
 		if waitingCount > 0 {
 			rootMsg = fmt.Sprintf("%d active, %d waiting", activeCount, waitingCount)
-		} else {
-			rootMsg = fmt.Sprintf("%d active", activeCount)
 		}
 	} else if waitingCount > 0 {
 		rootMsg = fmt.Sprintf("idle (%d waiting)", waitingCount)
 	}
-
 	rootTitle := strings.TrimSpace(snap.SwarmTitle)
 	if rootTitle == "" {
 		rootTitle = "BorderSquirrel"
 	}
-	records[""] = rexosc.FormatStatus(rexosc.StatusRecord{
-		State: rootState,
-		App:   "bsq",
-		Title: rootTitle,
-		Msg:   rootMsg,
-	})
+	records[""] = rexosc.FormatStatus(rexosc.StatusRecord{State: rootState, App: "bsq", Title: rootTitle, Msg: rootMsg})
 	states[""] = rootState
 
 	blockedByWatchdog := make(map[string]bool)
@@ -230,19 +204,12 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 		if title == "" {
 			title = id
 		}
-		oscState := mapAgentOSCState(a.State)
-		oscKind := ""
+		oscState, oscKind := mapAgentOSCState(a.State), ""
 		if a.State == StateBlocked || a.WatchdogState == WatchdogBlockedEscalated || blockedByWatchdog[id] || blockedByWatchdog[a.ID] || blockedByWatchdog[a.Name] {
-			oscState = "blocked"
-			oscKind = "permission"
+			oscState, oscKind = "blocked", "permission"
 		}
 		records[id] = rexosc.FormatStatus(rexosc.StatusRecord{
-			State: oscState,
-			Kind:  oscKind,
-			ID:    id,
-			App:   "bsq",
-			Title: title,
-			Msg:   agentStatusMsg(a),
+			State: oscState, Kind: oscKind, ID: id, App: "bsq", Title: title, Msg: agentStatusMsg(a),
 		})
 		states[id] = oscState
 	}
@@ -260,30 +227,21 @@ func buildStatusRecordsWithStates(snap Snapshot) (map[string]string, map[string]
 			msg = "Escalation active"
 		}
 		records["approval"] = rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "blocked",
-			Kind:  "permission",
-			ID:    "approval",
-			App:   "bsq",
-			Title: "Approval needed",
-			Msg:   msg,
+			State: "blocked", Kind: "permission", ID: "approval", App: "bsq", Title: "Approval needed", Msg: msg,
 		})
 		states["approval"] = "blocked"
 	}
-
 	return records, states
 }
 
 func mapAgentOSCState(s AgentState) string {
-	switch s {
-	case StateWorking, StateBgCmd:
-		return "working"
-	case StateBlocked:
-		return "blocked"
-	case StateError:
-		return "error"
-	default:
-		return "idle"
+	if st, ok := map[AgentState]string{
+		StateWorking: "working", StateBgCmd: "working",
+		StateBlocked: "blocked", StateError: "error",
+	}[s]; ok {
+		return st
 	}
+	return "idle"
 }
 
 func agentStatusMsg(a AgentSummary) string {

@@ -2,6 +2,7 @@ package dash
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,15 +100,13 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	buckets := opts.Buckets
+	buckets, bucketWidth, maxEvents := opts.Buckets, opts.BucketWidth, opts.MaxEvents
 	if buckets <= 0 {
 		buckets = 20
 	}
-	bucketWidth := opts.BucketWidth
 	if bucketWidth <= 0 {
 		bucketWidth = 30 * time.Second
 	}
-	maxEvents := opts.MaxEvents
 	if maxEvents <= 0 {
 		maxEvents = 6
 	}
@@ -116,11 +115,7 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 		claudeDir = DefaultClaudeDir()
 	}
 
-	snap := Snapshot{
-		GeneratedAt:     now,
-		ActivityBuckets: make([]int, buckets),
-		Quota:           nil,
-	}
+	snap := Snapshot{GeneratedAt: now, ActivityBuckets: make([]int, buckets)}
 	if claudeDir == "" {
 		return snap
 	}
@@ -130,38 +125,31 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 	sessions := make([]claudeParsedSession, 0, len(paths))
 	for _, p := range paths {
 		sessBuckets := make([]int, buckets)
-		sess, ok := parseClaudeTranscriptWithCache(p, claudeDir, now, opts.Since, sessBuckets, bucketWidth, opts.TailCache, thresholds)
-		if !ok {
-			continue
+		if sess, ok := parseClaudeTranscriptWithCache(p, claudeDir, now, opts.Since, sessBuckets, bucketWidth, opts.TailCache, thresholds); ok {
+			sessions = append(sessions, sess)
 		}
-		sessions = append(sessions, sess)
 	}
 
 	if team, ok := loadPrimaryClaudeTeam(claudeDir, opts.Workdir, sessions, opts.MaxBoardPosts); ok {
-		extra := discoverClaudeMemberTranscripts(claudeDir, opts.Workdir, team, opts.Since, now, buckets, bucketWidth, paths)
-		sessions = append(sessions, extra...)
+		sessions = append(sessions, discoverClaudeMemberTranscripts(claudeDir, opts.Workdir, team, opts.Since, now, buckets, bucketWidth, paths)...)
 		populateClaudeTeamSnapshot(&snap, team, sessions, opts.Workdir, maxEvents)
 		applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
 		return snap
 	}
-
 	if len(sessions) == 0 {
 		return snap
 	}
 
 	assignClaudeFallbackRoles(sessions)
-
 	var allEvents []EventEntry
 	for _, sess := range sessions {
 		recordAgent(&snap, sess.summary)
 		addBuckets(snap.ActivityBuckets, sess.buckets)
 		allEvents = append(allEvents, sess.events...)
 	}
-
 	applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
 	sortSnapshotAgents(snap.Agents)
 	snap.RecentEvents = finaliseSnapshotEvents(allEvents, snap.Agents, maxEvents)
-
 	return snap
 }
 
@@ -182,26 +170,18 @@ func assignClaudeFallbackRoles(sessions []claudeParsedSession) {
 		}
 		switch {
 		case isCTOName(name):
-			sessions[i].summary.Role = "cto"
-			sessions[i].summary.Name = name
+			sessions[i].summary.Role, sessions[i].summary.Name = "cto", name
 		case strings.EqualFold(name, "team-lead"):
-			sessions[i].summary.Role = "chief"
-			sessions[i].summary.Name = "Chief of Staff"
-			hasChief = true
+			sessions[i].summary.Role, sessions[i].summary.Name, hasChief = "chief", "Chief of Staff", true
 		default:
-			sessions[i].summary.Role = "worker"
-			sessions[i].summary.Name = name
+			sessions[i].summary.Role, sessions[i].summary.Name = "worker", name
 		}
 	}
-
 	if !hasChief {
-		chiefIdx := pickClaudePrimarySession(sessions)
-		if chiefIdx >= 0 {
-			sessions[chiefIdx].summary.Role = "chief"
-			sessions[chiefIdx].summary.Name = "Chief of Staff"
+		if chiefIdx := pickClaudePrimarySession(sessions); chiefIdx >= 0 {
+			sessions[chiefIdx].summary.Role, sessions[chiefIdx].summary.Name = "chief", "Chief of Staff"
 		}
 	}
-
 	workerNum := 0
 	for i := range sessions {
 		if sessions[i].summary.Role == "" {
@@ -216,8 +196,7 @@ func assignClaudeFallbackRoles(sessions []claudeParsedSession) {
 }
 
 func pickClaudePrimarySession(sessions []claudeParsedSession) int {
-	bestIdx := -1
-	var bestTime time.Time
+	bestIdx, bestTime := -1, time.Time{}
 	for i := range sessions {
 		if sessions[i].summary.Role != "" {
 			continue
@@ -227,8 +206,7 @@ func pickClaudePrimarySession(sessions []claudeParsedSession) int {
 			t = sessions[i].summary.LastActivity
 		}
 		if bestIdx == -1 || (!t.IsZero() && (bestTime.IsZero() || t.Before(bestTime))) {
-			bestIdx = i
-			bestTime = t
+			bestIdx, bestTime = i, t
 		}
 	}
 	return bestIdx
@@ -244,7 +222,7 @@ func inferClaudeWorkerName(sess claudeParsedSession, idx int) string {
 	if sess.sessionID != "" {
 		return sess.sessionID
 	}
-	return "worker-" + string(rune('0'+idx%10))
+	return fmt.Sprintf("worker-%d", idx%10)
 }
 
 func cleanClaudeTask(s string) string {
@@ -307,19 +285,15 @@ func parseClaudeTranscriptWithCache(
 	var entry *claudeTailEntry
 	var startOffset int64
 	var hadPrevious bool
-
 	if cache != nil {
 		entry, startOffset, hadPrevious = cache.lookupClaude(path, inode, size)
 		if entry != nil && startOffset == size {
-			// Zero-read cache hit: recompute time-windowed buckets and state against current now.
 			cache.touchCursorMtime(path, mtime)
 			return buildClaudeParsedSession(entry, path, claudeDir, mtime, now, since, buckets, bucketWidth, thresholds)
 		}
 	}
-
 	if entry == nil {
-		entry = newClaudeTailEntry(fallbackID)
-		startOffset = 0
+		entry, startOffset = newClaudeTailEntry(fallbackID), 0
 	}
 
 	f, err := os.Open(path)
@@ -330,28 +304,22 @@ func parseClaudeTranscriptWithCache(
 
 	lines, newOffset, readErr := telemetry.ReadCompleteLines(f, startOffset)
 	if readErr != nil && startOffset > 0 {
-		entry = newClaudeTailEntry(fallbackID)
-		startOffset = 0
+		entry, startOffset = newClaudeTailEntry(fallbackID), 0
 		lines, newOffset, _ = telemetry.ReadCompleteLines(f, 0)
 	}
 
 	for _, rawLine := range lines {
 		var e claudeJournalEntry
-		if err := json.Unmarshal(rawLine, &e); err != nil {
+		if json.Unmarshal(rawLine, &e) != nil {
 			continue
 		}
-
-		if e.SessionID != "" {
-			entry.sessionID = e.SessionID
-		}
-		if e.Cwd != "" {
-			entry.cwd = e.Cwd
-		}
-		if e.AgentName != "" {
-			entry.agentName = e.AgentName
-		}
-		if e.TeamName != "" {
-			entry.teamName = e.TeamName
+		for dst, src := range map[*string]string{
+			&entry.sessionID: e.SessionID, &entry.cwd: e.Cwd,
+			&entry.agentName: e.AgentName, &entry.teamName: e.TeamName,
+		} {
+			if src != "" {
+				*dst = src
+			}
 		}
 
 		ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
@@ -363,7 +331,6 @@ func parseClaudeTranscriptWithCache(
 				entry.lastActivity = ts
 			}
 		}
-
 		entry.lastEntryType = e.Type
 		entry.lastEntryIsError = e.IsAPIErrorMessage || hasClaudeError(e.Error) || e.Type == "error"
 
@@ -372,9 +339,7 @@ func parseClaudeTranscriptWithCache(
 			if entry.firstUser == "" && e.Message != nil {
 				entry.firstUser = extractClaudeUserText(e.Message.Content)
 			}
-		}
-
-		if e.Type == "assistant" && e.Message != nil {
+		} else if e.Type == "assistant" && e.Message != nil {
 			msg := e.Message
 			var turn *claudeTurn
 			if msg.ID != "" {
@@ -391,8 +356,7 @@ func parseClaudeTranscriptWithCache(
 				turn.model = msg.Model
 			}
 			if msg.StopReason != "" {
-				turn.stopReason = msg.StopReason
-				entry.lastAssistantStopReason = msg.StopReason
+				turn.stopReason, entry.lastAssistantStopReason = msg.StopReason, msg.StopReason
 			}
 			if !ts.IsZero() {
 				turn.ts = ts
@@ -402,28 +366,19 @@ func parseClaudeTranscriptWithCache(
 			}
 
 			for _, block := range telemetry.ExtractClaudeBlocks(msg.Content) {
-				if block.Type != "tool_use" {
+				if block.Type != "tool_use" || (block.ID != "" && entry.seenToolIDs[block.ID]) {
 					continue
 				}
 				if block.ID != "" {
-					if entry.seenToolIDs[block.ID] {
-						continue
-					}
 					entry.seenToolIDs[block.ID] = true
 				}
 				toolTS := ts
 				if toolTS.IsZero() {
 					toolTS = turn.ts
 				}
-				turn.tools = append(turn.tools, claudeTurnTool{
-					id:    block.ID,
-					name:  block.Name,
-					input: block.Input,
-					ts:    toolTS,
-				})
+				turn.tools = append(turn.tools, claudeTurnTool{id: block.ID, name: block.Name, input: block.Input, ts: toolTS})
 				entry.lastAssistantHasPendingTools = true
 			}
-
 			if msg.StopReason == "end_turn" {
 				entry.lastAssistantHasPendingTools = false
 			} else if msg.StopReason == "tool_use" {
@@ -432,20 +387,14 @@ func parseClaudeTranscriptWithCache(
 		}
 	}
 
-	lastGrowthAt := computeLastGrowthAt(entry.cursor.LastGrowthAt, newOffset > startOffset, hadPrevious, mtime, now)
-
 	entry.cursor = TailCursor{
-		Path:         path,
-		Inode:        inode,
-		ByteOffset:   newOffset,
-		LastGrowthAt: lastGrowthAt,
+		Path: path, Inode: inode, ByteOffset: newOffset,
+		LastGrowthAt: computeLastGrowthAt(entry.cursor.LastGrowthAt, newOffset > startOffset, hadPrevious, mtime, now),
 		Mtime:        mtime,
 	}
-
 	if cache != nil {
 		cache.storeClaude(path, entry)
 	}
-
 	return buildClaudeParsedSession(entry, path, claudeDir, mtime, now, since, buckets, bucketWidth, thresholds)
 }
 
@@ -483,9 +432,7 @@ func buildClaudeParsedSession(
 		return claudeParsedSession{}, false
 	}
 
-	totalSpan := time.Duration(len(buckets)) * bucketWidth
-	windowStart := now.Add(-totalSpan)
-
+	var hits []bucketHit
 	for _, turn := range entry.turns {
 		sess.summary.Turns++
 		if turn.model != "" {
@@ -493,12 +440,9 @@ func buildClaudeParsedSession(
 		}
 
 		uncachedIn := turn.usage.InputTokens + turn.usage.CacheCreationInputTokens
-		turnCtx := uncachedIn + turn.usage.CacheReadInputTokens
-		if turnCtx > 0 {
+		if turnCtx := uncachedIn + turn.usage.CacheReadInputTokens; turnCtx > 0 {
 			sess.summary.LastContextTokens = turnCtx
-			if turnCtx > sess.summary.MaxContextTokens {
-				sess.summary.MaxContextTokens = turnCtx
-			}
+			sess.summary.MaxContextTokens = max(sess.summary.MaxContextTokens, turnCtx)
 		}
 		if uncachedIn > 0 {
 			sess.summary.LastInputTokens = uncachedIn
@@ -510,55 +454,45 @@ func buildClaudeParsedSession(
 			InputTokens:     uncachedIn,
 			CacheReadTokens: turn.usage.CacheReadInputTokens,
 		})
-
-		if len(buckets) > 0 && bucketWidth > 0 && !turn.ts.IsZero() && !turn.ts.Before(windowStart) && !turn.ts.After(now) {
-			idx := int(turn.ts.Sub(windowStart) / bucketWidth)
-			if idx >= 0 && idx < len(buckets) {
-				buckets[idx] += 1 + len(turn.tools)
-			}
+		if !turn.ts.IsZero() {
+			hits = append(hits, bucketHit{ts: turn.ts, weight: 1 + len(turn.tools)})
 		}
 
 		for _, tc := range turn.tools {
 			sess.summary.ToolCalls++
+			var fields map[string]any
+			if len(tc.input) > 0 {
+				_ = json.Unmarshal(tc.input, &fields)
+			}
 			if isClaudeEditTool(tc.name) {
-				if target := extractClaudeToolPath(tc.input); isClaudeRepoEditPath(target, claudeDir, sess.cwd) {
+				if target := firstMapString(fields, "file_path", "notebook_path", "path"); isClaudeRepoEditPath(target, claudeDir, sess.cwd) {
 					sess.summary.RepoEdits++
 				}
 			}
-			desc := summariseClaudeToolCall(tc.name, tc.input)
+			desc := summariseClaudeToolCallFields(tc.name, fields)
 			sess.summary.LastAction = desc
 			if !tc.ts.IsZero() {
-				sess.events = append(sess.events, EventEntry{
-					Time:    tc.ts,
-					Agent:   sess.sessionID,
-					Summary: desc,
-				})
+				sess.events = append(sess.events, EventEntry{Time: tc.ts, Agent: sess.sessionID, Summary: desc})
 			}
 		}
 	}
+	fillActivityBuckets(buckets, bucketWidth, now, hits)
 
 	sess.summary.State = deriveClaudeState(now, sess.summary.LastActivity, entry.lastEntryType, entry.lastEntryIsError, entry.lastAssistantStopReason, entry.lastAssistantHasPendingTools, thresholds)
 	sess.summary.ActivityBuckets = sess.buckets
 	return sess, true
 }
 
-func deriveClaudeState(
-	now, lastActivity time.Time,
-	lastEntryType string,
-	lastEntryIsError bool,
-	lastAssistantStopReason string,
-	lastAssistantHasPendingTools bool,
-	thresholds stateThresholds,
-) AgentState {
+func deriveClaudeState(now, lastActivity time.Time, lastEntryType string, lastEntryIsError bool, stopReason string, hasPendingTools bool, th stateThresholds) AgentState {
 	age := now.Sub(lastActivity)
 	switch {
 	case lastEntryIsError:
 		return StateError
-	case lastEntryType == "user" && age < thresholds.workingUserTTL:
+	case lastEntryType == "user" && age < th.workingUserTTL:
 		return StateWorking
-	case lastEntryType == "assistant" && (lastAssistantStopReason == "tool_use" || lastAssistantHasPendingTools) && age < thresholds.workingToolTTL:
+	case lastEntryType == "assistant" && (stopReason == "tool_use" || hasPendingTools) && age < th.workingToolTTL:
 		return StateWorking
-	case lastEntryType == "assistant" && (lastAssistantStopReason == "end_turn" || !lastAssistantHasPendingTools) && age < thresholds.waitingTTL:
+	case lastEntryType == "assistant" && (stopReason == "end_turn" || !hasPendingTools) && age < th.waitingTTL:
 		return StateWaiting
 	default:
 		return StateIdle
@@ -566,19 +500,12 @@ func deriveClaudeState(
 }
 
 func mergeClaudeUsage(prev, next claudeUsage) claudeUsage {
-	if next.InputTokens > prev.InputTokens {
-		prev.InputTokens = next.InputTokens
+	return claudeUsage{
+		InputTokens:              max(prev.InputTokens, next.InputTokens),
+		CacheCreationInputTokens: max(prev.CacheCreationInputTokens, next.CacheCreationInputTokens),
+		CacheReadInputTokens:     max(prev.CacheReadInputTokens, next.CacheReadInputTokens),
+		OutputTokens:             max(prev.OutputTokens, next.OutputTokens),
 	}
-	if next.CacheCreationInputTokens > prev.CacheCreationInputTokens {
-		prev.CacheCreationInputTokens = next.CacheCreationInputTokens
-	}
-	if next.CacheReadInputTokens > prev.CacheReadInputTokens {
-		prev.CacheReadInputTokens = next.CacheReadInputTokens
-	}
-	if next.OutputTokens > prev.OutputTokens {
-		prev.OutputTokens = next.OutputTokens
-	}
-	return prev
 }
 
 func hasClaudeError(raw json.RawMessage) bool {
@@ -586,24 +513,32 @@ func hasClaudeError(raw json.RawMessage) bool {
 	return s != "" && s != "null" && s != `""` && s != "false"
 }
 
-func extractClaudeUserText(raw json.RawMessage) string {
+func extractClaudeText(raw json.RawMessage, firstOnly bool) string {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
 		return ""
 	}
 	if trimmed[0] == '"' {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if json.Unmarshal(raw, &s) == nil && (!firstOnly || strings.TrimSpace(s) != "") {
 			return s
 		}
 		return ""
 	}
+	var parts []string
 	for _, b := range telemetry.ExtractClaudeBlocks(raw) {
 		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-			return b.Text
+			if firstOnly {
+				return b.Text
+			}
+			parts = append(parts, b.Text)
 		}
 	}
-	return ""
+	return strings.Join(parts, "\n\n")
+}
+
+func extractClaudeUserText(raw json.RawMessage) string {
+	return extractClaudeText(raw, true)
 }
 
 func isClaudeEditTool(name string) bool {
@@ -615,47 +550,36 @@ func isClaudeRepoEditPath(targetPath, claudeDir, workdir string) bool {
 		return false
 	}
 	clean := filepath.Clean(targetPath)
-	if claudeDir != "" {
-		cleanClaude := filepath.Clean(claudeDir)
-		if clean == cleanClaude || strings.HasPrefix(clean, cleanClaude+string(filepath.Separator)) {
-			return false
-		}
+	if claudeDir != "" && pathTouchesWorkdir(clean, filepath.Clean(claudeDir)) {
+		return false
 	}
 	return telemetry.IsRepoEditPathInWorkdir(clean, "", "", workdir)
 }
 
-func extractClaudeToolPath(raw json.RawMessage) string {
-	var fields map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
-		return ""
-	}
-	for _, key := range []string{"file_path", "notebook_path", "path"} {
-		if v, ok := fields[key].(string); ok && v != "" {
+func firstMapString(fields map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := fields[k].(string); ok && v != "" {
 			return v
 		}
 	}
 	return ""
 }
 
-func summariseClaudeToolCall(name string, raw json.RawMessage) string {
-	var fields map[string]any
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &fields)
-	}
+func summariseClaudeToolCallFields(name string, fields map[string]any) string {
 	switch name {
 	case "Bash":
-		if desc, ok := fields["description"].(string); ok && desc != "" {
+		if desc, _ := fields["description"].(string); desc != "" {
 			return "cmd: " + truncate(desc, 40)
 		}
-		if cmd, ok := fields["command"].(string); ok && cmd != "" {
+		if cmd, _ := fields["command"].(string); cmd != "" {
 			return "cmd: " + truncate(cmd, 28)
 		}
 	case "Edit", "Write", "MultiEdit", "Read", "NotebookEdit":
-		if p := extractClaudeToolPath(raw); p != "" {
+		if p := firstMapString(fields, "file_path", "notebook_path", "path"); p != "" {
 			return name + ": " + filepath.Base(p)
 		}
 	case "Grep", "Glob":
-		if pat, ok := fields["pattern"].(string); ok && pat != "" {
+		if pat, _ := fields["pattern"].(string); pat != "" {
 			return name + ": " + truncate(pat, 28)
 		}
 	}

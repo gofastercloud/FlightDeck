@@ -69,6 +69,13 @@ type JSONEscalation struct {
 	Reason string     `json:"reason"`
 }
 
+func nonZeroTimePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
 // FormatJSON serialises snap and opts into a compact, single-object JSON payload.
 func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 	agents := make([]JSONAgent, 0, len(snap.Agents))
@@ -78,7 +85,7 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		if isStalled {
 			stalledCount++
 		}
-		ja := JSONAgent{
+		agents = append(agents, JSONAgent{
 			ID:              a.ID,
 			Name:            a.Name,
 			Role:            a.Role,
@@ -91,33 +98,23 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 			Task:            a.Task,
 			LastAction:      a.LastAction,
 			BgCmdDesc:       a.BgCmdDesc,
+			BgCmdSince:      nonZeroTimePtr(a.BgCmdSince),
+			LastActivity:    nonZeroTimePtr(a.LastActivity),
 			Turns:           a.Turns,
 			ToolCalls:       a.ToolCalls,
 			UnreadBoard:     a.UnreadBoard,
 			CacheRegression: a.CacheRegression,
-		}
-		if !a.BgCmdSince.IsZero() {
-			t := a.BgCmdSince
-			ja.BgCmdSince = &t
-		}
-		if !a.LastActivity.IsZero() {
-			t := a.LastActivity
-			ja.LastActivity = &t
-		}
-		agents = append(agents, ja)
+		})
 	}
 
 	var esc *JSONEscalation
 	if snap.ActiveEscalation != nil {
 		esc = &JSONEscalation{
 			Seq:    snap.ActiveEscalation.Seq,
+			Time:   nonZeroTimePtr(snap.ActiveEscalation.Time),
 			Agent:  snap.ActiveEscalation.Agent,
 			Tag:    snap.ActiveEscalation.Tag,
 			Reason: snap.ActiveEscalation.Reason,
-		}
-		if !snap.ActiveEscalation.Time.IsZero() {
-			t := snap.ActiveEscalation.Time
-			esc.Time = &t
 		}
 	}
 
@@ -125,12 +122,9 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 	if latestStatus == "" {
 		latestStatus = extractLatestStatusFromPosts(snap.BoardPosts)
 	}
+	stalledCount = max(stalledCount, snap.StalledWorkers)
 
-	if snap.StalledWorkers > stalledCount {
-		stalledCount = snap.StalledWorkers
-	}
-
-	out := JSONSnapshot{
+	return json.Marshal(JSONSnapshot{
 		Session:              opts.Session,
 		Project:              opts.Project,
 		Role:                 opts.Role,
@@ -150,68 +144,36 @@ func FormatJSON(snap Snapshot, opts JSONOptions) ([]byte, error) {
 		MergeQueue:           snap.MergeQueue,
 		CriticStats:          snap.CriticStats,
 		CacheRegressionAlert: snap.CacheRegressionAlert,
-	}
-	return json.Marshal(out)
+	})
 }
 
 func deriveOverallState(snap Snapshot) string {
 	if snap.ActiveEscalation != nil {
 		return "approval_needed"
 	}
-	hasBlocked := false
-	hasError := false
-	hasStalled := snap.StalledWorkers > 0
-	hasWorking := false
-	hasBgCmd := false
-	hasWaiting := snap.WaitingWorkers > 0
-
+	seen := map[AgentState]bool{
+		StateStalled: snap.StalledWorkers > 0,
+		StateWaiting: snap.WaitingWorkers > 0,
+	}
 	for _, a := range snap.Agents {
-		if a.State == StateKilled {
-			continue
-		}
-		switch a.State {
-		case StateBlocked:
-			hasBlocked = true
-		case StateError:
-			hasError = true
-		case StateStalled:
-			hasStalled = true
-		case StateWorking:
-			hasWorking = true
-		case StateBgCmd:
-			hasBgCmd = true
-		case StateWaiting:
-			hasWaiting = true
+		if a.State != StateKilled {
+			seen[a.State] = true
 		}
 	}
-
-	switch {
-	case hasBlocked:
-		return "blocked"
-	case hasError:
-		return "error"
-	case hasStalled:
-		return "stalled"
-	case hasWorking:
-		return "working"
-	case hasBgCmd:
-		return "bg-cmd"
-	case hasWaiting:
-		return "waiting"
-	default:
-		return "idle"
+	for _, st := range []AgentState{StateBlocked, StateError, StateStalled, StateWorking, StateBgCmd, StateWaiting} {
+		if seen[st] {
+			return string(st)
+		}
 	}
+	return "idle"
 }
 
 func extractLatestStatusFromPosts(posts []BoardPost) string {
 	if len(posts) == 0 {
 		return ""
 	}
-	ordered := make([]BoardPost, len(posts))
-	copy(ordered, posts)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].Seq > ordered[j].Seq
-	})
+	ordered := append([]BoardPost(nil), posts...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Seq > ordered[j].Seq })
 	for _, p := range ordered {
 		if tag, _, ok := parseEscalationTag(p.Summary); ok && tag == "done" {
 			return ""

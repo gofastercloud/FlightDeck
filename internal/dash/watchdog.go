@@ -85,57 +85,37 @@ func ResolveStallBgTimeout(explicit time.Duration, workdir string, getenv func(s
 	return resolveWatchdogDuration(EnvStallBgTimeout, DefaultStallBgTimeout, workdir, get)
 }
 
-// ResolveWatchdogConfig resolves all BSQ_WATCHDOG_* and BSQ_STALL_* settings using 3-tier precedence:
+	// ResolveWatchdogConfig resolves all BSQ_WATCHDOG_* and BSQ_STALL_* settings using 3-tier precedence:
 // getenv -> bsq.env / .bsq.env in workdir -> documented defaults.
 func ResolveWatchdogConfig(workdir string, getenv func(string) string) WatchdogConfig {
 	get := resolveDashGetenv(getenv)
 	stallAfter := ResolveStallTimeout(0, workdir, get)
-	bgStallAfter := ResolveStallBgTimeout(0, workdir, get)
-	activeProcs := ResolveWatchdogActiveProcs(nil, workdir, get)
-
-	interval := resolveWatchdogDuration(EnvWatchdogInterval, DefaultWatchdogInterval, workdir, get)
-	backoffBase := resolveWatchdogDuration(EnvWatchdogBackoffBase, DefaultWatchdogBackoffBase, workdir, get)
-	maxResets := resolveWatchdogInt(EnvWatchdogMaxResets, DefaultWatchdogMaxResets, workdir, get)
-
 	probeGrace := stallAfter / watchdogProbeGraceDivisor
 	if probeGrace <= 0 {
 		probeGrace = stallAfter
 	}
-
+	interval := resolveWatchdogDuration(EnvWatchdogInterval, DefaultWatchdogInterval, workdir, get)
 	return WatchdogConfig{
 		Interval:     interval,
 		StallAfter:   stallAfter,
-		BgStallAfter: bgStallAfter,
+		BgStallAfter: ResolveStallBgTimeout(0, workdir, get),
 		ProbeGrace:   probeGrace,
 		ProbeTimeout: interval,
-		MaxResets:    maxResets,
-		BackoffBase:  backoffBase,
-		ActiveProcs:  activeProcs,
+		MaxResets:    resolveWatchdogInt(EnvWatchdogMaxResets, DefaultWatchdogMaxResets, workdir, get),
+		BackoffBase:  resolveWatchdogDuration(EnvWatchdogBackoffBase, DefaultWatchdogBackoffBase, workdir, get),
+		ActiveProcs:  ResolveWatchdogActiveProcs(nil, workdir, get),
 	}
 }
 
 func resolveWatchdogDuration(key string, fallback time.Duration, workdir string, get func(string) string) time.Duration {
-	out := fallback
-	resolveDashDualCandidates(workdir, key, get, func(raw string) bool {
-		if d, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && d > 0 {
-			out = d
-			return true
-		}
-		return false
-	})
-	return out
+	return resolveDashConfig(0, func(d time.Duration) bool { return d > 0 }, fallback, workdir, key, get, parsePositiveDuration)
 }
 
 func resolveWatchdogInt(key string, fallback int, workdir string, get func(string) string) int {
-	out := fallback
-	resolveDashDualCandidates(workdir, key, get, func(raw string) bool {
-		if v, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && v > 0 {
-			out = v
-			return true
-		}
-		return false
+	return resolveDashConfig(0, func(v int) bool { return v > 0 }, fallback, workdir, key, get, func(raw string) (int, bool) {
+		v, err := strconv.Atoi(strings.TrimSpace(raw))
+		return v, err == nil && v > 0
 	})
-	return out
 }
 
 // BackoffDuration computes exponential backoff BackoffBase * 2^(attempt-1), capped at 4 * BackoffBase.
@@ -146,11 +126,7 @@ func BackoffDuration(base time.Duration, attempt int) time.Duration {
 	if attempt <= 1 {
 		return base
 	}
-	mult := 1 << (attempt - 1)
-	if mult > watchdogBackoffMaxMultiplier {
-		mult = watchdogBackoffMaxMultiplier
-	}
-	return base * time.Duration(mult)
+	return base * time.Duration(min(watchdogBackoffMaxMultiplier, 1<<(attempt-1)))
 }
 
 // WatchdogSignal carries the 4 combined signals for evaluating a single pane.
@@ -257,18 +233,16 @@ func NewWatchdog(opts WatchdogOptions) *Watchdog {
 	}
 }
 
-// Status returns a copy of the tracked WatchdogPaneStatus for paneID, if present.
 func (w *Watchdog) Status(paneID string) (WatchdogPaneStatus, bool) {
 	if w == nil {
 		return WatchdogPaneStatus{}, false
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	st, ok := w.panes[paneID]
-	if !ok {
-		return WatchdogPaneStatus{}, false
+	if st, ok := w.panes[paneID]; ok {
+		return *st, true
 	}
-	return *st, true
+	return WatchdogPaneStatus{}, false
 }
 
 // IsBlocked reports whether paneID has tripped the watchdog circuit breaker.
@@ -279,12 +253,11 @@ func (w *Watchdog) IsBlocked(paneID string) bool {
 
 // Clear resets the tracked watchdog state for paneID (for example after human resolution).
 func (w *Watchdog) Clear(paneID string) {
-	if w == nil {
-		return
+	if w != nil {
+		w.mu.Lock()
+		delete(w.panes, paneID)
+		w.mu.Unlock()
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.panes, paneID)
 }
 
 // Summary returns an immutable WatchdogSummary across all tracked panes.
@@ -294,9 +267,7 @@ func (w *Watchdog) Summary() WatchdogSummary {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := WatchdogSummary{
-		Panes: make(map[string]WatchdogPaneStatus, len(w.panes)),
-	}
+	out := WatchdogSummary{Panes: make(map[string]WatchdogPaneStatus, len(w.panes))}
 	for id, st := range w.panes {
 		out.Panes[id] = *st
 		if st.State == WatchdogBlockedEscalated {
@@ -320,19 +291,15 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 	rec, exists := w.panes[paneID]
 	if !exists {
 		initialGrowth := sig.Cursor.LastGrowthAt
-		if initialGrowth.IsZero() && !sig.OSCTransition.IsZero() {
+		if initialGrowth.IsZero() {
 			initialGrowth = sig.OSCTransition
 		}
 		if initialGrowth.IsZero() {
 			initialGrowth = now
 		}
 		rec = &WatchdogPaneStatus{
-			PaneID:         paneID,
-			AgentName:      sig.AgentName,
-			State:          WatchdogHealthy,
-			StateSince:     now,
-			LastByteOffset: sig.Cursor.ByteOffset,
-			LastGrowthAt:   initialGrowth,
+			PaneID: paneID, AgentName: sig.AgentName, State: WatchdogHealthy,
+			StateSince: now, LastByteOffset: sig.Cursor.ByteOffset, LastGrowthAt: initialGrowth,
 		}
 		w.panes[paneID] = rec
 	} else if sig.AgentName != "" {
@@ -342,13 +309,10 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 	byteAdvanced := sig.Cursor.ByteOffset > rec.LastByteOffset ||
 		(!sig.Cursor.LastGrowthAt.IsZero() && sig.Cursor.LastGrowthAt.After(rec.LastGrowthAt))
 	if byteAdvanced {
-		if sig.Cursor.ByteOffset > rec.LastByteOffset {
-			rec.LastByteOffset = sig.Cursor.ByteOffset
-		}
+		rec.LastByteOffset = max(rec.LastByteOffset, sig.Cursor.ByteOffset)
+		rec.LastGrowthAt = now
 		if !sig.Cursor.LastGrowthAt.IsZero() {
 			rec.LastGrowthAt = sig.Cursor.LastGrowthAt
-		} else {
-			rec.LastGrowthAt = now
 		}
 	}
 
@@ -357,53 +321,41 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 	if sig.TeammateIdle {
 		rec.ExemptReason = "teammate_idle"
 	} else if hasBuildProc {
+		rec.ExemptReason = "proc:build"
 		if buildProcName != "" {
 			rec.ExemptReason = "proc:" + buildProcName
-		} else {
-			rec.ExemptReason = "proc:build"
 		}
 	}
 
 	stallThreshold := w.stallThresholdFor(sig.AgentState)
-
 	switch rec.State {
 	case WatchdogHealthy:
-		if sig.StopFailure {
-			w.transition(rec, WatchdogSuspect, now)
-		} else if !sig.TeammateIdle && !hasBuildProc {
-			flatSince := rec.LastGrowthAt
-			if !sig.OSCTransition.IsZero() && sig.OSCTransition.After(flatSince) {
-				flatSince = sig.OSCTransition
-			}
-			if now.Sub(flatSince) > stallThreshold {
-				w.transition(rec, WatchdogSuspect, now)
-			}
+		flatSince := rec.LastGrowthAt
+		if !sig.OSCTransition.IsZero() && sig.OSCTransition.After(flatSince) {
+			flatSince = sig.OSCTransition
 		}
-
+		if sig.StopFailure || (!sig.TeammateIdle && !hasBuildProc && now.Sub(flatSince) > stallThreshold) {
+			w.transition(rec, WatchdogSuspect, now)
+		}
 	case WatchdogSuspect:
 		if byteAdvanced || hasBuildProc || sig.TeammateIdle {
 			w.transition(rec, WatchdogHealthy, now)
 		} else if now.Sub(rec.StateSince) >= w.cfg.ProbeGrace {
 			w.transition(rec, WatchdogProbe, now)
-			responded := sig.ProbeResponded
-			if !responded && w.onProbe != nil {
-				responded = w.onProbe(paneID, sig)
-			}
+			responded := sig.ProbeResponded || (w.onProbe != nil && w.onProbe(paneID, sig))
 			if responded {
 				w.transition(rec, WatchdogHealthy, now)
 			}
 		}
-
 	case WatchdogProbe:
 		if byteAdvanced || sig.ProbeResponded || hasBuildProc || sig.TeammateIdle {
 			w.transition(rec, WatchdogHealthy, now)
 		} else if now.Sub(rec.StateSince) >= w.cfg.ProbeTimeout {
 			if rec.ResetCount >= w.cfg.MaxResets {
-				card := formatWatchdogEscalationCard(paneID, sig.AgentName, rec.ResetCount, stallThreshold)
-				rec.EscalationCard = card
+				rec.EscalationCard = formatWatchdogEscalationCard(paneID, sig.AgentName, rec.ResetCount, stallThreshold)
 				w.transition(rec, WatchdogBlockedEscalated, now)
 				if w.onEscalate != nil {
-					w.onEscalate(paneID, card, sig)
+					w.onEscalate(paneID, rec.EscalationCard, sig)
 				}
 			} else {
 				w.transition(rec, WatchdogAutoReset, now)
@@ -411,25 +363,19 @@ func (w *Watchdog) Evaluate(sig WatchdogSignal) WatchdogPaneStatus {
 				if w.onReset != nil {
 					_ = w.onReset(paneID, rec.ResetCount, sig)
 				}
-				backoff := BackoffDuration(w.cfg.BackoffBase, rec.ResetCount)
-				rec.BackoffUntil = now.Add(backoff)
+				rec.BackoffUntil = now.Add(BackoffDuration(w.cfg.BackoffBase, rec.ResetCount))
 				w.transition(rec, WatchdogBackoff, now)
 			}
 		}
-
 	case WatchdogBackoff:
 		if !now.Before(rec.BackoffUntil) {
+			next := WatchdogSuspect
 			if byteAdvanced {
-				w.transition(rec, WatchdogHealthy, now)
-			} else {
-				w.transition(rec, WatchdogSuspect, now)
+				next = WatchdogHealthy
 			}
+			w.transition(rec, next, now)
 		}
-
-	case WatchdogBlockedEscalated:
-		// Circuit breaker remains tripped until cleared explicitly.
 	}
-
 	return *rec
 }
 
@@ -469,18 +415,14 @@ func formatWatchdogEscalationCard(paneID, agentName string, resets int, stallAft
 
 // AgentStateForWatchdog maps a WatchdogState to a dashboard AgentState.
 func AgentStateForWatchdog(ws WatchdogState) (AgentState, bool) {
-	switch ws {
-	case WatchdogSuspect, WatchdogProbe:
-		return StateSuspect, true
-	case WatchdogAutoReset:
-		return StateStalled, true
-	case WatchdogBackoff:
-		return StateBackoff, true
-	case WatchdogBlockedEscalated:
-		return StateBlocked, true
-	default:
-		return "", false
-	}
+	st, ok := map[WatchdogState]AgentState{
+		WatchdogSuspect:          StateSuspect,
+		WatchdogProbe:            StateSuspect,
+		WatchdogAutoReset:        StateStalled,
+		WatchdogBackoff:          StateBackoff,
+		WatchdogBlockedEscalated: StateBlocked,
+	}[ws]
+	return st, ok
 }
 
 func (w *Watchdog) stallThresholdFor(state AgentState) time.Duration {
@@ -506,33 +448,30 @@ func ApplyStallTimeouts(snap *Snapshot, cfg WatchdogConfig, now time.Time) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	stallAfter := cfg.StallAfter
+	stallAfter, bgStallAfter := cfg.StallAfter, cfg.BgStallAfter
 	if stallAfter <= 0 {
 		stallAfter = DefaultStallTimeout
 	}
-	bgStallAfter := cfg.BgStallAfter
 	if bgStallAfter <= 0 {
 		bgStallAfter = DefaultStallBgTimeout
 	}
 
-	activeWorkers := 0
-	stalledWorkers := 0
+	activeWorkers, stalledWorkers := 0, 0
 	for i := range snap.Agents {
 		a := &snap.Agents[i]
+		var since time.Time
+		var limit time.Duration
 		switch a.State {
 		case StateWorking:
-			since := agentFlatSince(*a)
-			if !since.IsZero() && now.Sub(since) > stallAfter {
-				a.State = StateStalled
-			}
+			since, limit = agentFlatSince(*a), stallAfter
 		case StateBgCmd:
-			since := a.BgCmdSince
+			since, limit = a.BgCmdSince, bgStallAfter
 			if since.IsZero() {
 				since = agentFlatSince(*a)
 			}
-			if !since.IsZero() && now.Sub(since) > bgStallAfter {
-				a.State = StateStalled
-			}
+		}
+		if limit > 0 && !since.IsZero() && now.Sub(since) > limit {
+			a.State = StateStalled
 		}
 		if a.Role == "worker" || a.Role == "cto" {
 			switch a.State {

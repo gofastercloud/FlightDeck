@@ -81,12 +81,10 @@ func RunRefreshLoop(ctx context.Context, opts RefreshLoopOptions, onRefresh func
 			return err
 		}
 	}
-
 	pollFallback := opts.PollInterval
 	if pollFallback <= 0 {
 		pollFallback = DefaultPollInterval
 	}
-
 	debounce := opts.Debounce
 	if debounce == 0 {
 		debounce = DefaultEventDebounce
@@ -116,7 +114,6 @@ func RunRefreshLoop(ctx context.Context, opts RefreshLoopOptions, onRefresh func
 			}
 		case _, ok := <-opts.EventTrigger:
 			if !ok {
-				// Event source closed: fall back to normal polling interval.
 				opts.EventTrigger = nil
 				stopRefreshTimer(&debounceTimer, &debounceCh)
 				ticker.Reset(pollFallback)
@@ -128,15 +125,12 @@ func RunRefreshLoop(ctx context.Context, opts RefreshLoopOptions, onRefresh func
 				}
 				continue
 			}
-			// Leading-window coalesce: arm once per burst so rapid events trigger
-			// one fast refresh without starving CPU or delaying indefinitely.
 			if debounceTimer == nil {
 				debounceTimer = time.NewTimer(debounce)
 				debounceCh = debounceTimer.C
 			}
 		case <-debounceCh:
-			debounceTimer = nil
-			debounceCh = nil
+			debounceTimer, debounceCh = nil, nil
 			if err := onRefresh(ctx); err != nil {
 				return err
 			}

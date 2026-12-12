@@ -96,26 +96,14 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		tm.LastPostByAgent[k] = strings.Join(strings.Fields(v), " ")
 	}
 	meta := SwarmMeta{
-		CoordConvID:      tm.CoordConvID,
-		Title:            tm.Title,
-		Goal:             tm.Goal,
-		Tasks:            tm.Tasks,
-		MembersByName:    tm.MembersByName,
-		MembersByConvID:  tm.MembersByConvID,
-		BoardHead:        tm.BoardHead,
-		BoardPosts:       tm.BoardPosts,
-		LastPostByAgent:  tm.LastPostByAgent,
-		ActiveEscalation: tm.ActiveEscalation,
-		LatestStatus:     tm.LatestStatus,
-		MembersModTime:   tm.MembersModTime,
+		CoordConvID: tm.CoordConvID, Title: tm.Title, Goal: tm.Goal, Tasks: tm.Tasks,
+		MembersByName: tm.MembersByName, MembersByConvID: tm.MembersByConvID,
+		BoardHead: tm.BoardHead, BoardPosts: tm.BoardPosts, LastPostByAgent: tm.LastPostByAgent,
+		ActiveEscalation: tm.ActiveEscalation, LatestStatus: tm.LatestStatus, MembersModTime: tm.MembersModTime,
 	}
 	for _, p := range meta.BoardPosts {
 		if p.EventTag != "" {
-			meta.BoardEvents = append(meta.BoardEvents, EventEntry{
-				Time:    p.Time,
-				Agent:   p.Agent,
-				Summary: p.Summary,
-			})
+			meta.BoardEvents = append(meta.BoardEvents, EventEntry{Time: p.Time, Agent: p.Agent, Summary: p.Summary})
 		}
 	}
 	return meta, true
@@ -128,8 +116,6 @@ type BoardTailCache = telemetry.TailCache
 func NewBoardTailCache() *BoardTailCache {
 	return telemetry.NewTailCache()
 }
-
-var defaultBoardTailCache = NewBoardTailCache()
 
 func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
 	return telemetry.LoadSwarmBoard(path, maxPosts, nil)
@@ -161,11 +147,10 @@ func parseStatusPost(text string) (string, bool) {
 	if len(s) < len(tag) || !strings.EqualFold(s[:len(tag)], tag) {
 		return "", false
 	}
-	body := cleanStatusBody(s[len(tag):])
-	if body == "" {
-		return tag, true
+	if body := cleanStatusBody(s[len(tag):]); body != "" {
+		return body, true
 	}
-	return body, true
+	return tag, true
 }
 
 func cleanStatusBody(raw string) string {
@@ -175,18 +160,15 @@ func cleanStatusBody(raw string) string {
 		line := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(line, "```") {
 			rest := strings.TrimPrefix(line, "```")
-			lower := strings.ToLower(rest)
-			if strings.HasPrefix(lower, "yaml") {
-				rest = rest[4:]
-			} else if strings.HasPrefix(lower, "yml") {
-				rest = rest[3:]
+			for _, lang := range []string{"yaml", "yml"} {
+				if strings.HasPrefix(strings.ToLower(rest), lang) {
+					rest = rest[len(lang):]
+					break
+				}
 			}
 			line = strings.TrimSpace(rest)
 		}
-		if strings.HasSuffix(line, "```") {
-			line = strings.TrimSpace(strings.TrimSuffix(line, "```"))
-		}
-		if line != "" {
+		if line = strings.TrimSpace(strings.TrimSuffix(line, "```")); line != "" {
 			kept = append(kept, line)
 		}
 	}
@@ -229,34 +211,18 @@ func firstLineSummary(text string) string {
 // loadSubagents reads <brainDir>/<convID>/.system_generated/subagents/*.json.
 // Missing or malformed files are ignored gracefully.
 func loadSubagents(brainDir, convID string) []SubagentMeta {
-	dir := filepath.Join(brainDir, convID, ".system_generated", "subagents")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
 	var out []SubagentMeta
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
+	forEachJSONFile(filepath.Join(brainDir, convID, ".system_generated", "subagents"), false, func(_ string, raw []byte) {
 		var sf subagentFileJSON
-		if err := json.Unmarshal(raw, &sf); err != nil {
-			continue
+		if json.Unmarshal(raw, &sf) == nil && sf.ConversationID != "" {
+			out = append(out, SubagentMeta{
+				ConversationID: sf.ConversationID,
+				TypeName:       sf.SubagentDescriptor.TypeName,
+				Role:           sf.SubagentDescriptor.Role,
+				State:          sf.State,
+			})
 		}
-		if sf.ConversationID == "" {
-			continue
-		}
-		out = append(out, SubagentMeta{
-			ConversationID: sf.ConversationID,
-			TypeName:       sf.SubagentDescriptor.TypeName,
-			Role:           sf.SubagentDescriptor.Role,
-			State:          sf.State,
-		})
-	}
+	})
 	return out
 }
 
@@ -309,11 +275,8 @@ func subagentWorkerName(role string) string {
 // IsWorkerConversation reports whether convID is registered as a non-coordinator
 // swarm worker or subagent under brainDir.
 func IsWorkerConversation(brainDir, convID string) bool {
-	if brainDir == "" || convID == "" {
-		return false
-	}
 	entries, err := os.ReadDir(brainDir)
-	if err != nil {
+	if brainDir == "" || convID == "" || err != nil {
 		return false
 	}
 	for _, e := range entries {
@@ -322,10 +285,8 @@ func IsWorkerConversation(brainDir, convID string) bool {
 		}
 		dir := e.Name()
 		if sw, ok := loadSwarmMeta(brainDir, dir, 0); ok {
-			if m, found := sw.MembersByConvID[convID]; found {
-				if m.Name != "coordinator" && !strings.EqualFold(m.Role, "coordinator") {
-					return true
-				}
+			if m, found := sw.MembersByConvID[convID]; found && !isCoordinatorMember(m.Name, m) {
+				return true
 			}
 		}
 		for _, sub := range loadSubagents(brainDir, dir) {
