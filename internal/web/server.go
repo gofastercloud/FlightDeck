@@ -117,6 +117,7 @@ type ServerDependencies struct {
 	Stats         StatsProvider
 	Summary       SummaryProvider
 	Governance    GovernanceProvider
+	Kanban        KanbanProvider
 	Approvals     *ApprovalEngine
 	Docs          DocBackend
 	Chat          *ChatBridge
@@ -138,6 +139,7 @@ type Server struct {
 	stats      StatsProvider
 	summary    SummaryProvider
 	governance GovernanceProvider
+	kanban     KanbanProvider
 	approvals  *ApprovalEngine
 	docs       DocBackend
 	chat       *ChatBridge
@@ -180,6 +182,10 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	if governance == nil {
 		governance = DefaultGovernanceProvider{Fleet: fleet}
 	}
+	kanban := deps.Kanban
+	if kanban == nil {
+		kanban = NewDefaultKanbanProvider(fleet, agents)
+	}
 	approvals := deps.Approvals
 	if approvals == nil {
 		approvals = NewApprovalEngine(ApprovalEngineConfig{ApprovalGrace: cfg.ApprovalGrace, CaptureLines: cfg.CaptureLines}, nil, nil, nil, nil, sse)
@@ -200,7 +206,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 
 	s := &Server{
 		cfg: cfg, fleet: fleet, agents: agents, stats: stats, summary: summary,
-		governance: governance, approvals: approvals, docs: deps.Docs, chat: chat, sse: sse,
+		governance: governance, kanban: kanban, approvals: approvals, docs: deps.Docs, chat: chat, sse: sse,
 		rexEvents: deps.RexEvents, errorLog: deps.ErrorLog, identity: identity, auth: auth, webauthn: deps.WebAuthn,
 	}
 	sse.SetOnConnectHook(func(send func(SSEEvent)) {
@@ -216,6 +222,7 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux.HandleFunc("GET /api/v1/summary", s.handleSummary)
 	mux.HandleFunc("GET /api/v1/governance", s.handleGovernanceList)
 	mux.HandleFunc("GET /api/v1/governance/doc", s.handleGovernanceDoc)
+	mux.HandleFunc("GET /api/v1/kanban", s.handleKanban)
 	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
 	mux.HandleFunc("GET /api/v1/sessions/{host}/{session}/docs", s.handleListDocs)

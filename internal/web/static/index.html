@@ -13,7 +13,9 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/icon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./kanban.css">
   <script src="./app.js" defer></script>
+  <script src="./kanban.js" defer></script>
   <script src="./mermaid.js" defer></script>
 </head>
 <body>
@@ -26,6 +28,7 @@
       </div>
       <div class="topbar-actions">
         <button id="status-update-btn" class="btn btn-ghost btn-sm" type="button">Status</button>
+        <button id="desktop-kanban-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Board</button>
         <button id="desktop-governance-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Governance</button>
         <button id="desktop-stats-toggle" class="btn btn-ghost btn-sm desktop-stats-btn" type="button" aria-pressed="false">Stats</button>
         <button id="settings-toggle" class="icon-btn" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings">
@@ -215,6 +218,39 @@
           <div id="gov-doc-body" class="doc-body"></div>
         </article>
       </section>
+
+      <section id="view-kanban" class="pane pane-kanban" aria-label="Kanban Project Board">
+        <header class="pane-header">
+          <div class="kanban-title-wrap">
+            <h2 class="pane-title">Project Board</h2>
+            <span id="kanban-total-badge" class="badge">0</span>
+          </div>
+          <div class="kanban-header-actions">
+            <span id="kanban-updated-at" class="kanban-updated-at"></span>
+            <button id="kanban-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+          </div>
+        </header>
+        <div class="kanban-toolbar">
+          <div id="kanban-session-filters" class="kanban-session-filters" role="tablist" aria-label="Filter by session"></div>
+          <div id="kanban-parity-strip" class="kanban-parity-strip" aria-label="Installed version parity"></div>
+        </div>
+        <div id="kanban-warnings" class="stats-warnings" role="status" hidden></div>
+        <div id="kanban-col-tabs" class="kanban-col-tabs" role="tablist" aria-label="Kanban columns"></div>
+        <div id="kanban-board" class="kanban-board"></div>
+        <dialog id="kanban-detail-dialog" class="kanban-dialog" aria-labelledby="kanban-dialog-title">
+          <div class="kanban-dialog-inner">
+            <header class="kanban-dialog-header">
+              <div class="kanban-dialog-heading">
+                <span id="kanban-dialog-ref" class="kanban-ref-pill"></span>
+                <h3 id="kanban-dialog-title" class="kanban-dialog-title"></h3>
+              </div>
+              <button id="kanban-dialog-close" class="btn btn-ghost btn-sm" type="button">Close</button>
+            </header>
+            <div id="kanban-dialog-meta" class="kanban-dialog-meta"></div>
+            <div id="kanban-dialog-body" class="kanban-dialog-body"></div>
+          </div>
+        </dialog>
+      </section>
     </main>
 
     <nav class="bottom-nav" aria-label="Primary navigation">
@@ -266,6 +302,16 @@
           </svg>
         </span>
         <span class="nav-label">Governance</span>
+      </button>
+      <button class="nav-btn" type="button" data-tab="kanban">
+        <span class="nav-icon-wrap">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="5" height="18" rx="1"></rect>
+            <rect x="10" y="3" width="5" height="12" rx="1"></rect>
+            <rect x="17" y="3" width="4" height="15" rx="1"></rect>
+          </svg>
+        </span>
+        <span class="nav-label">Board</span>
       </button>
       <button class="nav-btn" type="button" data-tab="stats">
         <span class="nav-icon-wrap">
