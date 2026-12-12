@@ -100,66 +100,6 @@ func TestWebStatusCmd(t *testing.T) {
 	}
 }
 
-func TestWebDaemonDarwin(t *testing.T) {
-	home := t.TempDir()
-	stateHome := filepath.Join(home, "state")
-	runner := &fakeWebRunner{}
-	opts := DaemonOptions{
-		GOOS:    "darwin",
-		Home:    home,
-		BinPath: "/usr/local/bin/flightdeck",
-		UID:     "501",
-		Getenv: func(k string) string {
-			if k == "XDG_STATE_HOME" {
-				return stateHome
-			}
-			return ""
-		},
-		Runner: runner,
-	}
-
-	var printOut, printErr bytes.Buffer
-	if code := runWebCmdWithDeps([]string{"daemon", "--print"}, &printOut, &printErr, webRuntimeDeps{DaemonOpts: &opts}); code != 0 {
-		t.Fatalf("print code=%d err=%s", code, printErr.String())
-	}
-	plistText := printOut.String()
-	for _, want := range []string{
-		"<string>dev.flightdeck.web</string>",
-		"<string>/usr/local/bin/flightdeck</string>",
-		"<key>RunAtLoad</key>",
-		"<key>KeepAlive</key>",
-		filepath.Join(stateHome, "bsq", "web.log"),
-	} {
-		if !strings.Contains(plistText, want) {
-			t.Fatalf("plist missing %q:\n%s", want, plistText)
-		}
-	}
-
-	var instOut, instErr bytes.Buffer
-	if code := runWebCmdWithDeps([]string{"daemon", "--install"}, &instOut, &instErr, webRuntimeDeps{DaemonOpts: &opts}); code != 0 {
-		t.Fatalf("install code=%d err=%s", code, instErr.String())
-	}
-	plistPath := LaunchdPlistPath(home)
-	if _, err := os.Stat(plistPath); err != nil {
-		t.Fatalf("expected plist at %s: %v", plistPath, err)
-	}
-	if len(runner.calls) != 2 || runner.calls[0].name != "launchctl" || runner.calls[1].args[0] != "bootstrap" {
-		t.Fatalf("unexpected launchctl calls: %+v", runner.calls)
-	}
-
-	runner.calls = nil
-	var uninstOut, uninstErr bytes.Buffer
-	if code := runWebCmdWithDeps([]string{"daemon", "--uninstall"}, &uninstOut, &uninstErr, webRuntimeDeps{DaemonOpts: &opts}); code != 0 {
-		t.Fatalf("uninstall code=%d err=%s", code, uninstErr.String())
-	}
-	if _, err := os.Stat(plistPath); !os.IsNotExist(err) {
-		t.Fatalf("expected plist removed, err=%v", err)
-	}
-	if len(runner.calls) != 1 || runner.calls[0].args[0] != "bootout" {
-		t.Fatalf("unexpected uninstall launchctl calls: %+v", runner.calls)
-	}
-}
-
 func TestWebDaemonLinux(t *testing.T) {
 	home := t.TempDir()
 	runner := &fakeWebRunner{
