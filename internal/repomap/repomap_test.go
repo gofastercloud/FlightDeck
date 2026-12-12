@@ -1,6 +1,7 @@
 package repomap
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -247,5 +248,129 @@ func TestGenerate_SymbolEnricherHook(t *testing.T) {
 	}
 	if !strings.Contains(res.Rendered, "export const VERSION: string") || !strings.Contains(res.Rendered, "export function boot(): Promise<void>") {
 		t.Fatalf("expected enriched symbols in output:\n%s", res.Rendered)
+	}
+}
+
+func TestApplyBudget_ExactCapDeterminismAndRefCounting(t *testing.T) {
+	files := []FileMap{
+		{
+			Path:     "pkg/core/types.go",
+			Language: "go",
+			Package:  "core",
+			Symbols: []Symbol{
+				{Kind: KindStruct, Name: "ZetaUnused", Signature: "type ZetaUnused struct { ID string }"},
+				{Kind: KindStruct, Name: "AlphaContext", Signature: "type AlphaContext struct { Name string }"},
+			},
+		},
+		{
+			Path:     "pkg/core/ops.go",
+			Language: "go",
+			Package:  "core",
+			Symbols: []Symbol{
+				{Kind: KindFunc, Name: "RunA", Signature: "func RunA(ctx *AlphaContext, extra *AlphaContext) error"},
+				{Kind: KindFunc, Name: "RunB", Signature: "func RunB(ctx *AlphaContext) error"},
+				{Kind: KindFunc, Name: "RunC", Signature: "func RunC(ctx *AlphaContext) error"},
+				{Kind: KindFunc, Name: "RunD", Signature: "func RunD(ctx *AlphaContext) error"},
+			},
+		},
+	}
+
+	// Cross-ref counting must boost AlphaContext over ZetaUnused under a tight budget.
+	sel, rendered, truncated := applyBudget(files, 35)
+	if !truncated {
+		t.Fatal("expected truncated=true for budget 35")
+	}
+	if EstimateTokens(rendered) > 35 {
+		t.Fatalf("EstimateTokens(rendered)=%d exceeded budget 35", EstimateTokens(rendered))
+	}
+	if !strings.Contains(rendered, "AlphaContext") {
+		t.Fatalf("expected referenced AlphaContext to be retained:\n%s", rendered)
+	}
+	if len(sel) == 0 {
+		t.Fatal("expected at least one selected file")
+	}
+
+	// Sweep a range of budgets and verify exact cap + determinism.
+	for _, budget := range []int{0, 1, 5, 12, 25, 40, 60, 100, 200} {
+		sel1, out1, trunc1 := applyBudget(files, budget)
+		sel2, out2, trunc2 := applyBudget(files, budget)
+		if out1 != out2 || trunc1 != trunc2 || len(sel1) != len(sel2) {
+			t.Fatalf("non-deterministic applyBudget for budget=%d", budget)
+		}
+		if got := EstimateTokens(out1); got > budget {
+			t.Fatalf("budget=%d exceeded: EstimateTokens=%d\nout:\n%s", budget, got, out1)
+		}
+	}
+}
+
+func makeSyntheticFiles(numFiles, symsPerFile int) []FileMap {
+	files := make([]FileMap, numFiles)
+	for fi := 0; fi < numFiles; fi++ {
+		syms := make([]Symbol, symsPerFile)
+		for si := 0; si < symsPerFile; si++ {
+			name := fmt.Sprintf("Symbol_%d_%d", fi, si)
+			kind := KindFunc
+			sig := fmt.Sprintf("func %s(ctx *Symbol_%d_0, opt string) error", name, fi)
+			if si == 0 {
+				kind = KindStruct
+				sig = fmt.Sprintf("type %s struct { Value string }", name)
+			}
+			syms[si] = Symbol{
+				Kind:      kind,
+				Name:      name,
+				Signature: sig,
+				Line:      si + 1,
+			}
+		}
+		files[fi] = FileMap{
+			Path:     fmt.Sprintf("internal/mod%03d/file.go", fi),
+			Language: "go",
+			Package:  fmt.Sprintf("mod%03d", fi),
+			Symbols:  syms,
+		}
+	}
+	return files
+}
+
+func BenchmarkBudget(b *testing.B) {
+	files := makeSyntheticFiles(100, 15) // 1,500 symbols
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, out, truncated := applyBudget(files, 1500)
+		if !truncated || len(out) == 0 {
+			b.Fatalf("unexpected result: truncated=%v len=%d", truncated, len(out))
+		}
+	}
+}
+
+func BenchmarkGenerate(b *testing.B) {
+	dir := b.TempDir()
+	for fi := 0; fi < 20; fi++ {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "package mod%02d\n\n", fi)
+		fmt.Fprintf(&sb, "type Service%02d struct {\n\tName string\n}\n\n", fi)
+		for si := 0; si < 20; si++ {
+			fmt.Fprintf(&sb, "func ExportedFunc%02d_%02d(s *Service%02d) error { return nil }\n", fi, si, fi)
+		}
+		rel := fmt.Sprintf("pkg/mod%02d/service.go", fi)
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(sb.String()), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		res, err := Generate(dir, Options{BudgetTokens: 1500})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if res.FileCount == 0 {
+			b.Fatal("expected non-empty repomap")
+		}
 	}
 }
