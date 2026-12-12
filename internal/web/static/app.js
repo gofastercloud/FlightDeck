@@ -494,11 +494,21 @@
     return 'card-urgency-accent';
   }
 
+  function approvalRiskPill(riskClass) {
+    const r = String(riskClass || '').toLowerCase();
+    switch (r) {
+      case 'critical': return { cls: 'pill pill-danger approval-risk-pill', text: 'CRITICAL' };
+      case 'high': return { cls: 'pill pill-danger approval-risk-pill', text: 'HIGH RISK' };
+      case 'medium': return { cls: 'pill pill-warn approval-risk-pill', text: 'MEDIUM' };
+      case 'low': return { cls: 'pill pill-subtle approval-risk-pill', text: 'LOW' };
+      default: return null;
+    }
+  }
+
   function renderApprovalCard(ap, isResolved) {
-    const isExpanded = state.expandedApprovals.has(ap.id);
     const isHighlighted = state.highlightedApprovalId === ap.id;
     const urgencyCls = approvalUrgencyClass(ap, isResolved);
-    const cardClasses = ['card', urgencyCls, isHighlighted ? 'is-highlighted' : ''].filter(Boolean).join(' ');
+    const cardClasses = ['card', 'approval-card', urgencyCls, isHighlighted ? 'is-highlighted' : ''].filter(Boolean).join(' ');
     const card = el('article', cardClasses);
     card.dataset.approvalId = ap.id;
 
@@ -506,6 +516,10 @@
     const meta = el('div', 'card-meta');
     const cat = approvalCategoryLabel(ap);
     meta.appendChild(el('span', cat.cls, cat.text));
+    const riskPill = approvalRiskPill(ap.risk_class);
+    if (riskPill) {
+      meta.appendChild(el('span', riskPill.cls, riskPill.text));
+    }
     meta.appendChild(el('span', null, `${ap.host || 'local'} / ${ap.session || '-'}`));
     if (ap.block_id) {
       meta.appendChild(el('span', 'pill pill-subtle', ap.block_id));
@@ -517,34 +531,39 @@
     top.appendChild(el('span', 'card-time', formatTime(isResolved ? ap.resolved_at : ap.opened_at)));
     card.appendChild(top);
 
-    card.appendChild(el('h2', 'card-title', ap.title || ap.id));
-    if (ap.summary) {
-      card.appendChild(el('p', 'card-summary', ap.summary));
+    const intentBox = el('div', 'approval-intent');
+    const actionText = ap.action || ap.title || ap.id;
+    intentBox.appendChild(el('h2', 'card-title approval-action', actionText));
+
+    const targetText = ap.target || `${ap.host || 'local'} / ${ap.session || '-'}`;
+    const triggerText = ap.trigger || ap.summary || '';
+    const intentRows = el('div', 'approval-intent-rows');
+    if (targetText) {
+      const row = el('div', 'approval-intent-row');
+      row.appendChild(el('span', 'approval-intent-label', 'Target'));
+      row.appendChild(el('span', 'approval-intent-value', targetText));
+      intentRows.appendChild(row);
     }
+    if (triggerText) {
+      const row = el('div', 'approval-intent-row');
+      row.appendChild(el('span', 'approval-intent-label', 'Trigger'));
+      row.appendChild(el('span', 'approval-intent-value', triggerText));
+      intentRows.appendChild(row);
+    }
+    if (intentRows.childNodes.length > 0) {
+      intentBox.appendChild(intentRows);
+    }
+    card.appendChild(intentBox);
 
-    if (ap.excerpt) {
-      const lines = ap.excerpt.split('\n');
-      const needsTruncate = lines.length > EXCERPT_PREVIEW_LINES;
-      const shownLines = isExpanded || !needsTruncate ? lines : lines.slice(-EXCERPT_PREVIEW_LINES);
-      card.appendChild(el('pre', 'excerpt-box', shownLines.join('\n')));
-
-      if (needsTruncate) {
-        const toggleBtn = el(
-          'button',
-          'btn btn-ghost btn-sm excerpt-toggle',
-          isExpanded ? 'Collapse details' : `Expand tail (${lines.length} lines)`
-        );
-        toggleBtn.type = 'button';
-        toggleBtn.addEventListener('click', () => {
-          if (state.expandedApprovals.has(ap.id)) {
-            state.expandedApprovals.delete(ap.id);
-          } else {
-            state.expandedApprovals.add(ap.id);
-          }
-          renderInbox();
-        });
-        card.appendChild(toggleBtn);
-      }
+    const rawText = ap.raw_context || ap.excerpt || (ap.summary && ap.summary !== triggerText ? ap.summary : '');
+    if (rawText) {
+      const details = document.createElement('details');
+      details.className = 'approval-raw-details';
+      const summaryEl = document.createElement('summary');
+      summaryEl.textContent = 'Show raw details';
+      details.appendChild(summaryEl);
+      details.appendChild(el('pre', 'excerpt-box', rawText));
+      card.appendChild(details);
     }
 
     if (isResolved) {

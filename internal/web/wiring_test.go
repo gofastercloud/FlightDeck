@@ -677,3 +677,106 @@ func TestStartRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
 		t.Fatal("expected events channel to be closed after stopHub")
 	}
 }
+
+func TestRexSourceAdapter_ExcludesNonAgentPanesAndTestTimeouts(t *testing.T) {
+	runner := &fakeWebRunner{
+		fn: func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case name == "rex" && strings.Contains(joined, "session.view"):
+				return []byte(`{"windows":[{"layers":[{"blocks":[` +
+					`{"block_id":"blk-tests","label":"tests"},` +
+					`{"block_id":"blk-dash","label":"dash"},` +
+					`{"block_id":"blk-agents","label":"agents"},` +
+					`{"block_id":"blk-prs","label":"prs"},` +
+					`{"block_id":"blk-issues","label":"issues"},` +
+					`{"block_id":"blk-fleet","label":"fleet"},` +
+					`{"block_id":"blk-worker","label":"worker-1"},` +
+					`{"block_id":"blk-orch","label":"orchestrator"}` +
+					`]}]}]}`), nil
+			case name == "rex" && strings.Contains(joined, "block.method"):
+				body := string(stdin)
+				if strings.Contains(body, "blk-tests") || strings.Contains(body, "blk-dash") ||
+					strings.Contains(body, "blk-agents") || strings.Contains(body, "blk-prs") ||
+					strings.Contains(body, "blk-issues") || strings.Contains(body, "blk-fleet") {
+					t.Fatalf("unexpected block.method RPC for excluded pane: %s", body)
+				}
+				if strings.Contains(body, "blk-worker") {
+					// Smoking-gun payload + excluded app even on a worker pane.
+					return []byte(`{"records":[` +
+						`{"id":"t1","state":"blocked","kind":"permission","app":"flightdeck-tests","title":"at=2026-12-12T05:46:07Z","msg":"TIMEOUT (3m0s)"},` +
+						`{"id":"t2","state":"blocked","kind":"permission","app":"bsq-tests","title":"at=2026-12-12T05:46:07Z","msg":"FAIL pkg/foo"}` +
+						`]}`), nil
+				}
+				return []byte(`{"records":[{"id":"p1","state":"blocked","kind":"permission","app":"agy","title":"PreToolUse run_command","msg":"Allow go test?"}]}`), nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	rexSrc := &RexSourceAdapter{
+		Discover: func(fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{{Host: "local", Session: "BS-App"}},
+			}
+		},
+		Runner: runner,
+	}
+
+	items, err := rexSrc.ListBlocked(context.Background())
+	if err != nil {
+		t.Fatalf("ListBlocked: %v", err)
+	}
+	if len(items) != 1 || items[0].BlockID != "blk-orch" || items[0].App != "agy" {
+		t.Fatalf("got items=%+v, want single blk-orch item", items)
+	}
+}
+
+func TestWebPushAdapter_NotifyApprovalIntentFirst(t *testing.T) {
+	dir := t.TempDir()
+	vapid, err := webpush.LoadOrCreateVAPIDKeys(filepath.Join(dir, "vapid.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := webpush.NewStore(filepath.Join(dir, "subs.json"))
+	if err := store.Upsert(webpush.Subscription{
+		Endpoint: "https://fcm.googleapis.com/fcm/send/sub-intent",
+		Keys:     validTestSubKeys(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	sender := webpush.NewSender(vapid, store, "mailto:test@localhost")
+	sender.Client = &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			sent++
+			return &http.Response{StatusCode: http.StatusCreated, Body: http.NoBody, Header: make(http.Header)}, nil
+		}),
+	}
+	adapter := &WebPushAdapter{Sender: sender, Origin: "https://bsq.local"}
+
+	ap := PendingApproval{
+		ID:      "ap-push-1",
+		Channel: ChannelIPC,
+		Host:    "local",
+		Session: "BS-app",
+		Kind:    "permission",
+		Title:   "PreToolUse run_command",
+		Summary: "git push origin feat/xyz requires approval",
+		Excerpt: "RAW_TERMINAL_DUMP_SHOULD_NOT_APPEAR",
+	}
+	title, body := FormatPushNotification(ap)
+	if !strings.Contains(title, "Run git push on branch feat/xyz") {
+		t.Fatalf("push title missing intent-first action: %q", title)
+	}
+	if strings.Contains(title, "RAW_TERMINAL_DUMP") || strings.Contains(body, "RAW_TERMINAL_DUMP") {
+		t.Fatalf("push notification leaked raw terminal dump: title=%q body=%q", title, body)
+	}
+	if err := adapter.NotifyApproval(context.Background(), ap); err != nil {
+		t.Fatalf("NotifyApproval: %v", err)
+	}
+	if sent != 1 {
+		t.Fatalf("sent=%d, want 1", sent)
+	}
+}
