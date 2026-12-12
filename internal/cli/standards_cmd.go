@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -31,12 +28,7 @@ Subcommands:
 }
 
 func runStandardsCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(args) == 0 {
 		standardsUsage(stderr)
 		return 2
@@ -67,8 +59,7 @@ func runStandardsInstructionCmd(
 	stdout, stderr io.Writer,
 	dispatch func(session, instruction string) error,
 ) int {
-	fs := flag.NewFlagSet("standards "+sub, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("standards "+sub, stderr)
 	modeFlag := fs.String("mode", string(standards.ModeAuto), "standards mode: auto, code, or publishing")
 	workdirFlag := fs.String("workdir", ".", "repository working directory")
 	sessionFlag := fs.String("session", "", "optional live Rex session to dispatch instruction into")
@@ -78,40 +69,26 @@ func runStandardsInstructionCmd(
 	if sub == "init" {
 		forceFlag = fs.Bool("force", false, "allow overwriting existing standards files")
 	}
-
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "bsq standards %s: unexpected argument %q\n", sub, fs.Arg(0))
 		return 2
 	}
-
 	mode, err := standards.NormaliseMode(standards.Mode(strings.TrimSpace(*modeFlag)))
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq standards %s: %v\n", sub, err)
 		return 2
 	}
-
 	workdir := strings.TrimSpace(*workdirFlag)
 	if workdir == "" {
 		workdir = "."
 	}
 	force := forceFlag != nil && *forceFlag
 	instruction := standards.BuildInitInstruction(workdir, string(mode), force)
-
-	plan := standardsInitPlan{
-		Workdir:     workdir,
-		Mode:        string(mode),
-		Force:       force,
-		Instruction: instruction,
-	}
-
-	session := strings.TrimSpace(*sessionFlag)
-	if session != "" && !*dryRunFlag {
+	plan := standardsInitPlan{Workdir: workdir, Mode: string(mode), Force: force, Instruction: instruction}
+	if session := strings.TrimSpace(*sessionFlag); session != "" && !*dryRunFlag {
 		if dispatch == nil {
 			dispatch = defaultStandardsDispatch
 		}
@@ -121,11 +98,9 @@ func runStandardsInstructionCmd(
 		}
 		plan.DispatchedTo = session
 	}
-
 	if *jsonFlag {
-		return writeStandardsJSON(stdout, stderr, "bsq standards "+sub, plan)
+		return writeJSON(stdout, stderr, "bsq standards "+sub, plan)
 	}
-
 	fmt.Fprint(stdout, instruction)
 	if !strings.HasSuffix(instruction, "\n") {
 		fmt.Fprintln(stdout)
@@ -150,17 +125,13 @@ func defaultStandardsDispatch(session, instruction string) error {
 }
 
 func runStandardsShowCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("standards show", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("standards show", stderr)
 	modeFlag := fs.String("mode", string(standards.ModeCode), "standards mode: code or publishing")
 	workdirFlag := fs.String("workdir", ".", "repository working directory")
 	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "bsq standards show: unexpected argument %q\n", fs.Arg(0))
@@ -194,7 +165,7 @@ func runStandardsShowCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *jsonFlag {
-		return writeStandardsJSON(stdout, stderr, "bsq standards show", resolved)
+		return writeJSON(stdout, stderr, "bsq standards show", resolved)
 	}
 
 	if resolved.Merged == "" {
@@ -202,15 +173,5 @@ func runStandardsShowCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintln(stdout, resolved.Merged)
-	return 0
-}
-
-func writeStandardsJSON(stdout, stderr io.Writer, prefix string, v any) int {
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		fmt.Fprintf(stderr, "%s: encode json: %v\n", prefix, err)
-		return 1
-	}
 	return 0
 }

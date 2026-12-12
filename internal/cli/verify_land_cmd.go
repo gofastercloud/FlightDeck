@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -67,18 +66,12 @@ func runVerifyAndLandCmdWithRunner(
 	stdout, stderr io.Writer,
 	runner func(context.Context, gate.VerifyAndLandOptions) (gate.VerifyAndLandReceipt, error),
 ) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if runner == nil {
 		runner = gate.RunVerifyAndLand
 	}
 
-	fs := flag.NewFlagSet("verify-and-land", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("verify-and-land", stderr)
 	maxBouncesFlag := fs.Int("max-bounces", 0, "maximum Critic bounce rounds")
 	formatFlag := fs.String("format", "yaml", "output format: yaml or json")
 	policyFlag := fs.String("merge-policy", "", "merge policy: auto, ci-green, or human-approval")
@@ -90,28 +83,17 @@ func runVerifyAndLandCmdWithRunner(
 	visualURLFlag := fs.String("visual-url", "", "preview URL for visual-reviewer gate")
 
 	// Support both `bsq verify-and-land <PR#> [flags]` and `bsq verify-and-land [flags] <PR#>`.
-	var prNumber int
-	parseArgs := args
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		if n, err := strconv.Atoi(args[0]); err == nil && n > 0 {
-			prNumber = n
-			parseArgs = args[1:]
-		}
+	pos, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		return flagExitCode(err)
 	}
-
-	if err := fs.Parse(parseArgs); err != nil {
+	if len(pos) == 0 {
+		verifyAndLandUsage(stderr)
 		return 2
 	}
-	if prNumber <= 0 && fs.NArg() > 0 {
-		n, err := strconv.Atoi(fs.Arg(0))
-		if err != nil || n <= 0 {
-			fmt.Fprintf(stderr, "bsq verify-and-land: invalid PR number %q\n", fs.Arg(0))
-			return 2
-		}
-		prNumber = n
-	}
-	if prNumber <= 0 {
-		verifyAndLandUsage(stderr)
+	prNumber, err := strconv.Atoi(pos[0])
+	if err != nil || prNumber <= 0 {
+		fmt.Fprintf(stderr, "bsq verify-and-land: invalid PR number %q\n", pos[0])
 		return 2
 	}
 

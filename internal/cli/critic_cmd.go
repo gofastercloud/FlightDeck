@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,12 +11,7 @@ import (
 )
 
 func runCriticCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		criticUsage(stderr)
 		if len(args) == 0 {
@@ -47,8 +39,7 @@ func criticUsage(w io.Writer) {
 }
 
 func runCriticRecordCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("critic record", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("critic record", stderr)
 	prFlag := fs.Int("pr", 0, "pull request number (sets task_id to pr-<N> if --task-id is omitted)")
 	taskIDFlag := fs.String("task-id", "", "task ID (defaults to pr-<N> when --pr is set)")
 	verdictFlag := fs.String("verdict", "", "critic verdict: PASS or FAIL (required)")
@@ -63,11 +54,8 @@ func runCriticRecordCmd(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if rest := fs.Args(); len(rest) > 0 {
 		fmt.Fprintf(stderr, "bsq critic record: unexpected extra arguments: %s\n", strings.Join(rest, " "))
@@ -92,13 +80,7 @@ func runCriticRecordCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *jsonFlag {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(res); err != nil {
-			fmt.Fprintf(stderr, "bsq critic record: encode json: %v\n", err)
-			return 1
-		}
-		return 0
+		return writeJSON(stdout, stderr, "bsq critic record", res)
 	}
 
 	fmt.Fprintf(stdout, "Recorded %s (%s) attempt=%d (%d receipt(s)) -> %s\n",

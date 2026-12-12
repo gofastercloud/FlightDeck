@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -37,24 +35,16 @@ func openLedgerStore(workdir string) (*ledger.Store, ledger.RepairReport, error)
 }
 
 func runLedgerCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(args) == 0 {
 		ledgerUsage(stderr)
 		return 2
 	}
-
-	sub := args[0]
-	rest := args[1:]
+	sub, rest := args[0], args[1:]
 
 	switch sub {
 	case "tail":
-		fs := flag.NewFlagSet("ledger tail", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("ledger tail", stderr)
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		sinceSeqFlag := fs.Uint64("since-seq", 0, "return events with seq > cursor")
 		limitFlag := fs.Int("limit", 0, "maximum number of events to return (0 for all)")
@@ -62,18 +52,15 @@ func runLedgerCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-
 		store, _, err := openLedgerStore(*workdirFlag)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger tail: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger tail", err)
 		}
 		defer store.Close()
 
 		res, err := store.Tail(*sinceSeqFlag, *limitFlag)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger tail: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger tail", err)
 		}
 		if *jsonOut {
 			if res.Events == nil {
@@ -81,90 +68,62 @@ func runLedgerCmd(args []string, stdout, stderr io.Writer) int {
 			}
 			return writeJSON(stdout, stderr, "bsq ledger tail", res)
 		}
-		fmt.Fprintf(stdout, "Ledger tail (last_seq=%d events=%d needs_snapshot=%t)\n",
-			res.LastSeq, len(res.Events), res.NeedsSnapshot)
+		fmt.Fprintf(stdout, "Ledger tail (last_seq=%d events=%d needs_snapshot=%t)\n", res.LastSeq, len(res.Events), res.NeedsSnapshot)
 		for _, ev := range res.Events {
-			fmt.Fprintf(stdout, "[#%d %s %s] session=%s task=%s\n",
-				ev.Seq, ev.TS.UTC().Format("2006-01-02T15:04:05Z"), ev.Type, ev.Session, ev.TaskID)
+			fmt.Fprintf(stdout, "[#%d %s %s] session=%s task=%s\n", ev.Seq, ev.TS.UTC().Format("2006-01-02T15:04:05Z"), ev.Type, ev.Session, ev.TaskID)
 		}
 		return 0
 
-	case "snapshot":
-		fs := flag.NewFlagSet("ledger snapshot", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+	case "snapshot", "compact":
+		fs := newFlagSet("ledger "+sub, stderr)
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		jsonOut := fs.Bool("json", false, "output SnapshotState as JSON")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-
 		store, _, err := openLedgerStore(*workdirFlag)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger snapshot: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger "+sub, err)
 		}
 		defer store.Close()
 
-		snap, err := store.Snapshot()
+		var snap ledger.SnapshotState
+		if sub == "snapshot" {
+			snap, err = store.Snapshot()
+		} else {
+			snap, err = store.Compact()
+		}
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger snapshot: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger "+sub, err)
 		}
 		if *jsonOut {
-			return writeJSON(stdout, stderr, "bsq ledger snapshot", snap)
+			return writeJSON(stdout, stderr, "bsq ledger "+sub, snap)
 		}
-		fmt.Fprintf(stdout, "Ledger snapshot (last_seq=%d session=%s wave=%s worktrees=%d mq=%d merged=%d escalations=%d)\n",
-			snap.LastSeq, snap.Session, snap.ActiveWave, len(snap.Worktrees), len(snap.MQEnqueued), len(snap.MergedPRs), len(snap.OpenEscalations))
-		return 0
-
-	case "compact":
-		fs := flag.NewFlagSet("ledger compact", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		workdirFlag := fs.String("workdir", ".", "repository working directory")
-		jsonOut := fs.Bool("json", false, "output compacted SnapshotState as JSON")
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		if sub == "snapshot" {
+			fmt.Fprintf(stdout, "Ledger snapshot (last_seq=%d session=%s wave=%s worktrees=%d mq=%d merged=%d escalations=%d)\n",
+				snap.LastSeq, snap.Session, snap.ActiveWave, len(snap.Worktrees), len(snap.MQEnqueued), len(snap.MergedPRs), len(snap.OpenEscalations))
+		} else {
+			fmt.Fprintf(stdout, "Compacted ledger at seq %d (worktrees=%d mq=%d merged=%d)\n",
+				snap.LastSeq, len(snap.Worktrees), len(snap.MQEnqueued), len(snap.MergedPRs))
 		}
-
-		store, _, err := openLedgerStore(*workdirFlag)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger compact: %v\n", err)
-			return 1
-		}
-		defer store.Close()
-
-		snap, err := store.Compact()
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger compact: %v\n", err)
-			return 1
-		}
-		if *jsonOut {
-			return writeJSON(stdout, stderr, "bsq ledger compact", snap)
-		}
-		fmt.Fprintf(stdout, "Compacted ledger at seq %d (worktrees=%d mq=%d merged=%d)\n",
-			snap.LastSeq, len(snap.Worktrees), len(snap.MQEnqueued), len(snap.MergedPRs))
 		return 0
 
 	case "replay":
-		fs := flag.NewFlagSet("ledger replay", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("ledger replay", stderr)
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		jsonOut := fs.Bool("json", false, "output replay result as JSON")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-
 		store, repair, err := openLedgerStore(*workdirFlag)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger replay: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger replay", err)
 		}
 		defer store.Close()
 
 		snap, events, diags, err := store.Replay()
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq ledger replay: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq ledger replay", err)
 		}
 		if *jsonOut {
 			if events == nil {
@@ -173,18 +132,12 @@ func runLedgerCmd(args []string, stdout, stderr io.Writer) int {
 			if diags == nil {
 				diags = []ledger.Diagnostic{}
 			}
-			payload := struct {
+			return writeJSON(stdout, stderr, "bsq ledger replay", struct {
 				Snapshot    ledger.SnapshotState `json:"snapshot"`
 				Events      []ledger.Envelope    `json:"events"`
 				Diagnostics []ledger.Diagnostic  `json:"diagnostics"`
 				Repair      ledger.RepairReport  `json:"repair"`
-			}{
-				Snapshot:    snap,
-				Events:      events,
-				Diagnostics: diags,
-				Repair:      repair,
-			}
-			return writeJSON(stdout, stderr, "bsq ledger replay", payload)
+			}{Snapshot: snap, Events: events, Diagnostics: diags, Repair: repair})
 		}
 		fmt.Fprintf(stdout, "Replayed ledger (last_seq=%d events=%d diagnostics=%d repaired=%t)\n",
 			snap.LastSeq, len(events), len(diags), repair.Repaired)
@@ -199,14 +152,4 @@ func runLedgerCmd(args []string, stdout, stderr io.Writer) int {
 		ledgerUsage(stderr)
 		return 2
 	}
-}
-
-func writeJSON(stdout, stderr io.Writer, label string, v any) int {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", label, err)
-		return 1
-	}
-	fmt.Fprintln(stdout, string(data))
-	return 0
 }

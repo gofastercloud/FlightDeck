@@ -2,12 +2,8 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -17,18 +13,12 @@ import (
 type statsCollector func(context.Context, report.StatsOptions, *report.StatsDeps) (report.StatsReport, error)
 
 func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollector) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if collector == nil {
 		collector = report.CollectStats
 	}
 
-	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("stats", stderr)
 	scopeFlag := fs.String("scope", string(report.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
@@ -41,11 +31,8 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		fs.PrintDefaults()
 	}
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 
 	if rest := fs.Args(); len(rest) > 0 {
@@ -81,13 +68,7 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 	}
 
 	if *jsonFlag {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
-			fmt.Fprintf(stderr, "bsq stats: encode json: %v\n", err)
-			return 1
-		}
-		return 0
+		return writeJSON(stdout, stderr, "bsq stats", rep)
 	}
 
 	fmt.Fprint(stdout, report.FormatStatsText(rep))

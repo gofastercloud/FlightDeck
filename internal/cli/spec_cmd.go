@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -25,17 +24,11 @@ Subcommands:
 }
 
 func runSpecCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(args) == 0 {
 		specUsage(stderr)
 		return 2
 	}
-
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "init":
@@ -59,8 +52,7 @@ func runSpecCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("spec init", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("spec init", stderr)
 	outFlag := fs.String("out", spec.DefaultRelPath, "output path for spec JSON")
 	taskFlag := fs.String("task", "", "task identifier")
 	goalFlag := fs.String("goal", "", "task goal")
@@ -73,7 +65,6 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&nonGoalFlags, "non-goal", "explicit non-goal (repeatable)")
 	fs.Var(&verifyFlags, "verify", "verification command (repeatable)")
 	fs.Var(&ifaceFlags, "interface", "interface contract <name>:<sig> or <name>|<target>|<sig> (repeatable)")
-
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -89,13 +80,8 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	s, report := spec.Init(spec.InitOptions{
-		TaskID:         *taskFlag,
-		Goal:           *goalFlag,
-		OwnedGlobs:     ownFlags,
-		DeniedGlobs:    denyFlags,
-		Interfaces:     ifaces,
-		NonGoals:       nonGoalFlags,
-		VerifyCommands: verifyFlags,
+		TaskID: *taskFlag, Goal: *goalFlag, OwnedGlobs: ownFlags,
+		DeniedGlobs: denyFlags, Interfaces: ifaces, NonGoals: nonGoalFlags, VerifyCommands: verifyFlags,
 	})
 	if *strictFlag {
 		report = spec.Validate(s, spec.ValidateOptions{Strict: true})
@@ -120,14 +106,10 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 		if code := writeJSON(stdout, stderr, "bsq spec init", payload); code != 0 {
 			return code
 		}
-		if !report.Valid {
-			return 1
-		}
-		return 0
+	} else {
+		fmt.Fprintf(stdout, "Wrote spec: %s (task=%s digest=%s valid=%v)\n", outPath, s.TaskID, s.Digest, report.Valid)
+		printValidationFindings(stderr, report)
 	}
-
-	fmt.Fprintf(stdout, "Wrote spec: %s (task=%s digest=%s valid=%v)\n", outPath, s.TaskID, s.Digest, report.Valid)
-	printValidationFindings(stderr, report)
 	if !report.Valid {
 		return 1
 	}
@@ -135,22 +117,12 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSpecCheckCmd(sub string, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("spec "+sub, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("spec "+sub, stderr)
 	strictFlag := fs.Bool("strict", false, "promote advisory findings to blocking")
 	jsonOut := fs.Bool("json", false, "output validation report as JSON")
-	var path string
-	if err := parseSpecPathAndFlags(fs, args, &path); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bsq spec %s: %v\n", sub, err)
-		}
-		return 2
-	}
-
-	s, err := spec.Load(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq spec %s: %v\n", sub, err)
-		return 2
+	path, s, code := loadSpecFromFlags(fs, args, stderr, "bsq spec "+sub)
+	if code != 0 {
+		return code
 	}
 
 	report := spec.Validate(s, spec.ValidateOptions{Strict: *strictFlag})
@@ -158,38 +130,25 @@ func runSpecCheckCmd(sub string, args []string, stdout, stderr io.Writer) int {
 		if code := writeJSON(stdout, stderr, "bsq spec "+sub, report); code != 0 {
 			return code
 		}
-		if !report.Valid {
-			return 1
-		}
-		return 0
-	}
-
-	if report.Valid {
+	} else if report.Valid {
 		fmt.Fprintf(stdout, "Spec valid: %s (task=%s digest=%s advisories=%d)\n", path, s.TaskID, report.Digest, len(report.Advisory))
 		printValidationFindings(stderr, report)
-		return 0
+	} else {
+		fmt.Fprintf(stderr, "Spec invalid: %s (blocking=%d advisory=%d)\n", path, len(report.Blocking), len(report.Advisory))
+		printValidationFindings(stderr, report)
 	}
-	fmt.Fprintf(stderr, "Spec invalid: %s (blocking=%d advisory=%d)\n", path, len(report.Blocking), len(report.Advisory))
-	printValidationFindings(stderr, report)
-	return 1
+	if !report.Valid {
+		return 1
+	}
+	return 0
 }
 
 func runSpecShowCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("spec show", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("spec show", stderr)
 	jsonOut := fs.Bool("json", false, "output spec as JSON")
-	var path string
-	if err := parseSpecPathAndFlags(fs, args, &path); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bsq spec show: %v\n", err)
-		}
-		return 2
-	}
-
-	s, err := spec.Load(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq spec show: %v\n", err)
-		return 2
+	_, s, code := loadSpecFromFlags(fs, args, stderr, "bsq spec show")
+	if code != 0 {
+		return code
 	}
 	if *jsonOut {
 		return writeJSON(stdout, stderr, "bsq spec show", s)
@@ -199,21 +158,11 @@ func runSpecShowCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSpecDigestCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("spec digest", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("spec digest", stderr)
 	jsonOut := fs.Bool("json", false, "output digest as JSON")
-	var path string
-	if err := parseSpecPathAndFlags(fs, args, &path); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bsq spec digest: %v\n", err)
-		}
-		return 2
-	}
-
-	s, err := spec.Load(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq spec digest: %v\n", err)
-		return 2
+	path, s, code := loadSpecFromFlags(fs, args, stderr, "bsq spec digest")
+	if code != 0 {
+		return code
 	}
 	digest, err := spec.ComputeDigest(s)
 	if err != nil {
@@ -231,30 +180,20 @@ func runSpecDigestCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSpecVerifyDiffCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("spec verify-diff", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("spec verify-diff", stderr)
 	filesFlag := fs.String("files", "", "comma-separated list of changed repo-relative files")
 	jsonOut := fs.Bool("json", false, "output diff verification result as JSON")
-	var path string
-	if err := parseSpecPathAndFlags(fs, args, &path); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(stderr, "bsq spec verify-diff: %v\n", err)
-		}
-		return 2
-	}
-
-	s, err := spec.Load(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq spec verify-diff: %v\n", err)
-		return 2
+	path, s, code := loadSpecFromFlags(fs, args, stderr, "bsq spec verify-diff")
+	if code != 0 {
+		return code
 	}
 
 	var files []string
 	if strings.TrimSpace(*filesFlag) != "" {
 		files = splitCSVList(*filesFlag)
 	} else {
-		files, err = gitChangedFilesFromWD()
-		if err != nil {
+		var err error
+		if files, err = gitChangedFilesFromWD(); err != nil {
 			fmt.Fprintf(stderr, "bsq spec verify-diff: %v\n", err)
 			return 2
 		}
@@ -262,7 +201,6 @@ func runSpecVerifyDiffCmd(args []string, stdout, stderr io.Writer) int {
 
 	findings := spec.CheckFiles(s, files)
 	valid := len(findings) == 0
-
 	if *jsonOut {
 		payload := struct {
 			Valid    bool           `json:"valid"`
@@ -272,50 +210,42 @@ func runSpecVerifyDiffCmd(args []string, stdout, stderr io.Writer) int {
 		if code := writeJSON(stdout, stderr, "bsq spec verify-diff", payload); code != 0 {
 			return code
 		}
-		if !valid {
-			return 1
-		}
-		return 0
-	}
-
-	if valid {
+	} else if valid {
 		fmt.Fprintf(stdout, "Diff within spec scope: %d file(s) checked against %s\n", len(files), path)
-		return 0
+	} else {
+		fmt.Fprintf(stderr, "Diff scope violations (%d):\n", len(findings))
+		for _, f := range findings {
+			fmt.Fprintf(stderr, "  [%s] %s: %s\n", f.Severity, f.Code, f.Message)
+		}
 	}
-	fmt.Fprintf(stderr, "Diff scope violations (%d):\n", len(findings))
-	for _, f := range findings {
-		fmt.Fprintf(stderr, "  [%s] %s: %s\n", f.Severity, f.Code, f.Message)
+	if !valid {
+		return 1
 	}
-	return 1
+	return 0
 }
 
-func parseSpecPathAndFlags(fs *flag.FlagSet, args []string, outPath *string) error {
-	var positional string
-	parseArgs := args
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		positional = strings.TrimSpace(args[0])
-		parseArgs = args[1:]
-	}
-	if err := fs.Parse(parseArgs); err != nil {
-		return err
-	}
-	rest := fs.Args()
-	if positional != "" {
-		if len(rest) > 0 {
-			return errors.New("expected at most one positional spec path")
+func loadSpecFromFlags(fs *flag.FlagSet, args []string, stderr io.Writer, prefix string) (string, *spec.Spec, int) {
+	rest, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		if !errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintf(stderr, "%s: %v\n", prefix, err)
 		}
-		*outPath = positional
-		return nil
+		return "", nil, 2
 	}
 	if len(rest) > 1 {
-		return errors.New("expected at most one positional spec path")
+		fmt.Fprintf(stderr, "%s: expected at most one positional spec path\n", prefix)
+		return "", nil, 2
 	}
+	path := spec.DefaultRelPath
 	if len(rest) == 1 && strings.TrimSpace(rest[0]) != "" {
-		*outPath = strings.TrimSpace(rest[0])
-		return nil
+		path = strings.TrimSpace(rest[0])
 	}
-	*outPath = spec.DefaultRelPath
-	return nil
+	s, err := spec.Load(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", prefix, err)
+		return "", nil, 2
+	}
+	return path, s, 0
 }
 
 func printValidationFindings(w io.Writer, report spec.ValidationReport) {

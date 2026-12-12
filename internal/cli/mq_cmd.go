@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -26,24 +25,17 @@ Subcommands:
 }
 
 func runMQCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(args) == 0 {
 		mqUsage(stderr)
 		return 2
 	}
 
-	sub := args[0]
-	rest := args[1:]
+	sub, rest := args[0], args[1:]
 
 	switch sub {
 	case "enqueue":
-		fs := flag.NewFlagSet("mq enqueue", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("mq enqueue", stderr)
 		prFlag := fs.Int("pr", 0, "GitHub PR number (required)")
 		contractFlag := fs.String("contract", "", "optional path to AcceptanceContract JSON")
 		priorityFlag := fs.Int("priority", 0, "queue priority (0, 1, or 2)")
@@ -111,8 +103,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	case "status":
-		fs := flag.NewFlagSet("mq status", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("mq status", stderr)
 		jsonOut := fs.Bool("json", false, "output merge queue store as JSON")
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		if err := fs.Parse(rest); err != nil {
@@ -132,8 +123,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	case "run":
-		fs := flag.NewFlagSet("mq run", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("mq run", stderr)
 		onceFlag := fs.Bool("once", false, "process one queue pass and exit")
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		baseFlag := fs.String("base", "", "override base branch (defaults to queue base or main)")
@@ -175,8 +165,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	case "eject":
-		fs := flag.NewFlagSet("mq eject", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("mq eject", stderr)
 		prFlag := fs.Int("pr", 0, "GitHub PR number (required)")
 		reasonFlag := fs.String("reason", "", "ejection reason (required)")
 		conflictFlag := fs.String("conflict", "", "comma-separated list of conflicting files")
@@ -201,34 +190,29 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Ejected PR #%d (reason=%q)\n", item.PRNumber, item.EjectReason)
 		return 0
 
-	case "pause":
-		fs := flag.NewFlagSet("mq pause", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+	case "pause", "resume":
+		fs := newFlagSet("mq "+sub, stderr)
 		workdirFlag := fs.String("workdir", ".", "repository working directory")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := gate.PauseMQ(strings.TrimSpace(*workdirFlag))
+		var (
+			store gate.MQStore
+			err   error
+		)
+		if sub == "pause" {
+			store, err = gate.PauseMQ(strings.TrimSpace(*workdirFlag))
+		} else {
+			store, err = gate.ResumeMQ(strings.TrimSpace(*workdirFlag))
+		}
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq mq pause: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq mq "+sub, err)
 		}
-		fmt.Fprintf(stdout, "Merge queue paused (base=%s items=%d)\n", store.BaseBranch, len(store.Items))
-		return 0
-
-	case "resume":
-		fs := flag.NewFlagSet("mq resume", flag.ContinueOnError)
-		fs.SetOutput(stderr)
-		workdirFlag := fs.String("workdir", ".", "repository working directory")
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		verb := "paused"
+		if sub == "resume" {
+			verb = "resumed"
 		}
-		store, err := gate.ResumeMQ(strings.TrimSpace(*workdirFlag))
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq mq resume: %v\n", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Merge queue resumed (base=%s items=%d)\n", store.BaseBranch, len(store.Items))
+		fmt.Fprintf(stdout, "Merge queue %s (base=%s items=%d)\n", verb, store.BaseBranch, len(store.Items))
 		return 0
 
 	case "-h", "--help", "help":
@@ -240,22 +224,4 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		mqUsage(stderr)
 		return 2
 	}
-}
-
-func splitCSVList(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }

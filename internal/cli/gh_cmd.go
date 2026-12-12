@@ -21,12 +21,7 @@ func runGHSubcommandWithOptions(args []string, opts gh.GHExecOptions) int {
 	if opts.Stdin == nil {
 		opts.Stdin = os.Stdin
 	}
-	if opts.Stdout == nil {
-		opts.Stdout = os.Stdout
-	}
-	if opts.Stderr == nil {
-		opts.Stderr = os.Stderr
-	}
+	opts.Stdout, opts.Stderr = defaultStdio(opts.Stdout, opts.Stderr)
 
 	code, err := gh.RunGHWrapper(context.Background(), opts, args)
 	if err != nil {
@@ -52,12 +47,7 @@ func runGitCredentialSubcommandWithOptions(
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "Usage: bsq git-credential <get|store|erase>")

@@ -31,7 +31,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -144,43 +143,25 @@ func Main(argv []string, version string) int {
 		}
 		project, err := bsq.ResolveProject(parsed.Project, parsed.Workdir, os.Getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq up", err)
 		}
 		if err := session.RunUp(session.UpOptions{
-			Session:             parsed.Session,
-			Project:             project,
-			Role:                bsq.LookupEnv(nil, "BSQ_ROLE"),
-			PM:                  parsed.PM,
-			Standalone:          parsed.Standalone,
-			Force:               parsed.Force,
-			Refresh:             parsed.Refresh,
-			Member:              parsed.Member,
-			BinaryVersion:       version,
-			Workdir:             parsed.Workdir,
-			Repos:               parsed.Repos,
-			Backend:             parsed.Backend,
-			MergePolicy:         parsed.MergePolicy,
-			MaxParallelBuilders: parsed.MaxParallelBuilders,
-			YOLO:                parsed.YOLO,
-			CosModel:            parsed.CosModel,
-			CtoModel:            parsed.CtoModel,
-			WorkerModel:         parsed.WorkerModel,
-			CriticModel:         parsed.CriticModel,
-			TestCmd:             parsed.TestCmd,
-			BlinktAddr:          parsed.BlinktAddr,
-			OrgPackDir:          parsed.OrgPackDir,
-			Acorn:               parsed.Acorn,
+			Session: parsed.Session, Project: project, Role: bsq.LookupEnv(nil, "BSQ_ROLE"),
+			PM: parsed.PM, Standalone: parsed.Standalone, Force: parsed.Force, Refresh: parsed.Refresh,
+			Member: parsed.Member, BinaryVersion: version, Workdir: parsed.Workdir, Repos: parsed.Repos,
+			Backend: parsed.Backend, MergePolicy: parsed.MergePolicy, MaxParallelBuilders: parsed.MaxParallelBuilders,
+			YOLO: parsed.YOLO, CosModel: parsed.CosModel, CtoModel: parsed.CtoModel,
+			WorkerModel: parsed.WorkerModel, CriticModel: parsed.CriticModel, TestCmd: parsed.TestCmd,
+			BlinktAddr: parsed.BlinktAddr, OrgPackDir: parsed.OrgPackDir, Acorn: parsed.Acorn,
 		}); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq up", err)
 		}
 
 	case "down":
 		return runDownCmd(args, os.Stdout, os.Stderr)
 
 	case "dash":
-		fs := flag.NewFlagSet("dash", flag.ExitOnError)
+		fs := newFlagSet("dash", os.Stderr)
 		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "BorderSquirrel session label")
 		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to BSQ_PROJECT or bsq.env)")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
@@ -196,12 +177,13 @@ func Main(argv []string, version string) int {
 		once := fs.Bool("once", false, "render once and exit")
 		jsonOut := fs.Bool("json", false, "output snapshot as JSON (implies --once)")
 		yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq dash: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq dash", err)
 		}
 
 		resolvedWorkdir := *workdir
@@ -210,62 +192,41 @@ func Main(argv []string, version string) int {
 		}
 		project, err := bsq.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq dash: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq dash", err)
 		}
 
 		return runDash(dashOptions{
-			session:       *session,
-			project:       project,
-			role:          bsq.LookupEnv(nil, "BSQ_ROLE"),
-			backend:       backend,
-			brainDir:      *brainDir,
-			claudeDir:     *claudeDir,
-			workdir:       resolvedWorkdir,
-			lookback:      *lookback,
-			sinceNow:      *sinceNow,
-			interval:      *interval,
-			blinktOn:      *blinktOn,
-			blinktAddr:    *blinktAddr,
-			quotaInterval: *quotaInterval,
-			once:          *once || *jsonOut,
-			json:          *jsonOut,
-			yolo:          *yoloFlag,
+			session: *session, project: project, role: bsq.LookupEnv(nil, "BSQ_ROLE"),
+			backend: backend, brainDir: *brainDir, claudeDir: *claudeDir, workdir: resolvedWorkdir,
+			lookback: *lookback, sinceNow: *sinceNow, interval: *interval,
+			blinktOn: *blinktOn, blinktAddr: *blinktAddr, quotaInterval: *quotaInterval,
+			once: *once || *jsonOut, json: *jsonOut, yolo: *yoloFlag,
 		})
 
 	case "prs":
-		fs := flag.NewFlagSet("prs", flag.ExitOnError)
+		fs := newFlagSet("prs", os.Stderr)
 		once := fs.Bool("once", false, "render once and exit")
 		interval := fs.Duration("interval", bsq.DefaultPRsPoll, "refresh interval")
 		projectFlag := fs.String("project", "", "project tag to aggregate repos across all project sessions")
 		var repoFlags stringSliceFlag
 		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		project := strings.TrimSpace(*projectFlag)
 		if err := bsq.ValidateProjectName(project); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq prs: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq prs", err)
 		}
 
-		explicit := append([]string(nil), repoFlags...)
-		explicit = append(explicit, fs.Args()...)
-
-		var resumeToken string
-		var sigCh <-chan os.Signal
-		if !*once {
-			resumeToken = rexosc.ConsumeResumeToken()
-			argv := bsq.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
-			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absWorkingDir(""))
-			var stop func()
-			sigCh, stop = watchExitSignals()
-			defer stop()
-		}
+		explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
+		resumeToken, sigCh, stop := startBoardResume(*once, "", func() []string {
+			return bsq.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
+		})
+		defer stop()
 
 		if project != "" {
-			detect := func() []string {
-				return fleet.DetectProjectRepos(project, explicit, fleet.FleetOptions{})
-			}
+			detect := func() []string { return fleet.DetectProjectRepos(project, explicit, fleet.FleetOptions{}) }
 			boards.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
 		} else {
 			detect := func() []string { return gh.DetectRepos(explicit) }
@@ -274,7 +235,7 @@ func Main(argv []string, version string) int {
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
 	case "issues":
-		fs := flag.NewFlagSet("issues", flag.ExitOnError)
+		fs := newFlagSet("issues", os.Stderr)
 		once := fs.Bool("once", false, "render once and exit")
 		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to BSQ_ISSUES_POLL or 90s)")
 		limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to BSQ_ISSUES_LIMIT or 50)")
@@ -282,17 +243,16 @@ func Main(argv []string, version string) int {
 		allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
 		var repoFlags stringSliceFlag
 		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		project := strings.TrimSpace(*projectFlag)
 		if err := bsq.ValidateProjectName(project); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq issues: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq issues", err)
 		}
 
-		explicit := append([]string(nil), repoFlags...)
-		explicit = append(explicit, fs.Args()...)
-
+		explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
 		workdir := absWorkingDir("")
 		var explicitPoll *time.Duration
 		if *poll > 0 {
@@ -301,16 +261,10 @@ func Main(argv []string, version string) int {
 		resolvedPoll := bsq.ResolveDurationConfig(explicitPoll, workdir, bsq.EnvIssuesPoll, bsq.DefaultIssuesPoll, false, os.Getenv)
 		resolvedLimit := bsq.ResolveInt64Config(*limit, workdir, bsq.EnvIssuesLimit, bsq.DefaultIssuesLimit, os.Getenv)
 
-		var resumeToken string
-		var sigCh <-chan os.Signal
-		if !*once {
-			resumeToken = rexosc.ConsumeResumeToken()
-			argv := bsq.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
-			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, workdir)
-			var stop func()
-			sigCh, stop = watchExitSignals()
-			defer stop()
-		}
+		resumeToken, sigCh, stop := startBoardResume(*once, workdir, func() []string {
+			return bsq.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
+		})
+		defer stop()
 
 		detect := func() []string {
 			return boards.ResolveIssuesRepos(project, explicit, *allRepos, fleet.FleetOptions{})
@@ -324,13 +278,15 @@ func Main(argv []string, version string) int {
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
 	case "tests":
-		fs := flag.NewFlagSet("tests", flag.ExitOnError)
+		fs := newFlagSet("tests", os.Stderr)
 		once := fs.Bool("once", false, "run once and exit")
 		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
 		cmdOverride := fs.String("cmd", bsq.LookupEnv(nil, "BSQ_TEST_CMD"), "override auto-detected test command")
 		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
 		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via BSQ_TEST_TIMEOUT, bsq.env, or platform default)")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		workdir := strings.TrimSpace(*workdirFlag)
 		if workdir == "" {
@@ -346,17 +302,11 @@ func Main(argv []string, version string) int {
 			resolvedTimeout = bsq.DefaultTestTimeout(workdir)
 		}
 
-		var resumeToken string
-		var sigCh <-chan os.Signal
-		if !*once {
-			resumeToken = rexosc.ConsumeResumeToken()
-			absDir := absWorkingDir(workdir)
-			argv := bsq.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
-			_ = rexosc.EmitResume(os.Stdout, resumeToken, argv, absDir)
-			var stop func()
-			sigCh, stop = watchExitSignals()
-			defer stop()
-		}
+		absDir := absWorkingDir(workdir)
+		resumeToken, sigCh, stop := startBoardResume(*once, absDir, func() []string {
+			return bsq.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
+		})
+		defer stop()
 
 		code := boards.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
 		clearResumeOnInterrupt(sigCh, resumeToken)
@@ -366,7 +316,7 @@ func Main(argv []string, version string) int {
 		return runCriticCmd(args, os.Stdout, os.Stderr)
 
 	case "review":
-		fs := flag.NewFlagSet("review", flag.ExitOnError)
+		fs := newFlagSet("review", os.Stderr)
 		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
 		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, critic, mq, or custom")
 		prNum := fs.Int("pr", 0, "PR number for pr mode")
@@ -382,7 +332,9 @@ func Main(argv []string, version string) int {
 		bouncesFlag := fs.Int("bounces", 0, "prior FAIL bounce rounds for --record-verdict")
 		summaryFlag := fs.String("summary", "", "summary for --record-verdict")
 		modelFlag := fs.String("model", "", "critic model for --record-verdict")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 		if strings.TrimSpace(*recordVerdictFlag) != "" {
 			recArgs := []string{"record", "--pr", fmt.Sprintf("%d", *prNum), "--verdict", *recordVerdictFlag, "--bounces", fmt.Sprintf("%d", *bouncesFlag)}
 			if strings.TrimSpace(*summaryFlag) != "" {
@@ -402,17 +354,18 @@ func Main(argv []string, version string) int {
 
 		actionCount := 0
 		action := gate.ReviewToggle
-		if *minimize {
-			action = gate.ReviewMinimize
-			actionCount++
-		}
-		if *show {
-			action = gate.ReviewShow
-			actionCount++
-		}
-		if *closeLayer {
-			action = gate.ReviewClose
-			actionCount++
+		for _, opt := range []struct {
+			on  bool
+			act gate.ReviewAction
+		}{
+			{*minimize, gate.ReviewMinimize},
+			{*show, gate.ReviewShow},
+			{*closeLayer, gate.ReviewClose},
+		} {
+			if opt.on {
+				action = opt.act
+				actionCount++
+			}
 		}
 		if actionCount > 1 {
 			fmt.Fprintln(os.Stderr, "bsq review: --minimize, --show, and --close are mutually exclusive")
@@ -421,29 +374,21 @@ func Main(argv []string, version string) int {
 
 		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq review: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq review", err)
 		}
 
 		msg, err := gate.RunReview(gate.ReviewOptions{
-			Session:   *session,
-			Backend:   backend,
-			Mode:      gate.ReviewMode(*mode),
-			PRNumber:  *prNum,
-			Builder:   *builder,
-			CustomCmd: fs.Args(),
-			Action:    action,
-			Replace:   *replace,
-			Acorn:     strings.TrimSpace(*acornFlag),
+			Session: *session, Backend: backend, Mode: gate.ReviewMode(*mode),
+			PRNumber: *prNum, Builder: *builder, CustomCmd: fs.Args(),
+			Action: action, Replace: *replace, Acorn: strings.TrimSpace(*acornFlag),
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq review: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq review", err)
 		}
 		fmt.Println(msg)
 
 	case "clip":
-		fs := flag.NewFlagSet("clip", flag.ExitOnError)
+		fs := newFlagSet("clip", os.Stderr)
 		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to BSQ_SESSION or \"default\")")
 		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
@@ -456,7 +401,9 @@ func Main(argv []string, version string) int {
 		viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
 		drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
 		closeFlag := fs.Bool("close", false, "close existing floating snippet drawer")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		setProvided := false
 		fs.Visit(func(f *flag.Flag) {
@@ -467,29 +414,21 @@ func Main(argv []string, version string) int {
 
 		actionCount := 0
 		action := session.ClipDrawer
-		if setProvided {
-			action = session.ClipSet
-			actionCount++
-		}
-		if *copyFlag {
-			action = session.ClipCopy
-			actionCount++
-		}
-		if *lastResponseFlag {
-			action = session.ClipLastResponse
-			actionCount++
-		}
-		if *viewFlag && !*lastResponseFlag {
-			action = session.ClipView
-			actionCount++
-		}
-		if *drawerFlag {
-			action = session.ClipDrawer
-			actionCount++
-		}
-		if *closeFlag {
-			action = session.ClipClose
-			actionCount++
+		for _, opt := range []struct {
+			on  bool
+			act session.ClipAction
+		}{
+			{setProvided, session.ClipSet},
+			{*copyFlag, session.ClipCopy},
+			{*lastResponseFlag, session.ClipLastResponse},
+			{*viewFlag && !*lastResponseFlag, session.ClipView},
+			{*drawerFlag, session.ClipDrawer},
+			{*closeFlag, session.ClipClose},
+		} {
+			if opt.on {
+				action = opt.act
+				actionCount++
+			}
 		}
 		if actionCount > 1 {
 			fmt.Fprintln(os.Stderr, "bsq clip: --set, --copy, --last-response, --view, --drawer, and --close are mutually exclusive")
@@ -501,19 +440,12 @@ func Main(argv []string, version string) int {
 		}
 
 		msg, err := session.RunClip(session.ClipOptions{
-			Session:  *sessionFlag,
-			Window:   strings.TrimSpace(*windowFlag),
-			Host:     strings.TrimSpace(*hostFlag),
-			Action:   action,
-			SetValue: *setVal,
-			Workdir:  *workdirFlag,
-			Backend:  *backendFlag,
-			Stdout:   *stdoutFlag,
-			View:     *viewFlag,
+			Session: *sessionFlag, Window: strings.TrimSpace(*windowFlag), Host: strings.TrimSpace(*hostFlag),
+			Action: action, SetValue: *setVal, Workdir: *workdirFlag, Backend: *backendFlag,
+			Stdout: *stdoutFlag, View: *viewFlag,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq clip: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq clip", err)
 		}
 		if msg != "" {
 			fmt.Println(msg)
@@ -545,10 +477,12 @@ func Main(argv []string, version string) int {
 		hook.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
 
 	case "reset":
-		fs := flag.NewFlagSet("reset", flag.ExitOnError)
+		fs := newFlagSet("reset", os.Stderr)
 		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to BSQ_SESSION)")
 		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 		block := "orchestrator"
 		if fs.NArg() > 0 {
 			block = fs.Arg(0)
@@ -558,83 +492,77 @@ func Main(argv []string, version string) int {
 			return 2
 		}
 		if err := session.RunReset(session.ResetOptions{
-			Session: strings.TrimSpace(*sessionFlag),
-			Window:  strings.TrimSpace(*windowFlag),
-			Block:   block,
+			Session: strings.TrimSpace(*sessionFlag), Window: strings.TrimSpace(*windowFlag), Block: block,
 		}); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq reset: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq reset", err)
 		}
 
 	case "promote":
-		fs := flag.NewFlagSet("promote", flag.ExitOnError)
+		fs := newFlagSet("promote", os.Stderr)
 		projectFlag := fs.String("project", "", "target project name (required)")
 		sessionFlag := fs.String("session", "", "source BS-<repo> Rex session name (defaults to BSQ_SESSION or current repo)")
 		workdirFlag := fs.String("workdir", "", "repository working directory for bsq.env (defaults to session workspace or current directory)")
 		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 
 		msg, err := session.RunPromote(session.PromoteOptions{
-			Project: strings.TrimSpace(*projectFlag),
-			Session: strings.TrimSpace(*sessionFlag),
-			Workdir: strings.TrimSpace(*workdirFlag),
-			YOLO:    *yoloFlag,
+			Project: strings.TrimSpace(*projectFlag), Session: strings.TrimSpace(*sessionFlag),
+			Workdir: strings.TrimSpace(*workdirFlag), YOLO: *yoloFlag,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq promote: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq promote", err)
 		}
 		fmt.Println(msg)
 
 	case "ls":
-		fs := flag.NewFlagSet("ls", flag.ExitOnError)
+		fs := newFlagSet("ls", os.Stderr)
 		projectFlag := fs.String("project", "", "filter sessions by project tag")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 		if err := session.RunListWithOptions(session.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq ls: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq ls", err)
 		}
 
 	case "fleet":
 		return runFleetCmd(args)
 
 	case "install":
-		fs := flag.NewFlagSet("install", flag.ExitOnError)
+		fs := newFlagSet("install", os.Stderr)
 		binPath := fs.String("bin", "", "path to bsq binary (defaults to ~/.local/bin/bsq)")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 		backend, err := bsq.ResolveBackend(*backendFlag)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq install: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq install", err)
 		}
 		if err := session.RunInstallBackend(*binPath, backend); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq install: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq install", err)
 		}
 
 	case "upgrade":
-		fs := flag.NewFlagSet("upgrade", flag.ExitOnError)
+		fs := newFlagSet("upgrade", os.Stderr)
 		checkFlag := fs.Bool("check", false, "check if a newer release is available without modifying the binary")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend to refresh hooks for: agy or claude")
-		_ = fs.Parse(args)
+		if code, ok := parseFlags(fs, args); !ok {
+			return code
+		}
 		var backend bsq.Backend
 		if strings.TrimSpace(*backendFlag) != "" {
 			b, err := bsq.ResolveBackend(*backendFlag)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "bsq upgrade: %v\n", err)
-				return 1
+				return errExit(os.Stderr, "bsq upgrade", err)
 			}
 			backend = b
 		}
 		if err := bsq.RunUpgrade(bsq.UpgradeOptions{
-			CurrentVersion: version,
-			CheckOnly:      *checkFlag,
-			Backend:        backend,
-			InstallBackend: session.RunInstallBackend,
+			CurrentVersion: version, CheckOnly: *checkFlag, Backend: backend, InstallBackend: session.RunInstallBackend,
 		}); err != nil {
-			fmt.Fprintf(os.Stderr, "bsq upgrade: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq upgrade", err)
 		}
 
 	case "doctor":
@@ -726,14 +654,8 @@ func runDash(opts dashOptions) int {
 	defer cancel()
 
 	var quotaPoller *dash.QuotaPoller
-	if opts.backend != bsq.BackendClaude && opts.quotaInterval > 0 && !opts.json {
-		quotaPoller = dash.NewQuotaPoller()
-		quotaPoller.Interval = opts.quotaInterval
-		if opts.once {
-			quotaPoller.FetchOnce(ctx)
-		} else {
-			go quotaPoller.Start(ctx)
-		}
+	if !opts.json {
+		quotaPoller = startQuotaPoller(ctx, opts.backend, opts.quotaInterval, opts.once)
 	}
 
 	var since time.Time
@@ -748,14 +670,6 @@ func runDash(opts dashOptions) int {
 		blinkt = dash.NewBlinktClient(opts.blinktAddr, opts.session)
 		blinkt.Probe()
 	}
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
-
-	winchCh := make(chan os.Signal, 1)
-	notifyResize(winchCh)
-	defer signal.Stop(winchCh)
 
 	var statusEmitter *dash.StatusEmitter
 	var resumeToken string
@@ -788,20 +702,12 @@ func runDash(opts dashOptions) int {
 		var snap dash.Snapshot
 		if opts.backend == bsq.BackendClaude {
 			snap = dash.ScanClaude(dash.ClaudeScanOptions{
-				ClaudeDir: opts.claudeDir,
-				Workdir:   opts.workdir,
-				Since:     since,
-				Now:       now,
+				ClaudeDir: opts.claudeDir, Workdir: opts.workdir, Since: since, Now: now,
 			})
 		} else {
 			snap = dash.ScanBrain(dash.ScanOptions{
-				BrainDir:      opts.brainDir,
-				Session:       opts.session,
-				Workdir:       opts.workdir,
-				Role:          opts.role,
-				StrictSession: strings.EqualFold(opts.role, "pm"),
-				Since:         since,
-				Now:           now,
+				BrainDir: opts.brainDir, Session: opts.session, Workdir: opts.workdir,
+				Role: opts.role, StrictSession: strings.EqualFold(opts.role, "pm"), Since: since, Now: now,
 			})
 			if quotaPoller != nil {
 				snap.Quota = quotaPoller.Snapshot()
@@ -816,14 +722,10 @@ func runDash(opts dashOptions) int {
 
 		if opts.json {
 			data, err := dash.FormatJSON(snap, dash.JSONOptions{
-				Session:   opts.session,
-				Project:   opts.project,
-				Role:      opts.role,
-				Workspace: opts.workdir,
+				Session: opts.session, Project: opts.project, Role: opts.role, Workspace: opts.workdir,
 			})
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "bsq dash: json: %v\n", err)
-				return 1
+				return errExit(os.Stderr, "bsq dash: json", err)
 			}
 			fmt.Println(string(data))
 			return 0
@@ -841,13 +743,9 @@ func runDash(opts dashOptions) int {
 
 		w, h := termSize()
 		out := dash.Render(snap, dash.RenderOptions{
-			Session:          opts.session,
-			Width:            w,
-			Height:           h,
-			BlinktActive:     blinkt != nil && blinkt.Reachable,
-			YOLO:             opts.yolo,
-			WorktreeCount:    snap.WorktreeCount,
-			LocalBranchCount: snap.LocalBranchCount,
+			Session: opts.session, Width: w, Height: h,
+			BlinktActive: blinkt != nil && blinkt.Reachable, YOLO: opts.yolo,
+			WorktreeCount: snap.WorktreeCount, LocalBranchCount: snap.LocalBranchCount,
 		})
 		if !opts.once {
 			fmt.Print("\033[H\033[2J")
@@ -866,32 +764,10 @@ func runDash(opts dashOptions) int {
 		return 0
 	}
 
-	loopCtx, loopCancel := context.WithCancel(ctx)
-	defer loopCancel()
-
-	var exitCode atomic.Int32
-	go func() {
-		select {
-		case sig := <-sigCh:
-			if sig == syscall.SIGINT {
-				_ = rexosc.EmitResumeClear(os.Stdout, resumeToken)
-			}
-			loopCancel()
-		case <-loopCtx.Done():
-		}
-	}()
-
-	immediateCh := make(chan struct{}, 1)
-	go func() {
-		for {
-			select {
-			case <-loopCtx.Done():
-				return
-			case <-winchCh:
-				dash.NotifyTrigger(immediateCh)
-			}
-		}
-	}()
+	loopCtx, immediateCh, stopSignals := watchDashSignals(ctx, func() {
+		_ = rexosc.EmitResumeClear(os.Stdout, resumeToken)
+	})
+	defer stopSignals()
 
 	pollInterval := opts.interval
 	if pollInterval <= 0 {
@@ -941,6 +817,7 @@ func runDash(opts dashOptions) int {
 		}
 	}()
 
+	var exitCode atomic.Int32
 	errDashExit := errors.New("dash render exit")
 	_ = dash.RunRefreshLoop(loopCtx, dash.RefreshLoopOptions{
 		PollInterval:      pollInterval,
@@ -990,6 +867,60 @@ func watchExitSignals() (<-chan os.Signal, func()) {
 	return ch, func() { signal.Stop(ch) }
 }
 
+func startBoardResume(once bool, workdir string, buildArgv func() []string) (string, <-chan os.Signal, func()) {
+	if once {
+		return "", nil, func() {}
+	}
+	token := rexosc.ConsumeResumeToken()
+	_ = rexosc.EmitResume(os.Stdout, token, buildArgv(), absWorkingDir(workdir))
+	sigCh, stop := watchExitSignals()
+	return token, sigCh, stop
+}
+
+func watchDashSignals(ctx context.Context, onSIGINT func()) (context.Context, <-chan struct{}, func()) {
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	winchCh := make(chan os.Signal, 1)
+	notifyResize(winchCh)
+	loopCtx, loopCancel := context.WithCancel(ctx)
+	immediateCh := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case sig := <-sigCh:
+				if sig == syscall.SIGINT && onSIGINT != nil {
+					onSIGINT()
+				}
+				loopCancel()
+				return
+			case <-winchCh:
+				dash.NotifyTrigger(immediateCh)
+			case <-loopCtx.Done():
+				return
+			}
+		}
+	}()
+	return loopCtx, immediateCh, func() {
+		loopCancel()
+		signal.Stop(sigCh)
+		signal.Stop(winchCh)
+	}
+}
+
+func startQuotaPoller(ctx context.Context, backend bsq.Backend, interval time.Duration, once bool) *dash.QuotaPoller {
+	if backend == bsq.BackendClaude || interval <= 0 {
+		return nil
+	}
+	qp := dash.NewQuotaPoller()
+	qp.Interval = interval
+	if once {
+		qp.FetchOnce(ctx)
+	} else {
+		go qp.Start(ctx)
+	}
+	return qp
+}
+
 func clearResumeOnInterrupt(sigCh <-chan os.Signal, token string) {
 	if sigCh == nil || token == "" {
 		return
@@ -1034,12 +965,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if deps.discover == nil {
 		deps.discover = fleet.DiscoverFleet
 	}
@@ -1067,98 +993,78 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 
 	switch sub {
 	case "status":
-		fs := flag.NewFlagSet("fleet status", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("fleet status", stderr)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to BSQ_PROJECT or bsq.env)")
 		jsonOut := fs.Bool("json", false, "output FleetReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		verbose := fs.Bool("verbose", false, "show test failure context and age in TESTS column")
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
 		}
 
 		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet status", err)
 		}
-		report := deps.discover(fleet.FleetOptions{
-			Project:   project,
-			LocalOnly: *localOnly,
-		})
+		report := deps.discover(fleet.FleetOptions{Project: project, LocalOnly: *localOnly})
 		if err := report.LocalError(); err != nil {
-			fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet status", err)
 		}
 		if *jsonOut {
-			data, err := json.MarshalIndent(report, "", "  ")
-			if err != nil {
-				fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
-				return 1
-			}
-			fmt.Fprintln(stdout, string(data))
-			return 0
+			return writeJSON(stdout, stderr, "bsq fleet status", report)
 		}
 		var rlReset time.Time
 		if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 			rlReset = st.ResetAt
 		}
 		fmt.Fprint(stdout, fleet.RenderFleetStatusWithOptions(report, fleet.FleetStatusRenderOptions{
-			Verbose:          *verbose,
-			Workdir:          ".",
-			RateLimitResetAt: rlReset,
+			Verbose: *verbose, Workdir: ".", RateLimitResetAt: rlReset,
 		}))
 
 	case "rollout":
 		return runFleetRolloutCmd(rest, stdin, stdout, stderr, fleetRolloutDeps{getenv: deps.getenv})
 
 	case "retro":
-		fs := flag.NewFlagSet("fleet retro", flag.ExitOnError)
+		fs := newFlagSet("fleet retro", os.Stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		lastFlag := fs.Int("last", 3, "number of recent swarms per session to include")
 		jsonOut := fs.Bool("json", false, "output FleetRetroReport as JSON")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
 		verbose := fs.Bool("verbose", false, "include informational sections (e.g. read-only inherited workers)")
-		_ = fs.Parse(rest)
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
+		}
 
 		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet retro: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq fleet retro", err)
 		}
 		if project == "" {
 			fmt.Fprintln(os.Stderr, "bsq fleet retro: project is required (--project, BSQ_PROJECT, or bsq.env)")
 			return 1
 		}
 		rep, err := report.CollectFleetRetro(report.FleetRetroOptions{
-			Project:   project,
-			Last:      *lastFlag,
-			LocalOnly: *localOnly,
+			Project: project, Last: *lastFlag, LocalOnly: *localOnly,
 		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet retro: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq fleet retro", err)
 		}
 		if *jsonOut {
-			data, err := json.MarshalIndent(rep, "", "  ")
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "bsq fleet retro: %v\n", err)
-				return 1
-			}
-			fmt.Println(string(data))
-			return 0
+			return writeJSON(os.Stdout, os.Stderr, "bsq fleet retro", rep)
 		}
 		fmt.Print(report.RenderFleetRetroWithOptions(rep, report.FleetRetroRenderOptions{Verbose: *verbose}))
 
 	case "dash":
-		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
+		fs := newFlagSet("fleet dash", os.Stderr)
 		projectFlag := fs.String("project", "", "filter by project tag (defaults to BSQ_PROJECT or bsq.env)")
 		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend (agy or claude)")
 		interval := fs.Duration("interval", bsq.DefaultFleetDashInterval, "refresh interval")
 		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
 		once := fs.Bool("once", false, "render once and exit")
 		localOnly := fs.Bool("local-only", false, "skip remote Rex hosts")
-		_ = fs.Parse(rest)
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
+		}
 
 		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
@@ -1174,16 +1080,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
-		var quotaPoller *dash.QuotaPoller
-		if backend != bsq.BackendClaude && *quotaInterval > 0 {
-			quotaPoller = dash.NewQuotaPoller()
-			quotaPoller.Interval = *quotaInterval
-			if *once {
-				quotaPoller.FetchOnce(ctx)
-			} else {
-				go quotaPoller.Start(ctx)
-			}
-		}
+		quotaPoller := startQuotaPoller(ctx, backend, *quotaInterval, *once)
 
 		if !*once {
 			fmt.Print("\033[?1049h\033[?25l")
@@ -1241,36 +1138,8 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			return 0
 		}
 
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-		defer signal.Stop(sigCh)
-
-		winchCh := make(chan os.Signal, 1)
-		notifyResize(winchCh)
-		defer signal.Stop(winchCh)
-
-		loopCtx, loopCancel := context.WithCancel(ctx)
-		defer loopCancel()
-
-		go func() {
-			select {
-			case <-sigCh:
-				loopCancel()
-			case <-loopCtx.Done():
-			}
-		}()
-
-		immediateCh := make(chan struct{}, 1)
-		go func() {
-			for {
-				select {
-				case <-loopCtx.Done():
-					return
-				case <-winchCh:
-					dash.NotifyTrigger(immediateCh)
-				}
-			}
-		}()
+		loopCtx, immediateCh, stopSignals := watchDashSignals(ctx, nil)
+		defer stopSignals()
 
 		var hosts []string
 		if *localOnly {
@@ -1301,15 +1170,14 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		return 0
 
 	case "send":
-		fs := flag.NewFlagSet("fleet send", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("fleet send", stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		hostFlag := fs.String("host", "", "disambiguate target Rex host")
 		directFlag := fs.Bool("direct", false, "inject directly into the target orchestrator terminal instead of the Fleet Board")
 		wakeFlag := fs.Bool("wake", false, "post to Fleet Board and force wake-up injection even if working or non-dispatch")
 		noWakeFlag := fs.Bool("no-wake", false, "post to Fleet Board only without auto-waking idle or waiting sessions")
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
 		}
 
 		if *wakeFlag && *noWakeFlag {
@@ -1328,31 +1196,24 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq fleet send: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet send", err)
 		}
-		targetSession := pos[0]
-		message := strings.Join(pos[1:], " ")
 		if err := deps.fleetSend(fleet.FleetSendOptions{
-			Project:     project,
-			Host:        strings.TrimSpace(*hostFlag),
-			Session:     targetSession,
-			Message:     message,
-			Direct:      *directFlag,
-			ForceWake:   *wakeFlag,
-			DisableWake: *noWakeFlag,
-			Workdir:     ".",
-			Getenv:      deps.getenv,
+			Project: project, Host: strings.TrimSpace(*hostFlag),
+			Session: pos[0], Message: strings.Join(pos[1:], " "),
+			Direct: *directFlag, ForceWake: *wakeFlag, DisableWake: *noWakeFlag,
+			Workdir: ".", Getenv: deps.getenv,
 		}); err != nil {
-			fmt.Fprintf(stderr, "bsq fleet send: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet send", err)
 		}
 
 	case "post":
-		fs := flag.NewFlagSet("fleet post", flag.ExitOnError)
+		fs := newFlagSet("fleet post", os.Stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		toFlag := fs.String("to", "@all", "target session name or @all")
-		_ = fs.Parse(rest)
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
+		}
 
 		pos := fs.Args()
 		if len(pos) < 1 {
@@ -1361,8 +1222,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		project, err := bsq.ResolveProject(*projectFlag, ".", os.Getenv)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet post: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq fleet post", err)
 		}
 		if project == "" {
 			fmt.Fprintln(os.Stderr, "bsq fleet post: project is required (--project, BSQ_PROJECT, or bsq.env)")
@@ -1372,30 +1232,26 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		if from == "" {
 			from = "unknown"
 		}
-		message := strings.Join(pos, " ")
-		msg, err := bsq.AppendFleetMessage(project, from, *toFlag, message)
+		msg, err := bsq.AppendFleetMessage(project, from, *toFlag, strings.Join(pos, " "))
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "bsq fleet post: %v\n", err)
-			return 1
+			return errExit(os.Stderr, "bsq fleet post", err)
 		}
 		fmt.Printf("Posted #%d to %s board (%s -> %s).\n", msg.Seq, msg.Project, msg.From, msg.To)
 
 	case "read":
-		fs := flag.NewFlagSet("fleet read", flag.ContinueOnError)
-		fs.SetOutput(stderr)
+		fs := newFlagSet("fleet read", stderr)
 		projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 		sinceFlag := fs.Int64("since", 0, "return messages with seq > N")
 		unreadFlag := fs.Bool("unread", false, "return only unread messages for BSQ_SESSION (or @all)")
 		markReadFlag := fs.Bool("mark-read", false, "advance the per-session read cursor when --unread is set")
 		jsonOut := fs.Bool("json", false, "output messages as JSON")
-		if err := fs.Parse(rest); err != nil {
-			return 2
+		if code, ok := parseFlags(fs, rest); !ok {
+			return code
 		}
 
 		project, err := bsq.ResolveProject(*projectFlag, ".", deps.getenv)
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet read", err)
 		}
 		if project == "" {
 			fmt.Fprintln(stderr, "bsq fleet read: project is required (--project, BSQ_PROJECT, or bsq.env)")
@@ -1413,20 +1269,13 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			msgs, err = deps.readMessages(project, *sinceFlag, "")
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
-			return 1
+			return errExit(stderr, "bsq fleet read", err)
 		}
 		if *jsonOut {
 			if msgs == nil {
 				msgs = []bsq.FleetBoardMessage{}
 			}
-			data, err := json.MarshalIndent(msgs, "", "  ")
-			if err != nil {
-				fmt.Fprintf(stderr, "bsq fleet read: %v\n", err)
-				return 1
-			}
-			fmt.Fprintln(stdout, string(data))
-			return 0
+			return writeJSON(stdout, stderr, "bsq fleet read", msgs)
 		}
 		w, _ := termSize()
 		fmt.Fprint(stdout, fleet.RenderFleetBoard(project, msgs, w))
@@ -1446,14 +1295,8 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 }
 
 func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner session.RemoteDoctorRunner) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
-	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	stdout, stderr = defaultStdio(stdout, stderr)
+	fs := newFlagSet("doctor", stderr)
 	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
 	remoteFlag := fs.String("remote", "", "probe a remote Rex host instead of local environment")
 	timeoutFlag := fs.Duration("timeout", 0, "Rex remote probe timeout (0 resolves via BSQ_REX_TIMEOUT)")
@@ -1513,14 +1356,8 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner session.
 }
 
 func runRetroCmd(args []string, stdout, stderr io.Writer) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
-	fs := flag.NewFlagSet("retro", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	stdout, stderr = defaultStdio(stdout, stderr)
+	fs := newFlagSet("retro", stderr)
 	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
 	brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
 	claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
@@ -1541,14 +1378,9 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 
 	backend, err := bsq.ResolveBackend(*backendFlag)
 	if err != nil {
-		fmt.Fprintf(stderr, "bsq retro: %v\n", err)
-		return 1
+		return errExit(stderr, "bsq retro", err)
 	}
-	retroOpts := report.RetroOptions{
-		Workdir: *cwd,
-		Last:    *last,
-		All:     *all,
-	}
+	retroOpts := report.RetroOptions{Workdir: *cwd, Last: *last, All: *all}
 	var swarms []report.RetroSwarm
 	if backend == bsq.BackendClaude {
 		swarms, err = report.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
@@ -1556,8 +1388,7 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 		swarms, err = report.CollectRetroWithOptions(*brainDir, retroOpts)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "bsq retro: %v\n", err)
-		return 1
+		return errExit(stderr, "bsq retro", err)
 	}
 
 	if *jsonOut || *jsonlOut {
@@ -1569,25 +1400,15 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 			workdir = ""
 		}
 		rep := report.RetroReport{
-			GeneratedAt: time.Now().UTC(),
-			Backend:     string(backend),
-			Workdir:     workdir,
-			Swarms:      swarms,
+			GeneratedAt: time.Now().UTC(), Backend: string(backend), Workdir: workdir, Swarms: swarms,
 		}
 		if *jsonlOut {
 			if err := report.FormatRetroJSONL(rep, stdout); err != nil {
-				fmt.Fprintf(stderr, "bsq retro: %v\n", err)
-				return 1
+				return errExit(stderr, "bsq retro", err)
 			}
 			return 0
 		}
-		data, err := json.MarshalIndent(rep, "", "  ")
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq retro: %v\n", err)
-			return 1
-		}
-		fmt.Fprintln(stdout, string(data))
-		return 0
+		return writeJSON(stdout, stderr, "bsq retro", rep)
 	}
 
 	fmt.Fprint(stdout, report.RenderRetroWithOptions(swarms, report.RetroRenderOptions{Verbose: *verbose}))
@@ -1605,14 +1426,8 @@ func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
-	fs := flag.NewFlagSet("fleet board", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	stdout, stderr = defaultStdio(stdout, stderr)
+	fs := newFlagSet("fleet board", stderr)
 	projectFlag := fs.String("project", "", "required project tag (defaults to BSQ_PROJECT or bsq.env)")
 	drawerFlag := fs.Bool("drawer", false, "open or toggle the floating Rex Fleet Board drawer")
 	closeFlag := fs.Bool("close", false, "close the floating Rex Fleet Board drawer")
@@ -1632,8 +1447,7 @@ func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writ
 		} else {
 			f, err := os.Open(ingestPath)
 			if err != nil {
-				fmt.Fprintf(stderr, "bsq fleet board: open %s: %v\n", ingestPath, err)
-				return 1
+				return errExit(stderr, "bsq fleet board: open "+ingestPath, err)
 			}
 			defer f.Close()
 			in = f
@@ -1642,18 +1456,11 @@ func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writ
 
 	w, _ := termSize()
 	if err := runBoard(fleet.FleetBoardOptions{
-		Project:    *projectFlag,
-		Limit:      *limitFlag,
-		Width:      w,
-		Drawer:     *drawerFlag,
-		Close:      *closeFlag,
-		View:       *viewFlag,
-		IngestJSON: ingestJSON,
-		In:         in,
-		Out:        stdout,
+		Project: *projectFlag, Limit: *limitFlag, Width: w,
+		Drawer: *drawerFlag, Close: *closeFlag, View: *viewFlag,
+		IngestJSON: ingestJSON, In: in, Out: stdout,
 	}); err != nil {
-		fmt.Fprintf(stderr, "bsq fleet board: %v\n", err)
-		return 1
+		return errExit(stderr, "bsq fleet board", err)
 	}
 	return 0
 }
@@ -1712,50 +1519,39 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 	}
 
 	explicit := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) {
-		explicit[f.Name] = true
-	})
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
 	rest := fs.Args()
 	workdir := "."
 	var repos []string
 	if len(rest) > 0 {
-		workdir = rest[0]
-		repos = rest[1:]
+		workdir, repos = rest[0], rest[1:]
 	}
 
 	member := strings.TrimSpace(*memberFlag)
-	pmExplicit := explicit["pm"]
-	standaloneExplicit := explicit["standalone"]
-
+	pmExplicit, standaloneExplicit := explicit["pm"], explicit["standalone"]
 	if pmExplicit && *pmFlag && standaloneExplicit && *standaloneFlag {
 		return parsedUpFlags{}, errors.New("cannot combine --pm=true and --standalone")
 	}
-	if member != "" {
+	if member != "" && (*standaloneFlag || (pmExplicit && !*pmFlag)) {
 		if *standaloneFlag {
 			return parsedUpFlags{}, errors.New("cannot combine --member with --standalone")
 		}
-		if pmExplicit && !*pmFlag {
-			return parsedUpFlags{}, errors.New("cannot combine --member with --pm=false")
-		}
+		return parsedUpFlags{}, errors.New("cannot combine --member with --pm=false")
 	}
 
-	pm := *pmFlag
-	standalone := *standaloneFlag
+	pm, standalone := *pmFlag, *standaloneFlag
 	if *standaloneFlag {
-		pm = false
-		standalone = true
+		pm, standalone = false, true
 	} else if pmExplicit && !*pmFlag {
 		pm = false
 		if !standaloneExplicit {
 			standalone = true
 		}
-	} else if !pmExplicit && !standaloneExplicit && member == "" {
-		if bsq.ResolveBoolConfig(nil, workdir, "BSQ_UP_STANDALONE", false, getenv) ||
-			bsq.ResolveBoolConfig(nil, workdir, bsq.EnvUpStandalone, bsq.DefaultUpStandalone, getenv) {
-			pm = false
-			standalone = true
-		}
+	} else if !pmExplicit && !standaloneExplicit && member == "" &&
+		(bsq.ResolveBoolConfig(nil, workdir, "BSQ_UP_STANDALONE", false, getenv) ||
+			bsq.ResolveBoolConfig(nil, workdir, bsq.EnvUpStandalone, bsq.DefaultUpStandalone, getenv)) {
+		pm, standalone = false, true
 	}
 
 	var backend bsq.Backend
@@ -1772,26 +1568,11 @@ func parseUpFlags(args []string, getenv func(string) string) (parsedUpFlags, err
 	}
 
 	return parsedUpFlags{
-		Session:             *session,
-		Project:             *projectFlag,
-		PM:                  pm,
-		Standalone:          standalone,
-		Force:               *forceFlag,
-		Refresh:             *refreshFlag,
-		Member:              member,
-		Backend:             backend,
-		MaxParallelBuilders: *maxParallelBuildersFlag,
-		MergePolicy:         mergePolicy,
-		CosModel:            *cosModel,
-		CtoModel:            *ctoModel,
-		WorkerModel:         *workerModel,
-		CriticModel:         *criticModel,
-		TestCmd:             *testCmd,
-		BlinktAddr:          *blinktAddr,
-		OrgPackDir:          strings.TrimSpace(*orgPackFlag),
-		Acorn:               strings.TrimSpace(*acornFlag),
-		YOLO:                *yoloFlag,
-		Workdir:             workdir,
-		Repos:               repos,
+		Session: *session, Project: *projectFlag, PM: pm, Standalone: standalone,
+		Force: *forceFlag, Refresh: *refreshFlag, Member: member, Backend: backend,
+		MaxParallelBuilders: *maxParallelBuildersFlag, MergePolicy: mergePolicy,
+		CosModel: *cosModel, CtoModel: *ctoModel, WorkerModel: *workerModel, CriticModel: *criticModel,
+		TestCmd: *testCmd, BlinktAddr: *blinktAddr, OrgPackDir: strings.TrimSpace(*orgPackFlag),
+		Acorn: strings.TrimSpace(*acornFlag), YOLO: *yoloFlag, Workdir: workdir, Repos: repos,
 	}, nil
 }

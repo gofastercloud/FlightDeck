@@ -2,12 +2,9 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 
@@ -17,18 +14,12 @@ import (
 type summaryCollector func(context.Context, report.SummaryOptions, report.SummaryDeps) (report.SummaryReport, error)
 
 func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCollector) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if collector == nil {
 		collector = report.CollectSummary
 	}
 
-	fs := flag.NewFlagSet("summary", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("summary", stderr)
 	limitFlag := fs.Int("n", report.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
@@ -39,11 +30,8 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		fs.PrintDefaults()
 	}
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 
 	nFlagSet := false
@@ -91,13 +79,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 	}
 
 	if *jsonFlag {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(rep); err != nil {
-			fmt.Fprintf(stderr, "bsq summary: encode json: %v\n", err)
-			return 1
-		}
-		return 0
+		return writeJSON(stdout, stderr, "bsq summary", rep)
 	}
 
 	fmt.Fprint(stdout, report.FormatSummaryText(rep))

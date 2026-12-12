@@ -1,13 +1,12 @@
 package cli
 
 import (
-	"errors"
-	"flag"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 func downUsage(w io.Writer) {
@@ -29,29 +28,20 @@ func runDownCmdWithRunner(
 	stdout, stderr io.Writer,
 	runner func(session.DownOptions) (session.DownResult, error),
 ) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if runner == nil {
 		runner = session.RunDown
 	}
 
-	fs := flag.NewFlagSet("down", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("down", stderr)
 	projectFlag := fs.String("project", "", "target project name")
 	sessionFlag := fs.String("session", "", "target Rex session name")
 	dryRunFlag := fs.Bool("dry-run", false, "preview shutdown without executing")
 	forceFlag := fs.Bool("force", false, "proceed even if agents/builders are working")
 	fs.Usage = func() { downUsage(stderr) }
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "bsq down: unexpected argument %q\n", fs.Arg(0))

@@ -3,15 +3,14 @@ package cli
 import (
 	"bufio"
 	"context"
-	"encoding/json"
-	"flag"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 type fleetRolloutDeps struct {
@@ -24,12 +23,7 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if deps.runRollout == nil {
 		deps.runRollout = fleet.RunFleetRollout
 	}
@@ -40,8 +34,7 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		deps.getenv = os.Getenv
 	}
 
-	fs := flag.NewFlagSet("fleet rollout", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("fleet rollout", stderr)
 	targetFlag := fs.String("target", "latest", "target bsq version/tag (e.g. latest, v1.3.0, or local)")
 	projectsFlag := fs.String("projects", "", "comma-separated project filter or 'all' (default: all active)")
 	remoteFlag := fs.String("remote", "", "comma-separated remote Rex host(s)")
@@ -108,12 +101,9 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 
 	res, err := deps.runRollout(context.Background(), opts)
 	if *jsonOut {
-		data, marshalErr := json.MarshalIndent(res, "", "  ")
-		if marshalErr != nil {
-			fmt.Fprintf(stderr, "bsq fleet rollout: %v\n", marshalErr)
-			return 1
+		if code := writeJSON(stdout, stderr, "bsq fleet rollout", res); code != 0 {
+			return code
 		}
-		fmt.Fprintln(stdout, string(data))
 	} else if !*dryRun {
 		fmt.Fprint(stdout, fleet.RenderFleetRolloutSummary(res))
 	}
