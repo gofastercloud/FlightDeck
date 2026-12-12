@@ -323,7 +323,7 @@ func TestEnsureCosRulesYOLO(t *testing.T) {
 		"Prefix-matchable commands",
 		"Pass verbatim",
 		"bsq clip --set",
-		"bsq verify-and-land",
+		"bsq review land",
 		"BSQ_COS_WARN_CTX",
 		"bsq fleet read --unread --mark-read",
 		"bsq fleet board",

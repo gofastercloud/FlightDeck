@@ -27,13 +27,15 @@ func acornUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: bsq acorn <subcommand> [flags]
 
 Subcommands:
-  list     List available Acorn domain cartridges (--all, --tier <1|2|3|4|all>, --json, --org-pack <dir>)
-  show     Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
-  check    Run deterministic Layer-1 Acorn checks (<security|architect|devops|qa-engineer|web-designer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--json])
-  init     Scaffold a new Tier 4 custom Acorn cartridge (<name> [--dir <path>] [--mode code|document|proof] [--tier 4] [--json])
-  install  Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
-  remove   Remove an installed user-tier Acorn cartridge (<name> [--json])
-  verify   Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])`)
+  list       List available Acorn domain cartridges (--all, --tier <1|2|3|4|all>, --json, --org-pack <dir>)
+  show       Show details for a named Acorn cartridge (<name> [--json] [--org-pack <dir>])
+  check      Run deterministic Layer-1 Acorn checks (<security|architect|devops|qa-engineer|web-designer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--json])
+  init       Scaffold a new Tier 4 custom Acorn cartridge (<name> [--dir <path>] [--mode code|document|proof] [--tier 4] [--json])
+  install    Install a user-tier Acorn cartridge from a Git URL or local directory (<git-url|local-path> [--force] [--json])
+  remove     Remove an installed user-tier Acorn cartridge (<name> [--json])
+  verify     Verify an Acorn cartridge directory or installed cartridge (<name|path> [--org-pack <dir>] [--json])
+  standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
+  backfill   Plan or run Acorn-guided governance document backfill (--acorn, --workdir, --org-pack, --session, --dry-run, --json)`)
 }
 
 func runAcornCmd(args []string, stdout, stderr io.Writer) int {
@@ -58,6 +60,10 @@ func runAcornCmd(args []string, stdout, stderr io.Writer) int {
 		return runAcornRemoveCmd(rest, stdout, stderr)
 	case "verify":
 		return runAcornVerifyCmd(rest, stdout, stderr)
+	case "standards":
+		return runStandardsCmd(rest, stdout, stderr)
+	case "backfill":
+		return runBackfillSubcommand(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		acornUsage(stdout)
 		return 0

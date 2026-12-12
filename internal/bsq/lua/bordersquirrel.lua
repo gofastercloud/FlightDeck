@@ -671,7 +671,7 @@ register_action({
       items = {
         { id = "pr", title = "PR Diff", subtitle = "bsq gh pr diff", icon = "branch" },
         { id = "git", title = "Lazygit", subtitle = "lazygit", icon = "code" },
-        { id = "retro", title = "BorderSquirrel Retro", subtitle = "bsq retro", icon = "document" },
+        { id = "retro", title = "BorderSquirrel Retro", subtitle = "bsq report retro", icon = "document" },
         { id = "shell", title = "Interactive Shell", subtitle = "Default shell", icon = "terminal" },
       },
     })

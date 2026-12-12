@@ -158,8 +158,8 @@ func TestUsage_ListsSummaryAndBorderSquirrel(t *testing.T) {
 		t.Fatalf("read usage: %v", err)
 	}
 	text := string(out)
-	if !strings.Contains(text, "summary") {
-		t.Errorf("usage() missing summary subcommand:\n%s", text)
+	if !strings.Contains(text, "\n  report ") {
+		t.Errorf("usage() missing report subcommand:\n%s", text)
 	}
 	if !strings.Contains(text, "BorderSquirrel") {
 		t.Errorf("usage() missing BorderSquirrel naming:\n%s", text)
