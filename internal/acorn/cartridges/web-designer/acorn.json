@@ -99,7 +99,7 @@
         "type": "markdown_hygiene",
         "globs": ["**/*.html", "**/*.htm"],
         "check_heading_order": true,
-        "check_html_links": true
+        "check_relative_links": true
       },
       {
         "name": "content-markdown-hygiene",

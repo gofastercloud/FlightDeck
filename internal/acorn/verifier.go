@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -60,13 +59,10 @@ func RunVerifier(workdir string, cfg VerifyConfig, opts VerifierOptions) (Verifi
 		return VerifierReport{}, fmt.Errorf("canonicalise workdir %q: %w", absWorkdir, err)
 	}
 	info, err := os.Stat(canonWorkdir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return VerifierReport{Passed: true}, nil
+	if err != nil || !info.IsDir() {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return VerifierReport{}, err
 		}
-		return VerifierReport{}, err
-	}
-	if !info.IsDir() {
 		return VerifierReport{Passed: true}, nil
 	}
 
@@ -121,22 +117,15 @@ func RunVerifier(workdir string, cfg VerifyConfig, opts VerifierOptions) (Verifi
 	}
 
 	for _, cmd := range cfg.Layer1Commands {
-		if isSelfAcornCheck(cmd) {
+		if cmd.Command == "bsq" && len(cmd.Args) >= 2 && cmd.Args[0] == "acorn" && cmd.Args[1] == "check" {
 			continue
 		}
-		sev := normaliseSeverity(cmd.Severity)
 		rule := VerifierRule{
-			Name:           cmd.Name,
-			Type:           "command_check",
-			Severity:       sev,
-			Command:        cmd.Command,
-			Args:           cmd.Args,
-			Optional:       cmd.Optional,
-			SkipIfMissing:  cmd.SkipIfMissing,
-			TimeoutSeconds: cmd.TimeoutSeconds,
-			Globs:          cmd.Patterns,
+			Name: cmd.Name, Type: "command_check", Severity: normaliseSeverity(cmd.Severity),
+			Command: cmd.Command, Args: cmd.Args, Optional: cmd.Optional,
+			SkipIfMissing: cmd.SkipIfMissing, TimeoutSeconds: cmd.TimeoutSeconds, Globs: cmd.Patterns,
 		}
-		f, skipped := evalCommandCheck(vc, rule, sev)
+		f, skipped := evalCommandCheck(vc, rule, rule.Severity)
 		findings = append(findings, f...)
 		if skipped != "" {
 			skippedCmds = append(skippedCmds, skipped)
@@ -151,13 +140,7 @@ func RunVerifier(workdir string, cfg VerifyConfig, opts VerifierOptions) (Verifi
 			break
 		}
 	}
-
-	return VerifierReport{
-		Passed:          passed,
-		FilesChecked:    len(vc.checkedFiles),
-		Findings:        findings,
-		SkippedCommands: skippedCmds,
-	}, nil
+	return VerifierReport{Passed: passed, FilesChecked: len(vc.checkedFiles), Findings: findings, SkippedCommands: skippedCmds}, nil
 }
 
 func collectVerifierFiles(canonWorkdir string, skipSite bool) ([]string, error) {
@@ -180,10 +163,8 @@ func collectVerifierFiles(canonWorkdir string, skipSite bool) ([]string, error) 
 			return nil
 		}
 		if d.IsDir() {
-			if p != canonWorkdir {
-				if verifierSkipDirs[d.Name()] || (skipSite && d.Name() == "_site") {
-					return filepath.SkipDir
-				}
+			if p != canonWorkdir && (verifierSkipDirs[d.Name()] || (skipSite && d.Name() == "_site")) {
+				return filepath.SkipDir
 			}
 			return nil
 		}
@@ -203,13 +184,8 @@ func collectVerifierFiles(canonWorkdir string, skipSite bool) ([]string, error) 
 
 func rulesTargetSite(rules []VerifierRule) bool {
 	for _, r := range rules {
-		for _, g := range r.Globs {
-			if strings.HasPrefix(g, "_site/") || g == "_site" {
-				return true
-			}
-		}
-		for _, p := range r.Paths {
-			if strings.HasPrefix(p, "_site/") || p == "_site" {
+		for _, s := range append(append([]string(nil), r.Globs...), r.Paths...) {
+			if strings.HasPrefix(s, "_site/") || s == "_site" {
 				return true
 			}
 		}
@@ -223,13 +199,9 @@ func rulesTargetSite(rules []VerifierRule) bool {
 func (vc *verifierContext) matchingFiles(globs, excludes []string) []string {
 	var out []string
 	for _, f := range vc.files {
-		if len(globs) > 0 && !matchAnyGlob(f, globs) {
-			continue
+		if (len(globs) == 0 || matchAnyGlob(f, globs)) && (len(excludes) == 0 || !matchAnyGlob(f, excludes)) {
+			out = append(out, f)
 		}
-		if len(excludes) > 0 && matchAnyGlob(f, excludes) {
-			continue
-		}
-		out = append(out, f)
 	}
 	return out
 }
@@ -239,8 +211,7 @@ func (vc *verifierContext) readUTF8(relSlash string) (string, *VerifierFinding) 
 	if cached, ok := vc.fileCache[relSlash]; ok {
 		return cached, nil
 	}
-	abs := filepath.Join(vc.canonWorkdir, filepath.FromSlash(relSlash))
-	raw, err := readBoundedVerifierFile(abs, maxVerifierFileBytes)
+	raw, err := readBoundedVerifierFile(filepath.Join(vc.canonWorkdir, filepath.FromSlash(relSlash)), maxVerifierFileBytes)
 	if err != nil {
 		return "", &VerifierFinding{Severity: SeverityBlocking, File: relSlash, Line: 1, Rule: "read-file", Message: err.Error()}
 	}
@@ -282,53 +253,35 @@ func readBoundedVerifierFile(filePath string, maxBytes int) ([]byte, error) {
 
 func evalFileExists(vc *verifierContext, rule VerifierRule, sev VerifierSeverity) []VerifierFinding {
 	if rule.WhenDirExists != "" {
-		dirPath := filepath.Join(vc.canonWorkdir, filepath.FromSlash(rule.WhenDirExists))
-		resolved, err := filepath.EvalSymlinks(dirPath)
+		resolved, err := filepath.EvalSymlinks(filepath.Join(vc.canonWorkdir, filepath.FromSlash(rule.WhenDirExists)))
 		if err != nil || !pathWithinRoot(resolved, vc.canonWorkdir) {
 			return nil
 		}
-		info, err := os.Stat(resolved)
-		if err != nil || !info.IsDir() {
+		if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
 			return nil
 		}
 	}
-
 	var findings []VerifierFinding
-	msg := rule.Message
 	for _, p := range rule.Paths {
-		abs := filepath.Join(vc.canonWorkdir, filepath.FromSlash(p))
-		resolved, err := filepath.EvalSymlinks(abs)
+		resolved, err := filepath.EvalSymlinks(filepath.Join(vc.canonWorkdir, filepath.FromSlash(p)))
 		if err != nil || !pathWithinRoot(resolved, vc.canonWorkdir) {
-			m := msg
-			if m == "" {
-				m = fmt.Sprintf("required file %q is missing", p)
-			}
-			findings = append(findings, VerifierFinding{Severity: sev, File: p, Line: 1, Rule: rule.Name, Message: m})
+			findings = append(findings, VerifierFinding{Severity: sev, File: p, Line: 1, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("required file %q is missing", p))})
 			continue
 		}
 		if rule.NonEmpty {
-			content, f := vc.readUTF8(p)
-			if f != nil {
-				findings = append(findings, *f)
-				continue
-			}
-			if strings.TrimSpace(content) == "" {
-				m := msg
-				if m == "" {
-					m = fmt.Sprintf("required file %q is empty", p)
-				}
-				findings = append(findings, VerifierFinding{Severity: sev, File: p, Line: 1, Rule: rule.Name, Message: m})
+			content, ff := vc.readUTF8(p)
+			if ff != nil {
+				findings = append(findings, *ff)
+			} else if strings.TrimSpace(content) == "" {
+				findings = append(findings, VerifierFinding{Severity: sev, File: p, Line: 1, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("required file %q is empty", p))})
 			}
 		}
 	}
-
 	if len(rule.Globs) > 0 && rule.MinCount > 0 {
-		matched := vc.matchingFiles(rule.Globs, rule.ExcludeGlobs)
 		count := 0
-		for _, f := range matched {
+		for _, f := range vc.matchingFiles(rule.Globs, rule.ExcludeGlobs) {
 			if rule.NonEmpty {
-				content, ff := vc.readUTF8(f)
-				if ff != nil || strings.TrimSpace(content) == "" {
+				if c, ff := vc.readUTF8(f); ff != nil || strings.TrimSpace(c) == "" {
 					continue
 				}
 			}
@@ -339,11 +292,7 @@ func evalFileExists(vc *verifierContext, rule VerifierRule, sev VerifierSeverity
 			if target == "" {
 				target = "."
 			}
-			m := msg
-			if m == "" {
-				m = fmt.Sprintf("expected at least %d file(s) matching %v, found %d", rule.MinCount, rule.Globs, count)
-			}
-			findings = append(findings, VerifierFinding{Severity: sev, File: target, Line: 1, Rule: rule.Name, Message: m})
+			findings = append(findings, VerifierFinding{Severity: sev, File: target, Line: 1, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("expected at least %d file(s) matching %v, found %d", rule.MinCount, rule.Globs, count))})
 		}
 	}
 	return findings
@@ -351,42 +300,43 @@ func evalFileExists(vc *verifierContext, rule VerifierRule, sev VerifierSeverity
 
 // --- Primitive 2: regex_rule ---
 
+func compileOptRe(pat string) (*regexp.Regexp, error) {
+	if pat == "" {
+		return nil, nil
+	}
+	return regexp.Compile(pat)
+}
+
 func evalRegexRule(vc *verifierContext, rule VerifierRule, sev VerifierSeverity) ([]VerifierFinding, error) {
 	patRe, err := regexp.Compile(rule.Pattern)
 	if err != nil {
-		return nil, fmt.Errorf("compile pattern %q: %w", rule.Pattern, err)
+		return nil, fmt.Errorf("compile pattern: %w", err)
 	}
-	var matchPatRe, forbidPatRe, whenRe, unlessRe, reqPrevRe *regexp.Regexp
-	if rule.MatchPattern != "" {
-		if matchPatRe, err = regexp.Compile(rule.MatchPattern); err != nil {
-			return nil, fmt.Errorf("compile match_pattern: %w", err)
-		}
+	matchRe, err := compileOptRe(rule.MatchPattern)
+	if err != nil {
+		return nil, fmt.Errorf("compile match_pattern: %w", err)
 	}
-	if rule.ForbidMatchPattern != "" {
-		if forbidPatRe, err = regexp.Compile(rule.ForbidMatchPattern); err != nil {
-			return nil, fmt.Errorf("compile forbid_match_pattern: %w", err)
-		}
+	forbidRe, err := compileOptRe(rule.ForbidMatchPattern)
+	if err != nil {
+		return nil, fmt.Errorf("compile forbid_match_pattern: %w", err)
 	}
-	if rule.WhenContentMatches != "" {
-		if whenRe, err = regexp.Compile(rule.WhenContentMatches); err != nil {
-			return nil, fmt.Errorf("compile when_content_matches: %w", err)
-		}
+	whenRe, err := compileOptRe(rule.WhenContentMatches)
+	if err != nil {
+		return nil, fmt.Errorf("compile when_content_matches: %w", err)
 	}
-	if rule.UnlessContentMatches != "" {
-		if unlessRe, err = regexp.Compile(rule.UnlessContentMatches); err != nil {
-			return nil, fmt.Errorf("compile unless_content_matches: %w", err)
-		}
+	unlessRe, err := compileOptRe(rule.UnlessContentMatches)
+	if err != nil {
+		return nil, fmt.Errorf("compile unless_content_matches: %w", err)
 	}
-	if rule.RequireOnSameOrPrevLine != "" {
-		if reqPrevRe, err = regexp.Compile(rule.RequireOnSameOrPrevLine); err != nil {
-			return nil, fmt.Errorf("compile require_on_same_or_prev_line: %w", err)
-		}
+	reqPrevRe, err := compileOptRe(rule.RequireOnSameOrPrevLine)
+	if err != nil {
+		return nil, fmt.Errorf("compile require_on_same_or_prev_line: %w", err)
 	}
 	var lastForbid []*regexp.Regexp
 	for _, p := range rule.LastMatchForbid {
 		r, err := regexp.Compile(p)
 		if err != nil {
-			return nil, fmt.Errorf("compile last_match_forbid %q: %w", p, err)
+			return nil, fmt.Errorf("compile last_match_forbid: %w", err)
 		}
 		lastForbid = append(lastForbid, r)
 	}
@@ -402,106 +352,78 @@ func evalRegexRule(vc *verifierContext, rule VerifierRule, sev VerifierSeverity)
 		if rule.StripHTMLComments {
 			scan = stripHTMLCommentsKeepLines(scan)
 		}
-		if whenRe != nil && !whenRe.MatchString(scan) {
-			continue
-		}
-		if unlessRe != nil && unlessRe.MatchString(scan) {
-			continue
-		}
-
-		if rule.WholeFile {
-			findings = append(findings, evalWholeFileRegex(f, scan, rule, sev, patRe, matchPatRe)...)
+		if (whenRe != nil && !whenRe.MatchString(scan)) || (unlessRe != nil && unlessRe.MatchString(scan)) {
 			continue
 		}
 
 		lines := strings.Split(scan, "\n")
-		foundAny := false
-		lastVal := ""
-		lastLine := 1
-		matchCount := 0
+		units := lines
+		if rule.WholeFile {
+			units = []string{scan}
+		}
 
-		for idx, line := range lines {
-			lineNo := idx + 1
-			trimmed := strings.TrimSpace(line)
-			if hasAnyPrefix(trimmed, rule.IgnoreCommentPrefixes) {
+		foundAny, matchCount := false, 0
+		lastVal, lastLine := "", 1
+
+		for idx, unit := range units {
+			if !rule.WholeFile && hasAnyPrefix(strings.TrimSpace(unit), rule.IgnoreCommentPrefixes) {
 				continue
 			}
-
-			if matchPatRe != nil || forbidPatRe != nil {
-				for _, m := range patRe.FindAllStringSubmatch(line, -1) {
-					tok := m[0]
-					if len(m) > 1 {
-						tok = lastNonEmptySubmatch(m[1:])
-					}
-					tok = strings.TrimRight(strings.TrimSpace(tok), ".,;:)]}\"'")
-					if tok == "" || (rule.AllowPlaceholders && isPlaceholderVal(tok)) {
+			locs := patRe.FindAllStringSubmatchIndex(unit, -1)
+			for _, loc := range locs {
+				lineNo := idx + 1
+				if rule.WholeFile {
+					lineNo = 1 + strings.Count(scan[:loc[0]], "\n")
+					if hasAnyPrefix(strings.TrimSpace(lines[lineNo-1]), rule.IgnoreCommentPrefixes) {
 						continue
 					}
-					if (matchPatRe != nil && !matchPatRe.MatchString(tok)) || (forbidPatRe != nil && forbidPatRe.MatchString(tok)) {
-						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, fmt.Sprintf("disallowed match %q", tok))})
+				}
+				foundAny = true
+				matchCount++
+
+				tok := unit[loc[0]:loc[1]]
+				for g := len(loc) - 2; g >= 2; g -= 2 {
+					if loc[g] >= 0 && strings.TrimSpace(unit[loc[g]:loc[g+1]]) != "" {
+						tok = unit[loc[g]:loc[g+1]]
+						break
 					}
 				}
-				continue
-			}
-
-			if len(lastForbid) > 0 {
-				if m := patRe.FindStringSubmatch(line); len(m) > 0 {
-					foundAny = true
-					lastVal = m[0]
-					if len(m) > 1 {
-						lastVal = strings.TrimSpace(lastNonEmptySubmatch(m[1:]))
-					}
-					lastLine = lineNo
-				}
-				continue
-			}
-
-			if rule.MaxMatches > 0 {
-				if patRe.MatchString(line) {
-					matchCount++
-					if matchCount > rule.MaxMatches {
-						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, "exceeds maximum allowed matches")})
-					}
-				}
-				continue
-			}
-
-			if rule.Mode == "require" {
-				if patRe.MatchString(line) {
-					foundAny = true
-				}
-				continue
-			}
-
-			// Default: mode == "forbid"
-			if m := patRe.FindStringSubmatch(line); len(m) > 0 {
-				if rule.AllowPlaceholders {
-					val := m[0]
-					if len(m) > 1 {
-						val = lastNonEmptySubmatch(m[1:])
-					}
-					val = strings.Trim(strings.TrimSuffix(strings.TrimSpace(val), ","), `"'`)
-					if val == "" || isPlaceholderVal(val) {
-						continue
-					}
+				tokClean := strings.Trim(strings.TrimRight(strings.TrimSpace(tok), ".,;:)]}\"'"), `"'`)
+				if rule.AllowPlaceholders && isPlaceholderVal(tokClean) {
+					continue
 				}
 				if reqPrevRe != nil {
-					ok := reqPrevRe.MatchString(line) || (idx > 0 && reqPrevRe.MatchString(lines[idx-1]))
-					if ok {
+					lnIdx := lineNo - 1
+					if reqPrevRe.MatchString(lines[lnIdx]) || (lnIdx > 0 && reqPrevRe.MatchString(lines[lnIdx-1])) {
 						continue
 					}
 				}
-				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, "forbidden pattern matched")})
+
+				if len(lastForbid) > 0 {
+					lastVal, lastLine = strings.TrimSpace(tok), lineNo
+				}
+				if matchRe != nil && !matchRe.MatchString(tokClean) {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("match %q failed required pattern", tokClean))})
+				}
+				if forbidRe != nil && forbidRe.MatchString(tokClean) {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("disallowed match %q", tokClean))})
+				}
+				if rule.MaxMatches > 0 && matchCount > rule.MaxMatches {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMsg(rule, "exceeds maximum allowed matches")})
+				}
+				if (rule.Mode == "" || rule.Mode == "forbid") && matchRe == nil && forbidRe == nil && rule.MaxMatches == 0 && len(lastForbid) == 0 {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: ruleMsg(rule, "forbidden pattern matched")})
+				}
 			}
 		}
 
 		if rule.Mode == "require" && !foundAny {
-			findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: ruleMessage(rule, "required pattern not found")})
+			findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: ruleMsg(rule, "required pattern not found")})
 		}
 		if len(lastForbid) > 0 && lastVal != "" {
 			for _, fr := range lastForbid {
 				if fr.MatchString(lastVal) {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lastLine, Rule: rule.Name, Message: ruleMessage(rule, fmt.Sprintf("final match %q is forbidden", lastVal))})
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lastLine, Rule: rule.Name, Message: ruleMsg(rule, fmt.Sprintf("final match %q is forbidden", lastVal))})
 					break
 				}
 			}
@@ -510,46 +432,12 @@ func evalRegexRule(vc *verifierContext, rule VerifierRule, sev VerifierSeverity)
 	return findings, nil
 }
 
-func evalWholeFileRegex(file, content string, rule VerifierRule, sev VerifierSeverity, patRe, matchPatRe *regexp.Regexp) []VerifierFinding {
-	var findings []VerifierFinding
-	if matchPatRe != nil {
-		for _, loc := range patRe.FindAllStringIndex(content, -1) {
-			snippet := content[loc[0]:loc[1]]
-			if !matchPatRe.MatchString(snippet) {
-				lineNo := 1 + strings.Count(content[:loc[0]], "\n")
-				findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, "matched element missing required pattern")})
-			}
-		}
-		return findings
-	}
-	if rule.MaxMatches > 0 {
-		locs := patRe.FindAllStringIndex(content, -1)
-		for i := rule.MaxMatches; i < len(locs); i++ {
-			lineNo := 1 + strings.Count(content[:locs[i][0]], "\n")
-			findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, "exceeds maximum allowed matches")})
-		}
-		return findings
-	}
-	if rule.Mode == "require" && !patRe.MatchString(content) {
-		findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: rule.Name, Message: ruleMessage(rule, "required pattern not found")})
-	} else if rule.Mode == "forbid" {
-		if loc := patRe.FindStringIndex(content); loc != nil {
-			lineNo := 1 + strings.Count(content[:loc[0]], "\n")
-			findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: lineNo, Rule: rule.Name, Message: ruleMessage(rule, "forbidden pattern matched")})
-		}
-	}
-	return findings
-}
-
 // --- Primitive 3: frontmatter_schema ---
 
 func evalFrontmatterSchema(vc *verifierContext, rule VerifierRule, sev VerifierSeverity) ([]VerifierFinding, error) {
-	var fnRe *regexp.Regexp
-	if rule.FilenameRegex != "" {
-		var err error
-		if fnRe, err = regexp.Compile(rule.FilenameRegex); err != nil {
-			return nil, fmt.Errorf("compile filename_regex: %w", err)
-		}
+	fnRe, err := compileOptRe(rule.FilenameRegex)
+	if err != nil {
+		return nil, fmt.Errorf("compile filename_regex: %w", err)
 	}
 	ignored := make(map[string]bool, len(rule.IgnoreFilenames))
 	for _, n := range rule.IgnoreFilenames {
@@ -584,39 +472,49 @@ func evalFrontmatterSchema(vc *verifierContext, rule VerifierRule, sev VerifierS
 		}
 
 		if rule.IDPrefixFromFilename && rule.IDField != "" {
-			if exp := expectedIDPrefix(base); exp != "" {
+			if parts := strings.SplitN(base, "-", 3); len(parts) >= 2 {
+				exp := parts[0] + "-" + parts[1]
 				if got := scalars[strings.ToLower(rule.IDField)]; got != "" && got != exp {
 					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("frontmatter %s %q does not match filename prefix %q", rule.IDField, got, exp)})
 				}
 			}
 		}
 
-		for _, req := range rule.RequiredFields {
-			k := strings.ToLower(req)
-			if strings.TrimSpace(scalars[k]) == "" && len(lists[k]) == 0 {
-				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("missing required frontmatter field %q", req)})
+		checkFields := func(reqFields, reqLists []string, enums map[string][]string) {
+			for _, req := range reqFields {
+				k := strings.ToLower(req)
+				if strings.TrimSpace(scalars[k]) == "" && len(lists[k]) == 0 {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("missing required frontmatter field %q", req)})
+				}
+			}
+			for _, reqList := range reqLists {
+				k := strings.ToLower(reqList)
+				if !hasNonEmptyStr(lists[k]) && strings.TrimSpace(scalars[k]) == "" {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("missing required non-empty list field %q", reqList)})
+				}
+			}
+			for field, allowed := range enums {
+				k := strings.ToLower(field)
+				if val := strings.TrimSpace(scalars[k]); val != "" && !containsFold(allowed, val) {
+					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: maxInt(fieldLines[k], 1), Rule: rule.Name, Message: fmt.Sprintf("invalid %s %q (allowed: %s)", field, val, strings.Join(allowed, ", "))})
+				}
 			}
 		}
-		for _, reqList := range rule.NonEmptyListFields {
-			k := strings.ToLower(reqList)
-			if !hasNonEmptyStr(lists[k]) && strings.TrimSpace(scalars[k]) == "" {
-				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("missing required non-empty list field %q", reqList)})
-			}
-		}
-		for field, allowed := range rule.Enums {
-			k := strings.ToLower(field)
-			val := strings.ToLower(strings.TrimSpace(scalars[k]))
+
+		checkFields(rule.RequiredFields, rule.NonEmptyListFields, rule.Enums)
+		for _, cond := range rule.ConditionalRules {
+			val := strings.TrimSpace(scalars[strings.ToLower(cond.WhenField)])
 			if val == "" {
 				continue
 			}
-			if !containsFold(allowed, val) {
-				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: maxInt(fieldLines[k], 1), Rule: rule.Name, Message: fmt.Sprintf("invalid %s %q (allowed: %s)", field, scalars[k], strings.Join(allowed, ", "))})
+			if cond.WhenValue == "" || strings.EqualFold(val, cond.WhenValue) {
+				checkFields(cond.RequireFields, cond.NonEmptyListFields, cond.Enums)
 			}
 		}
+
 		for _, df := range rule.DateFields {
 			k := strings.ToLower(df)
-			val := strings.TrimSpace(scalars[k])
-			if val != "" && !isValidFlexDate(val) {
+			if val := strings.TrimSpace(scalars[k]); val != "" && !isValidFlexDate(val) {
 				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: maxInt(fieldLines[k], 1), Rule: rule.Name, Message: fmt.Sprintf("invalid %s %q (expected YYYY-MM-DD or RFC3339)", df, val)})
 			}
 		}
@@ -626,30 +524,6 @@ func evalFrontmatterSchema(vc *verifierContext, rule VerifierRule, sev VerifierS
 				findings = append(findings, VerifierFinding{Severity: SeverityAdvisory, File: f, Line: maxInt(fieldLines[k], 1), Rule: rule.Name, Message: fmt.Sprintf("document is marked %s: true", af)})
 			}
 		}
-
-		if rule.CheckBackfill {
-			src := strings.ToLower(scalars["source"])
-			inf := strings.ToLower(scalars["inferred"])
-			if inf == "true" || src == "backfill" {
-				if src != "backfill" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: `backfill document must set "source: backfill"`})
-				}
-				if inf != "true" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: `backfill document must set "inferred: true"`})
-				}
-				conf := strings.ToLower(scalars["confidence"])
-				if conf != "high" && conf != "medium" && conf != "low" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("backfill document has invalid or missing confidence %q", scalars["confidence"])})
-				}
-				if !hasNonEmptyStr(lists["evidence"]) && strings.TrimSpace(scalars["evidence"]) == "" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: `backfill document must include non-empty "evidence" anchors`})
-				}
-				if strings.ToLower(scalars["status"]) != "proposed" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf(`backfill document must have status "proposed" (got %q)`, scalars["status"])})
-				}
-			}
-		}
-
 		if rule.CheckEvidenceAnchors {
 			evItems := lists["evidence"]
 			if len(evItems) == 0 && scalars["evidence"] != "" {
@@ -678,6 +552,15 @@ func evalFrontmatterSchema(vc *verifierContext, rule VerifierRule, sev VerifierS
 
 // --- Primitive 4: markdown_hygiene ---
 
+var (
+	mdInlineCodeRe = regexp.MustCompile("`[^`]*`")
+	mdLinkRe       = regexp.MustCompile(`!?\[[^\]]*\]\(([^)]+)\)`)
+	htmlHeadingRe  = regexp.MustCompile(`(?is)<h([1-6])\b`)
+	htmlLinkAttrRe = regexp.MustCompile(`(?is)\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
+	atxHeadingRe   = regexp.MustCompile(`^(#{1,6})(?:\s+(.*?))?\s*$`)
+	vSecHeadingRe  = regexp.MustCompile(`^(?:\d+[.)]\s*)?(.+?)\s*:?\s*$`)
+)
+
 func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSeverity) []VerifierFinding {
 	var findings []VerifierFinding
 	for _, f := range vc.matchingFiles(rule.Globs, rule.ExcludeGlobs) {
@@ -687,12 +570,40 @@ func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSev
 			continue
 		}
 		ext := strings.ToLower(filepath.Ext(f))
+		fileDir := filepath.Dir(filepath.Join(vc.canonWorkdir, filepath.FromSlash(f)))
+
 		if ext == ".mmd" && rule.CheckMermaid {
 			findings = append(findings, checkMermaidContent(f, 1, content, rule.Name, sev)...)
 			continue
 		}
-		if (ext == ".html" || ext == ".htm") && (rule.CheckHTMLLinks || rule.CheckHeadingOrder) {
-			findings = append(findings, checkHTMLHygiene(vc, f, content, rule, sev)...)
+		if ext == ".html" || ext == ".htm" {
+			stripped := stripHTMLCommentsKeepLines(content)
+			if rule.CheckHeadingOrder {
+				prev := 0
+				for _, loc := range htmlHeadingRe.FindAllStringSubmatchIndex(stripped, -1) {
+					lvl := int(stripped[loc[2]] - '0')
+					if prev > 0 && lvl > prev+1 {
+						ln := 1 + strings.Count(stripped[:loc[0]], "\n")
+						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: ln, Rule: rule.Name, Message: fmt.Sprintf("heading level skipped from <h%d> to <h%d>", prev, lvl)})
+					}
+					prev = lvl
+				}
+			}
+			if rule.CheckRelativeLinks {
+				for _, loc := range htmlLinkAttrRe.FindAllStringSubmatchIndex(stripped, -1) {
+					ln := 1 + strings.Count(stripped[:loc[0]], "\n")
+					val := ""
+					for g := 2; g < len(loc); g += 2 {
+						if loc[g] >= 0 {
+							val = stripped[loc[g]:loc[g+1]]
+							break
+						}
+					}
+					if _, msg := resolveRelTarget(vc.canonWorkdir, fileDir, val, false); msg != "" {
+						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: ln, Rule: rule.Name, Message: msg})
+					}
+				}
+			}
 			continue
 		}
 
@@ -702,43 +613,29 @@ func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSev
 			startIdx = skipFrontmatterOffset(lines)
 		}
 
-		inFence := false
-		fenceChar := byte(0)
-		fenceTicks := 0
-		fenceLine := 0
-		isMermaid := false
+		inFence, fenceChar, fenceTicks, fenceLine, isMermaid := false, byte(0), 0, 0, false
 		var mermaidLines []string
 		h1Count := 0
-		fileDir := filepath.Dir(filepath.Join(vc.canonWorkdir, filepath.FromSlash(f)))
-
-		secLine := make(map[string]int)
-		secBody := make(map[string]bool)
-		curSec := ""
+		secLine, secBody, curSec := make(map[string]int), make(map[string]bool), ""
 
 		for i := startIdx; i < len(lines); i++ {
-			lineNo := i + 1
-			rawLine := lines[i]
+			lineNo, rawLine := i+1, lines[i]
 			trimmed := strings.TrimSpace(rawLine)
 
 			if len(trimmed) >= 3 && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
 				ch := trimmed[0]
 				if !inFence {
-					inFence = true
-					fenceChar = ch
-					fenceTicks = countLeadingByte(trimmed, ch)
-					fenceLine = lineNo
-					lang := strings.ToLower(strings.TrimSpace(trimmed[fenceTicks:]))
-					isMermaid = ch == '`' && lang == "mermaid"
+					inFence, fenceChar, fenceLine = true, ch, lineNo
+					fenceTicks = len(trimmed) - len(strings.TrimLeft(trimmed, string(ch)))
+					isMermaid = ch == '`' && strings.EqualFold(strings.TrimSpace(trimmed[fenceTicks:]), "mermaid")
 					mermaidLines = mermaidLines[:0]
 					continue
 				}
-				if ch == fenceChar && isClosingCharFence(trimmed, ch, fenceTicks) {
+				if ch == fenceChar && len(trimmed) >= fenceTicks && strings.Trim(trimmed, string(ch)) == "" {
 					if isMermaid && rule.CheckMermaid {
 						findings = append(findings, checkMermaidContent(f, fenceLine+1, strings.Join(mermaidLines, "\n"), rule.Name, sev)...)
 					}
-					inFence = false
-					isMermaid = false
-					fenceLine = 0
+					inFence, isMermaid, fenceLine = false, false, 0
 					continue
 				}
 			}
@@ -749,18 +646,18 @@ func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSev
 				continue
 			}
 
-			if lvl, hText, ok := parseMarkdownATXHeading(trimmed); ok {
+			if hm := atxHeadingRe.FindStringSubmatch(trimmed); len(hm) == 3 {
+				hText := strings.TrimSpace(strings.TrimRight(hm[2], "#"))
 				if rule.CheckEmptyHeadings && hText == "" {
 					findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: "empty markdown heading"})
-				} else if rule.SingleH1 && lvl == 1 {
-					h1Count++
-					if h1Count > 1 {
+				} else if rule.SingleH1 && len(hm[1]) == 1 {
+					if h1Count++; h1Count > 1 {
 						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: "multiple H1 headings in a single document"})
 					}
 				}
 				if len(rule.RequiredSections) > 0 && hText != "" {
 					curSec = normaliseSectionKey(hText)
-					if _, exists := secLine[curSec]; !exists {
+					if _, ok := secLine[curSec]; !ok {
 						secLine[curSec] = lineNo
 					}
 				}
@@ -769,12 +666,9 @@ func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSev
 			}
 
 			if rule.CheckRelativeLinks {
-				cleaned := mdInlineCodeRe.ReplaceAllString(rawLine, "")
-				for _, m := range mdLinkRe.FindAllStringSubmatch(cleaned, -1) {
-					if len(m) >= 2 {
-						if msg := checkRelLink(vc.canonWorkdir, fileDir, m[1]); msg != "" {
-							findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: msg})
-						}
+				for _, m := range mdLinkRe.FindAllStringSubmatch(mdInlineCodeRe.ReplaceAllString(rawLine, ""), -1) {
+					if _, msg := resolveRelTarget(vc.canonWorkdir, fileDir, m[1], false); msg != "" {
+						findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: lineNo, Rule: rule.Name, Message: msg})
 					}
 				}
 			}
@@ -792,8 +686,7 @@ func evalMarkdownHygiene(vc *verifierContext, rule VerifierRule, sev VerifierSev
 		}
 		for _, req := range rule.RequiredSections {
 			k := normaliseSectionKey(req)
-			ln, ok := secLine[k]
-			if !ok {
+			if ln, ok := secLine[k]; !ok {
 				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: 1, Rule: rule.Name, Message: fmt.Sprintf("missing required section %q", req)})
 			} else if !secBody[k] {
 				findings = append(findings, VerifierFinding{Severity: sev, File: f, Line: ln, Rule: rule.Name, Message: fmt.Sprintf("section %q must have a non-empty body", req)})
@@ -841,23 +734,26 @@ func evalCommandCheck(vc *verifierContext, rule VerifierRule, sev VerifierSeveri
 		return nil, rule.Name
 	}
 	if rule.WhenPathExists != "" {
-		p := filepath.Join(vc.canonWorkdir, filepath.FromSlash(rule.WhenPathExists))
-		if _, err := os.Stat(p); err != nil {
+		if _, err := os.Stat(filepath.Join(vc.canonWorkdir, filepath.FromSlash(rule.WhenPathExists))); err != nil {
 			return nil, ""
 		}
 	}
-	if rule.RequiresPreview {
-		siteIdx := filepath.Join(vc.canonWorkdir, "site", "index.html")
-		_, err := os.Stat(siteIdx)
-		if strings.TrimSpace(vc.opts.PreviewURL) == "" && strings.TrimSpace(vc.opts.PreviewCmd) == "" && err != nil {
+	if len(rule.WhenAnyPathExists) > 0 || rule.RequiresPreview {
+		matchedAny := strings.TrimSpace(vc.opts.PreviewURL) != "" || strings.TrimSpace(vc.opts.PreviewCmd) != ""
+		for _, p := range rule.WhenAnyPathExists {
+			if _, err := os.Stat(filepath.Join(vc.canonWorkdir, filepath.FromSlash(p))); err == nil {
+				matchedAny = true
+				break
+			}
+		}
+		if !matchedAny {
 			return nil, ""
 		}
 	}
 
 	var matchedArgs []string
 	if len(rule.ArgGlobs) > 0 {
-		matchedArgs = vc.matchingFiles(rule.ArgGlobs, rule.ExcludeGlobs)
-		if len(matchedArgs) == 0 {
+		if matchedArgs = vc.matchingFiles(rule.ArgGlobs, rule.ExcludeGlobs); len(matchedArgs) == 0 {
 			return nil, ""
 		}
 	} else if len(rule.Globs) > 0 && len(vc.matchingFiles(rule.Globs, rule.ExcludeGlobs)) == 0 {
@@ -885,8 +781,7 @@ func evalCommandCheck(vc *verifierContext, rule VerifierRule, sev VerifierSeveri
 	}()
 	for i, a := range args {
 		if strings.HasPrefix(a, "scripts/") {
-			resolved, tmp, ok := resolveCartridgeScript(vc.canonWorkdir, vc.opts.CartridgeDir, a)
-			if ok {
+			if resolved, tmp, ok := resolveCartridgeScript(vc.canonWorkdir, vc.opts.CartridgeDir, vc.opts.AcornName, a); ok {
 				args[i] = resolved
 				if tmp {
 					cleanupFiles = append(cleanupFiles, resolved)
@@ -899,11 +794,9 @@ func evalCommandCheck(vc *verifierContext, rule VerifierRule, sev VerifierSeveri
 	timeout := vc.opts.CommandTimeout
 	if rule.TimeoutSeconds > 0 {
 		timeout = time.Duration(rule.TimeoutSeconds) * time.Second
-	}
-	if timeout <= 0 {
+	} else if timeout <= 0 {
 		timeout = defaultCmdTimeoutSecs * time.Second
 	}
-
 	runCmd := vc.opts.CommandRunner
 	if runCmd == nil {
 		runCmd = func(ctx context.Context, dir, b string, a ...string) ([]byte, error) {
@@ -920,10 +813,11 @@ func evalCommandCheck(vc *verifierContext, rule VerifierRule, sev VerifierSeveri
 		return parsed, ""
 	}
 	if runErr != nil {
-		if (rule.Optional || rule.SkipIfMissing) && isMissingNodeModuleErr(out) {
+		sOut := string(out)
+		if (rule.Optional || rule.SkipIfMissing) && (strings.Contains(sOut, "ERR_MODULE_NOT_FOUND") || strings.Contains(sOut, "Cannot find")) {
 			return nil, rule.Name
 		}
-		msg := strings.TrimSpace(string(out))
+		msg := strings.TrimSpace(sOut)
 		if msg == "" {
 			msg = runErr.Error()
 		}
@@ -939,18 +833,28 @@ func evalCommandCheck(vc *verifierContext, rule VerifierRule, sev VerifierSeveri
 	return nil, ""
 }
 
-func resolveCartridgeScript(canonWorkdir, cartridgeDir, relScript string) (string, bool, bool) {
-	local := filepath.Join(canonWorkdir, filepath.FromSlash(relScript))
-	if _, err := os.Stat(local); err == nil {
-		return local, false, true
+func resolveCartridgeScript(canonWorkdir, cartridgeDir, acornName, relScript string) (string, bool, bool) {
+	cleanRel := filepath.Clean(filepath.FromSlash(relScript))
+	if filepath.IsAbs(relScript) || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return "", false, false
 	}
-	if cartridgeDir != "" {
-		cand := filepath.Join(cartridgeDir, filepath.FromSlash(relScript))
-		if _, err := os.Stat(cand); err == nil {
-			return cand, false, true
+	for _, root := range []string{canonWorkdir, cartridgeDir} {
+		if root == "" {
+			continue
+		}
+		canonRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		cand := filepath.Join(canonRoot, cleanRel)
+		if resolved, err := filepath.EvalSymlinks(cand); err == nil && pathWithinRoot(resolved, canonRoot) {
+			return resolved, false, true
 		}
 	}
-	data, err := fs.ReadFile(DefaultBuiltinFS(), filepath.ToSlash(filepath.Join("visual-reviewer", relScript)))
+	if acornName == "" {
+		return "", false, false
+	}
+	data, err := fs.ReadFile(DefaultBuiltinFS(), filepath.ToSlash(filepath.Join(acornName, cleanRel)))
 	if err != nil {
 		return "", false, false
 	}
@@ -986,43 +890,22 @@ func parseJSONCommandFindings(out []byte) ([]VerifierFinding, bool) {
 	}
 	outFindings := make([]VerifierFinding, 0, len(payload.Findings))
 	for _, f := range payload.Findings {
-		sev := SeverityBlocking
-		if strings.EqualFold(f.Severity, "advisory") {
-			sev = SeverityAdvisory
-		}
-		ln := f.Line
-		if ln < 1 {
-			ln = 1
-		}
-		outFindings = append(outFindings, VerifierFinding{Severity: sev, File: f.File, Line: ln, Rule: f.Rule, Message: f.Message})
+		outFindings = append(outFindings, VerifierFinding{
+			Severity: normaliseSeverity(f.Severity), File: f.File, Line: maxInt(f.Line, 1), Rule: f.Rule, Message: f.Message,
+		})
 	}
 	return outFindings, true
-}
-
-func isMissingNodeModuleErr(out []byte) bool {
-	s := string(out)
-	return strings.Contains(s, "ERR_MODULE_NOT_FOUND") || strings.Contains(s, "Cannot find package") || strings.Contains(s, "Cannot find module")
-}
-
-func isSelfAcornCheck(cmd Layer1Command) bool {
-	return cmd.Command == "bsq" && len(cmd.Args) >= 2 && cmd.Args[0] == "acorn" && cmd.Args[1] == "check"
 }
 
 // --- Shared Helpers ---
 
 func matchAnyGlob(path string, globs []string) bool {
 	for _, g := range globs {
-		if globMatch(g, path) {
+		if matchSegments(strings.Split(filepath.ToSlash(g), "/"), strings.Split(filepath.ToSlash(path), "/")) {
 			return true
 		}
 	}
 	return false
-}
-
-func globMatch(pattern, path string) bool {
-	patSegs := strings.Split(filepath.ToSlash(pattern), "/")
-	pathSegs := strings.Split(filepath.ToSlash(path), "/")
-	return matchSegments(patSegs, pathSegs)
 }
 
 func matchSegments(pat, path []string) bool {
@@ -1041,17 +924,15 @@ func matchSegments(pat, path []string) bool {
 		if len(path) == 0 {
 			return false
 		}
-		ok, err := filepath.Match(pat[0], path[0])
-		if err != nil || !ok {
+		if ok, err := filepath.Match(pat[0], path[0]); err != nil || !ok {
 			return false
 		}
-		pat = pat[1:]
-		path = path[1:]
+		pat, path = pat[1:], path[1:]
 	}
 	return len(path) == 0
 }
 
-func ruleMessage(rule VerifierRule, fallback string) string {
+func ruleMsg(rule VerifierRule, fallback string) string {
 	if rule.Message != "" {
 		return rule.Message
 	}
@@ -1067,29 +948,14 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-func lastNonEmptySubmatch(groups []string) string {
-	for i := len(groups) - 1; i >= 0; i-- {
-		if strings.TrimSpace(groups[i]) != "" {
-			return groups[i]
-		}
-	}
-	return ""
-}
-
 func isPlaceholderVal(val string) bool {
 	v := strings.TrimSpace(val)
-	if v == "" {
+	if v == "" || strings.Contains(v, "${") || strings.HasPrefix(v, "$") || (strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">")) {
 		return true
 	}
 	lower := strings.ToLower(v)
 	switch lower {
 	case "null", "true", "false", "none", "redacted", "example", "changeme", "todo":
-		return true
-	}
-	if strings.Contains(v, "${{") || strings.Contains(v, "${") || strings.HasPrefix(v, "$") {
-		return true
-	}
-	if strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">") {
 		return true
 	}
 	for _, p := range []string{"var.", "local.", "data.", "secrets.", "arn:", "ssm:", "secretsmanager:"} {
@@ -1103,25 +969,19 @@ func isPlaceholderVal(val string) bool {
 func stripHTMLCommentsKeepLines(s string) string {
 	var out strings.Builder
 	out.Grow(len(s))
-	i := 0
-	for i < len(s) {
+	for i := 0; i < len(s); {
 		if strings.HasPrefix(s[i:], "<!--") {
 			end := strings.Index(s[i+4:], "-->")
-			if end == -1 {
-				for j := i; j < len(s); j++ {
-					if s[j] == '\n' {
-						out.WriteByte('\n')
-					}
-				}
-				break
+			stop := len(s)
+			if end != -1 {
+				stop = i + 4 + end + 3
 			}
-			chunk := s[i : i+4+end+3]
-			for j := 0; j < len(chunk); j++ {
-				if chunk[j] == '\n' {
+			for j := i; j < stop; j++ {
+				if s[j] == '\n' {
 					out.WriteByte('\n')
 				}
 			}
-			i += 4 + end + 3
+			i = stop
 			continue
 		}
 		out.WriteByte(s[i])
@@ -1158,14 +1018,10 @@ func parseGenericFrontmatter(content string) (map[string]string, map[string][]st
 		return nil, nil, nil, "", true, fmt.Errorf("unclosed frontmatter")
 	}
 
-	scalars := make(map[string]string)
-	lists := make(map[string][]string)
-	fieldLines := make(map[string]int)
-	delim := ":"
-	if !isYAML {
-		delim = "="
-	}
+	scalars, lists, fieldLines := make(map[string]string), make(map[string][]string), make(map[string]int)
+	delim := map[bool]string{true: ":", false: "="}[isYAML]
 	curListKey := ""
+
 	for i := startIdx + 1; i < endIdx; i++ {
 		rawLine := lines[i]
 		trimmed := strings.TrimSpace(rawLine)
@@ -1174,8 +1030,7 @@ func parseGenericFrontmatter(content string) (map[string]string, map[string][]st
 		}
 		if isYAML && strings.HasPrefix(trimmed, "-") && (len(trimmed) == 1 || trimmed[1] == ' ' || trimmed[1] == '\t') {
 			if curListKey != "" {
-				item := unquoteScalar(strings.TrimSpace(trimmed[1:]))
-				if item != "" {
+				if item := unquoteScalar(strings.TrimSpace(trimmed[1:])); item != "" {
 					lists[curListKey] = append(lists[curListKey], item)
 				}
 			}
@@ -1200,7 +1055,10 @@ func parseGenericFrontmatter(content string) (map[string]string, map[string][]st
 			lists[key] = parseInlineList(valRaw)
 			continue
 		}
-		scalars[key] = stripInlineComment(valRaw)
+		if idx := strings.Index(valRaw, " #"); idx >= 0 && !strings.HasPrefix(valRaw, `"`) && !strings.HasPrefix(valRaw, `'`) {
+			valRaw = strings.TrimSpace(valRaw[:idx])
+		}
+		scalars[key] = unquoteScalar(valRaw)
 	}
 	body := ""
 	if endIdx+1 < len(lines) {
@@ -1235,17 +1093,6 @@ func unquoteScalar(s string) string {
 	return s
 }
 
-func stripInlineComment(val string) string {
-	val = strings.TrimSpace(val)
-	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-		return val[1 : len(val)-1]
-	}
-	if idx := strings.Index(val, " #"); idx >= 0 {
-		val = strings.TrimSpace(val[:idx])
-	}
-	return unquoteScalar(val)
-}
-
 func parseInlineList(raw string) []string {
 	inner := strings.TrimSpace(raw[1 : len(raw)-1])
 	if inner == "" {
@@ -1266,29 +1113,19 @@ func parseInlineList(raw string) []string {
 		}
 		if ch == '"' || ch == '\'' {
 			quote = ch
-			continue
-		}
-		if ch == ',' {
+		} else if ch == ',' {
 			if t := strings.TrimSpace(cur.String()); t != "" {
 				items = append(items, t)
 			}
 			cur.Reset()
-			continue
+		} else {
+			cur.WriteByte(ch)
 		}
-		cur.WriteByte(ch)
 	}
 	if t := strings.TrimSpace(cur.String()); t != "" {
 		items = append(items, t)
 	}
 	return items
-}
-
-func expectedIDPrefix(baseName string) string {
-	parts := strings.SplitN(baseName, "-", 3)
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "-" + parts[1]
 }
 
 var flexDateLayouts = []string{
@@ -1306,24 +1143,18 @@ func isValidFlexDate(s string) bool {
 	return false
 }
 
-// --- Markdown, Mermaid, HTML, Anchor & Link Helpers ---
+// --- Path Containment, Code Anchors & Mermaid ---
 
 var (
-	mdInlineCodeRe   = regexp.MustCompile("`[^`]*`")
-	mdLinkRe         = regexp.MustCompile(`!?\[[^\]]*\]\(([^)]+)\)`)
-	vBacktickAncRe   = regexp.MustCompile("`([^`\\s]+?):(\\d+)(?:-(\\d+))?`")
-	vMarkdownAncRe   = regexp.MustCompile(`\[[^\]]*\]\(([^()\s]+?)#L(\d+)(?:-L?(\d+))?\)`)
-	vPlainAncRe      = regexp.MustCompile(`([^\s` + "`" + `"'\(\)\[\],;<>]+?):(\d+)(?:-(\d+))?`)
-	vMermaidSeqRe    = regexp.MustCompile(`^(?:loop|alt|opt|par|critical|break|rect|box)\b`)
-	vMermaidEmptyRe  = regexp.MustCompile(`(?:-->|---|-.->|-.-|==>|===|-->>|->>)\|\s*\|`)
-	vSecHeadingRe    = regexp.MustCompile(`^(?:\d+[.)]\s*)?(.+?)\s*:?\s*$`)
-	vHTMLTagRe       = regexp.MustCompile(`(?is)<(/?)([a-z][a-z0-9]*)([^>]*)>`)
-	vHTMLAttrRe      = regexp.MustCompile(`(?is)\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
-	vValidMermaidHdr = map[string]bool{
+	vBacktickAncRe  = regexp.MustCompile("`([^`\\s]+?):(\\d+)(?:-(\\d+))?`")
+	vMarkdownAncRe  = regexp.MustCompile(`\[[^\]]*\]\(([^()\s]+?)#L(\d+)(?:-L?(\d+))?\)`)
+	vPlainAncRe     = regexp.MustCompile(`([^\s` + "`" + `"'\(\)\[\],;<>]+?):(\d+)(?:-(\d+))?`)
+	vMermaidSeqRe   = regexp.MustCompile(`^(?:loop|alt|opt|par|critical|break|rect|box)\b`)
+	vMermaidEmptyRe = regexp.MustCompile(`(?:-->|---|-.->|-.-|==>|===|-->>|->>)\|\s*\|`)
+	vValidMermaid   = map[string]bool{
 		"flowchart": true, "graph": true, "sequencediagram": true,
 		"statediagram-v2": true, "statediagram": true, "classdiagram": true,
-		"erdiagram": true, "c4context": true, "c4container": true,
-		"c4component": true, "c4deployment": true,
+		"erdiagram": true, "c4context": true, "c4container": true, "c4component": true, "c4deployment": true,
 	}
 	vKnownExts = map[string]bool{
 		".go": true, ".py": true, ".js": true, ".ts": true, ".tsx": true, ".jsx": true,
@@ -1380,7 +1211,7 @@ func extractCodeAnchors(line string, includePlain bool) []vAnchor {
 }
 
 func (vc *verifierContext) verifyCodeAnchor(a vAnchor) string {
-	resolved, msg := verifyRepoFile(a.path, vc.canonWorkdir)
+	resolved, msg := resolveRelTarget(vc.canonWorkdir, vc.canonWorkdir, a.path, true)
 	if msg != "" {
 		return msg
 	}
@@ -1399,119 +1230,64 @@ func (vc *verifierContext) verifyCodeAnchor(a vAnchor) string {
 	if a.start < 1 || a.start > lc {
 		return fmt.Sprintf("code anchor %s:%d out of bounds (file has %d lines)", a.path, a.start, lc)
 	}
-	if a.end > 0 {
-		if a.end < a.start {
-			return fmt.Sprintf("code anchor %s:%d-%d has inverted line range", a.path, a.start, a.end)
-		}
-		if a.end > lc {
-			return fmt.Sprintf("code anchor %s:%d-%d out of bounds (file has %d lines)", a.path, a.start, a.end, lc)
-		}
+	if a.end > 0 && (a.end < a.start || a.end > lc) {
+		return fmt.Sprintf("code anchor %s:%d-%d invalid or out of bounds (file has %d lines)", a.path, a.start, a.end, lc)
 	}
 	return ""
 }
 
-func verifyRepoFile(rawPath, canonWorkdir string) (string, string) {
-	if strings.HasPrefix(rawPath, "/") || filepath.IsAbs(rawPath) {
-		return "", fmt.Sprintf("code anchor %q must be a repo-relative path", rawPath)
-	}
-	cleanRel := filepath.Clean(filepath.FromSlash(rawPath))
-	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
-		return "", fmt.Sprintf("code anchor %q escapes repository root", rawPath)
-	}
-	target := filepath.Join(canonWorkdir, cleanRel)
-	info, err := os.Lstat(target)
-	if err != nil {
-		return "", fmt.Sprintf("code anchor %q references missing file", rawPath)
-	}
-	resolved, err := filepath.EvalSymlinks(target)
-	if err != nil || !pathWithinRoot(resolved, canonWorkdir) {
-		return "", fmt.Sprintf("code anchor %q escapes repository root via symlink", rawPath)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		if info, err = os.Stat(resolved); err != nil {
-			return "", fmt.Sprintf("code anchor %q cannot be stated", rawPath)
-		}
-	}
-	if info.IsDir() {
-		return "", fmt.Sprintf("code anchor %q references a directory, not a file", rawPath)
-	}
-	return resolved, ""
-}
-
-func checkRelLink(canonWorkdir, fileDir, rawTarget string) string {
+// resolveRelTarget resolves a link or code-anchor path against baseDir (or canonWorkdir for
+// root-relative paths) and enforces canonical symlink containment within canonWorkdir.
+func resolveRelTarget(canonWorkdir, baseDir, rawTarget string, requireRegularFile bool) (string, string) {
 	t := strings.TrimSpace(rawTarget)
-	if strings.HasPrefix(t, "<") {
-		if end := strings.Index(t, ">"); end > 1 {
-			t = strings.TrimSpace(t[1:end])
+	if !requireRegularFile {
+		if strings.HasPrefix(t, "<") {
+			if end := strings.Index(t, ">"); end > 1 {
+				t = strings.TrimSpace(t[1:end])
+			}
+		} else if idx := strings.IndexAny(t, " \t"); idx > 0 {
+			t = t[:idx]
 		}
-	} else if idx := strings.IndexAny(t, " \t"); idx > 0 {
-		t = t[:idx]
-	}
-	t = strings.Trim(t, "<>")
-	if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
-		return ""
-	}
-	lower := strings.ToLower(t)
-	for _, s := range []string{"http://", "https://", "mailto:", "tel:", "data:", "blob:", "javascript:"} {
-		if strings.HasPrefix(lower, s) {
-			return ""
+		t = strings.Trim(t, "<>")
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") {
+			return "", ""
 		}
+		lower := strings.ToLower(t)
+		for _, s := range []string{"http://", "https://", "mailto:", "tel:", "data:", "blob:", "javascript:"} {
+			if strings.HasPrefix(lower, s) {
+				return "", ""
+			}
+		}
+		if idx := strings.IndexAny(t, "?#"); idx >= 0 {
+			if t = strings.TrimSpace(t[:idx]); t == "" {
+				return "", ""
+			}
+		}
+	} else if strings.HasPrefix(t, "/") || filepath.IsAbs(t) {
+		return "", fmt.Sprintf("code anchor %q must be a repo-relative path", rawTarget)
 	}
-	if idx := strings.IndexAny(t, "?#"); idx >= 0 {
-		t = t[:idx]
-	}
-	if t = strings.TrimSpace(t); t == "" {
-		return ""
-	}
-	cand := filepath.Join(fileDir, filepath.FromSlash(t))
-	if strings.HasPrefix(t, "/") {
+
+	cand := filepath.Join(baseDir, filepath.FromSlash(t))
+	if !requireRegularFile && strings.HasPrefix(t, "/") {
 		cand = filepath.Join(canonWorkdir, filepath.FromSlash(strings.TrimPrefix(t, "/")))
 	}
 	cand = filepath.Clean(cand)
 	if !pathWithinRoot(cand, canonWorkdir) {
-		return fmt.Sprintf("relative link %q escapes repository root", rawTarget)
+		return "", fmt.Sprintf("path %q escapes repository root", rawTarget)
 	}
 	resolved, err := filepath.EvalSymlinks(cand)
 	if err != nil {
-		return fmt.Sprintf("broken relative link %q", rawTarget)
+		return "", fmt.Sprintf("broken target %q", rawTarget)
 	}
 	if !pathWithinRoot(resolved, canonWorkdir) {
-		return fmt.Sprintf("relative link %q escapes repository root via symlink", rawTarget)
+		return "", fmt.Sprintf("path %q escapes repository root via symlink", rawTarget)
 	}
-	return ""
-}
-
-func checkHTMLHygiene(vc *verifierContext, file, content string, rule VerifierRule, sev VerifierSeverity) []VerifierFinding {
-	stripped := stripHTMLCommentsKeepLines(content)
-	var findings []VerifierFinding
-	fileDir := filepath.Dir(filepath.Join(vc.canonWorkdir, filepath.FromSlash(file)))
-	prevLvl := 0
-
-	for _, loc := range vHTMLTagRe.FindAllStringSubmatchIndex(stripped, -1) {
-		lineNo := 1 + strings.Count(stripped[:loc[0]], "\n")
-		isEnd := loc[2] != loc[3]
-		tag := strings.ToLower(stripped[loc[4]:loc[5]])
-		attrs := stripped[loc[6]:loc[7]]
-		if isEnd {
-			continue
-		}
-		if rule.CheckHeadingOrder && len(tag) == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6' {
-			lvl := int(tag[1] - '0')
-			if prevLvl > 0 && lvl > prevLvl+1 {
-				findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: lineNo, Rule: rule.Name, Message: fmt.Sprintf("heading level skipped from <h%d> to <h%d>", prevLvl, lvl)})
-			}
-			prevLvl = lvl
-		}
-		if rule.CheckHTMLLinks && (tag == "a" || tag == "img" || tag == "link" || tag == "script" || tag == "source") {
-			for _, am := range vHTMLAttrRe.FindAllStringSubmatch(attrs, -1) {
-				val := lastNonEmptySubmatch(am[2:])
-				if msg := checkRelLink(vc.canonWorkdir, fileDir, val); msg != "" {
-					findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: lineNo, Rule: rule.Name, Message: msg})
-				}
-			}
+	if requireRegularFile {
+		if info, err := os.Stat(resolved); err != nil || info.IsDir() {
+			return "", fmt.Sprintf("code anchor %q is not a regular file", rawTarget)
 		}
 	}
-	return findings
+	return resolved, ""
 }
 
 func checkMermaidContent(relFile string, baseLine int, content, ruleName string, sev VerifierSeverity) []VerifierFinding {
@@ -1521,43 +1297,33 @@ func checkMermaidContent(relFile string, baseLine int, content, ruleName string,
 		start++
 	}
 	if start < len(lines) && strings.TrimSpace(lines[start]) == "---" {
-		endFM := -1
-		for i := start + 1; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) == "---" {
-				endFM = i
-				break
-			}
+		start++
+		for start < len(lines) && strings.TrimSpace(lines[start]) != "---" {
+			start++
 		}
-		if endFM == -1 {
-			return []VerifierFinding{{Severity: sev, File: relFile, Line: baseLine + start, Rule: ruleName, Message: "unclosed Mermaid YAML frontmatter"}}
+		if start >= len(lines) {
+			return []VerifierFinding{{Severity: sev, File: relFile, Line: baseLine, Rule: ruleName, Message: "unclosed Mermaid YAML frontmatter"}}
 		}
-		start = endFM + 1
+		start++
 	}
 	hdrIdx, hdrKind := -1, ""
 	for i := start; i < len(lines); i++ {
-		t := strings.TrimSpace(lines[i])
-		if t == "" || strings.HasPrefix(t, "%%") {
-			continue
+		if t := strings.TrimSpace(lines[i]); t != "" && !strings.HasPrefix(t, "%%") {
+			hdrKind = strings.ToLower(strings.Fields(t)[0])
+			hdrIdx = i
+			break
 		}
-		hdrKind = strings.ToLower(strings.Fields(t)[0])
-		hdrIdx = i
-		break
 	}
-	if hdrIdx == -1 {
-		return []VerifierFinding{{Severity: sev, File: relFile, Line: baseLine, Rule: ruleName, Message: "Mermaid diagram is empty"}}
-	}
-	if !vValidMermaidHdr[hdrKind] {
-		return []VerifierFinding{{Severity: sev, File: relFile, Line: baseLine + hdrIdx, Rule: ruleName, Message: fmt.Sprintf("invalid Mermaid diagram header %q", hdrKind)}}
+	if hdrIdx == -1 || !vValidMermaid[hdrKind] {
+		return []VerifierFinding{{Severity: sev, File: relFile, Line: baseLine + maxInt(hdrIdx, 0), Rule: ruleName, Message: fmt.Sprintf("missing or invalid Mermaid diagram header %q", hdrKind)}}
 	}
 	var findings []VerifierFinding
 	var blockStack []int
 	bodyLines := 0
-	isFlow := hdrKind == "flowchart" || hdrKind == "graph"
-	isSeq := hdrKind == "sequencediagram"
+	isFlow, isSeq := hdrKind == "flowchart" || hdrKind == "graph", hdrKind == "sequencediagram"
 
 	for i := hdrIdx + 1; i < len(lines); i++ {
-		ln := baseLine + i
-		t := strings.TrimSpace(lines[i])
+		ln, t := baseLine+i, strings.TrimSpace(lines[i])
 		if t == "" || strings.HasPrefix(t, "%%") {
 			continue
 		}
@@ -1566,32 +1332,17 @@ func checkMermaidContent(relFile string, baseLine int, content, ruleName string,
 		if s == "" {
 			continue
 		}
-		if hasOddQuotes(s) {
-			findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: "unclosed double quote in Mermaid statement"})
+		if msg := checkMermaidQuotesAndBrackets(s, isFlow); msg != "" {
+			findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: msg})
 		}
 		lower := strings.ToLower(s)
-		if isFlow {
-			if msg := checkMermaidBrackets(s); msg != "" {
-				findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: msg})
-			}
-			if lower == "subgraph" || strings.HasPrefix(lower, "subgraph ") {
-				blockStack = append(blockStack, ln)
-			} else if lower == "end" {
-				if len(blockStack) == 0 {
-					findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: `unmatched "end" without opening "subgraph"`})
-				} else {
-					blockStack = blockStack[:len(blockStack)-1]
-				}
-			}
-		} else if isSeq {
-			if vMermaidSeqRe.MatchString(lower) {
-				blockStack = append(blockStack, ln)
-			} else if lower == "end" {
-				if len(blockStack) == 0 {
-					findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: `unmatched "end" without opening sequence block`})
-				} else {
-					blockStack = blockStack[:len(blockStack)-1]
-				}
+		if (isFlow && (lower == "subgraph" || strings.HasPrefix(lower, "subgraph "))) || (isSeq && vMermaidSeqRe.MatchString(lower)) {
+			blockStack = append(blockStack, ln)
+		} else if (isFlow || isSeq) && lower == "end" {
+			if len(blockStack) == 0 {
+				findings = append(findings, VerifierFinding{Severity: sev, File: relFile, Line: ln, Rule: ruleName, Message: `unmatched "end" in Mermaid block`})
+			} else {
+				blockStack = blockStack[:len(blockStack)-1]
 			}
 		}
 		if vMermaidEmptyRe.MatchString(s) {
@@ -1620,25 +1371,14 @@ func stripMermaidCmt(line string) string {
 	for i := 0; i < len(line); i++ {
 		if line[i] == '"' && (i == 0 || line[i-1] != '\\') {
 			inQ = !inQ
-		}
-		if !inQ && i+1 < len(line) && line[i] == '%' && line[i+1] == '%' {
+		} else if !inQ && i+1 < len(line) && line[i] == '%' && line[i+1] == '%' {
 			return strings.TrimSpace(line[:i])
 		}
 	}
 	return strings.TrimSpace(line)
 }
 
-func hasOddQuotes(line string) bool {
-	inQ := false
-	for i := 0; i < len(line); i++ {
-		if line[i] == '"' && (i == 0 || line[i-1] != '\\') {
-			inQ = !inQ
-		}
-	}
-	return inQ
-}
-
-func checkMermaidBrackets(line string) string {
+func checkMermaidQuotesAndBrackets(line string, checkBrackets bool) string {
 	var stack []rune
 	inQ := false
 	for i, r := range line {
@@ -1646,7 +1386,7 @@ func checkMermaidBrackets(line string) string {
 			inQ = !inQ
 			continue
 		}
-		if inQ {
+		if inQ || !checkBrackets {
 			continue
 		}
 		switch r {
@@ -1662,6 +1402,9 @@ func checkMermaidBrackets(line string) string {
 			}
 			stack = stack[:len(stack)-1]
 		}
+	}
+	if inQ {
+		return "unclosed double quote in Mermaid statement"
 	}
 	if len(stack) > 0 {
 		return fmt.Sprintf("unclosed %q in Mermaid node", string(stack[len(stack)-1]))
@@ -1681,44 +1424,26 @@ func stripJSONC(src []byte) []byte {
 				inLine = false
 				out.WriteByte(c)
 			}
-			continue
-		}
-		if inBlock {
+		} else if inBlock {
 			if c == '*' && i+1 < len(src) && src[i+1] == '/' {
 				inBlock = false
 				i++
 			}
-			continue
-		}
-		if inStr {
+		} else if inStr {
 			out.WriteByte(c)
-			if esc {
-				esc = false
-			} else if c == '\\' {
-				esc = true
-			} else if c == '"' {
+			esc = !esc && c == '\\'
+			if !esc && c == '"' {
 				inStr = false
 			}
-			continue
-		}
-		if c == '"' {
+		} else if c == '"' {
 			inStr = true
 			out.WriteByte(c)
-			continue
+		} else if c == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*') {
+			inLine, inBlock = src[i+1] == '/', src[i+1] == '*'
+			i++
+		} else {
+			out.WriteByte(c)
 		}
-		if c == '/' && i+1 < len(src) {
-			if src[i+1] == '/' {
-				inLine = true
-				i++
-				continue
-			}
-			if src[i+1] == '*' {
-				inBlock = true
-				i++
-				continue
-			}
-		}
-		out.WriteByte(c)
 	}
 	return out.Bytes()
 }
@@ -1727,14 +1452,10 @@ func hasJSONDotPath(raw any, dotPath string) bool {
 	cur := raw
 	for _, seg := range strings.Split(dotPath, ".") {
 		m, ok := cur.(map[string]any)
-		if !ok {
+		if !ok || m[seg] == nil {
 			return false
 		}
-		val, exists := m[seg]
-		if !exists || val == nil {
-			return false
-		}
-		cur = val
+		cur = m[seg]
 	}
 	if s, ok := cur.(string); ok {
 		return strings.TrimSpace(s) != ""
@@ -1761,9 +1482,9 @@ func validateSARIFDoc(vc *verifierContext, file string, raw any, ruleName string
 			findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: fmt.Sprintf("SARIF runs[%d] must be an object", i)})
 			continue
 		}
-		toolObj, _ := runObj["tool"].(map[string]any)
-		drvObj, _ := toolObj["driver"].(map[string]any)
-		if name, _ := drvObj["name"].(string); strings.TrimSpace(name) == "" {
+		tool, _ := runObj["tool"].(map[string]any)
+		drv, _ := tool["driver"].(map[string]any)
+		if name, _ := drv["name"].(string); strings.TrimSpace(name) == "" {
 			findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: fmt.Sprintf("SARIF runs[%d].tool.driver.name must be non-empty", i)})
 		}
 		results, _ := runObj["results"].([]any)
@@ -1789,25 +1510,15 @@ func validateSARIFDoc(vc *verifierContext, file string, raw any, ruleName string
 					continue
 				}
 				reg, hasReg := phys["region"].(map[string]any)
-				if !hasReg {
-					if _, msg := verifyRepoFile(uri, vc.canonWorkdir); msg != "" {
-						findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: msg})
-					}
-					continue
-				}
 				sF, hasS := reg["startLine"].(float64)
 				eF, hasE := reg["endLine"].(float64)
-				if !hasS && !hasE {
-					if _, msg := verifyRepoFile(uri, vc.canonWorkdir); msg != "" {
+				if !hasReg || (!hasS && !hasE) {
+					if _, msg := resolveRelTarget(vc.canonWorkdir, vc.canonWorkdir, uri, true); msg != "" {
 						findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: msg})
 					}
-					continue
-				}
-				if !hasS {
+				} else if !hasS {
 					findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: "SARIF region.endLine requires startLine"})
-					continue
-				}
-				if msg := vc.verifyCodeAnchor(vAnchor{path: uri, start: int(sF), end: int(eF)}); msg != "" {
+				} else if msg := vc.verifyCodeAnchor(vAnchor{path: uri, start: int(sF), end: int(eF)}); msg != "" {
 					findings = append(findings, VerifierFinding{Severity: sev, File: file, Line: 1, Rule: ruleName, Message: msg})
 				}
 			}
@@ -1818,51 +1529,12 @@ func validateSARIFDoc(vc *verifierContext, file string, raw any, ruleName string
 
 // --- Misc Small Helpers ---
 
-func parseMarkdownATXHeading(trimmed string) (int, string, bool) {
-	if !strings.HasPrefix(trimmed, "#") {
-		return 0, "", false
-	}
-	lvl := 0
-	for lvl < len(trimmed) && lvl < 7 && trimmed[lvl] == '#' {
-		lvl++
-	}
-	if lvl == 0 || lvl > 6 {
-		return 0, "", false
-	}
-	rest := trimmed[lvl:]
-	if rest != "" && !unicode.IsSpace(rune(rest[0])) {
-		return 0, "", false
-	}
-	text := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest), "#"))
-	return lvl, text, true
-}
-
 func normaliseSectionKey(h string) string {
 	t := strings.TrimSpace(h)
 	if m := vSecHeadingRe.FindStringSubmatch(t); len(m) == 2 {
 		t = m[1]
 	}
 	return strings.Join(strings.Fields(strings.ToLower(t)), " ")
-}
-
-func countLeadingByte(s string, b byte) int {
-	n := 0
-	for n < len(s) && s[n] == b {
-		n++
-	}
-	return n
-}
-
-func isClosingCharFence(trimmed string, ch byte, min int) bool {
-	if len(trimmed) < min {
-		return false
-	}
-	for i := 0; i < len(trimmed); i++ {
-		if trimmed[i] != ch {
-			return false
-		}
-	}
-	return true
 }
 
 func hasNonEmptyStr(items []string) bool {

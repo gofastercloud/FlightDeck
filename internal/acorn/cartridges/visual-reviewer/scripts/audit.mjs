@@ -203,41 +203,44 @@ const browser = await chromium.launch({ headless: true });
 try {
   for (const [vpName, width, height] of VIEWPORTS) {
     const context = await browser.newContext({ viewport: { width, height } });
-    const page = context.newPage ? await context.newPage() : null;
-    const consoleErrors = [];
-    const pageErrors = [];
-    const httpErrors = [];
+    try {
+      const page = await context.newPage();
+      if (!page) continue;
+      const consoleErrors = [];
+      const pageErrors = [];
+      const httpErrors = [];
 
-    page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
-    });
-    page.on('pageerror', (err) => pageErrors.push(String(err)));
-    page.on('response', (resp) => {
-      if (resp.status() >= 400) httpErrors.push(`${resp.status()} ${resp.url()}`);
-    });
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (err) => pageErrors.push(String(err)));
+      page.on('response', (resp) => {
+        if (resp.status() >= 400) httpErrors.push(`${resp.status()} ${resp.url()}`);
+      });
 
-    await page.goto(url, { waitUntil: 'networkidle', timeout: 20000 });
-    if (outDir) {
-      fs.mkdirSync(outDir, { recursive: true });
-      const shotPath = path.join(outDir, `${vpName}.png`);
-      await page.screenshot({ path: shotPath, fullPage: true });
-      artifacts.push(shotPath);
+      await page.goto(url, { waitUntil: 'networkidle', timeout: 20000 });
+      if (outDir) {
+        fs.mkdirSync(outDir, { recursive: true });
+        const shotPath = path.join(outDir, `${vpName}.png`);
+        await page.screenshot({ path: shotPath, fullPage: true });
+        artifacts.push(shotPath);
+      }
+
+      const domFindings = await page.evaluate(domAudit, vpName);
+      findings.push(...domFindings);
+
+      for (const msg of consoleErrors.slice(0, 5)) {
+        findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'console-error', viewport: vpName, message: `console error: ${msg}` });
+      }
+      for (const msg of pageErrors.slice(0, 5)) {
+        findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'page-error', viewport: vpName, message: `uncaught pageerror: ${msg}` });
+      }
+      for (const msg of httpErrors.slice(0, 5)) {
+        findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'http-error', viewport: vpName, message: `failed HTTP response: ${msg}` });
+      }
+    } finally {
+      await context.close();
     }
-
-    const domFindings = await page.evaluate(domAudit, vpName);
-    findings.push(...domFindings);
-
-    for (const msg of consoleErrors.slice(0, 5)) {
-      findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'console-error', viewport: vpName, message: `console error: ${msg}` });
-    }
-    for (const msg of pageErrors.slice(0, 5)) {
-      findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'page-error', viewport: vpName, message: `uncaught pageerror: ${msg}` });
-    }
-    for (const msg of httpErrors.slice(0, 5)) {
-      findings.push({ severity: 'BLOCKING', file: vpName, line: 1, rule: 'http-error', viewport: vpName, message: `failed HTTP response: ${msg}` });
-    }
-
-    await context.close();
   }
 } finally {
   await browser.close();

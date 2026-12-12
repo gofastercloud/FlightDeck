@@ -83,7 +83,30 @@
           "risk_level": ["low", "medium", "high", "critical"]
         },
         "date_fields": ["date"],
-        "check_backfill": true,
+        "conditional_rules": [
+          {
+            "when_field": "source",
+            "when_value": "backfill",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "inferred": ["true"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          },
+          {
+            "when_field": "inferred",
+            "when_value": "true",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "source": ["backfill"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          }
+        ],
         "check_evidence_anchors": true,
         "check_code_anchors": true
       },
@@ -103,7 +126,30 @@
           "risk_level": ["low", "medium", "high", "critical"]
         },
         "date_fields": ["date"],
-        "check_backfill": true,
+        "conditional_rules": [
+          {
+            "when_field": "source",
+            "when_value": "backfill",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "inferred": ["true"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          },
+          {
+            "when_field": "inferred",
+            "when_value": "true",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "source": ["backfill"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          }
+        ],
         "check_evidence_anchors": true,
         "check_code_anchors": true
       },
@@ -123,7 +169,30 @@
           "risk_level": ["low", "medium", "high", "critical"]
         },
         "date_fields": ["date"],
-        "check_backfill": true,
+        "conditional_rules": [
+          {
+            "when_field": "source",
+            "when_value": "backfill",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "inferred": ["true"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          },
+          {
+            "when_field": "inferred",
+            "when_value": "true",
+            "require_fields": ["source", "inferred", "confidence", "status"],
+            "non_empty_list_fields": ["evidence"],
+            "enums": {
+              "source": ["backfill"],
+              "confidence": ["high", "medium", "low"],
+              "status": ["proposed"]
+            }
+          }
+        ],
         "check_evidence_anchors": true,
         "check_code_anchors": true
       }

@@ -172,11 +172,12 @@ func TestRunVerifierCommandCheckAndAuditScript(t *testing.T) {
 	// Missing binary with skip_if_missing -> graceful skip.
 	cfg := VerifyConfig{
 		Rules: []VerifierRule{
-			{Name: "pw", Type: "command_check", Command: "node", Args: []string{"scripts/audit.mjs"}, RequiresPreview: true, Optional: true, SkipIfMissing: true},
+			{Name: "pw", Type: "command_check", Command: "node", Args: []string{"scripts/audit.mjs"}, WhenAnyPathExists: []string{"site/index.html"}, RequiresPreview: true, Optional: true, SkipIfMissing: true},
 		},
 	}
 	rep, err := RunVerifier(tmp, cfg, VerifierOptions{
-		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+		AcornName: "visual-reviewer",
+		LookPath:  func(string) (string, error) { return "", errors.New("not found") },
 	})
 	if err != nil || !rep.Passed || len(rep.SkippedCommands) != 1 {
 		t.Fatalf("expected graceful skip when node missing, got rep=%+v err=%v", rep, err)
@@ -184,7 +185,8 @@ func TestRunVerifierCommandCheckAndAuditScript(t *testing.T) {
 
 	// JSON findings returned by audit.mjs via mocked CommandRunner.
 	rep, err = RunVerifier(tmp, cfg, VerifierOptions{
-		LookPath: func(bin string) (string, error) { return "/usr/bin/" + bin, nil },
+		AcornName: "visual-reviewer",
+		LookPath:  func(bin string) (string, error) { return "/usr/bin/" + bin, nil },
 		CommandRunner: func(ctx context.Context, dir, bin string, args ...string) ([]byte, error) {
 			if len(args) == 0 || !strings.HasSuffix(args[0], ".mjs") {
 				t.Errorf("expected materialized .mjs script arg, got %v", args)

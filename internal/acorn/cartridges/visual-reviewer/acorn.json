@@ -62,13 +62,14 @@
         "name": "visual-html-assets",
         "type": "markdown_hygiene",
         "globs": ["**/*.html", "**/*.htm"],
-        "check_html_links": true
+        "check_relative_links": true
       },
       {
         "name": "playwright-audit",
         "type": "command_check",
         "command": "node",
         "args": ["scripts/audit.mjs"],
+        "when_any_path_exists": ["site/index.html"],
         "requires_preview": true,
         "optional": true,
         "skip_if_missing": true,

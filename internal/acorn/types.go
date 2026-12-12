@@ -89,6 +89,7 @@ type VerifierReport struct {
 type VerifierOptions struct {
 	SkipCommands   bool
 	IncludeRootDir bool
+	AcornName      string
 	PreviewURL     string
 	PreviewCmd     string
 	OutDir         string
@@ -96,6 +97,15 @@ type VerifierOptions struct {
 	LookPath       func(string) (string, error)
 	CommandRunner  func(ctx context.Context, dir, bin string, args ...string) ([]byte, error)
 	CommandTimeout time.Duration
+}
+
+// FrontmatterCondition enforces extra frontmatter constraints when a trigger field matches.
+type FrontmatterCondition struct {
+	WhenField          string              `json:"when_field"`
+	WhenValue          string              `json:"when_value,omitempty"`
+	RequireFields      []string            `json:"require_fields,omitempty"`
+	NonEmptyListFields []string            `json:"non_empty_list_fields,omitempty"`
+	Enums              map[string][]string `json:"enums,omitempty"`
 }
 
 // VerifierRule defines a single declarative verification rule inside VerifyConfig.
@@ -129,18 +139,18 @@ type VerifierRule struct {
 	WholeFile               bool     `json:"whole_file,omitempty"`
 
 	// frontmatter_schema
-	Required             bool                `json:"required,omitempty"`
-	FilenameRegex        string              `json:"filename_regex,omitempty"`
-	IgnoreFilenames      []string            `json:"ignore_filenames,omitempty"`
-	IDField              string              `json:"id_field,omitempty"`
-	IDPrefixFromFilename bool                `json:"id_prefix_from_filename,omitempty"`
-	RequiredFields       []string            `json:"required_fields,omitempty"`
-	NonEmptyListFields   []string            `json:"non_empty_list_fields,omitempty"`
-	Enums                map[string][]string `json:"enums,omitempty"`
-	DateFields           []string            `json:"date_fields,omitempty"`
-	AdvisoryTrueFields   []string            `json:"advisory_true_fields,omitempty"`
-	CheckBackfill        bool                `json:"check_backfill,omitempty"`
-	CheckEvidenceAnchors bool                `json:"check_evidence_anchors,omitempty"`
+	Required             bool                   `json:"required,omitempty"`
+	FilenameRegex        string                 `json:"filename_regex,omitempty"`
+	IgnoreFilenames      []string               `json:"ignore_filenames,omitempty"`
+	IDField              string                 `json:"id_field,omitempty"`
+	IDPrefixFromFilename bool                   `json:"id_prefix_from_filename,omitempty"`
+	RequiredFields       []string               `json:"required_fields,omitempty"`
+	NonEmptyListFields   []string               `json:"non_empty_list_fields,omitempty"`
+	Enums                map[string][]string    `json:"enums,omitempty"`
+	DateFields           []string               `json:"date_fields,omitempty"`
+	AdvisoryTrueFields   []string               `json:"advisory_true_fields,omitempty"`
+	ConditionalRules     []FrontmatterCondition `json:"conditional_rules,omitempty"`
+	CheckEvidenceAnchors bool                   `json:"check_evidence_anchors,omitempty"`
 
 	// markdown_hygiene
 	CheckFences         bool     `json:"check_fences,omitempty"`
@@ -149,7 +159,6 @@ type VerifierRule struct {
 	SingleH1            bool     `json:"single_h1,omitempty"`
 	CheckHeadingOrder   bool     `json:"check_heading_order,omitempty"`
 	CheckRelativeLinks  bool     `json:"check_relative_links,omitempty"`
-	CheckHTMLLinks      bool     `json:"check_html_links,omitempty"`
 	CheckCodeAnchors    bool     `json:"check_code_anchors,omitempty"`
 	IncludePlainAnchors bool     `json:"include_plain_anchors,omitempty"`
 	RequiredSections    []string `json:"required_sections,omitempty"`
@@ -161,14 +170,15 @@ type VerifierRule struct {
 	CheckSARIF    bool     `json:"check_sarif,omitempty"`
 
 	// command_check
-	Command         string   `json:"command,omitempty"`
-	Args            []string `json:"args,omitempty"`
-	Optional        bool     `json:"optional,omitempty"`
-	SkipIfMissing   bool     `json:"skip_if_missing,omitempty"`
-	TimeoutSeconds  int      `json:"timeout_seconds,omitempty"`
-	WhenPathExists  string   `json:"when_path_exists,omitempty"`
-	RequiresPreview bool     `json:"requires_preview,omitempty"`
-	ArgGlobs        []string `json:"arg_globs,omitempty"`
+	Command           string   `json:"command,omitempty"`
+	Args              []string `json:"args,omitempty"`
+	Optional          bool     `json:"optional,omitempty"`
+	SkipIfMissing     bool     `json:"skip_if_missing,omitempty"`
+	TimeoutSeconds    int      `json:"timeout_seconds,omitempty"`
+	WhenPathExists    string   `json:"when_path_exists,omitempty"`
+	WhenAnyPathExists []string `json:"when_any_path_exists,omitempty"`
+	RequiresPreview   bool     `json:"requires_preview,omitempty"`
+	ArgGlobs          []string `json:"arg_globs,omitempty"`
 }
 
 // VerifyConfig configures verification behaviour for an Acorn.
