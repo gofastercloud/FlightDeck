@@ -66,11 +66,7 @@ func ParseRSAPrivateKeyPEM(pemBytes []byte) (*rsa.PrivateKey, error) {
 	}
 	switch block.Type {
 	case "RSA PRIVATE KEY":
-		key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("parse PKCS#1 RSA private key: %w", err)
-		}
-		return key, nil
+		return x509.ParsePKCS1PrivateKey(block.Bytes)
 	case "PRIVATE KEY":
 		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if err != nil {
@@ -89,8 +85,7 @@ func ParseRSAPrivateKeyPEM(pemBytes []byte) (*rsa.PrivateKey, error) {
 // SignGHAppJWT signs a short-lived RS256 JWT for GitHub App authentication
 // with iat set 60s in the past and exp 9m in the future.
 func SignGHAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, error) {
-	appID = strings.TrimSpace(appID)
-	if appID == "" {
+	if appID = strings.TrimSpace(appID); appID == "" {
 		return "", errors.New("appID is required")
 	}
 	if key == nil {
@@ -99,21 +94,15 @@ func SignGHAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, err
 	if now.IsZero() {
 		now = time.Now()
 	}
-	headerJSON, err := json.Marshal(struct {
+	headerJSON, _ := json.Marshal(struct {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
 	}{"RS256", "JWT"})
-	if err != nil {
-		return "", fmt.Errorf("marshal JWT header: %w", err)
-	}
-	claimsJSON, err := json.Marshal(struct {
+	claimsJSON, _ := json.Marshal(struct {
 		Iat int64  `json:"iat"`
 		Exp int64  `json:"exp"`
 		Iss string `json:"iss"`
 	}{now.Add(-60 * time.Second).Unix(), now.Add(9 * time.Minute).Unix(), appID})
-	if err != nil {
-		return "", fmt.Errorf("marshal JWT claims: %w", err)
-	}
 	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." + base64.RawURLEncoding.EncodeToString(claimsJSON)
 	sum := sha256.Sum256([]byte(signingInput))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
@@ -129,11 +118,8 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 		ctx = context.Background()
 	}
 	appID, instID := strings.TrimSpace(cfg.AppID), strings.TrimSpace(cfg.InstallationID)
-	if appID == "" {
-		return GHInstallationToken{}, errors.New("AppID is required")
-	}
-	if instID == "" {
-		return GHInstallationToken{}, errors.New("InstallationID is required")
+	if appID == "" || instID == "" {
+		return GHInstallationToken{}, errors.New("AppID and InstallationID are required")
 	}
 	pemBytes, err := LoadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
@@ -164,10 +150,7 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 	}
 	setGHHeaders(httpReq, jwt, true)
 
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
-	}
+	client := cmp.Or(cfg.HTTPClient, &http.Client{Timeout: 15 * time.Second})
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return GHInstallationToken{}, fmt.Errorf("request installation token: %w", err)
@@ -203,11 +186,7 @@ func LoadGHAppPrivateKeyPEM(cfg GHAppConfig) ([]byte, error) {
 	if err := verifyStrict0600File(path, "private key"); err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read private key %s: %w", path, err)
-	}
-	return data, nil
+	return os.ReadFile(path)
 }
 
 func decodeGHInstallationToken(data []byte) (GHInstallationToken, error) {
@@ -413,7 +392,6 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	} else if sibling := filepath.Join(configDir, "github-app.pem"); fileExists(sibling) {
 		keyPath = sibling
 	}
-
 	if keyPath == "" {
 		return GHAppConfig{}, false, fmt.Errorf("GitHub App partially configured: missing private key (set %s or place 0600 github-app.pem in %s)", bsq.EnvGHAppPrivateKeyPath, configDir)
 	}
@@ -421,10 +399,7 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 		return GHAppConfig{}, false, err
 	}
 	return GHAppConfig{
-		AppID:          appID,
-		InstallationID: instID,
-		PrivateKeyPath: keyPath,
-		APIBaseURL:     strings.TrimRight(baseURL, "/"),
+		AppID: appID, InstallationID: instID, PrivateKeyPath: keyPath, APIBaseURL: strings.TrimRight(baseURL, "/"),
 	}, true, nil
 }
 
@@ -456,7 +431,7 @@ func loadSecureGHAppEnvFile(envPath string) (map[string]string, error) {
 	out := make(map[string]string)
 	for _, rawLine := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || line[0] == '#' {
 			continue
 		}
 		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {

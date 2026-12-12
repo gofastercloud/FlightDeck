@@ -144,16 +144,7 @@ func RunGHWrapper(ctx context.Context, opts GHExecOptions, args []string) (int, 
 	if err != nil {
 		return 1, err
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = opts.Stdin, opts.Stdout, opts.Stderr
-	if cmd.Stdin == nil {
-		cmd.Stdin = os.Stdin
-	}
-	if cmd.Stdout == nil {
-		cmd.Stdout = os.Stdout
-	}
-	if cmd.Stderr == nil {
-		cmd.Stderr = os.Stderr
-	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = cmp.Or(opts.Stdin, io.Reader(os.Stdin)), cmp.Or(opts.Stdout, io.Writer(os.Stdout)), cmp.Or(opts.Stderr, io.Writer(os.Stderr))
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

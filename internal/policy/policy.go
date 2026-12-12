@@ -184,11 +184,10 @@ func evalFileWrite(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 			return denyDecision("builder write requires a valid worktree grant")
 		}
 		for _, p := range act.Paths {
-			if isWithinScratchDir(p, req, home) {
-				continue
-			}
-			if err := checkBuilderWritePath(p, req, home); err != nil {
-				return denyDecision(err.Error())
+			if !isWithinScratchDir(p, req, home) {
+				if err := checkBuilderWritePath(p, req, home); err != nil {
+					return denyDecision(err.Error())
+				}
 			}
 		}
 		return allowDecision()
@@ -227,23 +226,21 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 		return denyDecision(fmt.Sprintf("opaque shell construct denied: %s", reason))
 	}
 
-	var checkRole func(ShellCommand) error
-	switch req.Role {
-	case RolePM:
-		checkRole = func(c ShellCommand) error { return checkPMOrCoSShell(c, true) }
-	case RoleCoS:
-		checkRole = func(c ShellCommand) error { return checkPMOrCoSShell(c, false) }
-	case RoleCritic:
-		checkRole = checkCriticShell
-	case RoleCTO:
-		checkRole = func(c ShellCommand) error { return checkCTOShell(c, req.MergePolicy) }
-	case RoleBuilder:
-		if req.Grant == nil {
-			return denyDecision("builder shell execution requires a valid worktree grant")
-		}
-		checkRole = func(c ShellCommand) error { return checkBuilderShell(c, req, home) }
-	default:
+	roleCheckers := map[string]func(ShellCommand) error{
+		RolePM:     func(c ShellCommand) error { return checkPMOrCoSShell(c, true) },
+		RoleCoS:    func(c ShellCommand) error { return checkPMOrCoSShell(c, false) },
+		RoleCritic: checkCriticShell,
+		RoleCTO:    func(c ShellCommand) error { return checkCTOShell(c, req.MergePolicy) },
+		RoleBuilder: func(c ShellCommand) error {
+			return checkBuilderShell(c, req, home)
+		},
+	}
+	checkRole, ok := roleCheckers[req.Role]
+	if !ok {
 		return denyDecision(fmt.Sprintf("unknown role %q cannot execute shell commands", req.Role))
+	}
+	if req.Role == RoleBuilder && req.Grant == nil {
+		return denyDecision("builder shell execution requires a valid worktree grant")
 	}
 
 	for _, cmd := range prog.AllCommands() {
@@ -711,15 +708,14 @@ func checkBuilderWritePath(raw string, req PolicyRequest, home string) error {
 	if _, ok := anyGlobMatches(req.Grant.AllowedGlobs, relSlash); !ok {
 		return fmt.Errorf("path %q does not match any allowed_globs", relSlash)
 	}
-	if req.AcornReadOnlyRepo {
-		if len(req.AcornAllowedWriteGlobs) == 0 {
-			return fmt.Errorf("path %q denied: acorn read_only_repo is enabled with no allowed_write_globs", relSlash)
-		}
+	if req.AcornReadOnlyRepo && len(req.AcornAllowedWriteGlobs) == 0 {
+		return fmt.Errorf("path %q denied: acorn read_only_repo is enabled with no allowed_write_globs", relSlash)
+	}
+	if len(req.AcornAllowedWriteGlobs) > 0 {
 		if _, ok := anyGlobMatches(req.AcornAllowedWriteGlobs, relSlash); !ok {
-			return fmt.Errorf("path %q denied: acorn read_only_repo restricts writes to allowed_write_globs", relSlash)
-		}
-	} else if len(req.AcornAllowedWriteGlobs) > 0 {
-		if _, ok := anyGlobMatches(req.AcornAllowedWriteGlobs, relSlash); !ok {
+			if req.AcornReadOnlyRepo {
+				return fmt.Errorf("path %q denied: acorn read_only_repo restricts writes to allowed_write_globs", relSlash)
+			}
 			return fmt.Errorf("path %q does not match any acorn allowed_write_globs", relSlash)
 		}
 	}
@@ -733,8 +729,6 @@ func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnv
 	target := resolveTargetPath(raw, req.Cwd, home)
 	slash := filepath.ToSlash(target)
 	base := path.Base(slash)
-
-	// Explicitly allow .env.bsq for read/source per RFC-001 Section 3.6.
 	if allowEnvBSQ && base == ".env.bsq" {
 		return false
 	}
@@ -750,10 +744,8 @@ func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnv
 			return true
 		}
 	}
-	if raw == "~/.config/gh/hosts.yml" || raw == "~/.netrc" {
-		return true
-	}
-	if req.GrantKeyPath != "" && target == resolveTargetPath(req.GrantKeyPath, req.Cwd, home) {
+	if raw == "~/.config/gh/hosts.yml" || raw == "~/.netrc" ||
+		(req.GrantKeyPath != "" && target == resolveTargetPath(req.GrantKeyPath, req.Cwd, home)) {
 		return true
 	}
 	stateBase := req.XDGStateHome
