@@ -140,6 +140,20 @@ func isJSONArgs(args []string) bool {
 	return false
 }
 
+// isTerminalWriter reports whether w is backed by a character device (TTY).
+// Overridden in tests to verify TTY vs non-TTY deprecation behaviour.
+var isTerminalWriter = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok || f == nil {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
 // emitDeprecation writes a deprecation warning to stderr unless suppressed via
 // BSQ_NO_DEPRECATION_WARNINGS=1 or JSON output flags in args.
 func emitDeprecation(stderr io.Writer, oldCmd, newCmd string, args []string) {

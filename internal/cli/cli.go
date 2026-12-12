@@ -1,32 +1,6 @@
 // Command cli implements the `bsq` (compatibility symlink: `flightdeck`)
 // BorderSquirrel Rex + Chief of Staff workspace binary (Google Antigravity `agy`
-// default or Claude Code Agent Teams via `--backend claude`):
-//
-//	bsq up [WORKDIR] [OWNER/REPO...]   Launch 4-pane BS-<repo> workspace (or tab in live BS-PM-<project>)
-//	bsq promote --project <X>          Convert live BS-<repo> session into a tab in BS-PM-<project>
-//	bsq dash                           Live agent & /swarm dashboard + Blinkt! driver
-//	bsq prs [OWNER/REPO...]            Clickable OSC 8 GitHub PR board
-//	bsq issues [OWNER/REPO...]         Priority-sorted OSC 8 GitHub Issues board
-//	bsq summary [N] [flags]            Executive summary of Shipped, In Flight, and Up Next
-//	bsq stats [flags]                  Delivery, Critic quality, code quality, and token rollups
-//	bsq tests [WORKDIR]                Auto-updating project test dashboard
-//	bsq review [flags] [-- CMD...]     Toggle minimisable floating review layer
-//	bsq clip [flags]                   Save, copy, or open unwrapped command snippet drawer
-//	bsq mq <subcommand> [flags]        Serialised & bisecting CTO merge queue
-//	bsq ledger <subcommand> [flags]    Inspect, tail, compact, or replay the run ledger
-//	bsq grant <subcommand> [flags]     Initialise, issue, verify, or show signed worktree grants
-//	bsq spec <subcommand> [flags]      Initialise, check, show, or verify-diff pre-build spec contracts
-//	bsq web <subcommand> [flags]       Loopback web console, Web Push, and OS daemon
-//	bsq hook <working|stop>            OSC 7501 & Blinkt! lifecycle hook
-//	bsq ls [--project <X>]             List active BS-* (and legacy FD-*) Rex sessions
-//	bsq fleet <status|dash|send>       Cross-host BorderSquirrel fleet overview & messaging
-//	bsq gh <args...>                   Run GitHub CLI with GitHub App token injection (falls back to gh auth)
-//	bsq git-credential <op>            Git credential helper backed by GitHub App auth (get, store, erase)
-//	bsq install [--backend agy|claude] Register hooks, CoS rules, and Rex skill
-//	bsq upgrade [--check]              Upgrade bsq (and flightdeck symlink) to the latest GitHub release
-//	bsq doctor [--backend agy|claude]  Verify local or remote BorderSquirrel environment & hooks
-//	bsq retro [--backend agy|claude]   Post-run /swarm or Agent Teams telemetry report
-//	bsq version                        Print the bsq version
+// default or Claude Code Agent Teams via `--backend claude`).
 package cli
 
 import (
@@ -34,12 +8,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -49,11 +22,13 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/boards"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gate"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/hook"
 	"github.com/gofastercloud/bordersquirrel/internal/report"
 	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 func formatVersion(v string) string {
@@ -65,45 +40,60 @@ func formatVersion(v string) string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `Usage: bsq <subcommand> [flags] (compatibility symlink: flightdeck)
+	printUsage(os.Stderr, false)
+}
 
-Subcommands:
-  up       Launch the 4-pane BS-<repo> Rex workspace (or add tab to live BS-PM-<project>; 4-pane BS-PM-<project> with --pm)
-  down     Cleanly shut down a running project (BS-PM-<X> + member tabs + standalone sessions) or single session (--project <X>, --session <S>, --dry-run, --force)
-  promote  Convert a live BS-<repo> (or legacy FD-<repo>) session into a tab inside BS-PM-<project> (--project <X>, --session <S>, --yolo)
-  dash     Run the live Go agent & /swarm dashboard (and optional Blinkt! driver)
-  prs      Run the clickable OSC 8 GitHub Pull Request dashboard (--project <X> to aggregate)
-  issues   Run the priority-sorted OSC 8 GitHub Issues dashboard (--project <X>, --all-repos)
-  summary  Show executive summary of Shipped, In Flight, and Up Next ([N], --project <X>, --repo, --json)
-  stats    Show delivery, Critic quality, code quality, and token rollups (--scope, --project, --repo, --since, --json)
-  tests    Run the auto-updating project test dashboard
-  lsp      Navigate code via LSP (def, refs, hover, syms, status)
-  repomap  Generate deterministic AST/symbol repository map (--budget, --lang, --prefix, --json)
-  eval     Run deterministic 5-task golden benchmark harness (--json, --baseline, --save, --task)
-  lint     Run pluggable language and org/repo linters (--workdir, --org-pack, --changed-only, --skip-builtin, --json)
-  review   Toggle, show, minimise, or close a floating review layer (pr, git, retro, builder, critic, mq, custom)
-  reset    Cleanly replace a single BorderSquirrel pane in-place (orchestrator|agents|fleet|prs|issues|tests)
-  clip     Save, copy, or open an unwrapped command snippet drawer (--set, --copy, --last-response, --drawer, --close, --host)
-  mq       Manage the serialised & bisecting CTO merge queue (enqueue, status, run, eject, pause, resume)
-  verify-and-land  Run Critic bounce loop, MQ verify, CI check, and landing for a PR (<PR#>)
-  ledger   Inspect, tail, compact, or replay the crash-durable run ledger (tail, snapshot, compact, replay)
-  grant    Manage HMAC-signed worktree grants for PreToolUse enforcement (init-key, issue, verify, show)
-  spec     Manage pre-build spec contracts (init, check, show, verify-diff)
-  web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
-  watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
-  acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
-  standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
-  backfill   Plan or run Acorn-guided governance document backfill (--acorn, --workdir, --org-pack, --session, --dry-run, --json)
-  hook     Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
-  ls       List active BorderSquirrel Rex sessions (BS-* and legacy FD-*, --project <X>)
-  fleet    Cross-host BorderSquirrel fleet status, live dashboard, and messaging (status, dash, send, post, read, board, retro)
-  gh       Run GitHub CLI with GitHub App token injection (falls back to local gh auth)
-  git-credential  Git credential helper backed by GitHub App auth (get, store, erase)
-  install  Register BorderSquirrel hooks, CoS rules, and Rex skill (--backend agy|claude, default agy)
-  upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release (--check to check only)
-  doctor   Check binaries, auth, hooks/settings, rules, Rex skill, and Blinkt! (--backend agy|claude, --remote <host>)
-  retro    Summarise recent /swarm or Agent Teams telemetry, errors, compactions, and role adherence (--backend agy|claude, --json, --jsonl)
-  version  Print the bsq version (also --version, -v)`)
+func printUsage(w io.Writer, includeAll bool) {
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintln(w, `Usage: bsq <command> [flags] (compatibility symlink: flightdeck)
+
+BorderSquirrel — Rex + Chief of Staff workspace CLI
+
+Workspace:
+  up       Launch 4-pane BS-<repo> or BS-PM-<project> Rex workspace
+  down     Cleanly shut down a running project or session
+  ls       List active BorderSquirrel Rex sessions
+  reset    Replace a single BorderSquirrel pane in-place
+  clip     Save, copy, or open an unwrapped command snippet drawer
+
+Fleet & Web:
+  fleet    Cross-host fleet status, dashboard, messaging, rollout, promote, and watch
+  web      Run or manage the loopback Tailscale web console and daemon
+
+Quality, Review & Reporting:
+  review   Floating review drawer, PR landing, merge queue, linting, and spec contracts
+  report   Executive summary, delivery/quality stats, and telemetry retro
+  acorn    Manage and verify Acorn domain cartridges, standards, and backfill
+
+Setup & Maintenance:
+  install  Register BorderSquirrel hooks, CoS rules, and Rex skill
+  upgrade  Upgrade bsq (and flightdeck symlink) to the latest GitHub release
+  doctor   Verify local or remote BorderSquirrel environment and hooks
+  version  Print the bsq version (also --version, -v)
+
+Run 'bsq help --all' to list hidden pane, hook, and 'bsq internal' plumbing commands.`)
+
+	if includeAll {
+		fmt.Fprintln(w, `
+Hidden Pane & Hook Plumbing:
+  dash            Live agent & /swarm dashboard (and optional Blinkt! driver)
+  prs             Clickable OSC 8 GitHub Pull Request dashboard
+  issues          Priority-sorted OSC 8 GitHub Issues dashboard
+  tests           Auto-updating project test dashboard
+  hook            Handle PreInvocation/UserPromptSubmit ("working") and Stop ("stop") hooks
+  git-credential  Git credential helper backed by GitHub App auth
+  gh              Run GitHub CLI with GitHub App token injection
+  lsp             Navigate code via LSP (def, refs, hover, syms, status)
+
+Internal Plumbing (bsq internal <cmd>):
+  critic   Record or inspect Critic review verdicts
+  eval     Run deterministic 5-task golden benchmark harness
+  grant    Manage HMAC-signed worktree grants for PreToolUse enforcement
+  ledger   Inspect, tail, compact, or replay the crash-durable run ledger
+  repomap  Generate deterministic AST/symbol repository map`)
+	}
 }
 
 func termSizeFromEnv() (width, height int) {
@@ -121,510 +111,655 @@ func termSizeFromEnv() (width, height int) {
 	return width, height
 }
 
+type cliContext struct {
+	version string
+	stdin   io.Reader
+	stdout  io.Writer
+	stderr  io.Writer
+}
+
+type cliEntry struct {
+	run                func(ctx cliContext, args []string) int
+	deprecatedFor      string
+	ttyOnlyDeprecation bool
+}
+
+func topLevelCommands() map[string]cliEntry {
+	return map[string]cliEntry{
+		// 14 visible commands
+		"up":    {run: func(ctx cliContext, args []string) int { return runUpCmd(args, ctx.version, ctx.stderr) }},
+		"down":  {run: func(ctx cliContext, args []string) int { return runDownCmd(args, ctx.stdout, ctx.stderr) }},
+		"ls":    {run: func(ctx cliContext, args []string) int { return runLsCmd(args, ctx.stderr) }},
+		"reset": {run: func(ctx cliContext, args []string) int { return runResetCmd(args, ctx.stderr) }},
+		"clip":  {run: func(ctx cliContext, args []string) int { return runClipCmd(args, ctx.stdout, ctx.stderr) }},
+		"fleet": {run: func(ctx cliContext, args []string) int {
+			return runFleetCmdWithDeps(args, ctx.stdin, ctx.stdout, ctx.stderr, fleetCmdDeps{})
+		}},
+		"web":     {run: func(ctx cliContext, args []string) int { return runWebCmd(args, ctx.stdout, ctx.stderr) }},
+		"review":  {run: func(ctx cliContext, args []string) int { return runReviewCmd(args, ctx.stdout, ctx.stderr) }},
+		"report":  {run: func(ctx cliContext, args []string) int { return runReportCmd(args, ctx.stdout, ctx.stderr) }},
+		"acorn":   {run: func(ctx cliContext, args []string) int { return runAcornCmd(args, ctx.stdout, ctx.stderr) }},
+		"install": {run: func(ctx cliContext, args []string) int { return runInstallCmd(args, ctx.stderr) }},
+		"upgrade": {run: func(ctx cliContext, args []string) int { return runUpgradeCmd(args, ctx.version, ctx.stderr) }},
+		"doctor":  {run: func(ctx cliContext, args []string) int { return runDoctorCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"version": {run: func(ctx cliContext, args []string) int {
+			fmt.Fprintln(ctx.stdout, formatVersion(ctx.version))
+			return 0
+		}},
+		"--version": {run: func(ctx cliContext, args []string) int {
+			fmt.Fprintln(ctx.stdout, formatVersion(ctx.version))
+			return 0
+		}},
+		"-v": {run: func(ctx cliContext, args []string) int {
+			fmt.Fprintln(ctx.stdout, formatVersion(ctx.version))
+			return 0
+		}},
+
+		// 8 permanent silent hidden top-level commands
+		"dash":   {run: func(ctx cliContext, args []string) int { return runDashCmd(args, ctx.stderr) }},
+		"prs":    {run: func(ctx cliContext, args []string) int { return runPRsCmd(args, ctx.stderr) }},
+		"issues": {run: func(ctx cliContext, args []string) int { return runIssuesCmd(args, ctx.stderr) }},
+		"tests":  {run: func(ctx cliContext, args []string) int { return runTestsCmd(args, ctx.stderr) }},
+		"hook":   {run: func(ctx cliContext, args []string) int { return runHookCmd(args, ctx.stdin, ctx.stdout) }},
+		"git-credential": {run: func(ctx cliContext, args []string) int {
+			return runGitCredentialSubcommand(args, ctx.stdin, ctx.stdout, ctx.stderr)
+		}},
+		"gh": {run: func(ctx cliContext, args []string) int {
+			return runGHSubcommand(args, ctx.stdin, ctx.stdout, ctx.stderr)
+		}},
+		"lsp": {run: func(ctx cliContext, args []string) int { return runLSPCmd(args, ctx.stdout, ctx.stderr, nil) }},
+
+		// internal command + 5 silent v1.4 compatibility aliases
+		"internal": {run: func(ctx cliContext, args []string) int {
+			return runInternalCmd(args, ctx.version, ctx.stdout, ctx.stderr)
+		}},
+		"critic":  {run: func(ctx cliContext, args []string) int { return runCriticCmd(args, ctx.stdout, ctx.stderr) }},
+		"eval":    {run: func(ctx cliContext, args []string) int { return runEvalCmd(args, ctx.version, ctx.stdout, ctx.stderr) }},
+		"grant":   {run: func(ctx cliContext, args []string) int { return runGrantCmd(args, ctx.stdout, ctx.stderr) }},
+		"ledger":  {run: func(ctx cliContext, args []string) int { return runLedgerCmd(args, ctx.stdout, ctx.stderr) }},
+		"repomap": {run: func(ctx cliContext, args []string) int { return runRepomapCmd(args, ctx.stdout, ctx.stderr, nil) }},
+
+		// 11 merged soft-alias top-level commands
+		"summary":         {deprecatedFor: "report summary", run: func(ctx cliContext, args []string) int { return runSummaryCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"stats":           {deprecatedFor: "report stats", run: func(ctx cliContext, args []string) int { return runStatsCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"retro":           {deprecatedFor: "report retro", run: func(ctx cliContext, args []string) int { return runRetroCmd(args, ctx.stdout, ctx.stderr) }},
+		"verify-and-land": {deprecatedFor: "review land", run: func(ctx cliContext, args []string) int { return runVerifyAndLandCmd(args, ctx.stdout, ctx.stderr) }},
+		"mq":              {deprecatedFor: "review mq", run: func(ctx cliContext, args []string) int { return runMQCmd(args, ctx.stdout, ctx.stderr) }},
+		"lint":            {deprecatedFor: "review lint", run: func(ctx cliContext, args []string) int { return runLintCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"spec":            {deprecatedFor: "review spec", run: func(ctx cliContext, args []string) int { return runSpecCmd(args, ctx.stdout, ctx.stderr) }},
+		"standards":       {deprecatedFor: "acorn standards", run: func(ctx cliContext, args []string) int { return runStandardsCmd(args, ctx.stdout, ctx.stderr) }},
+		"backfill":        {deprecatedFor: "acorn backfill", run: func(ctx cliContext, args []string) int { return runBackfillSubcommand(args, ctx.stdout, ctx.stderr) }},
+		"promote":         {deprecatedFor: "fleet promote", run: func(ctx cliContext, args []string) int { return runPromoteCmd(args, ctx.stdout, ctx.stderr) }},
+		"watch":           {deprecatedFor: "fleet watch", ttyOnlyDeprecation: true, run: func(ctx cliContext, args []string) int { return runWatchCmd(args, ctx.stdout, ctx.stderr) }},
+
+		// Extracted migration notice
+		"orders": {run: func(ctx cliContext, args []string) int { return runOrdersCmd(ctx.stderr) }},
+	}
+}
+
 // Main runs the bsq / flightdeck CLI entrypoint and returns the process exit code.
 func Main(argv []string, version string) int {
+	return runMain(argv, version, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func runMain(argv []string, version string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if len(argv) < 2 {
-		usage()
+		printUsage(stderr, false)
 		return 2
 	}
 
-	sub := argv[1]
-	args := argv[2:]
+	sub, args := argv[1], argv[2:]
+	if sub == "-h" || sub == "--help" || sub == "help" {
+		printUsage(stderr, slices.Contains(args, "--all"))
+		return 0
+	}
 
-	switch sub {
-	case "up":
-		parsed, err := parseUpFlags(args, os.Getenv)
-		if err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return 0
-			}
-			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
-			return 1
-		}
-		project, err := bsq.ResolveProject(parsed.Project, parsed.Workdir, os.Getenv)
-		if err != nil {
-			return errExit(os.Stderr, "bsq up", err)
-		}
-		if err := session.RunUp(session.UpOptions{
-			Session: parsed.Session, Project: project, Role: bsq.LookupEnv(nil, "BSQ_ROLE"),
-			PM: parsed.PM, Standalone: parsed.Standalone, Force: parsed.Force, Refresh: parsed.Refresh,
-			Member: parsed.Member, BinaryVersion: version, Workdir: parsed.Workdir, Repos: parsed.Repos,
-			Backend: parsed.Backend, MergePolicy: parsed.MergePolicy, MaxParallelBuilders: parsed.MaxParallelBuilders,
-			YOLO: parsed.YOLO, CosModel: parsed.CosModel, CtoModel: parsed.CtoModel,
-			WorkerModel: parsed.WorkerModel, CriticModel: parsed.CriticModel, TestCmd: parsed.TestCmd,
-			BlinktAddr: parsed.BlinktAddr, OrgPackDir: parsed.OrgPackDir, Acorn: parsed.Acorn,
-		}); err != nil {
-			return errExit(os.Stderr, "bsq up", err)
-		}
-
-	case "down":
-		return runDownCmd(args, os.Stdout, os.Stderr)
-
-	case "dash":
-		fs := newFlagSet("dash", os.Stderr)
-		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "BorderSquirrel session label")
-		projectFlag := fs.String("project", "", "project tag for JSON output (defaults to BSQ_PROJECT or bsq.env)")
-		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
-		brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
-		claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
-		workdir := fs.String("workdir", "", "working directory for Claude project lookup")
-		lookback := fs.Duration("lookback", 60*time.Minute, "include conversations active within this duration")
-		sinceNow := fs.Bool("since-now", false, "only track conversations active from startup onward")
-		interval := fs.Duration("interval", 2*time.Second, "refresh interval")
-		blinktOn := fs.Bool("blinkt", true, "drive local Blinkt! service if reachable")
-		blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
-		quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
-		once := fs.Bool("once", false, "render once and exit")
-		jsonOut := fs.Bool("json", false, "output snapshot as JSON (implies --once)")
-		yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		backend, err := bsq.ResolveBackend(*backendFlag)
-		if err != nil {
-			return errExit(os.Stderr, "bsq dash", err)
-		}
-
-		resolvedWorkdir := *workdir
-		if resolvedWorkdir == "" {
-			resolvedWorkdir, _ = os.Getwd()
-		}
-		project, err := bsq.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
-		if err != nil {
-			return errExit(os.Stderr, "bsq dash", err)
-		}
-
-		return runDash(dashOptions{
-			session: *session, project: project, role: bsq.LookupEnv(nil, "BSQ_ROLE"),
-			backend: backend, brainDir: *brainDir, claudeDir: *claudeDir, workdir: resolvedWorkdir,
-			lookback: *lookback, sinceNow: *sinceNow, interval: *interval,
-			blinktOn: *blinktOn, blinktAddr: *blinktAddr, quotaInterval: *quotaInterval,
-			once: *once || *jsonOut, json: *jsonOut, yolo: *yoloFlag,
-		})
-
-	case "prs":
-		fs := newFlagSet("prs", os.Stderr)
-		once := fs.Bool("once", false, "render once and exit")
-		interval := fs.Duration("interval", bsq.DefaultPRsPoll, "refresh interval")
-		projectFlag := fs.String("project", "", "project tag to aggregate repos across all project sessions")
-		var repoFlags stringSliceFlag
-		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		project := strings.TrimSpace(*projectFlag)
-		if err := bsq.ValidateProjectName(project); err != nil {
-			return errExit(os.Stderr, "bsq prs", err)
-		}
-
-		explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
-		resumeToken, sigCh, stop := startBoardResume(*once, "", func() []string {
-			return bsq.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
-		})
-		defer stop()
-
-		if project != "" {
-			detect := func() []string { return fleet.DetectProjectRepos(project, explicit, fleet.FleetOptions{}) }
-			boards.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
-		} else {
-			detect := func() []string { return gh.DetectRepos(explicit) }
-			boards.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
-		}
-		clearResumeOnInterrupt(sigCh, resumeToken)
-
-	case "issues":
-		fs := newFlagSet("issues", os.Stderr)
-		once := fs.Bool("once", false, "render once and exit")
-		poll := fs.Duration("poll", 0, "refresh poll interval (defaults to BSQ_ISSUES_POLL or 90s)")
-		limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to BSQ_ISSUES_LIMIT or 50)")
-		projectFlag := fs.String("project", "", "project tag (defaults to current repo; combine with --all-repos to aggregate)")
-		allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
-		var repoFlags stringSliceFlag
-		fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		project := strings.TrimSpace(*projectFlag)
-		if err := bsq.ValidateProjectName(project); err != nil {
-			return errExit(os.Stderr, "bsq issues", err)
-		}
-
-		explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
-		workdir := absWorkingDir("")
-		var explicitPoll *time.Duration
-		if *poll > 0 {
-			explicitPoll = poll
-		}
-		resolvedPoll := bsq.ResolveDurationConfig(explicitPoll, workdir, bsq.EnvIssuesPoll, bsq.DefaultIssuesPoll, false, os.Getenv)
-		resolvedLimit := bsq.ResolveInt64Config(*limit, workdir, bsq.EnvIssuesLimit, bsq.DefaultIssuesLimit, os.Getenv)
-
-		resumeToken, sigCh, stop := startBoardResume(*once, workdir, func() []string {
-			return bsq.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
-		})
-		defer stop()
-
-		detect := func() []string {
-			return boards.ResolveIssuesRepos(project, explicit, *allRepos, fleet.FleetOptions{})
-		}
-		fetcher := boards.DefaultIssueFetcherWithLimit(resolvedLimit)
-		if len(explicit) > 0 && !*allRepos {
-			boards.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
-		} else {
-			boards.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
-		}
-		clearResumeOnInterrupt(sigCh, resumeToken)
-
-	case "tests":
-		fs := newFlagSet("tests", os.Stderr)
-		once := fs.Bool("once", false, "run once and exit")
-		workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
-		cmdOverride := fs.String("cmd", bsq.LookupEnv(nil, "BSQ_TEST_CMD"), "override auto-detected test command")
-		poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
-		timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via BSQ_TEST_TIMEOUT, bsq.env, or platform default)")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		workdir := strings.TrimSpace(*workdirFlag)
-		if workdir == "" {
-			if fs.NArg() > 0 {
-				workdir = fs.Arg(0)
-			} else {
-				workdir = "."
-			}
-		}
-
-		resolvedTimeout := *timeoutFlag
-		if resolvedTimeout <= 0 {
-			resolvedTimeout = bsq.DefaultTestTimeout(workdir)
-		}
-
-		absDir := absWorkingDir(workdir)
-		resumeToken, sigCh, stop := startBoardResume(*once, absDir, func() []string {
-			return bsq.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
-		})
-		defer stop()
-
-		code := boards.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
-		clearResumeOnInterrupt(sigCh, resumeToken)
-		return code
-
-	case "critic":
-		return runCriticCmd(args, os.Stdout, os.Stderr)
-
-	case "review":
-		fs := newFlagSet("review", os.Stderr)
-		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
-		mode := fs.String("mode", "", "review mode: pr, git, retro, builder, critic, mq, or custom")
-		prNum := fs.Int("pr", 0, "PR number for pr mode")
-		builder := fs.String("builder", "", "builder name for builder mode")
-		minimize := fs.Bool("minimize", false, "minimise existing floating review layer")
-		show := fs.Bool("show", false, "restore or open floating review layer")
-		closeLayer := fs.Bool("close", false, "close existing floating review layer")
-		replace := fs.Bool("replace", false, "replace existing floating review layer")
-		orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
-		acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
-		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend for retro mode: agy or claude")
-		recordVerdictFlag := fs.String("record-verdict", "", "record a critic verdict (PASS or FAIL) for --pr and exit")
-		bouncesFlag := fs.Int("bounces", 0, "prior FAIL bounce rounds for --record-verdict")
-		summaryFlag := fs.String("summary", "", "summary for --record-verdict")
-		modelFlag := fs.String("model", "", "critic model for --record-verdict")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		if strings.TrimSpace(*recordVerdictFlag) != "" {
-			recArgs := []string{"record", "--pr", fmt.Sprintf("%d", *prNum), "--verdict", *recordVerdictFlag, "--bounces", fmt.Sprintf("%d", *bouncesFlag)}
-			if strings.TrimSpace(*summaryFlag) != "" {
-				recArgs = append(recArgs, "--summary", *summaryFlag)
-			}
-			if strings.TrimSpace(*modelFlag) != "" {
-				recArgs = append(recArgs, "--model", *modelFlag)
-			}
-			return runCriticCmd(recArgs, os.Stdout, os.Stderr)
-		}
-		if v := strings.TrimSpace(*orgPackFlag); v != "" {
-			_ = os.Setenv(bsq.EnvOrgPackDir, v)
-		}
-		if v := strings.TrimSpace(*acornFlag); v != "" {
-			_ = os.Setenv(bsq.EnvAcorn, v)
-		}
-
-		actionCount := 0
-		action := gate.ReviewToggle
-		for _, opt := range []struct {
-			on  bool
-			act gate.ReviewAction
-		}{
-			{*minimize, gate.ReviewMinimize},
-			{*show, gate.ReviewShow},
-			{*closeLayer, gate.ReviewClose},
-		} {
-			if opt.on {
-				action = opt.act
-				actionCount++
-			}
-		}
-		if actionCount > 1 {
-			fmt.Fprintln(os.Stderr, "bsq review: --minimize, --show, and --close are mutually exclusive")
-			return 2
-		}
-
-		backend, err := bsq.ResolveBackend(*backendFlag)
-		if err != nil {
-			return errExit(os.Stderr, "bsq review", err)
-		}
-
-		msg, err := gate.RunReview(gate.ReviewOptions{
-			Session: *session, Backend: backend, Mode: gate.ReviewMode(*mode),
-			PRNumber: *prNum, Builder: *builder, CustomCmd: fs.Args(),
-			Action: action, Replace: *replace, Acorn: strings.TrimSpace(*acornFlag),
-		})
-		if err != nil {
-			return errExit(os.Stderr, "bsq review", err)
-		}
-		fmt.Println(msg)
-
-	case "clip":
-		fs := newFlagSet("clip", os.Stderr)
-		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to BSQ_SESSION or \"default\")")
-		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
-		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
-		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
-		copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
-		lastResponseFlag := fs.Bool("last-response", false, "copy the most recent orchestrator assistant response to clipboard")
-		workdirFlag := fs.String("workdir", "", "working directory for transcript discovery (defaults to current directory)")
-		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend for --last-response: auto, agy, or claude")
-		stdoutFlag := fs.Bool("stdout", false, "print --last-response text to stdout instead of copying to clipboard")
-		viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
-		drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
-		closeFlag := fs.Bool("close", false, "close existing floating snippet drawer")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		setProvided := false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "set" {
-				setProvided = true
-			}
-		})
-
-		actionCount := 0
-		action := session.ClipDrawer
-		for _, opt := range []struct {
-			on  bool
-			act session.ClipAction
-		}{
-			{setProvided, session.ClipSet},
-			{*copyFlag, session.ClipCopy},
-			{*lastResponseFlag, session.ClipLastResponse},
-			{*viewFlag && !*lastResponseFlag, session.ClipView},
-			{*drawerFlag, session.ClipDrawer},
-			{*closeFlag, session.ClipClose},
-		} {
-			if opt.on {
-				action = opt.act
-				actionCount++
-			}
-		}
-		if actionCount > 1 {
-			fmt.Fprintln(os.Stderr, "bsq clip: --set, --copy, --last-response, --view, --drawer, and --close are mutually exclusive")
-			return 2
-		}
-		if *stdoutFlag && (!*lastResponseFlag || *viewFlag) {
-			fmt.Fprintln(os.Stderr, "bsq clip: --stdout requires --last-response and cannot be combined with --view")
-			return 2
-		}
-
-		msg, err := session.RunClip(session.ClipOptions{
-			Session: *sessionFlag, Window: strings.TrimSpace(*windowFlag), Host: strings.TrimSpace(*hostFlag),
-			Action: action, SetValue: *setVal, Workdir: *workdirFlag, Backend: *backendFlag,
-			Stdout: *stdoutFlag, View: *viewFlag,
-		})
-		if err != nil {
-			return errExit(os.Stderr, "bsq clip", err)
-		}
-		if msg != "" {
-			fmt.Println(msg)
-		}
-
-	case "mq":
-		return runMQCmd(args, os.Stdout, os.Stderr)
-
-	case "verify-and-land":
-		return runVerifyAndLandCmd(args, os.Stdout, os.Stderr)
-
-	case "ledger":
-		return runLedgerCmd(args, os.Stdout, os.Stderr)
-
-	case "grant":
-		return runGrantCmd(args, os.Stdout, os.Stderr)
-
-	case "spec":
-		return runSpecCmd(args, os.Stdout, os.Stderr)
-
-	case "web":
-		return runWebCmd(args, os.Stdout, os.Stderr)
-
-	case "hook":
-		event := "working"
-		if len(args) > 0 {
-			event = args[0]
-		}
-		hook.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
-
-	case "reset":
-		fs := newFlagSet("reset", os.Stderr)
-		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to BSQ_SESSION)")
-		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		block := "orchestrator"
-		if fs.NArg() > 0 {
-			block = fs.Arg(0)
-		}
-		if fs.NArg() > 1 {
-			fmt.Fprintln(os.Stderr, "bsq reset: usage: bsq reset [--session <S>] [--window <W>] [orchestrator|agents|fleet|prs|issues|tests]")
-			return 2
-		}
-		if err := session.RunReset(session.ResetOptions{
-			Session: strings.TrimSpace(*sessionFlag), Window: strings.TrimSpace(*windowFlag), Block: block,
-		}); err != nil {
-			return errExit(os.Stderr, "bsq reset", err)
-		}
-
-	case "promote":
-		fs := newFlagSet("promote", os.Stderr)
-		projectFlag := fs.String("project", "", "target project name (required)")
-		sessionFlag := fs.String("session", "", "source BS-<repo> Rex session name (defaults to BSQ_SESSION or current repo)")
-		workdirFlag := fs.String("workdir", "", "repository working directory for bsq.env (defaults to session workspace or current directory)")
-		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-
-		msg, err := session.RunPromote(session.PromoteOptions{
-			Project: strings.TrimSpace(*projectFlag), Session: strings.TrimSpace(*sessionFlag),
-			Workdir: strings.TrimSpace(*workdirFlag), YOLO: *yoloFlag,
-		})
-		if err != nil {
-			return errExit(os.Stderr, "bsq promote", err)
-		}
-		fmt.Println(msg)
-
-	case "ls":
-		fs := newFlagSet("ls", os.Stderr)
-		projectFlag := fs.String("project", "", "filter sessions by project tag")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		if err := session.RunListWithOptions(session.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
-			return errExit(os.Stderr, "bsq ls", err)
-		}
-
-	case "fleet":
-		return runFleetCmd(args)
-
-	case "install":
-		fs := newFlagSet("install", os.Stderr)
-		binPath := fs.String("bin", "", "path to bsq binary (defaults to ~/.local/bin/bsq)")
-		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		backend, err := bsq.ResolveBackend(*backendFlag)
-		if err != nil {
-			return errExit(os.Stderr, "bsq install", err)
-		}
-		if err := session.RunInstallBackend(*binPath, backend); err != nil {
-			return errExit(os.Stderr, "bsq install", err)
-		}
-
-	case "upgrade":
-		fs := newFlagSet("upgrade", os.Stderr)
-		checkFlag := fs.Bool("check", false, "check if a newer release is available without modifying the binary")
-		backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend to refresh hooks for: agy or claude")
-		if code, ok := parseFlags(fs, args); !ok {
-			return code
-		}
-		var backend bsq.Backend
-		if strings.TrimSpace(*backendFlag) != "" {
-			b, err := bsq.ResolveBackend(*backendFlag)
-			if err != nil {
-				return errExit(os.Stderr, "bsq upgrade", err)
-			}
-			backend = b
-		}
-		if err := bsq.RunUpgrade(bsq.UpgradeOptions{
-			CurrentVersion: version, CheckOnly: *checkFlag, Backend: backend, InstallBackend: session.RunInstallBackend,
-		}); err != nil {
-			return errExit(os.Stderr, "bsq upgrade", err)
-		}
-
-	case "doctor":
-		return runDoctorCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "lint":
-		return runLintCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "lsp":
-		return runLSPCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "repomap":
-		return runRepomapCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "eval":
-		return runEvalCmd(args, version, os.Stdout, os.Stderr)
-
-	case "summary":
-		return runSummaryCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "stats":
-		return runStatsCmd(args, os.Stdout, os.Stderr, nil)
-
-	case "retro":
-		return runRetroCmd(args, os.Stdout, os.Stderr)
-
-	case "watch":
-		return runWatchCmd(args, os.Stdout, os.Stderr)
-
-	case "orders":
-		fmt.Fprintln(os.Stderr, "bsq orders has been removed from core BorderSquirrel.")
-		fmt.Fprintln(os.Stderr, "Schedule recurring automation with OS timers (systemd --user or launchd) calling bsq CLI directly, or use an optional bsq-orders addon.")
-		fmt.Fprintln(os.Stderr, "See docs/guides/scheduled-automation.md for examples.")
+	entry, ok := topLevelCommands()[sub]
+	if !ok {
+		fmt.Fprintf(stderr, "unknown subcommand %q\n", sub)
+		printUsage(stderr, false)
 		return 2
+	}
+	if entry.deprecatedFor != "" && (!entry.ttyOnlyDeprecation || isTerminalWriter(stderr)) {
+		emitDeprecation(stderr, sub, entry.deprecatedFor, args)
+	}
+	return entry.run(cliContext{version: version, stdin: stdin, stdout: stdout, stderr: stderr}, args)
+}
 
-	case "acorn":
-		return runAcornCmd(args, os.Stdout, os.Stderr)
-
-	case "standards":
-		return runStandardsCmd(args, os.Stdout, os.Stderr)
-
-	case "backfill":
-		return runBackfillSubcommand(args, os.Stdout, os.Stderr)
-
-	case "gh":
-		return runGHSubcommand(args, os.Stdin, os.Stdout, os.Stderr)
-
-	case "git-credential":
-		return runGitCredentialSubcommand(args, os.Stdin, os.Stdout, os.Stderr)
-
-	case "version", "--version", "-v":
-		fmt.Println(formatVersion(version))
-
-	case "-h", "--help", "help":
-		usage()
-
-	default:
-		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", sub)
-		usage()
-		return 2
+func runUpCmd(args []string, version string, stderr io.Writer) int {
+	parsed, err := parseUpFlags(args, os.Getenv)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		fmt.Fprintf(stderr, "bsq up: %v\n", err)
+		return 1
+	}
+	project, err := bsq.ResolveProject(parsed.Project, parsed.Workdir, os.Getenv)
+	if err != nil {
+		return errExit(stderr, "bsq up", err)
+	}
+	if err := session.RunUp(session.UpOptions{
+		Session: parsed.Session, Project: project, Role: bsq.LookupEnv(nil, "BSQ_ROLE"),
+		PM: parsed.PM, Standalone: parsed.Standalone, Force: parsed.Force, Refresh: parsed.Refresh,
+		Member: parsed.Member, BinaryVersion: version, Workdir: parsed.Workdir, Repos: parsed.Repos,
+		Backend: parsed.Backend, MergePolicy: parsed.MergePolicy, MaxParallelBuilders: parsed.MaxParallelBuilders,
+		YOLO: parsed.YOLO, CosModel: parsed.CosModel, CtoModel: parsed.CtoModel,
+		WorkerModel: parsed.WorkerModel, CriticModel: parsed.CriticModel, TestCmd: parsed.TestCmd,
+		BlinktAddr: parsed.BlinktAddr, OrgPackDir: parsed.OrgPackDir, Acorn: parsed.Acorn,
+	}); err != nil {
+		return errExit(stderr, "bsq up", err)
 	}
 	return 0
+}
+
+func runDashCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("dash", stderr)
+	session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "BorderSquirrel session label")
+	projectFlag := fs.String("project", "", "project tag for JSON output (defaults to BSQ_PROJECT or bsq.env)")
+	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
+	brainDir := fs.String("brain", dash.DefaultBrainDir(), "Antigravity brain directory")
+	claudeDir := fs.String("claude-dir", dash.DefaultClaudeDir(), "Claude Code config directory")
+	workdir := fs.String("workdir", "", "working directory for Claude project lookup")
+	lookback := fs.Duration("lookback", 60*time.Minute, "include conversations active within this duration")
+	sinceNow := fs.Bool("since-now", false, "only track conversations active from startup onward")
+	interval := fs.Duration("interval", 2*time.Second, "refresh interval")
+	blinktOn := fs.Bool("blinkt", true, "drive local Blinkt! service if reachable")
+	blinktAddr := fs.String("blinkt-addr", os.Getenv("BLINKT_ADDR"), "Blinkt control API address")
+	quotaInterval := fs.Duration("quota-interval", 60*time.Second, "quota poll interval (0 to disable)")
+	once := fs.Bool("once", false, "render once and exit")
+	jsonOut := fs.Bool("json", false, "output snapshot as JSON (implies --once)")
+	yoloFlag := fs.Bool("yolo", bsq.ResolveYOLOEnv(os.Getenv), "display YOLO mode badge in dashboard header")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+
+	backend, err := bsq.ResolveBackend(*backendFlag)
+	if err != nil {
+		return errExit(stderr, "bsq dash", err)
+	}
+	resolvedWorkdir := *workdir
+	if resolvedWorkdir == "" {
+		resolvedWorkdir, _ = os.Getwd()
+	}
+	project, err := bsq.ResolveProject(*projectFlag, resolvedWorkdir, os.Getenv)
+	if err != nil {
+		return errExit(stderr, "bsq dash", err)
+	}
+
+	return runDash(dashOptions{
+		session: *session, project: project, role: bsq.LookupEnv(nil, "BSQ_ROLE"),
+		backend: backend, brainDir: *brainDir, claudeDir: *claudeDir, workdir: resolvedWorkdir,
+		lookback: *lookback, sinceNow: *sinceNow, interval: *interval,
+		blinktOn: *blinktOn, blinktAddr: *blinktAddr, quotaInterval: *quotaInterval,
+		once: *once || *jsonOut, json: *jsonOut, yolo: *yoloFlag,
+	})
+}
+
+func runPRsCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("prs", stderr)
+	once := fs.Bool("once", false, "render once and exit")
+	interval := fs.Duration("interval", bsq.DefaultPRsPoll, "refresh interval")
+	projectFlag := fs.String("project", "", "project tag to aggregate repos across all project sessions")
+	var repoFlags stringSliceFlag
+	fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+
+	project := strings.TrimSpace(*projectFlag)
+	if err := bsq.ValidateProjectName(project); err != nil {
+		return errExit(stderr, "bsq prs", err)
+	}
+	explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
+	resumeToken, sigCh, stop := startBoardResume(*once, "", func() []string {
+		return bsq.BuildPRsResumeArgv(rexosc.ResolveExecutable(), *interval, explicit)
+	})
+	defer stop()
+
+	if project != "" {
+		detect := func() []string { return fleet.DetectProjectRepos(project, explicit, fleet.FleetOptions{}) }
+		boards.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
+	} else {
+		detect := func() []string { return gh.DetectRepos(explicit) }
+		boards.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+	}
+	clearResumeOnInterrupt(sigCh, resumeToken)
+	return 0
+}
+
+func runIssuesCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("issues", stderr)
+	once := fs.Bool("once", false, "render once and exit")
+	poll := fs.Duration("poll", 0, "refresh poll interval (defaults to BSQ_ISSUES_POLL or 90s)")
+	limit := fs.Int64("limit", 0, "maximum open issues to fetch per repo (defaults to BSQ_ISSUES_LIMIT or 50)")
+	projectFlag := fs.String("project", "", "project tag (defaults to current repo; combine with --all-repos to aggregate)")
+	allRepos := fs.Bool("all-repos", false, "aggregate open issues across all repositories in --project")
+	var repoFlags stringSliceFlag
+	fs.Var(&repoFlags, "repo", "GitHub repository in OWNER/REPO format (repeatable)")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+
+	project := strings.TrimSpace(*projectFlag)
+	if err := bsq.ValidateProjectName(project); err != nil {
+		return errExit(stderr, "bsq issues", err)
+	}
+	explicit := append(append([]string(nil), repoFlags...), fs.Args()...)
+	workdir := absWorkingDir("")
+	var explicitPoll *time.Duration
+	if *poll > 0 {
+		explicitPoll = poll
+	}
+	resolvedPoll := bsq.ResolveDurationConfig(explicitPoll, workdir, bsq.EnvIssuesPoll, bsq.DefaultIssuesPoll, false, os.Getenv)
+	resolvedLimit := bsq.ResolveInt64Config(*limit, workdir, bsq.EnvIssuesLimit, bsq.DefaultIssuesLimit, os.Getenv)
+
+	resumeToken, sigCh, stop := startBoardResume(*once, workdir, func() []string {
+		return bsq.BuildIssuesResumeArgv(rexosc.ResolveExecutable(), resolvedPoll, project, explicit, *allRepos)
+	})
+	defer stop()
+
+	detect := func() []string {
+		return boards.ResolveIssuesRepos(project, explicit, *allRepos, fleet.FleetOptions{})
+	}
+	fetcher := boards.DefaultIssueFetcherWithLimit(resolvedLimit)
+	if len(explicit) > 0 && !*allRepos {
+		boards.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
+	} else {
+		boards.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
+	}
+	clearResumeOnInterrupt(sigCh, resumeToken)
+	return 0
+}
+
+func runTestsCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("tests", stderr)
+	once := fs.Bool("once", false, "run once and exit")
+	workdirFlag := fs.String("workdir", "", "project working directory (defaults to positional arg or .)")
+	cmdOverride := fs.String("cmd", bsq.LookupEnv(nil, "BSQ_TEST_CMD"), "override auto-detected test command")
+	poll := fs.Duration("poll", 3*time.Second, "fingerprint poll interval")
+	timeoutFlag := fs.Duration("timeout", 0, "max duration for a single test run (0 resolves via BSQ_TEST_TIMEOUT, bsq.env, or platform default)")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+
+	workdir := strings.TrimSpace(*workdirFlag)
+	if workdir == "" {
+		workdir = "."
+		if fs.NArg() > 0 {
+			workdir = fs.Arg(0)
+		}
+	}
+	resolvedTimeout := *timeoutFlag
+	if resolvedTimeout <= 0 {
+		resolvedTimeout = bsq.DefaultTestTimeout(workdir)
+	}
+	absDir := absWorkingDir(workdir)
+	resumeToken, sigCh, stop := startBoardResume(*once, absDir, func() []string {
+		return bsq.BuildTestsResumeArgv(rexosc.ResolveExecutable(), absDir, *cmdOverride, *poll, resolvedTimeout)
+	})
+	defer stop()
+
+	code := boards.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
+	clearResumeOnInterrupt(sigCh, resumeToken)
+	return code
+}
+
+func reviewUsage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: bsq review [subcommand] [flags] [-- CMD...]
+
+Subcommands:
+  drawer  Toggle, show, minimise, or close a floating review layer (default)
+  land    Run Critic bounce loop, MQ verify, CI check, and landing for a PR
+  mq      Manage the serialised & bisecting CTO merge queue
+  lint    Run pluggable language and org/repo linters
+  spec    Manage pre-build spec contracts`)
+}
+
+func runReviewCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "drawer":
+			return runReviewDrawerCmd(args[1:], stdout, stderr)
+		case "land":
+			return runVerifyAndLandCmd(args[1:], stdout, stderr)
+		case "mq":
+			return runMQCmd(args[1:], stdout, stderr)
+		case "lint":
+			return runLintCmd(args[1:], stdout, stderr, nil)
+		case "spec":
+			return runSpecCmd(args[1:], stdout, stderr)
+		case "-h", "--help", "help":
+			reviewUsage(stdout)
+			return 0
+		}
+	}
+	return runReviewDrawerCmd(args, stdout, stderr)
+}
+
+func runReviewDrawerCmd(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("review", stderr)
+	session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name or ID")
+	mode := fs.String("mode", "", "review mode: pr, git, retro, builder, critic, mq, or custom")
+	prNum := fs.Int("pr", 0, "PR number for pr mode")
+	builder := fs.String("builder", "", "builder name for builder mode")
+	minimize := fs.Bool("minimize", false, "minimise existing floating review layer")
+	show := fs.Bool("show", false, "restore or open floating review layer")
+	closeLayer := fs.Bool("close", false, "close existing floating review layer")
+	replace := fs.Bool("replace", false, "replace existing floating review layer")
+	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
+	acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
+	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend for retro mode: agy or claude")
+	recordVerdictFlag := fs.String("record-verdict", "", "record a critic verdict (PASS or FAIL) for --pr and exit")
+	bouncesFlag := fs.Int("bounces", 0, "prior FAIL bounce rounds for --record-verdict")
+	summaryFlag := fs.String("summary", "", "summary for --record-verdict")
+	modelFlag := fs.String("model", "", "critic model for --record-verdict")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if strings.TrimSpace(*recordVerdictFlag) != "" {
+		recArgs := []string{"record", "--pr", fmt.Sprintf("%d", *prNum), "--verdict", *recordVerdictFlag, "--bounces", fmt.Sprintf("%d", *bouncesFlag)}
+		if strings.TrimSpace(*summaryFlag) != "" {
+			recArgs = append(recArgs, "--summary", *summaryFlag)
+		}
+		if strings.TrimSpace(*modelFlag) != "" {
+			recArgs = append(recArgs, "--model", *modelFlag)
+		}
+		return runCriticCmd(recArgs, stdout, stderr)
+	}
+	if v := strings.TrimSpace(*orgPackFlag); v != "" {
+		_ = os.Setenv(bsq.EnvOrgPackDir, v)
+	}
+	if v := strings.TrimSpace(*acornFlag); v != "" {
+		_ = os.Setenv(bsq.EnvAcorn, v)
+	}
+
+	actionCount := 0
+	action := gate.ReviewToggle
+	for _, opt := range []struct {
+		on  bool
+		act gate.ReviewAction
+	}{
+		{*minimize, gate.ReviewMinimize},
+		{*show, gate.ReviewShow},
+		{*closeLayer, gate.ReviewClose},
+	} {
+		if opt.on {
+			action = opt.act
+			actionCount++
+		}
+	}
+	if actionCount > 1 {
+		fmt.Fprintln(stderr, "bsq review: --minimize, --show, and --close are mutually exclusive")
+		return 2
+	}
+	backend, err := bsq.ResolveBackend(*backendFlag)
+	if err != nil {
+		return errExit(stderr, "bsq review", err)
+	}
+	msg, err := gate.RunReview(gate.ReviewOptions{
+		Session: *session, Backend: backend, Mode: gate.ReviewMode(*mode),
+		PRNumber: *prNum, Builder: *builder, CustomCmd: fs.Args(),
+		Action: action, Replace: *replace, Acorn: strings.TrimSpace(*acornFlag),
+	})
+	if err != nil {
+		return errExit(stderr, "bsq review", err)
+	}
+	fmt.Fprintln(stdout, msg)
+	return 0
+}
+
+func runClipCmd(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("clip", stderr)
+	sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to BSQ_SESSION or \"default\")")
+	windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
+	hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
+	setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
+	copyFlag := fs.Bool("copy", false, "copy saved snippet to system clipboard")
+	lastResponseFlag := fs.Bool("last-response", false, "copy the most recent orchestrator assistant response to clipboard")
+	workdirFlag := fs.String("workdir", "", "working directory for transcript discovery (defaults to current directory)")
+	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend for --last-response: auto, agy, or claude")
+	stdoutFlag := fs.Bool("stdout", false, "print --last-response text to stdout instead of copying to clipboard")
+	viewFlag := fs.Bool("view", false, "run interactive snippet viewer")
+	drawerFlag := fs.Bool("drawer", false, "open or toggle floating snippet drawer (default)")
+	closeFlag := fs.Bool("close", false, "close existing floating snippet drawer")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+
+	setProvided := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "set" {
+			setProvided = true
+		}
+	})
+
+	actionCount := 0
+	action := session.ClipDrawer
+	for _, opt := range []struct {
+		on  bool
+		act session.ClipAction
+	}{
+		{setProvided, session.ClipSet},
+		{*copyFlag, session.ClipCopy},
+		{*lastResponseFlag, session.ClipLastResponse},
+		{*viewFlag && !*lastResponseFlag, session.ClipView},
+		{*drawerFlag, session.ClipDrawer},
+		{*closeFlag, session.ClipClose},
+	} {
+		if opt.on {
+			action = opt.act
+			actionCount++
+		}
+	}
+	if actionCount > 1 {
+		fmt.Fprintln(stderr, "bsq clip: --set, --copy, --last-response, --view, --drawer, and --close are mutually exclusive")
+		return 2
+	}
+	if *stdoutFlag && (!*lastResponseFlag || *viewFlag) {
+		fmt.Fprintln(stderr, "bsq clip: --stdout requires --last-response and cannot be combined with --view")
+		return 2
+	}
+
+	msg, err := session.RunClip(session.ClipOptions{
+		Session: *sessionFlag, Window: strings.TrimSpace(*windowFlag), Host: strings.TrimSpace(*hostFlag),
+		Action: action, SetValue: *setVal, Workdir: *workdirFlag, Backend: *backendFlag,
+		Stdout: *stdoutFlag, View: *viewFlag,
+	})
+	if err != nil {
+		return errExit(stderr, "bsq clip", err)
+	}
+	if msg != "" {
+		fmt.Fprintln(stdout, msg)
+	}
+	return 0
+}
+
+func runHookCmd(args []string, stdin io.Reader, stdout io.Writer) int {
+	event := "working"
+	if len(args) > 0 {
+		event = args[0]
+	}
+	hook.RunHook(event, stdin, stdout, "/dev/tty", os.Getenv)
+	return 0
+}
+
+func runResetCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("reset", stderr)
+	sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target Rex session name (defaults to BSQ_SESSION)")
+	windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	block := "orchestrator"
+	if fs.NArg() > 0 {
+		block = fs.Arg(0)
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, "bsq reset: usage: bsq reset [--session <S>] [--window <W>] [orchestrator|agents|fleet|prs|issues|tests]")
+		return 2
+	}
+	if err := session.RunReset(session.ResetOptions{
+		Session: strings.TrimSpace(*sessionFlag), Window: strings.TrimSpace(*windowFlag), Block: block,
+	}); err != nil {
+		return errExit(stderr, "bsq reset", err)
+	}
+	return 0
+}
+
+func runPromoteCmd(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("promote", stderr)
+	projectFlag := fs.String("project", "", "target project name (required)")
+	sessionFlag := fs.String("session", "", "source BS-<repo> Rex session name (defaults to BSQ_SESSION or current repo)")
+	workdirFlag := fs.String("workdir", "", "repository working directory for bsq.env (defaults to session workspace or current directory)")
+	yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	msg, err := session.RunPromote(session.PromoteOptions{
+		Project: strings.TrimSpace(*projectFlag), Session: strings.TrimSpace(*sessionFlag),
+		Workdir: strings.TrimSpace(*workdirFlag), YOLO: *yoloFlag,
+	})
+	if err != nil {
+		return errExit(stderr, "bsq promote", err)
+	}
+	fmt.Fprintln(stdout, msg)
+	return 0
+}
+
+func runLsCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("ls", stderr)
+	projectFlag := fs.String("project", "", "filter sessions by project tag")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	if err := session.RunListWithOptions(session.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
+		return errExit(stderr, "bsq ls", err)
+	}
+	return 0
+}
+
+func runInstallCmd(args []string, stderr io.Writer) int {
+	fs := newFlagSet("install", stderr)
+	binPath := fs.String("bin", "", "path to bsq binary (defaults to ~/.local/bin/bsq)")
+	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend: agy or claude")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	backend, err := bsq.ResolveBackend(*backendFlag)
+	if err != nil {
+		return errExit(stderr, "bsq install", err)
+	}
+	if err := session.RunInstallBackend(*binPath, backend); err != nil {
+		return errExit(stderr, "bsq install", err)
+	}
+	return 0
+}
+
+func runUpgradeCmd(args []string, version string, stderr io.Writer) int {
+	fs := newFlagSet("upgrade", stderr)
+	checkFlag := fs.Bool("check", false, "check if a newer release is available without modifying the binary")
+	backendFlag := fs.String("backend", bsq.LookupEnv(nil, "BSQ_BACKEND"), "agent backend to refresh hooks for: agy or claude")
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
+	}
+	var backend bsq.Backend
+	if strings.TrimSpace(*backendFlag) != "" {
+		b, err := bsq.ResolveBackend(*backendFlag)
+		if err != nil {
+			return errExit(stderr, "bsq upgrade", err)
+		}
+		backend = b
+	}
+	if err := bsq.RunUpgrade(bsq.UpgradeOptions{
+		CurrentVersion: version, CheckOnly: *checkFlag, Backend: backend, InstallBackend: session.RunInstallBackend,
+	}); err != nil {
+		return errExit(stderr, "bsq upgrade", err)
+	}
+	return 0
+}
+
+func runOrdersCmd(stderr io.Writer) int {
+	fmt.Fprintln(stderr, "bsq orders has been removed from core BorderSquirrel.")
+	fmt.Fprintln(stderr, "Schedule recurring automation with OS timers (systemd --user or launchd) calling bsq CLI directly, or use an optional bsq-orders addon.")
+	fmt.Fprintln(stderr, "See docs/guides/scheduled-automation.md for examples.")
+	return 2
+}
+
+func reportUsage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: bsq report <subcommand> [flags]
+
+Subcommands:
+  summary  Show executive summary of Shipped, In Flight, and Up Next
+  stats    Show delivery, Critic quality, code quality, and token rollups
+  retro    Summarise recent /swarm or Agent Teams telemetry`)
+}
+
+func runReportCmd(args []string, stdout, stderr io.Writer) int {
+	stdout, stderr = defaultStdio(stdout, stderr)
+	if len(args) == 0 {
+		reportUsage(stderr)
+		return 2
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "summary":
+		return runSummaryCmd(rest, stdout, stderr, nil)
+	case "stats":
+		return runStatsCmd(rest, stdout, stderr, nil)
+	case "retro":
+		return runRetroCmd(rest, stdout, stderr)
+	case "-h", "--help", "help":
+		reportUsage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "bsq report: unknown subcommand %q\n", sub)
+		reportUsage(stderr)
+		return 2
+	}
+}
+
+func internalUsage(w io.Writer) {
+	fmt.Fprintln(w, `Usage: bsq internal <subcommand> [flags]
+
+Subcommands:
+  critic   Record or inspect Critic review verdicts
+  eval     Run deterministic 5-task golden benchmark harness
+  grant    Manage HMAC-signed worktree grants for PreToolUse enforcement
+  ledger   Inspect, tail, compact, or replay the crash-durable run ledger
+  repomap  Generate deterministic AST/symbol repository map`)
+}
+
+func runInternalCmd(args []string, version string, stdout, stderr io.Writer) int {
+	stdout, stderr = defaultStdio(stdout, stderr)
+	if len(args) == 0 {
+		internalUsage(stderr)
+		return 2
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "critic":
+		return runCriticCmd(rest, stdout, stderr)
+	case "eval":
+		return runEvalCmd(rest, version, stdout, stderr)
+	case "grant":
+		return runGrantCmd(rest, stdout, stderr)
+	case "ledger":
+		return runLedgerCmd(rest, stdout, stderr)
+	case "repomap":
+		return runRepomapCmd(rest, stdout, stderr, nil)
+	case "-h", "--help", "help":
+		internalUsage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "bsq internal: unknown subcommand %q\n", sub)
+		internalUsage(stderr)
+		return 2
+	}
 }
 
 type dashOptions struct {
@@ -934,18 +1069,23 @@ func clearResumeOnInterrupt(sigCh <-chan os.Signal, token string) {
 	}
 }
 
-func fleetUsage() {
-	fmt.Fprintln(os.Stderr, `Usage: bsq fleet <subcommand> [flags]
+func fleetUsage(w io.Writer) {
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintln(w, `Usage: bsq fleet <subcommand> [flags]
 
 Subcommands:
-  status  Show cross-host fleet sessions (--project <X>, --json, --local-only, --verbose)
-  dash    Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 15s, --quota-interval 60s, --once, --local-only)
-  send    Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
-  post    Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
-  read    Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
-  board   Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view, --ingest-json <path|->)
-  retro   Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)
-  rollout Warn-first rolling upgrade across active local and remote projects (--target, --projects, --remote, --timeout, --dry-run, --yes, --json)`)
+  status   Show cross-host fleet sessions (--project <X>, --json, --local-only, --verbose)
+  dash     Live 1-row-per-session fleet dashboard (--project <X>, --backend <agy|claude>, --interval 15s, --quota-interval 60s, --once, --local-only)
+  send     Send a message to a session via the Fleet Board (--project <X>, --host <H>, --direct, --wake|--no-wake <session> <message...>)
+  post     Post a message to the project Fleet Board (--project <X>, --to <session|@all> <message...>)
+  read     Read messages from the project Fleet Board (--project <X>, --since <N>, --unread, --mark-read, --json)
+  board    Show or toggle the PM <-> CoS Fleet Board (--project <X>, --drawer, --close, --limit N, --view, --ingest-json <path|->)
+  retro    Aggregate cross-project retro across all sessions (--project <X>, --last N, --json, --local-only, --verbose)
+  rollout  Warn-first rolling upgrade across active local and remote projects (--target, --projects, --remote, --timeout, --dry-run, --yes, --json)
+  promote  Convert a live BS-<repo> session into a tab inside BS-PM-<project> (--project <X>, --session <S>, --yolo)
+  watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)`)
 }
 
 type fleetCmdDeps struct {
@@ -985,7 +1125,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		deps.getenv = os.Getenv
 	}
 	if len(args) == 0 {
-		fleetUsage()
+		fleetUsage(stderr)
 		return 2
 	}
 	sub := args[0]
@@ -1283,12 +1423,18 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 	case "board":
 		return runFleetBoardCmdWith(rest, stdin, stdout, stderr, deps.runBoard)
 
+	case "promote":
+		return runPromoteCmd(rest, stdout, stderr)
+
+	case "watch":
+		return runWatchCmd(rest, stdout, stderr)
+
 	case "-h", "--help", "help":
-		fleetUsage()
+		fleetUsage(stdout)
 
 	default:
-		fmt.Fprintf(os.Stderr, "unknown fleet subcommand %q\n", sub)
-		fleetUsage()
+		fmt.Fprintf(stderr, "unknown fleet subcommand %q\n", sub)
+		fleetUsage(stderr)
 		return 2
 	}
 	return 0
@@ -1304,8 +1450,8 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner session.
 	acornFlag := fs.String("acorn", "", "optional Acorn domain cartridge name (defaults to BSQ_ACORN)")
 	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	projectFlag := fs.String("project", "", "optional project tag to check multi-repo visibility and issue sovereignty")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 
 	project := strings.TrimSpace(*projectFlag)
@@ -1368,8 +1514,8 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "output RetroReport as JSON")
 	jsonlOut := fs.Bool("jsonl", false, "output RetroReport as streaming JSON Lines")
 	verbose := fs.Bool("verbose", false, "include informational flags (e.g. inherit(ro))")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if *jsonOut && *jsonlOut {
 		fmt.Fprintln(stderr, "bsq retro: --json and --jsonl are mutually exclusive")
@@ -1434,8 +1580,8 @@ func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writ
 	limitFlag := fs.Int("limit", 50, "maximum number of recent messages to display")
 	viewFlag := fs.Bool("view", false, "run the interactive Fleet Board viewer")
 	ingestJSONFlag := fs.String("ingest-json", "", "ingest a FleetBoardMessage JSON payload from <path> or '-' for stdin")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 
 	var in io.Reader

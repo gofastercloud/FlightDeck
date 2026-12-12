@@ -377,7 +377,7 @@ func TestInstallClaude(t *testing.T) {
 		"ARM64",
 		".githooks/pre-push",
 		"bsq clip --set",
-		"bsq verify-and-land",
+		"bsq review land",
 		"BSQ_COS_WARN_CTX",
 		"Lean-CTO & Adversarial Reviewer (Critic)",
 		"architecture, worker recruitment/briefing, and final approval/merge ONLY",
