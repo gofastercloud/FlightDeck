@@ -2,20 +2,22 @@ package fleet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
@@ -83,6 +85,17 @@ func (r *rexFleetRunner) runRex(host string, stdin []byte, extra ...string) ([]b
 	return out, nil
 }
 
+func (r *rexFleetRunner) runRexJSON(host, what string, dst any, extra ...string) error {
+	out, err := r.runRex(host, nil, extra...)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(out, dst); err != nil {
+		return fmt.Errorf("parse %s: %w", what, err)
+	}
+	return nil
+}
+
 func (r *rexFleetRunner) ListHosts() ([]string, error) {
 	out, err := r.runRex("", nil, "hosts", "list", "--json")
 	if err != nil {
@@ -107,23 +120,13 @@ func parseRexHostsList(data []byte) ([]string, error) {
 	seen := make(map[string]struct{}, len(resp.Hosts))
 	var labels []string
 	for _, entry := range resp.Hosts {
-		if entry.Held {
-			continue
-		}
 		label := strings.TrimSpace(entry.Host.Label)
-		hasEndpoint := false
-		for _, ep := range entry.Host.Endpoints {
-			if strings.TrimSpace(ep) != "" {
-				hasEndpoint = true
-				break
+		hasEP := slices.ContainsFunc(entry.Host.Endpoints, func(ep string) bool { return strings.TrimSpace(ep) != "" })
+		if !entry.Held && label != "" && hasEP {
+			if _, ok := seen[label]; !ok {
+				seen[label] = struct{}{}
+				labels = append(labels, label)
 			}
-		}
-		if label == "" || !hasEndpoint {
-			continue
-		}
-		if _, ok := seen[label]; !ok {
-			seen[label] = struct{}{}
-			labels = append(labels, label)
 		}
 	}
 	sort.Strings(labels)
@@ -131,29 +134,15 @@ func parseRexHostsList(data []byte) ([]string, error) {
 }
 
 func (r *rexFleetRunner) ListSessions(host string) ([]bsq.RexSessionInfo, error) {
-	out, err := r.runRex(host, nil, "ls", "--json")
-	if err != nil {
-		return nil, err
-	}
 	var resp struct {
 		Sessions []bsq.RexSessionInfo `json:"sessions"`
 	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return nil, fmt.Errorf("parse rex ls: %w", err)
-	}
-	return resp.Sessions, nil
+	return resp.Sessions, r.runRexJSON(host, "rex ls", &resp, "ls", "--json")
 }
 
 func (r *rexFleetRunner) SessionView(host, session string) (bsq.RexViewResponse, error) {
-	out, err := r.runRex(host, nil, "-s", session, "api", "call", "session.view", "{}")
-	if err != nil {
-		return bsq.RexViewResponse{}, err
-	}
 	var view bsq.RexViewResponse
-	if err := json.Unmarshal(out, &view); err != nil {
-		return bsq.RexViewResponse{}, fmt.Errorf("parse session.view: %w", err)
-	}
-	return view, nil
+	return view, r.runRexJSON(host, "session.view", &view, "-s", session, "api", "call", "session.view", "{}")
 }
 
 func (r *rexFleetRunner) BlockMethod(host, session, blockID, method string) ([]byte, error) {
@@ -204,8 +193,7 @@ done`
 func (r *rexFleetRunner) ProbeRemoteHost(host string, sessions []bsq.RexSessionInfo) (RemoteHostDiscovery, error) {
 	session := ""
 	for _, s := range sessions {
-		if label := strings.TrimSpace(s.Label); label != "" {
-			session = label
+		if session = strings.TrimSpace(s.Label); session != "" {
 			break
 		}
 	}
@@ -220,13 +208,7 @@ func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
 	disc := RemoteHostDiscovery{Meta: make(map[string]bsq.SessionMeta), Unread: make(map[string]int)}
 	boards := make(map[string][]bsq.FleetBoardMessage)
 	cursors := make(map[string]map[string]int64)
-	const (
-		secNone = iota
-		secMeta
-		secBoard
-		secCursor
-	)
-	kind, key, sub := secNone, "", ""
+	kind, key, sub := 0, "", ""
 	var buf bytes.Buffer
 
 	flush := func() {
@@ -236,23 +218,16 @@ func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
 			return
 		}
 		switch kind {
-		case secMeta:
+		case 1:
 			var meta bsq.SessionMeta
-			if json.Unmarshal([]byte(content), &meta) != nil {
-				return
+			if json.Unmarshal([]byte(content), &meta) == nil {
+				if meta.Session = cmp.Or(strings.TrimSpace(meta.Session), strings.TrimSuffix(key, ".json")); meta.Session != "" {
+					disc.Meta[meta.Session] = meta
+				}
 			}
-			k := strings.TrimSpace(meta.Session)
-			if k == "" {
-				k = strings.TrimSuffix(key, ".json")
-				meta.Session = k
-			}
-			if k != "" {
-				disc.Meta[k] = meta
-			}
-		case secBoard:
+		case 2:
 			projKey := strings.TrimSuffix(key, ".jsonl")
-			sc := bsq.NewBoardScanner(strings.NewReader(content))
-			for sc.Scan() {
+			for sc := bsq.NewBoardScanner(strings.NewReader(content)); sc.Scan(); {
 				if line := strings.TrimSpace(sc.Text()); line != "" {
 					var m bsq.FleetBoardMessage
 					if json.Unmarshal([]byte(line), &m) == nil {
@@ -260,7 +235,7 @@ func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
 					}
 				}
 			}
-		case secCursor:
+		case 3:
 			projKey, sessKey := strings.TrimSuffix(key, ".cursors"), strings.TrimSuffix(sub, ".seq")
 			if seq, err := strconv.ParseInt(content, 10, 64); err == nil && seq > 0 {
 				if cursors[projKey] == nil {
@@ -271,27 +246,27 @@ func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
 		}
 	}
 
-	sc := bsq.NewBoardScanner(bytes.NewReader(data))
-	for sc.Scan() {
+	for sc := bsq.NewBoardScanner(bytes.NewReader(data)); sc.Scan(); {
 		line := sc.Text()
-		if strings.HasSuffix(line, "===") {
-			switch {
-			case strings.HasPrefix(line, "===FD_META:"):
+		if body, ok := strings.CutSuffix(line, "==="); ok {
+			if k, ok := strings.CutPrefix(body, "===FD_META:"); ok {
 				flush()
-				kind, key, sub = secMeta, strings.TrimSuffix(strings.TrimPrefix(line, "===FD_META:"), "==="), ""
+				kind, key, sub = 1, k, ""
 				continue
-			case strings.HasPrefix(line, "===FD_BOARD:"):
+			}
+			if k, ok := strings.CutPrefix(body, "===FD_BOARD:"); ok {
 				flush()
-				kind, key, sub = secBoard, strings.TrimSuffix(strings.TrimPrefix(line, "===FD_BOARD:"), "==="), ""
+				kind, key, sub = 2, k, ""
 				continue
-			case strings.HasPrefix(line, "===FD_CURSOR:"):
+			}
+			if k, ok := strings.CutPrefix(body, "===FD_CURSOR:"); ok {
 				flush()
-				kind = secCursor
-				key, sub, _ = strings.Cut(strings.TrimSuffix(strings.TrimPrefix(line, "===FD_CURSOR:"), "==="), ":")
+				kind = 3
+				key, sub, _ = strings.Cut(k, ":")
 				continue
 			}
 		}
-		if kind != secNone {
+		if kind != 0 {
 			buf.WriteString(line)
 			buf.WriteByte('\n')
 		}
@@ -303,8 +278,7 @@ func parseRemoteHostDiscovery(data []byte) RemoteHostDiscovery {
 			continue
 		}
 		projKey, sessKey := bsq.SanitiseSessionName(meta.Project), bsq.SanitiseSessionName(sessName)
-		cursor := cursors[projKey][sessKey]
-		unread := 0
+		cursor, unread := cursors[projKey][sessKey], 0
 		for _, m := range boards[projKey] {
 			if m.Seq > cursor && (m.To == sessName || m.To == "@all") {
 				unread++
@@ -321,9 +295,7 @@ func (r *rexFleetRunner) IngestRemoteBoardMessage(host, session string, msg bsq.
 		return bsq.FleetBoardAck{}, fmt.Errorf("marshal fleet board message: %w", err)
 	}
 	res, err := r.remote().Run(context.Background(), host, RemoteRunRequest{
-		Session: session,
-		Command: `PATH="$HOME/.local/bin:$PATH" bsq fleet board --ingest-json -`,
-		Stdin:   payload,
+		Session: session, Command: `PATH="$HOME/.local/bin:$PATH" bsq fleet board --ingest-json -`, Stdin: payload,
 	})
 	if err != nil {
 		return bsq.FleetBoardAck{}, err
@@ -343,10 +315,7 @@ func (r *rexFleetRunner) IngestRemoteBoardMessage(host, session string, msg bsq.
 
 func (r *rexFleetRunner) SendToBlock(host, session, blockLabel, message string) error {
 	remote := r.remote()
-	timeout := remote.cfg.Timeout
-	if timeout <= 0 {
-		timeout = bsq.ResolveDurationConfig(nil, "", bsq.EnvRexTimeout, bsq.DefaultRexTimeout, false, nil)
-	}
+	timeout := cmp.Or(remote.cfg.Timeout, bsq.ResolveDurationConfig(nil, "", bsq.EnvRexTimeout, bsq.DefaultRexTimeout, false, nil))
 	if _, err := remote.runRexWithReconnect(context.Background(), timeout, append(r.baseArgs(host), "send", "-s", session, "-b", blockLabel, "--", message)); err != nil {
 		return err
 	}
@@ -389,10 +358,7 @@ type FleetSession struct {
 
 // RexSession returns the Rex session label hosting this fleet member.
 func (s FleetSession) RexSession() string {
-	if p := strings.TrimSpace(s.ParentSession); p != "" {
-		return p
-	}
-	return s.Session
+	return cmp.Or(strings.TrimSpace(s.ParentSession), s.Session)
 }
 
 // UnreachableHost records a Rex host that failed to respond during discovery.
@@ -417,8 +383,8 @@ func (r FleetReport) LocalError() error {
 	if r.localErr != nil {
 		return r.localErr
 	}
-	if strings.TrimSpace(r.LocalPermissionError) != "" {
-		return errors.New(r.LocalPermissionError)
+	if s := strings.TrimSpace(r.LocalPermissionError); s != "" {
+		return errors.New(s)
 	}
 	return nil
 }
@@ -430,39 +396,23 @@ func (r *FleetReport) recordLocalError(err error) {
 	if r.localErr == nil {
 		r.localErr = err
 	}
-	if r.LocalPermissionError == "" {
-		r.LocalPermissionError = err.Error()
-	}
+	r.LocalPermissionError = cmp.Or(r.LocalPermissionError, err.Error())
 }
 
 // FleetOptions configures DiscoverFleet.
 type FleetOptions struct {
-	Project   string
-	LocalOnly bool
-	Runner    FleetRunner
-	StateDir  string
-	BrainDir  string
-	ClaudeDir string
+	Project                       string
+	LocalOnly                     bool
+	Runner                        FleetRunner
+	StateDir, BrainDir, ClaudeDir string
 }
 
 // DiscoverFleet scans the local Rex server and remote Rex hosts for BorderSquirrel sessions.
 func DiscoverFleet(opts FleetOptions) FleetReport {
-	runner := opts.Runner
-	if runner == nil {
-		runner = &rexFleetRunner{}
-	}
-	stateDir := opts.StateDir
-	if stateDir == "" {
-		stateDir = bsq.SessionMetaDir()
-	}
-	brainDir := opts.BrainDir
-	if brainDir == "" {
-		brainDir = dash.DefaultBrainDir()
-	}
-	claudeDir := opts.ClaudeDir
-	if claudeDir == "" {
-		claudeDir = dash.DefaultClaudeDir()
-	}
+	runner := cmp.Or[FleetRunner](opts.Runner, &rexFleetRunner{})
+	stateDir := cmp.Or(opts.StateDir, bsq.SessionMetaDir())
+	brainDir := cmp.Or(opts.BrainDir, dash.DefaultBrainDir())
+	claudeDir := cmp.Or(opts.ClaudeDir, dash.DefaultClaudeDir())
 	report := FleetReport{Project: strings.TrimSpace(opts.Project), GeneratedAt: time.Now().UTC()}
 
 	hosts := []string{"local"}
@@ -524,31 +474,24 @@ func DiscoverFleet(opts FleetOptions) FleetReport {
 		}
 	}
 	sort.Strings(report.Warnings)
-	sort.Slice(report.Sessions, func(i, j int) bool {
-		hi, hj := report.Sessions[i].Host, report.Sessions[j].Host
-		if hi != hj {
-			if hi == "local" {
-				return true
+	slices.SortFunc(report.Sessions, func(a, b FleetSession) int {
+		if a.Host != b.Host {
+			if a.Host == "local" {
+				return -1
 			}
-			if hj == "local" {
-				return false
+			if b.Host == "local" {
+				return 1
 			}
-			return hi < hj
+			return cmp.Compare(a.Host, b.Host)
 		}
-		return report.Sessions[i].Session < report.Sessions[j].Session
+		return cmp.Compare(a.Session, b.Session)
 	})
-	sort.Slice(report.UnreachableHosts, func(i, j int) bool {
-		return report.UnreachableHosts[i].Host < report.UnreachableHosts[j].Host
-	})
+	slices.SortFunc(report.UnreachableHosts, func(a, b UnreachableHost) int { return cmp.Compare(a.Host, b.Host) })
 	return report
 }
 
 // IsBSQSessionLabel reports whether label is a BorderSquirrel-managed session label.
 func IsBSQSessionLabel(label string) bool {
-	return isBSQSessionLabel(label)
-}
-
-func isBSQSessionLabel(label string) bool {
 	return bsq.IsManagedSessionName(label) || label == "builder"
 }
 
@@ -580,7 +523,7 @@ func discoverHostSessions(host string, runner FleetRunner, stateDir, brainDir, c
 	}
 	var fdSessions []bsq.RexSessionInfo
 	for _, s := range rawSessions {
-		if isBSQSessionLabel(s.Label) {
+		if IsBSQSessionLabel(s.Label) {
 			fdSessions = append(fdSessions, s)
 		}
 	}
@@ -669,25 +612,19 @@ func discoverWindowSession(host string, rs bsq.RexSessionInfo, view bsq.RexViewR
 }
 
 func persistDiscoveredSessionMeta(host, stateDir string, metaMap map[string]bsq.SessionMeta, fs FleetSession) {
-	if host != "local" || stateDir == "" {
-		return
-	}
 	meta, ok := metaMap[fs.Session]
-	if !ok {
+	if host != "local" || stateDir == "" || !ok {
 		return
 	}
 	changed := false
 	if fs.OrchestratorBlockID != "" && meta.OrchestratorBlockID != fs.OrchestratorBlockID {
-		meta.OrchestratorBlockID = fs.OrchestratorBlockID
-		changed = true
+		meta.OrchestratorBlockID, changed = fs.OrchestratorBlockID, true
 	}
 	if fs.WindowID != "" && meta.WindowID == "" {
-		meta.WindowID = fs.WindowID
-		changed = true
+		meta.WindowID, changed = fs.WindowID, true
 	}
 	if fs.WindowName != "" && meta.WindowName == "" {
-		meta.WindowName = fs.WindowName
-		changed = true
+		meta.WindowName, changed = fs.WindowName, true
 	}
 	if changed {
 		meta.UpdatedAt = time.Now().UTC()
@@ -719,30 +656,21 @@ func buildDiscoveredFleetSession(host string, rs bsq.RexSessionInfo, memberSessi
 	}
 	var backend string
 	if meta, ok := metaMap[memberSession]; ok {
-		if fs.OrchestratorBlockID == "" {
-			fs.OrchestratorBlockID = strings.TrimSpace(meta.OrchestratorBlockID)
-		}
+		fs.OrchestratorBlockID = cmp.Or(fs.OrchestratorBlockID, strings.TrimSpace(meta.OrchestratorBlockID))
 		fs.Project = meta.Project
-		if strings.TrimSpace(meta.Role) != "" {
-			fs.Role = meta.Role
-		}
-		fs.Acorn = strings.TrimSpace(meta.Acorn)
-		fs.Workspace = meta.Workspace
+		fs.Role = cmp.Or(strings.TrimSpace(meta.Role), fs.Role)
+		fs.Acorn, fs.Workspace = strings.TrimSpace(meta.Acorn), meta.Workspace
 		fs.Repos = append([]string(nil), meta.Repos...)
-		fs.Backend = meta.Backend
-		fs.MaxParallelBuilders = meta.MaxParallelBuilders
-		backend = meta.Backend
+		fs.Backend, fs.MaxParallelBuilders, backend = meta.Backend, meta.MaxParallelBuilders, meta.Backend
 	}
 	for _, blkName := range []string{"agents", "fleet"} {
-		if blkID := blocks[blkName]; blkID != "" {
-			if raw, err := runner.BlockMethod(host, rs.Label, blkID, "program_resume_records"); err == nil {
+		if id := blocks[blkName]; id != "" {
+			if raw, err := runner.BlockMethod(host, rs.Label, id, "program_resume_records"); err == nil {
 				applyResumeRecords(&fs, &backend, raw)
 			}
 		}
 	}
-	if fs.Backend == "" && backend != "" {
-		fs.Backend = backend
-	}
+	fs.Backend = cmp.Or(fs.Backend, backend)
 
 	if host == "local" {
 		enrichLocalSession(&fs, backend, brainDir, claudeDir)
@@ -756,9 +684,7 @@ func buildDiscoveredFleetSession(host string, rs bsq.RexSessionInfo, memberSessi
 			}
 		}
 	} else {
-		if n, ok := remoteUnread[fs.Session]; ok {
-			fs.UnreadMessages = n
-		}
+		fs.UnreadMessages = remoteUnread[fs.Session]
 		for _, blkName := range []string{"agents", "fleet"} {
 			if id := blocks[blkName]; id != "" {
 				if raw, err := runner.BlockMethod(host, rs.Label, id, "program_status"); err == nil {
@@ -788,9 +714,7 @@ func buildDiscoveredFleetSession(host string, rs bsq.RexSessionInfo, memberSessi
 			}
 		}
 	}
-	if fs.State == "" {
-		fs.State = "idle"
-	}
+	fs.State = cmp.Or(fs.State, "idle")
 	return fs, nil
 }
 
@@ -821,13 +745,10 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 	}
 	if snap.ActiveEscalation != nil {
 		reason, agent := strings.TrimSpace(snap.ActiveEscalation.Reason), strings.TrimSpace(snap.ActiveEscalation.Agent)
-		switch {
-		case agent != "" && reason != "":
+		if agent != "" && reason != "" {
 			fs.Escalation = agent + ": " + reason
-		case reason != "":
-			fs.Escalation = reason
-		default:
-			fs.Escalation = agent
+		} else {
+			fs.Escalation = cmp.Or(reason, agent)
 		}
 	}
 }
@@ -836,32 +757,21 @@ func deriveFleetSessionState(snap dash.Snapshot) string {
 	if snap.ActiveEscalation != nil {
 		return "approval_needed"
 	}
-	var hasError, hasWorking, hasBgCmd bool
-	hasWaiting := snap.WaitingWorkers > 0
+	seen := map[dash.AgentState]bool{dash.StateWaiting: snap.WaitingWorkers > 0}
 	for _, a := range snap.Agents {
-		switch a.State {
-		case dash.StateError:
-			hasError = true
-		case dash.StateWorking:
-			hasWorking = true
-		case dash.StateBgCmd:
-			hasBgCmd = true
-		case dash.StateWaiting:
-			hasWaiting = true
+		seen[a.State] = true
+	}
+	for _, p := range []struct {
+		st  dash.AgentState
+		out string
+	}{
+		{dash.StateError, "error"}, {dash.StateWorking, "working"}, {dash.StateBgCmd, "bg-cmd"}, {dash.StateWaiting, "waiting"},
+	} {
+		if seen[p.st] {
+			return p.out
 		}
 	}
-	switch {
-	case hasError:
-		return "error"
-	case hasWorking:
-		return "working"
-	case hasBgCmd:
-		return "bg-cmd"
-	case hasWaiting:
-		return "waiting"
-	default:
-		return "idle"
-	}
+	return "idle"
 }
 
 type programResumeRecord struct {
@@ -897,63 +807,52 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 			break
 		}
 	}
-	if fs.Workspace == "" && strings.TrimSpace(rec.Cwd) != "" {
-		fs.Workspace = strings.TrimSpace(rec.Cwd)
-	}
+	fs.Workspace = cmp.Or(fs.Workspace, strings.TrimSpace(rec.Cwd))
 	setRole := func(v string) {
 		if v != "" && (fs.Role == "" || fs.Role == "orchestrator") {
 			fs.Role = v
 		}
 	}
-	setIfEmpty := func(dst *string, v string) {
-		if *dst == "" && v != "" {
-			*dst = v
+	setField := func(name, val string) {
+		val = strings.TrimSpace(val)
+		switch name {
+		case "project", "--project":
+			fs.Project = cmp.Or(fs.Project, val)
+		case "backend", "--backend":
+			*backend = cmp.Or(*backend, val)
+		case "role", "--role":
+			setRole(val)
+		case "acorn", "--acorn":
+			fs.Acorn = cmp.Or(fs.Acorn, val)
 		}
 	}
-	setRole(strings.TrimSpace(rec.Env["BSQ_ROLE"]))
-	setIfEmpty(&fs.Project, strings.TrimSpace(rec.Env["BSQ_PROJECT"]))
-	setIfEmpty(backend, strings.TrimSpace(rec.Env["BSQ_BACKEND"]))
-	setIfEmpty(&fs.Acorn, strings.TrimSpace(rec.Env["BSQ_ACORN"]))
+	setField("role", rec.Env["BSQ_ROLE"])
+	setField("project", rec.Env["BSQ_PROJECT"])
+	setField("backend", rec.Env["BSQ_BACKEND"])
+	setField("acorn", rec.Env["BSQ_ACORN"])
 	if isFleetDashCommand(rec.Command) {
 		setRole("pm")
 	}
 	for i := 0; i < len(rec.Command); i++ {
-		arg := rec.Command[i]
-		name, val, hasEq := strings.Cut(arg, "=")
+		name, val, hasEq := strings.Cut(rec.Command[i], "=")
+		if name != "--project" && name != "--backend" && name != "--role" && name != "--acorn" {
+			continue
+		}
 		if !hasEq {
 			if i+1 >= len(rec.Command) {
 				continue
 			}
 			val = rec.Command[i+1]
-		}
-		val = strings.TrimSpace(val)
-		switch name {
-		case "--project":
-			setIfEmpty(&fs.Project, val)
-		case "--backend":
-			setIfEmpty(backend, val)
-		case "--role":
-			setRole(val)
-		case "--acorn":
-			setIfEmpty(&fs.Acorn, val)
-		default:
-			continue
-		}
-		if !hasEq {
 			i++
 		}
+		setField(name, val)
 	}
 }
 
 type programStatusRecord struct {
-	ID        string `json:"id"`
-	State     string `json:"state"`
-	Kind      string `json:"kind"`
-	App       string `json:"app"`
-	Title     string `json:"title"`
-	Msg       string `json:"msg"`
-	UpdatedAt string `json:"updated_at,omitempty"`
-	Timestamp string `json:"timestamp,omitempty"`
+	ID, State, Kind, App, Title, Msg string
+	UpdatedAt                        string `json:"updated_at,omitempty"`
+	Timestamp                        string `json:"timestamp,omitempty"`
 }
 
 var (
@@ -961,6 +860,14 @@ var (
 	waitingCountRe = regexp.MustCompile(`(\d+)\s+waiting`)
 	openPRsRe      = regexp.MustCompile(`(?i)(?:OPEN PULL REQUESTS\s*\((\d+)\)|PRs\s*\((\d+)\s+open\))`)
 	testsStateMap  = map[string]string{"done": "PASS", "error": "FAIL", "blocked": "TIMEOUT", "working": "RUNNING", "idle": "NONE"}
+	ansiStateStyle = map[string][2]string{
+		"approval_needed": {"▲ APPROVAL NEEDED", "\033[1;31m"},
+		"stalled":         {"STALLED", "\033[1;31m"},
+		"error":           {"", "\033[31m"},
+		"working":         {"", "\033[32m"},
+		"bg-cmd":          {"", "\033[32m"},
+		"waiting":         {"", "\033[33m"},
+	}
 )
 
 func decodeStatusRecords(raw []byte) []programStatusRecord {
@@ -981,35 +888,26 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 	var rootState string
 	var workerActive, workerWaiting, workerTotal int
 	var gotCountsFromRoot bool
+	matchCount := func(re *regexp.Regexp, msg string, dst *int) {
+		if m := re.FindStringSubmatch(msg); len(m) == 2 {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				*dst, gotCountsFromRoot = n, true
+			}
+		}
+	}
 	for _, rec := range records {
 		if rec.ID == "approval" || rec.State == "blocked" {
 			fs.State = "approval_needed"
-			if msg := strings.TrimSpace(rec.Msg); msg != "" {
-				fs.Escalation = msg
-			}
-			continue
-		}
-		if rec.ID == "" && (rec.App == "flightdeck" || rec.App == "bsq") {
+			fs.Escalation = cmp.Or(strings.TrimSpace(rec.Msg), fs.Escalation)
+		} else if rec.ID == "" && (rec.App == "flightdeck" || rec.App == "bsq") {
 			rootState = rec.State
-			if rec.State == "stalled" {
-				fs.Stalled = true
-			}
-			if m := activeCountRe.FindStringSubmatch(rec.Msg); len(m) == 2 {
-				if n, err := strconv.Atoi(m[1]); err == nil {
-					fs.ActiveWorkers, gotCountsFromRoot = n, true
-				}
-			}
-			if m := waitingCountRe.FindStringSubmatch(rec.Msg); len(m) == 2 {
-				if n, err := strconv.Atoi(m[1]); err == nil {
-					fs.WaitingWorkers, gotCountsFromRoot = n, true
-				}
-			}
+			fs.Stalled = fs.Stalled || rec.State == "stalled"
+			matchCount(activeCountRe, rec.Msg, &fs.ActiveWorkers)
+			matchCount(waitingCountRe, rec.Msg, &fs.WaitingWorkers)
 			if gotCountsFromRoot {
 				fs.TotalWorkers = fs.ActiveWorkers + fs.WaitingWorkers
 			}
-			continue
-		}
-		if strings.HasPrefix(rec.ID, "cto/") {
+		} else if strings.HasPrefix(rec.ID, "cto/") {
 			workerTotal++
 			switch rec.State {
 			case "working":
@@ -1043,9 +941,7 @@ func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
 		switch rec.State {
 		case "blocked":
 			fs.State = "approval_needed"
-			if fs.Escalation == "" {
-				fs.Escalation = strings.TrimSpace(rec.Msg)
-			}
+			fs.Escalation = cmp.Or(fs.Escalation, strings.TrimSpace(rec.Msg))
 			return
 		case "stalled":
 			fs.Stalled, fs.State = true, "stalled"
@@ -1055,12 +951,14 @@ func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
 	}
 }
 
-func parseTestsProgramStatus(raw []byte) string {
-	status, _, _ := parseTestsProgramStatusInfo(raw)
-	return status
-}
-
 func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *time.Time) {
+	parseTS := func(s string) *time.Time {
+		if parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(s)); err == nil {
+			t := parsed.UTC()
+			return &t
+		}
+		return nil
+	}
 	for _, rec := range decodeStatusRecords(raw) {
 		if rec.App != "bsq-tests" && rec.App != "flightdeck-tests" {
 			continue
@@ -1070,30 +968,17 @@ func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *ti
 			continue
 		}
 		for _, part := range strings.Split(rec.Title, ";") {
-			k, v, found := strings.Cut(strings.TrimSpace(part), "=")
-			if !found {
-				continue
-			}
-			k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-			if k == "at" && lastRun == nil {
-				if parsed, err := time.Parse(time.RFC3339Nano, v); err == nil {
-					t := parsed.UTC()
-					lastRun = &t
+			if k, v, found := strings.Cut(strings.TrimSpace(part), "="); found {
+				k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+				if k == "at" && lastRun == nil {
+					lastRun = parseTS(v)
+				} else if k == "fail" && detail == "" {
+					detail = v
 				}
-			} else if k == "fail" && detail == "" {
-				detail = v
 			}
 		}
 		if lastRun == nil {
-			for _, ts := range []string{rec.UpdatedAt, rec.Timestamp} {
-				if ts = strings.TrimSpace(ts); ts != "" {
-					if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-						t := parsed.UTC()
-						lastRun = &t
-						break
-					}
-				}
-			}
+			lastRun = cmp.Or(parseTS(rec.UpdatedAt), parseTS(rec.Timestamp))
 		}
 		if status == "FAIL" && detail == "" {
 			detail = bsq.SummariseFailingPackages(rec.Msg)
@@ -1105,16 +990,11 @@ func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *ti
 
 func parseOpenPRCount(capture string) int {
 	for _, line := range strings.Split(capture, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
+		if line = strings.TrimSpace(line); line == "" {
 			continue
 		}
 		if m := openPRsRe.FindStringSubmatch(line); len(m) == 3 {
-			numStr := m[1]
-			if numStr == "" {
-				numStr = m[2]
-			}
-			if n, err := strconv.Atoi(numStr); err == nil {
+			if n, err := strconv.Atoi(cmp.Or(m[1], m[2])); err == nil {
 				return n
 			}
 		}
@@ -1125,22 +1005,16 @@ func parseOpenPRCount(capture string) int {
 
 // FleetStatusRenderOptions configures RenderFleetStatusWithOptions.
 type FleetStatusRenderOptions struct {
-	Verbose            bool
-	Now                time.Time
-	StaleAfter         time.Duration
-	ClockSkewTolerance time.Duration
-	Workdir            string
-	Getenv             func(string) string
-	RateLimitResetAt   time.Time
+	Verbose                        bool
+	Now, RateLimitResetAt          time.Time
+	StaleAfter, ClockSkewTolerance time.Duration
+	Workdir                        string
+	Getenv                         func(string) string
 }
 
 func resolveTestsRenderTiming(report FleetReport, now time.Time, staleAfter, clockSkewTolerance time.Duration, workdir string, getenv func(string) string) (time.Time, time.Duration, time.Duration) {
 	if now.IsZero() {
-		if !report.GeneratedAt.IsZero() {
-			now = report.GeneratedAt
-		} else {
-			now = time.Now()
-		}
+		now = cmp.Or(report.GeneratedAt, time.Now())
 	}
 	if staleAfter <= 0 {
 		staleAfter = bsq.ResolveDurationConfig(nil, workdir, bsq.EnvTestsStaleAfter, bsq.DefaultTestsStaleAfter, false, getenv)
@@ -1173,14 +1047,11 @@ func formatTestsContext(s FleetSession, now time.Time, staleAfter, clockSkewTole
 		return s.TestsStatus, false
 	}
 	var parts []string
-	if s.TestsStatus == "FAIL" {
-		if d := strings.TrimSpace(s.TestsDetail); d != "" {
-			parts = append(parts, d)
-		}
+	if s.TestsStatus == "FAIL" && strings.TrimSpace(s.TestsDetail) != "" {
+		parts = append(parts, strings.TrimSpace(s.TestsDetail))
 	}
 	if s.TestsLastRun != nil {
-		skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance)
-		if !now.Before(skew.AdjustedTS) {
+		if skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance); !now.Before(skew.AdjustedTS) {
 			parts = append(parts, formatRelativeAge(now, skew.AdjustedTS))
 			if staleAfter > 0 && now.Sub(skew.AdjustedTS) >= staleAfter {
 				stale = true
@@ -1192,6 +1063,20 @@ func formatTestsContext(s FleetSession, now time.Time, staleAfter, clockSkewTole
 		return s.TestsStatus, false
 	}
 	return fmt.Sprintf("%s (%s)", s.TestsStatus, strings.Join(parts, ", ")), stale
+}
+
+func effectiveSessionState(s FleetSession) string {
+	if (s.Stalled || s.State == "stalled") && s.State != "approval_needed" {
+		return "stalled"
+	}
+	return s.State
+}
+
+func formatPRCount(n int) string {
+	if n >= 0 {
+		return strconv.Itoa(n)
+	}
+	return "-"
 }
 
 // RenderFleetStatus renders a clean plain-text table for `bsq fleet status`.
@@ -1208,56 +1093,43 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 		} else {
 			b.WriteString("No active BorderSquirrel sessions.\n")
 		}
-		writeUnreachablePlain(&b, report.UnreachableHosts)
-		writeWarningsPlain(&b, report.Warnings)
-		return b.String()
-	}
-
-	now, staleAfter, clockSkewTolerance := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.ClockSkewTolerance, opts.Workdir, opts.Getenv)
-	testsTexts := make([]string, len(report.Sessions))
-	testsColW := 8
-	for i, s := range report.Sessions {
-		tests := s.TestsStatus
-		if tests == "" {
-			tests = "-"
-		}
-		if opts.Verbose {
-			if s.TestsStatus == "PASS" && s.TestsLastRun != nil {
-				skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance)
-				if !now.Before(skew.AdjustedTS) {
-					tests = fmt.Sprintf("PASS (%s)", formatRelativeAge(now, skew.AdjustedTS))
+	} else {
+		now, staleAfter, clockSkewTolerance := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.ClockSkewTolerance, opts.Workdir, opts.Getenv)
+		testsTexts, testsColW := make([]string, len(report.Sessions)), 8
+		for i, s := range report.Sessions {
+			tests := cmp.Or(s.TestsStatus, "-")
+			if opts.Verbose {
+				if s.TestsStatus == "PASS" && s.TestsLastRun != nil {
+					if skew := AdjustForClockSkew(*s.TestsLastRun, now, clockSkewTolerance); !now.Before(skew.AdjustedTS) {
+						tests = fmt.Sprintf("PASS (%s)", formatRelativeAge(now, skew.AdjustedTS))
+					}
+				} else {
+					tests, _ = formatTestsContext(s, now, staleAfter, clockSkewTolerance)
 				}
-			} else {
-				tests, _ = formatTestsContext(s, now, staleAfter, clockSkewTolerance)
+				testsColW = max(testsColW, len([]rune(tests)))
 			}
-			testsColW = max(testsColW, len([]rune(tests)))
+			testsTexts[i] = tests
 		}
-		testsTexts[i] = tests
+		rowFmt := fmt.Sprintf("%%-12s %%-18s %%-14s %%-12s %%-15s %%-8s %%-5s %%-10s %%-%ds %%s\n", testsColW)
+		fmt.Fprintf(&b, rowFmt, "HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "GIT", "TESTS", "STATUS / ALERT")
+		for i, s := range report.Sessions {
+			stateText := effectiveSessionState(s)
+			if stateText == "stalled" {
+				stateText = "STALLED"
+			}
+			fmt.Fprintf(&b, rowFmt,
+				truncateFleetCol(s.Host, 12), truncateFleetCol(s.Session, 18), truncateFleetCol(cmp.Or(s.Project, "-"), 14),
+				truncateFleetCol(s.Role, 12), truncateFleetCol(stateText, 15), formatAgentsSummary(s),
+				formatPRCount(s.OpenPRs), formatFleetGitSummary(s), testsTexts[i], formatStatusOrAlert(s),
+			)
+		}
 	}
-
-	rowFmt := fmt.Sprintf("%%-12s %%-18s %%-14s %%-12s %%-15s %%-8s %%-5s %%-10s %%-%ds %%s\n", testsColW)
-	fmt.Fprintf(&b, rowFmt, "HOST", "SESSION", "PROJECT", "ROLE", "STATE", "AGENTS", "PRS", "GIT", "TESTS", "STATUS / ALERT")
-	for i, s := range report.Sessions {
-		proj := s.Project
-		if proj == "" {
-			proj = "-"
-		}
-		prs := "-"
-		if s.OpenPRs >= 0 {
-			prs = strconv.Itoa(s.OpenPRs)
-		}
-		stateText := s.State
-		if (s.Stalled || s.State == "stalled") && s.State != "approval_needed" {
-			stateText = "STALLED"
-		}
-		fmt.Fprintf(&b, rowFmt,
-			truncateFleetCol(s.Host, 12), truncateFleetCol(s.Session, 18), truncateFleetCol(proj, 14),
-			truncateFleetCol(s.Role, 12), truncateFleetCol(stateText, 15), formatAgentsSummary(s),
-			prs, formatFleetGitSummary(s), testsTexts[i], formatStatusOrAlert(s),
-		)
+	if names := sortedOfflineHostNames(report.UnreachableHosts); len(names) > 0 {
+		fmt.Fprintf(&b, "\nOffline (%d): %s\n", len(names), strings.Join(names, ", "))
 	}
-	writeUnreachablePlain(&b, report.UnreachableHosts)
-	writeWarningsPlain(&b, report.Warnings)
+	for _, w := range report.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", w)
+	}
 	if !opts.RateLimitResetAt.IsZero() {
 		fmt.Fprintf(&b, "GitHub: %s\n", gh.FormatRateLimitStatus(opts.RateLimitResetAt))
 	}
@@ -1266,10 +1138,7 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 
 // FleetWorkerSummary aggregates worker counts across all discovered fleet sessions.
 type FleetWorkerSummary struct {
-	Working int `json:"working"`
-	Waiting int `json:"waiting"`
-	Active  int `json:"active"`
-	Total   int `json:"total"`
+	Working, Waiting, Active, Total int
 }
 
 // AggregateFleetWorkers sums active, waiting, and total worker counts across all sessions in report.
@@ -1286,15 +1155,13 @@ func AggregateFleetWorkers(report FleetReport) FleetWorkerSummary {
 
 // FleetDashRenderOptions configures RenderFleetDashWithOptions.
 type FleetDashRenderOptions struct {
-	Width              int
-	Backend            bsq.Backend
-	Quota              *dash.QuotaSnapshot
-	Now                time.Time
-	StaleAfter         time.Duration
-	ClockSkewTolerance time.Duration
-	Workdir            string
-	Getenv             func(string) string
-	RateLimitResetAt   time.Time
+	Width                          int
+	Backend                        bsq.Backend
+	Quota                          *dash.QuotaSnapshot
+	Now, RateLimitResetAt          time.Time
+	StaleAfter, ClockSkewTolerance time.Duration
+	Workdir                        string
+	Getenv                         func(string) string
 }
 
 // RenderFleetDash renders a 1-row-per-session ANSI dashboard for `bsq fleet dash`.
@@ -1304,23 +1171,24 @@ func RenderFleetDash(report FleetReport, width int) string {
 
 // RenderFleetDashWithOptions renders a 1-row-per-session ANSI dashboard.
 func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions) string {
-	width := opts.Width
-	if width <= 0 {
-		width = 100
-	}
+	width := cmp.Or(opts.Width, 100)
 	cols := computeFleetCols(width)
 	now, staleAfter, clockSkewTolerance := resolveTestsRenderTiming(report, opts.Now, opts.StaleAfter, opts.ClockSkewTolerance, opts.Workdir, opts.Getenv)
-	testsTexts := make([]string, len(report.Sessions))
-	testsStale := make([]bool, len(report.Sessions))
-	maxTestsLen := 0
+	testsTexts, testsStale := make([]string, len(report.Sessions)), make([]bool, len(report.Sessions))
+	var maxTestsLen, approvals, totalWT, totalBR int
 	for i, s := range report.Sessions {
 		txt, stale := formatTestsContext(s, now, staleAfter, clockSkewTolerance)
 		testsTexts[i], testsStale[i] = txt, stale
 		if s.TestsStatus == "FAIL" || s.TestsStatus == "TIMEOUT" {
-			if l := len([]rune(txt)); l > 7 && l > maxTestsLen {
-				maxTestsLen = l
+			if l := len([]rune(txt)); l > 7 {
+				maxTestsLen = max(maxTestsLen, l)
 			}
 		}
+		if s.State == "approval_needed" {
+			approvals++
+		}
+		totalWT += s.WorktreeCount
+		totalBR += s.LocalBranchCount
 	}
 	if width >= 110 && maxTestsLen > cols.tests {
 		if grow := min(min(maxTestsLen, 26)-cols.tests, max(0, cols.status-18)); grow > 0 {
@@ -1330,18 +1198,7 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 	}
 
 	var b strings.Builder
-	projLabel := report.Project
-	if projLabel == "" {
-		projLabel = "all"
-	}
-	var approvals, totalWT, totalBR int
-	for _, s := range report.Sessions {
-		if s.State == "approval_needed" {
-			approvals++
-		}
-		totalWT += s.WorktreeCount
-		totalBR += s.LocalBranchCount
-	}
+	projLabel := cmp.Or(report.Project, "all")
 	headerRight := fmt.Sprintf("%d sessions", len(report.Sessions))
 	plainRightLen := len([]rune(headerRight))
 	if totalWT > 0 || totalBR > 0 {
@@ -1360,22 +1217,20 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 
 	workersLine := formatFleetWorkersLine(AggregateFleetWorkers(report), width)
 	var quotaLines []string
-	var leftW, rightW int
-	sideBySide := false
 	if opts.Backend != bsq.BackendClaude && opts.Quota != nil {
-		quotaMaxW := width
-		if width >= 96 {
-			rightW, leftW, quotaMaxW, sideBySide = 46, width-3-46, 46, true
+		quotaLines = dash.RenderQuotaLinesCompact(opts.Quota, min(width, 46))
+		if width < 96 {
+			quotaLines = dash.RenderQuotaLinesCompact(opts.Quota, width)
 		}
-		quotaLines = dash.RenderQuotaLinesCompact(opts.Quota, quotaMaxW)
 	}
-	if len(quotaLines) > 0 && sideBySide {
+	if len(quotaLines) > 0 && width >= 96 {
+		leftW := width - 3 - 46
 		for i, ql := range quotaLines {
 			left := ""
 			if i == 0 {
 				left = workersLine
 			}
-			b.WriteString(dash.ClipVisible(dash.PadVisible(left, leftW)+"\033[2m │ \033[0m"+dash.ClipVisible(ql, rightW), width) + "\n")
+			b.WriteString(dash.ClipVisible(dash.PadVisible(left, leftW)+"\033[2m │ \033[0m"+dash.ClipVisible(ql, 46), width) + "\n")
 		}
 	} else {
 		b.WriteString(dash.ClipVisible(workersLine, width) + "\n")
@@ -1388,8 +1243,7 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 	if len(report.Sessions) == 0 {
 		b.WriteString("\033[2m" + truncateFleetCol("No active BorderSquirrel sessions.", width) + "\033[0m\n")
 	} else {
-		rowFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%s",
-			cols.host, cols.session, cols.role, cols.state, cols.agents, cols.prs, cols.tests)
+		rowFmt := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%-%ds %%s", cols.host, cols.session, cols.role, cols.state, cols.agents, cols.prs, cols.tests)
 		headerRow := fmt.Sprintf("\033[2m"+rowFmt+"\033[0m",
 			truncateFleetCol("HOST", cols.host), truncateFleetCol("SESSION", cols.session),
 			truncateFleetCol("ROLE", cols.role), truncateFleetCol("STATE", cols.state),
@@ -1399,28 +1253,18 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		b.WriteString(dash.ClipVisible(headerRow, width) + "\n")
 		dataFmt := fmt.Sprintf("%%-%ds %%s %%s %%s %%-%ds %%-%ds %%s %%s", cols.host, cols.agents, cols.prs)
 		for i, s := range report.Sessions {
-			prs := "-"
-			if s.OpenPRs >= 0 {
-				prs = strconv.Itoa(s.OpenPRs)
-			}
 			testsDisplay, extraTestAlert := testsTexts[i], ""
 			if (s.TestsStatus == "FAIL" || s.TestsStatus == "TIMEOUT") && testsDisplay != s.TestsStatus && cols.tests <= 10 && len([]rune(testsDisplay)) > cols.tests {
-				testsDisplay = s.TestsStatus
+				testsDisplay, extraTestAlert = s.TestsStatus, testsTexts[i]
 				if testsStale[i] {
 					testsDisplay += "*"
 				}
-				extraTestAlert = testsTexts[i]
-			}
-			effectiveState := s.State
-			if (s.Stalled || s.State == "stalled") && s.State != "approval_needed" {
-				effectiveState = "stalled"
 			}
 			alertText := formatStatusOrAlert(s)
 			if extraTestAlert != "" {
-				if alertText == "-" {
+				alertText = extraTestAlert + " · " + alertText
+				if formatStatusOrAlert(s) == "-" {
 					alertText = extraTestAlert
-				} else {
-					alertText = extraTestAlert + " · " + alertText
 				}
 			}
 			detail := truncateFleetCol(alertText, cols.status)
@@ -1430,17 +1274,16 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 				detail = "\033[36m" + detail + "\033[0m"
 			}
 			roleBadge := roles.Classify(s.Session, s.Role, s.Acorn)
-			dataRow := fmt.Sprintf(dataFmt,
+			b.WriteString(dash.ClipVisible(fmt.Sprintf(dataFmt,
 				truncateFleetCol(s.Host, cols.host),
 				dash.PadVisible(roles.FormatNameANSI(roleBadge, truncateFleetCol(s.Session, cols.session)), cols.session),
 				dash.PadVisible(roles.FormatBadgeANSI(roleBadge), cols.role),
-				formatANSIState(effectiveState, cols.state),
+				formatANSIState(effectiveSessionState(s), cols.state),
 				truncateFleetCol(formatAgentsSummary(s), cols.agents),
-				truncateFleetCol(prs, cols.prs),
+				truncateFleetCol(formatPRCount(s.OpenPRs), cols.prs),
 				formatANSITests(testsDisplay, s.TestsStatus, testsStale[i], cols.tests),
 				detail,
-			)
-			b.WriteString(dash.ClipVisible(dataRow, width) + "\n")
+			), width) + "\n")
 		}
 	}
 
@@ -1457,19 +1300,17 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 }
 
 func formatFleetWorkersLine(summary FleetWorkerSummary, width int) string {
-	workingColour, waitingColour := "\033[2m", "\033[2m"
+	wc, wtc := "\033[2m", "\033[2m"
 	if summary.Working > 0 {
-		workingColour = "\033[32m"
+		wc = "\033[32m"
 	}
 	if summary.Waiting > 0 {
-		waitingColour = "\033[33m"
+		wtc = "\033[33m"
 	}
 	if width < 60 {
-		return fmt.Sprintf("\033[2mWorkers:\033[0m %s%dw\033[0m · %s%d wait\033[0m · \033[1m%d act\033[0m",
-			workingColour, summary.Working, waitingColour, summary.Waiting, summary.Active)
+		return fmt.Sprintf("\033[2mWorkers:\033[0m %s%dw\033[0m · %s%d wait\033[0m · \033[1m%d act\033[0m", wc, summary.Working, wtc, summary.Waiting, summary.Active)
 	}
-	return fmt.Sprintf("\033[2mWorkers:\033[0m %s%d working\033[0m · %s%d waiting\033[0m · \033[1m%d active\033[0m",
-		workingColour, summary.Working, waitingColour, summary.Waiting, summary.Active)
+	return fmt.Sprintf("\033[2mWorkers:\033[0m %s%d working\033[0m · %s%d waiting\033[0m · \033[1m%d active\033[0m", wc, summary.Working, wtc, summary.Waiting, summary.Active)
 }
 
 type fleetCols struct {
@@ -1477,36 +1318,21 @@ type fleetCols struct {
 }
 
 func computeFleetCols(width int) fleetCols {
-	if width <= 0 {
-		width = 100
-	}
 	c := fleetCols{host: 11, session: 18, role: 12, state: 18, agents: 7, prs: 4, tests: 7}
-	const seps, minStatus = 7, 16
-	fixed := func() int { return c.host + c.session + c.role + c.state + c.agents + c.prs + c.tests + seps }
+	width = cmp.Or(width, 100)
+	fixed := func() int { return c.host + c.session + c.role + c.state + c.agents + c.prs + c.tests + 7 }
 	for _, spec := range []struct {
 		ptr *int
 		min int
 	}{
 		{&c.host, 7}, {&c.state, 11}, {&c.session, 13}, {&c.tests, 5}, {&c.agents, 5}, {&c.prs, 3}, {&c.role, 8},
 	} {
-		if over := fixed() + minStatus - width; over > 0 && *spec.ptr > spec.min {
+		if over := fixed() + 16 - width; over > 0 && *spec.ptr > spec.min {
 			*spec.ptr -= min(over, *spec.ptr-spec.min)
 		}
 	}
 	c.status = max(4, width-fixed())
 	return c
-}
-
-func writeUnreachablePlain(b *strings.Builder, hosts []UnreachableHost) {
-	if names := sortedOfflineHostNames(hosts); len(names) > 0 {
-		fmt.Fprintf(b, "\nOffline (%d): %s\n", len(names), strings.Join(names, ", "))
-	}
-}
-
-func writeWarningsPlain(b *strings.Builder, warnings []string) {
-	for _, w := range warnings {
-		fmt.Fprintf(b, "Warning: %s\n", w)
-	}
 }
 
 func sortedOfflineHostNames(hosts []UnreachableHost) []string {
@@ -1539,12 +1365,13 @@ func formatFleetGitSummary(s FleetSession) string {
 
 func formatStatusOrAlert(s FleetSession) string {
 	var base string
-	if s.State == "approval_needed" {
+	switch {
+	case s.State == "approval_needed":
 		base = "▲ APPROVAL NEEDED"
 		if s.Escalation != "" {
 			base += ": " + s.Escalation
 		}
-	} else if s.Stalled || s.State == "stalled" {
+	case s.Stalled || s.State == "stalled":
 		base = "STALLED"
 		if len(s.StalledWorkers) > 0 {
 			base += " (" + strings.Join(s.StalledWorkers, ", ") + ")"
@@ -1552,7 +1379,7 @@ func formatStatusOrAlert(s FleetSession) string {
 		if s.LatestStatus != "" {
 			base += " · " + singleLineSummary(s.LatestStatus, 50)
 		}
-	} else if s.LatestStatus != "" {
+	case s.LatestStatus != "":
 		base = singleLineSummary(s.LatestStatus, 60)
 	}
 	if s.UnreadMessages > 0 {
@@ -1562,31 +1389,18 @@ func formatStatusOrAlert(s FleetSession) string {
 		}
 		return badge + " · " + base
 	}
-	if base == "" {
-		return "-"
-	}
-	return base
+	return cmp.Or(base, "-")
 }
 
 func formatANSIState(state string, width int) string {
 	label, colour := state, "\033[2m"
-	switch state {
-	case "approval_needed":
-		label, colour = "▲ APPROVAL NEEDED", "\033[1;31m"
-	case "stalled":
-		label, colour = "STALLED", "\033[1;31m"
-	case "error":
-		colour = "\033[31m"
-	case "working", "bg-cmd":
-		colour = "\033[32m"
-	case "waiting":
-		colour = "\033[33m"
+	if st, ok := ansiStateStyle[state]; ok {
+		label, colour = cmp.Or(st[0], state), st[1]
 	}
 	return colour + padVisible(truncateFleetCol(label, width), width) + "\033[0m"
 }
 
 func formatANSITests(display, status string, stale bool, width int) string {
-	padded := padVisible(truncateFleetCol(display, width), width)
 	colour := "\033[2m"
 	switch status {
 	case "PASS":
@@ -1604,37 +1418,33 @@ func formatANSITests(display, status string, stale bool, width int) string {
 	case "RUNNING":
 		colour = "\033[36m"
 	}
-	return colour + padded + "\033[0m"
+	return colour + padVisible(truncateFleetCol(display, width), width) + "\033[0m"
 }
 
 func padVisible(s string, width int) string {
-	runes := []rune(s)
-	if len(runes) >= width {
+	if runes := []rune(s); len(runes) >= width {
 		return string(runes[:width])
+	} else {
+		return s + strings.Repeat(" ", width-len(runes))
 	}
-	return s + strings.Repeat(" ", width-len(runes))
 }
 
-func truncateFleetCol(s string, max int) string {
-	if max <= 0 {
+func truncateFleetCol(s string, maxLen int) string {
+	if maxLen <= 0 {
 		return ""
 	}
 	runes := []rune(s)
-	if len(runes) <= max {
+	if len(runes) <= maxLen {
 		return s
 	}
-	if max <= 1 {
-		return string(runes[:max])
+	if maxLen == 1 {
+		return string(runes[:1])
 	}
-	return string(runes[:max-1]) + "…"
+	return string(runes[:maxLen-1]) + "…"
 }
 
-func singleLineSummary(s string, max int) string {
-	return truncateFleetCol(strings.Join(strings.Fields(s), " "), max)
-}
-
-func minInt(a, b int) int {
-	return min(a, b)
+func singleLineSummary(s string, maxLen int) string {
+	return truncateFleetCol(strings.Join(strings.Fields(s), " "), maxLen)
 }
 
 // IsDispatchMessage reports whether text carries a [dispatch] marker (case-insensitive).
@@ -1644,20 +1454,11 @@ func IsDispatchMessage(text string) bool {
 
 // FleetSendOptions configures FleetSend.
 type FleetSendOptions struct {
-	Project      string
-	Host         string
-	Session      string
-	From         string
-	Message      string
-	Direct       bool
-	ForceWake    bool
-	DisableWake  bool
-	Workdir      string
-	Runner       FleetRunner
-	RemoteClient *RexRemoteClient
-	StateDir     string
-	BoardDir     string
-	Getenv       func(string) string
+	Project, Host, Session, From, Message, Workdir, StateDir, BoardDir string
+	Direct, ForceWake, DisableWake                                     bool
+	Runner                                                             FleetRunner
+	RemoteClient                                                       *RexRemoteClient
+	Getenv                                                             func(string) string
 }
 
 // FleetSend delivers a message to a live BorderSquirrel session, enforcing project membership.
@@ -1668,14 +1469,13 @@ func FleetSend(opts FleetSendOptions) error {
 	if opts.Direct && (opts.ForceWake || opts.DisableWake) {
 		return errors.New("--direct cannot be combined with --wake or --no-wake")
 	}
-	project := strings.TrimSpace(opts.Project)
+	project, session := strings.TrimSpace(opts.Project), strings.TrimSpace(opts.Session)
 	if project == "" {
 		return errors.New("fleet send requires a project (--project, BSQ_PROJECT, or bsq.env)")
 	}
 	if err := bsq.ValidateProjectName(project); err != nil {
 		return err
 	}
-	session := strings.TrimSpace(opts.Session)
 	if session == "" {
 		return errors.New("fleet send requires a target session")
 	}
@@ -1683,10 +1483,7 @@ func FleetSend(opts FleetSendOptions) error {
 		return errors.New("fleet send requires a non-empty message")
 	}
 
-	runner := opts.Runner
-	if runner == nil {
-		runner = &rexFleetRunner{}
-	}
+	runner := cmp.Or[FleetRunner](opts.Runner, &rexFleetRunner{})
 	report := DiscoverFleet(FleetOptions{Project: project, LocalOnly: opts.Host == "local", Runner: runner, StateDir: opts.StateDir})
 	if err := report.LocalError(); err != nil {
 		return err
@@ -1702,9 +1499,9 @@ func FleetSend(opts FleetSendOptions) error {
 		return fmt.Errorf("refusing to send to %q: not a live session in project %q", session, project)
 	}
 	if len(matches) > 1 {
-		hosts := make([]string, 0, len(matches))
-		for _, m := range matches {
-			hosts = append(hosts, m.Host)
+		hosts := make([]string, len(matches))
+		for i, m := range matches {
+			hosts[i] = m.Host
 		}
 		return fmt.Errorf("session %q matches multiple hosts in project %q (%s); specify --host", session, project, strings.Join(hosts, ", "))
 	}
@@ -1717,21 +1514,14 @@ func FleetSend(opts FleetSendOptions) error {
 	}
 
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-	from := strings.TrimSpace(opts.From)
-	if from == "" {
-		from = bsq.ResolveSessionEnv(getenv)
-	}
-	if from == "" {
-		from = "unknown"
-	}
-
 	boardDir, err := resolveFleetBoardDirWithState(opts.BoardDir, opts.StateDir, getenv)
 	if err != nil {
 		return err
 	}
 	posted, _, err := bsq.IngestFleetMessageRecordInDir(boardDir, bsq.FleetBoardMessage{
 		MsgID: bsq.GenerateFleetMsgID(), OriginHost: "local", TS: time.Now().UTC().Format(time.RFC3339),
-		Project: project, From: from, To: target.Session, Text: opts.Message,
+		Project: project, From: cmp.Or(strings.TrimSpace(opts.From), bsq.ResolveSessionEnv(getenv), "unknown"),
+		To: target.Session, Text: opts.Message,
 	})
 	if err != nil {
 		return err
@@ -1741,51 +1531,52 @@ func FleetSend(opts FleetSendOptions) error {
 	if workdir == "" && target.Host == "local" {
 		workdir = strings.TrimSpace(target.Workspace)
 	}
-	if workdir == "" {
-		workdir = "."
-	}
+	workdir = cmp.Or(workdir, ".")
 
 	if target.Host != "local" {
-		maxRetries := max(0, int(bsq.ResolveInt64Config(0, workdir, bsq.EnvBoardMaxRetries, bsq.DefaultBoardMaxRetries, getenv)))
-		ingester, ok := runner.(RemoteBoardIngester)
-		if !ok {
-			ingester = &rexFleetRunner{remoteClient: opts.RemoteClient}
-		}
-		var ack bsq.FleetBoardAck
-		var repErr error
-		for attempt := 0; attempt <= maxRetries; attempt++ {
-			if ack, repErr = ingester.IngestRemoteBoardMessage(target.Host, rexSession, posted); repErr == nil {
-				break
-			}
-		}
-		if repErr != nil {
-			return fmt.Errorf("replicate #%d to %s: %w", posted.Seq, target.Host, repErr)
-		}
-		ackedAt := strings.TrimSpace(ack.AckedAt)
-		if ackedAt == "" {
-			ackedAt = time.Now().UTC().Format(time.RFC3339)
-		}
-		if err := bsq.MarkFleetMessageAckedInDir(boardDir, project, posted.MsgID, ackedAt); err != nil {
+		if err := replicateBoardMessage(runner, opts.RemoteClient, target.Host, rexSession, workdir, boardDir, project, posted, getenv); err != nil {
 			return err
 		}
 	}
+	return maybeAutoWake(runner, target, rexSession, blockTarget, workdir, project, opts, posted, getenv)
+}
 
-	if !opts.DisableWake && (opts.ForceWake || (bsq.ResolveBoolConfig(nil, workdir, bsq.EnvFleetAutoWake, bsq.DefaultFleetAutoWake, getenv) && IsHighSignalFleetMessage(opts.Message))) &&
-		isOrchestratorPromptReady(runner, target, rexSession, blockTarget) {
-		debounceStateDir := strings.TrimSpace(opts.StateDir)
-		if debounceStateDir == "" {
-			debounceStateDir = bsq.StateRootDir(getenv)
+func replicateBoardMessage(runner FleetRunner, remoteClient *RexRemoteClient, host, rexSession, workdir, boardDir, project string, posted bsq.FleetBoardMessage, getenv func(string) string) error {
+	maxRetries := max(0, int(bsq.ResolveInt64Config(0, workdir, bsq.EnvBoardMaxRetries, bsq.DefaultBoardMaxRetries, getenv)))
+	ingester, ok := runner.(RemoteBoardIngester)
+	if !ok {
+		ingester = &rexFleetRunner{remoteClient: remoteClient}
+	}
+	var ack bsq.FleetBoardAck
+	var repErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if ack, repErr = ingester.IngestRemoteBoardMessage(host, rexSession, posted); repErr == nil {
+			break
 		}
-		claim, claimErr := tryClaimFleetWakeLocked(debounceStateDir, project, target.Session, posted.Seq, time.Now().UTC(), DefaultFleetWakeDebounce, DefaultFleetRewakeCooldown, opts.ForceWake)
-		if claimErr != nil {
-			if bsq.IsPermissionError(claimErr) {
-				return claimErr
-			}
-		} else if claim.Claimed {
-			if err := runner.SendToBlock(target.Host, rexSession, blockTarget, FormatFleetWakePrompt(posted)); err != nil {
-				rollbackFleetWakeClaim(claim)
-				return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
-			}
+	}
+	if repErr != nil {
+		return fmt.Errorf("replicate #%d to %s: %w", posted.Seq, host, repErr)
+	}
+	return bsq.MarkFleetMessageAckedInDir(boardDir, project, posted.MsgID, cmp.Or(strings.TrimSpace(ack.AckedAt), time.Now().UTC().Format(time.RFC3339)))
+}
+
+func maybeAutoWake(runner FleetRunner, target FleetSession, rexSession, blockTarget, workdir, project string, opts FleetSendOptions, posted bsq.FleetBoardMessage, getenv func(string) string) error {
+	if opts.DisableWake || (!opts.ForceWake && (!bsq.ResolveBoolConfig(nil, workdir, bsq.EnvFleetAutoWake, bsq.DefaultFleetAutoWake, getenv) || !IsHighSignalFleetMessage(opts.Message))) ||
+		!isOrchestratorPromptReady(runner, target, rexSession, blockTarget) {
+		return nil
+	}
+	debounceStateDir := cmp.Or(strings.TrimSpace(opts.StateDir), bsq.StateRootDir(getenv))
+	claim, err := tryClaimFleetWakeLocked(debounceStateDir, project, target.Session, posted.Seq, time.Now().UTC(), DefaultFleetWakeDebounce, DefaultFleetRewakeCooldown, opts.ForceWake)
+	if err != nil {
+		if bsq.IsPermissionError(err) {
+			return err
+		}
+		return nil
+	}
+	if claim.Claimed {
+		if err := runner.SendToBlock(target.Host, rexSession, blockTarget, FormatFleetWakePrompt(posted)); err != nil {
+			rollbackFleetWakeClaim(claim)
+			return fmt.Errorf("posted #%d to Fleet Board, but wake failed: %w", posted.Seq, err)
 		}
 	}
 	return nil
@@ -1821,7 +1612,7 @@ func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rex
 			}
 		}
 		if orchID != "" {
-			candidates = append(candidates, orchWindow{windowID: win.WindowID, label: win.Label, orchBlockID: orchID, hasPMBlocks: hasPM})
+			candidates = append(candidates, orchWindow{win.WindowID, win.Label, orchID, hasPM})
 		}
 	}
 	if len(candidates) == 0 {
@@ -1831,38 +1622,38 @@ func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rex
 		return candidates[0].orchBlockID
 	}
 
-	matchSingle := func(pred func(orchWindow) bool) (string, bool) {
+	matchSingle := func(pred func(orchWindow) bool) string {
 		var matched string
 		for _, c := range candidates {
 			if pred(c) {
 				if matched != "" {
-					return "", false
+					return ""
 				}
 				matched = c.orchBlockID
 			}
 		}
-		return matched, matched != ""
+		return matched
 	}
 	if winID := strings.TrimSpace(target.WindowID); winID != "" {
-		if id, ok := matchSingle(func(c orchWindow) bool { return c.windowID == winID }); ok {
+		if id := matchSingle(func(c orchWindow) bool { return c.windowID == winID }); id != "" {
 			return id
 		}
 	}
 	if winName := strings.TrimSpace(target.WindowName); winName != "" {
-		if id, ok := matchSingle(func(c orchWindow) bool { return c.label == winName }); ok {
+		if id := matchSingle(func(c orchWindow) bool { return c.label == winName }); id != "" {
 			return id
 		}
 	}
 	if strings.TrimSpace(target.ParentSession) == "" {
-		if id, ok := matchSingle(func(c orchWindow) bool { return c.label == rexSession || c.label == target.Session }); ok {
+		if id := matchSingle(func(c orchWindow) bool { return c.label == rexSession || c.label == target.Session }); id != "" {
 			return id
 		}
-		if id, ok := matchSingle(func(c orchWindow) bool { return c.hasPMBlocks }); ok {
+		if id := matchSingle(func(c orchWindow) bool { return c.hasPMBlocks }); id != "" {
 			return id
 		}
 	} else {
 		trimmed := bsq.TrimManagedSessionPrefix(target.Session)
-		if id, ok := matchSingle(func(c orchWindow) bool { return c.label == target.Session || (trimmed != "" && c.label == trimmed) }); ok {
+		if id := matchSingle(func(c orchWindow) bool { return c.label == target.Session || (trimmed != "" && c.label == trimmed) }); id != "" {
 			return id
 		}
 	}
@@ -1871,14 +1662,12 @@ func resolveOrchestratorBlockTarget(runner FleetRunner, target FleetSession, rex
 
 // FleetDashOptions configures RunFleetDash.
 type FleetDashOptions struct {
-	Interval          time.Duration
-	ReconcileInterval time.Duration
-	Debounce          time.Duration
-	Once              bool
-	EventHub          *RexEventHub
-	Events            <-chan RexEvent
-	ImmediateTrigger  <-chan struct{}
-	Render            func(ctx context.Context) error
+	Interval, ReconcileInterval, Debounce time.Duration
+	Once                                  bool
+	EventHub                              *RexEventHub
+	Events                                <-chan RexEvent
+	ImmediateTrigger                      <-chan struct{}
+	Render                                func(ctx context.Context) error
 }
 
 // RunFleetDash executes the fleet dashboard refresh loop.
@@ -1889,16 +1678,8 @@ func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
 	if opts.Once {
 		return opts.Render(ctx)
 	}
-	pollInterval := opts.Interval
-	if pollInterval <= 0 {
-		pollInterval = bsq.DefaultFleetDashInterval
-	}
-	pollInterval = gh.JitteredInterval(pollInterval, 0.15)
-	reconcile := opts.ReconcileInterval
-	if reconcile <= 0 {
-		reconcile = dash.DefaultReconcileInterval
-	}
-	reconcile = max(reconcile, pollInterval)
+	pollInterval := gh.JitteredInterval(cmp.Or(opts.Interval, bsq.DefaultFleetDashInterval), 0.15)
+	reconcile := max(cmp.Or(opts.ReconcileInterval, dash.DefaultReconcileInterval), pollInterval)
 
 	evCh := opts.Events
 	if evCh == nil && opts.EventHub != nil {
@@ -1917,9 +1698,10 @@ func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
 		evCh = subCh
 	}
 
-	var eventTrigger chan struct{}
+	var eventTriggerRO <-chan struct{}
 	if evCh != nil {
-		eventTrigger = make(chan struct{}, 1)
+		eventTrigger := make(chan struct{}, 1)
+		eventTriggerRO = eventTrigger
 		bridgeCtx, bridgeCancel := context.WithCancel(ctx)
 		defer bridgeCancel()
 		go func() {
@@ -1956,16 +1738,9 @@ func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
 		}()
 	}
 
-	var eventTriggerRO <-chan struct{}
-	if eventTrigger != nil {
-		eventTriggerRO = eventTrigger
-	}
 	return dash.RunRefreshLoop(ctx, dash.RefreshLoopOptions{
-		PollInterval:      pollInterval,
-		ReconcileInterval: reconcile,
-		Debounce:          opts.Debounce,
-		EventTrigger:      eventTriggerRO,
-		ImmediateTrigger:  opts.ImmediateTrigger,
+		PollInterval: pollInterval, ReconcileInterval: reconcile, Debounce: opts.Debounce,
+		EventTrigger: eventTriggerRO, ImmediateTrigger: opts.ImmediateTrigger,
 	}, opts.Render)
 }
 

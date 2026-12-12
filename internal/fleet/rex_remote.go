@@ -1,19 +1,22 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const defaultRexFallbackSession = "default"
@@ -52,10 +55,6 @@ func ResolveRexRemoteConfig(workdir string, explicit RexRemoteConfig, getenv fun
 		}
 		return nil
 	}
-	fallbackSession := strings.TrimSpace(explicit.FallbackSession)
-	if fallbackSession == "" {
-		fallbackSession = defaultRexFallbackSession
-	}
 	return RexRemoteConfig{
 		Timeout:            bsq.ResolveDurationConfig(durPtr(explicit.Timeout), workdir, bsq.EnvRexTimeout, bsq.DefaultRexTimeout, false, getenv),
 		CPTimeout:          bsq.ResolveDurationConfig(durPtr(explicit.CPTimeout), workdir, bsq.EnvRexCPTimeout, bsq.DefaultRexCPTimeout, false, getenv),
@@ -63,7 +62,7 @@ func ResolveRexRemoteConfig(workdir string, explicit RexRemoteConfig, getenv fun
 		ReconnectInterval:  bsq.ResolveDurationConfig(durPtr(explicit.ReconnectInterval), workdir, bsq.EnvRexReconnectInterval, bsq.DefaultRexReconnectInterval, false, getenv),
 		ReconnectTimeout:   bsq.ResolveDurationConfig(durPtr(explicit.ReconnectTimeout), workdir, bsq.EnvRexReconnectTimeout, bsq.DefaultRexReconnectTimeout, false, getenv),
 		ClockSkewTolerance: bsq.ResolveDurationConfig(durPtr(explicit.ClockSkewTolerance), workdir, bsq.EnvClockSkewTolerance, bsq.DefaultClockSkewTolerance, true, getenv),
-		FallbackSession:    fallbackSession,
+		FallbackSession:    cmp.Or(strings.TrimSpace(explicit.FallbackSession), defaultRexFallbackSession),
 	}
 }
 
@@ -87,56 +86,41 @@ type RexRemoteClient struct {
 
 // NewRexRemoteClient constructs a RexRemoteClient with defaults for unset options.
 func NewRexRemoteClient(opts RexRemoteOptions) *RexRemoteClient {
-	runner := opts.Runner
-	if runner == nil {
-		runner = execRexCommandRunner{}
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	sleepFn := opts.Sleep
-	if sleepFn == nil {
-		sleepFn = sleepWithContext
-	}
-	idGenFn := opts.IDGen
-	if idGenFn == nil {
-		idGenFn = defaultRPCIDGen
-	}
-	return &RexRemoteClient{
+	c := &RexRemoteClient{
 		cfg:    ResolveRexRemoteConfig("", opts.Config, nil),
-		runner: runner,
-		now:    nowFn,
-		sleep:  sleepFn,
-		idGen:  idGenFn,
+		runner: cmp.Or[RexCommandRunner](opts.Runner, execRexCommandRunner{}),
+		now:    opts.Now,
+		sleep:  opts.Sleep,
+		idGen:  opts.IDGen,
 	}
+	if c.now == nil {
+		c.now = time.Now
+	}
+	if c.sleep == nil {
+		c.sleep = sleepWithContext
+	}
+	if c.idGen == nil {
+		c.idGen = defaultRPCIDGen
+	}
+	return c
 }
 
 func rexRemoteArgs(host string, timeout time.Duration, extra ...string) []string {
-	d := timeout
-	if d <= 0 {
-		d = bsq.DefaultRexTimeout
-	}
-	args := []string{"-S", host, "--timeout", d.String(), "--autostart=false"}
-	return append(args, extra...)
+	d := cmp.Or(timeout, bsq.DefaultRexTimeout)
+	return append([]string{"-S", host, "--timeout", d.String(), "--autostart=false"}, extra...)
 }
 
 // ResolveLiveSession queries `rex -S <host> ls --json` and returns a live target
 // session on host, preferring any managed `BS-*` session and otherwise falling back
 // to the first live session.
 func (c *RexRemoteClient) ResolveLiveSession(ctx context.Context, host string) (string, error) {
-	host = strings.TrimSpace(host)
-	if host == "" {
+	if host = strings.TrimSpace(host); host == "" {
 		return "", fmt.Errorf("rex remote: host is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	timeout := c.cfg.Timeout
-	if timeout <= 0 {
-		timeout = bsq.DefaultRexTimeout
-	}
-	lsCtx, cancel := context.WithTimeout(ctx, timeout)
+	lsCtx, cancel := context.WithTimeout(ctx, cmp.Or(c.cfg.Timeout, bsq.DefaultRexTimeout))
 	defer cancel()
 
 	lsOut, err := c.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"})
@@ -159,19 +143,14 @@ func selectLiveRemoteSession(lsOut []byte) string {
 	}
 	var fallback string
 	for _, s := range resp.Sessions {
-		name := strings.TrimSpace(s.Label)
-		if name == "" {
-			name = strings.TrimSpace(s.SessionID)
-		}
+		name := cmp.Or(strings.TrimSpace(s.Label), strings.TrimSpace(s.SessionID))
 		if name == "" {
 			continue
 		}
 		if bsq.IsManagedSessionName(name) {
 			return name
 		}
-		if fallback == "" {
-			fallback = name
-		}
+		fallback = cmp.Or(fallback, name)
 	}
 	return fallback
 }
@@ -207,8 +186,8 @@ func (e *RemoteCommandError) Error() string {
 		return fmt.Sprintf("remote command on %s exited with code %d: %s", e.Host, e.ExitCode, msg)
 	}
 	if e.Err != nil {
-		if errMsg := strings.TrimSpace(e.Err.Error()); errMsg != "" {
-			return fmt.Sprintf("remote command on %s exited with code %d: %s", e.Host, e.ExitCode, errMsg)
+		if msg := strings.TrimSpace(e.Err.Error()); msg != "" {
+			return fmt.Sprintf("remote command on %s exited with code %d: %s", e.Host, e.ExitCode, msg)
 		}
 	}
 	return fmt.Sprintf("remote command on %s exited with code %d", e.Host, e.ExitCode)
@@ -218,20 +197,13 @@ func (e *RemoteCommandError) Unwrap() error { return e.Err }
 
 // Run executes req on host using the unified rex 1.0.1 RPC envelope.
 func (c *RexRemoteClient) Run(ctx context.Context, host string, req RemoteRunRequest) (RemoteRunResult, error) {
-	host = strings.TrimSpace(host)
-	if host == "" {
+	if host = strings.TrimSpace(host); host == "" {
 		return RemoteRunResult{}, fmt.Errorf("rex remote: host is required")
 	}
 	if strings.TrimSpace(req.Command) == "" {
 		return RemoteRunResult{}, fmt.Errorf("rex remote: command is required")
 	}
-	session := strings.TrimSpace(req.Session)
-	if session == "" {
-		session = strings.TrimSpace(c.cfg.FallbackSession)
-	}
-	if session == "" {
-		session = defaultRexFallbackSession
-	}
+	session := cmp.Or(strings.TrimSpace(req.Session), strings.TrimSpace(c.cfg.FallbackSession), defaultRexFallbackSession)
 
 	start := c.now()
 	id := sanitiseRPCID(c.idGen())
@@ -363,10 +335,7 @@ func (c *RexRemoteClient) CopyTo(ctx context.Context, host, localPath, remotePat
 func (c *RexRemoteClient) fetchRemoteFileBestEffort(host, remotePath string) []byte {
 	fetchCtx, cancel := context.WithTimeout(context.Background(), c.cfg.CPTimeout)
 	defer cancel()
-	data, err := c.copyFromBytes(fetchCtx, host, remotePath)
-	if err != nil {
-		return nil
-	}
+	data, _ := c.copyFromBytes(fetchCtx, host, remotePath)
 	return data
 }
 
@@ -408,13 +377,9 @@ func viewContainsBlock(view bsq.RexViewResponse, blockID string) bool {
 
 func (c *RexRemoteClient) runRexWithReconnect(ctx context.Context, attemptTimeout time.Duration, args []string) ([]byte, error) {
 	start := c.now()
-	delay := c.cfg.ReconnectInterval
-	if delay <= 0 {
-		delay = bsq.DefaultRexReconnectInterval
-	}
+	delay := cmp.Or(c.cfg.ReconnectInterval, bsq.DefaultRexReconnectInterval)
 	for {
-		attemptCtx := ctx
-		var cancel context.CancelFunc
+		attemptCtx, cancel := ctx, context.CancelFunc(nil)
 		if attemptTimeout > 0 {
 			attemptCtx, cancel = context.WithTimeout(ctx, attemptTimeout)
 		}
@@ -459,9 +424,7 @@ func IsTransientTransportError(err error) bool {
 		return true
 	}
 	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	for _, nonTransient := range []string{
-		"no such file or directory", "permission denied", "invalid argument", "unknown command", "unknown flag",
-	} {
+	for _, nonTransient := range []string{"no such file or directory", "permission denied", "invalid argument", "unknown command", "unknown flag"} {
 		if strings.Contains(msg, nonTransient) {
 			return false
 		}
@@ -469,17 +432,12 @@ func IsTransientTransportError(err error) bool {
 	if msg == "eof" {
 		return true
 	}
-	for _, transient := range []string{
+	return slices.ContainsFunc([]string{
 		"connection refused", "connection reset", "broken pipe", "unexpected eof", ": eof",
 		"i/o timeout", "network is unreachable", "host is unreachable", "no route to host",
 		"tailscale", "transport", "dial tcp", "dial unix", "tls handshake timeout",
 		"temporary failure", "context deadline exceeded",
-	} {
-		if strings.Contains(msg, transient) {
-			return true
-		}
-	}
-	return false
+	}, func(s string) bool { return strings.Contains(msg, s) })
 }
 
 // ClockSkewResult holds the outcome of comparing a remote timestamp against
@@ -498,11 +456,7 @@ func AdjustForClockSkew(remoteTS, localNow time.Time, tolerance time.Duration) C
 		return ClockSkewResult{AdjustedTS: remoteTS}
 	}
 	offset := localNow.Sub(remoteTS)
-	absOffset := offset
-	if absOffset < 0 {
-		absOffset = -absOffset
-	}
-	within := tolerance >= 0 && absOffset <= tolerance
+	within := tolerance >= 0 && max(offset, -offset) <= tolerance
 	adjusted, clamped := remoteTS, false
 	if remoteTS.After(localNow) && within {
 		adjusted, clamped = localNow, true
@@ -512,8 +466,8 @@ func AdjustForClockSkew(remoteTS, localNow time.Time, tolerance time.Duration) C
 
 func parseBlockID(out []byte) string {
 	for _, line := range strings.Split(string(out), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			return trimmed
+		if t := strings.TrimSpace(line); t != "" {
+			return t
 		}
 	}
 	return ""
@@ -558,10 +512,7 @@ func sanitiseRPCID(id string) string {
 			b.WriteRune(r)
 		}
 	}
-	if b.Len() == 0 {
-		return defaultRPCIDGen()
-	}
-	return b.String()
+	return cmp.Or(b.String(), defaultRPCIDGen())
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

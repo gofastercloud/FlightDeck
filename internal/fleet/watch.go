@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,14 +37,9 @@ type WatchVerifyRequest struct {
 
 // WatchVerifyReceipt carries the PR verification outcome back to Watch.
 type WatchVerifyReceipt struct {
-	PR             int
-	HeadSHA        string
-	Status         string
-	CriticVerdict  string
-	CIStatus       string
-	Bounces        int
-	Merged         bool
-	EscalationCard string
+	PR, Bounces                                              int
+	HeadSHA, Status, CriticVerdict, CIStatus, EscalationCard string
+	Merged                                                   bool
 }
 
 // WatchEventKind identifies the three proactive GitHub event classes watched by `bsq watch`.
@@ -92,12 +88,9 @@ type WatchProvenanceSource interface {
 
 // WatchDispatchRequest describes an isolated worker invocation for a WatchEvent.
 type WatchDispatchRequest struct {
-	Repo        string
-	Workdir     string
-	Event       WatchEvent
-	Prompt      string
-	WorktreeDir string
-	DryRun      bool
+	Repo, Workdir, Prompt, WorktreeDir string
+	Event                              WatchEvent
+	DryRun                             bool
 }
 
 // WatchDispatchResult captures the outcome of an isolated worker dispatch.
@@ -135,29 +128,21 @@ type WatchNotifier interface {
 
 // WatchOptions configures a Watcher instance.
 type WatchOptions struct {
-	Workdir            string
-	Repos              []string
-	Interval           time.Duration
-	Label              string
-	MaxConcurrent      int
-	TrustedActors      []string
-	DryRun             bool
-	MergePolicy        bsq.MergePolicy
-	Session            string
-	Getenv             func(string) string
-	Now                func() time.Time
-	Source             WatchGitHubSource
-	Dispatcher         WatchWorkerDispatcher
-	Verifier           WatchVerifier
-	Notifier           WatchNotifier
-	LedgerDir          string
-	ApprovalsDir       string
-	FleetWakeSweep     bool
-	FleetWakeProject   string
-	FleetWakeLocalOnly bool
-	FleetWakeRunner    FleetRunner
-	FleetWakeStateDir  string
-	FleetWakeBoardDir  string
+	Workdir, Label, Session, LedgerDir, ApprovalsDir string
+	Repos, TrustedActors                             []string
+	Interval                                         time.Duration
+	MaxConcurrent                                    int
+	DryRun, FleetWakeSweep, FleetWakeLocalOnly       bool
+	MergePolicy                                      bsq.MergePolicy
+	Getenv                                           func(string) string
+	Now                                              func() time.Time
+	Source                                           WatchGitHubSource
+	Dispatcher                                       WatchWorkerDispatcher
+	Verifier                                         WatchVerifier
+	Notifier                                         WatchNotifier
+	FleetWakeProject                                 string
+	FleetWakeRunner                                  FleetRunner
+	FleetWakeStateDir, FleetWakeBoardDir             string
 }
 
 // WatchOutcome records the result of handling a single WatchEvent.
@@ -176,34 +161,30 @@ type WatchOutcome struct {
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt   time.Time      `json:"started_at"`
-	FinishedAt  time.Time      `json:"finished_at"`
-	Repos       []string       `json:"repos"`
-	Observed    int            `json:"observed"`
-	SkippedDup  int            `json:"skipped_dup"`
-	Dispatched  int            `json:"dispatched"`
-	Buzzed      int            `json:"buzzed"`
-	Errors      int            `json:"errors"`
-	DryRun      bool           `json:"dry_run,omitempty"`
-	Outcomes    []WatchOutcome `json:"outcomes,omitempty"`
-	FleetWoken  int            `json:"fleet_woken,omitempty"`
-	FleetErrors []string       `json:"fleet_errors,omitempty"`
+	StartedAt                                time.Time `json:"started_at"`
+	FinishedAt                               time.Time `json:"finished_at"`
+	Repos                                    []string  `json:"repos"`
+	Observed, SkippedDup, Dispatched, Buzzed int
+	Errors                                   int            `json:"errors"`
+	DryRun                                   bool           `json:"dry_run,omitempty"`
+	Outcomes                                 []WatchOutcome `json:"outcomes,omitempty"`
+	FleetWoken                               int            `json:"fleet_woken,omitempty"`
+	FleetErrors                              []string       `json:"fleet_errors,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
 type Watcher struct {
-	opts         WatchOptions
-	cfg          bsq.WatchConfig
-	source       WatchGitHubSource
-	dispatcher   WatchWorkerDispatcher
-	verifier     WatchVerifier
-	notifier     WatchNotifier
-	ledgerDir    string
-	approvalsDir string
-	now          func() time.Time
-	getenv       func(string) string
-	mu           sync.Mutex
-	seen         map[string]bool
+	opts                    WatchOptions
+	cfg                     bsq.WatchConfig
+	source                  WatchGitHubSource
+	dispatcher              WatchWorkerDispatcher
+	verifier                WatchVerifier
+	notifier                WatchNotifier
+	ledgerDir, approvalsDir string
+	now                     func() time.Time
+	getenv                  func(string) string
+	mu                      sync.Mutex
+	seen                    map[string]bool
 }
 
 // NewWatcher constructs a Watcher, resolving config, selecting the GitHub source,
@@ -214,22 +195,12 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 	if now == nil {
 		now = time.Now
 	}
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
+	workdir := cmp.Or(strings.TrimSpace(opts.Workdir), ".")
 	cfg := bsq.ResolveWatchConfig(workdir, bsq.WatchConfig{
-		Repos:         opts.Repos,
-		Interval:      opts.Interval,
-		Label:         opts.Label,
-		MaxConcurrent: opts.MaxConcurrent,
-		TrustedActors: opts.TrustedActors,
+		Repos: opts.Repos, Interval: opts.Interval, Label: opts.Label,
+		MaxConcurrent: opts.MaxConcurrent, TrustedActors: opts.TrustedActors,
 	}, getenv)
-
-	ledgerDir := strings.TrimSpace(opts.LedgerDir)
-	if ledgerDir == "" {
-		ledgerDir = bsq.ResolveLedgerDir(workdir)
-	}
+	ledgerDir := cmp.Or(strings.TrimSpace(opts.LedgerDir), bsq.ResolveLedgerDir(workdir))
 	approvalsDir := strings.TrimSpace(opts.ApprovalsDir)
 	if approvalsDir == "" {
 		if strings.TrimSpace(opts.LedgerDir) != "" {
@@ -238,7 +209,6 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 			approvalsDir = policy.ResolveApprovalsDir(workdir, getenv)
 		}
 	}
-
 	source := opts.Source
 	if source == nil {
 		source = defaultWatchGitHubSource(workdir, getenv, cfg.Repos)
@@ -247,17 +217,14 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 	if dispatcher == nil {
 		dispatcher = &defaultWatchDispatcher{workdir: workdir, getenv: getenv}
 	}
-	verifier := opts.Verifier
 	notifier := opts.Notifier
 	if notifier == nil {
 		notifier = &ledgerWatchNotifier{ledgerDir: ledgerDir, session: opts.Session, now: now}
 	}
-
 	w := &Watcher{
-		opts: opts, cfg: cfg, source: source, dispatcher: dispatcher,
-		verifier: verifier, notifier: notifier, ledgerDir: ledgerDir,
-		approvalsDir: approvalsDir, now: now, getenv: getenv,
-		seen: make(map[string]bool),
+		opts: opts, cfg: cfg, source: source, dispatcher: dispatcher, verifier: opts.Verifier,
+		notifier: notifier, ledgerDir: ledgerDir, approvalsDir: approvalsDir,
+		now: now, getenv: getenv, seen: make(map[string]bool),
 	}
 	if err := w.replaySeenFromLedger(); err != nil {
 		return nil, fmt.Errorf("replay watch ledger: %w", err)
@@ -284,13 +251,10 @@ func (w *Watcher) replaySeenFromLedger() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, env := range envs {
-		if env.Type != ledger.EventWatchEvent && env.Type != ledger.EventWatchDispatched {
-			continue
-		}
-		var payload ledger.WatchEventPayload
-		if json.Unmarshal(env.Payload, &payload) == nil {
-			if key := strings.TrimSpace(payload.EventKey); key != "" {
-				w.seen[key] = true
+		if env.Type == ledger.EventWatchEvent || env.Type == ledger.EventWatchDispatched {
+			var p ledger.WatchEventPayload
+			if json.Unmarshal(env.Payload, &p) == nil && strings.TrimSpace(p.EventKey) != "" {
+				w.seen[strings.TrimSpace(p.EventKey)] = true
 			}
 		}
 	}
@@ -322,10 +286,9 @@ func appendWatchLedger(ledgerDir, session string, now func() time.Time, fsync le
 }
 
 func (w *Watcher) recordLedgerEvent(typ ledger.EventType, payload ledger.WatchEventPayload) {
-	if w.opts.DryRun && typ == ledger.EventWatchDispatched {
-		return
+	if !(w.opts.DryRun && typ == ledger.EventWatchDispatched) {
+		_ = appendWatchLedger(w.ledgerDir, w.opts.Session, w.now, ledger.FsyncCritical, typ, payload.EventKey, payload)
 	}
-	_ = appendWatchLedger(w.ledgerDir, w.opts.Session, w.now, ledger.FsyncCritical, typ, payload.EventKey, payload)
 }
 
 // RunWatchOnce polls all configured repositories once, deduplicates against the
@@ -374,9 +337,8 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		ev := ev
 		wg.Add(1)
-		go func() {
+		go func(ev WatchEvent) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -396,41 +358,30 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 				summary.Buzzed++
 			}
 			outMu.Unlock()
-		}()
+		}(ev)
 	}
 	wg.Wait()
 
-	if w.opts.FleetWakeSweep {
-		w.runFleetWakeSweepTick(&summary)
+	if w.opts.FleetWakeSweep && !w.opts.DryRun {
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project: w.opts.FleetWakeProject, LocalOnly: w.opts.FleetWakeLocalOnly,
+			Runner: w.opts.FleetWakeRunner, StateDir: w.opts.FleetWakeStateDir,
+			BoardDir: w.opts.FleetWakeBoardDir, Getenv: w.getenv, Now: w.now,
+		})
+		summary.FleetWoken += res.Woken
+		if err != nil {
+			summary.Errors++
+			summary.FleetErrors = append(summary.FleetErrors, err.Error())
+		} else if len(res.Errors) > 0 {
+			summary.Errors += len(res.Errors)
+			summary.FleetErrors = append(summary.FleetErrors, res.Errors...)
+		}
 	}
 	summary.FinishedAt = w.now()
 	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.FleetWoken == 0 {
 		return summary, errors.New(strings.Join(collectErrs, "; "))
 	}
 	return summary, nil
-}
-
-func (w *Watcher) runFleetWakeSweepTick(summary *WatchPassSummary) {
-	if w.opts.DryRun {
-		return
-	}
-	res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
-		Project:   w.opts.FleetWakeProject,
-		LocalOnly: w.opts.FleetWakeLocalOnly,
-		Runner:    w.opts.FleetWakeRunner,
-		StateDir:  w.opts.FleetWakeStateDir,
-		BoardDir:  w.opts.FleetWakeBoardDir,
-		Getenv:    w.getenv,
-		Now:       w.now,
-	})
-	summary.FleetWoken += res.Woken
-	if err != nil {
-		summary.Errors++
-		summary.FleetErrors = append(summary.FleetErrors, err.Error())
-	} else if len(res.Errors) > 0 {
-		summary.Errors += len(res.Errors)
-		summary.FleetErrors = append(summary.FleetErrors, res.Errors...)
-	}
 }
 
 // RunWatchLoop runs RunWatchOnce immediately and then on every Interval tick until ctx is cancelled.
@@ -456,6 +407,9 @@ func (w *Watcher) RunWatchLoop(ctx context.Context) error {
 func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEvent, error) {
 	fullRepo := owner + "/" + repo
 	var events []WatchEvent
+	newEv := func(key string, kind WatchEventKind, number int, sha, title, summary, rawURL string) WatchEvent {
+		return WatchEvent{EventKey: key, Kind: kind, Repo: fullRepo, Owner: owner, RepoName: repo, Number: number, HeadSHA: sha, Title: title, Summary: summary, URL: rawURL}
+	}
 
 	prs, err := w.source.ListOpenPRs(ctx, owner, repo)
 	if err != nil {
@@ -476,14 +430,10 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 	failedRuns, _ := w.source.ListRecentFailedCheckRuns(ctx, owner, repo)
 	for _, run := range failedRuns {
 		if pr, ok := prBySHA[strings.TrimSpace(run.HeadSHA)]; ok {
-			events = append(events, WatchEvent{
-				EventKey: fmt.Sprintf("check_failed:%s:%d:%s:%d", fullRepo, pr.Number, pr.HeadRefOid, run.ID),
-				Kind:     WatchKindCheckSuiteFailed,
-				Repo:     fullRepo, Owner: owner, RepoName: repo,
-				Number: pr.Number, HeadSHA: pr.HeadRefOid, Title: pr.Title,
-				Summary: fmt.Sprintf("check run %q concluded %s on PR #%d", run.Name, run.Conclusion, pr.Number),
-				URL:     run.HTMLURL, RunID: run.ID,
-			})
+			ev := newEv(fmt.Sprintf("check_failed:%s:%d:%s:%d", fullRepo, pr.Number, pr.HeadRefOid, run.ID), WatchKindCheckSuiteFailed,
+				pr.Number, pr.HeadRefOid, pr.Title, fmt.Sprintf("check run %q concluded %s on PR #%d", run.Name, run.Conclusion, pr.Number), run.HTMLURL)
+			ev.RunID = run.ID
+			events = append(events, ev)
 		}
 	}
 
@@ -492,29 +442,20 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 			if suites, err := w.source.ListCheckSuites(ctx, owner, repo, sha); err == nil {
 				for _, s := range suites {
 					if isFailedCheckConclusion(s.Conclusion) {
-						events = append(events, WatchEvent{
-							EventKey: fmt.Sprintf("check_failed:%s:%d:%s:suite-%d", fullRepo, pr.Number, sha, s.ID),
-							Kind:     WatchKindCheckSuiteFailed,
-							Repo:     fullRepo, Owner: owner, RepoName: repo,
-							Number: pr.Number, HeadSHA: sha, Title: pr.Title,
-							Summary: fmt.Sprintf("check suite %d concluded %s on PR #%d", s.ID, s.Conclusion, pr.Number),
-							URL:     pr.URL, SuiteID: s.ID,
-						})
+						ev := newEv(fmt.Sprintf("check_failed:%s:%d:%s:suite-%d", fullRepo, pr.Number, sha, s.ID), WatchKindCheckSuiteFailed,
+							pr.Number, sha, pr.Title, fmt.Sprintf("check suite %d concluded %s on PR #%d", s.ID, s.Conclusion, pr.Number), pr.URL)
+						ev.SuiteID = s.ID
+						events = append(events, ev)
 					}
 				}
 			}
 		}
 		if comments, err := w.source.ListPRReviewComments(ctx, owner, repo, pr.Number); err == nil {
 			for _, c := range comments {
-				events = append(events, WatchEvent{
-					EventKey: fmt.Sprintf("review_comment:%s:%d:%d", fullRepo, pr.Number, c.ID),
-					Kind:     WatchKindPRReviewComment,
-					Repo:     fullRepo, Owner: owner, RepoName: repo,
-					Number: pr.Number, HeadSHA: pr.HeadRefOid, Title: pr.Title,
-					Summary:   fmt.Sprintf("review comment by %s on %s:%d", c.UserLogin, c.Path, c.Line),
-					URL:       c.HTMLURL,
-					CommentID: c.ID,
-				})
+				ev := newEv(fmt.Sprintf("review_comment:%s:%d:%d", fullRepo, pr.Number, c.ID), WatchKindPRReviewComment,
+					pr.Number, pr.HeadRefOid, pr.Title, fmt.Sprintf("review comment by %s on %s:%d", c.UserLogin, c.Path, c.Line), c.HTMLURL)
+				ev.CommentID = c.ID
+				events = append(events, ev)
 			}
 		}
 	}
@@ -531,15 +472,10 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 		if !iss.UpdatedAt.IsZero() {
 			stamp = iss.UpdatedAt.UTC().Format(time.RFC3339)
 		}
-		events = append(events, WatchEvent{
-			EventKey: fmt.Sprintf("issue_ready:%s:%d:%s", fullRepo, iss.Number, stamp),
-			Kind:     WatchKindIssueReady,
-			Repo:     fullRepo, Owner: owner, RepoName: repo,
-			Number: iss.Number, Title: iss.Title,
-			Summary:   fmt.Sprintf("issue #%d %q labelled %s", iss.Number, iss.Title, w.cfg.Label),
-			URL:       iss.URL,
-			UpdatedAt: iss.UpdatedAt,
-		})
+		ev := newEv(fmt.Sprintf("issue_ready:%s:%d:%s", fullRepo, iss.Number, stamp), WatchKindIssueReady,
+			iss.Number, "", iss.Title, fmt.Sprintf("issue #%d %q labelled %s", iss.Number, iss.Title, w.cfg.Label), iss.URL)
+		ev.UpdatedAt = iss.UpdatedAt
+		events = append(events, ev)
 	}
 	return events, nil
 }
@@ -652,13 +588,10 @@ func triageDedupKey(repo string, number int, headSHA string, updatedAt time.Time
 	if stamp == "" && !updatedAt.IsZero() {
 		stamp = updatedAt.UTC().Format(time.RFC3339)
 	}
-	if stamp == "" {
-		stamp = "unknown"
-	}
-	return fmt.Sprintf("triage:%s#%d:%s", strings.TrimSpace(repo), number, stamp)
+	return fmt.Sprintf("triage:%s#%d:%s", strings.TrimSpace(repo), number, cmp.Or(stamp, "unknown"))
 }
 
-func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
+func (w *Watcher) checkOrEmitTriage(kind TriageKind, repo string, number int, dedupKey, headSHA, summary string) bool {
 	if strings.TrimSpace(w.approvalsDir) == "" || strings.TrimSpace(dedupKey) == "" {
 		return false
 	}
@@ -667,33 +600,21 @@ func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
 		return false
 	}
 	defer func() { _ = store.Close() }()
-	rec, ok, err := store.GetRecord(policy.DeterministicApprovalID(dedupKey))
-	return err == nil && ok && rec.ResolvedAt != nil && rec.Approved && policy.IsApprovedDecision(rec.Decision)
-}
-
-func (w *Watcher) emitReadOnlyTriage(kind TriageKind, repo string, number int, dedupKey, headSHA, summary string) {
-	if w.opts.DryRun || strings.TrimSpace(w.approvalsDir) == "" {
-		return
+	if rec, ok, err := store.GetRecord(policy.DeterministicApprovalID(dedupKey)); err == nil && ok && rec.ResolvedAt != nil && rec.Approved && policy.IsApprovedDecision(rec.Decision) {
+		return true
 	}
-	store, err := policy.NewApprovalIPCStore(w.approvalsDir, nil)
-	if err != nil {
-		return
+	if w.opts.DryRun {
+		return false
 	}
-	defer func() { _ = store.Close() }()
 	if w.now != nil {
 		store.SetNow(w.now)
 	}
 	_, _, _ = store.OpenApproval(policy.ApprovalIPCRequest{
-		DedupKey:  dedupKey,
-		RequestID: fmt.Sprintf("%s#%d", repo, number),
-		Source:    "triage",
-		Session:   w.opts.Session,
-		Pane:      "triage",
-		Kind:      "escalation",
-		Title:     fmt.Sprintf("[Triage] Approve %s #%d (%s)?", repo, number, kind),
-		Summary:   summary,
-		HeadSHA:   headSHA,
+		DedupKey: dedupKey, RequestID: fmt.Sprintf("%s#%d", repo, number), Source: "triage",
+		Session: w.opts.Session, Pane: "triage", Kind: "escalation",
+		Title: fmt.Sprintf("[Triage] Approve %s #%d (%s)?", repo, number, kind), Summary: summary, HeadSHA: headSHA,
 	})
+	return false
 }
 
 func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr gh.PRItem) bool {
@@ -710,20 +631,12 @@ func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr gh.PRItem)
 	if decision.Allowed || VerifyLabelActorGate(ctx, prov, fullRepo, pr.Number, w.cfg.Label, w.cfg.TrustedActors).Allowed {
 		return true
 	}
-	headSHA := strings.TrimSpace(ghPR.HeadSHA)
-	if headSHA == "" {
-		headSHA = strings.TrimSpace(pr.HeadRefOid)
-	}
+	headSHA := cmp.Or(strings.TrimSpace(ghPR.HeadSHA), strings.TrimSpace(pr.HeadRefOid))
 	updatedAt := ghPR.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = pr.UpdatedAt
 	}
-	dedupKey := triageDedupKey(fullRepo, pr.Number, headSHA, updatedAt)
-	if w.isTriageApprovedLocal(dedupKey) {
-		return true
-	}
-	w.emitReadOnlyTriage(decision.Kind, fullRepo, pr.Number, dedupKey, headSHA, decision.Reason)
-	return false
+	return w.checkOrEmitTriage(decision.Kind, fullRepo, pr.Number, triageDedupKey(fullRepo, pr.Number, headSHA, updatedAt), headSHA, decision.Reason)
 }
 
 func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss gh.IssueItem) bool {
@@ -733,12 +646,7 @@ func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss gh.Iss
 	if gate.Allowed {
 		return true
 	}
-	dedupKey := triageDedupKey(fullRepo, iss.Number, "", iss.UpdatedAt)
-	if w.isTriageApprovedLocal(dedupKey) {
-		return true
-	}
-	w.emitReadOnlyTriage(TriageKindExternalIssue, fullRepo, iss.Number, dedupKey, "", gate.Reason)
-	return false
+	return w.checkOrEmitTriage(TriageKindExternalIssue, fullRepo, iss.Number, triageDedupKey(fullRepo, iss.Number, "", iss.UpdatedAt), "", gate.Reason)
 }
 
 func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
@@ -747,24 +655,16 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 		outcome.Status = "dry_run"
 		return outcome
 	}
-
 	// Defence-in-depth trust gate before any autonomous worker dispatch.
-	if ev.Kind == WatchKindIssueReady {
-		if !w.allowIssue(ctx, ev.Owner, ev.RepoName, gh.IssueItem{Number: ev.Number, Title: ev.Title, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
-			outcome.Status = "blocked_untrusted"
-			return outcome
-		}
-	} else if ev.Kind == WatchKindCheckSuiteFailed || ev.Kind == WatchKindPRReviewComment {
-		if !w.allowPR(ctx, ev.Owner, ev.RepoName, gh.PRItem{Number: ev.Number, Title: ev.Title, HeadRefOid: ev.HeadSHA, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
-			outcome.Status = "blocked_untrusted"
-			return outcome
-		}
+	if (ev.Kind == WatchKindIssueReady && !w.allowIssue(ctx, ev.Owner, ev.RepoName, gh.IssueItem{Number: ev.Number, Title: ev.Title, URL: ev.URL, UpdatedAt: ev.UpdatedAt})) ||
+		((ev.Kind == WatchKindCheckSuiteFailed || ev.Kind == WatchKindPRReviewComment) && !w.allowPR(ctx, ev.Owner, ev.RepoName, gh.PRItem{Number: ev.Number, Title: ev.Title, HeadRefOid: ev.HeadSHA, URL: ev.URL, UpdatedAt: ev.UpdatedAt})) {
+		outcome.Status = "blocked_untrusted"
+		return outcome
 	}
 
 	w.recordLedgerEvent(ledger.EventWatchEvent, ledger.WatchEventPayload{
 		EventKey: ev.EventKey, Kind: string(ev.Kind), Repo: ev.Repo, Number: ev.Number, HeadSHA: ev.HeadSHA, Outcome: "observed",
 	})
-
 	wtDir := filepath.Join(bsq.StateWorktreesDir(w.getenv), "watch-"+sanitiseWatchSlug(ev.EventKey))
 	dispRes, err := w.dispatcher.Dispatch(ctx, WatchDispatchRequest{
 		Repo: ev.Repo, Workdir: w.opts.Workdir, Event: ev, Prompt: buildWatchPrompt(ev), WorktreeDir: wtDir, DryRun: w.opts.DryRun,
@@ -781,10 +681,7 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 	if prNumber <= 0 && (ev.Kind == WatchKindCheckSuiteFailed || ev.Kind == WatchKindPRReviewComment) {
 		prNumber = ev.Number
 	}
-	headSHA := strings.TrimSpace(dispRes.HeadSHA)
-	if headSHA == "" {
-		headSHA = ev.HeadSHA
-	}
+	headSHA := cmp.Or(strings.TrimSpace(dispRes.HeadSHA), ev.HeadSHA)
 	outcome.PRNumber, outcome.HeadSHA, outcome.Status = prNumber, headSHA, "dispatched"
 	w.recordLedgerEvent(ledger.EventWatchDispatched, ledger.WatchEventPayload{
 		EventKey: ev.EventKey, Kind: string(ev.Kind), Repo: ev.Repo, Number: ev.Number, HeadSHA: headSHA, Outcome: "dispatched", PRNumber: prNumber,
@@ -796,14 +693,10 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 			MergePolicy: w.opts.MergePolicy, DryRun: w.opts.DryRun, Session: w.opts.Session,
 			Getenv: w.getenv, Now: w.now,
 		})
-		if receipt.HeadSHA != "" {
-			headSHA, outcome.HeadSHA = receipt.HeadSHA, receipt.HeadSHA
-		}
+		headSHA = cmp.Or(receipt.HeadSHA, headSHA)
+		outcome.HeadSHA = headSHA
 		if buzzKind, shouldBuzz := shouldBuzzForReceipt(receipt); shouldBuzz && w.notifier != nil {
-			summary := fmt.Sprintf("PR #%d (%s): %s", prNumber, ev.Repo, buzzKind)
-			if receipt.EscalationCard != "" {
-				summary = receipt.EscalationCard
-			}
+			summary := cmp.Or(receipt.EscalationCard, fmt.Sprintf("PR #%d (%s): %s", prNumber, ev.Repo, buzzKind))
 			if w.notifier.Notify(ctx, WatchNotification{
 				EventKey: ev.EventKey, Repo: ev.Repo, PRNumber: prNumber, HeadSHA: headSHA, Kind: buzzKind, Summary: summary,
 			}) == nil {
@@ -817,13 +710,8 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 }
 
 func shouldBuzzForReceipt(r WatchVerifyReceipt) (kind string, buzz bool) {
-	status := strings.ToLower(strings.TrimSpace(r.Status))
-	verdict := strings.ToUpper(strings.TrimSpace(r.CriticVerdict))
-	ci := strings.ToLower(strings.TrimSpace(r.CIStatus))
-	if r.Bounces >= int(bsq.DefaultVerifyLandMaxBounces) ||
-		(strings.Contains(status, "escalated") && verdict != "PASS") ||
-		status == "bounced_max" ||
-		(status == "failed" && r.Bounces >= int(bsq.DefaultVerifyLandMaxBounces)) {
+	status, verdict, ci := strings.ToLower(strings.TrimSpace(r.Status)), strings.ToUpper(strings.TrimSpace(r.CriticVerdict)), strings.ToLower(strings.TrimSpace(r.CIStatus))
+	if r.Bounces >= int(bsq.DefaultVerifyLandMaxBounces) || (strings.Contains(status, "escalated") && verdict != "PASS") || status == "bounced_max" {
 		return "k3_escalation", true
 	}
 	if !r.Merged && verdict == "PASS" && (ci == "green" || ci == "pass" || status == "escalated_for_approval" || status == "awaiting_approval") {
@@ -836,9 +724,8 @@ func isFailedCheckConclusion(conclusion string) bool {
 	switch strings.ToLower(strings.TrimSpace(conclusion)) {
 	case "failure", "timed_out", "cancelled", "action_required", "startup_failure":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func sanitiseWatchSlug(raw string) string {
@@ -853,10 +740,7 @@ func sanitiseWatchSlug(raw string) string {
 			break
 		}
 	}
-	if b.Len() == 0 {
-		return "event"
-	}
-	return b.String()
+	return cmp.Or(b.String(), "event")
 }
 
 func buildWatchPrompt(ev WatchEvent) string {
@@ -874,8 +758,7 @@ func buildWatchPrompt(ev WatchEvent) string {
 
 func defaultWatchGitHubSource(workdir string, getenv func(string) string, repos []string) WatchGitHubSource {
 	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv); ok && err == nil {
-		src := gh.NewGHAppTokenSource(cfg)
-		return &ghClientWatchSource{GHClient: gh.NewGHClient(cfg.APIBaseURL, src.For("watch", repos...), nil)}
+		return &ghClientWatchSource{GHClient: gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("watch", repos...), nil)}
 	}
 	return &ghCLIWatchSource{workdir: workdir}
 }
@@ -898,9 +781,7 @@ func (s *ghCLIWatchSource) runGHJSON(ctx context.Context, dst any, args ...strin
 
 func (s *ghCLIWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.PRItem, error) {
 	var prs []gh.PRItem
-	err := s.runGHJSON(ctx, &prs, "pr", "list", "--repo", owner+"/"+repo, "--state", "open", "--limit", "50",
-		"--json", "number,title,url,headRefName,headRefOid,baseRefName,state,updatedAt")
-	return prs, err
+	return prs, s.runGHJSON(ctx, &prs, "pr", "list", "--repo", owner+"/"+repo, "--state", "open", "--limit", "50", "--json", "number,title,url,headRefName,headRefOid,baseRefName,state,updatedAt")
 }
 
 func (s *ghCLIWatchSource) ListRecentFailedCheckRuns(ctx context.Context, owner, repo string) ([]gh.GHCheckRun, error) {
@@ -923,46 +804,38 @@ func (s *ghCLIWatchSource) ListCheckSuites(ctx context.Context, owner, repo, ref
 	var payload struct {
 		CheckSuites []gh.GHCheckSuite `json:"check_suites"`
 	}
-	err := s.runGHJSON(ctx, &payload, "api", fmt.Sprintf("repos/%s/%s/commits/%s/check-suites?per_page=100", owner, repo, ref))
-	return payload.CheckSuites, err
+	return payload.CheckSuites, s.runGHJSON(ctx, &payload, "api", fmt.Sprintf("repos/%s/%s/commits/%s/check-suites?per_page=100", owner, repo, ref))
 }
 
 func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]gh.GHReviewComment, error) {
 	var raw []struct {
-		ID        int64     `json:"id"`
-		Path      string    `json:"path"`
-		Line      int       `json:"line"`
-		Body      string    `json:"body"`
-		HTMLURL   string    `json:"html_url"`
-		CreatedAt time.Time `json:"created_at"`
-		UpdatedAt time.Time `json:"updated_at"`
-		User      struct {
+		ID                   int64 `json:"id"`
+		Path, Body, HTMLURL  string
+		Line                 int `json:"line"`
+		CreatedAt, UpdatedAt time.Time
+		User                 struct {
 			Login string `json:"login"`
 		} `json:"user"`
 	}
 	if err := s.runGHJSON(ctx, &raw, "api", fmt.Sprintf("repos/%s/%s/pulls/%d/comments?per_page=100", owner, repo, number)); err != nil {
 		return nil, err
 	}
-	outComments := make([]gh.GHReviewComment, 0, len(raw))
-	for _, r := range raw {
-		outComments = append(outComments, gh.GHReviewComment{
-			ID: r.ID, Path: r.Path, Line: r.Line, Body: r.Body, HTMLURL: r.HTMLURL,
-			UserLogin: r.User.Login, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-		})
+	out := make([]gh.GHReviewComment, len(raw))
+	for i, r := range raw {
+		out[i] = gh.GHReviewComment{ID: r.ID, Path: r.Path, Line: r.Line, Body: r.Body, HTMLURL: r.HTMLURL, UserLogin: r.User.Login, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 	}
-	return outComments, nil
+	return out, nil
 }
 
 func (s *ghCLIWatchSource) ListIssues(ctx context.Context, owner, repo string, opts gh.GHIssueListOpts) ([]gh.IssueItem, error) {
 	args := []string{"issue", "list", "--repo", owner + "/" + repo, "--state", "open", "--limit", "50", "--json", "number,title,url,labels,state,updatedAt"}
 	for _, lbl := range opts.Labels {
-		if trimmed := strings.TrimSpace(lbl); trimmed != "" {
-			args = append(args, "--label", trimmed)
+		if t := strings.TrimSpace(lbl); t != "" {
+			args = append(args, "--label", t)
 		}
 	}
 	var issues []gh.IssueItem
-	err := s.runGHJSON(ctx, &issues, args...)
-	return issues, err
+	return issues, s.runGHJSON(ctx, &issues, args...)
 }
 
 func (s *ghCLIWatchSource) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]gh.TimelineEvent, error) {
@@ -977,8 +850,7 @@ func (s *ghCLIWatchSource) GetPullRequest(ctx context.Context, owner, repo strin
 		return gh.GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
 	}
 	var raw gh.RawGHPullRequest
-	if err := s.runGHJSON(ctx, &raw, "api", "-H", "Accept: "+gh.GHClientAcceptHeader,
-		fmt.Sprintf("repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)); err != nil {
+	if err := s.runGHJSON(ctx, &raw, "api", "-H", "Accept: "+gh.GHClientAcceptHeader, fmt.Sprintf("repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)); err != nil {
 		return gh.GHPullRequest{}, err
 	}
 	return raw.ToGHPullRequest(), nil
@@ -993,10 +865,7 @@ func (d *defaultWatchDispatcher) Dispatch(ctx context.Context, req WatchDispatch
 	if req.DryRun {
 		return WatchDispatchResult{Summary: "dry-run"}, nil
 	}
-	wtDir := req.WorktreeDir
-	if wtDir == "" {
-		wtDir = filepath.Join(bsq.StateWorktreesDir(d.getenv), "watch-"+sanitiseWatchSlug(req.Event.EventKey))
-	}
+	wtDir := cmp.Or(req.WorktreeDir, filepath.Join(bsq.StateWorktreesDir(d.getenv), "watch-"+sanitiseWatchSlug(req.Event.EventKey)))
 	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
 		return WatchDispatchResult{}, fmt.Errorf("create worktrees dir: %w", err)
 	}
@@ -1018,14 +887,12 @@ func (d *defaultWatchDispatcher) Dispatch(ctx context.Context, req WatchDispatch
 }
 
 type ledgerWatchNotifier struct {
-	ledgerDir string
-	session   string
-	now       func() time.Time
+	ledgerDir, session string
+	now                func() time.Time
 }
 
 func (n *ledgerWatchNotifier) Notify(_ context.Context, note WatchNotification) error {
 	return appendWatchLedger(n.ledgerDir, n.session, n.now, ledger.FsyncAlways, ledger.EventEscalationOpened, note.EventKey, ledger.EscalationInfo{
-		ID: note.EventKey, Pane: "watch", Reason: note.Summary, Kind: note.Kind,
-		HeadSHA: note.HeadSHA, PRNumber: note.PRNumber, Summary: note.Summary,
+		ID: note.EventKey, Pane: "watch", Reason: note.Summary, Kind: note.Kind, HeadSHA: note.HeadSHA, PRNumber: note.PRNumber, Summary: note.Summary,
 	})
 }

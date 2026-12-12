@@ -1,19 +1,20 @@
 package fleet
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"io"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
-// DefaultBoardBounds is the default normalised [x, y, w, h] geometry for the
-// full-width floating Fleet Board drawer.
+// DefaultBoardBounds is the default normalised [x, y, w, h] geometry for the floating Fleet Board drawer.
 var DefaultBoardBounds = [4]float64{0.02, 0.15, 0.96, 0.70}
 
 // FleetBoardOptions configures `bsq fleet board` operations.
@@ -28,8 +29,7 @@ type FleetBoardOptions struct {
 	Out                                          io.Writer
 }
 
-// FormatFleetUnreadHookMessage formats unread Fleet Board messages for concise
-// injection into Antigravity hook systemMessage payloads.
+// FormatFleetUnreadHookMessage formats unread Fleet Board messages for Antigravity hook systemMessage payloads.
 func FormatFleetUnreadHookMessage(project string, msgs []bsq.FleetBoardMessage) string {
 	if len(msgs) == 0 {
 		return ""
@@ -43,17 +43,12 @@ func FormatFleetUnreadHookMessage(project string, msgs []bsq.FleetBoardMessage) 
 }
 
 func boardRule(width int) string {
-	if width <= 0 {
-		width = 80
-	}
-	return strings.Repeat("─", max(20, min(100, width)))
+	return strings.Repeat("─", max(20, min(100, cmp.Or(width, 80))))
 }
 
 // RenderFleetBoard renders a width-aware view of the project's Fleet Board feed.
 func RenderFleetBoard(project string, msgs []bsq.FleetBoardMessage, width int) string {
-	if width <= 0 {
-		width = 80
-	}
+	width = cmp.Or(width, 80)
 	var b strings.Builder
 	fmt.Fprintf(&b, "\x1b[1;36mFLEET BOARD — %s\x1b[0m\n\x1b[2m%s\x1b[0m\n", project, boardRule(width))
 	if len(msgs) == 0 {
@@ -61,13 +56,9 @@ func RenderFleetBoard(project string, msgs []bsq.FleetBoardMessage, width int) s
 	}
 	bodyWidth := max(20, width-4)
 	for _, m := range msgs {
-		ts := "--:--:--"
-		if m.TS != "" {
-			if parsed, err := time.Parse(time.RFC3339, m.TS); err == nil {
-				ts = parsed.Local().Format("15:04:05")
-			} else {
-				ts = m.TS
-			}
+		ts := cmp.Or(m.TS, "--:--:--")
+		if parsed, err := time.Parse(time.RFC3339, m.TS); m.TS != "" && err == nil {
+			ts = parsed.Local().Format("15:04:05")
 		}
 		fmt.Fprintf(&b, "\x1b[1m#%d\x1b[0m \x1b[2m%s\x1b[0m \x1b[33m%s\x1b[0m → \x1b[32m%s\x1b[0m\n", m.Seq, ts, m.From, m.To)
 		for _, rawLine := range strings.Split(strings.TrimRight(m.Text, "\n"), "\n") {
@@ -112,8 +103,8 @@ func wrapFleetBoardLine(line string, maxWidth int) []string {
 }
 
 func resolveFleetBoardDir(opts FleetBoardOptions) (string, error) {
-	if strings.TrimSpace(opts.StateDir) != "" {
-		return opts.StateDir, nil
+	if s := strings.TrimSpace(opts.StateDir); s != "" {
+		return s, nil
 	}
 	return bsq.FleetBoardDir(opts.Getenv)
 }
@@ -128,44 +119,10 @@ func tailFleetMessages(msgs []bsq.FleetBoardMessage, limit int) []bsq.FleetBoard
 // RunFleetBoard displays the Fleet Board feed or opens/closes the floating drawer.
 func RunFleetBoard(opts FleetBoardOptions) error {
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-	out := opts.Out
-	if out == nil {
-		out = os.Stdout
-	}
+	out := cmp.Or[io.Writer](opts.Out, os.Stdout)
 	if opts.IngestJSON {
-		in := opts.In
-		if in == nil {
-			in = os.Stdin
-		}
-		raw, err := io.ReadAll(io.LimitReader(in, 4*1024*1024))
-		if err != nil {
-			return fmt.Errorf("read ingest json: %w", err)
-		}
-		var msg bsq.FleetBoardMessage
-		if err := json.Unmarshal(raw, &msg); err != nil {
-			return fmt.Errorf("parse ingest json: %w", err)
-		}
-		if strings.TrimSpace(msg.Project) == "" {
-			if msg.Project, err = bsq.ResolveProject(opts.Project, opts.Workdir, getenv); err != nil {
-				return err
-			}
-		}
-		dir, err := resolveFleetBoardDir(opts)
-		if err != nil {
-			return err
-		}
-		ack, err := bsq.IngestFleetMessageInDir(dir, msg)
-		if err != nil {
-			return err
-		}
-		ackBytes, err := json.Marshal(ack)
-		if err != nil {
-			return fmt.Errorf("marshal fleet board ack: %w", err)
-		}
-		_, err = out.Write(append(ackBytes, '\n'))
-		return err
+		return ingestFleetBoardJSON(opts, getenv, out)
 	}
-
 	project, err := bsq.ResolveProject(opts.Project, opts.Workdir, getenv)
 	if err != nil {
 		return err
@@ -174,7 +131,6 @@ func RunFleetBoard(opts FleetBoardOptions) error {
 		return errors.New("fleet board requires a project (--project, BSQ_PROJECT, or bsq.env)")
 	}
 	opts.Project = project
-
 	if opts.Close || opts.Drawer {
 		msg, err := RunFleetBoardDrawer(opts)
 		if err == nil && msg != "" {
@@ -197,16 +153,40 @@ func RunFleetBoard(opts FleetBoardOptions) error {
 	return err
 }
 
+func ingestFleetBoardJSON(opts FleetBoardOptions, getenv func(string) string, out io.Writer) error {
+	raw, err := io.ReadAll(io.LimitReader(cmp.Or[io.Reader](opts.In, os.Stdin), 4*1024*1024))
+	if err != nil {
+		return fmt.Errorf("read ingest json: %w", err)
+	}
+	var msg bsq.FleetBoardMessage
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return fmt.Errorf("parse ingest json: %w", err)
+	}
+	if strings.TrimSpace(msg.Project) == "" {
+		if msg.Project, err = bsq.ResolveProject(opts.Project, opts.Workdir, getenv); err != nil {
+			return err
+		}
+	}
+	dir, err := resolveFleetBoardDir(opts)
+	if err != nil {
+		return err
+	}
+	ack, err := bsq.IngestFleetMessageInDir(dir, msg)
+	if err != nil {
+		return err
+	}
+	ackBytes, err := json.Marshal(ack)
+	if err != nil {
+		return fmt.Errorf("marshal fleet board ack: %w", err)
+	}
+	_, err = out.Write(append(ackBytes, '\n'))
+	return err
+}
+
 // RunFleetBoardDrawer opens, toggles, or closes the floating Rex Fleet Board drawer.
 func RunFleetBoardDrawer(opts FleetBoardOptions) (string, error) {
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = bsq.ResolveSessionEnv(getenv)
-	}
-	if session == "" {
-		session = strings.TrimSpace(getenv("REX_BLOCK"))
-	}
+	session := cmp.Or(strings.TrimSpace(opts.Session), bsq.ResolveSessionEnv(getenv), strings.TrimSpace(getenv("REX_BLOCK")))
 	if session == "" {
 		return "", errors.New("no Rex session specified: pass --session, set BSQ_SESSION, or run inside a Rex pane")
 	}
@@ -234,8 +214,7 @@ func RunFleetBoardDrawer(opts FleetBoardOptions) (string, error) {
 // RenderFleetBoardView formats the interactive Fleet Board drawer screen.
 func RenderFleetBoardView(project string, msgs []bsq.FleetBoardMessage, width int, status string) string {
 	var b strings.Builder
-	b.WriteString("\x1b[2J\x1b[H")
-	b.WriteString(RenderFleetBoard(project, msgs, width))
+	b.WriteString("\x1b[2J\x1b[H" + RenderFleetBoard(project, msgs, width))
 	fmt.Fprintf(&b, "\n\x1b[2m%s\x1b[0m\n[r] refresh  •  [q] close", boardRule(width))
 	if status != "" {
 		fmt.Fprintf(&b, "   \x1b[1;32m%s\x1b[0m", status)
@@ -249,18 +228,15 @@ func RunFleetBoardView(opts FleetBoardOptions) error {
 	if err != nil {
 		return err
 	}
-	out := opts.Out
-	if out == nil {
-		out = os.Stdout
-	}
-	limit := opts.Limit
-	if limit <= 0 {
+	out := cmp.Or[io.Writer](opts.Out, os.Stdout)
+	limit := cmp.Or(opts.Limit, 50)
+	if limit < 0 {
 		limit = 50
 	}
 	in := opts.In
 	var restore func()
 	if in == nil {
-		if tty, ttyErr := os.Open("/dev/tty"); ttyErr == nil {
+		if tty, err := os.Open("/dev/tty"); err == nil {
 			defer tty.Close()
 			in, restore = tty, bsq.EnterRawStty(tty)
 		} else {
@@ -277,9 +253,9 @@ func RunFleetBoardView(opts FleetBoardOptions) error {
 	defer func() { _, _ = io.WriteString(out, "\x1b[?25h") }()
 
 	render := func(status string) error {
-		msgs, readErr := bsq.ReadFleetMessagesInDir(dir, opts.Project, 0, "")
-		if readErr != nil {
-			return readErr
+		msgs, err := bsq.ReadFleetMessagesInDir(dir, opts.Project, 0, "")
+		if err != nil {
+			return err
 		}
 		_, _ = io.WriteString(out, RenderFleetBoardView(opts.Project, tailFleetMessages(msgs, limit), opts.Width, status))
 		return nil
@@ -289,7 +265,7 @@ func RunFleetBoardView(opts FleetBoardOptions) error {
 	}
 	buf := make([]byte, 1)
 	for {
-		n, readErr := in.Read(buf)
+		n, err := in.Read(buf)
 		if n > 0 {
 			switch buf[0] {
 			case 'r', 'R':
@@ -300,11 +276,11 @@ func RunFleetBoardView(opts FleetBoardOptions) error {
 				return nil
 			}
 		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
+		if err != nil {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			return readErr
+			return err
 		}
 	}
 }
