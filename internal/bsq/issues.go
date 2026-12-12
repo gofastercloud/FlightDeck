@@ -2,15 +2,12 @@ package bsq
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -66,7 +63,7 @@ func defaultIssueFetcherWithContext(ctx context.Context, workdir string, resolve
 	} else if ok {
 		return fetchIssuesViaGHApp(ctx, cfg, repo, int(resolvedLimit))
 	}
-	return fetchIssueList(
+	return fetchGHJSONList[IssueItem](
 		"issue", "list", "-R", repo, "--state", "open",
 		"--limit", strconv.FormatInt(resolvedLimit, 10),
 		"--json", "number,title,url,labels,milestone,state,updatedAt",
@@ -78,9 +75,7 @@ func fetchIssuesViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string, 
 	if err != nil {
 		return nil, err
 	}
-	ts := NewGHAppTokenSource(cfg)
-	client := NewGHClient(cfg.APIBaseURL, ts.For("cos", repo), cfg.HTTPClient)
-	return client.ListIssues(ctx, owner, repo, GHIssueListOpts{
+	return NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient).ListIssues(ctx, owner, repo, GHIssueListOpts{
 		State: "open",
 		Limit: limit,
 	})
@@ -89,21 +84,6 @@ func fetchIssuesViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string, 
 // DefaultIssueFetcher invokes `gh issue list` using the configured issue limit.
 func DefaultIssueFetcher(repo string) ([]IssueItem, error) {
 	return DefaultIssueFetcherWithLimit(0)(repo)
-}
-
-func fetchIssueList(args ...string) ([]IssueItem, error) {
-	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
-	if err != nil {
-		return nil, err
-	}
-	var items []IssueItem
-	if len(strings.TrimSpace(string(out))) == 0 {
-		return items, nil
-	}
-	if err := json.Unmarshal(out, &items); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 // ResolveIssuesRepos resolves target GitHub repositories for `flightdeck issues`:
@@ -146,50 +126,34 @@ func resolveIssuesReposWith(
 	return detectCurrent(nil)
 }
 
-// issuePriorityRank returns 0 for P0, 1 for P1, 2 for P2, and 3 for unlabelled.
-func issuePriorityRank(item IssueItem) (int, string) {
-	bestRank := 3
-	bestLabel := ""
-	for _, l := range item.Labels {
-		switch strings.ToUpper(strings.TrimSpace(l.Name)) {
-		case "P0":
-			return 0, "P0"
-		case "P1":
-			if bestRank > 1 {
-				bestRank = 1
-				bestLabel = "P1"
-			}
-		case "P2":
-			if bestRank > 2 {
-				bestRank = 2
-				bestLabel = "P2"
+func bestLabelRank(labels []IssueLabel, ranks map[string]int, canonical map[string]string, normalize func(string) string) (int, string) {
+	bestRank, bestLabel := len(ranks), ""
+	for _, l := range labels {
+		key := normalize(strings.TrimSpace(l.Name))
+		if r, ok := ranks[key]; ok && r < bestRank {
+			bestRank = r
+			bestLabel = canonical[key]
+			if r == 0 {
+				return 0, bestLabel
 			}
 		}
 	}
 	return bestRank, bestLabel
 }
 
-// issueLifecycleRank returns 0 for blocked, 1 for dispatched, 2 for ready, and 3 for other.
+var (
+	priorityRanks  = map[string]int{"P0": 0, "P1": 1, "P2": 2}
+	priorityCanon  = map[string]string{"P0": "P0", "P1": "P1", "P2": "P2"}
+	lifecycleRanks = map[string]int{"blocked": 0, "dispatched": 1, "ready": 2}
+	lifecycleCanon = map[string]string{"blocked": "blocked", "dispatched": "dispatched", "ready": "ready"}
+)
+
+func issuePriorityRank(item IssueItem) (int, string) {
+	return bestLabelRank(item.Labels, priorityRanks, priorityCanon, strings.ToUpper)
+}
+
 func issueLifecycleRank(item IssueItem) (int, string) {
-	bestRank := 3
-	bestLabel := ""
-	for _, l := range item.Labels {
-		switch strings.ToLower(strings.TrimSpace(l.Name)) {
-		case "blocked":
-			return 0, "blocked"
-		case "dispatched":
-			if bestRank > 1 {
-				bestRank = 1
-				bestLabel = "dispatched"
-			}
-		case "ready":
-			if bestRank > 2 {
-				bestRank = 2
-				bestLabel = "ready"
-			}
-		}
-	}
-	return bestRank, bestLabel
+	return bestLabelRank(item.Labels, lifecycleRanks, lifecycleCanon, strings.ToLower)
 }
 
 // IssuePriorityLabel returns the canonical priority label ("P0", "P1", "P2") or "" if unlabelled.
@@ -251,22 +215,7 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 	}
 
 	var b strings.Builder
-	titlePlain := fmt.Sprintf("OPEN ISSUES (%d)", total)
-	hintPlain := "  (Cmd+Click #ID • press r to refresh)"
-	timePlain := fmt.Sprintf("  •  %s", now.Format("15:04:05"))
-	switch {
-	case len([]rune(titlePlain))+len([]rune(hintPlain))+len([]rune(timePlain)) <= width:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\033[90m%s\033[0m%s\n", titlePlain, hintPlain, timePlain)
-	case len([]rune(titlePlain))+len([]rune(timePlain)) <= width:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m%s\n", titlePlain, timePlain)
-	default:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
-	}
-	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
-	if !rateLimitReset.IsZero() {
-		fmt.Fprintf(&b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
-	}
-
+	renderBoardHeader(&b, fmt.Sprintf("OPEN ISSUES (%d)", total), now, width, rateLimitReset)
 	if len(results) == 0 {
 		b.WriteString(trunc("No repo configured. Pass --repo owner/repo or set BSQ_REPOS.", width) + "\n")
 		return b.String()
@@ -274,24 +223,15 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 
 	multiRepo := len(deduped) > 1
 	for _, r := range deduped {
-		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
-		if r.Err != "" && len(r.Issues) == 0 {
-			if !r.RateLimitResetAt.IsZero() {
-				fmt.Fprintf(&b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(r.RateLimitResetAt), maxInt(1, width-2)))
-			} else {
-				fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
-			}
+		if renderRepoSectionStatus(&b, r.Repo, r.Err, r.RateLimitResetAt, len(r.Issues) == 0, width) {
 			continue
 		}
 		if len(r.Issues) == 0 {
 			b.WriteString("  No open issues.\n")
 			continue
 		}
-
-		sorted := make([]IssueItem, len(r.Issues))
-		copy(sorted, r.Issues)
+		sorted := append([]IssueItem(nil), r.Issues...)
 		SortIssues(sorted)
-
 		for _, issue := range sorted {
 			b.WriteString(formatIssueRow(r.Repo, multiRepo, issue, now, width))
 			b.WriteByte('\n')
@@ -304,11 +244,10 @@ func deduplicateIssues(items []IssueItem) []IssueItem {
 	seen := make(map[int]struct{}, len(items))
 	out := make([]IssueItem, 0, len(items))
 	for _, item := range items {
-		if _, ok := seen[item.Number]; ok {
-			continue
+		if _, ok := seen[item.Number]; !ok {
+			seen[item.Number] = struct{}{}
+			out = append(out, item)
 		}
-		seen[item.Number] = struct{}{}
-		out = append(out, item)
 	}
 	return out
 }
@@ -317,18 +256,41 @@ func deduplicateRepoList(repos []string) []string {
 	seen := make(map[string]struct{}, len(repos))
 	out := make([]string, 0, len(repos))
 	for _, r := range repos {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
+		if r = strings.TrimSpace(r); r != "" {
+			if _, ok := seen[r]; !ok {
+				seen[r] = struct{}{}
+				out = append(out, r)
+			}
 		}
-		if _, ok := seen[r]; ok {
-			continue
-		}
-		seen[r] = struct{}{}
-		out = append(out, r)
 	}
 	return out
 }
+
+type badgePair struct {
+	plain string
+	ansi  string
+}
+
+var (
+	issuePriorityBadges = map[string]badgePair{
+		"P0": {"P0", "\033[1;31mP0\033[0m"},
+		"P1": {"P1", "\033[33mP1\033[0m"},
+		"P2": {"P2", "\033[36mP2\033[0m"},
+		"":   {"--", "\033[90m--\033[0m"},
+	}
+	issueLifecycleCompact = map[string]badgePair{
+		"blocked":    {"BLK", "\033[31mBLK\033[0m"},
+		"dispatched": {"DSP", "\033[36mDSP\033[0m"},
+		"ready":      {"RDY", "\033[32mRDY\033[0m"},
+		"":           {"---", "\033[90m---\033[0m"},
+	}
+	issueLifecycleFull = map[string]badgePair{
+		"blocked":    {"BLOCKED   ", "\033[31mBLOCKED   \033[0m"},
+		"dispatched": {"DISPATCHED", "\033[36mDISPATCHED\033[0m"},
+		"ready":      {"READY     ", "\033[32mREADY     \033[0m"},
+		"":           {"OPEN      ", "\033[90mOPEN      \033[0m"},
+	}
+)
 
 func formatIssueRow(repo string, multiRepo bool, issue IssueItem, now time.Time, width int) string {
 	idText := fmt.Sprintf("#%d", issue.Number)
@@ -336,161 +298,48 @@ func formatIssueRow(repo string, multiRepo bool, issue IssueItem, now time.Time,
 		idText = fmt.Sprintf("%s#%d", shortRepoName(repo), issue.Number)
 	}
 	idRunes := len([]rune(idText))
-	idWidth := maxInt(5, idRunes)
+	idWidth := max(5, idRunes)
 	idCell := osc8(issue.URL, idText) + strings.Repeat(" ", idWidth-idRunes)
 
-	prioPlain, prioANSI := formatIssuePriorityBadge(issue)
-	lifePlain, lifeANSI := formatIssueLifecycleBadge(issue, width < 64)
+	prio := issuePriorityBadges[IssuePriorityLabel(issue)]
+	lifeTable := issueLifecycleFull
+	if width < 64 {
+		lifeTable = issueLifecycleCompact
+	}
+	life := lifeTable[IssueLifecycleLabel(issue)]
 	ago := shortAgo(now, issue.UpdatedAt)
 
-	// Layout: "  <id>  <prio>  <life>  <title>  <ago>"
-	fixed := 2 + idWidth + 2 + len([]rune(prioPlain)) + 2 + len([]rune(lifePlain)) + 2 + 2 + len([]rune(ago))
-	showAgo := true
-	if width-fixed < 12 {
-		// Drop updated-at column on very narrow panes so title remains readable.
-		showAgo = false
-		fixed = 2 + idWidth + 2 + len([]rune(prioPlain)) + 2 + len([]rune(lifePlain)) + 2
+	fixed := 2 + idWidth + 2 + len([]rune(prio.plain)) + 2 + len([]rune(life.plain)) + 2 + 2 + len([]rune(ago))
+	showAgo := width-fixed >= 12
+	if !showAgo {
+		fixed = 2 + idWidth + 2 + len([]rune(prio.plain)) + 2 + len([]rune(life.plain)) + 2
 	}
-
-	titleW := maxInt(4, width-fixed)
+	titleW := max(4, width-fixed)
 	title := trunc(issue.Title, titleW)
 	if showAgo {
-		return fmt.Sprintf("  %s  %s  %s  %-*s  %s", idCell, prioANSI, lifeANSI, titleW, title, ago)
+		return fmt.Sprintf("  %s  %s  %s  %-*s  %s", idCell, prio.ansi, life.ansi, titleW, title, ago)
 	}
-	return fmt.Sprintf("  %s  %s  %s  %s", idCell, prioANSI, lifeANSI, title)
-}
-
-func formatIssuePriorityBadge(issue IssueItem) (plain, ansi string) {
-	switch IssuePriorityLabel(issue) {
-	case "P0":
-		return "P0", "\033[1;31mP0\033[0m"
-	case "P1":
-		return "P1", "\033[33mP1\033[0m"
-	case "P2":
-		return "P2", "\033[36mP2\033[0m"
-	default:
-		return "--", "\033[90m--\033[0m"
-	}
-}
-
-func formatIssueLifecycleBadge(issue IssueItem, compact bool) (plain, ansi string) {
-	label := IssueLifecycleLabel(issue)
-	if compact {
-		switch label {
-		case "blocked":
-			return "BLK", "\033[31mBLK\033[0m"
-		case "dispatched":
-			return "DSP", "\033[36mDSP\033[0m"
-		case "ready":
-			return "RDY", "\033[32mRDY\033[0m"
-		default:
-			return "---", "\033[90m---\033[0m"
-		}
-	}
-	switch label {
-	case "blocked":
-		return "BLOCKED   ", "\033[31mBLOCKED   \033[0m"
-	case "dispatched":
-		return "DISPATCHED", "\033[36mDISPATCHED\033[0m"
-	case "ready":
-		return "READY     ", "\033[32mREADY     \033[0m"
-	default:
-		return "OPEN      ", "\033[90mOPEN      \033[0m"
-	}
+	return fmt.Sprintf("  %s  %s  %s  %s", idCell, prio.ansi, life.ansi, title)
 }
 
 // RunIssuesBoard runs the live priority-sorted GitHub Issues dashboard loop (or once if once=true).
 // If repos is empty and detectRepos is non-nil, it re-probes on each refresh so greenfield
 // repositories appear automatically once a GitHub remote is configured.
 func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher IssueFetcher) {
-	useDefaultFetcher := fetcher == nil
-	if interval <= 0 {
-		interval = DefaultIssuesPoll
-	}
-
-	if !once {
-		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
-		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
-	}
-
 	workdir, _ := os.Getwd()
 	resolvedLimit := ResolveInt64Config(0, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
-	lastIssues := make(map[string][]IssueItem)
-	renderOnce := func(force bool) {
-		currentRepos := repos
-		if len(currentRepos) == 0 && detectRepos != nil {
-			currentRepos = detectRepos()
-		}
-		currentRepos = deduplicateRepoList(currentRepos)
-		ctx := context.Background()
-		if force {
-			ctx = WithGHForceRefresh(ctx)
-		}
-		var results []RepoIssues
-		for _, repo := range currentRepos {
-			var issues []IssueItem
-			var err error
-			if useDefaultFetcher {
-				issues, err = defaultIssueFetcherWithContext(ctx, workdir, resolvedLimit, repo)
-			} else {
-				issues, err = fetcher(repo)
+	runRepoBoardLoop(
+		repos, detectRepos, true, interval, DefaultIssuesPoll, once, out,
+		func(ctx context.Context, repo string) ([]IssueItem, error) {
+			if fetcher == nil {
+				return defaultIssueFetcherWithContext(ctx, workdir, resolvedLimit, repo)
 			}
-			if err == nil {
-				lastIssues[repo] = issues
-			}
-			res := RepoIssues{Repo: repo, Issues: issues}
-			if st, blocked := CurrentGHRateLimitStatus(""); blocked {
-				res.RateLimitResetAt = st.ResetAt
-			}
-			if err != nil {
-				var isRLErr bool
-				if rlErr, ok := IsGHRateLimitError(err); ok {
-					res.RateLimitResetAt = rlErr.ResetAt
-					isRLErr = true
-				}
-				if prev, ok := lastIssues[repo]; ok && len(prev) > 0 && (!res.RateLimitResetAt.IsZero() || isRLErr) {
-					res.Issues = prev
-				} else {
-					res.Err = err.Error()
-				}
-			}
-			results = append(results, res)
-		}
-		if !once {
-			_, _ = fmt.Fprint(out, "\033[H\033[2J")
-		}
-		_, _ = fmt.Fprint(out, RenderIssuesBoardWithWidth(results, time.Now(), detectPRBoardWidth()))
-	}
-
-	renderOnce(false)
-	if once {
-		return
-	}
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	keyCh := startKeyReader()
-	timer := time.NewTimer(JitteredInterval(interval, 0.15))
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-sigCh:
-			return
-		case k := <-keyCh:
-			if k == 'r' || k == 'R' {
-				renderOnce(true)
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(JitteredInterval(interval, 0.15))
-			}
-		case <-timer.C:
-			renderOnce(false)
-			timer.Reset(JitteredInterval(interval, 0.15))
-		}
-	}
+			return fetcher(repo)
+		},
+		nil,
+		func(repo string, items []IssueItem, errMsg string, rlReset time.Time) RepoIssues {
+			return RepoIssues{Repo: repo, Issues: items, Err: errMsg, RateLimitResetAt: rlReset}
+		},
+		RenderIssuesBoardWithWidth,
+	)
 }

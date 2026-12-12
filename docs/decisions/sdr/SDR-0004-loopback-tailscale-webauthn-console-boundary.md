@@ -36,7 +36,7 @@ evidence:
   - "internal/web/approvals.go:421-498"
   - "internal/web/approvals.go:736-778"
   - "internal/web/auth.go:16-132"
-  - "internal/bsq/doctor.go:1085-1142"
+  - "internal/bsq/doctor.go:767-809"
 ---
 
 # SDR-0004: Loopback-First Web Console, WebAuthn Step-Up, and Trusted-Proxy Boundaries
@@ -52,7 +52,7 @@ Enforce layered transport, browser, and cryptographic authentication boundaries 
 1. **HTTP hardening:** `HardeningMiddleware` (`internal/web/middleware.go:90-174`, `internal/web/middleware.go:187-223`) enforces strict `Host` and `Origin` allowlists, requires `application/json` on mutating HTTP methods, and sets `Content-Security-Policy: default-src 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 2. **Cryptographic WebAuthn step-up:** `WebAuthnGate.VerifyAssertion` (`internal/web/webauthn.go:380-538`) atomically consumes a single-use nonce before cryptographic validation, binds the challenge to `(nonce, approvalID, action, headSHA)`, verifies origin, RP ID hash, and P-256 ECDSA signature, and rejects `sign_count` regressions under an exclusive file lock.
 3. **Approval integrity:** `SanitiseExcerpt` (`internal/web/approvals.go:736-778`) strips ANSI escape sequences and redacts secrets before rendering, while `ApprovalEngine.Resolve` (`internal/web/approvals.go:421-498`) re-verifies live Rex `StateSeq` and `HeadSHA` to prevent terminal TOCTOU.
-4. **Trusted-proxy identity and Funnel guard:** `AuthMiddleware` and `TailscaleWhoIsAuth` (`internal/web/auth.go:16-132`, `internal/web/middleware.go:229-246`) assume loopback-only binding behind a trusted local Tailscale Serve or reverse-proxy ingress, and `CheckTailscaleFunnel` (`internal/bsq/doctor.go:1085-1142`) emits a hard `CheckFail` whenever a public Funnel targets the web port with authentication disabled.
+4. **Trusted-proxy identity and Funnel guard:** `AuthMiddleware` and `TailscaleWhoIsAuth` (`internal/web/auth.go:16-132`, `internal/web/middleware.go:229-246`) assume loopback-only binding behind a trusted local Tailscale Serve or reverse-proxy ingress, and `CheckTailscaleFunnel` (`internal/bsq/doctor.go:767-809`) emits a hard `CheckFail` whenever a public Funnel targets the web port with authentication disabled.
 
 ## Consequences
 

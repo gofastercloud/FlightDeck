@@ -164,8 +164,8 @@ threats:
     anchors:
       - internal/bsq/watch.go:548-595
       - internal/bsq/watch.go:609-622
-      - internal/bsq/pm.go:305-364
-      - internal/bsq/doctor.go:1350-1350
+      - internal/bsq/pm.go:209-256
+      - internal/bsq/doctor.go:945-945
     description: >
       Untrusted external contributors, fork PRs, or bots could attempt to
       trigger autonomous builders or test runs via issue labels or crafted PRs.
@@ -177,6 +177,6 @@ threats:
       the GitHub Timeline API confirms a trusted human actor applied the trigger
       label, and EvaluatePRTrustGate (internal/bsq/watch.go:609-622) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
-      FormatMixedVisibilityWarning (internal/bsq/pm.go:305-364, surfaced in
-      internal/bsq/doctor.go:1350-1350) enforce Per-Repo Issue Sovereignty.
+      FormatMixedVisibilityWarning (internal/bsq/pm.go:209-256, surfaced in
+      internal/bsq/doctor.go:945-945) enforce Per-Repo Issue Sovereignty.
     residual_risk: Low

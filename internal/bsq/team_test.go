@@ -9,6 +9,7 @@ import (
 )
 
 func TestProjectTeamEnvPath(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join("/tmp", "home-alice")
 	xdg := filepath.Join("/tmp", "xdg-config")
 
@@ -38,6 +39,7 @@ func TestProjectTeamEnvPath(t *testing.T) {
 }
 
 func TestDeriveDefaultProjectName(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		workdir string
@@ -64,6 +66,7 @@ func TestDeriveDefaultProjectName(t *testing.T) {
 }
 
 func TestParseTeamRosterFileMultiRoleSortingAndResolution(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	repoBase := filepath.Join(root, "workspace", "api")
@@ -160,6 +163,7 @@ func TestParseTeamRosterFileMultiRoleSortingAndResolution(t *testing.T) {
 }
 
 func TestParseTeamRosterFileErrors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cases := []struct {
 		name    string
@@ -192,6 +196,7 @@ func TestParseTeamRosterFileErrors(t *testing.T) {
 }
 
 func TestValidateTeamRosterErrors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	filePath := filepath.Join(root, "not-a-dir.txt")
 	if err := os.WriteFile(filePath, []byte("hi"), 0o644); err != nil {
@@ -261,6 +266,7 @@ func TestValidateTeamRosterErrors(t *testing.T) {
 }
 
 func TestLoadTeamRosterPrecedence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	workdir := filepath.Join(root, "repo")
@@ -319,6 +325,7 @@ func TestLoadTeamRosterPrecedence(t *testing.T) {
 }
 
 func TestPlanTabReconciliationAndMemberSummon(t *testing.T) {
+	t.Parallel()
 	roster := TeamRoster{
 		Members: []TeamMember{
 			{Name: "api", Mode: TeamMemberModeAlwaysOn},
@@ -372,6 +379,7 @@ func TestPlanTabReconciliationAndMemberSummon(t *testing.T) {
 }
 
 func TestIsRefreshablePaneAndPlanNonAgentPaneRefresh(t *testing.T) {
+	t.Parallel()
 	for _, label := range []string{"fleet", "PRS", " issues ", "Agents", "tests"} {
 		if !IsRefreshablePane(label) {
 			t.Fatalf("IsRefreshablePane(%q) = false, want true", label)

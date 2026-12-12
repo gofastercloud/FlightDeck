@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -378,12 +380,7 @@ func buildBriefingP2(opts RecoveryBriefingOptions) string {
 
 	hasVerdict := false
 	if opts.Snapshot != nil && len(opts.Snapshot.LastVerdicts) > 0 {
-		keys := make([]string, 0, len(opts.Snapshot.LastVerdicts))
-		for k := range opts.Snapshot.LastVerdicts {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
+		for _, k := range slices.Sorted(maps.Keys(opts.Snapshot.LastVerdicts)) {
 			hasVerdict = true
 			fmt.Fprintf(&b, "- Verdict [%s]: %s\n", k, strings.TrimSpace(string(opts.Snapshot.LastVerdicts[k])))
 		}
@@ -396,13 +393,8 @@ func buildBriefingP2(opts RecoveryBriefingOptions) string {
 	}
 
 	if opts.Snapshot != nil && len(opts.Snapshot.OpenEscalations) > 0 {
-		escKeys := make([]string, 0, len(opts.Snapshot.OpenEscalations))
-		for k := range opts.Snapshot.OpenEscalations {
-			escKeys = append(escKeys, k)
-		}
-		sort.Strings(escKeys)
 		b.WriteString("- Open Escalations:\n")
-		for _, k := range escKeys {
+		for _, k := range slices.Sorted(maps.Keys(opts.Snapshot.OpenEscalations)) {
 			esc := opts.Snapshot.OpenEscalations[k]
 			fmt.Fprintf(&b, "  - [%s] pane=%s reason=%s\n", esc.ID, fallbackDash(esc.Pane), fallbackDash(esc.Reason))
 		}
@@ -558,13 +550,8 @@ func buildBriefingP4(opts RecoveryBriefingOptions) string {
 	b.WriteString("## P4 — Open Worktrees, PRs & Port Leases\n")
 
 	if opts.Snapshot != nil && len(opts.Snapshot.Worktrees) > 0 {
-		keys := make([]string, 0, len(opts.Snapshot.Worktrees))
-		for k := range opts.Snapshot.Worktrees {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
 		b.WriteString("- Worktrees:\n")
-		for _, k := range keys {
+		for _, k := range slices.Sorted(maps.Keys(opts.Snapshot.Worktrees)) {
 			wt := opts.Snapshot.Worktrees[k]
 			fmt.Fprintf(&b, "  - %s (branch=%s pane=%s task=%s)\n", wt.Path, fallbackDash(wt.Branch), fallbackDash(wt.Pane), fallbackDash(wt.TaskID))
 		}
@@ -573,13 +560,8 @@ func buildBriefingP4(opts RecoveryBriefingOptions) string {
 	}
 
 	if opts.Snapshot != nil && len(opts.Snapshot.MQEnqueued) > 0 {
-		prs := make([]int, 0, len(opts.Snapshot.MQEnqueued))
-		for pr := range opts.Snapshot.MQEnqueued {
-			prs = append(prs, pr)
-		}
-		sort.Ints(prs)
 		b.WriteString("- Pending MQ PRs:\n")
-		for _, pr := range prs {
+		for _, pr := range slices.Sorted(maps.Keys(opts.Snapshot.MQEnqueued)) {
 			entry := opts.Snapshot.MQEnqueued[pr]
 			fmt.Fprintf(&b, "  - PR #%d (branch=%s task=%s)\n", entry.PR, fallbackDash(entry.Branch), fallbackDash(entry.TaskID))
 		}

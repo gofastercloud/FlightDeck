@@ -32,6 +32,7 @@ func parseSingleOSC7501(t *testing.T, seq string) map[string]string {
 }
 
 func TestFormatTestStatusOSC(t *testing.T) {
+	t.Parallel()
 	t.Run("running", func(t *testing.T) {
 		seq := FormatTestStatusOSC(TestResult{
 			Status: "RUNNING",
@@ -126,6 +127,7 @@ func TestFormatTestStatusOSC(t *testing.T) {
 }
 
 func TestDefaultTestTimeoutFor(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "bsq.env")
 	if err := os.WriteFile(envFile, []byte("BSQ_TEST_TIMEOUT=7m\n"), 0o644); err != nil {
@@ -164,6 +166,7 @@ func TestDefaultTestTimeoutFor(t *testing.T) {
 }
 
 func TestRenderTestBoardTimeoutBadge(t *testing.T) {
+	t.Parallel()
 	out := RenderTestBoard(TestResult{
 		Status:   "TIMEOUT",
 		Cmd:      "go test ./...",
@@ -178,6 +181,7 @@ func TestRenderTestBoardTimeoutBadge(t *testing.T) {
 }
 
 func TestRunTestBoardTimeoutExit124(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var buf bytes.Buffer
 	code := RunTestBoard(dir, "sleep 2", 50*time.Millisecond, 100*time.Millisecond, true, &buf)
@@ -194,6 +198,7 @@ func TestRunTestBoardTimeoutExit124(t *testing.T) {
 }
 
 func TestRunTestBoardGreenfieldGoMod(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/greenfield\n\ngo 1.21\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -236,6 +241,7 @@ func TestRunTestBoardGreenfieldGoMod(t *testing.T) {
 }
 
 func TestIsNoGoPackagesOutput(t *testing.T) {
+	t.Parallel()
 	if !isNoGoPackagesOutput("go: warning: \"./...\" matched no packages\n") {
 		t.Fatal("expected matched no packages to be detected")
 	}
@@ -257,6 +263,7 @@ func decodeOSCField(t *testing.T, kv map[string]string, key string) string {
 }
 
 func TestFormatTestStatusOSC_TitleMetadata(t *testing.T) {
+	t.Parallel()
 	runAt := time.Date(2026, 12, 10, 1, 35, 0, 0, time.UTC)
 
 	t.Run("pass_with_lastrun", func(t *testing.T) {
@@ -336,6 +343,7 @@ func TestFormatTestStatusOSC_TitleMetadata(t *testing.T) {
 }
 
 func TestRunCheck_PassFailAndEnv(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	passRes := RunCheck(context.Background(), `printf "hello %s\n" "$FD_CHECK_ENV"`, CheckRunOptions{
@@ -369,6 +377,7 @@ func TestRunCheck_PassFailAndEnv(t *testing.T) {
 }
 
 func TestRunCheck_OutputTruncationTailPreserved(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	longOut := strings.Repeat("A", 100) + "TAIL-END-MARKER\n"
 	res := RunCheck(context.Background(), "ignored", CheckRunOptions{
@@ -390,6 +399,7 @@ func TestRunCheck_OutputTruncationTailPreserved(t *testing.T) {
 }
 
 func TestRunCheck_TimeoutAndProcessGroupCleanup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "child.pid")
 	pidTmp := pidFile + ".tmp"
@@ -428,6 +438,7 @@ func TestRunCheck_TimeoutAndProcessGroupCleanup(t *testing.T) {
 }
 
 func TestRunChecks_FailFastVsRunAll(t *testing.T) {
+	t.Parallel()
 	cmds := []string{"check-1", "check-2", "check-3"}
 	makeRunner := func(executed *[]string) func(context.Context, string, string, []string) ([]byte, int, error) {
 		return func(ctx context.Context, workdir, cmdStr string, env []string) ([]byte, int, error) {
@@ -474,6 +485,7 @@ func TestRunChecks_FailFastVsRunAll(t *testing.T) {
 }
 
 func TestIsBuildFailureOutput(t *testing.T) {
+	t.Parallel()
 	compileFailures := []string{
 		"FAIL\texample.com/pkg [build failed]\n",
 		"FAIL\texample.com/pkg [setup failed]\n",
@@ -509,6 +521,7 @@ func TestIsBuildFailureOutput(t *testing.T) {
 }
 
 func TestDefaultMQChecks(t *testing.T) {
+	t.Parallel()
 	emptyDir := t.TempDir()
 	if got := DefaultMQChecks(emptyDir); got != nil {
 		t.Fatalf("empty dir: got %v, want nil", got)
