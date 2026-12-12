@@ -573,7 +573,7 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 			} else if ok {
 				return client.listSummaryIssues(ctx, owner, repo, "open", 100)
 			}
-			return fetchSummaryIssueList(
+			return fetchSummaryGHJSON[SummaryIssue](
 				"issue", "list", "-R", fullRepo, "--state", "open", "--limit", "100",
 				"--json", "number,title,url,labels,milestone,state,updatedAt",
 			)
@@ -587,7 +587,7 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 			} else if ok {
 				return client.listSummaryIssues(ctx, owner, repo, "closed", limit)
 			}
-			return fetchSummaryIssueList(
+			return fetchSummaryGHJSON[SummaryIssue](
 				"issue", "list", "-R", fullRepo, "--state", "closed", "--limit", strconv.Itoa(limit),
 				"--json", "number,title,url,labels,milestone,state,updatedAt,closedAt",
 			)
@@ -601,7 +601,7 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 			} else if ok {
 				return client.listSummaryReleases(ctx, owner, repo, limit)
 			}
-			return fetchSummaryReleaseList(
+			return fetchSummaryGHJSON[SummaryRelease](
 				"release", "list", "-R", fullRepo, "--limit", strconv.Itoa(limit),
 				"--json", "tagName,name,publishedAt,createdAt,isDraft,isPrerelease",
 			)
@@ -777,27 +777,12 @@ func (c *GHClient) listSummaryReleases(ctx context.Context, owner, repo string, 
 	return items, nil
 }
 
-func fetchSummaryIssueList(args ...string) ([]SummaryIssue, error) {
+func fetchSummaryGHJSON[T any](args ...string) ([]T, error) {
 	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
 		return nil, err
 	}
-	var items []SummaryIssue
-	if len(strings.TrimSpace(string(out))) == 0 {
-		return items, nil
-	}
-	if err := json.Unmarshal(out, &items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func fetchSummaryReleaseList(args ...string) ([]SummaryRelease, error) {
-	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
-	if err != nil {
-		return nil, err
-	}
-	var items []SummaryRelease
+	var items []T
 	if len(strings.TrimSpace(string(out))) == 0 {
 		return items, nil
 	}
@@ -917,6 +902,21 @@ func sortUpNextItems(items []SummaryUpNextItem) {
 	})
 }
 
+func formatSummaryRef(multiRepo bool, repo string, number int) string {
+	if multiRepo && repo != "" {
+		return fmt.Sprintf("%s#%d", shortRepoName(repo), number)
+	}
+	return fmt.Sprintf("#%d", number)
+}
+
+func appendSummaryItemLine(b *strings.Builder, badge, ref, title string, meta []string, sep string) {
+	if len(meta) > 0 {
+		fmt.Fprintf(b, "  - [%s] %s %s (%s)\n", badge, ref, title, strings.Join(meta, sep))
+	} else {
+		fmt.Fprintf(b, "  - [%s] %s %s\n", badge, ref, title)
+	}
+}
+
 // FormatSummaryText renders a terse, scannable executive summary of report.
 func FormatSummaryText(report SummaryReport) string {
 	var b strings.Builder
@@ -937,28 +937,16 @@ func FormatSummaryText(report SummaryReport) string {
 		for _, item := range report.Shipped {
 			ref := item.Tag
 			if item.Kind != "release" {
-				if multiRepo && item.Repo != "" {
-					ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
-				} else {
-					ref = fmt.Sprintf("#%d", item.Number)
-				}
-			}
-			dateStr := ""
-			if !item.Timestamp.IsZero() {
-				dateStr = item.Timestamp.UTC().Format("2006-01-02")
+				ref = formatSummaryRef(multiRepo, item.Repo, item.Number)
 			}
 			var meta []string
 			if multiRepo && item.Repo != "" {
 				meta = append(meta, item.Repo)
 			}
-			if dateStr != "" {
-				meta = append(meta, dateStr)
+			if !item.Timestamp.IsZero() {
+				meta = append(meta, item.Timestamp.UTC().Format("2006-01-02"))
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [%s] %s %s (%s)\n", item.Kind, ref, item.Title, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "  - [%s] %s %s\n", item.Kind, ref, item.Title)
-			}
+			appendSummaryItemLine(&b, item.Kind, ref, item.Title, meta, ", ")
 		}
 	}
 
@@ -967,10 +955,6 @@ func FormatSummaryText(report SummaryReport) string {
 		b.WriteString("  (none)\n")
 	} else {
 		for _, issue := range report.InFlight.Issues {
-			ref := fmt.Sprintf("#%d", issue.Number)
-			if multiRepo && issue.Repo != "" {
-				ref = fmt.Sprintf("%s#%d", shortRepoName(issue.Repo), issue.Number)
-			}
 			var tags []string
 			if multiRepo && issue.Repo != "" {
 				tags = append(tags, issue.Repo)
@@ -978,17 +962,9 @@ func FormatSummaryText(report SummaryReport) string {
 			if issue.Milestone != "" {
 				tags = append(tags, issue.Milestone)
 			}
-			if len(tags) > 0 {
-				fmt.Fprintf(&b, "  - [issue] %s %s (%s)\n", ref, issue.Title, strings.Join(tags, ", "))
-			} else {
-				fmt.Fprintf(&b, "  - [issue] %s %s\n", ref, issue.Title)
-			}
+			appendSummaryItemLine(&b, "issue", formatSummaryRef(multiRepo, issue.Repo, issue.Number), issue.Title, tags, ", ")
 		}
 		for _, pr := range report.InFlight.PRs {
-			ref := fmt.Sprintf("#%d", pr.Number)
-			if multiRepo && pr.Repo != "" {
-				ref = fmt.Sprintf("%s#%d", shortRepoName(pr.Repo), pr.Number)
-			}
 			var meta []string
 			if multiRepo && pr.Repo != "" {
 				meta = append(meta, pr.Repo)
@@ -999,11 +975,7 @@ func FormatSummaryText(report SummaryReport) string {
 			if pr.Draft {
 				meta = append(meta, "draft")
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [pr] %s %s (%s)\n", ref, pr.Title, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "  - [pr] %s %s\n", ref, pr.Title)
-			}
+			appendSummaryItemLine(&b, "pr", formatSummaryRef(multiRepo, pr.Repo, pr.Number), pr.Title, meta, ", ")
 		}
 		for _, sess := range report.InFlight.Sessions {
 			fmt.Fprintf(&b, "  - [session] %s (%s, %s, %s, %d workers)\n",
@@ -1016,10 +988,6 @@ func FormatSummaryText(report SummaryReport) string {
 		b.WriteString("  (none)\n")
 	} else {
 		for _, item := range report.UpNext {
-			ref := fmt.Sprintf("#%d", item.Number)
-			if multiRepo && item.Repo != "" {
-				ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
-			}
 			prio := item.Priority
 			if prio == "" {
 				prio = "-"
@@ -1034,21 +1002,13 @@ func FormatSummaryText(report SummaryReport) string {
 			if item.Ready {
 				meta = append(meta, "ready")
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [%s] %s %s (%s)\n", prio, ref, item.Title, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "  - [%s] %s %s\n", prio, ref, item.Title)
-			}
+			appendSummaryItemLine(&b, prio, formatSummaryRef(multiRepo, item.Repo, item.Number), item.Title, meta, ", ")
 		}
 	}
 
 	if len(report.Blocked) > 0 {
 		fmt.Fprintf(&b, "\nBlocked (%d)\n", len(report.Blocked))
 		for _, item := range report.Blocked {
-			ref := fmt.Sprintf("#%d", item.Number)
-			if multiRepo && item.Repo != "" {
-				ref = fmt.Sprintf("%s#%d", shortRepoName(item.Repo), item.Number)
-			}
 			prio := item.Priority
 			if prio == "" {
 				prio = "-"
@@ -1060,11 +1020,7 @@ func FormatSummaryText(report SummaryReport) string {
 			if len(item.Labels) > 0 {
 				meta = append(meta, strings.Join(item.Labels, ", "))
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "  - [%s] %s %s (%s)\n", prio, ref, item.Title, strings.Join(meta, "; "))
-			} else {
-				fmt.Fprintf(&b, "  - [%s] %s %s\n", prio, ref, item.Title)
-			}
+			appendSummaryItemLine(&b, prio, formatSummaryRef(multiRepo, item.Repo, item.Number), item.Title, meta, "; ")
 		}
 	}
 
