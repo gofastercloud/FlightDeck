@@ -28,6 +28,106 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "arch-readme",
+        "type": "file_exists",
+        "when_dir_exists": "architecture",
+        "paths": ["architecture/README.md"],
+        "non_empty": true,
+        "message": "missing or empty architecture/README.md"
+      },
+      {
+        "name": "arch-diagrams",
+        "type": "file_exists",
+        "when_dir_exists": "architecture",
+        "globs": ["architecture/diagrams/*.mmd"],
+        "min_count": 1,
+        "message": "at least one Mermaid diagram (*.mmd) is required under architecture/diagrams/"
+      },
+      {
+        "name": "arch-adrs",
+        "type": "file_exists",
+        "when_dir_exists": "architecture",
+        "globs": ["architecture/adrs/ADR-*.md"],
+        "min_count": 1,
+        "message": "at least one ADR (ADR-*.md) is required under architecture/adrs/"
+      },
+      {
+        "name": "arch-mermaid-and-anchors",
+        "type": "markdown_hygiene",
+        "globs": ["architecture/**/*.mmd", "architecture/**/*.md"],
+        "check_fences": true,
+        "check_mermaid": true,
+        "check_code_anchors": true
+      },
+      {
+        "name": "arch-adr-sections",
+        "type": "markdown_hygiene",
+        "globs": ["architecture/adrs/ADR-*.md"],
+        "required_sections": ["Context", "Decision", "Consequences", "Alternatives Considered"]
+      },
+      {
+        "name": "gov-fr",
+        "type": "frontmatter_schema",
+        "globs": ["docs/requirements/functional/*.md"],
+        "ignore_filenames": ["README.md", "INDEX.md", "TEMPLATE.md"],
+        "filename_regex": "^FR-[0-9]{3,}-[a-z0-9][a-z0-9-]*\\.md$",
+        "required": true,
+        "id_field": "id",
+        "id_prefix_from_filename": true,
+        "required_fields": ["id", "title", "status", "date"],
+        "non_empty_list_fields": ["owners"],
+        "enums": {
+          "status": ["proposed", "accepted", "superseded", "deprecated"],
+          "risk_level": ["low", "medium", "high", "critical"]
+        },
+        "date_fields": ["date"],
+        "check_backfill": true,
+        "check_evidence_anchors": true,
+        "check_code_anchors": true
+      },
+      {
+        "name": "gov-nfr",
+        "type": "frontmatter_schema",
+        "globs": ["docs/requirements/non-functional/*.md"],
+        "ignore_filenames": ["README.md", "INDEX.md", "TEMPLATE.md"],
+        "filename_regex": "^NFR-[0-9]{3,}-[a-z0-9][a-z0-9-]*\\.md$",
+        "required": true,
+        "id_field": "id",
+        "id_prefix_from_filename": true,
+        "required_fields": ["id", "title", "status", "date"],
+        "non_empty_list_fields": ["owners"],
+        "enums": {
+          "status": ["proposed", "accepted", "superseded", "deprecated"],
+          "risk_level": ["low", "medium", "high", "critical"]
+        },
+        "date_fields": ["date"],
+        "check_backfill": true,
+        "check_evidence_anchors": true,
+        "check_code_anchors": true
+      },
+      {
+        "name": "gov-adr",
+        "type": "frontmatter_schema",
+        "globs": ["docs/decisions/adr/*.md"],
+        "ignore_filenames": ["README.md", "INDEX.md", "TEMPLATE.md"],
+        "filename_regex": "^ADR-[0-9]{4,}-[a-z0-9][a-z0-9-]*\\.md$",
+        "required": true,
+        "id_field": "id",
+        "id_prefix_from_filename": true,
+        "required_fields": ["id", "title", "status", "date"],
+        "non_empty_list_fields": ["owners"],
+        "enums": {
+          "status": ["proposed", "accepted", "superseded", "deprecated"],
+          "risk_level": ["low", "medium", "high", "critical"]
+        },
+        "date_fields": ["date"],
+        "check_backfill": true,
+        "check_evidence_anchors": true,
+        "check_code_anchors": true
+      }
+    ],
     "layer1_commands": [
       {
         "name": "architect-check",

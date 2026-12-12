@@ -13,6 +13,17 @@
   },
   "verify": {
     "revert_check": true,
+    "rules": [
+      {
+        "name": "qa-unreferenced-skip",
+        "type": "regex_rule",
+        "globs": ["**/*_test.go", "**/*_test.py", "**/test_*.py", "**/*.test.js", "**/*.test.ts", "**/*.test.jsx", "**/*.test.tsx", "**/*.spec.js", "**/*.spec.ts", "**/*.spec.jsx", "**/*.spec.tsx"],
+        "pattern": "\\b(?:t\\.Skip(?:Now|f)?|it\\.skip|test\\.skip|describe\\.skip|pytest\\.mark\\.skip)\\s*\\(",
+        "mode": "forbid",
+        "require_on_same_or_prev_line": "(?:#\\d+|https?://\\S+)",
+        "message": "skipped test must reference a tracking issue (#N or URL)"
+      }
+    ],
     "layer1_commands": [
       {
         "name": "qa-engineer-check",

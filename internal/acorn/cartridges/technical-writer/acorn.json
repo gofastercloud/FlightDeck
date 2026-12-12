@@ -23,6 +23,16 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "docs-hygiene",
+        "type": "markdown_hygiene",
+        "globs": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/**/*.md", "docs/**/*.mdx", "tutorials/**/*.md", "tutorials/**/*.mdx", "examples/**/*.md", "examples/**/*.mdx"],
+        "check_fences": true,
+        "check_empty_headings": true,
+        "check_relative_links": true
+      }
+    ],
     "layer1_commands": [
       {
         "name": "technical-writer-check",

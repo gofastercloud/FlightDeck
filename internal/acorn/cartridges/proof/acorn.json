@@ -15,6 +15,23 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "proof-placeholders",
+        "type": "regex_rule",
+        "globs": ["**/*.lean", "**/*.v", "**/*.tla", "**/*.thy", "**/*.als"],
+        "ignore_comment_prefixes": ["--", "//", "\\*"],
+        "pattern": "\\b(?:sorry|admit|Admitted)\\b",
+        "mode": "forbid",
+        "message": "incomplete proof placeholder"
+      },
+      {
+        "name": "proof-doc-fences",
+        "type": "markdown_hygiene",
+        "globs": ["proofs/**/*.md", "specs/**/*.md"],
+        "check_fences": true
+      }
+    ],
     "layer1_commands": [
       {
         "name": "proof-check",

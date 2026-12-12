@@ -37,6 +37,156 @@
   },
   "verify": {
     "revert_check": false,
+    "rules": [
+      {
+        "name": "devops-aws-key",
+        "type": "regex_rule",
+        "globs": ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "**/*.tf", "**/*.tofu", "**/*.tfvars", "fly.toml", "wrangler.*", "vercel.json", "railway.*", "cdk.json", "template.yaml", "samconfig.toml", "infra/**", "deploy/**", "terraform/**", "tofu/**", "cdk/**"],
+        "ignore_comment_prefixes": ["#", "//"],
+        "pattern": "\\bAKIA[0-9A-Z]{16}\\b",
+        "mode": "forbid",
+        "message": "hardcoded AWS access key detected"
+      },
+      {
+        "name": "devops-private-key",
+        "type": "regex_rule",
+        "globs": ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "**/*.tf", "**/*.tofu", "**/*.tfvars", "fly.toml", "wrangler.*", "vercel.json", "railway.*", "cdk.json", "template.yaml", "samconfig.toml", "infra/**", "deploy/**", "terraform/**", "tofu/**", "cdk/**"],
+        "ignore_comment_prefixes": ["#", "//"],
+        "pattern": "-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
+        "mode": "forbid",
+        "message": "private key material detected"
+      },
+      {
+        "name": "devops-bearer-token",
+        "type": "regex_rule",
+        "globs": ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "**/*.tf", "**/*.tofu", "**/*.tfvars", "fly.toml", "wrangler.*", "vercel.json", "railway.*", "cdk.json", "template.yaml", "samconfig.toml", "infra/**", "deploy/**", "terraform/**", "tofu/**", "cdk/**"],
+        "ignore_comment_prefixes": ["#", "//"],
+        "pattern": "(?i)\\bbearer\\s+([A-Za-z0-9._\\-]{16,})",
+        "mode": "forbid",
+        "allow_placeholders": true,
+        "message": "hardcoded bearer token detected"
+      },
+      {
+        "name": "devops-secret-assign",
+        "type": "regex_rule",
+        "globs": ["Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "**/*.tf", "**/*.tofu", "**/*.tfvars", "fly.toml", "wrangler.*", "vercel.json", "railway.*", "cdk.json", "template.yaml", "samconfig.toml", "infra/**", "deploy/**", "terraform/**", "tofu/**", "cdk/**"],
+        "ignore_comment_prefixes": ["#", "//"],
+        "pattern": "(?i)^\\s*(?:-\\s*)?[\"']?([a-z0-9_.-]*(?:password|passwd|secret|api_key|apikey|access_key|auth_token|private_key|client_secret)[a-z0-9_.-]*)[\"']?\\s*[:=]\\s*(.+?)\\s*$",
+        "mode": "forbid",
+        "allow_placeholders": true,
+        "message": "hardcoded secret value; use OIDC, secret manager, or env/secret reference"
+      },
+      {
+        "name": "dockerfile-pinned-base",
+        "type": "regex_rule",
+        "globs": ["**/Dockerfile", "**/Dockerfile.*", "Dockerfile", "Dockerfile.*"],
+        "ignore_comment_prefixes": ["#"],
+        "pattern": "(?i)^\\s*FROM\\s+(?:--platform=\\S+\\s+)?(\\S+:latest)\\b",
+        "mode": "forbid",
+        "message": "unpinned base image :latest; pin an explicit version tag or digest"
+      },
+      {
+        "name": "dockerfile-nonroot-user",
+        "type": "regex_rule",
+        "globs": ["**/Dockerfile", "**/Dockerfile.*", "Dockerfile", "Dockerfile.*"],
+        "ignore_comment_prefixes": ["#"],
+        "when_content_matches": "(?im)^\\s*FROM\\s+",
+        "pattern": "(?i)^\\s*USER\\s+(\\S+)",
+        "mode": "require",
+        "last_match_forbid": ["(?i)^root$", "^0$", "^0:", "(?i)^root:"],
+        "message": "Dockerfile must specify a non-root final USER"
+      },
+      {
+        "name": "dockerfile-curl-pipe",
+        "type": "regex_rule",
+        "globs": ["**/Dockerfile", "**/Dockerfile.*", "Dockerfile", "Dockerfile.*"],
+        "ignore_comment_prefixes": ["#"],
+        "pattern": "(?i)\\b(?:curl|wget)\\b[^|\\n]*\\|\\s*(?:sh|bash|zsh)\\b",
+        "mode": "forbid",
+        "message": "piping remote script directly to shell is unsafe"
+      },
+      {
+        "name": "gha-no-write-all",
+        "type": "regex_rule",
+        "globs": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+        "ignore_comment_prefixes": ["#"],
+        "pattern": "(?i)^\\s*permissions:\\s*write-all\\b",
+        "mode": "forbid",
+        "message": "GitHub Actions permissions: write-all is forbidden"
+      },
+      {
+        "name": "gha-top-permissions",
+        "type": "regex_rule",
+        "globs": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+        "ignore_comment_prefixes": ["#"],
+        "pattern": "^permissions\\s*:",
+        "mode": "require",
+        "message": "GitHub Actions workflow must declare an explicit top-level permissions: block"
+      },
+      {
+        "name": "gha-pinned-actions",
+        "type": "regex_rule",
+        "globs": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+        "ignore_comment_prefixes": ["#"],
+        "pattern": "^\\s*(?:-\\s*)?uses:\\s*[\"']?([^\"'\\s#]+)[\"']?",
+        "forbid_match_pattern": "(?i)@(?:main|master)$",
+        "message": "unpinned GitHub Action; pin to a commit SHA or release tag"
+      },
+      {
+        "name": "fly-app-name",
+        "type": "regex_rule",
+        "globs": ["fly.toml"],
+        "pattern": "^\\s*app\\s*=\\s*[\"'][^\"']+[\"']",
+        "mode": "require",
+        "message": "fly.toml must declare a non-empty app"
+      },
+      {
+        "name": "wrangler-toml-name",
+        "type": "regex_rule",
+        "globs": ["wrangler.toml"],
+        "pattern": "^\\s*name\\s*=\\s*[\"'][^\"']+[\"']",
+        "mode": "require",
+        "message": "wrangler.toml must declare a non-empty name"
+      },
+      {
+        "name": "devops-json",
+        "type": "json_schema",
+        "globs": ["vercel.json", "railway.json", "cdk.json", "wrangler.json"]
+      },
+      {
+        "name": "devops-jsonc",
+        "type": "json_schema",
+        "globs": ["wrangler.jsonc"],
+        "allow_jsonc": true
+      },
+      {
+        "name": "actionlint",
+        "type": "command_check",
+        "command": "actionlint",
+        "args": ["-oneline"],
+        "arg_globs": [".github/workflows/*.yml", ".github/workflows/*.yaml"],
+        "optional": true,
+        "skip_if_missing": true
+      },
+      {
+        "name": "hadolint",
+        "type": "command_check",
+        "command": "hadolint",
+        "args": ["--no-color"],
+        "arg_globs": ["**/Dockerfile", "**/Dockerfile.*", "Dockerfile", "Dockerfile.*"],
+        "optional": true,
+        "skip_if_missing": true
+      },
+      {
+        "name": "flyctl",
+        "type": "command_check",
+        "command": "flyctl",
+        "args": ["config", "validate", "--config", "fly.toml"],
+        "when_path_exists": "fly.toml",
+        "optional": true,
+        "skip_if_missing": true
+      }
+    ],
     "layer1_commands": [
       {
         "name": "devops-check",
