@@ -112,8 +112,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/browse.go:63-147
-      - internal/web/browse.go:272-348
+      - internal/web/browse.go:80-94
+      - internal/web/browse.go:254-321
     description: >
       An authenticated PWA client or crafted query parameter could request
       arbitrary host files, symlink targets, or .env / .pem / .ssh files via
@@ -123,9 +123,9 @@ threats:
       dot-segments, enforces isDeniedBrowseCredentialPath (.env*, .pem, .key,
       .ssh, .aws, .gnupg, .config/gh/hosts.yml, .netrc), and restricts reads to
       a strict whitelist (root *.md, docs/**/*.md, .bsq|.flightdeck contracts
-      and verdicts) at internal/web/browse.go:63-147. LocalDocBackend verifies
+      and verdicts) at internal/web/browse.go:80-94. LocalDocBackend verifies
       canonical symlink containment with isWithinResolvedRoot
-      (internal/web/browse.go:335-348).
+      (internal/web/browse.go:315-321).
     residual_risk: Low
 
   - id: TM-WEB-005

@@ -50,9 +50,6 @@ type BSQMeta struct {
 	DeepLink   string `json:"deep_link,omitempty"`
 }
 
-// FlightDeckMeta is a temporary alias for BSQMeta until internal/cli/web_wiring.go cuts over.
-type FlightDeckMeta = BSQMeta
-
 // DeclarativePayload is the top-level JSON envelope for Declarative Web Push.
 type DeclarativePayload struct {
 	WebPush      int                     `json:"web_push"`

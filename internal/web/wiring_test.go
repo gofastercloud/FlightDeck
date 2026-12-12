@@ -1,4 +1,4 @@
-package cli
+package web
 
 import (
 	"bytes"
@@ -22,7 +22,6 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
-	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
 )
 
@@ -73,7 +72,7 @@ func TestPushRoutes(t *testing.T) {
 	}
 	store := webpush.NewStore(filepath.Join(dir, "subs.json"))
 
-	srv := web.NewServer(web.Config{}, web.ServerDependencies{
+	srv := NewServer(Config{}, ServerDependencies{
 		ExtraRoutes: func(mux *http.ServeMux) {
 			RegisterPushRoutes(mux, vapid, store, nil, "", "/")
 		},
@@ -193,7 +192,7 @@ func TestWebPushAdapter(t *testing.T) {
 		TTL:    45 * time.Minute,
 		Origin: "https://pi.tailnet.ts.net",
 	}
-	ap := web.PendingApproval{
+	ap := PendingApproval{
 		ID:      "abcdef0123456789",
 		Host:    "local",
 		Session: "FD-Test",
@@ -318,11 +317,11 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 		t.Fatalf("expected 0 rex calls on validation failure, got %+v", dispRunner.calls)
 	}
 
-	if err := disp.SendEscalationReply(context.Background(), web.PendingApproval{
+	if err := disp.SendEscalationReply(context.Background(), PendingApproval{
 		Host:    "local",
 		Session: "FD-App",
 		Project: "ProjX",
-	}, web.ResolveRequest{Action: "approve", Actor: "alice@example.com"}); err != nil {
+	}, ResolveRequest{Action: "approve", Actor: "alice@example.com"}); err != nil {
 		t.Fatalf("SendEscalationReply: %v", err)
 	}
 	if fleetSent.Project != "ProjX" || !strings.Contains(fleetSent.Message, "[approved]") {
@@ -438,13 +437,13 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 		},
 	}
 
-	docsBackend := &web.RemoteDocBackend{
-		Local:    &web.LocalDocBackend{Resolver: resolver},
+	docsBackend := &RemoteDocBackend{
+		Local:    &LocalDocBackend{Resolver: resolver},
 		Resolver: resolver,
 	}
-	srv := web.NewServer(web.Config{}, web.ServerDependencies{
+	srv := NewServer(Config{}, ServerDependencies{
 		Docs:     docsBackend,
-		Identity: web.TailscaleHeaderIdentity{},
+		Identity: TailscaleHeaderIdentity{},
 	})
 
 	// 1. Known local session lists docs with 200 OK (never 501).
@@ -455,7 +454,7 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 		t.Fatalf("GET docs: status %d, body=%s", rec.Code, rec.Body.String())
 	}
 	var listResp struct {
-		Docs []web.DocEntry `json:"docs"`
+		Docs []DocEntry `json:"docs"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal docs: %v", err)
@@ -471,7 +470,7 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 	if readRec.Code != http.StatusOK {
 		t.Fatalf("GET README.md: status %d, body=%s", readRec.Code, readRec.Body.String())
 	}
-	var doc web.DocContent
+	var doc DocContent
 	if err := json.Unmarshal(readRec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("unmarshal doc: %v", err)
 	}
@@ -488,43 +487,19 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 	}
 }
 
-func TestBuildWebServeServerDocsNot501(t *testing.T) {
-	dir := t.TempDir()
-	srv, _, _, err := buildWebServeServer(bsq.WebConfig{
-		ListenAddr: "127.0.0.1:0",
-		Biometric:  "off",
-	}, "", webRuntimeDeps{
-		VAPIDPath:         filepath.Join(dir, "vapid.json"),
-		SubsPath:          filepath.Join(dir, "subs.json"),
-		WebAuthnCredsPath: filepath.Join(dir, "webauthn.json"),
-	}, nil)
-	if err != nil {
-		t.Fatalf("buildWebServeServer: %v", err)
-	}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/nonexistent/docs", nil)
-	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code == http.StatusNotImplemented {
-		t.Fatalf("GET docs returned 501 Not Implemented: %s", rec.Body.String())
-	}
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET docs for unknown session: got %d, want 404 (%s)", rec.Code, rec.Body.String())
-	}
-}
-
 func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
 	ws := t.TempDir()
 	sink := NewApprovalLedgerSink(nil, ws)
-	ap := web.PendingApproval{
+	ap := PendingApproval{
 		ID:          "ap-99",
-		Channel:     web.ChannelEscalation,
+		Channel:     ChannelEscalation,
 		Host:        "local",
 		Session:     "FD-App",
 		BlockID:     "orchestrator",
-		ResolvedVia: web.ResolvedViaWeb,
+		ResolvedVia: ResolvedViaWeb,
 		Resolution:  "approved",
 		HeadSHA:     "deadbeef",
-		ResolvedPrincipal: &web.Principal{
+		ResolvedPrincipal: &Principal{
 			OrgID:  "acme",
 			UserID: "alice",
 			Email:  "alice@acme.io",
@@ -532,7 +507,7 @@ func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
 			Groups: []string{"platform"},
 		},
 	}
-	sink(context.Background(), ap, web.ResolveRequest{
+	sink(context.Background(), ap, ResolveRequest{
 		Action:            "approve",
 		BiometricVerified: true,
 	})
@@ -561,11 +536,11 @@ func TestNewApprovalLedgerSinkAppendsApprovalResolvedEvent(t *testing.T) {
 
 func TestNewApprovalEngineWithIPC(t *testing.T) {
 	ws := t.TempDir()
-	sse := web.NewSSEHub(0, 16)
+	sse := NewSSEHub(0, 16)
 	defer sse.Close()
 
 	eng, cleanup, err := NewApprovalEngineWithIPC(
-		web.ApprovalEngineConfig{},
+		ApprovalEngineConfig{},
 		ws,
 		func(string) string { return "" },
 		nil, nil, nil, nil, sse,
@@ -584,7 +559,7 @@ func TestNewApprovalEngineWithIPC(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("OpenDirect: created=%v err=%v", created, err)
 	}
-	if _, err := eng.Resolve(context.Background(), ap.ID, web.ResolveRequest{Action: "approve", Actor: "dave"}); err != nil {
+	if _, err := eng.Resolve(context.Background(), ap.ID, ResolveRequest{Action: "approve", Actor: "dave"}); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	if eng.Revision() != 2 {
@@ -592,7 +567,7 @@ func TestNewApprovalEngineWithIPC(t *testing.T) {
 	}
 }
 
-func TestResolveWebRexEventHosts(t *testing.T) {
+func TestResolveRexEventHosts(t *testing.T) {
 	runner := &fakeWebRunner{
 		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 			if name == "rex" && len(args) >= 3 && args[len(args)-3] == "hosts" {
@@ -609,7 +584,7 @@ func TestResolveWebRexEventHosts(t *testing.T) {
 		},
 	}
 
-	got := ResolveWebRexEventHosts(context.Background(), WebRexEventHubOptions{
+	got := ResolveRexEventHosts(context.Background(), RexEventHubOptions{
 		Runner: runner,
 		Discover: func(fleet.FleetOptions) fleet.FleetReport {
 			return fleet.FleetReport{
@@ -623,18 +598,18 @@ func TestResolveWebRexEventHosts(t *testing.T) {
 
 	want := []string{"local", "remote-a", "remote-b", "remote-c"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ResolveWebRexEventHosts = %v, want %v", got, want)
+		t.Fatalf("ResolveRexEventHosts = %v, want %v", got, want)
 	}
 }
 
-func TestStartWebRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
+func TestStartRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	var mu sync.Mutex
 	writers := make(map[string]*io.PipeWriter)
 
-	events, stopHub, hub := StartWebRexEventHub(ctx, WebRexEventHubOptions{
+	events, stopHub, hub := StartRexEventHub(ctx, RexEventHubOptions{
 		Hosts: []string{"local", "remote-pi"},
 		ClientOpts: fleet.RexEventClientOptions{
 			ReconcileInterval: 30 * time.Second,

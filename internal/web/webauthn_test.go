@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -522,5 +523,30 @@ func TestWebAuthnModesAndHeadSHABinding(t *testing.T) {
 	}
 	if len(disp.rexInputs) != 2 {
 		t.Fatalf("expected 2 dispatched inputs, got %d", len(disp.rexInputs))
+	}
+}
+
+func TestWebAuthnRegisterBeginResidentKeyPreferred(t *testing.T) {
+	gate, err := NewWebAuthnGate(WebAuthnConfig{
+		Mode:      BiometricModeApprovals,
+		RPID:      "localhost",
+		CredsPath: filepath.Join(t.TempDir(), "webauthn.json"),
+	})
+	if err != nil {
+		t.Fatalf("NewWebAuthnGate: %v", err)
+	}
+	opts, err := gate.BeginRegistration()
+	if err != nil {
+		t.Fatalf("BeginRegistration: %v", err)
+	}
+	if opts.AuthenticatorSelection.ResidentKey != "preferred" {
+		t.Fatalf("ResidentKey = %q, want %q", opts.AuthenticatorSelection.ResidentKey, "preferred")
+	}
+	raw, err := json.Marshal(opts)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), `"residentKey":"preferred"`) {
+		t.Fatalf("serialized registration options missing residentKey:preferred: %s", string(raw))
 	}
 }

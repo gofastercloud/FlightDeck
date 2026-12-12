@@ -21,7 +21,7 @@ evidence:
   - "internal/web/server.go:17-49"
   - "internal/web/approvals.go:21-50"
   - "internal/web/webauthn.go:27-44"
-  - "internal/web/governance.go:21-60"
+  - "internal/web/browse.go:507-530"
   - "internal/webpush/sender.go:19-50"
   - "PR #189"
   - "PR #192"
@@ -41,7 +41,7 @@ BorderSquirrel MUST provide a zero-Node embedded mobile Progressive Web App (`bs
 2. **Durable Approvals & WebAuthn ES256 Step-Up (`internal/web/approvals.go:21-50`, `internal/web/webauthn.go:27-44`, `internal/webpush/sender.go:19-50`):**
    - Approvals from OSC 7501 blocks, durable IPC, and swarm escalations persist in the Run Ledger, notify operators via RFC 8030 Web Push (VAPID + AES-128-GCM ECE with metadata-only payloads), and resolve idempotently (`409 Conflict` on concurrent resolution).
    - Sensitive approval mutations require single-use ES256 WebAuthn step-up assertions (`UP | UV`, `60s` challenge TTL).
-3. **Read-Only Governance & Mermaid Document Viewer (`internal/web/governance.go:21-60`, `internal/web/browse.go:20-50`):**
+3. **Read-Only Governance & Mermaid Document Viewer (`internal/web/browse.go:20-54`, `internal/web/browse.go:507-530`):**
    - `GovernanceProvider` discovers per-repo FR, NFR, ADR, and SDR documents across active fleet sessions or static repo roots and renders them read-only alongside Mermaid architecture diagrams, enforcing `MaxDocBytes = 512 KiB` and canonical symlink containment (`ErrDocForbidden`).
 
 ## Acceptance Criteria

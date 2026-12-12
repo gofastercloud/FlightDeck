@@ -188,7 +188,7 @@
           "ruleId": "TM-WEB-004",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Path traversal and credential disclosure via File Browse API (ASI02). Mitigated by ValidateDocPath whitelist, credential denylist, and isWithinResolvedRoot." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/browse.go" }, "region": { "startLine": 63 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/browse.go" }, "region": { "startLine": 80 } } }]
         },
         {
           "ruleId": "TM-WEB-005",
@@ -230,7 +230,7 @@
           "ruleId": "TM-HCP-001",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — Principal header spoofing (X-BSQ-Principal / Tailscale-User-Login) without trusted proxy (ASI03). Mitigated by loopback-only binding, Trusted Proxy enforcement, and trailer sanitisation." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/auth.go" }, "region": { "startLine": 89 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/auth.go" }, "region": { "startLine": 87 } } }]
         },
         {
           "ruleId": "TM-HCP-002",

@@ -1861,7 +1861,7 @@
       renderStats();
     }
     try {
-      let url = `./api/stats?scope=${encodeURIComponent(state.statsScope)}&since=${encodeURIComponent(state.statsSince)}`;
+      let url = `./api/v1/stats?scope=${encodeURIComponent(state.statsScope)}&since=${encodeURIComponent(state.statsSince)}`;
       if (state.statsProject) {
         url += `&project=${encodeURIComponent(state.statsProject)}`;
       }
@@ -2095,7 +2095,7 @@
     if (state.govInferredOnly) params.set('inferred', 'true');
     const qs = params.toString();
     try {
-      const inv = await apiGet(`./api/governance${qs ? `?${qs}` : ''}`);
+      const inv = await apiGet(`./api/v1/governance${qs ? `?${qs}` : ''}`);
       state.govInventory = inv;
       const facets = (inv && inv.facets) || {};
       syncGovernanceSelect(dom.govRepoSelect, facets.repos || [], state.govRepo, 'All Repos');
@@ -2114,7 +2114,7 @@
   async function openGovernanceDoc(repo, relPath) {
     const params = new URLSearchParams({ repo, path: relPath });
     try {
-      const doc = await apiGet(`./api/governance/doc?${params.toString()}`);
+      const doc = await apiGet(`./api/v1/governance/doc?${params.toString()}`);
       state.govActiveDoc = doc;
       renderGovernance();
     } catch (err) {

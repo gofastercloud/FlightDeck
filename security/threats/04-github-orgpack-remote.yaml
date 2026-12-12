@@ -95,7 +95,7 @@ threats:
     anchors:
       - internal/fleet/rex_remote.go:200-275
       - internal/fleet/rex_remote.go:507-519
-      - internal/web/browse.go:482-485
+      - internal/web/browse.go:445-447
     description: >
       Remote Rex execution over Tailscale SSH/RPC writes temporary stdout/stderr
       files and executes shell wrappers on remote hosts. Unquoted session names,
@@ -107,7 +107,7 @@ threats:
       (internal/fleet/rex_remote.go:507-519, 252), cleans up remote blocks
       via ensureBlockClosed, and retries only idempotent/transient transport
       errors (internal/fleet/rex_remote.go:344-447). RemoteDocBackend
-      quotes all path arguments with shellQuote (internal/web/browse.go:482).
+      quotes all path arguments with shellQuote (internal/web/browse.go:445).
     residual_risk: Medium
 
   - id: TM-EXT-004

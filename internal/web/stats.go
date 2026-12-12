@@ -3,138 +3,33 @@ package web
 import (
 	"context"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 // StatsProvider supplies aggregated delivery, quality, and token metrics for
-// GET /api/stats and GET /api/v1/stats.
+// GET /api/v1/stats.
 type StatsProvider interface {
 	Collect(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error)
 }
 
-type cachedWebStatsEntry struct {
-	fetchedAt time.Time
-	report    report.StatsReport
-}
-
-type statsReportCache struct {
-	mu      sync.RWMutex
-	entries map[string]cachedWebStatsEntry
-}
-
-func newStatsReportCache() *statsReportCache {
-	return &statsReportCache{
-		entries: make(map[string]cachedWebStatsEntry),
-	}
-}
-
-var defaultWebStatsCache = newStatsReportCache()
-
-func webStatsCacheKey(opts report.StatsOptions) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s",
-		strings.ToLower(strings.TrimSpace(string(opts.Scope))),
-		strings.TrimSpace(opts.Project),
-		strings.ToLower(strings.TrimSpace(opts.Repo)),
-		strings.TrimSpace(opts.Workdir),
-		strings.ToLower(strings.TrimSpace(opts.Since)),
-	)
-}
-
-func cloneStatsReport(r report.StatsReport) report.StatsReport {
-	out := r
-	if r.Repos != nil {
-		out.Repos = append([]string(nil), r.Repos...)
-	}
-	if r.Warnings != nil {
-		out.Warnings = append([]string(nil), r.Warnings...)
-	}
-	if r.Rollups != nil {
-		out.Rollups = make([]report.StatsRollupRow, len(r.Rollups))
-		copy(out.Rollups, r.Rollups)
-		for i := range out.Rollups {
-			if r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics != nil {
-				m := make(map[string]report.ToolDiagCount, len(r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics))
-				for k, v := range r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics {
-					m[k] = v
-				}
-				out.Rollups[i].Metrics.CodeQuality.ToolDiagnostics = m
-			}
-		}
-	}
-	if r.Totals.CodeQuality.ToolDiagnostics != nil {
-		m := make(map[string]report.ToolDiagCount, len(r.Totals.CodeQuality.ToolDiagnostics))
-		for k, v := range r.Totals.CodeQuality.ToolDiagnostics {
-			m[k] = v
-		}
-		out.Totals.CodeQuality.ToolDiagnostics = m
-	}
-	return out
-}
-
-// DefaultStatsProvider delegates to report.CollectStats with a short-TTL
-// in-memory response cache so warm /api/stats requests return in <1ms.
+// DefaultStatsProvider delegates directly to report.CollectStats (which owns
+// the canonical rollup cache).
 type DefaultStatsProvider struct {
-	cache   *statsReportCache
-	ttl     time.Duration
-	now     func() time.Time
 	collect func(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error)
 }
 
 // Collect implements StatsProvider.
 func (p DefaultStatsProvider) Collect(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error) {
-	cache := p.cache
-	if cache == nil {
-		cache = defaultWebStatsCache
+	if p.collect != nil {
+		return p.collect(ctx, opts)
 	}
-	ttl := p.ttl
-	if ttl <= 0 {
-		ttl = report.DefaultStatsRollupTTL
-	}
-	nowFn := p.now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	collectFn := p.collect
-	if collectFn == nil {
-		collectFn = func(c context.Context, o report.StatsOptions) (report.StatsReport, error) {
-			return report.CollectStats(c, o, nil)
-		}
-	}
-
-	key := webStatsCacheKey(opts)
-	now := nowFn()
-	if !opts.NoCache {
-		cache.mu.RLock()
-		entry, ok := cache.entries[key]
-		cache.mu.RUnlock()
-		if ok {
-			age := now.Sub(entry.fetchedAt)
-			if age >= 0 && age < ttl {
-				return cloneStatsReport(entry.report), nil
-			}
-		}
-	}
-
-	rep, err := collectFn(ctx, opts)
-	if err != nil {
-		return report.StatsReport{}, err
-	}
-
-	cache.mu.Lock()
-	cache.entries[key] = cachedWebStatsEntry{
-		fetchedAt: nowFn(),
-		report:    cloneStatsReport(rep),
-	}
-	cache.mu.Unlock()
-
-	return rep, nil
+	return report.CollectStats(ctx, opts, nil)
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +98,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	noCache := strings.TrimSpace(q.Get("nocache")) == "1" || strings.TrimSpace(q.Get("no_cache")) == "1"
 
-	report, err := s.stats.Collect(r.Context(), report.StatsOptions{
+	rep, err := s.stats.Collect(r.Context(), report.StatsOptions{
 		Scope:   scope,
 		Project: project,
 		Repo:    repo,
@@ -216,20 +111,20 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(fleetWarnings) > 0 {
-		seen := make(map[string]bool, len(report.Warnings))
-		for _, w := range report.Warnings {
+		seen := make(map[string]bool, len(rep.Warnings))
+		for _, w := range rep.Warnings {
 			seen[w] = true
 		}
 		for _, fw := range fleetWarnings {
 			if !seen[fw] {
-				report.Warnings = append(report.Warnings, fw)
+				rep.Warnings = append(rep.Warnings, fw)
 				seen[fw] = true
 			}
 		}
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, report)
+	writeJSON(w, http.StatusOK, rep)
 }
 
 func autoDetectFleetProject(rep fleet.FleetReport) string {
@@ -296,8 +191,6 @@ func autoDetectFleetRepoAndWorkdir(rep fleet.FleetReport) (string, string) {
 					fallbackRepo = repo
 					fallbackWD = ws
 				}
-			} else if isActive && fallbackWD == "" {
-				fallbackWD = ws
 			} else if fallbackWD == "" {
 				fallbackWD = ws
 			}

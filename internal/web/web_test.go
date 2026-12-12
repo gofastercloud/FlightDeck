@@ -1148,7 +1148,7 @@ func TestServerResolveApprovalStampsPrincipalAndTriggersOnResolved(t *testing.T)
 	srv := NewServer(Config{}, ServerDependencies{
 		Approvals: eng,
 		Authenticator: TailscaleWhoIsAuth{
-			TenantID: "acme",
+			OrgID: "acme",
 		},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals/"+id+"/resolve", strings.NewReader(`{"action":"approve","actor":"spoofed-actor"}`))

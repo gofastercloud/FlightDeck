@@ -483,24 +483,7 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 
 		// Auto-dismiss any open Rex approvals that disappeared from live blocked state.
 		e.mu.Lock()
-		for _, ap := range e.approvals {
-			if ap.Channel != ChannelRexOSC || ap.ResolvedAt != nil {
-				continue
-			}
-			if _, stillLive := liveRexIDs[ap.ID]; !stillLive {
-				t := now
-				ap.ResolvedAt = &t
-				ap.ResolvedVia = ResolvedViaRexTerminal
-				ap.Resolution = "dismissed_in_terminal"
-				e.revision++
-				ap.Revision = e.revision
-				e.markResolvedDedupLocked(*ap)
-				resolvedEvents = append(resolvedEvents, *ap)
-				if ap.PushSent {
-					pushDismiss = append(pushDismiss, *ap)
-				}
-			}
-		}
+		e.dismissMissingLocked(ChannelRexOSC, liveRexIDs, now, ResolvedViaRexTerminal, "dismissed_in_terminal", &resolvedEvents, &pushDismiss)
 		e.mu.Unlock()
 	}
 
@@ -568,24 +551,7 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 
 		// Auto-dismiss open escalation approvals that are no longer active.
 		e.mu.Lock()
-		for _, ap := range e.approvals {
-			if ap.Channel != ChannelEscalation || ap.ResolvedAt != nil {
-				continue
-			}
-			if _, stillLive := liveEscIDs[ap.ID]; !stillLive {
-				t := now
-				ap.ResolvedAt = &t
-				ap.ResolvedVia = ResolvedViaRexTerminal
-				ap.Resolution = "cleared"
-				e.revision++
-				ap.Revision = e.revision
-				e.markResolvedDedupLocked(*ap)
-				resolvedEvents = append(resolvedEvents, *ap)
-				if ap.PushSent {
-					pushDismiss = append(pushDismiss, *ap)
-				}
-			}
-		}
+		e.dismissMissingLocked(ChannelEscalation, liveEscIDs, now, ResolvedViaRexTerminal, "cleared", &resolvedEvents, &pushDismiss)
 		e.mu.Unlock()
 	}
 
@@ -620,6 +586,28 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (e *ApprovalEngine) dismissMissingLocked(channel string, liveIDs map[string]struct{}, now time.Time, via, resolution string, resolvedEvents, pushDismiss *[]PendingApproval) {
+	for _, ap := range e.approvals {
+		if ap.Channel != channel || ap.ResolvedAt != nil {
+			continue
+		}
+		if _, stillLive := liveIDs[ap.ID]; stillLive {
+			continue
+		}
+		t := now
+		ap.ResolvedAt = &t
+		ap.ResolvedVia = via
+		ap.Resolution = resolution
+		e.revision++
+		ap.Revision = e.revision
+		e.markResolvedDedupLocked(*ap)
+		*resolvedEvents = append(*resolvedEvents, *ap)
+		if ap.PushSent {
+			*pushDismiss = append(*pushDismiss, *ap)
+		}
+	}
 }
 
 // Resolve applies an optimistic-locking resolution to the specified approval.
