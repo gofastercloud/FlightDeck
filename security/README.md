@@ -48,7 +48,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 | `TM-EXT-004` | GitHub REST ETag Cache Leakage & Rate-Limit Exhaustion | Medium | `ASI03`, `ASI08` | `internal/gh/gh_cache.go:205-215` | Low |
 | `TM-EXT-005` | Untrusted Fork/Bot PR Execution & Cross-Repo Metadata Leakage | High | `ASI01`, `ASI06` | `internal/fleet/watch.go:548-595` | Low |
 | `TM-HCP-001` | Principal Header Spoofing (`X-BSQ-Principal`) | Critical | `ASI03` | `internal/web/auth.go:89-132` | Low |
-| `TM-HCP-002` | Ephemeral `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/bsq/secrets.go:201-240` | Low |
+| `TM-HCP-002` | Ephemeral `0600` Tmpfs Secret Symlink Race | High | `ASI03` | `internal/bsq/secrets.go:163-210` | Low |
 | `TM-HCP-003` | Public Tailscale Funnel with Local Noop Auth | Critical | `ASI10` | `internal/session/doctor.go:767-809` | Low |
 
 ## Framework Coverage

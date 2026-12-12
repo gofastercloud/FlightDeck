@@ -116,7 +116,7 @@ threats:
       - internal/session/down.go:135-155
       - internal/session/down.go:410-442
       - internal/fleet/fleet_wake.go:64-85
-      - internal/bsq/config.go:1277-1290
+      - internal/bsq/config.go:835-845
       - internal/fleet/fleet.go:630-645
     description: >
       Session shutdown (bsq down) and event-driven fleet wake debounce derive
@@ -128,7 +128,7 @@ threats:
       validateDownSessionName (internal/session/down.go:410-419) and
       fleetWakeDebouncePath (internal/fleet/fleet_wake.go:64-85) reject path
       separators and dot-segments before resolving state files. IsPermissionError
-      (internal/bsq/config.go:1277-1290), FleetReport.LocalError
+      (internal/bsq/config.go:835-845), FleetReport.LocalError
       (internal/fleet/fleet.go:630-645), and RunDown (internal/session/down.go:135-155)
       surface local EPERM/EACCES failures explicitly (fail-closed) rather than
       reporting an offline or empty fleet.
