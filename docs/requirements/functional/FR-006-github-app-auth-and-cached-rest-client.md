@@ -38,7 +38,8 @@ BorderSquirrel MUST mint short-lived, role-scoped GitHub App installation tokens
 
 ## Functional Capabilities
 
-1. **Role-Scoped GitHub App Auth & Credential Helper (`internal/gh/gh_app.go:26-55`, `internal/gh/gh_exec.go:16-60`):**
+1. **Role-Scoped GitHub App Auth & Credential Helper (`internal/gh/gh_app.go:26-55`, `internal/gh/gh_exec.go:16-60`, `internal/gh/setup.go`):**
+   - `bsq gh setup` provides a guided loopback GitHub App Manifest flow (CSRF-checked, `0600` key/env persistence in `ResolveGHAppConfigDir`, zero secret echoing) as the primary auth setup path, with `--verify` to auto-discover installation IDs.
    - `GHAppTokenSource` signs RS256 JWTs using a host-scoped `0600` RSA private key (never stored inside a repo or passed via `rex --env`) and mints 1-hour installation tokens scoped to the active role and target repositories.
    - `bsq gh` and `bsq git-credential` inject the minted token transparently and fall back to local `gh` credentials when no GitHub App is configured.
 2. **Pure-Stdlib GitHub REST v3 Client (`internal/gh/gh_client.go:18-50`):**

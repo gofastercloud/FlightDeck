@@ -106,7 +106,7 @@ Custom cartridges resolve in 3-tier precedence (`$BSQ_ORG_PACK_DIR/acorns/<name>
 ## Always-On Watch, Scheduled Automation, GitHub App & Org Packs
 
 - **Proactive Always-On Loop (`bsq watch`):** Continuously monitors GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`. Enforces a fail-closed **trusted-actor label & fork gate** (`BSQ_TRUSTED_ACTORS` + GitHub Issue/PR Timeline API verification) that blocks bots and untrusted fork/Dependabot PRs from autonomous execution, routing external items to a strictly read-only, prompt-injection-hardened PM triage loop with durable Yes/No owner approval cards. For recurring maintenance tasks, schedule `bsq` directly via native OS timers (`launchd` / `systemd --user`)—see [docs/guides/scheduled-automation.md](docs/guides/scheduled-automation.md).
-- **Native GitHub App Auth (`bsq gh` & `bsq git-credential`):** Place `github-app.env` and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR`) with `chmod 0600` and verify with `bsq doctor`. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
+- **Native GitHub App Auth (`bsq gh setup`, `bsq gh`, & `bsq git-credential`):** Run `bsq gh setup` (or `bsq gh setup --org <org>`) for guided GitHub App Manifest creation with `0600` key/env persistence in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR`), then install on your chosen repositories and run `bsq gh setup --verify` (or `bsq doctor`). When unconfigured, `bsq` falls back to your local `gh` CLI.
 - **Monotonic Organisation Packs (`--org-pack` / `BSQ_ORG_PACK_DIR`):** Point `bsq up`, `bsq review`, or `bsq lint` at a read-only org-pack directory containing `policy.json`, `critic-rubric.md`, `linters.json`, and `skills/<name>/SKILL.md`. Repo configs may tighten or extend org packs, never weaken them.
 
 ## Governance & Approval PWA (`bsq web`)
@@ -131,7 +131,7 @@ bsq web daemon --install           # Install launchd (macOS) or systemd --user (
 
 ## Quickstart & Installation
 
-**Prerequisites:** [Rex 1.0+](https://www.superlogical.com/rex/docs), authenticated `gh` CLI (`gh auth login`), and either **`agy`** (`~/.local/bin/agy` v1.5+, authenticated interactively) or **`claude`** (Claude Code CLI with `--teammate-mode` Agent Teams support). (Building from source requires **Go 1.24+**.)
+**Prerequisites:** [Rex 1.0+](https://www.superlogical.com/rex/docs), `gh` CLI with GitHub App auth (`bsq gh setup`, or personal `gh auth login` fallback), and either **`agy`** (`~/.local/bin/agy` v1.5+, authenticated interactively) or **`claude`** (Claude Code CLI with `--teammate-mode` Agent Teams support). (Building from source requires **Go 1.24+**.)
 
 ```bash
 # 1. Install the pre-built binary (macOS & Linux, amd64 & arm64)
@@ -194,6 +194,7 @@ bsq reset [orchestrator|agents|fleet|prs|issues|tests]
 
 # Always-On Daemon & GitHub App Helpers
 bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
+bsq gh setup [--org ORG] [--no-browser] [--verify]
 bsq gh <args...>
 bsq git-credential <get|store|erase>
 ```

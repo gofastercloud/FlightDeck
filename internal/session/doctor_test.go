@@ -1112,7 +1112,7 @@ func TestCheckGHApp(t *testing.T) {
 	t.Run("unconfigured_passes_with_cli_fallback_message", func(t *testing.T) {
 		home := t.TempDir()
 		res := checkGHApp(home, "", func(string) string { return "" })
-		if res.Name != "github-app" || res.Status != CheckPass || !strings.Contains(res.Detail, "gh CLI fallback") {
+		if res.Name != "github-app" || res.Status != CheckPass || !strings.Contains(res.Detail, "gh CLI fallback") || !strings.Contains(res.Detail, "bsq gh setup") {
 			t.Fatalf("unexpected check result: %+v", res)
 		}
 	})
@@ -1342,5 +1342,22 @@ func TestDoctorGHAuthOptionalWithGHApp(t *testing.T) {
 	}
 	if byName["gh auth"].Status != CheckPass || !strings.Contains(byName["gh auth"].Detail, "GitHub App") {
 		t.Fatalf("expected gh auth CheckPass with GitHub App detail, got %+v", byName["gh auth"])
+	}
+}
+
+func TestCheckGHAuth_Messaging(t *testing.T) {
+	t.Parallel()
+	okLook := func(string) (string, error) { return "/usr/local/bin/gh", nil }
+	okRun := func(string, ...string) ([]byte, error) { return []byte("Logged in"), nil }
+	failRun := func(string, ...string) ([]byte, error) { return []byte("not logged in"), errors.New("exit 1") }
+
+	if res := checkGHAuth(okLook, okRun, true); res.Status != CheckPass || !strings.Contains(res.Detail, "optional personal fallback") {
+		t.Fatalf("unexpected detail when both healthy: %+v", res)
+	}
+	if res := checkGHAuth(okLook, okRun, false); res.Status != CheckPass || !strings.Contains(res.Detail, "bsq gh setup") {
+		t.Fatalf("unexpected detail when only personal gh auth: %+v", res)
+	}
+	if res := checkGHAuth(okLook, failRun, false); res.Status != CheckFail || !strings.Contains(res.Detail, "bsq gh setup") {
+		t.Fatalf("unexpected detail when both missing: %+v", res)
 	}
 }
