@@ -358,6 +358,9 @@ func resolveSummaryRepos(
 				add(r)
 			}
 		}
+		if len(seen) == 0 {
+			return []string{}, nil
+		}
 		return slices.Sorted(maps.Keys(seen)), nil
 	}
 
