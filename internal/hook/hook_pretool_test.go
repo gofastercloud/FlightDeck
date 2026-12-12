@@ -696,6 +696,22 @@ func mustJSONString(s string) string {
 	return string(b)
 }
 
+func TestTruncateHookOutput(t *testing.T) {
+	if got := TruncateHookOutput("hello", 10); got != "hello" {
+		t.Fatalf("under-limit output altered: %q", got)
+	}
+	got := TruncateHookOutput("abcdefghij", 4)
+	if !strings.HasPrefix(got, "abcd\n... [truncated 6 bytes]") {
+		t.Fatalf("unexpected truncated output: %q", got)
+	}
+	// Multi-byte UTF-8 rune ("€" is 3 bytes) must not be split mid-rune.
+	utf8Input := "ab€cd"
+	gotUTF8 := TruncateHookOutput(utf8Input, 3)
+	if !strings.HasPrefix(gotUTF8, "ab\n... [truncated ") {
+		t.Fatalf("expected UTF-8 boundary cut before €, got %q", gotUTF8)
+	}
+}
+
 type hookFakeSemVerProber struct {
 	state policy.SemVerRepoState
 	err   error

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,8 @@ const (
 	DefaultFleetWakeDebounce = 30 * time.Second
 	// DefaultFleetRewakeCooldown prevents re-waking the same unread sequence on every tick.
 	DefaultFleetRewakeCooldown = 5 * time.Minute
+	// DefaultFleetWakeCaptureDebounce is the double-capture window used to detect active human typing.
+	DefaultFleetWakeCaptureDebounce = 500 * time.Millisecond
 )
 
 var (
@@ -176,29 +179,87 @@ func rollbackFleetWakeClaim(claim fleetWakeClaimResult) {
 func isSessionStateSafeToWake(state string) bool { return state == "idle" || state == "waiting" }
 
 func isOrchestratorPromptReady(runner FleetRunner, target FleetSession, rexSession, blockTarget string) bool {
+	return isOrchestratorPromptReadyWithDebounce(runner, target, rexSession, blockTarget, DefaultFleetWakeCaptureDebounce, time.Sleep)
+}
+
+func isOrchestratorPromptReadyWithDebounce(runner FleetRunner, target FleetSession, rexSession, blockTarget string, debounce time.Duration, sleep func(time.Duration)) bool {
 	if !isSessionStateSafeToWake(target.State) || runner == nil {
 		return false
 	}
-	capOut, err := runner.CapturePane(target.Host, rexSession, blockTarget)
+	cap1, err := runner.CapturePane(target.Host, rexSession, blockTarget)
 	if err != nil {
 		return false
 	}
-	ok, _ := isOrchestratorPaneSafeToWake(capOut)
-	return ok
+	ok1, _ := isOrchestratorPaneSafeToWake(cap1)
+	if !ok1 {
+		return false
+	}
+	region1, hasRegion1 := extractPaneInputRegion(cap1)
+	if !hasRegion1 {
+		return false
+	}
+	if debounce <= 0 {
+		debounce = DefaultFleetWakeCaptureDebounce
+	}
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	sleep(debounce)
+
+	cap2, err := runner.CapturePane(target.Host, rexSession, blockTarget)
+	if err != nil {
+		return false
+	}
+	ok2, _ := isOrchestratorPaneSafeToWake(cap2)
+	if !ok2 {
+		return false
+	}
+	region2, hasRegion2 := extractPaneInputRegion(cap2)
+	if !hasRegion2 || region1 != region2 {
+		return false
+	}
+	return true
 }
 
-func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
+func normalisePaneTail(paneOutput string) []string {
 	var tail []string
 	for _, line := range strings.Split(paneOutput, "\n") {
 		if t := strings.TrimRight(strings.TrimSuffix(line, "\r"), " \t"); strings.TrimSpace(t) != "" {
 			tail = append(tail, t)
 		}
 	}
-	if len(tail) == 0 {
-		return false, "empty_capture"
-	}
 	if len(tail) > 15 {
 		tail = tail[len(tail)-15:]
+	}
+	return tail
+}
+
+func isBoxBottomBorder(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "╰") || strings.HasPrefix(trimmed, "└") || strings.HasPrefix(trimmed, "╚")
+}
+
+func isBoxTopBorder(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "╭") || strings.HasPrefix(trimmed, "┌") || strings.HasPrefix(trimmed, "╔")
+}
+
+func isHorizontalRule(trimmed string) bool {
+	if len([]rune(trimmed)) < 3 {
+		return false
+	}
+	for _, r := range trimmed {
+		switch r {
+		case '─', '━', '═', '-', '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
+	tail := normalisePaneTail(paneOutput)
+	if len(tail) == 0 {
+		return false, "empty_capture"
 	}
 	for _, line := range tail {
 		if strings.ContainsAny(line, activeTurnSpinnerRunes) {
@@ -213,12 +274,26 @@ func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
 	inBoxBottom, sawBoxContent := false, false
 	for i := len(tail) - 1; i >= 0; i-- {
 		trimmed := strings.TrimSpace(tail[i])
-		if strings.HasPrefix(trimmed, "╰") || strings.HasPrefix(trimmed, "└") {
+		if isBoxBottomBorder(trimmed) {
 			inBoxBottom, sawBoxContent = true, false
 			continue
 		}
-		if strings.HasPrefix(trimmed, "╭") || strings.HasPrefix(trimmed, "┌") {
+		if isBoxTopBorder(trimmed) {
+			if inBoxBottom && sawBoxContent {
+				return false, "no_idle_prompt"
+			}
 			inBoxBottom, sawBoxContent = false, false
+			continue
+		}
+		if isHorizontalRule(trimmed) {
+			if inBoxBottom {
+				if sawBoxContent {
+					return false, "no_idle_prompt"
+				}
+				inBoxBottom, sawBoxContent = false, false
+			} else {
+				inBoxBottom, sawBoxContent = true, false
+			}
 			continue
 		}
 		inner, boxed := stripBoxBorder(trimmed)
@@ -230,20 +305,66 @@ func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
 			if !empty {
 				return false, "dirty_prompt"
 			}
-			if boxed && inBoxBottom && sawBoxContent {
+			if inBoxBottom && sawBoxContent {
 				return false, "dirty_multiline_prompt"
 			}
 			return true, "empty_prompt"
 		}
-		if boxed && inBoxBottom && inner != "" {
+		if inBoxBottom && candidate != "" {
 			sawBoxContent = true
 		}
 	}
 	return false, "no_idle_prompt"
 }
 
+func extractPaneInputRegion(paneOutput string) (string, bool) {
+	tail := normalisePaneTail(paneOutput)
+	if len(tail) == 0 {
+		return "", false
+	}
+	inBoxBottom := false
+	boxEnd := len(tail) - 1
+	for i := len(tail) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(tail[i])
+		if isBoxBottomBorder(trimmed) {
+			inBoxBottom = true
+			boxEnd = i
+			continue
+		}
+		if isBoxTopBorder(trimmed) {
+			if inBoxBottom {
+				inBoxBottom = false
+			}
+			continue
+		}
+		if isHorizontalRule(trimmed) {
+			if !inBoxBottom {
+				inBoxBottom = true
+				boxEnd = i
+			} else {
+				inBoxBottom = false
+			}
+			continue
+		}
+		inner, boxed := stripBoxBorder(trimmed)
+		candidate := trimmed
+		if boxed {
+			candidate = inner
+		}
+		if matched, _ := matchPromptMarker(candidate); matched {
+			start := i
+			end := boxEnd
+			if !inBoxBottom {
+				end = len(tail) - 1
+			}
+			return strings.Join(tail[start:end+1], "\n"), true
+		}
+	}
+	return "", false
+}
+
 func stripBoxBorder(line string) (string, bool) {
-	for _, b := range []string{"│", "┃"} {
+	for _, b := range []string{"│", "┃", "║"} {
 		if strings.HasPrefix(line, b) && strings.HasSuffix(line, b) && len(line) >= 2*len(b) {
 			return strings.TrimSpace(line[len(b) : len(line)-len(b)]), true
 		}
@@ -260,15 +381,79 @@ func matchPromptMarker(trimmed string) (matched, empty bool) {
 	return false, false
 }
 
+// WakeTransport delivers a wake notification to a target session.
+// Out-of-band IPC transports bypass PTY prompt injection and do not risk clobbering human typing;
+// PTY transports fall back to guarded rex send-text injection.
+type WakeTransport interface {
+	Name() string
+	CanWake(target FleetSession) bool
+	Wake(target FleetSession, rexSession, blockTarget, prompt string) error
+}
+
+// SocketWakeTransport delivers out-of-band wake notifications over a Unix domain socket
+// when the agent backend exposes a wake IPC endpoint.
+type SocketWakeTransport struct {
+	ResolveSocket func(target FleetSession) string
+	DialTimeout   time.Duration
+}
+
+// Name returns the transport identifier.
+func (t *SocketWakeTransport) Name() string { return "ipc-socket" }
+
+// CanWake reports whether a Unix socket path is configured for target.
+func (t *SocketWakeTransport) CanWake(target FleetSession) bool {
+	return t != nil && t.ResolveSocket != nil && strings.TrimSpace(t.ResolveSocket(target)) != ""
+}
+
+// Wake sends a JSON wake payload over the target's Unix domain socket.
+func (t *SocketWakeTransport) Wake(target FleetSession, rexSession, blockTarget, prompt string) error {
+	if !t.CanWake(target) {
+		return errors.New("ipc wake socket not configured")
+	}
+	sockPath := strings.TrimSpace(t.ResolveSocket(target))
+	timeout := cmp.Or(t.DialTimeout, 500*time.Millisecond)
+	conn, err := net.DialTimeout("unix", sockPath, timeout)
+	if err != nil {
+		return fmt.Errorf("dial wake socket %s: %w", sockPath, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	payload, err := json.Marshal(struct {
+		Project     string `json:"project"`
+		Session     string `json:"session"`
+		RexSession  string `json:"rex_session"`
+		BlockTarget string `json:"block_target"`
+		Prompt      string `json:"prompt"`
+	}{
+		Project:     target.Project,
+		Session:     target.Session,
+		RexSession:  rexSession,
+		BlockTarget: blockTarget,
+		Prompt:      prompt,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal wake payload: %w", err)
+	}
+	payload = append(payload, '\n')
+	if _, err := conn.Write(payload); err != nil {
+		return fmt.Errorf("write wake socket %s: %w", sockPath, err)
+	}
+	return nil
+}
+
 // FleetWakeSweepOptions configures SweepUnreadHighSignalWakes.
 type FleetWakeSweepOptions struct {
 	Project, StateDir, BoardDir    string
 	LocalOnly                      bool
 	Report                         *FleetReport
 	Runner                         FleetRunner
+	WakeTransport                  WakeTransport
 	Getenv                         func(string) string
 	Now                            func() time.Time
+	Sleep                          func(time.Duration)
 	DebounceWindow, RewakeCooldown time.Duration
+	CaptureDebounce                time.Duration
 }
 
 // FleetWakeSweepResult summarises one deterministic mechanical wake sweep.
@@ -336,7 +521,27 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 		}
 		rexSession := s.RexSession()
 		blockTarget := resolveOrchestratorBlockTarget(runner, s, rexSession)
-		if !isOrchestratorPromptReady(runner, s, rexSession, blockTarget) {
+		prompt := FormatFleetWakePrompt(latest)
+		if opts.WakeTransport != nil && opts.WakeTransport.CanWake(s) {
+			claim, err := tryClaimFleetWakeLocked(stateDir, sessionProject, s.Session, latest.Seq, now, debounceWindow, rewakeCooldown, false)
+			if err != nil {
+				if bsq.IsPermissionError(err) {
+					return result, err
+				}
+				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", s.Session, err))
+				continue
+			}
+			if !claim.Claimed {
+				result.Skipped++
+				continue
+			}
+			if err := opts.WakeTransport.Wake(s, rexSession, blockTarget, prompt); err == nil {
+				result.Woken++
+				continue
+			}
+			rollbackFleetWakeClaim(claim)
+		}
+		if !isOrchestratorPromptReadyWithDebounce(runner, s, rexSession, blockTarget, opts.CaptureDebounce, opts.Sleep) {
 			result.Skipped++
 			continue
 		}
@@ -352,7 +557,7 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 			result.Skipped++
 			continue
 		}
-		if err := runner.SendToBlock(s.Host, rexSession, blockTarget, FormatFleetWakePrompt(latest)); err != nil {
+		if err := runner.SendToBlock(s.Host, rexSession, blockTarget, prompt); err != nil {
 			rollbackFleetWakeClaim(claim)
 			result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", s.Session, err))
 			continue

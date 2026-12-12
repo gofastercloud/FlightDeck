@@ -48,11 +48,11 @@ const (
 )
 
 var (
-	deadmanStateMu     sync.Mutex
-	errWakeNotReady    = errors.New("orchestrator pane not safe to wake")
-	ciGreenStatuses    = map[string]bool{"green": true, "success": true, "pass": true, "passed": true}
-	ciRedStatuses      = map[string]bool{"red": true, "fail": true, "failed": true, "failure": true, "error": true, "timed_out": true, "cancelled": true}
-	ciPendingStatuses  = map[string]bool{"pending": true, "queued": true, "in_progress": true, "running": true}
+	deadmanStateMu    sync.Mutex
+	errWakeNotReady   = errors.New("orchestrator pane not safe to wake")
+	ciGreenStatuses   = map[string]bool{"green": true, "success": true, "pass": true, "passed": true}
+	ciRedStatuses     = map[string]bool{"red": true, "fail": true, "failed": true, "failure": true, "error": true, "timed_out": true, "cancelled": true}
+	ciPendingStatuses = map[string]bool{"pending": true, "queued": true, "in_progress": true, "running": true}
 )
 
 // DeadmanPRState describes the observed CI state of an open PR for a session.
@@ -67,15 +67,16 @@ type DeadmanPRState struct {
 
 // DeadmanSessionInput carries deterministic mechanical observations for one session.
 type DeadmanSessionInput struct {
-	FleetSession        FleetSession     `json:"fleet_session"`
-	Dispatched          bool             `json:"dispatched"`
-	PRs                 []DeadmanPRState `json:"prs,omitempty"`
-	LatestCommitSHA     string           `json:"latest_commit_sha,omitempty"`
-	LatestBoardSeq      int64            `json:"latest_board_seq,omitempty"`
-	MergedPRs           []int            `json:"merged_prs,omitempty"`
-	LatestCriticVerdict string           `json:"latest_critic_verdict,omitempty"`
-	ExplicitProgressAt  time.Time        `json:"explicit_progress_at,omitempty"`
-	ExplicitProgressKind string          `json:"explicit_progress_kind,omitempty"`
+	FleetSession         FleetSession     `json:"fleet_session"`
+	Dispatched           bool             `json:"dispatched"`
+	PRs                  []DeadmanPRState `json:"prs,omitempty"`
+	PRsFetched           bool             `json:"prs_fetched,omitempty"`
+	LatestCommitSHA      string           `json:"latest_commit_sha,omitempty"`
+	LatestBoardSeq       int64            `json:"latest_board_seq,omitempty"`
+	MergedPRs            []int            `json:"merged_prs,omitempty"`
+	LatestCriticVerdict  string           `json:"latest_critic_verdict,omitempty"`
+	ExplicitProgressAt   time.Time        `json:"explicit_progress_at,omitempty"`
+	ExplicitProgressKind string           `json:"explicit_progress_kind,omitempty"`
 }
 
 // DeadmanPRTracker stores per-PR CI transition timing across reconciler ticks.
@@ -472,22 +473,24 @@ func detectMechanicalProgress(st DeadmanSessionState, in DeadmanSessionInput, no
 	if sha := strings.TrimSpace(in.LatestCommitSHA); sha != "" && sha != st.LastCommitSHA {
 		return ProgressCommitPushed, now, true
 	}
-	for _, pr := range in.PRs {
-		if pr.Number > 0 && !slices.Contains(st.KnownOpenPRs, pr.Number) {
-			return ProgressPROpened, now, true
+	if in.PRsFetched || len(in.PRs) > 0 {
+		for _, pr := range in.PRs {
+			if pr.Number > 0 && !slices.Contains(st.KnownOpenPRs, pr.Number) {
+				return ProgressPROpened, now, true
+			}
+		}
+		for _, pr := range in.PRs {
+			if prev, ok := st.PRTrackers[pr.Number]; ok {
+				ci := normaliseCIStatus(pr.CIStatus)
+				if (ci != "" && ci != prev.CIStatus) || (strings.TrimSpace(pr.HeadSHA) != "" && pr.HeadSHA != prev.HeadSHA) {
+					return ProgressCITransition, now, true
+				}
+			}
 		}
 	}
 	for _, merged := range in.MergedPRs {
 		if merged > 0 && !slices.Contains(st.KnownMergedPRs, merged) {
 			return ProgressPRMerged, now, true
-		}
-	}
-	for _, pr := range in.PRs {
-		if prev, ok := st.PRTrackers[pr.Number]; ok {
-			ci := normaliseCIStatus(pr.CIStatus)
-			if (ci != "" && ci != prev.CIStatus) || (strings.TrimSpace(pr.HeadSHA) != "" && pr.HeadSHA != prev.HeadSHA) {
-				return ProgressCITransition, now, true
-			}
 		}
 	}
 	if v := strings.TrimSpace(in.LatestCriticVerdict); v != "" && v != st.LastCriticVerdict {
@@ -509,13 +512,15 @@ func updateTrackedProgressSnapshot(st *DeadmanSessionState, in DeadmanSessionInp
 	if v := strings.TrimSpace(in.LatestCriticVerdict); v != "" {
 		st.LastCriticVerdict = v
 	}
-	openPRs := make([]int, 0, len(in.PRs))
-	for _, pr := range in.PRs {
-		if pr.Number > 0 {
-			openPRs = append(openPRs, pr.Number)
+	if in.PRsFetched || len(in.PRs) > 0 {
+		openPRs := make([]int, 0, len(in.PRs))
+		for _, pr := range in.PRs {
+			if pr.Number > 0 {
+				openPRs = append(openPRs, pr.Number)
+			}
 		}
+		st.KnownOpenPRs = openPRs
 	}
-	st.KnownOpenPRs = openPRs
 	if len(in.MergedPRs) > 0 {
 		merged := slices.Clone(st.KnownMergedPRs)
 		for _, m := range in.MergedPRs {
@@ -644,13 +649,18 @@ func ApplyDeadmanOverlay(stateDir string, report *FleetReport) map[string]Deadma
 	return byKey
 }
 
+type deadmanRepoPRCacheEntry struct {
+	prs     []DeadmanPRState
+	fetched bool
+}
+
 // BuildDeadmanInputsFromReport builds deterministic DeadmanSessionInput entries
 // from a FleetReport, optional WatchGitHubSource, and Fleet Board directory.
 func BuildDeadmanInputsFromReport(ctx context.Context, report FleetReport, source WatchGitHubSource, defaultRepos []string, boardDir string) []DeadmanSessionInput {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	repoPRCache := make(map[string][]DeadmanPRState)
+	repoPRCache := make(map[string]deadmanRepoPRCacheEntry)
 	boardMaxSeqByProj := make(map[string]int64)
 	boardLoaded := make(map[string]bool)
 
@@ -662,6 +672,7 @@ func BuildDeadmanInputsFromReport(ctx context.Context, report FleetReport, sourc
 		dispatched := s.ActiveWorkers > 0 || s.WaitingWorkers > 0 || s.TotalWorkers > 0 || s.OpenPRs > 0 || s.State == "working" || s.State == "bg-cmd"
 
 		var prs []DeadmanPRState
+		var prsFetched bool
 		if dispatched && source != nil {
 			repos := s.Repos
 			if len(repos) == 0 {
@@ -674,10 +685,14 @@ func BuildDeadmanInputsFromReport(ctx context.Context, report FleetReport, sourc
 				}
 				cached, ok := repoPRCache[fullRepo]
 				if !ok {
-					cached = fetchDeadmanPRsForRepo(ctx, source, fullRepo)
+					fetchedPRs, fetchOK := fetchDeadmanPRsForRepo(ctx, source, fullRepo)
+					cached = deadmanRepoPRCacheEntry{prs: fetchedPRs, fetched: fetchOK}
 					repoPRCache[fullRepo] = cached
 				}
-				prs = append(prs, cached...)
+				if cached.fetched {
+					prsFetched = true
+					prs = append(prs, cached.prs...)
+				}
 			}
 		}
 
@@ -696,20 +711,21 @@ func BuildDeadmanInputsFromReport(ctx context.Context, report FleetReport, sourc
 			FleetSession:   s,
 			Dispatched:     dispatched,
 			PRs:            prs,
+			PRsFetched:     prsFetched,
 			LatestBoardSeq: boardSeq,
 		})
 	}
 	return inputs
 }
 
-func fetchDeadmanPRsForRepo(ctx context.Context, source WatchGitHubSource, fullRepo string) []DeadmanPRState {
+func fetchDeadmanPRsForRepo(ctx context.Context, source WatchGitHubSource, fullRepo string) ([]DeadmanPRState, bool) {
 	owner, repo, err := bsq.SplitOwnerRepo(fullRepo)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	openPRs, err := source.ListOpenPRs(ctx, owner, repo)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	out := make([]DeadmanPRState, 0, len(openPRs))
 	for _, pr := range openPRs {
@@ -729,7 +745,7 @@ func fetchDeadmanPRsForRepo(ctx context.Context, source WatchGitHubSource, fullR
 			URL:         pr.URL,
 		})
 	}
-	return out
+	return out, true
 }
 
 func summariseCheckSuitesCI(suites []gh.GHCheckSuite) (string, time.Time) {

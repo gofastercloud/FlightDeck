@@ -609,6 +609,26 @@ func TestIsOrchestratorPaneSafeToWake(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "clean agy > prompt with NBSP and unicode spaces",
+			pane: "╭────────────────────────╮\n│ > \u00a0\u2003\u3000                │\n╰────────────────────────╯\n",
+			want: true,
+		},
+		{
+			name: "dirty agy > box with partial single-line text",
+			pane: "╭────────────────────────╮\n│ > work on bs           │\n╰────────────────────────╯\n",
+			want: false,
+		},
+		{
+			name: "dirty agy > box with wrapped continuation without side borders",
+			pane: "╭────────────────────────╮\n  > \n  work on bs\n╰────────────────────────╯\n",
+			want: false,
+		},
+		{
+			name: "dirty horizontal-rule box with wrapped continuation",
+			pane: "────────────────────────\n> \n  wrapped continuation\n────────────────────────\n",
+			want: false,
+		},
+		{
 			name: "no prompt marker",
 			pane: "Some output without any prompt\n",
 			want: false,
@@ -911,4 +931,247 @@ func TestTryClaimFleetWake_ConcurrentRaceAndRollback(t *testing.T) {
 	if err != nil || resOK.Woken != 1 || len(baseRunner.sent) != 1 {
 		t.Fatalf("expected rolled-back claim to allow immediate retry wake, got res=%+v err=%v sent=%+v", resOK, err, baseRunner.sent)
 	}
+}
+
+type sequenceCaptureRunner struct {
+	*fakeFleetRunner
+	mu       sync.Mutex
+	seq      []string
+	idx      int
+	capCalls int
+}
+
+func (r *sequenceCaptureRunner) CapturePane(host, session, blockLabel string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.capCalls++
+	if r.idx < len(r.seq) {
+		out := r.seq[r.idx]
+		r.idx++
+		return out, nil
+	}
+	return r.seq[len(r.seq)-1], nil
+}
+
+func TestSweepUnreadHighSignalWakes_500msDoubleCaptureDebounce(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+
+	setupBoard := func(t *testing.T) (string, string, *FleetReport) {
+		t.Helper()
+		stateDir := t.TempDir()
+		boardDir := filepath.Join(stateDir, "boards")
+		if _, err := bsq.AppendFleetMessageInDir(boardDir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #372"); err != nil {
+			t.Fatal(err)
+		}
+		report := &FleetReport{
+			Project: "Alpha",
+			Sessions: []FleetSession{
+				{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:pm"},
+			},
+		}
+		return stateDir, boardDir, report
+	}
+
+	t.Run("defers when typing starts between capture 1 and capture 2", func(t *testing.T) {
+		stateDir, boardDir, report := setupBoard(t)
+		base := &fakeFleetRunner{
+			views: map[string]bsq.RexViewResponse{
+				"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:pm"}),
+			},
+		}
+		runner := &sequenceCaptureRunner{
+			fakeFleetRunner: base,
+			seq: []string{
+				"╭────────────────────────╮\n│ >                      │\n╰────────────────────────╯\n",
+				"╭────────────────────────╮\n│ > work on bs           │\n╰────────────────────────╯\n",
+			},
+		}
+		var slept []time.Duration
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project:  "Alpha",
+			Report:   report,
+			Runner:   runner,
+			StateDir: stateDir,
+			BoardDir: boardDir,
+			Getenv:   func(string) string { return "" },
+			Now:      func() time.Time { return t0 },
+			Sleep:    func(d time.Duration) { slept = append(slept, d) },
+		})
+		if err != nil {
+			t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+		}
+		if res.Woken != 0 || res.Skipped != 1 || len(base.sent) != 0 {
+			t.Fatalf("expected wake deferred on typing activity, got res=%+v sent=%+v", res, base.sent)
+		}
+		if len(slept) != 1 || slept[0] != DefaultFleetWakeCaptureDebounce {
+			t.Fatalf("expected single 500ms debounce sleep, got %v", slept)
+		}
+		unread, err := bsq.ReadUnreadFleetMessagesInDir(boardDir, "Alpha", "BS-PM-Alpha", false)
+		if err != nil || len(unread) != 1 {
+			t.Fatalf("expected unread message preserved after deferral, got len=%d err=%v", len(unread), err)
+		}
+	})
+
+	t.Run("defers when input region changes between captures even if both look empty", func(t *testing.T) {
+		stateDir, boardDir, report := setupBoard(t)
+		base := &fakeFleetRunner{
+			views: map[string]bsq.RexViewResponse{
+				"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:pm"}),
+			},
+		}
+		runner := &sequenceCaptureRunner{
+			fakeFleetRunner: base,
+			seq: []string{
+				"╭────────────────────────╮\n│ >                      │\n╰────────────────────────╯\n",
+				"╭────────────────────────╮\n│ >                      │\n│                        │\n╰────────────────────────╯\n",
+			},
+		}
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project:  "Alpha",
+			Report:   report,
+			Runner:   runner,
+			StateDir: stateDir,
+			BoardDir: boardDir,
+			Getenv:   func(string) string { return "" },
+			Now:      func() time.Time { return t0 },
+			Sleep:    func(time.Duration) {},
+		})
+		if err != nil {
+			t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+		}
+		if res.Woken != 0 || len(base.sent) != 0 {
+			t.Fatalf("expected wake deferred when input region changed, got res=%+v sent=%+v", res, base.sent)
+		}
+	})
+
+	t.Run("injects wake when strictly empty prompt is stable across both captures", func(t *testing.T) {
+		stateDir, boardDir, report := setupBoard(t)
+		base := &fakeFleetRunner{
+			views: map[string]bsq.RexViewResponse{
+				"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:pm"}),
+			},
+		}
+		emptyBox := "╭────────────────────────╮\n│ > \u00a0                    │\n╰────────────────────────╯\n"
+		runner := &sequenceCaptureRunner{
+			fakeFleetRunner: base,
+			seq:             []string{emptyBox, emptyBox},
+		}
+		var slept []time.Duration
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project:  "Alpha",
+			Report:   report,
+			Runner:   runner,
+			StateDir: stateDir,
+			BoardDir: boardDir,
+			Getenv:   func(string) string { return "" },
+			Now:      func() time.Time { return t0 },
+			Sleep:    func(d time.Duration) { slept = append(slept, d) },
+		})
+		if err != nil {
+			t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+		}
+		if res.Woken != 1 || len(base.sent) != 1 || runner.capCalls != 2 {
+			t.Fatalf("expected 1 wake after 2 stable captures, got res=%+v sent=%+v capCalls=%d", res, base.sent, runner.capCalls)
+		}
+		if len(slept) != 1 || slept[0] != DefaultFleetWakeCaptureDebounce {
+			t.Fatalf("expected single 500ms sleep, got %v", slept)
+		}
+	})
+}
+
+type fakeWakeTransport struct {
+	canWake bool
+	err     error
+	calls   []string
+}
+
+func (f *fakeWakeTransport) Name() string { return "fake-ipc" }
+func (f *fakeWakeTransport) CanWake(target FleetSession) bool {
+	return f.canWake
+}
+func (f *fakeWakeTransport) Wake(target FleetSession, rexSession, blockTarget, prompt string) error {
+	f.calls = append(f.calls, target.Session+":"+prompt)
+	return f.err
+}
+
+func TestSweepUnreadHighSignalWakes_OutOfBandIPCPattern(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+
+	t.Run("prefers out-of-band IPC transport without calling PTY CapturePane or SendToBlock", func(t *testing.T) {
+		stateDir := t.TempDir()
+		boardDir := filepath.Join(stateDir, "boards")
+		if _, err := bsq.AppendFleetMessageInDir(boardDir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #372"); err != nil {
+			t.Fatal(err)
+		}
+		// Runner has no capture configured and would fail PTY CapturePane if called.
+		runner := &fakeFleetRunner{
+			views: map[string]bsq.RexViewResponse{
+				"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:pm"}),
+			},
+		}
+		ipc := &fakeWakeTransport{canWake: true}
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project: "Alpha",
+			Report: &FleetReport{
+				Project: "Alpha",
+				Sessions: []FleetSession{
+					{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:pm"},
+				},
+			},
+			Runner:        runner,
+			WakeTransport: ipc,
+			StateDir:      stateDir,
+			BoardDir:      boardDir,
+			Getenv:        func(string) string { return "" },
+			Now:           func() time.Time { return t0 },
+			Sleep:         func(time.Duration) {},
+		})
+		if err != nil {
+			t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+		}
+		if res.Woken != 1 || len(ipc.calls) != 1 || len(runner.sent) != 0 {
+			t.Fatalf("expected 1 IPC wake and 0 PTY wakes, got res=%+v ipc=%+v sent=%+v", res, ipc.calls, runner.sent)
+		}
+	})
+
+	t.Run("falls back to guarded PTY when IPC fails, respecting dirty prompt", func(t *testing.T) {
+		stateDir := t.TempDir()
+		boardDir := filepath.Join(stateDir, "boards")
+		if _, err := bsq.AppendFleetMessageInDir(boardDir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #372"); err != nil {
+			t.Fatal(err)
+		}
+		runner := &fakeFleetRunner{
+			views: map[string]bsq.RexViewResponse{
+				"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:pm"}),
+			},
+			captures: map[string]string{
+				"proxmox/BS-PM-Alpha/blk:pm": "╭──────────╮\n│ > typing │\n╰──────────╯\n",
+			},
+		}
+		ipc := &fakeWakeTransport{canWake: true, err: errors.New("socket refused")}
+		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
+			Project: "Alpha",
+			Report: &FleetReport{
+				Project: "Alpha",
+				Sessions: []FleetSession{
+					{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:pm"},
+				},
+			},
+			Runner:        runner,
+			WakeTransport: ipc,
+			StateDir:      stateDir,
+			BoardDir:      boardDir,
+			Getenv:        func(string) string { return "" },
+			Now:           func() time.Time { return t0 },
+			Sleep:         func(time.Duration) {},
+		})
+		if err != nil {
+			t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+		}
+		if res.Woken != 0 || res.Skipped != 1 || len(runner.sent) != 0 {
+			t.Fatalf("expected guarded PTY fallback to defer on dirty prompt, got res=%+v sent=%+v", res, runner.sent)
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -44,6 +45,7 @@ type DownOptions struct {
 	RexKill                                                                             func(session string) error
 	RexCloseWindow                                                                      func(hostSession, windowID string) error
 	ReapLease                                                                           func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
+	RunGC                                                                               func(ctx context.Context, opts GCOptions) (GCResult, error)
 }
 
 // DownResult summarises the planned or executed shutdown actions.
@@ -59,6 +61,8 @@ type DownResult struct {
 	ReapedLeases      []PortLease  `json:"reaped_leases,omitempty"`
 	RemovedStateFiles []string     `json:"removed_state_files,omitempty"`
 	ActiveWarnings    []string     `json:"active_warnings,omitempty"`
+	GC                *GCResult    `json:"gc,omitempty"`
+	GCWarnings        []string     `json:"gc_warnings,omitempty"`
 }
 
 // RunDown resolves the target project or session, checks the active-worker guard,
@@ -257,6 +261,42 @@ func RunDown(opts DownOptions) (DownResult, error) {
 			}
 			res.RemovedStateFiles = append(res.RemovedStateFiles, p)
 		}
+	}
+
+	gcFn := opts.RunGC
+	if gcFn == nil {
+		gcFn = RunGC
+	}
+	var gcWorkdirs []string
+	seenGC := make(map[string]bool)
+	addGCWorkdir := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" || seenGC[dir] {
+			return
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, ".git")); statErr == nil {
+			seenGC[dir] = true
+			gcWorkdirs = append(gcWorkdirs, dir)
+		}
+	}
+	addGCWorkdir(opts.Workdir)
+	for _, s := range report.Sessions {
+		if associated[s.Session] && s.Host == "local" {
+			addGCWorkdir(s.Workspace)
+		}
+	}
+	for _, wd := range gcWorkdirs {
+		gcRes, gcErr := gcFn(context.Background(), GCOptions{
+			Workdir:      wd,
+			PortStateDir: portStateDir,
+			Getenv:       getenv,
+		})
+		if gcErr != nil {
+			res.GCWarnings = append(res.GCWarnings, fmt.Sprintf("gc %s: %v", wd, gcErr))
+			continue
+		}
+		res.GC = &gcRes
+		res.GCWarnings = append(res.GCWarnings, gcRes.Warnings...)
 	}
 	return res, nil
 }

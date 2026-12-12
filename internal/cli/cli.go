@@ -91,6 +91,7 @@ Hidden Pane & Hook Plumbing:
 Internal Plumbing (bsq internal <cmd>):
   critic   Record or inspect Critic review verdicts
   eval     Run deterministic 5-task golden benchmark harness
+  gc       Reap expired-lease, merged worktrees and local branches safely
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger
   repomap  Generate deterministic AST/symbol repository map`)
@@ -731,6 +732,7 @@ func internalUsage(w io.Writer) {
 Subcommands:
   critic   Record or inspect Critic review verdicts
   eval     Run deterministic 5-task golden benchmark harness
+  gc       Reap expired-lease, merged worktrees and local branches safely
   grant    Manage HMAC-signed worktree grants for PreToolUse enforcement
   ledger   Inspect, tail, compact, or replay the crash-durable run ledger
   repomap  Generate deterministic AST/symbol repository map`)
@@ -748,6 +750,8 @@ func runInternalCmd(args []string, version string, stdout, stderr io.Writer) int
 		return runCriticCmd(rest, stdout, stderr)
 	case "eval":
 		return runEvalCmd(rest, version, stdout, stderr)
+	case "gc":
+		return runGCCmd(rest, stdout, stderr)
 	case "grant":
 		return runGrantCmd(rest, stdout, stderr)
 	case "ledger":
@@ -1246,10 +1250,14 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 				} else if len(sweepRes.Errors) > 0 {
 					report.Warnings = append(report.Warnings, fmt.Sprintf("wake sweep: %s", strings.Join(sweepRes.Errors, "; ")))
 				}
-				dm := fleet.NewDeadmanReconciler(fleet.DeadmanOptions{Workdir: "."})
-				dmInputs := fleet.BuildDeadmanInputsFromReport(ctx, report, nil, nil, "")
-				if dmRes := dm.ReconcileOnce(dmInputs); len(dmRes.Errors) > 0 {
-					report.Warnings = append(report.Warnings, fmt.Sprintf("deadman: %s", strings.Join(dmRes.Errors, "; ")))
+				if compactRes, compactErr := fleet.SweepCoSCompaction(ctx, fleet.CoSCompactOptions{
+					Project:   project,
+					LocalOnly: *localOnly,
+					Report:    &report,
+				}); compactErr != nil {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("cos compact sweep: %v", compactErr))
+				} else if len(compactRes.Errors) > 0 {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("cos compact sweep: %s", strings.Join(compactRes.Errors, "; ")))
 				}
 			}
 			fleet.ApplyDeadmanOverlay("", &report)

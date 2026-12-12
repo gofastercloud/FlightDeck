@@ -162,16 +162,16 @@ type WatchOutcome struct {
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt   time.Time      `json:"started_at"`
-	FinishedAt  time.Time      `json:"finished_at"`
-	Repos       []string       `json:"repos"`
-	Observed    int            `json:"observed"`
-	SkippedDup  int            `json:"skipped_dup"`
-	Dispatched  int            `json:"dispatched"`
-	Buzzed      int            `json:"buzzed"`
-	Errors      int            `json:"errors"`
-	DryRun      bool           `json:"dry_run,omitempty"`
-	Outcomes    []WatchOutcome `json:"outcomes,omitempty"`
+	StartedAt        time.Time      `json:"started_at"`
+	FinishedAt       time.Time      `json:"finished_at"`
+	Repos            []string       `json:"repos"`
+	Observed         int            `json:"observed"`
+	SkippedDup       int            `json:"skipped_dup"`
+	Dispatched       int            `json:"dispatched"`
+	Buzzed           int            `json:"buzzed"`
+	Errors           int            `json:"errors"`
+	DryRun           bool           `json:"dry_run,omitempty"`
+	Outcomes         []WatchOutcome `json:"outcomes,omitempty"`
 	FleetWoken       int            `json:"fleet_woken,omitempty"`
 	FleetErrors      []string       `json:"fleet_errors,omitempty"`
 	DeadmanWoken     int            `json:"deadman_woken,omitempty"`

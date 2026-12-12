@@ -326,3 +326,56 @@ func TestDeadman_DefaultNotifier_ZeroClobberAndEnvTimeout(t *testing.T) {
 		t.Fatalf("unexpected sent messages: %+v", runner.sent)
 	}
 }
+
+func TestDeadman_UnfetchedPRsPreserveKnownOpenPRsAndStrikes(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	notifier := &fakeDeadmanNotifier{}
+	r := NewDeadmanReconciler(DeadmanOptions{
+		StateDir:     stateDir,
+		StallTimeout: 15 * time.Minute,
+		Notifier:     notifier,
+		Now:          func() time.Time { return now },
+	})
+
+	sess := FleetSession{Host: "local", Session: "BS-Core", Project: "Alpha", State: "waiting", OpenPRs: 1}
+	withPR := DeadmanSessionInput{
+		FleetSession: sess,
+		Dispatched:   true,
+		PRsFetched:   true,
+		PRs:          []DeadmanPRState{{Number: 42, Repo: "org/core", HeadSHA: "sha1", CIStatus: "pending"}},
+	}
+	r.ReconcileOnce([]DeadmanSessionInput{withPR})
+
+	// Advance to Strike 1 at +15m.
+	now = now.Add(15 * time.Minute)
+	res := r.ReconcileOnce([]DeadmanSessionInput{withPR})
+	if res.StrikesFired != 1 {
+		t.Fatalf("expected Strike 1 at +15m, got %+v", res)
+	}
+
+	// Simulate an observation where PRs were NOT fetched (source == nil or API error).
+	now = now.Add(1 * time.Minute)
+	unfetched := DeadmanSessionInput{
+		FleetSession: sess,
+		Dispatched:   true,
+		PRsFetched:   false,
+		PRs:          nil,
+	}
+	res = r.ReconcileOnce([]DeadmanSessionInput{unfetched})
+	if res.ProgressAdvanced != 0 {
+		t.Fatalf("expected 0 progress when PRsFetched=false, got %+v", res)
+	}
+
+	// Subsequent authoritative fetch of the same PR #42 must NOT falsely trigger ProgressPROpened or reset Strikes!
+	now = now.Add(1 * time.Minute)
+	res = r.ReconcileOnce([]DeadmanSessionInput{withPR})
+	if res.ProgressAdvanced != 0 {
+		t.Fatalf("expected 0 progress on re-observing known PR #42, got %+v", res)
+	}
+	statuses, err := LoadDeadmanStatuses(stateDir)
+	if err != nil || len(statuses) != 1 || statuses[0].Strikes != 1 {
+		t.Fatalf("expected Strikes=1 preserved across unfetched PR tick, got %+v err=%v", statuses, err)
+	}
+}

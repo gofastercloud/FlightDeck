@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
@@ -747,9 +748,23 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			GrantKeyPath:         keyPath,
 			HomeDir:              strings.TrimSpace(env("HOME")),
 			XDGStateHome:         strings.TrimSpace(env("XDG_STATE_HOME")),
+			XDGConfigHome:        strings.TrimSpace(env("XDG_CONFIG_HOME")),
 			OrgForbiddenGlobs:    orgForbiddenGlobs,
 			SemVerProber:         deps.semverProber,
 			SemVerOverrideReason: bsq.LookupEnv(env, "BSQ_SEMVER_OVERRIDE_REASON"),
+			ActiveBuilders:       parseEnvInt(bsq.LookupEnv(env, policy.EnvActiveBuilders)),
+			MaxParallelBuilders:  int(bsq.ResolveMaxParallelBuilders(0, workdir, bsq.ResolveYOLOEnv(env), env)),
+			CriticStatus:         bsq.LookupEnv(env, policy.EnvCriticStatus),
+			RequireCriticStatus:  bsq.ResolveBoolConfig(nil, workdir, policy.EnvRequireCriticStatus, false, env),
+			CriticHeadSHA:        bsq.LookupEnv(env, policy.EnvCriticHeadSHA),
+			PRHeadSHA:            bsq.LookupEnv(env, policy.EnvPRHeadSHA),
+			PRLines:              parseEnvInt(bsq.LookupEnv(env, policy.EnvPRLines)),
+			MaxPRLines:           int(bsq.ResolveInt64Config(0, workdir, policy.EnvMaxPRLines, policy.DefaultMaxPRLines, env)),
+			AllowLargePR:         bsq.ResolveBoolConfig(nil, workdir, policy.EnvAllowLargePR, false, env),
+			TargetRepo:           bsq.LookupEnv(env, "BSQ_TARGET_REPO"),
+			TargetRepoPrivate:    bsq.ResolveBoolConfig(nil, workdir, "BSQ_TARGET_REPO_PRIVATE", false, env),
+			PrivateRepos:         splitEnvTokens(bsq.LookupEnv(env, policy.EnvPrivateRepos)),
+			PersonalHostnames:    collectPersonalHostnames(env),
 		}
 		session.ApplyAcornGrantDefaults(&req, activeAcorn)
 		dec = policy.EvaluatePolicy(req)
@@ -773,6 +788,73 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 		return
 	}
 	_, _ = out.Write(policy.FormatAgyPreToolUseOutput(dec))
+}
+
+// DefaultMaxHookOutputBytes is the default cap for bounded hook stdout payloads.
+const DefaultMaxHookOutputBytes = 16 * 1024
+
+// TruncateHookOutput caps oversized hook stdout payloads at maxBytes (defaulting to
+// DefaultMaxHookOutputBytes when maxBytes <= 0) on a valid UTF-8 boundary.
+func TruncateHookOutput(raw string, maxBytes int) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxHookOutputBytes
+	}
+	if len(raw) <= maxBytes {
+		return raw
+	}
+	suffix := fmt.Sprintf("\n... [truncated %d bytes]", len(raw)-maxBytes)
+	cut := maxBytes
+	if cut > len(raw) {
+		cut = len(raw)
+	}
+	for cut > 0 && !utf8.RuneStart(raw[cut]) {
+		cut--
+	}
+	return raw[:cut] + suffix
+}
+
+func parseEnvInt(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func splitEnvTokens(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	})
+}
+
+func collectPersonalHostnames(env func(string) string) []string {
+	var hosts []string
+	seen := make(map[string]struct{})
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" || strings.EqualFold(h, "localhost") {
+			return
+		}
+		lower := strings.ToLower(h)
+		if _, ok := seen[lower]; !ok {
+			seen[lower] = struct{}{}
+			hosts = append(hosts, h)
+		}
+	}
+	if hn, err := os.Hostname(); err == nil {
+		add(hn)
+		if short, _, ok := strings.Cut(hn, "."); ok {
+			add(short)
+		}
+	}
+	add(bsq.LookupEnv(env, "BSQ_HOST"))
+	for _, h := range splitEnvTokens(bsq.LookupEnv(env, policy.EnvPersonalHostnames)) {
+		add(h)
+	}
+	return hosts
 }
 
 func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, dec *policy.PolicyDecision, env func(string) string, deps hookDeps) bool {

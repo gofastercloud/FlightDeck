@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 func TestRun_AllTasksDeterministic(t *testing.T) {
@@ -106,6 +108,61 @@ func TestSaveLoadAndDelta(t *testing.T) {
 		TaskAcornGovernance,
 		"Delta vs Baseline (v0.9)",
 	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("FormatText missing %q:\n%s", want, rendered)
+		}
+	}
+}
+
+func TestSaveAndLoadBaselineSnapshot_EvalDiff(t *testing.T) {
+	baseRep, err := Run(Options{Version: "v1.3.0"})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	baseRep.Efficiency = &telemetry.EfficiencySummary{
+		SampleCount:        4,
+		MergedPRCount:      4,
+		MedianTokensPerPR:  10000,
+		P90TokensPerPR:     12000,
+		CacheHitPct:        88.0,
+		CriticFirstPassPct: 100.0,
+	}
+
+	path := filepath.Join(t.TempDir(), ".bsq", "eval-baseline.json")
+	if err := SaveBaseline(path, baseRep, "main"); err != nil {
+		t.Fatalf("SaveBaseline failed: %v", err)
+	}
+
+	snap, err := LoadBaseline(path)
+	if err != nil {
+		t.Fatalf("LoadBaseline failed: %v", err)
+	}
+	if snap.Release != "v1.3.0" || snap.Branch != "main" {
+		t.Fatalf("unexpected snapshot metadata: %+v", snap)
+	}
+
+	curEff := telemetry.EfficiencySummary{
+		SampleCount:        4,
+		MergedPRCount:      4,
+		MedianTokensPerPR:  13000, // +30% regression
+		P90TokensPerPR:     15000,
+		CacheHitPct:        80.0, // -8pp regression
+		CriticFirstPassPct: 100.0,
+	}
+	curRep, err := Run(Options{
+		Version:          "v1.4.0",
+		Branch:           "feat/331",
+		BaselineSnapshot: &snap,
+		Efficiency:       &curEff,
+	})
+	if err != nil {
+		t.Fatalf("Run with BaselineSnapshot failed: %v", err)
+	}
+	if curRep.BaselineDiff == nil || !curRep.BaselineDiff.HasRegression {
+		t.Fatalf("expected BaselineDiff.HasRegression=true, got %+v", curRep.BaselineDiff)
+	}
+	rendered := FormatText(curRep)
+	for _, want := range []string{"PR Efficiency", "Baseline Diff (v1.3.0 / main)", "Regressions Detected:"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("FormatText missing %q:\n%s", want, rendered)
 		}

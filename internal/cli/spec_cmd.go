@@ -5,9 +5,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
@@ -58,6 +64,8 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 	goalFlag := fs.String("goal", "", "task goal")
 	strictFlag := fs.Bool("strict", false, "treat advisory findings as blocking")
 	jsonOut := fs.Bool("json", false, "output spec and validation report as JSON")
+	noGrantFlag := fs.Bool("no-grant", false, "skip auto-issuing signed .bsq/worktree-grant.json")
+	grantKeyFlag := fs.String("grant-key", "", "override grant signing key path for auto-issued grant")
 
 	var ownFlags, denyFlags, nonGoalFlags, verifyFlags, ifaceFlags stringSliceFlag
 	fs.Var(&ownFlags, "own", "owned file glob (repeatable)")
@@ -97,6 +105,13 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if report.Valid && !*noGrantFlag {
+		if err := autoIssueSpecGrant(outPath, s, report.Digest, strings.TrimSpace(*grantKeyFlag)); err != nil {
+			fmt.Fprintf(stderr, "bsq spec init: auto-issue grant: %v\n", err)
+			return 2
+		}
+	}
+
 	if *jsonOut {
 		payload := struct {
 			Path   string                `json:"path"`
@@ -114,6 +129,47 @@ func runSpecInitCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func autoIssueSpecGrant(specOutPath string, s *spec.Spec, digest, explicitKeyPath string) error {
+	specDir := filepath.Dir(specOutPath)
+	worktreeRoot := specDir
+	if filepath.Base(specDir) == ".bsq" {
+		worktreeRoot = filepath.Dir(specDir)
+	}
+	if worktreeRoot == "" {
+		worktreeRoot = "."
+	}
+	keyPath := policy.ResolveGrantKeyPath(explicitKeyPath, worktreeRoot, os.Getenv)
+	key, err := policy.LoadOrCreateGrantKey(keyPath)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	runID := bsq.LookupEnv(nil, "BSQ_RUN_ID")
+	if runID == "" {
+		runID = "run-" + strconv.FormatInt(now.UnixNano(), 10)
+	}
+	sessionName := bsq.ResolveSessionEnv(os.Getenv)
+	if sessionName == "" {
+		sessionName = "default"
+	}
+	g := policy.NormaliseGrantV2Defaults(policy.WorktreeGrant{
+		Version:      policy.WorktreeGrantVersion2,
+		RunID:        runID,
+		Session:      sessionName,
+		Role:         policy.RoleBuilder,
+		TaskID:       s.TaskID,
+		AgentID:      "spec-handoff",
+		SpecDigest:   digest,
+		Aud:          []string{worktreeRoot},
+		AllowedGlobs: nonNilSlice(s.OwnedGlobs),
+		DeniedGlobs:  nonNilSlice(s.DeniedGlobs),
+		IssuedAt:     now.Format(time.RFC3339),
+		ExpiresAt:    now.Add(defaultGrantTTL).Format(time.RFC3339),
+	})
+	_, err = policy.WriteWorktreeGrant(worktreeRoot, g, key)
+	return err
 }
 
 func runSpecCheckCmd(sub string, args []string, stdout, stderr io.Writer) int {

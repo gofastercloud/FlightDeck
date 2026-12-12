@@ -515,12 +515,14 @@ type CriticRunOptions struct {
 	LinterLookPath                                                                                   func(string) (string, error)
 	LinterRunner                                                                                     func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
 	LLMRunner                                                                                        func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
+	StatusRunner                                                                                     func(ctx context.Context, opts CriticStatusPostOptions) (CriticStatusResult, error)
 }
 
 type CriticRunResult struct {
 	Verdict                                              CriticVerdict
 	VerdictPath, Prompt, DetachedWorkdir, EscalationCard string
 	Escalated                                            bool
+	StatusResult                                         CriticStatusResult
 }
 
 // RunCritic executes the P1.1 Zero-Context Adversarial Critic pass.
@@ -662,7 +664,12 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 
 	pane := bsq.FirstNonEmpty(strings.TrimSpace(opts.Pane), "critic")
 	bsq.AppendGateLedgerEventBestEffort(opts.Workdir, "", 0o755, true, opts.Getenv, nil, ledger.EventCriticVerdict, opts.Session, pane, contract.TaskID, verdict)
-	res := CriticRunResult{Verdict: verdict, VerdictPath: VerdictPath(opts.Workdir, contract.TaskID, attempt), Prompt: prompt, DetachedWorkdir: tmpWorktree}
+	statusRes := postCriticStatusBestEffort(ctx, CriticStatusPostOptions{
+		Workdir: opts.Workdir,
+		HeadSHA: headSHA,
+		Verdict: verdict,
+	}, opts.StatusRunner)
+	res := CriticRunResult{Verdict: verdict, VerdictPath: VerdictPath(opts.Workdir, contract.TaskID, attempt), Prompt: prompt, DetachedWorkdir: tmpWorktree, StatusResult: statusRes}
 
 	if verdict.Verdict == VerdictFail && int64(attempt) >= cfg.MaxAttempts {
 		res.Escalated = true

@@ -50,6 +50,7 @@ type PolicyRequest struct {
 	GrantKeyPath           string
 	HomeDir                string
 	XDGStateHome           string
+	XDGConfigHome          string
 	OrgForbiddenGlobs      []string
 	AcornReadOnlyRepo      bool
 	AcornAllowedWriteGlobs []string
@@ -57,6 +58,20 @@ type PolicyRequest struct {
 	AcornAllowWebResearch  bool
 	SemVerProber           SemVerProber
 	SemVerOverrideReason   string
+	RequireBuilderGrant    bool
+	ActiveBuilders         int
+	MaxParallelBuilders    int
+	CriticStatus           string
+	RequireCriticStatus    bool
+	CriticHeadSHA          string
+	PRHeadSHA              string
+	PRLines                int
+	MaxPRLines             int
+	AllowLargePR           bool
+	TargetRepo             string
+	TargetRepoPrivate      bool
+	PrivateRepos           []string
+	PersonalHostnames      []string
 }
 
 // PolicyDecision is the deterministic outcome of EvaluatePolicy.
@@ -127,7 +142,19 @@ func EvaluatePolicy(req PolicyRequest) PolicyDecision {
 	if req.FailClosed {
 		return denyDecision(bsq.FirstNonEmpty(req.DenyReason, "worktree grant verification failed (fail closed)"))
 	}
+	if err := checkGrantToolAllowlist(req); err != nil {
+		return denyDecision(err.Error())
+	}
 	if strings.TrimSpace(req.Role) == "" {
+		if req.RequireBuilderGrant && req.Grant == nil {
+			act := NormaliseToolCall(req.ToolName, req.Args)
+			if act.Kind == ActionFileWrite {
+				return denyDecision("BSQ_REQUIRE_BUILDER_GRANT=1: builder write requires a valid signed worktree grant")
+			}
+			if act.Kind == ActionShellExec {
+				return denyDecision("BSQ_REQUIRE_BUILDER_GRANT=1: builder shell execution requires a valid signed worktree grant")
+			}
+		}
 		return allowDecision()
 	}
 	act := NormaliseToolCall(req.ToolName, req.Args)
@@ -211,7 +238,7 @@ func evalSwarmSpawn(req PolicyRequest, act ToolAction) PolicyDecision {
 	case RoleCTO:
 		if strings.HasPrefix(name, "builder-") || strings.HasSuffix(name, "-builder") ||
 			strings.HasPrefix(name, "critic-") || name == "qa-builder" {
-			return allowDecision()
+			return evaluateEnforcementGuards(req, act, nil)
 		}
 		return denyDecision(fmt.Sprintf("role %q may only spawn builder-*, *-builder, critic-*, or qa-builder (got %q)", req.Role, name))
 	default:
@@ -246,6 +273,9 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 	}
 
 	for _, cmd := range prog.AllCommands() {
+		if err := checkGrantBinaryAllowlist(cmd, req.Grant); err != nil {
+			return denyDecision(err.Error())
+		}
 		if err := checkCommandCredentials(cmd, req, home); err != nil {
 			return denyDecision(err.Error())
 		}
@@ -260,6 +290,9 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 		if err := CheckSemVerShellCommand(cmd, req.Cwd, req.SemVerOverrideReason, req.SemVerProber); err != nil {
 			return denyDecision(err.Error())
 		}
+	}
+	if dec := evaluateEnforcementGuards(req, act, &prog); !dec.Allowed {
+		return dec
 	}
 	return allowDecision()
 }
