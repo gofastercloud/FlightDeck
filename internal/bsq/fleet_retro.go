@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // FleetRetroRunner abstracts remote `flightdeck retro` invocation over Rex.
@@ -270,17 +270,17 @@ type FleetRetroOptions struct {
 
 // FleetRetroSession captures aggregated retro telemetry for one project session.
 type FleetRetroSession struct {
-	Host        string       `json:"host"`
-	Session     string       `json:"session"`
-	Role        string       `json:"role"`
-	Backend     string       `json:"backend,omitempty"`
-	Workspace   string       `json:"workspace,omitempty"`
-	Swarms      []RetroSwarm `json:"swarms"`
-	SwarmCount  int          `json:"swarm_count"`
-	Tools       int          `json:"tools"`
-	Errors      int          `json:"errors"`
-	CachePct    int          `json:"cache_pct"`
-	PeakCTOCtx  int64        `json:"peak_cto_ctx"`
+	Host            string       `json:"host"`
+	Session         string       `json:"session"`
+	Role            string       `json:"role"`
+	Backend         string       `json:"backend,omitempty"`
+	Workspace       string       `json:"workspace,omitempty"`
+	Swarms          []RetroSwarm `json:"swarms"`
+	SwarmCount      int          `json:"swarm_count"`
+	Tools           int          `json:"tools"`
+	Errors          int          `json:"errors"`
+	CachePct        int          `json:"cache_pct"`
+	PeakCTOCtx      int64        `json:"peak_cto_ctx"`
 	Compactions     int          `json:"compactions"`
 	Flags           []string     `json:"flags,omitempty"`
 	ReadOnlyInherit []string     `json:"read_only_inherit,omitempty"`
@@ -355,11 +355,11 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 
 	brainDir := opts.BrainDir
 	if brainDir == "" {
-		brainDir = dash.DefaultBrainDir()
+		brainDir = telemetry.DefaultBrainDir()
 	}
 	claudeDir := opts.ClaudeDir
 	if claudeDir == "" {
-		claudeDir = dash.DefaultClaudeDir()
+		claudeDir = telemetry.DefaultClaudeDir()
 	}
 
 	fleetReport := DiscoverFleet(FleetOptions{
@@ -393,54 +393,9 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 		}
 
 		if strings.EqualFold(fs.Role, "pm") {
-			// Pure PM runs no coding swarms; check role adherence strictly by
-			// coordinator transcript session/role so sibling orchestrator swarms
-			// sharing the Master workspace never trigger a false positive.
-			if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
-				entry.Flags = append(entry.Flags, "pm-spawned-workers")
-			} else if !strings.EqualFold(fs.Backend, string(BackendClaude)) {
-				if fs.Host == "local" {
-					pmSwarms, err := CollectRetroWithOptions(brainDir, RetroOptions{
-						Last:          last,
-						All:           true,
-						Session:       fs.Session,
-						Role:          "pm",
-						StrictSession: true,
-					})
-					if err == nil && hasPMWorkers(pmSwarms) {
-						entry.Flags = append(entry.Flags, "pm-spawned-workers")
-					}
-				} else {
-					remote, err := retroRunner.CollectRemoteRetro(fs.Host, fs.Session, "", fs.Backend, last)
-					if err == nil && hasPMWorkers(remote.Swarms) {
-						entry.Flags = append(entry.Flags, "pm-spawned-workers")
-					}
-				}
-			}
+			entry.Flags = collectPMRoleFlags(fs, brainDir, last, retroRunner)
 		} else {
-			var swarms []RetroSwarm
-			var err error
-			if fs.Host == "local" {
-				if strings.TrimSpace(fs.Workspace) != "" {
-					retroOpts := RetroOptions{
-						Last:    last,
-						Workdir: fs.Workspace,
-						Session: fs.Session,
-						Role:    fs.Role,
-					}
-					if strings.EqualFold(fs.Backend, string(BackendClaude)) {
-						swarms, err = CollectRetroClaudeWithOptions(claudeDir, retroOpts)
-					} else {
-						swarms, err = CollectRetroWithOptions(brainDir, retroOpts)
-					}
-				}
-			} else {
-				var remote RetroReport
-				remote, err = retroRunner.CollectRemoteRetro(fs.Host, fs.Session, fs.Workspace, fs.Backend, last)
-				if err == nil {
-					swarms = remote.Swarms
-				}
-			}
+			swarms, err := collectSessionSwarms(fs, brainDir, claudeDir, last, retroRunner)
 			if err != nil {
 				entry.Error = err.Error()
 			} else if len(swarms) > 0 {
@@ -461,10 +416,8 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 				entry.Compactions += ag.Compactions
 				sessIn += ag.InputTokens
 				sessCache += ag.CacheReadTokens
-				if strings.EqualFold(ag.Role, "cto") || isCTOName(ag.Name) {
-					if ag.PeakContext > entry.PeakCTOCtx {
-						entry.PeakCTOCtx = ag.PeakContext
-					}
+				if (strings.EqualFold(ag.Role, "cto") || isCTOName(ag.Name)) && ag.PeakContext > entry.PeakCTOCtx {
+					entry.PeakCTOCtx = ag.PeakContext
 				}
 				for _, fl := range ag.Flags {
 					sessFlags[fl] = struct{}{}
@@ -475,24 +428,12 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 			}
 		}
 		entry.SwarmCount = len(entry.Swarms)
-		if sessIn+sessCache > 0 {
-			entry.CachePct = int((sessCache * 100) / (sessIn + sessCache))
+		entry.CachePct = int(telemetry.CacheHitPct(sessIn, sessCache))
+		entry.Flags = sortedSetKeys(sessFlags)
+		for _, fl := range entry.Flags {
+			rollupFlags[fl] = struct{}{}
 		}
-		if len(sessFlags) > 0 {
-			entry.Flags = make([]string, 0, len(sessFlags))
-			for fl := range sessFlags {
-				entry.Flags = append(entry.Flags, fl)
-				rollupFlags[fl] = struct{}{}
-			}
-			sort.Strings(entry.Flags)
-		}
-		if len(roInherit) > 0 {
-			entry.ReadOnlyInherit = make([]string, 0, len(roInherit))
-			for name := range roInherit {
-				entry.ReadOnlyInherit = append(entry.ReadOnlyInherit, name)
-			}
-			sort.Strings(entry.ReadOnlyInherit)
-		}
+		entry.ReadOnlyInherit = sortedSetKeys(roInherit)
 
 		totalIn += sessIn
 		totalCache += sessCache
@@ -507,19 +448,75 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	}
 
 	report.Rollup.TotalSessions = len(report.Sessions)
-	if totalIn+totalCache > 0 {
-		report.Rollup.CachePct = int((totalCache * 100) / (totalIn + totalCache))
-	}
-	if len(rollupFlags) > 0 {
-		report.Rollup.Flags = make([]string, 0, len(rollupFlags))
-		for fl := range rollupFlags {
-			report.Rollup.Flags = append(report.Rollup.Flags, fl)
-		}
-		sort.Strings(report.Rollup.Flags)
-	}
+	report.Rollup.CachePct = int(telemetry.CacheHitPct(totalIn, totalCache))
+	report.Rollup.Flags = sortedSetKeys(rollupFlags)
 
 	report.Board = collectFleetBoardTelemetry(project)
 	return report, nil
+}
+
+func collectPMRoleFlags(fs FleetSession, brainDir string, last int, retroRunner FleetRetroRunner) []string {
+	// Pure PM runs no coding swarms; check role adherence strictly by
+	// coordinator transcript session/role so sibling orchestrator swarms
+	// sharing the Master workspace never trigger a false positive.
+	if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
+		return []string{"pm-spawned-workers"}
+	}
+	if strings.EqualFold(fs.Backend, string(BackendClaude)) {
+		return nil
+	}
+	if fs.Host == "local" {
+		pmSwarms, err := CollectRetroWithOptions(brainDir, RetroOptions{
+			Last:          last,
+			All:           true,
+			Session:       fs.Session,
+			Role:          "pm",
+			StrictSession: true,
+		})
+		if err == nil && hasPMWorkers(pmSwarms) {
+			return []string{"pm-spawned-workers"}
+		}
+		return nil
+	}
+	if remote, err := retroRunner.CollectRemoteRetro(fs.Host, fs.Session, "", fs.Backend, last); err == nil && hasPMWorkers(remote.Swarms) {
+		return []string{"pm-spawned-workers"}
+	}
+	return nil
+}
+
+func collectSessionSwarms(fs FleetSession, brainDir, claudeDir string, last int, retroRunner FleetRetroRunner) ([]RetroSwarm, error) {
+	if fs.Host != "local" {
+		remote, err := retroRunner.CollectRemoteRetro(fs.Host, fs.Session, fs.Workspace, fs.Backend, last)
+		if err != nil {
+			return nil, err
+		}
+		return remote.Swarms, nil
+	}
+	if strings.TrimSpace(fs.Workspace) == "" {
+		return nil, nil
+	}
+	retroOpts := RetroOptions{
+		Last:    last,
+		Workdir: fs.Workspace,
+		Session: fs.Session,
+		Role:    fs.Role,
+	}
+	if strings.EqualFold(fs.Backend, string(BackendClaude)) {
+		return CollectRetroClaudeWithOptions(claudeDir, retroOpts)
+	}
+	return CollectRetroWithOptions(brainDir, retroOpts)
+}
+
+func sortedSetKeys(m map[string]struct{}) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func collectFleetBoardTelemetry(project string) FleetBoardTelemetry {

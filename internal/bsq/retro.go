@@ -10,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
-	"github.com/gofastercloud/bordersquirrel/internal/lsp"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // RetroOptions configures swarm/team discovery and workspace scoping.
@@ -104,44 +103,6 @@ type RetroReport struct {
 	Swarms      []RetroSwarm `json:"swarms"`
 }
 
-type retroMembersFile struct {
-	Title   string                      `json:"title"`
-	Members map[string]retroMemberEntry `json:"members"`
-}
-
-type retroMemberEntry struct {
-	ConversationID string `json:"conversation_id"`
-	Role           string `json:"role"`
-	Model          string `json:"model"`
-	AppliedModel   string `json:"applied_model"`
-	WorkspaceMode  string `json:"workspace_mode"`
-	Workspace      string `json:"workspace"`
-	AddedBy        string `json:"added_by"`
-	Phase          string `json:"phase"`
-	Killed         bool   `json:"killed"`
-}
-
-type retroBoardLine struct {
-	Seq   int    `json:"seq"`
-	Agent string `json:"agent"`
-}
-
-type retroTranscriptEntry struct {
-	Type            string              `json:"type"`
-	Status          string              `json:"status"`
-	CreatedAt       string              `json:"created_at"`
-	Model           string              `json:"model"`
-	InputTokens     int64               `json:"input_tokens"`
-	CacheReadTokens int64               `json:"cache_read_tokens"`
-	OutputTokens    int64               `json:"output_tokens"`
-	ToolCalls       []retroTranscriptTC `json:"tool_calls"`
-}
-
-type retroTranscriptTC struct {
-	Name string            `json:"name"`
-	Args map[string]string `json:"args"`
-}
-
 // CollectRetro discovers swarm runs under brainDir, orders them newest-first,
 // and returns telemetry for at most last swarms across all workspaces.
 func CollectRetro(brainDir string, last int) ([]RetroSwarm, error) {
@@ -153,21 +114,11 @@ func CollectRetro(brainDir string, last int) ([]RetroSwarm, error) {
 // telemetry for at most opts.Last swarms.
 func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, error) {
 	if brainDir == "" {
-		brainDir = dash.DefaultBrainDir()
-	}
-	last := opts.Last
-	if last <= 0 {
-		last = 1
+		brainDir = telemetry.DefaultBrainDir()
 	}
 	if brainDir == "" {
 		return nil, nil
 	}
-
-	normWorkdir := ""
-	if !opts.All && strings.TrimSpace(opts.Workdir) != "" {
-		normWorkdir = normaliseScopePath(opts.Workdir)
-	}
-
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -176,60 +127,71 @@ func CollectRetroWithOptions(brainDir string, opts RetroOptions) ([]RetroSwarm, 
 		return nil, err
 	}
 
+	norm := telemetry.NewPathNormaliser()
+	normWorkdir := resolveRetroNormWorkdir(opts, norm)
+
 	var swarms []RetroSwarm
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		coordID := entry.Name()
-		if swarm, ok := collectOneSwarm(brainDir, coordID, normWorkdir, opts); ok {
+		if swarm, ok := collectOneSwarm(brainDir, entry.Name(), normWorkdir, norm, opts); ok {
 			swarms = append(swarms, swarm)
 		}
 	}
+	return finaliseRetroSwarms(swarms, opts.Last, opts.Workdir), nil
+}
 
+func resolveRetroNormWorkdir(opts RetroOptions, norm *telemetry.PathNormaliser) string {
+	if opts.All || strings.TrimSpace(opts.Workdir) == "" {
+		return ""
+	}
+	return norm.Normalise(opts.Workdir)
+}
+
+func finaliseRetroSwarms(swarms []RetroSwarm, last int, workdir string) []RetroSwarm {
+	if last <= 0 {
+		last = 1
+	}
 	sort.Slice(swarms, func(i, j int) bool {
 		if !swarms[i].UpdatedAt.Equal(swarms[j].UpdatedAt) {
 			return swarms[i].UpdatedAt.After(swarms[j].UpdatedAt)
 		}
 		return swarms[i].CoordConvID < swarms[j].CoordConvID
 	})
-
 	if len(swarms) > last {
 		swarms = swarms[:last]
 	}
-	attachRepoRetroTelemetry(swarms, opts.Workdir)
-	return swarms, nil
+	attachRepoRetroTelemetry(swarms, workdir)
+	return swarms
 }
 
-func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (RetroSwarm, bool) {
+func collectOneSwarm(brainDir, coordID, normWorkdir string, norm *telemetry.PathNormaliser, opts RetroOptions) (RetroSwarm, bool) {
 	if !swarmMatchesRetroScope(brainDir, coordID, opts) {
 		return RetroSwarm{}, false
 	}
-	swarmDir := filepath.Join(brainDir, coordID, ".system_generated", "swarm")
-	membersPath := filepath.Join(swarmDir, "members.json")
-
-	info, err := os.Stat(membersPath)
-	if err != nil || info.IsDir() {
-		return RetroSwarm{}, false
-	}
-	raw, err := os.ReadFile(membersPath)
-	if err != nil {
+	meta, ok := telemetry.LoadSwarmMeta(brainDir, coordID, 1_000_000, nil)
+	if !ok {
 		return RetroSwarm{}, false
 	}
 
-	var mf retroMembersFile
-	if err := json.Unmarshal(raw, &mf); err != nil {
-		return RetroSwarm{}, false
+	postCounts := make(map[string]int, len(meta.BoardPosts))
+	for _, p := range meta.BoardPosts {
+		if p.Agent != "" {
+			postCounts[p.Agent]++
+		}
 	}
 
-	updatedAt := info.ModTime()
-	boardHead, postCounts := parseRetroBoard(filepath.Join(swarmDir, "board.jsonl"))
-
-	agents := make([]RetroAgent, 0, len(mf.Members)+1)
+	updatedAt := meta.MembersModTime
+	agents := make([]RetroAgent, 0, len(meta.MembersByName)+1)
 	hasCoord := false
 	touchesWorkdir := normWorkdir == ""
+	var normWorkdirs []string
+	if normWorkdir != "" {
+		normWorkdirs = []string{normWorkdir}
+	}
 
-	for name, m := range mf.Members {
+	for name, m := range meta.MembersByName {
 		convID := m.ConversationID
 		if convID == "" && (name == "coordinator" || strings.EqualFold(m.Role, "coordinator")) {
 			convID = coordID
@@ -238,11 +200,12 @@ func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (
 		if role == "chief" {
 			hasCoord = true
 		}
-		if !touchesWorkdir && filepath.IsAbs(strings.TrimSpace(m.Workspace)) && pathTouchesWorkdir(m.Workspace, normWorkdir) {
+		if !touchesWorkdir && filepath.IsAbs(strings.TrimSpace(m.Workspace)) &&
+			telemetry.NormPathTouchesAny(norm.Normalise(m.Workspace), normWorkdirs) {
 			touchesWorkdir = true
 		}
 
-		agent, mtime, touched := buildRetroAgent(brainDir, convID, displayName, role, m, postCounts[name], normWorkdir)
+		agent, mtime, touched := buildRetroAgent(brainDir, convID, displayName, role, m, postCounts[name], opts.Workdir, normWorkdirs, norm)
 		if touched {
 			touchesWorkdir = true
 		}
@@ -255,10 +218,10 @@ func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (
 	if !hasCoord {
 		tPath := filepath.Join(brainDir, coordID, ".system_generated", "logs", "transcript.jsonl")
 		if _, err := os.Stat(tPath); err == nil {
-			agent, mtime, touched := buildRetroAgent(brainDir, coordID, "Chief of Staff", "chief", retroMemberEntry{
+			agent, mtime, touched := buildRetroAgent(brainDir, coordID, "Chief of Staff", "chief", telemetry.SwarmMemberMeta{
 				ConversationID: coordID,
 				Role:           "coordinator",
-			}, postCounts["coordinator"], normWorkdir)
+			}, postCounts["coordinator"], opts.Workdir, normWorkdirs, norm)
 			if touched {
 				touchesWorkdir = true
 			}
@@ -273,19 +236,12 @@ func collectOneSwarm(brainDir, coordID, normWorkdir string, opts RetroOptions) (
 		return RetroSwarm{}, false
 	}
 
-	sort.Slice(agents, func(i, j int) bool {
-		ri, rj := retroRoleRank(agents[i].Role), retroRoleRank(agents[j].Role)
-		if ri != rj {
-			return ri < rj
-		}
-		return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name)
-	})
-
+	sortRetroAgents(agents)
 	return RetroSwarm{
 		CoordConvID:      coordID,
-		Title:            strings.TrimSpace(mf.Title),
+		Title:            meta.Title,
 		UpdatedAt:        updatedAt,
-		BoardHead:        boardHead,
+		BoardHead:        meta.BoardHead,
 		Agents:           agents,
 		EstCostMicrosUSD: sumRetroAgentsCostMicros(agents),
 	}, true
@@ -327,35 +283,21 @@ func swarmMatchesRetroScope(brainDir, coordID string, opts RetroOptions) bool {
 }
 
 func readRetroTranscriptSessionInfo(path string) (string, string) {
-	f, err := os.Open(path)
+	sess, err := telemetry.ParseAgyTranscript(path)
 	if err != nil {
 		return "", ""
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
 	var label, role string
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	for _, t := range sess.Turns {
+		if t.Type != "SYSTEM_MESSAGE" {
 			continue
 		}
-		var e struct {
-			Type    string `json:"type"`
-			Content string `json:"content"`
-		}
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-		if e.Type == "SYSTEM_MESSAGE" {
-			if lbl, r := parseRetroSessionLabelAndRole(e.Content); lbl != "" || r != "" {
-				if lbl != "" {
-					label = lbl
-				}
-				if r != "" {
-					role = r
-				}
+		if lbl, r := parseRetroSessionLabelAndRole(t.Content); lbl != "" || r != "" {
+			if lbl != "" {
+				label = lbl
+			}
+			if r != "" {
+				role = r
 			}
 		}
 	}
@@ -392,7 +334,14 @@ func parseRetroSessionLabelAndRole(content string) (string, string) {
 	return "", ""
 }
 
-func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEntry, posts int, normWorkdir string) (RetroAgent, time.Time, bool) {
+func buildRetroAgent(
+	brainDir, convID, displayName, role string,
+	m telemetry.SwarmMemberMeta,
+	posts int,
+	workdir string,
+	normWorkdirs []string,
+	norm *telemetry.PathNormaliser,
+) (RetroAgent, time.Time, bool) {
 	model := m.AppliedModel
 	if model == "" {
 		model = m.Model
@@ -414,151 +363,95 @@ func buildRetroAgent(brainDir, convID, displayName, role string, m retroMemberEn
 		if info, err := os.Stat(tPath); err == nil {
 			mtime = info.ModTime()
 		}
-		touched = parseRetroTranscript(tPath, brainDir, convID, normWorkdir, &agent)
+		touched = parseRetroTranscript(tPath, brainDir, convID, workdir, normWorkdirs, norm, &agent)
 	}
 
-	agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
-	agent.EstCostMicrosUSD = EstimateCostMicrosUSD(agent.Model, agent.InputTokens, agent.CacheReadTokens, agent.OutputTokens)
-	agent.Flags = computeRetroFlags(agent)
-	agent.InfoFlags = computeRetroInfoFlags(agent)
+	finaliseRetroAgent(&agent)
 	return agent, mtime, touched
 }
 
-func parseRetroBoard(path string) (int, map[string]int) {
-	counts := map[string]int{}
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, counts
-	}
-	defer f.Close()
-
-	head := 0
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var bl retroBoardLine
-		if err := json.Unmarshal([]byte(line), &bl); err != nil {
-			continue
-		}
-		if bl.Seq > head {
-			head = bl.Seq
-		}
-		if bl.Agent != "" {
-			counts[bl.Agent]++
-		}
-	}
-	return head, counts
-}
-
-func parseRetroTranscript(path, brainDir, convID, normWorkdir string, agent *RetroAgent) bool {
-	f, err := os.Open(path)
+func parseRetroTranscript(
+	path, brainDir, convID, workdir string,
+	normWorkdirs []string,
+	norm *telemetry.PathNormaliser,
+	agent *RetroAgent,
+) bool {
+	sess, err := telemetry.ParseAgyTranscript(path)
 	if err != nil {
 		return false
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 	var prevTurnCtx int64
 	justCompacted := false
 	touched := false
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e retroTranscriptEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-
-		upperType := strings.ToUpper(e.Type)
-		upperStatus := strings.ToUpper(e.Status)
+	for _, t := range sess.Turns {
+		upperType := strings.ToUpper(t.Type)
+		upperStatus := strings.ToUpper(t.Status)
 		if strings.Contains(upperStatus, "ERROR") || strings.Contains(upperStatus, "FAIL") || strings.Contains(upperType, "ERROR") {
 			agent.Errors++
 		}
-
 		if strings.Contains(upperType, "COMPACT") {
 			agent.Compactions++
 			justCompacted = true
 			continue
 		}
-
-		if e.Type != "PLANNER_RESPONSE" {
+		if t.Type != "PLANNER_RESPONSE" {
 			continue
 		}
 
 		agent.Turns++
-		if agent.Model == "" && e.Model != "" {
-			agent.Model = e.Model
+		if agent.Model == "" && t.Model != "" {
+			agent.Model = t.Model
 		}
-		agent.InputTokens += e.InputTokens
-		agent.CacheReadTokens += e.CacheReadTokens
-		agent.OutputTokens += e.OutputTokens
+		agent.InputTokens += t.InputTokens
+		agent.CacheReadTokens += t.CacheReadTokens
+		agent.OutputTokens += t.OutputTokens
+		applyRetroTurnContext(agent, t.InputTokens+t.CacheReadTokens, &prevTurnCtx, &justCompacted)
 
-		turnCtx := e.InputTokens + e.CacheReadTokens
-		if turnCtx > 0 {
-			agent.LastContext = turnCtx
-			if turnCtx > agent.PeakContext {
-				agent.PeakContext = turnCtx
-			}
-			if !justCompacted && prevTurnCtx >= 50_000 && turnCtx*2 <= prevTurnCtx {
-				agent.Compactions++
-			}
-			prevTurnCtx = turnCtx
-		}
-		justCompacted = false
-
-		for _, tc := range e.ToolCalls {
-			agent.Tools++
-			target := extractAgyRetroToolPath(tc.Args)
-			if normWorkdir != "" && !touched && target != "" && pathTouchesWorkdir(target, normWorkdir) {
-				touched = true
-			}
-			if isAgyRetroWriteTool(tc.Name) {
-				if target != "" && dash.IsRepoEditPath(target, brainDir, convID) {
-					agent.RepoEdits++
+		agent.Tools += len(t.ToolCalls)
+		if len(normWorkdirs) > 0 && !touched {
+			for _, tp := range t.ToolPaths {
+				if telemetry.NormPathTouchesAny(norm.Normalise(tp), normWorkdirs) {
+					touched = true
+					break
 				}
 			}
 		}
+		agent.RepoEdits += len(telemetry.ExtractRepoEdits(t.ToolCalls, brainDir, convID, workdir))
 	}
 	return touched
 }
 
-func isAgyRetroWriteTool(name string) bool {
-	switch name {
-	case "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "delete_file":
-		return true
-	default:
-		return false
+func applyRetroTurnContext(agent *RetroAgent, turnCtx int64, prevTurnCtx *int64, justCompacted *bool) {
+	if turnCtx > 0 {
+		agent.LastContext = turnCtx
+		if turnCtx > agent.PeakContext {
+			agent.PeakContext = turnCtx
+		}
+		if !*justCompacted && *prevTurnCtx >= 50_000 && turnCtx*2 <= *prevTurnCtx {
+			agent.Compactions++
+		}
+		*prevTurnCtx = turnCtx
 	}
+	*justCompacted = false
 }
 
-func extractAgyRetroToolPath(args map[string]string) string {
-	for _, key := range []string{"Path", "path", "TargetFile", "AbsolutePath", "file_path"} {
-		if target := unquoteJSONArg(args[key]); target != "" {
-			return target
-		}
-	}
-	return ""
+func finaliseRetroAgent(agent *RetroAgent) {
+	agent.CachePct = int(telemetry.CacheHitPct(agent.InputTokens, agent.CacheReadTokens))
+	agent.EstCostMicrosUSD = telemetry.EstimateCostMicrosUSD(agent.Model, agent.InputTokens, agent.CacheReadTokens, agent.OutputTokens)
+	agent.Flags = computeRetroFlags(*agent)
+	agent.InfoFlags = computeRetroInfoFlags(*agent)
 }
 
-func unquoteJSONArg(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		var out string
-		if err := json.Unmarshal([]byte(s), &out); err == nil {
-			return out
+func sortRetroAgents(agents []RetroAgent) {
+	sort.Slice(agents, func(i, j int) bool {
+		ri, rj := retroRoleRank(agents[i].Role), retroRoleRank(agents[j].Role)
+		if ri != rj {
+			return ri < rj
 		}
-		return s[1 : len(s)-1]
-	}
-	return s
+		return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name)
+	})
 }
 
 func normaliseRetroRole(name, rawRole string) (role, displayName string) {
@@ -652,23 +545,14 @@ func RenderRetroWithOptions(swarms []RetroSwarm, opts RetroRenderOptions) string
 				flags = strings.Join(displayFlags, ", ")
 			}
 			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %s | %d%% | %d | %d | %d | %s |\n",
-				a.Name,
-				a.Role,
-				model,
-				a.Turns,
-				a.Tools,
-				formatRetroTokens(a.PeakContext),
-				a.CachePct,
-				a.Errors,
-				a.Compactions,
-				a.BoardPosts,
-				flags,
+				a.Name, a.Role, model, a.Turns, a.Tools,
+				formatRetroTokens(a.PeakContext), a.CachePct, a.Errors, a.Compactions, a.BoardPosts, flags,
 			)
 		}
 
 		renderPerCTOBreakdown(&b, s.Agents)
 		if s.EstCostMicrosUSD > 0 {
-			fmt.Fprintf(&b, "\nEstimated API-equivalent cost: %s\n", formatMicrosUSD(s.EstCostMicrosUSD))
+			fmt.Fprintf(&b, "\nEstimated API-equivalent cost: %s\n", telemetry.FormatMicrosUSD(s.EstCostMicrosUSD))
 		}
 		renderCriticSummary(&b, s.CriticSummary)
 		renderMQSummary(&b, s.MQSummary)
@@ -685,14 +569,8 @@ func renderCriticSummary(b *strings.Builder, cs *RetroCriticSummary) {
 	b.WriteString("| Runs | Pass | Fail | First-Pass Rate | Static Catches | Ownership Catches | Revert Failures | Duration |\n")
 	b.WriteString("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	fmt.Fprintf(b, "| %d | %d | %d | %.1f%% | %d | %d | %d | %dms |\n",
-		cs.Runs,
-		cs.PassCount,
-		cs.FailCount,
-		cs.FirstPassRatePct,
-		cs.StaticViolations,
-		cs.OwnershipViolations,
-		cs.RevertCheckFailures,
-		cs.TotalDurationMs,
+		cs.Runs, cs.PassCount, cs.FailCount, cs.FirstPassRatePct,
+		cs.StaticViolations, cs.OwnershipViolations, cs.RevertCheckFailures, cs.TotalDurationMs,
 	)
 }
 
@@ -704,14 +582,8 @@ func renderMQSummary(b *strings.Builder, mq *RetroMQSummary) {
 	b.WriteString("| Total | Merged | Ejected | Queued | Active Batch | Max Batch | Bisects | Flaky Retries |\n")
 	b.WriteString("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	fmt.Fprintf(b, "| %d | %d | %d | %d | %d | %d | %d | %d |\n",
-		mq.TotalItems,
-		mq.MergedCount,
-		mq.EjectedCount,
-		mq.QueuedCount,
-		mq.ActiveBatch,
-		mq.MaxBatchSize,
-		mq.BisectCount,
-		mq.FlakyRetries,
+		mq.TotalItems, mq.MergedCount, mq.EjectedCount, mq.QueuedCount,
+		mq.ActiveBatch, mq.MaxBatchSize, mq.BisectCount, mq.FlakyRetries,
 	)
 }
 
@@ -723,11 +595,7 @@ func renderLSPSummary(b *strings.Builder, ls *RetroLSPSummary) {
 	b.WriteString("| Calls | Hits | Daemon Hits | Est. Tool Calls Saved | Est. Tokens Saved |\n")
 	b.WriteString("| ---: | ---: | ---: | ---: | ---: |\n")
 	fmt.Fprintf(b, "| %d | %d | %d | %d | %d |\n",
-		ls.TotalCalls,
-		ls.Hits,
-		ls.DaemonCalls,
-		ls.EstToolCallsSaved,
-		ls.EstTokensSaved,
+		ls.TotalCalls, ls.Hits, ls.DaemonCalls, ls.EstToolCallsSaved, ls.EstTokensSaved,
 	)
 }
 
@@ -760,7 +628,7 @@ func CollectLSPSummary(workdir string) *RetroLSPSummary {
 	if workdir == "" {
 		return nil
 	}
-	sum, err := lsp.LoadTelemetry(workdir, nil)
+	sum, err := telemetry.LoadLSPTelemetry(workdir, nil)
 	if err != nil || sum.TotalCalls == 0 {
 		return nil
 	}
@@ -781,31 +649,16 @@ func CollectCriticSummary(workdir string) *RetroCriticSummary {
 	if workdir == "" {
 		return nil
 	}
-	verdictsDir := ResolveRepoStatePath(workdir, "verdicts")
-	entries, err := os.ReadDir(verdictsDir)
-	if err != nil {
+	receipts, err := telemetry.LoadVerdictReceipts(workdir)
+	if err != nil || len(receipts) == 0 {
 		return nil
 	}
 
 	var sum RetroCriticSummary
-	firstAttemptByTask := make(map[string]CriticVerdict)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(verdictsDir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		var v CriticVerdict
-		if err := json.Unmarshal(raw, &v); err != nil {
-			continue
-		}
-		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
-			continue
-		}
+	firstAttemptByTask := make(map[string]telemetry.VerdictReceipt, len(receipts))
+	for _, v := range receipts {
 		sum.Runs++
-		if v.Verdict == VerdictPass {
+		if v.Verdict == string(VerdictPass) {
 			sum.PassCount++
 		} else {
 			sum.FailCount++
@@ -815,7 +668,7 @@ func CollectCriticSummary(workdir string) *RetroCriticSummary {
 			sum.StaticViolations += v.AntiFalsification.StaticViolations
 			sum.OwnershipViolations += v.AntiFalsification.OwnershipViolations
 			if (v.AntiFalsification.RevertCheckRan && !v.AntiFalsification.RevertCheckPassed) ||
-				v.AntiFalsification.RevertCheckOutcome == RevertOutcomeFail {
+				v.AntiFalsification.RevertCheckOutcome == string(RevertOutcomeFail) {
 				sum.RevertCheckFailures++
 			}
 		}
@@ -824,13 +677,10 @@ func CollectCriticSummary(workdir string) *RetroCriticSummary {
 			firstAttemptByTask[v.TaskID] = v
 		}
 	}
-	if sum.Runs == 0 {
-		return nil
-	}
 	if len(firstAttemptByTask) > 0 {
 		firstPasses := 0
 		for _, v := range firstAttemptByTask {
-			if v.Attempt <= 1 && v.Verdict == VerdictPass {
+			if v.Attempt <= 1 && v.Verdict == string(VerdictPass) {
 				firstPasses++
 			}
 		}
@@ -851,38 +701,43 @@ func CollectMQSummary(workdir string) *RetroMQSummary {
 	var sum RetroMQSummary
 	hasArt := false
 
-	if _, err := os.Stat(MQStorePath(workdir)); err == nil {
-		if store, err := LoadMQStore(workdir); err == nil {
-			hasArt = true
-			mqSum := SummariseMQStore(store)
-			sum.TotalItems = mqSum.Total
-			sum.MergedCount = mqSum.Merged
-			sum.EjectedCount = mqSum.Ejected
-			sum.QueuedCount = mqSum.Queued
-			sum.BisectCount = mqSum.Bisecting
-
-			batchSizes := make(map[string]int)
-			for _, item := range store.Items {
-				if item.BatchID != "" {
-					batchSizes[item.BatchID]++
-				}
-				if item.State == MQStateEjected && strings.Contains(strings.ToLower(item.EjectReason), "bisect") {
+	if snap, err := telemetry.LoadMQQueue(workdir); err == nil && snap != nil {
+		hasArt = true
+		sum.TotalItems = len(snap.Items)
+		batchSizes := make(map[string]int)
+		batchVerify := 0
+		for _, item := range snap.Items {
+			if item.BatchID != "" {
+				batchSizes[item.BatchID]++
+			}
+			switch MQState(item.State) {
+			case MQStateMerged:
+				sum.MergedCount++
+			case MQStateEjected:
+				sum.EjectedCount++
+				if strings.Contains(strings.ToLower(item.EjectReason), "bisect") {
 					sum.BisectCount++
 				}
+			case MQStateQueued:
+				sum.QueuedCount++
+			case MQStateBisecting:
+				sum.BisectCount++
+			case MQStateBatchVerify:
+				batchVerify++
 			}
-			for _, sz := range batchSizes {
-				if sz > sum.MaxBatchSize {
-					sum.MaxBatchSize = sz
-				}
+		}
+		for _, sz := range batchSizes {
+			if sz > sum.MaxBatchSize {
+				sum.MaxBatchSize = sz
 			}
-			if store.ActiveBatchID != "" {
-				sum.ActiveBatch = batchSizes[store.ActiveBatchID]
-			} else {
-				sum.ActiveBatch = mqSum.BatchVerify
-			}
-			if sum.ActiveBatch > sum.MaxBatchSize {
-				sum.MaxBatchSize = sum.ActiveBatch
-			}
+		}
+		if snap.ActiveBatchID != "" {
+			sum.ActiveBatch = batchSizes[snap.ActiveBatchID]
+		} else {
+			sum.ActiveBatch = batchVerify
+		}
+		if sum.ActiveBatch > sum.MaxBatchSize {
+			sum.MaxBatchSize = sum.ActiveBatch
 		}
 	}
 
@@ -891,8 +746,7 @@ func CollectMQSummary(workdir string) *RetroMQSummary {
 		defer f.Close()
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
-		ledgerEnqueued := 0
-		ledgerMerged := 0
+		ledgerEnqueued, ledgerMerged := 0, 0
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
@@ -902,7 +756,7 @@ func CollectMQSummary(workdir string) *RetroMQSummary {
 				Type    string          `json:"type"`
 				Payload json.RawMessage `json:"payload"`
 			}
-			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			if json.Unmarshal([]byte(line), &ev) != nil {
 				continue
 			}
 			lowerType := strings.ToLower(ev.Type)
@@ -970,59 +824,9 @@ func renderPerCTOBreakdown(b *strings.Builder, agents []RetroAgent) {
 			}
 		}
 		fmt.Fprintf(b, "| %s | %d | %d | %d | %s | %s |\n",
-			c.Name,
-			builders,
-			turns,
-			tools,
-			formatRetroTokens(tokens),
-			formatRetroTokens(peakCtx),
+			c.Name, builders, turns, tools, formatRetroTokens(tokens), formatRetroTokens(peakCtx),
 		)
 	}
-}
-
-func normaliseScopePath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return filepath.Clean(real)
-	}
-	// Resolve symlinks on the longest existing ancestor so non-existent files
-	// (e.g. deleted files or macOS /var -> /private/var paths) still match.
-	cur := filepath.Clean(p)
-	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, len(tail)+1)
-			parts = append(parts, real)
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
-			}
-			return filepath.Clean(filepath.Join(parts...))
-		}
-	}
-	return filepath.Clean(p)
-}
-
-func pathTouchesWorkdir(candidate, normWorkdir string) bool {
-	if normWorkdir == "" {
-		return false
-	}
-	normCand := normaliseScopePath(candidate)
-	if normCand == "" {
-		return false
-	}
-	return normCand == normWorkdir || strings.HasPrefix(normCand, normWorkdir+string(filepath.Separator))
 }
 
 func formatRetroTokens(n int64) string {
@@ -1036,22 +840,6 @@ func formatRetroTokens(n int64) string {
 	}
 }
 
-type claudeTeamConfig struct {
-	Name          string             `json:"name"`
-	LeadAgentID   string             `json:"leadAgentId"`
-	LeadSessionID string             `json:"leadSessionId"`
-	Members       []claudeTeamMember `json:"members"`
-}
-
-type claudeTeamMember struct {
-	AgentID   string `json:"agentId"`
-	Name      string `json:"name"`
-	AgentType string `json:"agentType"`
-	Model     string `json:"model"`
-	Cwd       string `json:"cwd"`
-	SessionID string `json:"sessionId"`
-}
-
 type claudeInboxMessage struct {
 	From      string `json:"from"`
 	Text      string `json:"text"`
@@ -1060,50 +848,28 @@ type claudeInboxMessage struct {
 }
 
 type claudeRetroJournalEntry struct {
-	Type              string              `json:"type"`
-	Subtype           string              `json:"subtype"`
-	Timestamp         string              `json:"timestamp"`
-	SessionID         string              `json:"sessionId"`
-	Cwd               string              `json:"cwd"`
-	AgentName         string              `json:"agentName"`
-	TeamName          string              `json:"teamName"`
-	IsAPIErrorMessage bool                `json:"isApiErrorMessage"`
-	Error             json.RawMessage     `json:"error"`
-	Message           *claudeRetroMessage `json:"message"`
-}
-
-type claudeRetroMessage struct {
-	ID      string            `json:"id"`
-	Model   string            `json:"model"`
-	Content json.RawMessage   `json:"content"`
-	Usage   *claudeRetroUsage `json:"usage"`
-}
-
-type claudeRetroUsage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-}
-
-type claudeRetroContentBlock struct {
-	Type  string          `json:"type"`
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Input json.RawMessage `json:"input"`
-}
-
-type claudeRetroTool struct {
-	id    string
-	name  string
-	input json.RawMessage
+	Type              string          `json:"type"`
+	Subtype           string          `json:"subtype"`
+	Timestamp         string          `json:"timestamp"`
+	SessionID         string          `json:"sessionId"`
+	Cwd               string          `json:"cwd"`
+	AgentName         string          `json:"agentName"`
+	TeamName          string          `json:"teamName"`
+	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+	Error             json.RawMessage `json:"error"`
+	Message           *struct {
+		ID      string                 `json:"id"`
+		Model   string                 `json:"model"`
+		Content json.RawMessage        `json:"content"`
+		Usage   *telemetry.ClaudeUsage `json:"usage"`
+	} `json:"message"`
 }
 
 type claudeRetroTurn struct {
 	msgID string
 	model string
-	usage claudeRetroUsage
-	tools []claudeRetroTool
+	usage telemetry.ClaudeUsage
+	tools []telemetry.ClaudeTurnTool
 }
 
 type claudeRetroTranscriptMeta struct {
@@ -1127,19 +893,10 @@ func CollectRetroClaude(claudeDir string, last int) ([]RetroSwarm, error) {
 // and returns telemetry for at most opts.Last teams.
 func CollectRetroClaudeWithOptions(claudeDir string, opts RetroOptions) ([]RetroSwarm, error) {
 	if claudeDir == "" {
-		claudeDir = dash.DefaultClaudeDir()
-	}
-	last := opts.Last
-	if last <= 0 {
-		last = 1
+		claudeDir = telemetry.DefaultClaudeDir()
 	}
 	if claudeDir == "" {
 		return nil, nil
-	}
-
-	normWorkdir := ""
-	if !opts.All && strings.TrimSpace(opts.Workdir) != "" {
-		normWorkdir = normaliseScopePath(opts.Workdir)
 	}
 
 	teamsDir := filepath.Join(claudeDir, "teams")
@@ -1151,6 +908,8 @@ func CollectRetroClaudeWithOptions(claudeDir string, opts RetroOptions) ([]Retro
 		return nil, err
 	}
 
+	norm := telemetry.NewPathNormaliser()
+	normWorkdir := resolveRetroNormWorkdir(opts, norm)
 	transcripts := indexClaudeTranscripts(claudeDir)
 
 	var swarms []RetroSwarm
@@ -1158,39 +917,27 @@ func CollectRetroClaudeWithOptions(claudeDir string, opts RetroOptions) ([]Retro
 		if !entry.IsDir() {
 			continue
 		}
-		teamID := entry.Name()
-		if swarm, ok := collectOneClaudeTeam(claudeDir, teamsDir, teamID, transcripts, normWorkdir); ok {
+		if swarm, ok := collectOneClaudeTeam(claudeDir, teamsDir, entry.Name(), transcripts, opts.Workdir, normWorkdir, norm); ok {
 			swarms = append(swarms, swarm)
 		}
 	}
-
-	sort.Slice(swarms, func(i, j int) bool {
-		if !swarms[i].UpdatedAt.Equal(swarms[j].UpdatedAt) {
-			return swarms[i].UpdatedAt.After(swarms[j].UpdatedAt)
-		}
-		return swarms[i].CoordConvID < swarms[j].CoordConvID
-	})
-
-	if len(swarms) > last {
-		swarms = swarms[:last]
-	}
-	attachRepoRetroTelemetry(swarms, opts.Workdir)
-	return swarms, nil
+	return finaliseRetroSwarms(swarms, opts.Last, opts.Workdir), nil
 }
 
-func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []claudeRetroTranscriptMeta, normWorkdir string) (RetroSwarm, bool) {
+func collectOneClaudeTeam(
+	claudeDir, teamsDir, teamID string,
+	transcripts []claudeRetroTranscriptMeta,
+	workdir, normWorkdir string,
+	norm *telemetry.PathNormaliser,
+) (RetroSwarm, bool) {
 	teamDir := filepath.Join(teamsDir, teamID)
 	configPath := filepath.Join(teamDir, "config.json")
 	info, err := os.Stat(configPath)
 	if err != nil || info.IsDir() {
 		return RetroSwarm{}, false
 	}
-	raw, err := os.ReadFile(configPath)
+	cfg, err := telemetry.LoadClaudeTeam(teamDir)
 	if err != nil {
-		return RetroSwarm{}, false
-	}
-	var cfg claudeTeamConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return RetroSwarm{}, false
 	}
 
@@ -1200,7 +947,6 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 		updatedAt = inboxMod
 	}
 
-	// Match each member to a transcript and determine leadCwd first.
 	usedPaths := map[string]bool{}
 	matched := make([]*claudeRetroTranscriptMeta, len(cfg.Members))
 	var leadCwd string
@@ -1225,6 +971,11 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 
 	agents := make([]RetroAgent, 0, len(cfg.Members))
 	touchesWorkdir := normWorkdir == ""
+	var normWorkdirs []string
+	if normWorkdir != "" {
+		normWorkdirs = []string{normWorkdir}
+	}
+
 	for i, m := range cfg.Members {
 		isLead := isClaudeTeamLead(m, cfg.LeadAgentID)
 		role, displayName := normaliseClaudeRole(m, isLead)
@@ -1233,7 +984,7 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 		if memberCwd == "" && matched[i] != nil {
 			memberCwd = matched[i].cwd
 		}
-		if !touchesWorkdir && memberCwd != "" && pathTouchesWorkdir(memberCwd, normWorkdir) {
+		if !touchesWorkdir && memberCwd != "" && telemetry.NormPathTouchesAny(norm.Normalise(memberCwd), normWorkdirs) {
 			touchesWorkdir = true
 		}
 		wsMode := ""
@@ -1253,14 +1004,11 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 			BoardPosts:    postCounts[m.Name],
 		}
 		if matched[i] != nil {
-			if parseClaudeRetroTranscript(matched[i].path, claudeDir, normWorkdir, &agent) {
+			if parseClaudeRetroTranscript(matched[i].path, claudeDir, workdir, normWorkdirs, norm, &agent) {
 				touchesWorkdir = true
 			}
 		}
-		agent.CachePct = dash.CacheHitPct(agent.InputTokens, agent.CacheReadTokens)
-		agent.EstCostMicrosUSD = EstimateCostMicrosUSD(agent.Model, agent.InputTokens, agent.CacheReadTokens, agent.OutputTokens)
-		agent.Flags = computeRetroFlags(agent)
-		agent.InfoFlags = computeRetroInfoFlags(agent)
+		finaliseRetroAgent(&agent)
 		agents = append(agents, agent)
 	}
 
@@ -1268,14 +1016,7 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 		return RetroSwarm{}, false
 	}
 
-	sort.Slice(agents, func(i, j int) bool {
-		ri, rj := retroRoleRank(agents[i].Role), retroRoleRank(agents[j].Role)
-		if ri != rj {
-			return ri < rj
-		}
-		return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name)
-	})
-
+	sortRetroAgents(agents)
 	coordID := strings.TrimSpace(cfg.LeadSessionID)
 	if coordID == "" {
 		coordID = teamID
@@ -1295,14 +1036,14 @@ func collectOneClaudeTeam(claudeDir, teamsDir, teamID string, transcripts []clau
 	}, true
 }
 
-func isClaudeTeamLead(m claudeTeamMember, leadAgentID string) bool {
+func isClaudeTeamLead(m telemetry.ClaudeTeamMember, leadAgentID string) bool {
 	if leadAgentID != "" && m.AgentID == leadAgentID {
 		return true
 	}
 	return strings.EqualFold(strings.TrimSpace(m.Name), "team-lead")
 }
 
-func normaliseClaudeRole(m claudeTeamMember, isLead bool) (role, displayName string) {
+func normaliseClaudeRole(m telemetry.ClaudeTeamMember, isLead bool) (role, displayName string) {
 	if isLead {
 		return "chief", "Chief of Staff"
 	}
@@ -1330,16 +1071,15 @@ func parseClaudeInboxes(inboxesDir string) (int, map[string]int, time.Time) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		p := filepath.Join(inboxesDir, e.Name())
 		if info, err := e.Info(); err == nil && info.ModTime().After(maxMod) {
 			maxMod = info.ModTime()
 		}
-		raw, err := os.ReadFile(p)
+		raw, err := os.ReadFile(filepath.Join(inboxesDir, e.Name()))
 		if err != nil {
 			continue
 		}
 		var msgs []claudeInboxMessage
-		if err := json.Unmarshal(raw, &msgs); err != nil {
+		if json.Unmarshal(raw, &msgs) != nil {
 			continue
 		}
 		for _, msg := range msgs {
@@ -1377,34 +1117,18 @@ func isClaudeIdleNotification(msg claudeInboxMessage) bool {
 }
 
 func indexClaudeTranscripts(claudeDir string) []claudeRetroTranscriptMeta {
-	projectsDir := filepath.Join(claudeDir, "projects")
-	projEntries, err := os.ReadDir(projectsDir)
-	if err != nil {
-		return nil
-	}
-
-	var metas []claudeRetroTranscriptMeta
-	for _, pe := range projEntries {
-		if !pe.IsDir() {
-			continue
-		}
-		projPath := filepath.Join(projectsDir, pe.Name())
-		files, err := os.ReadDir(projPath)
+	paths := telemetry.DiscoverClaudeTranscripts(claudeDir, "", nil)
+	metas := make([]claudeRetroTranscriptMeta, 0, len(paths))
+	for _, fullPath := range paths {
+		info, err := os.Stat(fullPath)
 		if err != nil {
 			continue
 		}
-		for _, fe := range files {
-			if fe.IsDir() || !strings.HasSuffix(fe.Name(), ".jsonl") {
-				continue
-			}
-			fullPath := filepath.Join(projPath, fe.Name())
-			info, err := fe.Info()
-			if err != nil {
-				continue
-			}
-			meta := readClaudeTranscriptMeta(fullPath, pe.Name(), info.ModTime())
-			metas = append(metas, meta)
+		projDir := filepath.Base(filepath.Dir(fullPath))
+		if projDir == "subagents" {
+			projDir = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(fullPath))))
 		}
+		metas = append(metas, readClaudeTranscriptMeta(fullPath, projDir, info.ModTime()))
 	}
 	return metas
 }
@@ -1430,7 +1154,7 @@ func readClaudeTranscriptMeta(path, projectDir string, modTime time.Time) claude
 			continue
 		}
 		var e claudeRetroJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
+		if json.Unmarshal([]byte(line), &e) != nil {
 			continue
 		}
 		if e.SessionID != "" {
@@ -1453,7 +1177,7 @@ func readClaudeTranscriptMeta(path, projectDir string, modTime time.Time) claude
 }
 
 func matchClaudeMemberTranscript(
-	m claudeTeamMember,
+	m telemetry.ClaudeTeamMember,
 	isLead bool,
 	leadSessionID, teamID, teamName string,
 	transcripts []claudeRetroTranscriptMeta,
@@ -1463,7 +1187,7 @@ func matchClaudeMemberTranscript(
 	if isLead && targetSess == "" {
 		targetSess = strings.TrimSpace(leadSessionID)
 	}
-	encodedCwd := dash.EncodeClaudeProjectPath(m.Cwd)
+	encodedCwd := telemetry.EncodeClaudeProjectPath(m.Cwd)
 
 	pickBest := func(matchFn func(t claudeRetroTranscriptMeta) bool) *claudeRetroTranscriptMeta {
 		var fallback *claudeRetroTranscriptMeta
@@ -1489,7 +1213,6 @@ func matchClaudeMemberTranscript(
 			return hit
 		}
 	}
-
 	if m.Name != "" {
 		if hit := pickBest(func(t claudeRetroTranscriptMeta) bool {
 			if t.agentName != m.Name {
@@ -1503,16 +1226,12 @@ func matchClaudeMemberTranscript(
 			return hit
 		}
 	}
-
 	if m.Cwd != "" {
 		cleanTarget := filepath.Clean(m.Cwd)
 		var cwdMatches []*claudeRetroTranscriptMeta
 		for i := range transcripts {
 			t := &transcripts[i]
-			if usedPaths[t.path] {
-				continue
-			}
-			if t.cwd != "" && filepath.Clean(t.cwd) == cleanTarget {
+			if !usedPaths[t.path] && t.cwd != "" && filepath.Clean(t.cwd) == cleanTarget {
 				cwdMatches = append(cwdMatches, t)
 			}
 		}
@@ -1520,11 +1239,15 @@ func matchClaudeMemberTranscript(
 			return cwdMatches[0]
 		}
 	}
-
 	return nil
 }
 
-func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *RetroAgent) bool {
+func parseClaudeRetroTranscript(
+	path, claudeDir, workdir string,
+	normWorkdirs []string,
+	norm *telemetry.PathNormaliser,
+	agent *RetroAgent,
+) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
@@ -1535,7 +1258,6 @@ func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *Retr
 		isCompact bool
 		turn      *claudeRetroTurn
 	}
-
 	var items []timelineItem
 	turnByMsgID := map[string]*claudeRetroTurn{}
 	seenToolIDs := map[string]bool{}
@@ -1543,29 +1265,25 @@ func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *Retr
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var e claudeRetroJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
+		if json.Unmarshal([]byte(line), &e) != nil {
 			continue
 		}
-		if normWorkdir != "" && !touched && e.Cwd != "" && pathTouchesWorkdir(e.Cwd, normWorkdir) {
+		if len(normWorkdirs) > 0 && !touched && e.Cwd != "" && telemetry.NormPathTouchesAny(norm.Normalise(e.Cwd), normWorkdirs) {
 			touched = true
 		}
-
 		if e.IsAPIErrorMessage || hasClaudeRawError(e.Error) || strings.EqualFold(e.Type, "error") {
 			agent.Errors++
 		}
-
 		if strings.EqualFold(e.Subtype, "compact_boundary") || strings.Contains(strings.ToLower(e.Type), "compact") {
 			items = append(items, timelineItem{isCompact: true})
 			continue
 		}
-
 		if e.Type != "assistant" || e.Message == nil {
 			continue
 		}
@@ -1586,10 +1304,9 @@ func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *Retr
 			turn.model = msg.Model
 		}
 		if msg.Usage != nil {
-			turn.usage = mergeClaudeRetroUsage(turn.usage, *msg.Usage)
+			turn.usage = maxClaudeUsage(turn.usage, *msg.Usage)
 		}
-
-		for _, block := range extractClaudeRetroBlocks(msg.Content) {
+		for _, block := range telemetry.ExtractClaudeBlocks(msg.Content) {
 			if block.Type != "tool_use" {
 				continue
 			}
@@ -1599,16 +1316,17 @@ func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *Retr
 				}
 				seenToolIDs[block.ID] = true
 			}
-			turn.tools = append(turn.tools, claudeRetroTool{
-				id:    block.ID,
-				name:  block.Name,
-				input: block.Input,
+			turn.tools = append(turn.tools, telemetry.ClaudeTurnTool{
+				ID:    block.ID,
+				Name:  block.Name,
+				Input: block.Input,
 			})
 		}
 	}
 
 	var prevTurnCtx int64
 	justCompacted := false
+	cleanClaude := filepath.Clean(claudeDir)
 
 	for _, item := range items {
 		if item.isCompact {
@@ -1616,44 +1334,41 @@ func parseClaudeRetroTranscript(path, claudeDir, normWorkdir string, agent *Retr
 			justCompacted = true
 			continue
 		}
-
 		turn := item.turn
 		agent.Turns++
 		if agent.Model == "" && turn.model != "" {
 			agent.Model = turn.model
 		}
-
-		uncachedIn := turn.usage.InputTokens + turn.usage.CacheCreationInputTokens
-		turnCtx := uncachedIn + turn.usage.CacheReadInputTokens
+		uncachedIn := turn.usage.UncachedInput()
 		agent.InputTokens += uncachedIn
 		agent.CacheReadTokens += turn.usage.CacheReadInputTokens
 		agent.OutputTokens += turn.usage.OutputTokens
-
-		if turnCtx > 0 {
-			agent.LastContext = turnCtx
-			if turnCtx > agent.PeakContext {
-				agent.PeakContext = turnCtx
-			}
-			if !justCompacted && prevTurnCtx >= 50_000 && turnCtx*2 <= prevTurnCtx {
-				agent.Compactions++
-			}
-			prevTurnCtx = turnCtx
-		}
-		justCompacted = false
+		applyRetroTurnContext(agent, uncachedIn+turn.usage.CacheReadInputTokens, &prevTurnCtx, &justCompacted)
 
 		for _, tc := range turn.tools {
 			agent.Tools++
-			if isClaudeRetroEditTool(tc.name) {
-				if target := extractClaudeRetroToolPath(tc.input); isClaudeRetroRepoEditPath(target, claudeDir) {
-					agent.RepoEdits++
+			if !isClaudeRetroEditTool(tc.Name) {
+				continue
+			}
+			target := extractClaudeRetroToolPath(tc.Input)
+			if target == "" {
+				continue
+			}
+			if claudeDir != "" {
+				cleanTarget := filepath.Clean(target)
+				if cleanTarget == cleanClaude || strings.HasPrefix(cleanTarget, cleanClaude+string(filepath.Separator)) {
+					continue
 				}
+			}
+			if telemetry.IsRepoEditPathInWorkdir(target, "", "", workdir) {
+				agent.RepoEdits++
 			}
 		}
 	}
 	return touched
 }
 
-func mergeClaudeRetroUsage(prev, next claudeRetroUsage) claudeRetroUsage {
+func maxClaudeUsage(prev, next telemetry.ClaudeUsage) telemetry.ClaudeUsage {
 	if next.InputTokens > prev.InputTokens {
 		prev.InputTokens = next.InputTokens
 	}
@@ -1674,18 +1389,6 @@ func hasClaudeRawError(raw json.RawMessage) bool {
 	return s != "" && s != "null" && s != `""` && s != "false"
 }
 
-func extractClaudeRetroBlocks(raw json.RawMessage) []claudeRetroContentBlock {
-	trimmed := strings.TrimSpace(string(raw))
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil
-	}
-	var blocks []claudeRetroContentBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return nil
-	}
-	return blocks
-}
-
 func isClaudeRetroEditTool(name string) bool {
 	switch name {
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
@@ -1693,24 +1396,6 @@ func isClaudeRetroEditTool(name string) bool {
 	default:
 		return false
 	}
-}
-
-func isClaudeRetroRepoEditPath(targetPath, claudeDir string) bool {
-	if strings.TrimSpace(targetPath) == "" {
-		return false
-	}
-	clean := filepath.Clean(targetPath)
-	if claudeDir != "" {
-		cleanClaude := filepath.Clean(claudeDir)
-		if clean == cleanClaude || strings.HasPrefix(clean, cleanClaude+string(filepath.Separator)) {
-			return false
-		}
-	}
-	slashed := filepath.ToSlash(clean)
-	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
-		return false
-	}
-	return true
 }
 
 func extractClaudeRetroToolPath(raw json.RawMessage) string {
@@ -1726,54 +1411,11 @@ func extractClaudeRetroToolPath(raw json.RawMessage) string {
 	return ""
 }
 
-type modelTokenRates struct {
-	inputMicrosPer1M  int64
-	cachedMicrosPer1M int64
-	outputMicrosPer1M int64
-}
-
-func lookupModelTokenRates(model string) (modelTokenRates, bool) {
-	m := strings.ToLower(strings.TrimSpace(model))
-	if m == "" {
-		return modelTokenRates{}, false
-	}
-	switch {
-	case strings.Contains(m, "opus"):
-		return modelTokenRates{inputMicrosPer1M: 15_000_000, cachedMicrosPer1M: 1_500_000, outputMicrosPer1M: 75_000_000}, true
-	case strings.Contains(m, "sonnet"):
-		return modelTokenRates{inputMicrosPer1M: 3_000_000, cachedMicrosPer1M: 300_000, outputMicrosPer1M: 15_000_000}, true
-	case strings.Contains(m, "haiku"):
-		return modelTokenRates{inputMicrosPer1M: 800_000, cachedMicrosPer1M: 80_000, outputMicrosPer1M: 4_000_000}, true
-	case strings.Contains(m, "neon"), strings.Contains(m, "gemini-2.5-pro"), strings.Contains(m, "gemini-3"):
-		return modelTokenRates{inputMicrosPer1M: 1_250_000, cachedMicrosPer1M: 312_500, outputMicrosPer1M: 10_000_000}, true
-	case strings.Contains(m, "hydrogen"), strings.Contains(m, "flash"):
-		return modelTokenRates{inputMicrosPer1M: 300_000, cachedMicrosPer1M: 75_000, outputMicrosPer1M: 2_500_000}, true
-	case strings.Contains(m, "gpt-4o"), strings.Contains(m, "gpt-5"):
-		return modelTokenRates{inputMicrosPer1M: 2_500_000, cachedMicrosPer1M: 1_250_000, outputMicrosPer1M: 10_000_000}, true
-	default:
-		return modelTokenRates{}, false
-	}
-}
-
 // EstimateCostMicrosUSD calculates an estimated API-equivalent cost in
 // micro-USD (1 USD = 1,000,000 micros) for the given model and token counts.
 // Returns 0 when the model is unrecognised or no positive token counts exist.
 func EstimateCostMicrosUSD(model string, inputTokens, cachedTokens, outputTokens int64) int64 {
-	rates, ok := lookupModelTokenRates(model)
-	if !ok {
-		return 0
-	}
-	var total int64
-	if inputTokens > 0 {
-		total += (inputTokens * rates.inputMicrosPer1M) / 1_000_000
-	}
-	if cachedTokens > 0 {
-		total += (cachedTokens * rates.cachedMicrosPer1M) / 1_000_000
-	}
-	if outputTokens > 0 {
-		total += (outputTokens * rates.outputMicrosPer1M) / 1_000_000
-	}
-	return total
+	return telemetry.EstimateCostMicrosUSD(model, inputTokens, cachedTokens, outputTokens)
 }
 
 // AggregateLedgerUsageCostMicros sums estimated API-equivalent costs from
@@ -1788,7 +1430,7 @@ func AggregateLedgerUsageCostMicros(events []ledger.Envelope) int64 {
 			total += ev.Usage.EstCostMicrosUSD
 			continue
 		}
-		total += EstimateCostMicrosUSD(ev.Usage.Model, ev.Usage.InputTokens, ev.Usage.CachedTokens, ev.Usage.OutputTokens)
+		total += telemetry.EstimateCostMicrosUSD(ev.Usage.Model, ev.Usage.InputTokens, ev.Usage.CachedTokens, ev.Usage.OutputTokens)
 	}
 	return total
 }
@@ -1828,12 +1470,34 @@ func sumRetroAgentsCostMicros(agents []RetroAgent) int64 {
 	return total
 }
 
-func formatMicrosUSD(micros int64) string {
-	if micros <= 0 {
-		return "$0.00"
+// Compatibility aliases/helpers for internal/bsq/stats*.go until stats is rewired onto telemetry.
+type retroMembersFile = telemetry.SwarmMembersFile
+
+type retroTranscriptEntry struct {
+	Type            string                  `json:"type"`
+	Status          string                  `json:"status"`
+	CreatedAt       string                  `json:"created_at"`
+	Model           string                  `json:"model"`
+	InputTokens     int64                   `json:"input_tokens"`
+	CacheReadTokens int64                   `json:"cache_read_tokens"`
+	OutputTokens    int64                   `json:"output_tokens"`
+	ToolCalls       []telemetry.AgyToolCall `json:"tool_calls"`
+}
+
+func normaliseScopePath(p string) string { return telemetry.NormaliseScopePath(p) }
+
+func extractAgyRetroToolPath(args map[string]string) string {
+	paths := telemetry.ExtractToolPaths([]telemetry.AgyToolCall{{Args: args}})
+	if len(paths) > 0 {
+		return paths[0]
 	}
-	if micros < 10_000 {
-		return "<$0.01"
-	}
-	return fmt.Sprintf("$%.2f", float64(micros)/1_000_000)
+	return ""
+}
+
+func mergeClaudeRetroUsage(prev, next telemetry.ClaudeUsage) telemetry.ClaudeUsage {
+	return maxClaudeUsage(prev, next)
+}
+
+func extractClaudeRetroBlocks(raw json.RawMessage) []telemetry.ClaudeContentBlock {
+	return telemetry.ExtractClaudeBlocks(raw)
 }
