@@ -63,8 +63,18 @@ func TestWatchDaemonLinuxSystemdAndDarwinLaunchd(t *testing.T) {
 	}
 
 	out.Reset()
+	legacyUnit := filepath.Join(xdgConfig, "systemd", "user", "bsq-watch.service")
+	if err := os.MkdirAll(filepath.Dir(legacyUnit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyUnit, []byte("legacy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := InstallWatchDaemon(context.Background(), linuxOpts); err != nil {
 		t.Fatalf("InstallWatchDaemon linux: %v", err)
+	}
+	if _, err := os.Stat(legacyUnit); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy unit %s removed, err=%v", legacyUnit, err)
 	}
 	unitPath := filepath.Join(xdgConfig, "systemd", "user", watchSystemdUnitName)
 	if _, err := os.Stat(unitPath); err != nil {

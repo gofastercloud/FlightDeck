@@ -6,16 +6,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
@@ -35,11 +33,26 @@ func (gateWatchVerifier) VerifyPR(ctx context.Context, req fleet.WatchVerifyRequ
 }
 
 const (
-	watchLaunchdLabel      = "dev.flightdeck.watch"
-	watchLaunchdPlistName  = "dev.flightdeck.watch.plist"
-	watchSystemdUnitName   = "bsq-watch.service"
+	watchLaunchdLabel      = "dev.bordersquirrel.watch"
+	watchLaunchdPlistName  = "dev.bordersquirrel.watch.plist"
+	watchSystemdUnitName   = "bordersquirrel-watch.service"
 	watchSystemdRestartSec = 10
 )
+
+// WatchDaemonSpec returns the canonical DaemonSpec for `bsq watch`.
+func WatchDaemonSpec() bsq.DaemonSpec {
+	return bsq.DaemonSpec{
+		Label:              watchLaunchdLabel,
+		LegacyLabels:       []string{"dev.flightdeck.watch"},
+		SystemdUnit:        watchSystemdUnitName,
+		LegacySystemdUnits: []string{"bsq-watch.service", "flightdeck-watch.service"},
+		Description:        "BorderSquirrel Proactive GitHub Watcher",
+		Args:               []string{"watch"},
+		LogFile:            "watch.log",
+		Restart:            "on-failure",
+		RestartSec:         watchSystemdRestartSec,
+	}
+}
 
 func watchUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
@@ -188,204 +201,17 @@ func runWatchDaemonCmd(args []string, stdout, stderr io.Writer, opts DaemonOptio
 	}
 }
 
-// RenderWatchSystemdUnit renders the Linux systemd --user service unit for `bsq watch`.
-func RenderWatchSystemdUnit(binPath string) string {
-	home, _ := os.UserHomeDir()
-	return RenderWatchSystemdUnitWithEnv(binPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
-}
-
-// RenderWatchSystemdUnitWithEnv renders the Linux systemd --user service unit
-// for `bsq watch` with explicit HOME and PATH environment variables.
-func RenderWatchSystemdUnitWithEnv(binPath, home, pathEnv string) string {
-	return fmt.Sprintf(`[Unit]
-Description=BorderSquirrel Proactive GitHub Watcher
-After=network-online.target
-
-[Service]
-Type=simple
-%sExecStart=%s watch
-Restart=on-failure
-RestartSec=%d
-
-[Install]
-WantedBy=default.target
-`, renderSystemdEnvBlock(home, pathEnv), binPath, watchSystemdRestartSec)
-}
-
-// RenderWatchLaunchdPlist renders the macOS launchd user agent plist for `bsq watch`.
-func RenderWatchLaunchdPlist(binPath, logPath string) string {
-	home, _ := os.UserHomeDir()
-	return RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, bsq.BuildDaemonPATH(home, binPath, os.Getenv("PATH")))
-}
-
-// RenderWatchLaunchdPlistWithEnv renders the macOS launchd user agent plist for
-// `bsq watch` with explicit HOME and PATH environment variables.
-func RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, pathEnv string) string {
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>%s</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>%s</string>
-    <string>watch</string>
-  </array>
-%s  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
-  <string>%s</string>
-  <key>StandardErrorPath</key>
-  <string>%s</string>
-</dict>
-</plist>
-`, watchLaunchdLabel, xmlEscape(binPath), renderLaunchdEnvBlock(home, pathEnv), xmlEscape(logPath), xmlEscape(logPath))
-}
-
-func resolveWatchDaemonConfig(opts DaemonOptions) (targetOS, home, binPath, unitPath, content, logPath string, err error) {
-	targetOS = opts.resolvedOS()
-	home, err = opts.resolvedHome()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return "", "", "", "", "", "", fmt.Errorf("resolve home directory: %w", err)
-	}
-	binPath = strings.TrimSpace(opts.BinPath)
-	if binPath == "" {
-		binPath, err = ResolveAbsoluteBinaryPath()
-		if err != nil {
-			return "", "", "", "", "", "", err
-		}
-	}
-	getenv := opts.resolvedGetenv()
-	wrapped := func(k string) string {
-		if k == "HOME" && strings.TrimSpace(opts.Home) != "" {
-			return opts.Home
-		}
-		v := getenv(k)
-		if k == "HOME" && strings.TrimSpace(v) == "" && strings.TrimSpace(home) != "" {
-			return home
-		}
-		return v
-	}
-	logPath = bsq.ResolveStateFile(wrapped, "watch.log")
-
-	xdgConfig := strings.TrimSpace(opts.XDGConfigHome)
-	if xdgConfig == "" {
-		xdgConfig = strings.TrimSpace(getenv("XDG_CONFIG_HOME"))
-	}
-
-	daemonPATH := bsq.BuildDaemonPATH(home, binPath, getenv("PATH"))
-
-	switch targetOS {
-	case "darwin":
-		unitPath = filepath.Join(home, "Library", "LaunchAgents", watchLaunchdPlistName)
-		content = RenderWatchLaunchdPlistWithEnv(binPath, logPath, home, daemonPATH)
-	case "linux":
-		base := xdgConfig
-		if base == "" {
-			base = filepath.Join(home, ".config")
-		}
-		unitPath = filepath.Join(base, "systemd", "user", watchSystemdUnitName)
-		content = RenderWatchSystemdUnitWithEnv(binPath, home, daemonPATH)
-	default:
-		return "", "", "", "", "", "", fmt.Errorf("unsupported OS %q for daemon management (supported: darwin, linux)", targetOS)
-	}
-	return targetOS, home, binPath, unitPath, content, logPath, nil
-}
-
 // PrintWatchDaemon writes the generated launchd plist or systemd unit to stdout.
 func PrintWatchDaemon(opts DaemonOptions) error {
-	_, _, _, _, content, _, err := resolveWatchDaemonConfig(opts)
-	if err != nil {
-		return err
-	}
-	out := opts.Stdout
-	if out == nil {
-		out = os.Stdout
-	}
-	_, err = io.WriteString(out, content)
-	return err
+	return bsq.PrintDaemon(WatchDaemonSpec(), opts)
 }
 
 // InstallWatchDaemon writes and enables the `bsq watch` OS service unit.
 func InstallWatchDaemon(ctx context.Context, opts DaemonOptions) error {
-	targetOS, _, _, unitPath, content, logPath, err := resolveWatchDaemonConfig(opts)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
-		return fmt.Errorf("create service directory: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
-		return fmt.Errorf("create log directory: %w", err)
-	}
-	if err := os.WriteFile(unitPath, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", unitPath, err)
-	}
-
-	out := opts.Stdout
-	if out == nil {
-		out = os.Stdout
-	}
-	runner := opts.resolvedRunner()
-
-	switch targetOS {
-	case "darwin":
-		domain := "gui/" + opts.resolvedUID()
-		_, _ = runner.Run(ctx, nil, "launchctl", "bootout", domain+"/"+watchLaunchdLabel)
-		if cmdOut, err := runner.Run(ctx, nil, "launchctl", "bootstrap", domain, unitPath); err != nil {
-			return fmt.Errorf("launchctl bootstrap: %w (%s)", err, strings.TrimSpace(string(cmdOut)))
-		}
-		fmt.Fprintf(out, "Installed and started launchd agent %s (%s)\n", watchLaunchdLabel, unitPath)
-	case "linux":
-		if cmdOut, err := runner.Run(ctx, nil, "systemctl", "--user", "daemon-reload"); err != nil {
-			return fmt.Errorf("systemctl daemon-reload: %w (%s)", err, strings.TrimSpace(string(cmdOut)))
-		}
-		if cmdOut, err := runner.Run(ctx, nil, "systemctl", "--user", "enable", "--now", watchSystemdUnitName); err != nil {
-			return fmt.Errorf("systemctl enable --now: %w (%s)", err, strings.TrimSpace(string(cmdOut)))
-		}
-		fmt.Fprintf(out, "Installed and started systemd user unit %s (%s)\n", watchSystemdUnitName, unitPath)
-
-		username := opts.resolvedUsername()
-		lingerOut, lingerErr := runner.Run(ctx, nil, "loginctl", "show-user", username, "-p", "Linger")
-		if lingerErr != nil || !strings.Contains(strings.ToLower(string(lingerOut)), "linger=yes") {
-			fmt.Fprintf(out, "Note: linger is not enabled; to keep the service running after SSH logout, run:\n  sudo loginctl enable-linger %s\n", username)
-		}
-	}
-	return nil
+	return bsq.InstallDaemon(ctx, WatchDaemonSpec(), opts)
 }
 
 // UninstallWatchDaemon stops and removes the `bsq watch` OS service unit.
 func UninstallWatchDaemon(ctx context.Context, opts DaemonOptions) error {
-	targetOS, _, _, unitPath, _, _, err := resolveWatchDaemonConfig(opts)
-	if err != nil {
-		return err
-	}
-	out := opts.Stdout
-	if out == nil {
-		out = os.Stdout
-	}
-	runner := opts.resolvedRunner()
-
-	switch targetOS {
-	case "darwin":
-		domain := "gui/" + opts.resolvedUID()
-		_, _ = runner.Run(ctx, nil, "launchctl", "bootout", domain+"/"+watchLaunchdLabel)
-	case "linux":
-		_, _ = runner.Run(ctx, nil, "systemctl", "--user", "disable", "--now", watchSystemdUnitName)
-	}
-
-	if err := os.Remove(unitPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", unitPath, err)
-	}
-	if targetOS == "linux" {
-		_, _ = runner.Run(ctx, nil, "systemctl", "--user", "daemon-reload")
-	}
-	fmt.Fprintf(out, "Uninstalled %s (%s)\n", targetOS, unitPath)
-	return nil
+	return bsq.UninstallDaemon(ctx, WatchDaemonSpec(), opts)
 }
-
-// Ensure time import is used if needed for future interval helpers.
-var _ = time.Second
