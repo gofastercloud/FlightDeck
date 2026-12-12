@@ -55,6 +55,8 @@ type PolicyRequest struct {
 	AcornAllowedWriteGlobs []string
 	AcornLockedGlobs       []string
 	AcornAllowWebResearch  bool
+	SemVerProber           SemVerProber
+	SemVerOverrideReason   string
 }
 
 // PolicyDecision is the deterministic outcome of EvaluatePolicy.
@@ -253,6 +255,9 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 			}
 		}
 		if err := checkRole(cmd); err != nil {
+			return denyDecision(err.Error())
+		}
+		if err := CheckSemVerShellCommand(cmd, req.Cwd, req.SemVerOverrideReason, req.SemVerProber); err != nil {
 			return denyDecision(err.Error())
 		}
 	}

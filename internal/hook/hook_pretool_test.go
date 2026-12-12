@@ -14,6 +14,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/semver"
 )
 
 func testEnvLookup(m map[string]string) func(string) string {
@@ -693,4 +694,62 @@ func TestSessionStartMaxParallelBuildersYOLO(t *testing.T) {
 func mustJSONString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+type hookFakeSemVerProber struct {
+	state policy.SemVerRepoState
+	err   error
+}
+
+func (f hookFakeSemVerProber) ProbeRepo(_ string) (policy.SemVerRepoState, error) {
+	return f.state, f.err
+}
+
+func TestRunPreToolUseHookWithDeps_SemVerGuard(t *testing.T) {
+	prober := hookFakeSemVerProber{
+		state: policy.SemVerRepoState{
+			Branch:    "main",
+			Dirty:     false,
+			LatestTag: "v1.3.0",
+			CommitsSince: []semver.Commit{
+				{Hash: "abc", Subject: "feat(cli): add release command"},
+			},
+		},
+	}
+
+	t.Run("blocks under-bump in PreToolUse", func(t *testing.T) {
+		var out bytes.Buffer
+		p := hookPayload{
+			HookEventName: "PreToolUse",
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "git tag v1.3.1"},
+			Cwd:           t.TempDir(),
+		}
+		runPreToolUseHookWithDeps(p, &out, testEnvLookup(nil), hookDeps{
+			workdir:      p.Cwd,
+			now:          time.Now,
+			semverProber: prober,
+		})
+		if !strings.Contains(out.String(), `"permissionDecision":"deny"`) || !strings.Contains(out.String(), "under-bumps") {
+			t.Fatalf("expected deny with under-bumps reason, got %s", out.String())
+		}
+	})
+
+	t.Run("allows valid minor bump in PreToolUse", func(t *testing.T) {
+		var out bytes.Buffer
+		p := hookPayload{
+			HookEventName: "PreToolUse",
+			ToolName:      "Bash",
+			ToolInput:     map[string]any{"command": "bsq gh release create v1.4.0"},
+			Cwd:           t.TempDir(),
+		}
+		runPreToolUseHookWithDeps(p, &out, testEnvLookup(nil), hookDeps{
+			workdir:      p.Cwd,
+			now:          time.Now,
+			semverProber: prober,
+		})
+		if strings.Contains(out.String(), "deny") {
+			t.Fatalf("expected allow for v1.4.0, got %s", out.String())
+		}
+	})
 }

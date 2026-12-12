@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/semver"
 	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
@@ -180,6 +181,11 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if st := strings.ToUpper(strings.TrimSpace(meta.State)); st == "MERGED" || st == "CLOSED" {
 		return fail(fmt.Sprintf("PR #%d is %s and cannot be verified or landed", opts.PRNumber, st))
 	}
+	if strings.TrimSpace(meta.Title) != "" {
+		if titleErr := semver.ValidateConventionalTitle(meta.Title); titleErr != nil {
+			return fail(fmt.Sprintf("PR #%d title %q violates Conventional Commits: %v", opts.PRNumber, meta.Title, titleErr))
+		}
+	}
 
 	branch := bsq.FirstNonEmpty(strings.TrimSpace(meta.HeadRefName), fmt.Sprintf("pr-%d", opts.PRNumber))
 	baseRef := bsq.FirstNonEmpty(strings.TrimSpace(meta.BaseRefName), "main")
@@ -201,7 +207,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		}
 		criticRes, criticErr := runCritic(ctx, CriticRunOptions{
 			Workdir: workdir, TaskID: taskID, Contract: contract, BaseRef: baseRef, HeadRef: headSHA,
-			Attempt: round, PRNumber: opts.PRNumber, Session: opts.Session, Getenv: getenv, Now: nowFn,
+			Attempt: round, PRNumber: opts.PRNumber, PRTitle: meta.Title, Session: opts.Session, Getenv: getenv, Now: nowFn,
 		})
 		if criticErr != nil {
 			return fail(fmt.Sprintf("critic round %d failed: %v", round, criticErr))

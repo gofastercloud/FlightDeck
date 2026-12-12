@@ -86,6 +86,7 @@ Hidden Pane & Hook Plumbing:
   git-credential  Git credential helper backed by GitHub App auth
   gh              Run GitHub CLI with GitHub App token injection
   lsp             Navigate code via LSP (def, refs, hover, syms, status)
+  release         Validate and cut SemVer releases (next, check, cut)
 
 Internal Plumbing (bsq internal <cmd>):
   critic   Record or inspect Critic review verdicts
@@ -155,7 +156,7 @@ func topLevelCommands() map[string]cliEntry {
 			return 0
 		}},
 
-		// 8 permanent silent hidden top-level commands
+		// 9 permanent silent hidden top-level commands
 		"dash":   {run: func(ctx cliContext, args []string) int { return runDashCmd(args, ctx.stderr) }},
 		"prs":    {run: func(ctx cliContext, args []string) int { return runPRsCmd(args, ctx.stderr) }},
 		"issues": {run: func(ctx cliContext, args []string) int { return runIssuesCmd(args, ctx.stderr) }},
@@ -167,7 +168,8 @@ func topLevelCommands() map[string]cliEntry {
 		"gh": {run: func(ctx cliContext, args []string) int {
 			return runGHSubcommand(args, ctx.stdin, ctx.stdout, ctx.stderr)
 		}},
-		"lsp": {run: func(ctx cliContext, args []string) int { return runLSPCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"lsp":     {run: func(ctx cliContext, args []string) int { return runLSPCmd(args, ctx.stdout, ctx.stderr, nil) }},
+		"release": {run: func(ctx cliContext, args []string) int { return runReleaseCmd(args, ctx.stdout, ctx.stderr) }},
 
 		// internal command + 5 silent v1.4 compatibility aliases
 		"internal": {run: func(ctx cliContext, args []string) int {
