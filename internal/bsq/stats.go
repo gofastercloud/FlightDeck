@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,18 +76,12 @@ func ParseStatsSince(raw string, now time.Time) (time.Time, string, error) {
 	} else {
 		now = now.UTC()
 	}
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		s = DefaultStatsWindow
-	}
-	lower := strings.ToLower(s)
+	lower := strings.ToLower(cmp.Or(strings.TrimSpace(raw), DefaultStatsWindow))
 	if lower == "all" {
 		return time.Time{}, "all", nil
 	}
-
 	var dur time.Duration
-	if strings.HasSuffix(lower, "d") && len(lower) > 1 {
-		daysStr := strings.TrimSuffix(lower, "d")
+	if daysStr, ok := strings.CutSuffix(lower, "d"); ok && daysStr != "" {
 		days, err := strconv.Atoi(daysStr)
 		if err != nil || days <= 0 {
 			return time.Time{}, "", fmt.Errorf("invalid --since window %q: expected positive duration, Nd, or all", raw)
@@ -266,40 +263,28 @@ func (a *statsAccumulator) addPR(pr StatsPR, since *time.Time) {
 	prKey := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
 	state := strings.ToUpper(strings.TrimSpace(pr.State))
 
-	openedInWindow := inStatsWindow(pr.CreatedAt, since)
-	mergedInWindow := false
-	if pr.MergedAt != nil && !pr.MergedAt.IsZero() {
-		mergedInWindow = inStatsWindow(*pr.MergedAt, since)
-	} else if state == "MERGED" && openedInWindow {
-		mergedInWindow = true
-	}
+	opened := telemetry.InWindow(pr.CreatedAt, since)
+	merged := (pr.MergedAt != nil && !pr.MergedAt.IsZero() && telemetry.InWindow(*pr.MergedAt, since)) ||
+		((pr.MergedAt == nil || pr.MergedAt.IsZero()) && state == "MERGED" && opened)
+	closed := state == "CLOSED" && (pr.MergedAt == nil || pr.MergedAt.IsZero()) &&
+		((pr.ClosedAt != nil && !pr.ClosedAt.IsZero() && telemetry.InWindow(*pr.ClosedAt, since)) ||
+			((pr.ClosedAt == nil || pr.ClosedAt.IsZero()) && opened))
 
-	closedInWindow := false
-	if state == "CLOSED" && (pr.MergedAt == nil || pr.MergedAt.IsZero()) {
-		if pr.ClosedAt != nil && !pr.ClosedAt.IsZero() {
-			closedInWindow = inStatsWindow(*pr.ClosedAt, since)
-		} else if openedInWindow {
-			closedInWindow = true
-		}
-	}
-
-	if !openedInWindow && !mergedInWindow && !closedInWindow {
+	if !opened && !merged && !closed {
 		return
 	}
-
-	if openedInWindow {
+	if opened {
 		a.delivery.PRsOpened++
 	}
-	if mergedInWindow {
+	if merged {
 		if _, seen := a.mergedPRKeys[prKey]; !seen {
 			a.mergedPRKeys[prKey] = struct{}{}
 			a.delivery.PRsMerged++
 		}
 	}
-	if closedInWindow {
+	if closed {
 		a.delivery.PRsClosed++
 	}
-
 	if _, seen := a.prsSeen[prKey]; !seen {
 		a.prsSeen[prKey] = struct{}{}
 		a.delivery.Additions += pr.Additions
@@ -312,21 +297,19 @@ func (a *statsAccumulator) addMergedPRFromLedger(repo string, info ledger.Merged
 	if ts.IsZero() {
 		ts = evTS
 	}
-	if !inStatsWindow(ts, since) {
+	if !telemetry.InWindow(ts, since) {
 		return
 	}
 	prKey := fmt.Sprintf("%s#%d", repo, info.PR)
-	if _, seen := a.mergedPRKeys[prKey]; seen {
-		return
+	if _, seen := a.mergedPRKeys[prKey]; !seen {
+		a.mergedPRKeys[prKey] = struct{}{}
+		a.delivery.PRsMerged++
 	}
-	a.mergedPRKeys[prKey] = struct{}{}
-	a.delivery.PRsMerged++
 }
 
 func (a *statsAccumulator) addVerdict(repo string, v CriticVerdict) {
 	taskKey := fmt.Sprintf("%s::%s", repo, strings.TrimSpace(v.TaskID))
 	a.verdicts[taskKey] = append(a.verdicts[taskKey], v)
-
 	for _, f := range v.BlockingFindings {
 		if strings.EqualFold(strings.TrimSpace(f.Code), FindingLinterFailed) {
 			a.addLinterFinding(f, true)
@@ -338,15 +321,17 @@ func (a *statsAccumulator) addVerdict(repo string, v CriticVerdict) {
 		}
 	}
 	for _, cmd := range v.EvidenceCommands {
-		a.addEvidenceCommand(cmd)
+		c := strings.ToLower(strings.TrimSpace(cmd.Command))
+		if c != "" {
+			a.recordCheck(isLintCommand(c), isTestCommand(c), cmd.ExitCode == 0)
+		}
 	}
 }
 
 func (a *statsAccumulator) addLinterFinding(f BlockingFinding, defaultBlocking bool) {
 	tool := extractToolFromFindingMessage(f.Message)
 	diag := a.codeQuality.ToolDiagnostics[tool]
-	isBlocking := f.Severity == SeverityBlocking || (f.Severity == "" && defaultBlocking)
-	if isBlocking {
+	if f.Severity == SeverityBlocking || (f.Severity == "" && defaultBlocking) {
 		diag.Errors++
 		a.codeQuality.TotalErrors++
 	} else {
@@ -356,19 +341,13 @@ func (a *statsAccumulator) addLinterFinding(f BlockingFinding, defaultBlocking b
 	a.codeQuality.ToolDiagnostics[tool] = diag
 }
 
-func (a *statsAccumulator) addEvidenceCommand(cmd EvidenceCommand) {
-	c := strings.ToLower(strings.TrimSpace(cmd.Command))
-	if c == "" {
-		return
-	}
-	passed := cmd.ExitCode == 0
-	switch {
-	case isLintCommand(c):
+func (a *statsAccumulator) recordCheck(isLint, isTest, passed bool) {
+	if isLint {
 		a.codeQuality.LintRuns++
 		if passed {
 			a.codeQuality.LintPasses++
 		}
-	case isTestCommand(c):
+	} else if isTest {
 		a.codeQuality.TestRuns++
 		if passed {
 			a.codeQuality.TestPasses++
@@ -378,20 +357,8 @@ func (a *statsAccumulator) addEvidenceCommand(cmd EvidenceCommand) {
 
 func (a *statsAccumulator) addOrderCompletion(p ledger.OrderRunPayload) {
 	name := strings.ToLower(strings.TrimSpace(p.OrderName + " " + p.Kind))
-	status := strings.ToLower(strings.TrimSpace(p.Status))
-	passed := status == "ok" || status == "pass" || status == "passed" || status == "success"
-	switch {
-	case strings.Contains(name, "lint"):
-		a.codeQuality.LintRuns++
-		if passed {
-			a.codeQuality.LintPasses++
-		}
-	case strings.Contains(name, "test"):
-		a.codeQuality.TestRuns++
-		if passed {
-			a.codeQuality.TestPasses++
-		}
-	}
+	passed := slices.Contains([]string{"ok", "pass", "passed", "success"}, strings.ToLower(strings.TrimSpace(p.Status)))
+	a.recordCheck(strings.Contains(name, "lint"), strings.Contains(name, "test"), passed)
 }
 
 func (a *statsAccumulator) addUsage(u *ledger.UsageAttribution) {
@@ -420,8 +387,7 @@ func (a *statsAccumulator) finalise() StatsMetrics {
 	var q StatsQuality
 	q.PRsEvaluated = len(a.verdicts)
 	for _, list := range a.verdicts {
-		hasFail := false
-		hasPass := false
+		hasFail, hasPass := false, false
 		for _, v := range list {
 			switch strings.ToUpper(strings.TrimSpace(string(v.Verdict))) {
 			case string(VerdictFail):
@@ -464,13 +430,17 @@ func (a *statsAccumulator) finalise() StatsMetrics {
 	if d.GrossLoC > 0 {
 		tok.TokensPerKLoC = float64(totalTokens) / (float64(d.GrossLoC) / 1000.0)
 	}
+	return StatsMetrics{Delivery: d, Quality: q, CodeQuality: cq, Tokens: tok, LSP: a.lsp}
+}
 
-	return StatsMetrics{
-		Delivery:    d,
-		Quality:     q,
-		CodeQuality: cq,
-		Tokens:      tok,
-		LSP:         a.lsp,
+func statsRollupKey(scope StatsScope, repoLabel, userKey, teamKey string) string {
+	switch scope {
+	case StatsScopeUser:
+		return cmp.Or(strings.TrimSpace(userKey), "local")
+	case StatsScopeTeam:
+		return cmp.Or(strings.TrimSpace(teamKey), "local")
+	default:
+		return repoLabel
 	}
 }
 
@@ -488,11 +458,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	now := nowFn().UTC()
-
-	getenv := deps.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
+	getenv := resolveGetenv(deps.Getenv)
 	resolveRepo := deps.ResolveRepo
 	if resolveRepo == nil {
 		resolveRepo = ResolveGitHubRepo
@@ -506,7 +472,6 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	if err != nil {
 		return StatsReport{}, err
 	}
-
 	sinceTime, window, err := ParseStatsSince(opts.Since, now)
 	if err != nil {
 		return StatsReport{}, err
@@ -515,26 +480,15 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	if !sinceTime.IsZero() {
 		sincePtr = &sinceTime
 	}
-
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
-
+	workdir := cmp.Or(strings.TrimSpace(opts.Workdir), ".")
 	project, err := ResolveProject(opts.Project, workdir, getenv)
 	if err != nil {
 		return StatsReport{}, err
 	}
 
 	report := StatsReport{
-		SchemaVersion: StatsSchemaVersion,
-		Scope:         scope,
-		Window:        window,
-		Since:         sincePtr,
-		Project:       project,
-		Repos:         []string{},
-		GeneratedAt:   now,
-		Rollups:       []StatsRollupRow{},
+		SchemaVersion: StatsSchemaVersion, Scope: scope, Window: window, Since: sincePtr,
+		Project: project, Repos: []string{}, GeneratedAt: now, Rollups: []StatsRollupRow{},
 	}
 
 	targets, warnings, err := resolveStatsTargets(scope, opts.Repo, workdir, project, resolveRepo, discoverFleet)
@@ -542,25 +496,23 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		return StatsReport{}, err
 	}
 	report.Warnings = append(report.Warnings, warnings...)
-
 	repoSet := make(map[string]struct{})
 	for _, t := range targets {
 		if t.Repo != "" {
 			repoSet[t.Repo] = struct{}{}
 		}
 	}
-	for r := range repoSet {
-		report.Repos = append(report.Repos, r)
+	report.Repos = slices.Sorted(maps.Keys(repoSet))
+	if report.Repos == nil {
+		report.Repos = []string{}
 	}
-	sort.Strings(report.Repos)
 
-	noCache := opts.NoCache || deps.NoCache || strings.TrimSpace(getenv("BSQ_STATS_NO_CACHE")) == "1"
 	cacheDir := resolveStatsCacheDir(opts, deps, getenv)
 	cacheTTL := deps.CacheTTL
 	if cacheTTL <= 0 {
 		cacheTTL = DefaultStatsRollupTTL
 	}
-	useRollupCache := !noCache && cacheDir != ""
+	useRollupCache := !opts.NoCache && !deps.NoCache && strings.TrimSpace(getenv("BSQ_STATS_NO_CACHE")) != "1" && cacheDir != ""
 
 	rawFetchPRs := deps.FetchPRs
 	if rawFetchPRs == nil {
@@ -579,10 +531,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 			if err != nil {
 				return nil, err
 			}
-			_ = telemetry.WriteCompactJSONAtomic(cachePath, telemetry.TTLCacheFile[[]StatsPR]{
-				FetchedAt: now,
-				Data:      prs,
-			}, 0o600)
+			_ = telemetry.WriteCompactJSONAtomic(cachePath, telemetry.TTLCacheFile[[]StatsPR]{FetchedAt: now, Data: prs}, 0o600)
 			return prs, nil
 		}
 	}
@@ -595,55 +544,35 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 
 	totalsAcc := newStatsAccumulator()
 	rollups := make(map[string]*statsAccumulator)
-	labels := make(map[string]string)
-
-	brainDir := strings.TrimSpace(deps.BrainDir)
-	if brainDir == "" {
-		brainDir = telemetry.DefaultBrainDir()
-	}
-	claudeDir := strings.TrimSpace(deps.ClaudeDir)
-	if claudeDir == "" {
-		claudeDir = telemetry.DefaultClaudeDir()
-	}
-	scannedWorkdirs := make(map[string]bool)
-
-	ensureRollup := func(key, label string) *statsAccumulator {
-		k := strings.TrimSpace(key)
-		if k == "" {
-			k = "local"
-		}
-		if label == "" {
-			label = k
-		}
+	ensureRollup := func(key string) *statsAccumulator {
+		k := cmp.Or(strings.TrimSpace(key), "local")
 		if acc, ok := rollups[k]; ok {
 			return acc
 		}
 		acc := newStatsAccumulator()
 		rollups[k] = acc
-		labels[k] = label
 		return acc
 	}
 
+	brainDir := cmp.Or(strings.TrimSpace(deps.BrainDir), telemetry.DefaultBrainDir())
+	claudeDir := cmp.Or(strings.TrimSpace(deps.ClaudeDir), telemetry.DefaultClaudeDir())
+	scannedWorkdirs := make(map[string]bool)
+
 	for _, target := range targets {
-		repoLabel := target.Repo
-		if repoLabel == "" && target.Workdir != "" {
-			repoLabel = filepath.Base(target.Workdir)
-		}
-		if repoLabel == "" {
+		repoLabel := cmp.Or(target.Repo, filepath.Base(target.Workdir), "local")
+		if target.Workdir == "" && target.Repo == "" {
 			repoLabel = "local"
 		}
 
 		var prs []StatsPR
 		if strings.Contains(target.Repo, "/") {
-			fetched, fetchErr := fetchPRs(ctx, target.Repo, sincePtr)
-			if fetchErr != nil {
+			if fetched, fetchErr := fetchPRs(ctx, target.Repo, sincePtr); fetchErr != nil {
 				report.Warnings = append(report.Warnings, fmt.Sprintf("github PRs unavailable for %s: %v", target.Repo, fetchErr))
 			} else {
 				prs = fetched
 			}
 		}
 
-		// Read local Critic verdicts and ledger events across workdir + git worktrees.
 		var verdicts []CriticVerdict
 		var events []ledger.Envelope
 		var allWorkdirs []string
@@ -657,238 +586,108 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 				allWorkdirs = append(allWorkdirs, extra...)
 			}
 			verdicts = collectLocalCriticVerdictsForDirs(allWorkdirs, sincePtr)
-			var ledgerWarn string
-			events, ledgerWarn = collectLocalLedgerEventsForDirs(allWorkdirs)
-			if ledgerWarn != "" {
-				report.Warnings = append(report.Warnings, ledgerWarn)
+			var lw string
+			events, lw = collectLocalLedgerEventsForDirs(allWorkdirs)
+			if lw != "" {
+				report.Warnings = append(report.Warnings, lw)
 			}
 		}
 
-		// Deduplicate Critic verdicts from disk + ledger CRITIC_VERDICT events,
-		// then supplement with PR-history signals for PRs lacking local verdicts.
 		verdicts = mergeAndDeduplicateVerdicts(verdicts, events, sincePtr)
 		verdicts = append(verdicts, synthesizePRHistoryVerdicts(prs, verdicts, sincePtr)...)
 
-		// Build session/task/PR -> user/team attribution maps from APPROVAL_RESOLVED events.
-		userByPR := make(map[int]string)
-		teamByPR := make(map[int]string)
-		userBySession := make(map[string]string)
-		teamBySession := make(map[string]string)
-		for _, ev := range events {
-			if ev.Type != ledger.EventApprovalResolved {
-				continue
-			}
-			var ap ledger.ApprovalResolvedPayload
-			if err := json.Unmarshal(ev.Payload, &ap); err != nil {
-				continue
-			}
-			uid := strings.TrimSpace(ap.UserID)
-			tid := resolveTeamKey(ap)
-			if ap.PRNumber > 0 {
-				if uid != "" {
-					userByPR[ap.PRNumber] = uid
-				}
-				if tid != "" {
-					teamByPR[ap.PRNumber] = tid
-				}
-			}
-			if ev.Session != "" {
-				if uid != "" {
-					userBySession[ev.Session] = uid
-				}
-				if tid != "" {
-					teamBySession[ev.Session] = tid
-				}
-			}
-		}
-
-		// Build PR -> author map from fetched PRs for user-scope fallback.
+		userByPR, teamByPR, userBySession, teamBySession := buildApprovalAttributionMaps(events)
 		authorByPR := make(map[int]string)
 		for _, pr := range prs {
 			if pr.Number > 0 && strings.TrimSpace(pr.Author) != "" {
 				authorByPR[pr.Number] = strings.TrimSpace(pr.Author)
 			}
-		}
-
-		// Aggregate PRs into totals and scope rollups.
-		for _, pr := range prs {
 			if pr.Repo == "" {
 				pr.Repo = repoLabel
 			}
 			totalsAcc.addPR(pr, sincePtr)
-			switch scope {
-			case StatsScopeRepo, StatsScopeProject:
-				ensureRollup(repoLabel, repoLabel).addPR(pr, sincePtr)
-			case StatsScopeUser:
-				ukey := strings.TrimSpace(pr.Author)
-				if ukey == "" {
-					ukey = userByPR[pr.Number]
-				}
-				if ukey == "" {
-					ukey = "local"
-				}
-				ensureRollup(ukey, ukey).addPR(pr, sincePtr)
-			case StatsScopeTeam:
-				tkey := teamByPR[pr.Number]
-				if tkey == "" {
-					tkey = "local"
-				}
-				ensureRollup(tkey, tkey).addPR(pr, sincePtr)
-			}
+			ensureRollup(statsRollupKey(scope, repoLabel, cmp.Or(strings.TrimSpace(pr.Author), userByPR[pr.Number]), teamByPR[pr.Number])).addPR(pr, sincePtr)
 		}
 
-		// Aggregate Critic verdicts into totals and scope rollups.
 		for _, v := range verdicts {
 			totalsAcc.addVerdict(repoLabel, v)
 			prNum := extractPRNumberFromTaskID(v.TaskID)
-			switch scope {
-			case StatsScopeRepo, StatsScopeProject:
-				ensureRollup(repoLabel, repoLabel).addVerdict(repoLabel, v)
-			case StatsScopeUser:
-				ukey := ""
-				if prNum > 0 {
-					ukey = authorByPR[prNum]
-					if ukey == "" {
-						ukey = userByPR[prNum]
-					}
-				}
-				if ukey == "" {
-					ukey = "local"
-				}
-				ensureRollup(ukey, ukey).addVerdict(repoLabel, v)
-			case StatsScopeTeam:
-				tkey := ""
-				if prNum > 0 {
-					tkey = teamByPR[prNum]
-				}
-				if tkey == "" {
-					tkey = "local"
-				}
-				ensureRollup(tkey, tkey).addVerdict(repoLabel, v)
-			}
+			ensureRollup(statsRollupKey(scope, repoLabel, cmp.Or(authorByPR[prNum], userByPR[prNum]), teamByPR[prNum])).addVerdict(repoLabel, v)
 		}
 
-		// Aggregate ledger events (PR_MERGED fallback, ORDER_COMPLETED, UsageAttribution).
 		ledgerSessionsWithUsage := make(map[string]bool)
 		for _, ev := range events {
-			if !inStatsWindow(ev.TS, sincePtr) {
+			if !telemetry.InWindow(ev.TS, sincePtr) {
 				continue
 			}
-			ukey := userBySession[ev.Session]
-			if ukey == "" {
-				ukey = "local"
-			}
-			tkey := teamBySession[ev.Session]
-			if tkey == "" {
-				tkey = "local"
-			}
-
-			var targetAcc *statsAccumulator
-			switch scope {
-			case StatsScopeRepo, StatsScopeProject:
-				targetAcc = ensureRollup(repoLabel, repoLabel)
-			case StatsScopeUser:
-				targetAcc = ensureRollup(ukey, ukey)
-			case StatsScopeTeam:
-				targetAcc = ensureRollup(tkey, tkey)
-			}
-
+			targetAcc := ensureRollup(statsRollupKey(scope, repoLabel, userBySession[ev.Session], teamBySession[ev.Session]))
 			if ev.Usage != nil {
 				if sess := strings.TrimSpace(ev.Session); sess != "" {
 					ledgerSessionsWithUsage[sess] = true
 				}
 				totalsAcc.addUsage(ev.Usage)
-				if targetAcc != nil {
-					targetAcc.addUsage(ev.Usage)
-				}
+				targetAcc.addUsage(ev.Usage)
 			}
-
 			switch ev.Type {
 			case ledger.EventPRMerged:
 				var info ledger.MergedPRInfo
-				if err := json.Unmarshal(ev.Payload, &info); err == nil && info.PR > 0 {
+				if json.Unmarshal(ev.Payload, &info) == nil && info.PR > 0 {
 					totalsAcc.addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
-					if scope == StatsScopeUser {
-						if prUser := userByPR[info.PR]; prUser != "" {
-							ensureRollup(prUser, prUser).addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
-						} else if targetAcc != nil {
-							targetAcc.addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
-						}
-					} else if scope == StatsScopeTeam {
-						if prTeam := teamByPR[info.PR]; prTeam != "" {
-							ensureRollup(prTeam, prTeam).addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
-						} else if targetAcc != nil {
-							targetAcc.addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
-						}
-					} else if targetAcc != nil {
-						targetAcc.addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
+					prAcc := targetAcc
+					if scope == StatsScopeUser && userByPR[info.PR] != "" {
+						prAcc = ensureRollup(userByPR[info.PR])
+					} else if scope == StatsScopeTeam && teamByPR[info.PR] != "" {
+						prAcc = ensureRollup(teamByPR[info.PR])
 					}
+					prAcc.addMergedPRFromLedger(repoLabel, info, ev.TS, sincePtr)
 				}
 			case ledger.EventOrderCompleted:
 				var order ledger.OrderRunPayload
-				if err := json.Unmarshal(ev.Payload, &order); err == nil {
+				if json.Unmarshal(ev.Payload, &order) == nil {
 					totalsAcc.addOrderCompletion(order)
-					if targetAcc != nil {
-						targetAcc.addOrderCompletion(order)
-					}
+					targetAcc.addOrderCompletion(order)
 				}
 			case ledger.EventApprovalResolved:
 				if ev.Usage != nil {
-					// Already attributed above, but ensure explicit Principal row exists even if Usage is nil.
 					var ap ledger.ApprovalResolvedPayload
-					if err := json.Unmarshal(ev.Payload, &ap); err == nil {
+					if json.Unmarshal(ev.Payload, &ap) == nil {
 						if scope == StatsScopeUser && strings.TrimSpace(ap.UserID) != "" {
-							ensureRollup(ap.UserID, ap.UserID)
-						}
-						if scope == StatsScopeTeam {
-							tk := resolveTeamKey(ap)
-							ensureRollup(tk, tk)
+							ensureRollup(ap.UserID)
+						} else if scope == StatsScopeTeam {
+							ensureRollup(resolveTeamKey(ap))
 						}
 					}
 				}
 			}
 		}
 
-		// Ensure repo/project scope always has a row for each target repo even if 0 events.
 		if scope == StatsScopeRepo || scope == StatsScopeProject {
-			ensureRollup(repoLabel, repoLabel)
+			ensureRollup(repoLabel)
 		}
 
 		if strings.TrimSpace(target.Workdir) != "" {
-			normWD := telemetry.NormaliseScopePath(target.Workdir)
-			if !scannedWorkdirs[normWD] {
+			if normWD := telemetry.NormaliseScopePath(target.Workdir); !scannedWorkdirs[normWD] {
 				scannedWorkdirs[normWD] = true
 				txRes := telemetry.CollectTranscriptUsage(telemetry.UsageRollupOptions{
-					BrainDir:                brainDir,
-					ClaudeDir:               claudeDir,
-					Workdirs:                allWorkdirs,
-					Since:                   sincePtr,
+					BrainDir: brainDir, ClaudeDir: claudeDir, Workdirs: allWorkdirs, Since: sincePtr,
 					LedgerSessionsWithUsage: ledgerSessionsWithUsage,
 					MinCacheHitPct:          telemetry.ResolveCacheHitMinPct(deps.Getenv),
-					Cache:                   txCache,
-					OnParse:                 deps.OnTranscriptParse,
+					Cache:                   txCache, OnParse: deps.OnTranscriptParse,
 				})
 				report.CacheRegressionAlert = telemetry.PickWorstCacheAlert(report.CacheRegressionAlert, txRes.CacheRegressionAlert)
 				if txRes.InputTokens > 0 || txRes.CachedTokens > 0 || txRes.OutputTokens > 0 || txRes.EstCostMicrosUSD > 0 {
 					txUsage := ledger.UsageAttribution{
-						InputTokens:      txRes.InputTokens,
-						CachedTokens:     txRes.CachedTokens,
-						OutputTokens:     txRes.OutputTokens,
-						EstCostMicrosUSD: txRes.EstCostMicrosUSD,
+						InputTokens: txRes.InputTokens, CachedTokens: txRes.CachedTokens,
+						OutputTokens: txRes.OutputTokens, EstCostMicrosUSD: txRes.EstCostMicrosUSD,
 					}
 					totalsAcc.addUsage(&txUsage)
-					switch scope {
-					case StatsScopeRepo, StatsScopeProject:
-						ensureRollup(repoLabel, repoLabel).addUsage(&txUsage)
-					case StatsScopeUser, StatsScopeTeam:
-						ensureRollup("local", "local").addUsage(&txUsage)
-					}
+					ensureRollup(statsRollupKey(scope, repoLabel, "local", "local")).addUsage(&txUsage)
 				}
 			}
 			if lspSum, lspErr := telemetry.LoadLSPTelemetry(target.Workdir, sincePtr); lspErr == nil && lspSum.TotalCalls > 0 {
 				totalsAcc.addLSPSummary(lspSum)
 				if scope == StatsScopeRepo || scope == StatsScopeProject {
-					ensureRollup(repoLabel, repoLabel).addLSPSummary(lspSum)
+					ensureRollup(repoLabel).addLSPSummary(lspSum)
 				}
 			}
 		}
@@ -896,35 +695,54 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 
 	report.Totals = totalsAcc.finalise()
 	for k, acc := range rollups {
-		report.Rollups = append(report.Rollups, StatsRollupRow{
-			Key:     k,
-			Label:   labels[k],
-			Metrics: acc.finalise(),
-		})
+		report.Rollups = append(report.Rollups, StatsRollupRow{Key: k, Label: k, Metrics: acc.finalise()})
 	}
 	sort.Slice(report.Rollups, func(i, j int) bool {
 		a, b := report.Rollups[i], report.Rollups[j]
-		if a.Metrics.Delivery.PRsMerged != b.Metrics.Delivery.PRsMerged {
-			return a.Metrics.Delivery.PRsMerged > b.Metrics.Delivery.PRsMerged
-		}
 		tokA := a.Metrics.Tokens.InputTokens + a.Metrics.Tokens.CachedTokens + a.Metrics.Tokens.OutputTokens
 		tokB := b.Metrics.Tokens.InputTokens + b.Metrics.Tokens.CachedTokens + b.Metrics.Tokens.OutputTokens
-		if tokA != tokB {
-			return tokA > tokB
-		}
-		return a.Key < b.Key
+		return cmp.Or(cmp.Compare(b.Metrics.Delivery.PRsMerged, a.Metrics.Delivery.PRsMerged), cmp.Compare(tokB, tokA), cmp.Compare(a.Key, b.Key)) < 0
 	})
-
 	return report, nil
+}
+
+func buildApprovalAttributionMaps(events []ledger.Envelope) (userByPR, teamByPR map[int]string, userBySession, teamBySession map[string]string) {
+	userByPR, teamByPR = make(map[int]string), make(map[int]string)
+	userBySession, teamBySession = make(map[string]string), make(map[string]string)
+	for _, ev := range events {
+		if ev.Type != ledger.EventApprovalResolved {
+			continue
+		}
+		var ap ledger.ApprovalResolvedPayload
+		if json.Unmarshal(ev.Payload, &ap) != nil {
+			continue
+		}
+		uid, tid := strings.TrimSpace(ap.UserID), resolveTeamKey(ap)
+		if ap.PRNumber > 0 {
+			if uid != "" {
+				userByPR[ap.PRNumber] = uid
+			}
+			if tid != "" {
+				teamByPR[ap.PRNumber] = tid
+			}
+		}
+		if ev.Session != "" {
+			if uid != "" {
+				userBySession[ev.Session] = uid
+			}
+			if tid != "" {
+				teamBySession[ev.Session] = tid
+			}
+		}
+	}
+	return
 }
 
 func resolveStatsCacheDir(opts StatsOptions, deps *StatsDeps, getenv func(string) string) string {
 	if opts.NoCache || (deps != nil && deps.NoCache) {
 		return ""
 	}
-	if getenv == nil {
-		getenv = os.Getenv
-	}
+	getenv = resolveGetenv(getenv)
 	if strings.TrimSpace(getenv("BSQ_STATS_NO_CACHE")) == "1" {
 		return ""
 	}
@@ -946,10 +764,7 @@ func resolveStatsCacheDir(opts StatsOptions, deps *StatsDeps, getenv func(string
 
 func prRollupCachePath(cacheDir, repo, window string) string {
 	r := strings.ToLower(strings.TrimSpace(repo))
-	w := strings.ToLower(strings.TrimSpace(window))
-	if w == "" {
-		w = "all"
-	}
+	w := cmp.Or(strings.ToLower(strings.TrimSpace(window)), "all")
 	sum := sha256.Sum256([]byte(r + "|" + w))
 	return filepath.Join(cacheDir, "pr-rollups", hex.EncodeToString(sum[:])+".json")
 }
@@ -967,90 +782,67 @@ func resolveTeamKey(ap ledger.ApprovalResolvedPayload) string {
 }
 
 func resolveStatsTargets(
-	scope StatsScope,
-	explicitRepo string,
-	workdir string,
-	project string,
-	resolveRepo func(string) (string, string, error),
-	discoverFleet func(FleetOptions) FleetReport,
+	scope StatsScope, explicitRepo, workdir, project string,
+	resolveRepo func(string) (string, string, error), discoverFleet func(FleetOptions) FleetReport,
 ) ([]statsTarget, []string, error) {
+	resolveWDRepo := func(wd string) string {
+		if owner, name, err := resolveRepo(wd); err == nil {
+			return owner + "/" + name
+		}
+		return ""
+	}
+	if scope != StatsScopeProject {
+		return []statsTarget{{Repo: cmp.Or(strings.TrimSpace(explicitRepo), resolveWDRepo(workdir)), Workdir: workdir}}, nil, nil
+	}
+	if project == "" {
+		return nil, nil, errors.New("--scope project requires a project (--project, BSQ_PROJECT, or .bsq.env)")
+	}
+	fleet := discoverFleet(FleetOptions{Project: project})
 	var warnings []string
+	for _, uh := range fleet.UnreachableHosts {
+		warnings = append(warnings, fmt.Sprintf("fleet host %s unreachable: %s", uh.Host, uh.Error))
+	}
+	warnings = append(warnings, fleet.Warnings...)
 
-	if scope == StatsScopeProject {
-		if project == "" {
-			return nil, nil, errors.New("--scope project requires a project (--project, BSQ_PROJECT, or .bsq.env)")
-		}
-		fleet := discoverFleet(FleetOptions{Project: project})
-		for _, uh := range fleet.UnreachableHosts {
-			warnings = append(warnings, fmt.Sprintf("fleet host %s unreachable: %s", uh.Host, uh.Error))
-		}
-		warnings = append(warnings, fleet.Warnings...)
-
-		var targets []statsTarget
-		seen := make(map[string]struct{})
-		addTarget := func(repo, wd string) {
-			key := repo + "|" + wd
-			if _, ok := seen[key]; ok {
-				return
-			}
+	var targets []statsTarget
+	seen := make(map[string]struct{})
+	addTarget := func(repo, wd string) {
+		key := repo + "|" + wd
+		if _, ok := seen[key]; !ok {
 			seen[key] = struct{}{}
 			targets = append(targets, statsTarget{Repo: repo, Workdir: wd})
 		}
-
-		for _, s := range fleet.Sessions {
-			ws := strings.TrimSpace(s.Workspace)
-			if len(s.Repos) > 0 {
-				for i, r := range s.Repos {
-					wd := ""
-					if i == 0 {
-						wd = ws
-					}
-					addTarget(strings.TrimSpace(r), wd)
-				}
-			} else if ws != "" {
-				repoName := ""
-				if owner, name, err := resolveRepo(ws); err == nil {
-					repoName = owner + "/" + name
-				}
-				addTarget(repoName, ws)
-			}
-		}
-
-		if r := strings.TrimSpace(explicitRepo); r != "" {
-			addTarget(r, workdir)
-		}
-		if len(targets) == 0 {
-			repoName := ""
-			if owner, name, err := resolveRepo(workdir); err == nil {
-				repoName = owner + "/" + name
-			}
-			addTarget(repoName, workdir)
-		}
-		return targets, warnings, nil
 	}
-
-	repoName := strings.TrimSpace(explicitRepo)
-	if repoName == "" {
-		if owner, name, err := resolveRepo(workdir); err == nil {
-			repoName = owner + "/" + name
+	for _, s := range fleet.Sessions {
+		ws := strings.TrimSpace(s.Workspace)
+		if len(s.Repos) > 0 {
+			for i, r := range s.Repos {
+				wd := ""
+				if i == 0 {
+					wd = ws
+				}
+				addTarget(strings.TrimSpace(r), wd)
+			}
+		} else if ws != "" {
+			addTarget(resolveWDRepo(ws), ws)
 		}
 	}
-	return []statsTarget{{Repo: repoName, Workdir: workdir}}, warnings, nil
+	if r := strings.TrimSpace(explicitRepo); r != "" {
+		addTarget(r, workdir)
+	}
+	if len(targets) == 0 {
+		addTarget(resolveWDRepo(workdir), workdir)
+	}
+	return targets, warnings, nil
 }
 
 func defaultFetchStatsPRs(
-	ctx context.Context,
-	fullRepo string,
-	workdir string,
-	since *time.Time,
-	getenv func(string) string,
-	overrideCfg *GHAppConfig,
+	ctx context.Context, fullRepo, workdir string, since *time.Time, getenv func(string) string, overrideCfg *GHAppConfig,
 ) ([]StatsPR, error) {
 	owner, repo, err := splitOwnerRepo(fullRepo)
 	if err != nil {
 		return nil, err
 	}
-
 	if overrideCfg != nil {
 		return fetchStatsPRsViaGHApp(ctx, *overrideCfg, owner, repo, since)
 	}
@@ -1059,65 +851,14 @@ func defaultFetchStatsPRs(
 	} else if ok {
 		return fetchStatsPRsViaGHApp(ctx, cfg, owner, repo, since)
 	}
-
 	return fetchStatsPRsViaGHCLI(ctx, fullRepo, since)
 }
 
 const (
 	statsMaxPRs        = 1000
 	statsDetailWorkers = 8
-	statsGraphQLQuery  = `query($owner: String!, $repo: String!, $cursor: String) {
-  repository(owner: $owner, name: $repo) {
-    pullRequests(first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
-      nodes {
-        number
-        title
-        state
-        additions
-        deletions
-        createdAt
-        updatedAt
-        mergedAt
-        closedAt
-        author {
-          login
-        }
-        reviews(first: 30) {
-          nodes {
-            state
-          }
-        }
-        comments(first: 30) {
-          nodes {
-            body
-          }
-        }
-      }
-    }
-  }
-}`
+	statsGraphQLQuery  = `query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){pullRequests(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor}nodes{number title state additions deletions createdAt updatedAt mergedAt closedAt author{login} reviews(first:30){nodes{state}} comments(first:30){nodes{body}}}}}}`
 )
-
-type statsGraphQLResp struct {
-	Data struct {
-		Repository struct {
-			PullRequests struct {
-				PageInfo struct {
-					HasNextPage bool   `json:"hasNextPage"`
-					EndCursor   string `json:"endCursor"`
-				} `json:"pageInfo"`
-				Nodes []statsGraphQLPRNode `json:"nodes"`
-			} `json:"pullRequests"`
-		} `json:"repository"`
-	} `json:"data"`
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors"`
-}
 
 type statsGraphQLPRNode struct {
 	Number    int        `json:"number"`
@@ -1144,19 +885,24 @@ type statsGraphQLPRNode struct {
 	} `json:"comments"`
 }
 
-func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
-	state := strings.ToUpper(strings.TrimSpace(n.State))
-	if n.MergedAt != nil && !n.MergedAt.IsZero() {
-		state = "MERGED"
+func normaliseStatsPRState(state string, mergedAt *time.Time) string {
+	if mergedAt != nil && !mergedAt.IsZero() {
+		return "MERGED"
 	}
-	author := ""
+	return strings.ToUpper(strings.TrimSpace(state))
+}
+
+func nonZeroTimePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
+	var author string
 	if n.Author != nil {
 		author = n.Author.Login
-	}
-	var updatedAt *time.Time
-	if !n.UpdatedAt.IsZero() {
-		t := n.UpdatedAt
-		updatedAt = &t
 	}
 	changesRequested := 0
 	for _, rev := range n.Reviews.Nodes {
@@ -1179,39 +925,23 @@ func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
 		}
 	}
 	return StatsPR{
-		Repo:            fullRepo,
-		Number:          n.Number,
-		Title:           n.Title,
-		Author:          author,
-		State:           state,
-		Additions:       n.Additions,
-		Deletions:       n.Deletions,
-		CreatedAt:       n.CreatedAt,
-		UpdatedAt:       updatedAt,
-		MergedAt:        n.MergedAt,
-		ClosedAt:        n.ClosedAt,
-		ChangesRequests: changesRequested,
-		ApprovedByCTO:   approvedByCTO,
-		CriticComments:  criticComments,
+		Repo: fullRepo, Number: n.Number, Title: n.Title, Author: author, State: normaliseStatsPRState(n.State, n.MergedAt),
+		Additions: n.Additions, Deletions: n.Deletions, CreatedAt: n.CreatedAt, UpdatedAt: nonZeroTimePtr(n.UpdatedAt),
+		MergedAt: n.MergedAt, ClosedAt: n.ClosedAt, ChangesRequests: changesRequested,
+		ApprovedByCTO: approvedByCTO, CriticComments: criticComments,
 	}
 }
 
 func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo string, since *time.Time) ([]StatsPR, error) {
-	base := strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/")
-	if base == "" {
-		base = defaultGHAPIBaseURL
-	}
+	base := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), defaultGHAPIBaseURL)
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	ts := NewGHAppTokenSource(cfg)
-	tokens := ts.For("cos", repo)
-
+	tokens := NewGHAppTokenSource(cfg).For("cos", repo)
 	if prs, err := fetchStatsPRsViaGraphQLHTTP(ctx, httpClient, tokens, base, owner, repo, since); err == nil {
 		return prs, nil
 	}
-
 	return fetchStatsPRsViaRESTCached(ctx, httpClient, tokens, base, owner, repo, since)
 }
 
@@ -1223,24 +953,39 @@ func paginateStatsGraphQL(fullRepo string, since *time.Time, fetchPage func(curs
 		if err != nil {
 			return nil, err
 		}
-		var gqlResp statsGraphQLResp
-		if err := json.Unmarshal(raw, &gqlResp); err != nil {
+		var resp struct {
+			Data struct {
+				Repository struct {
+					PullRequests struct {
+						PageInfo struct {
+							HasNextPage bool   `json:"hasNextPage"`
+							EndCursor   string `json:"endCursor"`
+						} `json:"pageInfo"`
+						Nodes []statsGraphQLPRNode `json:"nodes"`
+					} `json:"pullRequests"`
+				} `json:"repository"`
+			} `json:"data"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal(raw, &resp); err != nil {
 			return nil, err
 		}
-		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
-			return nil, errors.New(gqlResp.Errors[0].Message)
+		prs := resp.Data.Repository.PullRequests
+		if len(resp.Errors) > 0 && len(prs.Nodes) == 0 {
+			return nil, errors.New(resp.Errors[0].Message)
 		}
-		if len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 && !bytes.Contains(raw, []byte(`"pullRequests"`)) {
-			return nil, errors.New("unexpected non-graphql response")
-		}
-		nodes := gqlResp.Data.Repository.PullRequests.Nodes
-		if len(nodes) == 0 {
+		if len(prs.Nodes) == 0 {
+			if !bytes.Contains(raw, []byte(`"pullRequests"`)) {
+				return nil, errors.New("unexpected non-graphql response")
+			}
 			break
 		}
-		reachedOlderThanSince := false
-		for _, n := range nodes {
+		older := false
+		for _, n := range prs.Nodes {
 			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
-				reachedOlderThanSince = true
+				older = true
 				continue
 			}
 			out = append(out, convertGraphQLPRNode(fullRepo, n))
@@ -1248,21 +993,16 @@ func paginateStatsGraphQL(fullRepo string, since *time.Time, fetchPage func(curs
 				break
 			}
 		}
-		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
-		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
+		if older || !prs.PageInfo.HasNextPage || strings.TrimSpace(prs.PageInfo.EndCursor) == "" {
 			break
 		}
-		cursor = pageInfo.EndCursor
+		cursor = prs.PageInfo.EndCursor
 	}
 	return out, nil
 }
 
 func fetchStatsPRsViaGraphQLHTTP(
-	ctx context.Context,
-	client *http.Client,
-	tokens TokenProvider,
-	base, owner, repo string,
-	since *time.Time,
+	ctx context.Context, client *http.Client, tokens TokenProvider, base, owner, repo string, since *time.Time,
 ) ([]StatsPR, error) {
 	return paginateStatsGraphQL(owner+"/"+repo, since, func(cursor string) ([]byte, error) {
 		vars := map[string]any{"owner": owner, "repo": repo, "cursor": nil}
@@ -1285,15 +1025,14 @@ func fetchStatsPRsViaGraphQLHTTP(
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", ghClientUserAgent)
-
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-		resp.Body.Close()
-		if readErr != nil {
-			return nil, readErr
+		defer resp.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
+		if err != nil {
+			return nil, err
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("graphql HTTP %d", resp.StatusCode)
@@ -1303,15 +1042,10 @@ func fetchStatsPRsViaGraphQLHTTP(
 }
 
 func fetchStatsPRsViaRESTCached(
-	ctx context.Context,
-	httpClient *http.Client,
-	tokens TokenProvider,
-	base, owner, repo string,
-	since *time.Time,
+	ctx context.Context, httpClient *http.Client, tokens TokenProvider, base, owner, repo string, since *time.Time,
 ) ([]StatsPR, error) {
 	ghClient := NewGHClient(base, tokens, httpClient)
 	fullRepo := owner + "/" + repo
-
 	type rawPR struct {
 		Number    int        `json:"number"`
 		Title     string     `json:"title"`
@@ -1329,7 +1063,6 @@ func fetchStatsPRsViaRESTCached(
 
 	var out []StatsPR
 	var needDetailIdx []int
-
 	for page := 1; len(out) < statsMaxPRs; page++ {
 		listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=all&sort=updated&direction=desc&per_page=100&page=%d",
 			url.PathEscape(owner), url.PathEscape(repo), page)
@@ -1340,36 +1073,19 @@ func fetchStatsPRsViaRESTCached(
 		if len(rawList) == 0 {
 			break
 		}
-
-		reachedOlderThanSince := false
+		older := false
 		for _, r := range rawList {
 			if since != nil && !r.UpdatedAt.IsZero() && r.UpdatedAt.Before(*since) && r.CreatedAt.Before(*since) {
-				reachedOlderThanSince = true
+				older = true
 				continue
 			}
-			prState := strings.ToUpper(strings.TrimSpace(r.State))
-			if r.MergedAt != nil && !r.MergedAt.IsZero() {
-				prState = "MERGED"
-			}
-			var updatedAt *time.Time
-			if !r.UpdatedAt.IsZero() {
-				t := r.UpdatedAt
-				updatedAt = &t
-			}
 			item := StatsPR{
-				Repo:      fullRepo,
-				Number:    r.Number,
-				Title:     r.Title,
-				Author:    r.User.Login,
-				State:     prState,
-				CreatedAt: r.CreatedAt,
-				UpdatedAt: updatedAt,
-				MergedAt:  r.MergedAt,
-				ClosedAt:  r.ClosedAt,
+				Repo: fullRepo, Number: r.Number, Title: r.Title, Author: r.User.Login,
+				State: normaliseStatsPRState(r.State, r.MergedAt), CreatedAt: r.CreatedAt,
+				UpdatedAt: nonZeroTimePtr(r.UpdatedAt), MergedAt: r.MergedAt, ClosedAt: r.ClosedAt,
 			}
 			if r.Additions != nil && r.Deletions != nil {
-				item.Additions = *r.Additions
-				item.Deletions = *r.Deletions
+				item.Additions, item.Deletions = *r.Additions, *r.Deletions
 			} else {
 				needDetailIdx = append(needDetailIdx, len(out))
 			}
@@ -1378,50 +1094,46 @@ func fetchStatsPRsViaRESTCached(
 				break
 			}
 		}
-		if reachedOlderThanSince || len(rawList) < 100 {
+		if older || len(rawList) < 100 {
 			break
 		}
 	}
 
 	if len(needDetailIdx) > 0 {
-		workers := statsDetailWorkers
-		if len(needDetailIdx) < workers {
-			workers = len(needDetailIdx)
-		}
+		workers := min(statsDetailWorkers, len(needDetailIdx))
 		jobs := make(chan int, len(needDetailIdx))
 		for _, idx := range needDetailIdx {
 			jobs <- idx
 		}
 		close(jobs)
-
 		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
+		for range workers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
 					detailPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), out[idx].Number)
-					var detail struct {
-						Additions int `json:"additions"`
-						Deletions int `json:"deletions"`
-					}
-					if err := ghClient.doJSON(ctx, http.MethodGet, detailPath, nil, &detail); err == nil {
-						out[idx].Additions = detail.Additions
-						out[idx].Deletions = detail.Deletions
+					var d struct{ Additions, Deletions int }
+					if ghClient.doJSON(ctx, http.MethodGet, detailPath, nil, &d) == nil {
+						out[idx].Additions, out[idx].Deletions = d.Additions, d.Deletions
 					}
 				}
 			}()
 		}
 		wg.Wait()
 	}
-
 	return out, nil
 }
 
 func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Time) ([]StatsPR, error) {
-	owner, repo, err := splitOwnerRepo(fullRepo)
-	if err == nil {
-		if prs, gqlErr := fetchStatsPRsViaGHCLIGraphQL(ctx, fullRepo, owner, repo, since); gqlErr == nil {
+	if owner, repo, err := splitOwnerRepo(fullRepo); err == nil {
+		if prs, gqlErr := paginateStatsGraphQL(fullRepo, since, func(cursor string) ([]byte, error) {
+			args := []string{"api", "graphql", "-f", "query=" + statsGraphQLQuery, "-F", "owner=" + owner, "-F", "repo=" + repo}
+			if cursor != "" {
+				args = append(args, "-F", "cursor="+cursor)
+			}
+			return RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
+		}); gqlErr == nil {
 			return prs, nil
 		}
 	}
@@ -1430,11 +1142,8 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Tim
 		"pr", "list", "-R", fullRepo, "--state", "all", "--limit", "500",
 		"--json", "number,title,additions,deletions,author,state,createdAt,updatedAt,mergedAt,closedAt",
 	)
-	if err != nil {
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
 		return nil, err
-	}
-	if len(strings.TrimSpace(string(out))) == 0 {
-		return nil, nil
 	}
 	var raw []struct {
 		Number    int        `json:"number"`
@@ -1455,97 +1164,50 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Tim
 	}
 	prs := make([]StatsPR, 0, len(raw))
 	for _, r := range raw {
-		state := strings.ToUpper(strings.TrimSpace(r.State))
-		if r.MergedAt != nil && !r.MergedAt.IsZero() {
-			state = "MERGED"
-		}
 		prs = append(prs, StatsPR{
-			Repo:      fullRepo,
-			Number:    r.Number,
-			Title:     r.Title,
-			Author:    r.Author.Login,
-			State:     state,
-			Additions: r.Additions,
-			Deletions: r.Deletions,
-			CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt,
-			MergedAt:  r.MergedAt,
-			ClosedAt:  r.ClosedAt,
+			Repo: fullRepo, Number: r.Number, Title: r.Title, Author: r.Author.Login,
+			State: normaliseStatsPRState(r.State, r.MergedAt), Additions: r.Additions, Deletions: r.Deletions,
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, MergedAt: r.MergedAt, ClosedAt: r.ClosedAt,
 		})
 	}
 	return prs, nil
 }
 
-func fetchStatsPRsViaGHCLIGraphQL(ctx context.Context, fullRepo, owner, repo string, since *time.Time) ([]StatsPR, error) {
-	return paginateStatsGraphQL(fullRepo, since, func(cursor string) ([]byte, error) {
-		args := []string{
-			"api", "graphql",
-			"-f", "query=" + statsGraphQLQuery,
-			"-F", "owner=" + owner,
-			"-F", "repo=" + repo,
-		}
-		if cursor != "" {
-			args = append(args, "-F", "cursor="+cursor)
-		}
-		return RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
-	})
-}
-
-func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdict {
-	return collectLocalCriticVerdictsForDirs([]string{workdir}, since)
-}
-
 func collectLocalCriticVerdictsForDirs(workdirs []string, since *time.Time) []CriticVerdict {
 	var out []CriticVerdict
-	seenFiles := make(map[string]struct{})
+	seen := make(map[string]struct{})
 	for _, wd := range workdirs {
 		if strings.TrimSpace(wd) == "" {
 			continue
 		}
-		verdictsDir := filepath.Join(wd, ".bsq", "verdicts")
-		entries, err := os.ReadDir(verdictsDir)
+		dir := filepath.Join(wd, ".bsq", "verdicts")
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 				continue
 			}
-			fullPath := filepath.Join(verdictsDir, entry.Name())
-			if _, ok := seenFiles[fullPath]; ok {
+			p := filepath.Join(dir, e.Name())
+			if _, ok := seen[p]; ok {
 				continue
 			}
-			seenFiles[fullPath] = struct{}{}
-			data, err := os.ReadFile(fullPath)
-			if err != nil {
-				continue
-			}
+			seen[p] = struct{}{}
 			var v CriticVerdict
-			if err := json.Unmarshal(data, &v); err != nil {
-				continue
+			if data, err := os.ReadFile(p); err == nil && json.Unmarshal(data, &v) == nil &&
+				v.TaskID != "" && v.Verdict != "" && (v.CreatedAt.IsZero() || telemetry.InWindow(v.CreatedAt, since)) {
+				out = append(out, v)
 			}
-			if v.TaskID == "" || v.Verdict == "" {
-				continue
-			}
-			if !v.CreatedAt.IsZero() && !inStatsWindow(v.CreatedAt, since) {
-				continue
-			}
-			out = append(out, v)
 		}
 	}
 	return out
 }
 
-func collectLocalLedgerEvents(workdir string) ([]ledger.Envelope, string) {
-	return collectLocalLedgerEventsForDirs([]string{workdir})
-}
-
 func collectLocalLedgerEventsForDirs(workdirs []string) ([]ledger.Envelope, string) {
 	var all []ledger.Envelope
-	seen := make(map[string]struct{})
-	seenDirs := make(map[string]struct{})
+	seen, seenDirs := make(map[string]struct{}), make(map[string]struct{})
 	var warn string
-
 	for _, wd := range workdirs {
 		if strings.TrimSpace(wd) == "" {
 			continue
@@ -1555,8 +1217,7 @@ func collectLocalLedgerEventsForDirs(workdirs []string) ([]ledger.Envelope, stri
 			continue
 		}
 		seenDirs[stateDir] = struct{}{}
-		ledgerFile := filepath.Join(stateDir, "ledger.jsonl")
-		if _, err := os.Stat(ledgerFile); err != nil {
+		if _, err := os.Stat(filepath.Join(stateDir, "ledger.jsonl")); err != nil {
 			continue
 		}
 		store, _, err := ledger.Open(ledger.Options{Dir: stateDir})
@@ -1572,92 +1233,57 @@ func collectLocalLedgerEventsForDirs(workdirs []string) ([]ledger.Envelope, stri
 		}
 		for _, ev := range envs {
 			key := fmt.Sprintf("%s|%d|%s|%s", stateDir, ev.Seq, ev.TS.UTC().Format(time.RFC3339Nano), ev.Type)
-			if _, ok := seen[key]; ok {
-				continue
+			if _, ok := seen[key]; !ok {
+				seen[key] = struct{}{}
+				all = append(all, ev)
 			}
-			seen[key] = struct{}{}
-			all = append(all, ev)
 		}
 	}
 	return all, warn
 }
 
 func synthesizePRHistoryVerdicts(prs []StatsPR, existing []CriticVerdict, since *time.Time) []CriticVerdict {
-	coveredPRs := make(map[int]bool)
+	covered := make(map[int]bool)
 	for _, v := range existing {
 		if n := extractPRNumberFromTaskID(v.TaskID); n > 0 {
-			coveredPRs[n] = true
+			covered[n] = true
 		}
 	}
-
 	var out []CriticVerdict
 	for _, pr := range prs {
-		if pr.Number <= 0 || coveredPRs[pr.Number] {
+		inWin := telemetry.InWindow(pr.CreatedAt, since) ||
+			(pr.MergedAt != nil && telemetry.InWindow(*pr.MergedAt, since)) ||
+			(pr.ClosedAt != nil && telemetry.InWindow(*pr.ClosedAt, since))
+		if pr.Number <= 0 || covered[pr.Number] || !inWin {
 			continue
 		}
-		inWin := inStatsWindow(pr.CreatedAt, since)
-		if !inWin && pr.MergedAt != nil && !pr.MergedAt.IsZero() {
-			inWin = inStatsWindow(*pr.MergedAt, since)
-		}
-		if !inWin && pr.ClosedAt != nil && !pr.ClosedAt.IsZero() {
-			inWin = inStatsWindow(*pr.ClosedAt, since)
-		}
-		if !inWin {
-			continue
-		}
-
-		taskID := fmt.Sprintf("pr-%d", pr.Number)
-		attempt := 1
-		parsedComment := false
+		taskID, attempt, parsedComment := fmt.Sprintf("pr-%d", pr.Number), 1, false
 		for _, body := range pr.CriticComments {
 			upper := strings.ToUpper(body)
 			if !strings.Contains(upper, "[CRITIC_VERDICT]") {
 				continue
 			}
 			var status CriticVerdictStatus
-			switch {
-			case strings.Contains(upper, "FAIL"):
+			if strings.Contains(upper, "FAIL") {
 				status = VerdictFail
-			case strings.Contains(upper, "PASS"):
+			} else if strings.Contains(upper, "PASS") {
 				status = VerdictPass
 			}
 			if status != "" {
-				out = append(out, CriticVerdict{
-					SchemaVersion: VerdictSchemaVersion,
-					TaskID:        taskID,
-					Verdict:       status,
-					Attempt:       attempt,
-					CreatedAt:     pr.CreatedAt,
-				})
+				out = append(out, CriticVerdict{SchemaVersion: VerdictSchemaVersion, TaskID: taskID, Verdict: status, Attempt: attempt, CreatedAt: pr.CreatedAt})
 				attempt++
 				parsedComment = true
 			}
 		}
-		if parsedComment {
+		if parsedComment || (pr.ChangesRequests == 0 && !pr.ApprovedByCTO) {
 			continue
 		}
-
-		if pr.ChangesRequests == 0 && !pr.ApprovedByCTO {
-			continue
-		}
-		for i := 0; i < pr.ChangesRequests; i++ {
-			out = append(out, CriticVerdict{
-				SchemaVersion: VerdictSchemaVersion,
-				TaskID:        taskID,
-				Verdict:       VerdictFail,
-				Attempt:       attempt,
-				CreatedAt:     pr.CreatedAt,
-			})
+		for range pr.ChangesRequests {
+			out = append(out, CriticVerdict{SchemaVersion: VerdictSchemaVersion, TaskID: taskID, Verdict: VerdictFail, Attempt: attempt, CreatedAt: pr.CreatedAt})
 			attempt++
 		}
 		if pr.ApprovedByCTO || (pr.ChangesRequests > 0 && strings.EqualFold(strings.TrimSpace(pr.State), "MERGED")) {
-			out = append(out, CriticVerdict{
-				SchemaVersion: VerdictSchemaVersion,
-				TaskID:        taskID,
-				Verdict:       VerdictPass,
-				Attempt:       attempt,
-				CreatedAt:     pr.CreatedAt,
-			})
+			out = append(out, CriticVerdict{SchemaVersion: VerdictSchemaVersion, TaskID: taskID, Verdict: VerdictPass, Attempt: attempt, CreatedAt: pr.CreatedAt})
 		}
 	}
 	return out
@@ -1666,57 +1292,31 @@ func synthesizePRHistoryVerdicts(prs []StatsPR, existing []CriticVerdict, since 
 func mergeAndDeduplicateVerdicts(disk []CriticVerdict, events []ledger.Envelope, since *time.Time) []CriticVerdict {
 	seen := make(map[string]struct{})
 	var out []CriticVerdict
-
 	add := func(v CriticVerdict, fallbackTS time.Time) {
-		ts := v.CreatedAt
-		if ts.IsZero() {
-			ts = fallbackTS
-		}
-		if !ts.IsZero() && !inStatsWindow(ts, since) {
+		ts := cmp.Or(v.CreatedAt, fallbackTS)
+		if !ts.IsZero() && !telemetry.InWindow(ts, since) {
 			return
 		}
 		key := fmt.Sprintf("%s|%d|%s|%s", strings.TrimSpace(v.TaskID), v.Attempt, strings.TrimSpace(v.DiffSHA), strings.TrimSpace(string(v.Verdict)))
-		if _, ok := seen[key]; ok {
-			return
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			out = append(out, v)
 		}
-		seen[key] = struct{}{}
-		out = append(out, v)
 	}
-
 	for _, v := range disk {
 		add(v, time.Time{})
 	}
 	for _, ev := range events {
-		if ev.Type != ledger.EventCriticVerdict {
-			continue
-		}
 		var v CriticVerdict
-		if err := json.Unmarshal(ev.Payload, &v); err != nil {
-			continue
+		if ev.Type == ledger.EventCriticVerdict && json.Unmarshal(ev.Payload, &v) == nil && v.TaskID != "" && v.Verdict != "" {
+			add(v, ev.TS)
 		}
-		if v.TaskID == "" || v.Verdict == "" {
-			continue
-		}
-		add(v, ev.TS)
 	}
 	return out
 }
 
-func inStatsWindow(ts time.Time, since *time.Time) bool {
-	if since == nil || since.IsZero() {
-		return true
-	}
-	if ts.IsZero() {
-		return false
-	}
-	return !ts.Before(*since)
-}
-
 func extractPRNumberFromTaskID(taskID string) int {
 	s := strings.TrimSpace(taskID)
-	if s == "" {
-		return 0
-	}
 	lower := strings.ToLower(s)
 	for _, prefix := range []string{"pr-", "pr#", "#"} {
 		if strings.HasPrefix(lower, prefix) {
@@ -1725,7 +1325,7 @@ func extractPRNumberFromTaskID(taskID string) int {
 			}
 		}
 	}
-	if idx := strings.LastIndex(s, "#"); idx >= 0 && idx+1 < len(s) {
+	if idx := strings.LastIndex(s, "#"); idx >= 0 {
 		if n, err := strconv.Atoi(strings.TrimSpace(s[idx+1:])); err == nil && n > 0 {
 			return n
 		}
@@ -1740,10 +1340,7 @@ func extractToolFromFindingMessage(msg string) string {
 	s := strings.TrimSpace(msg)
 	if strings.HasPrefix(s, "[") {
 		if idx := strings.Index(s, "]"); idx > 1 {
-			inner := s[1:idx]
-			if colon := strings.Index(inner, ":"); colon > 0 {
-				inner = inner[:colon]
-			}
+			inner, _, _ := strings.Cut(s[1:idx], ":")
 			if trimmed := strings.TrimSpace(inner); trimmed != "" {
 				return trimmed
 			}
@@ -1753,108 +1350,81 @@ func extractToolFromFindingMessage(msg string) string {
 }
 
 func isLintCommand(cmd string) bool {
-	for _, kw := range []string{"gofmt", "ruff", "eslint", "tsc", "mypy", "pyright", "golangci-lint", "shellcheck", "biome", "prettier", "flake8", "lint", "go vet"} {
-		if strings.Contains(cmd, kw) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]string{"gofmt", "ruff", "eslint", "tsc", "mypy", "pyright", "golangci-lint", "shellcheck", "biome", "prettier", "flake8", "lint", "go vet"}, func(kw string) bool {
+		return strings.Contains(cmd, kw)
+	})
 }
 
 func isTestCommand(cmd string) bool {
-	for _, kw := range []string{"go test", "pytest", "npm test", "vitest", "jest", "cargo test", "unittest", "test.sh", "bsq tests"} {
-		if strings.Contains(cmd, kw) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc([]string{"go test", "pytest", "npm test", "vitest", "jest", "cargo test", "unittest", "test.sh", "bsq tests"}, func(kw string) bool {
+		return strings.Contains(cmd, kw)
+	})
 }
 
 // FormatStatsText renders a StatsReport as terse, scannable aligned terminal tables.
 func FormatStatsText(r StatsReport) string {
 	var b strings.Builder
-
-	header := fmt.Sprintf("bsq stats  scope=%s  window=%s", r.Scope, r.Window)
+	fmt.Fprintf(&b, "bsq stats  scope=%s  window=%s", r.Scope, r.Window)
 	if r.Project != "" {
-		header += fmt.Sprintf("  project=%s", r.Project)
+		fmt.Fprintf(&b, "  project=%s", r.Project)
 	}
 	if len(r.Repos) > 0 {
-		header += fmt.Sprintf("  repos=%s", strings.Join(r.Repos, ","))
+		fmt.Fprintf(&b, "  repos=%s", strings.Join(r.Repos, ","))
 	}
-	b.WriteString(header + "\n")
-	b.WriteString(strings.Repeat("-", 72) + "\n")
+	b.WriteString("\n" + strings.Repeat("-", 72) + "\n")
 
 	t := r.Totals
-	b.WriteString(fmt.Sprintf("Delivery:      opened=%d  merged=%d  closed=%d  +%d/-%d (net %+d, gross %d LoC)\n",
+	fmt.Fprintf(&b, "Delivery:      opened=%d  merged=%d  closed=%d  +%d/-%d (net %+d, gross %d LoC)\n",
 		t.Delivery.PRsOpened, t.Delivery.PRsMerged, t.Delivery.PRsClosed,
-		t.Delivery.Additions, t.Delivery.Deletions, t.Delivery.NetLoC, t.Delivery.GrossLoC))
-
-	b.WriteString(fmt.Sprintf("Quality:       evaluated=%d  rejected=%d  bounces=%d  first-pass=%d (%.0f%%)\n",
+		t.Delivery.Additions, t.Delivery.Deletions, t.Delivery.NetLoC, t.Delivery.GrossLoC)
+	fmt.Fprintf(&b, "Quality:       evaluated=%d  rejected=%d  bounces=%d  first-pass=%d (%.0f%%)\n",
 		t.Quality.PRsEvaluated, t.Quality.PRsRejected, t.Quality.CriticRounds,
-		t.Quality.FirstPassApproved, t.Quality.FirstPassApprovalRate*100))
-
-	b.WriteString(fmt.Sprintf("Code Quality:  errors=%d  warnings=%d  lint=%d/%d (%.0f%%)  tests=%d/%d (%.0f%%)\n",
+		t.Quality.FirstPassApproved, t.Quality.FirstPassApprovalRate*100)
+	fmt.Fprintf(&b, "Code Quality:  errors=%d  warnings=%d  lint=%d/%d (%.0f%%)  tests=%d/%d (%.0f%%)\n",
 		t.CodeQuality.TotalErrors, t.CodeQuality.TotalWarnings,
 		t.CodeQuality.LintPasses, t.CodeQuality.LintRuns, t.CodeQuality.LintPassRate*100,
-		t.CodeQuality.TestPasses, t.CodeQuality.TestRuns, t.CodeQuality.TestPassRate*100))
+		t.CodeQuality.TestPasses, t.CodeQuality.TestRuns, t.CodeQuality.TestPassRate*100)
 
 	if len(t.CodeQuality.ToolDiagnostics) > 0 {
-		tools := make([]string, 0, len(t.CodeQuality.ToolDiagnostics))
-		for k := range t.CodeQuality.ToolDiagnostics {
-			tools = append(tools, k)
-		}
-		sort.Strings(tools)
 		var parts []string
-		for _, tool := range tools {
+		for _, tool := range slices.Sorted(maps.Keys(t.CodeQuality.ToolDiagnostics)) {
 			dc := t.CodeQuality.ToolDiagnostics[tool]
 			parts = append(parts, fmt.Sprintf("%s(%de/%dw)", tool, dc.Errors, dc.Warnings))
 		}
-		b.WriteString(fmt.Sprintf("  Tools:       %s\n", strings.Join(parts, "  ")))
+		fmt.Fprintf(&b, "  Tools:       %s\n", strings.Join(parts, "  "))
 	}
 
-	b.WriteString(fmt.Sprintf("Tokens:        in=%d  cached=%d (%.0f%%)  out=%d  cost=$%.4f  tok/PR=%.0f  tok/kLoC=%.0f\n",
+	fmt.Fprintf(&b, "Tokens:        in=%d  cached=%d (%.0f%%)  out=%d  cost=$%.4f  tok/PR=%.0f  tok/kLoC=%.0f\n",
 		t.Tokens.InputTokens, t.Tokens.CachedTokens, t.Tokens.CacheHitRate*100,
-		t.Tokens.OutputTokens, t.Tokens.EstCostUSD,
-		t.Tokens.TokensPerMergedPR, t.Tokens.TokensPerKLoC))
+		t.Tokens.OutputTokens, t.Tokens.EstCostUSD, t.Tokens.TokensPerMergedPR, t.Tokens.TokensPerKLoC)
 
 	if r.CacheRegressionAlert != nil {
+		agent := ""
 		if r.CacheRegressionAlert.Agent != "" {
-			b.WriteString(fmt.Sprintf("Cache Alert:   REGRESSION (%s): %s\n", r.CacheRegressionAlert.Agent, r.CacheRegressionAlert.Reason))
-		} else {
-			b.WriteString(fmt.Sprintf("Cache Alert:   REGRESSION: %s\n", r.CacheRegressionAlert.Reason))
+			agent = " (" + r.CacheRegressionAlert.Agent + ")"
 		}
+		fmt.Fprintf(&b, "Cache Alert:   REGRESSION%s: %s\n", agent, r.CacheRegressionAlert.Reason)
 	}
-
 	if t.LSP.Calls > 0 {
-		b.WriteString(fmt.Sprintf("LSP:           calls=%d  hits=%d  daemon=%d  saved_calls=%d  saved_tok=%d\n",
-			t.LSP.Calls, t.LSP.Hits, t.LSP.DaemonCalls, t.LSP.EstToolCallsSaved, t.LSP.EstTokensSaved))
+		fmt.Fprintf(&b, "LSP:           calls=%d  hits=%d  daemon=%d  saved_calls=%d  saved_tok=%d\n",
+			t.LSP.Calls, t.LSP.Hits, t.LSP.DaemonCalls, t.LSP.EstToolCallsSaved, t.LSP.EstTokensSaved)
 	}
-
 	if len(r.Rollups) > 0 {
-		b.WriteString("\nRollups:\n")
-		b.WriteString(fmt.Sprintf("  %-26s %6s %6s %9s %7s %8s %9s\n",
-			"KEY", "MERGED", "OPENED", "NET_LOC", "BOUNCES", "TOKENS", "COST_USD"))
+		fmt.Fprintf(&b, "\nRollups:\n  %-26s %6s %6s %9s %7s %8s %9s\n",
+			"KEY", "MERGED", "OPENED", "NET_LOC", "BOUNCES", "TOKENS", "COST_USD")
 		for _, row := range r.Rollups {
 			tok := row.Metrics.Tokens.InputTokens + row.Metrics.Tokens.CachedTokens + row.Metrics.Tokens.OutputTokens
-			b.WriteString(fmt.Sprintf("  %-26s %6d %6d %+9d %7d %8d %9.4f\n",
-				truncateStatsLabel(row.Label, 26),
-				row.Metrics.Delivery.PRsMerged,
-				row.Metrics.Delivery.PRsOpened,
-				row.Metrics.Delivery.NetLoC,
-				row.Metrics.Quality.CriticRounds,
-				tok,
-				row.Metrics.Tokens.EstCostUSD,
-			))
+			fmt.Fprintf(&b, "  %-26s %6d %6d %+9d %7d %8d %9.4f\n",
+				truncateStatsLabel(row.Label, 26), row.Metrics.Delivery.PRsMerged, row.Metrics.Delivery.PRsOpened,
+				row.Metrics.Delivery.NetLoC, row.Metrics.Quality.CriticRounds, tok, row.Metrics.Tokens.EstCostUSD)
 		}
 	}
-
 	if len(r.Warnings) > 0 {
 		b.WriteString("\nWarnings:\n")
 		for _, w := range r.Warnings {
 			b.WriteString("  - " + w + "\n")
 		}
 	}
-
 	return b.String()
 }
 
