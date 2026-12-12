@@ -379,7 +379,6 @@ func evalRegexRule(vc *verifierContext, rule VerifierRule, sev VerifierSeverity)
 					}
 				}
 				foundAny = true
-				matchCount++
 
 				tok := unit[loc[0]:loc[1]]
 				for g := len(loc) - 2; g >= 2; g -= 2 {
@@ -398,6 +397,7 @@ func evalRegexRule(vc *verifierContext, rule VerifierRule, sev VerifierSeverity)
 						continue
 					}
 				}
+				matchCount++
 
 				if len(lastForbid) > 0 {
 					lastVal, lastLine = strings.TrimSpace(tok), lineNo
