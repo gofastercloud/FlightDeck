@@ -19,22 +19,22 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/policy/grant.go:189-257
-      - internal/policy/grant.go:227-273
-      - internal/policy/policy.go:724-764
+      - internal/policy/grant.go:65-80
+      - internal/policy/grant.go:229-310
+      - internal/policy/policy.go:730-770
     description: >
       Builders could attempt to forge .bsq/worktree-grant.json to expand
       allowed_globs or escalate their role to cto/cos by reading the host HMAC
       signing key (grant.key) or spoofing BSQ_ROLE.
     mitigation: >
       LoadOrCreateGrantKey stores grant.key with strict 0600 permissions inside a
-      0700 state directory (internal/policy/grant.go:73-74).
+      0700 state directory (internal/policy/grant.go:65-80).
       ResolveEffectiveRole fails closed whenever a grant is missing, expired,
       outside worktree_root, or has an invalid HMAC-SHA256 signature, and
       rejects ungranted builder/cto BSQ_ROLE values
-      (internal/policy/grant.go:218-257, 450-477). isDeniedCredentialPath
+      (internal/policy/grant.go:229-310). isDeniedCredentialPath
       blocks all agent reads/writes to grant.key, .ssh, .aws, .netrc, and .env*
-      files (internal/policy/policy.go:724-764).
+      files (internal/policy/policy.go:730-770).
     residual_risk: Low
 
   - id: TM-GOV-002
@@ -53,9 +53,10 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/policy/policy.go:244-260
+      - internal/policy/policy.go:222-265
       - internal/policy/policy.go:524-573
-      - internal/hook/hook.go:871-958
+      - internal/hook/hook.go:712-775
+      - internal/hook/hook.go:856-958
     description: >
       An agent executing shell commands via Bash could attempt command
       substitution, eval, variable indirection, or mutator commands (cp, mv,
@@ -64,10 +65,10 @@ threats:
     mitigation: >
       evalShellExec parses commands with LexShell and denies any opaque shell
       construct (subshells, backticks, unparsed expansions) immediately
-      (internal/policy/policy.go:244-251). checkCommandCredentials,
+      (internal/policy/policy.go:222-265). checkCommandCredentials,
       checkWildcardBind, and checkBuilderShell inspect every parsed command and
       mutator target path against grant globs and protected control-plane
-      patterns (internal/policy/policy.go:256-260, 524-573, 818-886).
+      patterns (internal/policy/policy.go:524-573).
     residual_risk: Medium
 
   - id: TM-GOV-003
@@ -86,20 +87,21 @@ threats:
     mitre_atlas:
       - AML.T0048
     anchors:
-      - internal/gate/critic.go:595-667
-      - internal/gate/critic.go:705-715
-      - internal/policy/policy.go:185-203
+      - internal/gate/critic.go:429-480
+      - internal/gate/critic.go:486-518
+      - internal/gate/critic.go:527-680
+      - internal/policy/policy.go:126-199
     description: >
       A builder could attempt to self-approve its own PR, weaken tests to pass
       verification, or replay a stale Critic verdict after pushing additional
       commits.
     mitigation: >
       EvaluatePolicy denies repo writes for Critic, CTO, CoS, and PM roles
-      (internal/policy/policy.go:185-203), and BuildAgyCriticCommand /
+      (internal/policy/policy.go:126-199), and BuildAgyCriticCommand /
       BuildClaudeCriticCommand run Critics in isolated read-only mode with
-      BSQ_ROLE=critic (internal/gate/critic.go:595-667).
+      BSQ_ROLE=critic (internal/gate/critic.go:429-480, 527-680).
       VerifyVerdictFreshness binds every CriticVerdict to the exact base/head
-      DiffSHA (internal/gate/critic.go:705-715).
+      DiffSHA (internal/gate/critic.go:486-518).
     residual_risk: Low
 
   - id: TM-GOV-004
@@ -118,8 +120,9 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/gate/mq.go:866-896
-      - internal/gate/verify_land.go:115-200
+      - internal/gate/mq.go:654-670
+      - internal/gate/mq.go:860-896
+      - internal/gate/verify_land.go:132-220
     description: >
       Between Critic/CI verification and final merge execution, a compromised
       actor or race condition could push an unreviewed commit to the PR head
@@ -127,7 +130,42 @@ threats:
     mitigation: >
       BuildGHMergeArgs enforces --match-head-commit with the verified HeadSHA on
       every gh pr merge invocation and omits --delete-branch so worktrees remain
-      consistent (internal/gate/mq.go:866-886). RunVerifyAndLand tracks
+      consistent (internal/gate/mq.go:654-670). RunVerifyAndLand tracks
       PR head SHA and bounce attempts end-to-end
-      (internal/gate/verify_land.go:115).
+      (internal/gate/verify_land.go:132-220).
+    residual_risk: Low
+
+  - id: TM-GOV-005
+    title: Unauthorised Release Tagging and SemVer Bypass via Agent Shell Calls
+    severity: Medium
+    stride:
+      - Tampering
+      - Elevation of Privilege
+    owasp_agentic:
+      - ASI02
+      - ASI10
+    csa_maestro:
+      - Security & Compliance
+      - Deployment & Infrastructure
+    mitre_attack:
+      - T1059.004
+      - T1565.001
+    mitre_atlas:
+      - AML.T0051.000
+    anchors:
+      - internal/policy/semver_guard.go:138-305
+      - internal/hook/hook.go:712-775
+      - internal/semver/semver.go:244-275
+      - internal/semver/semver.go:402-430
+    description: >
+      An autonomous agent could run git tag or gh release create from a dirty
+      worktree, off main, or with an under-bumped or unlogged version string,
+      corrupting release provenance and changelog integrity.
+    mitigation: >
+      EvaluateSemVerGuard (internal/policy/semver_guard.go:290-305) and
+      CheckSemVerShellCommand (internal/policy/semver_guard.go:246-288)
+      intercept release/tag commands in PreToolUse (internal/hook/hook.go:712-775),
+      enforcing clean main branch state, Conventional Commit bump rules
+      (internal/semver/semver.go:244-275), and CHANGELOG.md header parity
+      (internal/semver/semver.go:402-430).
     residual_risk: Low

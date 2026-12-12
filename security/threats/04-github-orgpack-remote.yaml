@@ -18,25 +18,29 @@ threats:
     mitre_atlas:
       - AML.T0010
     anchors:
-      - internal/policy/org_pack.go:53-100
-      - internal/policy/org_pack.go:146-166
-      - internal/policy/org_pack.go:278-314
-      - internal/policy/org_pack.go:316-324
+      - internal/policy/org_pack.go:57-100
+      - internal/policy/org_pack.go:147-166
+      - internal/policy/org_pack.go:263-297
+      - internal/policy/org_pack.go:299-324
+      - internal/gate/linters.go:90-198
+      - internal/acorn/verifier.go:45-144
     description: >
-      An Org Policy Pack (--org-pack) supplies forbidden globs, required checks,
-      custom Critic rubrics, linters, and skill directories. Symlink escapes,
-      oversized rubrics, or invalid skill names could traverse host files or
-      poison agent instructions.
+      An Org Policy Pack (--org-pack) or Acorn cartridge supplies forbidden globs,
+      required checks, custom Critic rubrics, declarative linters, and skill
+      directories. Symlink escapes, oversized rubrics, or invalid skill names
+      could traverse host files or poison agent instructions.
     mitigation: >
       LoadOrgPack canonicalises the pack root and validates every subpath with
-      resolveSafePackSubpath and standards.ResolveSafeSubpath to block symlink escapes
-      (internal/policy/org_pack.go:53-100). validateSkillTree recursively verifies
+      resolveSafePackSubpath to block symlink escapes
+      (internal/policy/org_pack.go:57-100). validateSkillTree recursively verifies
       every file, subdirectory, and symlink inside discovered skill directories
-      stays within packRoot (internal/policy/org_pack.go:278-314).
-      readBoundedRubricFile / loadOrgPackRubric caps rubrics, isValidSkillName sanitises skill
-      directory names, and MergeForbiddenGlobs / MergeRequiredChecks union org
-      and repo rules so repos cannot weaken org policy
-      (internal/policy/org_pack.go:146, 221, 316-324).
+      stays within packRoot (internal/policy/org_pack.go:263-297).
+      ReadBoundedRubricFile / loadOrgPackRubric caps rubrics, isValidSkillName sanitises skill
+      directory names, MergeForbiddenGlobs / MergeRequiredChecks / MergeOrgAndRepoLinters
+      union org and repo rules monotonically (internal/policy/org_pack.go:147, 216, 299-324),
+      LoadMergedLinters / RunLinters execute declarative linters with bounded output
+      (internal/gate/linters.go:90-198), and RunVerifier enforces canonical symlink
+      containment and bounded UTF-8 reads across Acorn checks (internal/acorn/verifier.go:45-144).
     residual_risk: Medium
 
   - id: TM-EXT-002
@@ -56,23 +60,26 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/gh/gh_app.go:137-240
-      - internal/gh/gh_app.go:282-327
-      - internal/gh/gh_app.go:417-440
-      - internal/gh/gh_exec.go:89-131
-      - internal/gh/gh_exec.go:221-283
+      - internal/gh/gh_app.go:116-233
+      - internal/gh/gh_app.go:235-320
+      - internal/gh/gh_app.go:406-445
+      - internal/gh/gh_exec.go:82-131
+      - internal/gh/gh_exec.go:177-285
+      - internal/gh/setup.go:99-118
     description: >
       A long-lived GitHub App RSA private key with permissive file permissions
       or overly broad installation tokens shared with builder worktrees could
       allow an untrusted agent to push directly to main or merge PRs.
     mitigation: >
-      ResolveGHAppConfig and loadSecureGHAppEnvFile enforce strict 0600 file
-      permissions on both github-app.env and the .pem private key
-      (internal/gh/gh_app.go:417-455). GHAppTokenSource mints short-lived
+      BuildAppManifest in guided bsq gh setup (internal/gh/setup.go:99-118)
+      creates a private GitHub App with minimal permissions and CSRF-protected
+      loopback callback, while verifyStrict0600File and loadSecureGHAppEnvFile
+      enforce strict 0600 file permissions on both github-app.env and the .pem
+      private key (internal/gh/gh_app.go:406-445). GHAppTokenSource mints short-lived
       repository- and role-scoped installation tokens via RolePermissions
-      (internal/gh/gh_app.go:282-327, 368-415), injected via bsq gh
-      (internal/gh/gh_exec.go:89-131) and bsq git-credential
-      (internal/gh/gh_exec.go:221-283, restricted to https://github.com with
+      (internal/gh/gh_app.go:235-320), injected via bsq gh
+      (internal/gh/gh_exec.go:82-131) and bsq git-credential
+      (internal/gh/gh_exec.go:177-285, restricted to https://github.com with
       CR/LF rejection and no-op store/erase), keeping the .pem key strictly out
       of agent worktrees and env exports.
     residual_risk: Low
@@ -128,20 +135,19 @@ threats:
     mitre_atlas:
       - AML.T0029
     anchors:
-      - internal/gh/gh_cache.go:205-215
-      - internal/gh/gh_cache.go:249-310
-      - internal/gh/gh_cache.go:300-310
+      - internal/gh/gh_cache.go:185-214
+      - internal/gh/gh_cache.go:216-305
     description: >
       Multi-pane fleet polling shares a local GitHub REST ETag and rate-limit
       cache on disk. World-readable cache files or persisted bearer tokens could
       expose private repository metadata or credentials to other local users,
       while uncoordinated polling could exhaust GitHub API rate limits.
     mitigation: >
-      GHCache.PutEntry (internal/gh/gh_cache.go:205-215) and
-      UpdateRateLimitFromResponse (internal/gh/gh_cache.go:249-310) enforce
+      GHCache.PutEntry (internal/gh/gh_cache.go:185-214) and
+      UpdateRateLimitFromResponse (internal/gh/gh_cache.go:216-284) enforce
       0o700 directories and atomic 0o600 files, persist zero authorisation
       headers or tokens, coordinate cross-process rate-limit backoff, and spread
-      polling via JitteredInterval (internal/gh/gh_cache.go:300-310).
+      polling via JitteredInterval (internal/gh/gh_cache.go:286-305).
     residual_risk: Low
 
   - id: TM-EXT-005
@@ -165,7 +171,7 @@ threats:
       - internal/fleet/watch.go:513-561
       - internal/fleet/watch.go:574-587
       - internal/session/pm.go:153-195
-      - internal/session/doctor.go:873-873
+      - internal/session/doctor.go:896-905
     description: >
       Untrusted external contributors, fork PRs, or bots could attempt to
       trigger autonomous builders or test runs via issue labels or crafted PRs.
@@ -178,5 +184,5 @@ threats:
       label, and EvaluatePRTrustGate (internal/fleet/watch.go:574-587) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
       FormatMixedVisibilityWarning (internal/session/pm.go:153-195, surfaced in
-      internal/session/doctor.go:873-873) enforce Per-Repo Issue Sovereignty.
+      internal/session/doctor.go:896) enforce Per-Repo Issue Sovereignty.
     residual_risk: Low

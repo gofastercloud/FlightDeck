@@ -18,11 +18,11 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/session/down.go:135-155"
+  - "internal/session/down.go:66-155"
   - "internal/session/down.go:310-335"
-  - "internal/fleet/fleet_wake.go:64-85"
+  - "internal/fleet/fleet_wake.go:84-96"
   - "internal/bsq/config.go:835-845"
-  - "internal/fleet/fleet.go:630-645"
+  - "internal/fleet/fleet.go:377-402"
   - "internal/web/browse.go:63-147"
 ---
 
@@ -32,9 +32,9 @@ evidence:
 
 All filesystem operations derived from session, project, or document identifiers MUST block path traversal, and local sandbox permission errors MUST fail closed rather than silently degrading:
 
-1. **Session and project path guards:** `bsq down` (`internal/session/down.go:310-335`) and fleet auto-wake debounce persistence (`internal/fleet/fleet_wake.go:64-85`) MUST reject empty identifiers, path separators (`/`, `\`), and dot-segments (`.`, `..`) before resolving state file paths.
+1. **Session and project path guards:** `bsq down` (`internal/session/down.go:310-335`) and fleet auto-wake debounce persistence (`internal/fleet/fleet_wake.go:84-96`) MUST reject empty identifiers, path separators (`/`, `\`), and dot-segments (`.`, `..`) before resolving state file paths.
 2. **PWA file browse containment:** Document browse endpoints MUST enforce strict path whitelists, credential denylists, and canonical symlink containment (`internal/web/browse.go:63-147`).
-3. **Fail-closed `EPERM`/`EACCES` surfacing:** Local filesystem or socket permission failures MUST be detected via `IsPermissionError` (`internal/bsq/config.go:835-845`) and surfaced explicitly by `FleetReport.LocalError` (`internal/fleet/fleet.go:630-645`) and `RunDown` (`internal/session/down.go:135-155`) instead of reporting offline or empty state.
+3. **Fail-closed `EPERM`/`EACCES` surfacing:** Local filesystem or socket permission failures MUST be detected via `IsPermissionError` (`internal/bsq/config.go:835-845`) and surfaced explicitly by `FleetReport.LocalError` (`internal/fleet/fleet.go:382-390`) and `RunDown` (`internal/session/down.go:66-155`) instead of reporting offline or empty state.
 
 ## Verification Criteria
 

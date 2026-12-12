@@ -20,19 +20,22 @@ threats:
   - "MITRE ATT&CK: T1195.002"
   - "MITRE ATLAS: AML.T0010"
 controls:
-  - "Canonical root resolution with resolveSafePackSubpath and pathWithinRoot symlink escape blocking"
+  - "Canonical root resolution with resolveSafePackSubpath and symlink escape blocking"
   - "Recursive validateSkillTree verification and bounded rubric file reads"
-  - "Monotonic MergeForbiddenGlobs and MergeRequiredChecks preventing repo-level policy weakening"
+  - "Monotonic MergeForbiddenGlobs, MergeRequiredChecks, and MergeOrgAndRepoLinters preventing repo-level policy weakening"
+  - "Declarative linter registry (LoadMergedLinters / RunLinters) and declarative Acorn verifier (RunVerifier) with canonical symlink containment"
 review_by: 2027-06-11
 source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/policy/org_pack.go:53-100"
-  - "internal/policy/org_pack.go:146-166"
-  - "internal/policy/org_pack.go:278-314"
-  - "internal/policy/org_pack.go:316-324"
-  - "PR #173, PR #183"
+  - "internal/policy/org_pack.go:57-100"
+  - "internal/policy/org_pack.go:147-166"
+  - "internal/policy/org_pack.go:263-297"
+  - "internal/policy/org_pack.go:299-324"
+  - "internal/gate/linters.go:90-198"
+  - "internal/acorn/verifier.go:45-144"
+  - "PR #173, PR #183, PR #318, PR #325, PR #327"
 ---
 
 # SDR-0008: Org Policy Pack and Third-Party Acorn Symlink Containment and Monotonic Policy Union
@@ -45,9 +48,9 @@ Org Policy Packs (`--org-pack`) and Acorn cartridges inject forbidden path globs
 
 Contain all external pack and skill files within their canonical root and enforce monotonic union semantics on security policy:
 
-1. **Canonical symlink containment:** `LoadOrgPack` (`internal/policy/org_pack.go:53-100`) resolves the canonical pack root and checks every subpath with `resolveSafePackSubpath` (delegating to `standards.ResolveSafeSubpath`), rejecting any symlink or relative path that escapes the pack root.
-2. **Recursive skill tree and rubric bounds:** `validateSkillTree` (`internal/policy/org_pack.go:278-314`) recursively verifies every file, directory, and symlink inside discovered skills stays within `packRoot`, `isValidSkillName` sanitises skill names, and `readBoundedRubricFile` / `loadOrgPackRubric` (`internal/policy/org_pack.go:146-166`) bound rubric file size to prevent memory or context exhaustion.
-3. **Non-weakening policy union:** `MergeForbiddenGlobs` and `MergeRequiredChecks` (`internal/policy/org_pack.go:316-324`) union organisation and repository rules monotonically so individual repositories can only tighten, never weaken, organisation-level guardrails.
+1. **Canonical symlink containment:** `LoadOrgPack` (`internal/policy/org_pack.go:57-100`) resolves the canonical pack root and checks every subpath with `resolveSafePackSubpath`, rejecting any symlink or relative path that escapes the pack root.
+2. **Recursive skill tree and rubric bounds:** `validateSkillTree` (`internal/policy/org_pack.go:263-297`) recursively verifies every file, directory, and symlink inside discovered skills stays within `packRoot`, `isValidSkillName` sanitises skill names, and `ReadBoundedRubricFile` / `loadOrgPackRubric` (`internal/policy/org_pack.go:147-166`) bound rubric file size to prevent memory or context exhaustion.
+3. **Non-weakening policy union & declarative verifiers:** `MergeForbiddenGlobs`, `MergeRequiredChecks`, and `MergeOrgAndRepoLinters` (`internal/policy/org_pack.go:299-324`) union organisation and repository rules monotonically so individual repositories can only tighten, never weaken, organisation-level guardrails. `LoadMergedLinters` / `RunLinters` (`internal/gate/linters.go:90-198`) execute declarative custom linters with bounded output buffers, and `RunVerifier` (`internal/acorn/verifier.go:45-144`) enforces canonical symlink containment and bounded UTF-8 reads across Acorn checks.
 
 ## Consequences
 

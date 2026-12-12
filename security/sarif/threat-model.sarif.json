@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "bordersquirrel-threat-model",
-          "version": "1.1.0",
+          "version": "1.4.0",
           "informationUri": "https://github.com/gofastercloud/bordersquirrel",
           "rules": [
             {
@@ -48,6 +48,11 @@
               "id": "TM-GOV-004",
               "name": "MergeQueueTOCTOURace",
               "shortDescription": { "text": "Merge Queue TOCTOU race between verification and PR landing (ASI02, T1565.002)" }
+            },
+            {
+              "id": "TM-GOV-005",
+              "name": "UnauthorisedReleaseTaggingSemVerBypass",
+              "shortDescription": { "text": "Unauthorised release tagging and SemVer bypass via agent shell calls (ASI02, ASI10, T1059.004)" }
             },
             {
               "id": "TM-WEB-001",
@@ -122,19 +127,19 @@
           "ruleId": "TM-ACP-001",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Untrusted repo content ingested via RunCritic can attempt indirect prompt injection (ASI01). Mitigated by PreToolUse EvaluatePolicy and read-only Critic plan mode." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 526 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 527 } } }]
         },
         {
           "ruleId": "TM-ACP-004",
           "level": "warning",
-          "message": { "text": "Medium (Residual: Low) — Runaway agent loops or crashed ledger writes (ASI08). Mitigated by RunOrders timeouts, Critic --max-turns 12, flock, and CRC32C tail repair." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/ledger/store.go" }, "region": { "startLine": 113 } } }]
+          "message": { "text": "Medium (Residual: Low) — Runaway agent loops or crashed ledger writes (ASI08). Mitigated by Critic --max-turns 12, <4k-token BuildRolloutResumeCapsule, flock, and CRC32C tail repair." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/ledger/store.go" }, "region": { "startLine": 110 } } }]
         },
         {
           "ruleId": "TM-ACP-005",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Inter-agent Fleet Board context poisoning and message spoofing (ASI06, ASI07). Mitigated by role-restricted evalSwarmSpawn and WorktreeGrant verification." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/fleet_board.go" }, "region": { "startLine": 101 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/boardloop.go" }, "region": { "startLine": 197 } } }]
         },
         {
           "ruleId": "TM-ACP-006",
@@ -146,25 +151,31 @@
           "ruleId": "TM-GOV-001",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — WorktreeGrant HMAC key exposure or role spoofing (ASI03). Mitigated by 0600 grant.key, fail-closed ResolveEffectiveRole, and isDeniedCredentialPath." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/grant.go" }, "region": { "startLine": 218 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/grant.go" }, "region": { "startLine": 229 } } }]
         },
         {
           "ruleId": "TM-GOV-002",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Shell lexer bypass or opaque command execution in PreToolUse hooks (ASI05). Mitigated by LexShell HasOpaque denial and mutator target path inspection." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/policy.go" }, "region": { "startLine": 244 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/policy.go" }, "region": { "startLine": 222 } } }]
         },
         {
           "ruleId": "TM-GOV-003",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Rogue builder self-approval or Critic verdict replay (ASI10). Mitigated by read-only Critic role enforcement and DiffSHA binding in VerifyVerdictFreshness." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 705 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 486 } } }]
         },
         {
           "ruleId": "TM-GOV-004",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Merge Queue TOCTOU race between verification and PR landing (ASI02). Mitigated by --match-head-commit in BuildGHMergeArgs." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/mq.go" }, "region": { "startLine": 866 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/mq.go" }, "region": { "startLine": 654 } } }]
+        },
+        {
+          "ruleId": "TM-GOV-005",
+          "level": "warning",
+          "message": { "text": "Medium (Residual: Low) — Unauthorised release tagging and SemVer bypass via agent shell calls (ASI02, ASI10). Mitigated by PreToolUse EvaluateSemVerGuard, Conventional Commit bump checks, and CHANGELOG.md header parity." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/semver_guard.go" }, "region": { "startLine": 290 } } }]
         },
         {
           "ruleId": "TM-WEB-001",
@@ -181,8 +192,8 @@
         {
           "ruleId": "TM-WEB-003",
           "level": "error",
-          "message": { "text": "High (Residual: Low) — Deceptive approval excerpts and terminal TOCTOU resolution (ASI09). Mitigated by SanitiseExcerpt and live StateSeq/HeadSHA verification in ApprovalEngine.Resolve." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/approvals.go" }, "region": { "startLine": 438 } } }]
+          "message": { "text": "High (Residual: Low) — Deceptive approval excerpts and terminal TOCTOU resolution (ASI09). Mitigated by SanitiseExcerpt, isExcludedRexOSCItem, SummariseApproval, and live StateSeq/HeadSHA verification in ApprovalEngine.Resolve." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/approvals.go" }, "region": { "startLine": 447 } } }]
         },
         {
           "ruleId": "TM-WEB-004",
@@ -199,14 +210,14 @@
         {
           "ruleId": "TM-EXT-001",
           "level": "error",
-          "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, validateSkillTree, pathWithinRoot, and non-weakening policy merges." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/org_pack.go" }, "region": { "startLine": 53 } } }]
+          "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, validateSkillTree, RunVerifier containment, and monotonic policy/linter merges." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/org_pack.go" }, "region": { "startLine": 57 } } }]
         },
         {
           "ruleId": "TM-EXT-002",
           "level": "error",
-          "message": { "text": "High (Residual: Low) — GitHub App private key exposure or over-scoped installation tokens (ASI03). Mitigated by verifyStrict0600File and role/repo-scoped GHAppTokenSource." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_app.go" }, "region": { "startLine": 417 } } }]
+          "message": { "text": "High (Residual: Low) — GitHub App private key exposure or over-scoped installation tokens (ASI03). Mitigated by guided bsq gh setup minimal manifest, verifyStrict0600File, and role/repo-scoped GHAppTokenSource." },
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_app.go" }, "region": { "startLine": 406 } } }]
         },
         {
           "ruleId": "TM-EXT-003",
@@ -218,7 +229,7 @@
           "ruleId": "TM-EXT-004",
           "level": "warning",
           "message": { "text": "Medium (Residual: Low) — GitHub REST ETag cache permission leakage and cross-process rate-limit exhaustion (ASI03, ASI08). Mitigated by 0o700/0o600 atomic cache writes, zero token persistence, and shared backoff." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_cache.go" }, "region": { "startLine": 205 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_cache.go" }, "region": { "startLine": 185 } } }]
         },
         {
           "ruleId": "TM-EXT-005",
@@ -242,7 +253,7 @@
           "ruleId": "TM-HCP-003",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — Accidental public Tailscale Funnel exposure with NoopAuthenticator (ASI10). Mitigated by CheckTailscaleFunnel hard CheckFail in bsq doctor." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/doctor.go" }, "region": { "startLine": 767 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/doctor.go" }, "region": { "startLine": 730 } } }]
         }
       ]
     }

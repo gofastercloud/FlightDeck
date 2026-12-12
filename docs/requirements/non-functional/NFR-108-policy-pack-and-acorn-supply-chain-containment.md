@@ -17,10 +17,12 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/policy/org_pack.go:53-100"
-  - "internal/policy/org_pack.go:146-166"
-  - "internal/policy/org_pack.go:278-314"
-  - "internal/policy/org_pack.go:316-324"
+  - "internal/policy/org_pack.go:57-100"
+  - "internal/policy/org_pack.go:147-166"
+  - "internal/policy/org_pack.go:263-297"
+  - "internal/policy/org_pack.go:299-324"
+  - "internal/gate/linters.go:90-198"
+  - "internal/acorn/verifier.go:45-144"
 ---
 
 # NFR-108: Org Policy Pack and Acorn Supply-Chain Containment and Monotonic Policy Union
@@ -29,9 +31,9 @@ evidence:
 
 External Org Policy Packs and Acorn cartridges MUST be contained within their canonical directory roots and MUST enforce non-weakening policy composition:
 
-1. **Canonical symlink containment:** Every file, skill tree, and symlink loaded from an Org Policy Pack MUST stay within the canonical pack root (`internal/policy/org_pack.go:53-100`, `internal/policy/org_pack.go:278-314`).
-2. **Bounded inputs:** Rubric files MUST be read with strict byte limits (`internal/policy/org_pack.go:146-166`), and skill directory names MUST pass strict validation.
-3. **Monotonic policy union:** Organisation-level forbidden globs and required checks MUST be unioned monotonically with repository settings (`internal/policy/org_pack.go:316-324`) so repositories cannot weaken organisation controls.
+1. **Canonical symlink containment:** Every file, skill tree, and symlink loaded from an Org Policy Pack or Acorn cartridge MUST stay within its canonical root (`internal/policy/org_pack.go:57-100`, `internal/policy/org_pack.go:263-297`, `internal/acorn/verifier.go:45-144`).
+2. **Bounded inputs:** Rubric files and verifier targets MUST be read with strict byte limits (`internal/policy/org_pack.go:147-166`, `internal/acorn/verifier.go:45-144`), and skill directory names MUST pass strict validation.
+3. **Monotonic policy and linter union:** Organisation-level forbidden globs, required checks, and declarative linters MUST be unioned monotonically with repository settings (`internal/policy/org_pack.go:299-324`, `internal/gate/linters.go:90-198`) so repositories cannot weaken organisation controls.
 
 ## Verification Criteria
 
