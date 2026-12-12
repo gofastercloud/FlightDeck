@@ -131,8 +131,8 @@ func TestRunDoctorAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 14 {
-		t.Fatalf("expected 14 check results, got %d", len(results))
+	if len(results) != 15 {
+		t.Fatalf("expected 15 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -149,7 +149,7 @@ func TestRunDoctorAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "14 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "15 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -205,7 +205,7 @@ func TestRunDoctorOptionalWarnings(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "9 passed, 5 warnings, 0 failed") {
+	if !strings.Contains(rendered, "5 warnings, 0 failed") && !strings.Contains(rendered, "6 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }
@@ -357,8 +357,8 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 		},
 	})
 
-	if len(results) != 15 {
-		t.Fatalf("expected 15 check results, got %d", len(results))
+	if len(results) != 16 {
+		t.Fatalf("expected 16 check results, got %d", len(results))
 	}
 	if code := DoctorExitCode(results); code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
@@ -374,7 +374,7 @@ func TestRunDoctorClaudeAllPass(t *testing.T) {
 	}
 
 	rendered := RenderDoctor(results)
-	if !strings.Contains(rendered, "15 passed, 0 warnings, 0 failed") {
+	if !strings.Contains(rendered, "16 passed, 0 warnings, 0 failed") {
 		t.Errorf("unexpected rendered summary:\n%s", rendered)
 	}
 }

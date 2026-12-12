@@ -44,6 +44,17 @@ type WorktreeGrant struct {
 	IssuedAt     string   `json:"issued_at"`  // RFC3339UTC
 	ExpiresAt    string   `json:"expires_at"` // RFC3339UTC
 	Signature    string   `json:"signature"`  // hex(HMAC-SHA256(key, canonicalPayload))
+
+	// v2 capability manifest claims (RFC 8707 / RFC 9396 / RFC 8693).
+	Sub             string      `json:"sub,omitempty"`
+	Act             *ActorClaim `json:"act,omitempty"`
+	Aud             []string    `json:"aud,omitempty"`
+	AllowedTools    []string    `json:"allowed_tools,omitempty"`
+	AllowedMCPTools []string    `json:"allowed_mcp_tools,omitempty"`
+	AllowedBinaries []string    `json:"allowed_binaries,omitempty"`
+	NetworkPolicy   string      `json:"network_policy,omitempty"`
+	EgressAllowlist []string    `json:"egress_allowlist,omitempty"`
+	SyscallProfile  string      `json:"syscall_profile,omitempty"`
 }
 
 // RoleResolution is the outcome of resolving the caller's effective FlightDeck role.
@@ -106,8 +117,13 @@ func canonicalGrantPayload(g WorktreeGrant) ([]byte, error) {
 }
 
 func validateGrantFields(g WorktreeGrant) (time.Time, error) {
-	if g.Version != WorktreeGrantVersion {
+	if g.Version != WorktreeGrantVersion && g.Version != WorktreeGrantVersion2 {
 		return time.Time{}, fmt.Errorf("unsupported grant version %d", g.Version)
+	}
+	if g.Version == WorktreeGrantVersion2 {
+		if err := validateGrantV2Fields(g); err != nil {
+			return time.Time{}, err
+		}
 	}
 	if !slices.Contains([]string{RoleBuilder, RoleCritic, RoleCTO}, g.Role) {
 		return time.Time{}, fmt.Errorf("invalid grant role %q", g.Role)
@@ -196,7 +212,7 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	if err := bsq.WriteJSONAtomic(targetPath, signed, 0o444); err != nil {
 		return "", fmt.Errorf("install worktree grant %s: %w", targetPath, err)
 	}
-	if err := bsq.EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
+	if err := bsq.EnsureGitInfoExcludeOptional(canonicalRoot, ".bsq/"); err != nil {
 		return "", err
 	}
 	return targetPath, nil
@@ -263,6 +279,9 @@ func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(strin
 
 	switch envRole := strings.ToLower(bsq.LookupEnv(get, "BSQ_ROLE")); envRole {
 	case "":
+		if req := strings.TrimSpace(bsq.LookupEnv(get, "BSQ_REQUIRE_BUILDER_GRANT")); req == "1" || strings.EqualFold(req, "true") {
+			return RoleResolution{Role: RoleBuilder}
+		}
 		return RoleResolution{}
 	case RolePM:
 		return RoleResolution{Role: RolePM}
