@@ -242,7 +242,7 @@
           "ruleId": "TM-HCP-003",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — Accidental public Tailscale Funnel exposure with NoopAuthenticator (ASI10). Mitigated by CheckTailscaleFunnel hard CheckFail in bsq doctor." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/doctor.go" }, "region": { "startLine": 1069 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/doctor.go" }, "region": { "startLine": 767 } } }]
         }
       ]
     }

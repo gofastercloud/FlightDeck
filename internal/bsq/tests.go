@@ -299,6 +299,9 @@ func truncateDisplayLine(line string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return line
 	}
+	if maxWidth == 1 && len([]rune(line)) > 1 {
+		return "…"
+	}
 	return trunc(line, maxWidth)
 }
 

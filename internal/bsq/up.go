@@ -1122,13 +1122,17 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 		}
 	}
 	if opts.Backend == "" {
-		if b, err := ResolveBackend(fallback("BSQ_BACKEND", true)); err == nil && fallback("BSQ_BACKEND", true) != "" {
-			opts.Backend = b
+		if v := fallback("BSQ_BACKEND", true); v != "" {
+			if b, err := ResolveBackend(v); err == nil {
+				opts.Backend = b
+			}
 		}
 	}
 	if opts.MergePolicy == "" {
-		if mp, err := ResolveMergePolicy(fallback("BSQ_MERGE_POLICY", true)); err == nil && fallback("BSQ_MERGE_POLICY", true) != "" {
-			opts.MergePolicy = mp
+		if v := fallback("BSQ_MERGE_POLICY", true); v != "" {
+			if mp, err := ResolveMergePolicy(v); err == nil {
+				opts.MergePolicy = mp
+			}
 		}
 	}
 	if !opts.YOLO && LookupEnv(getenv, "BSQ_YOLO") == "" {
