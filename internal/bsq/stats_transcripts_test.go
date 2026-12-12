@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 func TestCollectTranscriptUsage_AgyAndClaudeAndDedup(t *testing.T) {
@@ -292,7 +292,12 @@ func TestCollectAgyTranscriptUsage_Scale1000DirsFast(t *testing.T) {
 	}
 
 	start := time.Now()
-	usage, _ := collectAgyTranscriptUsage(brainDir, []string{normaliseScopePath(workdir)}, &since, nil, dash.DefaultCacheHitMinPct)
+	usage := telemetry.CollectTranscriptUsage(telemetry.UsageRollupOptions{
+		BrainDir:       brainDir,
+		Workdirs:       []string{workdir},
+		Since:          &since,
+		MinCacheHitPct: telemetry.DefaultCacheHitMinPct,
+	})
 	elapsed := time.Since(start)
 	if usage.InputTokens != 0 {
 		t.Fatalf("expected 0 tokens from old mtime dirs, got %+v", usage)

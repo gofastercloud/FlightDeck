@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 func writeAgyTestTranscript(t *testing.T, brainDir, convID string, lines []string) string {
@@ -298,10 +300,10 @@ func TestStatsCache_CorruptRecovery(t *testing.T) {
 	writeAgyTestTranscript(t, brainDir, "conv-corrupt", []string{string(turn)})
 
 	// Write corrupt transcript cache and corrupt PR rollup cache.
-	if err := os.WriteFile(filepath.Join(cacheDir, statsTranscriptCacheFile), []byte("{corrupt json!!!"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cacheDir, "stats-transcripts-v2.json"), []byte("{corrupt json!!!"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rollupFile := statsPRRollupDiskPath(cacheDir, statsPRRollupKey("example/demo", "7d"))
+	rollupFile := prRollupCachePath(cacheDir, "example/demo", "7d")
 	if err := os.MkdirAll(filepath.Dir(rollupFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -515,12 +517,21 @@ func TestStatsCache_SymlinkedWorkdirAndNestedPathsParity(t *testing.T) {
 	}
 
 	// Verify v2 cache stores pre-normalised, compacted paths (a.go and b.go collapsed to one dir).
-	loaded := loadStatsTranscriptCache(cacheDir, nil)
-	entry, ok := loaded.entries[filepath.Clean(agyPath)]
+	rawCache, err := os.ReadFile(filepath.Join(cacheDir, "stats-transcripts-v2.json"))
+	if err != nil {
+		t.Fatalf("read v2 cache: %v", err)
+	}
+	var loaded struct {
+		Entries map[string]telemetry.CachedTranscriptEntry `json:"entries"`
+	}
+	if err := json.Unmarshal(rawCache, &loaded); err != nil {
+		t.Fatalf("unmarshal v2 cache: %v", err)
+	}
+	entry, ok := loaded.Entries[filepath.Clean(agyPath)]
 	if !ok {
 		t.Fatalf("expected %s in v2 cache", agyPath)
 	}
-	normNested := normaliseScopePath(nestedDir)
+	normNested := telemetry.NormaliseScopePath(nestedDir)
 	foundCompactedDir := false
 	for _, p := range entry.Paths {
 		if p == normNested {
@@ -532,41 +543,6 @@ func TestStatsCache_SymlinkedWorkdirAndNestedPathsParity(t *testing.T) {
 	}
 	if !foundCompactedDir {
 		t.Fatalf("expected compacted canonical dir %q in entry.Paths=%v", normNested, entry.Paths)
-	}
-}
-
-func TestStatsCache_WorktreeDiskCache(t *testing.T) {
-	baseNow := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	cacheDir := t.TempDir()
-	workdir := t.TempDir()
-	norm := normaliseScopePath(workdir)
-
-	// Seed disk cache directly and clear in-memory cache to simulate a fresh CLI process.
-	worktreeMemMu.Lock()
-	delete(worktreeMem, norm)
-	worktreeMemMu.Unlock()
-
-	expected := []string{filepath.Join(workdir, "wt-1")}
-	if err := writeCompactJSONAtomic(statsWorktreeDiskPath(cacheDir, norm), statsWorktreeCacheEntry{
-		Key:       norm,
-		FetchedAt: baseNow,
-		Paths:     expected,
-	}, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	got := collectGitWorktreePathsCached(cacheDir, workdir, baseNow.Add(10*time.Second), 60*time.Second, false)
-	if !reflect.DeepEqual(got, expected) {
-		t.Fatalf("disk cache hit = %v, want %v", got, expected)
-	}
-
-	// Expired TTL bypasses disk cache and falls back to git (nil for non-git TempDir).
-	worktreeMemMu.Lock()
-	delete(worktreeMem, norm)
-	worktreeMemMu.Unlock()
-	expired := collectGitWorktreePathsCached(cacheDir, workdir, baseNow.Add(61*time.Second), 60*time.Second, false)
-	if len(expired) != 0 {
-		t.Fatalf("expected empty worktrees on expired non-git dir, got %v", expired)
 	}
 }
 

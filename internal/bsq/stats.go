@@ -3,6 +3,8 @@ package bsq
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
-	"github.com/gofastercloud/bordersquirrel/internal/lsp"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 const (
@@ -28,7 +29,16 @@ const (
 
 	// DefaultStatsWindow is the default --since window when omitted.
 	DefaultStatsWindow = "7d"
+
+	// DefaultStatsRollupTTL is the short freshness window for cached GitHub PR
+	// rollup queries and git worktree discovery.
+	DefaultStatsRollupTTL = telemetry.DefaultRollupTTL
 )
+
+// DefaultStatsCacheDir returns the default on-disk cache directory for `bsq stats`.
+func DefaultStatsCacheDir(getenv func(string) string) string {
+	return telemetry.DefaultCacheDir(getenv)
+}
 
 // StatsScope defines the aggregation dimension for CollectStats.
 type StatsScope string
@@ -197,17 +207,17 @@ type StatsRollupRow struct {
 
 // StatsReport is the complete structured output for `bsq stats`.
 type StatsReport struct {
-	SchemaVersion        int                        `json:"schema_version"`
-	Scope                StatsScope                 `json:"scope"`
-	Window               string                     `json:"window"`
-	Since                *time.Time                 `json:"since,omitempty"`
-	Project              string                     `json:"project,omitempty"`
-	Repos                []string                   `json:"repos"`
-	GeneratedAt          time.Time                  `json:"generated_at"`
-	Totals               StatsMetrics               `json:"totals"`
-	Rollups              []StatsRollupRow           `json:"rollups"`
-	CacheRegressionAlert *dash.CacheRegressionAlert `json:"cache_regression_alert,omitempty"`
-	Warnings             []string                   `json:"warnings,omitempty"`
+	SchemaVersion        int                             `json:"schema_version"`
+	Scope                StatsScope                      `json:"scope"`
+	Window               string                          `json:"window"`
+	Since                *time.Time                      `json:"since,omitempty"`
+	Project              string                          `json:"project,omitempty"`
+	Repos                []string                        `json:"repos"`
+	GeneratedAt          time.Time                       `json:"generated_at"`
+	Totals               StatsMetrics                    `json:"totals"`
+	Rollups              []StatsRollupRow                `json:"rollups"`
+	CacheRegressionAlert *telemetry.CacheRegressionAlert `json:"cache_regression_alert,omitempty"`
+	Warnings             []string                        `json:"warnings,omitempty"`
 }
 
 // StatsDeps allows injecting external I/O for deterministic unit tests.
@@ -394,7 +404,7 @@ func (a *statsAccumulator) addUsage(u *ledger.UsageAttribution) {
 	a.tokens.EstCostMicrosUSD += u.EstCostMicrosUSD
 }
 
-func (a *statsAccumulator) addLSPSummary(sum lsp.TelemetrySummary) {
+func (a *statsAccumulator) addLSPSummary(sum telemetry.LSPSummary) {
 	a.lsp.Calls += sum.TotalCalls
 	a.lsp.Hits += sum.Hits
 	a.lsp.DaemonCalls += sum.DaemonCalls
@@ -561,19 +571,27 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	fetchPRs := rawFetchPRs
 	if useRollupCache {
 		fetchPRs = func(fctx context.Context, repo string, since *time.Time) ([]StatsPR, error) {
-			if cached, ok := getCachedPRRollup(cacheDir, repo, window, now, cacheTTL); ok {
+			cachePath := prRollupCachePath(cacheDir, repo, window)
+			if cached, ok := telemetry.LoadTTLJSON[[]StatsPR](cachePath, now, cacheTTL); ok {
 				return cached, nil
 			}
 			prs, err := rawFetchPRs(fctx, repo, since)
 			if err != nil {
 				return nil, err
 			}
-			putCachedPRRollup(cacheDir, repo, window, now, prs)
+			_ = telemetry.WriteCompactJSONAtomic(cachePath, telemetry.TTLCacheFile[[]StatsPR]{
+				FetchedAt: now,
+				Data:      prs,
+			}, 0o600)
 			return prs, nil
 		}
 	}
 
-	txCache := loadStatsTranscriptCache(cacheDir, deps.OnTranscriptParse)
+	var txCache *telemetry.DiskTranscriptCache
+	if useRollupCache {
+		txCache = telemetry.LoadDiskTranscriptCache(cacheDir, deps.OnTranscriptParse)
+		defer txCache.PruneMissingAndSave()
+	}
 
 	totalsAcc := newStatsAccumulator()
 	rollups := make(map[string]*statsAccumulator)
@@ -581,11 +599,11 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 
 	brainDir := strings.TrimSpace(deps.BrainDir)
 	if brainDir == "" {
-		brainDir = dash.DefaultBrainDir()
+		brainDir = telemetry.DefaultBrainDir()
 	}
 	claudeDir := strings.TrimSpace(deps.ClaudeDir)
 	if claudeDir == "" {
-		claudeDir = dash.DefaultClaudeDir()
+		claudeDir = telemetry.DefaultClaudeDir()
 	}
 	scannedWorkdirs := make(map[string]bool)
 
@@ -630,11 +648,14 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		var events []ledger.Envelope
 		var allWorkdirs []string
 		if target.Workdir != "" {
-			wtCacheDir := ""
+			wtCacheDir, wtTTL := "", time.Duration(0)
 			if useRollupCache {
-				wtCacheDir = cacheDir
+				wtCacheDir, wtTTL = cacheDir, cacheTTL
 			}
-			allWorkdirs = append([]string{target.Workdir}, collectGitWorktreePathsCached(wtCacheDir, target.Workdir, now, cacheTTL, noCache)...)
+			allWorkdirs = []string{target.Workdir}
+			if extra, wtErr := telemetry.WorktreePathsCached(target.Workdir, wtCacheDir, wtTTL); wtErr == nil {
+				allWorkdirs = append(allWorkdirs, extra...)
+			}
 			verdicts = collectLocalCriticVerdictsForDirs(allWorkdirs, sincePtr)
 			var ledgerWarn string
 			events, ledgerWarn = collectLocalLedgerEventsForDirs(allWorkdirs)
@@ -834,13 +855,27 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 		}
 
 		if strings.TrimSpace(target.Workdir) != "" {
-			normWD := normaliseScopePath(target.Workdir)
+			normWD := telemetry.NormaliseScopePath(target.Workdir)
 			if !scannedWorkdirs[normWD] {
 				scannedWorkdirs[normWD] = true
-				minCachePct := dash.ResolveCacheHitMinPct(deps.Getenv)
-				txUsage, cacheAlert := collectTranscriptUsageWithCache(brainDir, claudeDir, allWorkdirs, sincePtr, ledgerSessionsWithUsage, minCachePct, txCache)
-				report.CacheRegressionAlert = pickWorstCacheAlert(report.CacheRegressionAlert, cacheAlert)
-				if txUsage.InputTokens > 0 || txUsage.CachedTokens > 0 || txUsage.OutputTokens > 0 || txUsage.EstCostMicrosUSD > 0 {
+				txRes := telemetry.CollectTranscriptUsage(telemetry.UsageRollupOptions{
+					BrainDir:                brainDir,
+					ClaudeDir:               claudeDir,
+					Workdirs:                allWorkdirs,
+					Since:                   sincePtr,
+					LedgerSessionsWithUsage: ledgerSessionsWithUsage,
+					MinCacheHitPct:          telemetry.ResolveCacheHitMinPct(deps.Getenv),
+					Cache:                   txCache,
+					OnParse:                 deps.OnTranscriptParse,
+				})
+				report.CacheRegressionAlert = telemetry.PickWorstCacheAlert(report.CacheRegressionAlert, txRes.CacheRegressionAlert)
+				if txRes.InputTokens > 0 || txRes.CachedTokens > 0 || txRes.OutputTokens > 0 || txRes.EstCostMicrosUSD > 0 {
+					txUsage := ledger.UsageAttribution{
+						InputTokens:      txRes.InputTokens,
+						CachedTokens:     txRes.CachedTokens,
+						OutputTokens:     txRes.OutputTokens,
+						EstCostMicrosUSD: txRes.EstCostMicrosUSD,
+					}
 					totalsAcc.addUsage(&txUsage)
 					switch scope {
 					case StatsScopeRepo, StatsScopeProject:
@@ -850,7 +885,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 					}
 				}
 			}
-			if lspSum, lspErr := lsp.LoadTelemetry(target.Workdir, sincePtr); lspErr == nil && lspSum.TotalCalls > 0 {
+			if lspSum, lspErr := telemetry.LoadLSPTelemetry(target.Workdir, sincePtr); lspErr == nil && lspSum.TotalCalls > 0 {
 				totalsAcc.addLSPSummary(lspSum)
 				if scope == StatsScopeRepo || scope == StatsScopeProject {
 					ensureRollup(repoLabel, repoLabel).addLSPSummary(lspSum)
@@ -881,6 +916,42 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	})
 
 	return report, nil
+}
+
+func resolveStatsCacheDir(opts StatsOptions, deps *StatsDeps, getenv func(string) string) string {
+	if opts.NoCache || (deps != nil && deps.NoCache) {
+		return ""
+	}
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if strings.TrimSpace(getenv("BSQ_STATS_NO_CACHE")) == "1" {
+		return ""
+	}
+	if deps != nil && strings.TrimSpace(deps.StatsCacheDir) != "" {
+		return strings.TrimSpace(deps.StatsCacheDir)
+	}
+	if dir := strings.TrimSpace(getenv("BSQ_STATS_CACHE_DIR")); dir != "" {
+		return dir
+	}
+	// Keep unit tests that inject BrainDir/ClaudeDir/FetchPRs isolated from the host cache.
+	if deps != nil && (strings.TrimSpace(deps.BrainDir) != "" || strings.TrimSpace(deps.ClaudeDir) != "" || deps.FetchPRs != nil) {
+		if xdg := strings.TrimSpace(getenv("XDG_CACHE_HOME")); xdg != "" {
+			return filepath.Join(xdg, "bsq")
+		}
+		return ""
+	}
+	return DefaultStatsCacheDir(getenv)
+}
+
+func prRollupCachePath(cacheDir, repo, window string) string {
+	r := strings.ToLower(strings.TrimSpace(repo))
+	w := strings.ToLower(strings.TrimSpace(window))
+	if w == "" {
+		w = "all"
+	}
+	sum := sha256.Sum256([]byte(r + "|" + w))
+	return filepath.Join(cacheDir, "pr-rollups", hex.EncodeToString(sum[:])+".json")
 }
 
 func resolveTeamKey(ap ledger.ApprovalResolvedPayload) string {
@@ -1144,6 +1215,48 @@ func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo str
 	return fetchStatsPRsViaRESTCached(ctx, httpClient, tokens, base, owner, repo, since)
 }
 
+func paginateStatsGraphQL(fullRepo string, since *time.Time, fetchPage func(cursor string) ([]byte, error)) ([]StatsPR, error) {
+	var out []StatsPR
+	var cursor string
+	for len(out) < statsMaxPRs {
+		raw, err := fetchPage(cursor)
+		if err != nil {
+			return nil, err
+		}
+		var gqlResp statsGraphQLResp
+		if err := json.Unmarshal(raw, &gqlResp); err != nil {
+			return nil, err
+		}
+		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
+			return nil, errors.New(gqlResp.Errors[0].Message)
+		}
+		if len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 && !bytes.Contains(raw, []byte(`"pullRequests"`)) {
+			return nil, errors.New("unexpected non-graphql response")
+		}
+		nodes := gqlResp.Data.Repository.PullRequests.Nodes
+		if len(nodes) == 0 {
+			break
+		}
+		reachedOlderThanSince := false
+		for _, n := range nodes {
+			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
+				reachedOlderThanSince = true
+				continue
+			}
+			out = append(out, convertGraphQLPRNode(fullRepo, n))
+			if len(out) >= statsMaxPRs {
+				break
+			}
+		}
+		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
+		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
+			break
+		}
+		cursor = pageInfo.EndCursor
+	}
+	return out, nil
+}
+
 func fetchStatsPRsViaGraphQLHTTP(
 	ctx context.Context,
 	client *http.Client,
@@ -1151,28 +1264,15 @@ func fetchStatsPRsViaGraphQLHTTP(
 	base, owner, repo string,
 	since *time.Time,
 ) ([]StatsPR, error) {
-	fullRepo := owner + "/" + repo
-	var out []StatsPR
-	var cursor *string
-
-	for len(out) < statsMaxPRs {
-		vars := map[string]any{
-			"owner": owner,
-			"repo":  repo,
+	return paginateStatsGraphQL(owner+"/"+repo, since, func(cursor string) ([]byte, error) {
+		vars := map[string]any{"owner": owner, "repo": repo, "cursor": nil}
+		if cursor != "" {
+			vars["cursor"] = cursor
 		}
-		if cursor != nil {
-			vars["cursor"] = *cursor
-		} else {
-			vars["cursor"] = nil
-		}
-		payload, err := json.Marshal(map[string]any{
-			"query":     statsGraphQLQuery,
-			"variables": vars,
-		})
+		payload, err := json.Marshal(map[string]any{"query": statsGraphQLQuery, "variables": vars})
 		if err != nil {
 			return nil, err
 		}
-
 		tok, err := tokens.Token(ctx)
 		if err != nil {
 			return nil, err
@@ -1198,40 +1298,8 @@ func fetchStatsPRsViaGraphQLHTTP(
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return nil, fmt.Errorf("graphql HTTP %d", resp.StatusCode)
 		}
-
-		var gqlResp statsGraphQLResp
-		if err := json.Unmarshal(body, &gqlResp); err != nil {
-			return nil, err
-		}
-		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
-			return nil, errors.New(gqlResp.Errors[0].Message)
-		}
-
-		nodes := gqlResp.Data.Repository.PullRequests.Nodes
-		if len(nodes) == 0 {
-			break
-		}
-
-		reachedOlderThanSince := false
-		for _, n := range nodes {
-			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
-				reachedOlderThanSince = true
-				continue
-			}
-			out = append(out, convertGraphQLPRNode(fullRepo, n))
-			if len(out) >= statsMaxPRs {
-				break
-			}
-		}
-
-		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
-		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
-			break
-		}
-		next := pageInfo.EndCursor
-		cursor = &next
-	}
-	return out, nil
+		return body, nil
+	})
 }
 
 func fetchStatsPRsViaRESTCached(
@@ -1409,10 +1477,7 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Tim
 }
 
 func fetchStatsPRsViaGHCLIGraphQL(ctx context.Context, fullRepo, owner, repo string, since *time.Time) ([]StatsPR, error) {
-	var out []StatsPR
-	var cursor string
-
-	for len(out) < statsMaxPRs {
+	return paginateStatsGraphQL(fullRepo, since, func(cursor string) ([]byte, error) {
 		args := []string{
 			"api", "graphql",
 			"-f", "query=" + statsGraphQLQuery,
@@ -1422,45 +1487,8 @@ func fetchStatsPRsViaGHCLIGraphQL(ctx context.Context, fullRepo, owner, repo str
 		if cursor != "" {
 			args = append(args, "-F", "cursor="+cursor)
 		}
-		raw, err := RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
-		if err != nil {
-			return nil, err
-		}
-		var gqlResp statsGraphQLResp
-		if err := json.Unmarshal(raw, &gqlResp); err != nil {
-			return nil, err
-		}
-		// Guard against non-GraphQL responses (e.g. test mocks returning a JSON array).
-		if len(gqlResp.Errors) > 0 && len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 {
-			return nil, errors.New(gqlResp.Errors[0].Message)
-		}
-		if len(gqlResp.Data.Repository.PullRequests.Nodes) == 0 && !bytes.Contains(raw, []byte(`"pullRequests"`)) {
-			return nil, errors.New("unexpected non-graphql response")
-		}
-
-		nodes := gqlResp.Data.Repository.PullRequests.Nodes
-		if len(nodes) == 0 {
-			break
-		}
-		reachedOlderThanSince := false
-		for _, n := range nodes {
-			if since != nil && !n.UpdatedAt.IsZero() && n.UpdatedAt.Before(*since) && n.CreatedAt.Before(*since) {
-				reachedOlderThanSince = true
-				continue
-			}
-			out = append(out, convertGraphQLPRNode(fullRepo, n))
-			if len(out) >= statsMaxPRs {
-				break
-			}
-		}
-
-		pageInfo := gqlResp.Data.Repository.PullRequests.PageInfo
-		if reachedOlderThanSince || !pageInfo.HasNextPage || strings.TrimSpace(pageInfo.EndCursor) == "" {
-			break
-		}
-		cursor = pageInfo.EndCursor
-	}
-	return out, nil
+		return RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
+	})
 }
 
 func collectLocalCriticVerdicts(workdir string, since *time.Time) []CriticVerdict {
