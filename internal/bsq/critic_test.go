@@ -65,6 +65,7 @@ func sampleCriticVerdict(taskID string, attempt int, status CriticVerdictStatus,
 }
 
 func TestCriticContractAndVerdictValidationAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	c := sampleAcceptanceContract()
 
@@ -163,6 +164,7 @@ func TestCriticContractAndVerdictValidationAndRoundTrip(t *testing.T) {
 }
 
 func TestResolveCriticConfigPrecedence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, ".bsq.env")
 	err := os.WriteFile(envFile, []byte(strings.Join([]string{
@@ -290,6 +292,7 @@ func TestBuildCriticCommands(t *testing.T) {
 }
 
 func TestCheckPathOwnership(t *testing.T) {
+	t.Parallel()
 	contract := sampleAcceptanceContract()
 	changed := []string{
 		"internal/widget/validator.go",
@@ -311,6 +314,7 @@ func TestCheckPathOwnership(t *testing.T) {
 }
 
 func TestScanDiffAntiFalsification(t *testing.T) {
+	t.Parallel()
 	t.Run("detects skipped tests, tautologies, net-negative assertions, and stubbed handlers", func(t *testing.T) {
 		diff := strings.Join([]string{
 			"diff --git a/internal/widget/widget_test.go b/internal/widget/widget_test.go",
@@ -814,6 +818,7 @@ func TestRunCriticEndToEnd(t *testing.T) {
 }
 
 func TestBuildCriticPromptIncludes6AxisRubricAndTiers(t *testing.T) {
+	t.Parallel()
 	prompt := BuildCriticPrompt(
 		sampleAcceptanceContract(),
 		"diff --git a/a.go b/a.go\n",

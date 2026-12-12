@@ -1,6 +1,7 @@
 package bsq
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,10 +21,8 @@ import (
 const (
 	// DefaultGHCacheTTL is the default freshness window for cached GitHub REST GET responses.
 	DefaultGHCacheTTL = 60 * time.Second
-
 	// DefaultGHLowQuotaThreshold is the remaining-quota floor below which proactive backoff engages.
 	DefaultGHLowQuotaThreshold = 50
-
 	// defaultGHRateLimitFallbackBackoff is used when a 403/429 rate-limit response omits reset headers.
 	defaultGHRateLimitFallbackBackoff = 60 * time.Second
 )
@@ -133,10 +132,7 @@ func DefaultGHCacheDir() string {
 
 // NewGHCache constructs a GHCache with sensible defaults.
 func NewGHCache(opts GHCacheOptions) *GHCache {
-	dir := strings.TrimSpace(opts.Dir)
-	if dir == "" {
-		dir = DefaultGHCacheDir()
-	}
+	dir := cmp.Or(strings.TrimSpace(opts.Dir), DefaultGHCacheDir())
 	ttl := opts.TTL
 	if ttl <= 0 {
 		ttl = DefaultGHCacheTTL
@@ -149,15 +145,9 @@ func NewGHCache(opts GHCacheOptions) *GHCache {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	return &GHCache{
-		dir:               dir,
-		ttl:               ttl,
-		lowQuotaThreshold: lowQuota,
-		now:               nowFn,
-	}
+	return &GHCache{dir: dir, ttl: ttl, lowQuotaThreshold: lowQuota, now: nowFn}
 }
 
-// Dir returns the cache root directory.
 func (c *GHCache) Dir() string {
 	if c == nil {
 		return ""
@@ -165,7 +155,6 @@ func (c *GHCache) Dir() string {
 	return c.dir
 }
 
-// TTL returns the configured cache freshness duration.
 func (c *GHCache) TTL() time.Duration {
 	if c == nil {
 		return 0
@@ -187,15 +176,8 @@ func (c *GHCache) GetEntry(canonicalURL string) (GHCacheEntry, bool) {
 	if c == nil || strings.TrimSpace(c.dir) == "" || strings.TrimSpace(canonicalURL) == "" {
 		return GHCacheEntry{}, false
 	}
-	data, err := os.ReadFile(c.entryPath(canonicalURL))
-	if err != nil {
-		return GHCacheEntry{}, false
-	}
 	var entry GHCacheEntry
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return GHCacheEntry{}, false
-	}
-	if entry.FetchedAt.IsZero() {
+	if !readGHCacheJSON(c.hashedPath("entries", canonicalURL), &entry) || entry.FetchedAt.IsZero() {
 		return GHCacheEntry{}, false
 	}
 	return entry, true
@@ -207,7 +189,7 @@ func (c *GHCache) PutEntry(canonicalURL string, entry GHCacheEntry) error {
 		return nil
 	}
 	entry.URL = canonicalURL
-	target := c.entryPath(canonicalURL)
+	target := c.hashedPath("entries", canonicalURL)
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
@@ -219,13 +201,8 @@ func (c *GHCache) GetRateLimit(baseURL string) (GHRateLimitState, bool) {
 	if c == nil || strings.TrimSpace(c.dir) == "" {
 		return GHRateLimitState{}, false
 	}
-	bucket := rateLimitBucketKey(baseURL)
-	data, err := os.ReadFile(c.rateLimitPath(bucket))
-	if err != nil {
-		return GHRateLimitState{}, false
-	}
 	var state GHRateLimitState
-	if err := json.Unmarshal(data, &state); err != nil {
+	if !readGHCacheJSON(c.hashedPath("ratelimit", rateLimitBucketKey(baseURL)), &state) {
 		return GHRateLimitState{}, false
 	}
 	return state, true
@@ -237,40 +214,27 @@ func (c *GHCache) IsBlocked(baseURL string, now time.Time) (GHRateLimitState, bo
 	if !ok || state.BlockedUntil.IsZero() {
 		return GHRateLimitState{}, false
 	}
-	if now.Before(state.BlockedUntil) {
-		return state, true
-	}
-	return state, false
+	return state, now.Before(state.BlockedUntil)
 }
 
-// UpdateRateLimitFromResponse parses GitHub rate-limit headers from resp (and error body if rate-limited)
-// and atomically updates the shared rate-limit state for baseURL.
-// It returns the updated state and whether this response represents a rate-limit condition (403/429 or low/zero quota).
+// UpdateRateLimitFromResponse parses GitHub rate-limit headers from resp and atomically updates shared state.
 func (c *GHCache) UpdateRateLimitFromResponse(baseURL string, resp *http.Response, respBody []byte, now time.Time) (GHRateLimitState, bool, error) {
 	if c == nil || resp == nil {
 		return GHRateLimitState{}, false, nil
 	}
 	bucket := rateLimitBucketKey(baseURL)
 	state, _ := c.GetRateLimit(baseURL)
-	state.Bucket = bucket
-	state.UpdatedAt = now
+	state.Bucket, state.UpdatedAt = bucket, now
 
-	var hasRemaining bool
-	if remStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")); remStr != "" {
-		if rem, err := strconv.Atoi(remStr); err == nil {
-			state.Remaining = rem
-			hasRemaining = true
-		}
+	rem, hasRemaining := parseHeaderInt(resp, "X-RateLimit-Remaining")
+	if hasRemaining {
+		state.Remaining = rem
 	}
-	if limStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Limit")); limStr != "" {
-		if lim, err := strconv.Atoi(limStr); err == nil {
-			state.Limit = lim
-		}
+	if lim, ok := parseHeaderInt(resp, "X-RateLimit-Limit"); ok {
+		state.Limit = lim
 	}
-	if resetStr := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); resetStr != "" {
-		if sec, err := strconv.ParseInt(resetStr, 10, 64); err == nil && sec > 0 {
-			state.ResetAt = time.Unix(sec, 0).UTC()
-		}
+	if resetSec, ok := parseHeaderInt(resp, "X-RateLimit-Reset"); ok && resetSec > 0 {
+		state.ResetAt = time.Unix(int64(resetSec), 0).UTC()
 	}
 	if retryStr := strings.TrimSpace(resp.Header.Get("Retry-After")); retryStr != "" {
 		if d, ok := parseRetryAfter(retryStr, now); ok {
@@ -279,49 +243,37 @@ func (c *GHCache) UpdateRateLimitFromResponse(baseURL string, resp *http.Respons
 	}
 
 	isHTTP429 := resp.StatusCode == http.StatusTooManyRequests
-	isHTTP403RateLimit := resp.StatusCode == http.StatusForbidden && isRateLimit403(resp, respBody, hasRemaining, state.Remaining)
+	isHTTP403RL := resp.StatusCode == http.StatusForbidden && isRateLimit403(resp, respBody, hasRemaining, state.Remaining)
 	lowQuota := hasRemaining && state.Remaining <= c.lowQuotaThreshold
 
-	rateLimited := isHTTP429 || isHTTP403RateLimit || lowQuota
-	if isHTTP429 || isHTTP403RateLimit {
+	if isHTTP429 || isHTTP403RL {
 		state.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		state.BlockedUntil = computeBlockedUntil(now, state.ResetAt, state.RetryAfter)
 	} else if lowQuota {
 		state.Reason = fmt.Sprintf("low quota (%d remaining)", state.Remaining)
-		if state.ResetAt.After(now) {
-			state.BlockedUntil = state.ResetAt
-		} else {
-			state.BlockedUntil = now.Add(defaultGHRateLimitFallbackBackoff)
-		}
+		state.BlockedUntil = computeBlockedUntil(now, state.ResetAt, 0)
 	} else if hasRemaining && state.Remaining > c.lowQuotaThreshold {
-		// Quota recovered; clear any stale block.
-		state.BlockedUntil = time.Time{}
-		state.RetryAfter = 0
-		state.Reason = ""
+		state.BlockedUntil, state.RetryAfter, state.Reason = time.Time{}, 0, ""
 	}
 
-	rlTarget := c.rateLimitPath(bucket)
+	rlTarget := c.hashedPath("ratelimit", bucket)
 	if err := os.MkdirAll(filepath.Dir(rlTarget), 0o700); err != nil {
-		return state, rateLimited, err
+		return state, isHTTP429 || isHTTP403RL, err
 	}
 	if err := WriteJSONAtomic(rlTarget, state, 0o600); err != nil {
-		return state, rateLimited, err
+		return state, isHTTP429 || isHTTP403RL, err
 	}
-	return state, isHTTP429 || isHTTP403RateLimit, nil
+	return state, isHTTP429 || isHTTP403RL, nil
 }
 
-// CurrentGHRateLimitStatus returns the most recently updated active rate-limit state
-// across any bucket in cacheDir (defaulting to DefaultGHCacheDir when cacheDir is empty).
+// CurrentGHRateLimitStatus returns the most recently updated active rate-limit state across any bucket.
 func CurrentGHRateLimitStatus(cacheDir string) (GHRateLimitState, bool) {
 	return CurrentGHRateLimitStatusAt(cacheDir, time.Now())
 }
 
 // CurrentGHRateLimitStatusAt is like CurrentGHRateLimitStatus using an explicit timestamp.
 func CurrentGHRateLimitStatusAt(cacheDir string, now time.Time) (GHRateLimitState, bool) {
-	dir := strings.TrimSpace(cacheDir)
-	if dir == "" {
-		dir = DefaultGHCacheDir()
-	}
+	dir := cmp.Or(strings.TrimSpace(cacheDir), DefaultGHCacheDir())
 	rlDir := filepath.Join(dir, "ratelimit")
 	entries, err := os.ReadDir(rlDir)
 	if err != nil {
@@ -333,60 +285,50 @@ func CurrentGHRateLimitStatusAt(cacheDir string, now time.Time) (GHRateLimitStat
 		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(rlDir, ent.Name()))
-		if err != nil {
-			continue
-		}
 		var st GHRateLimitState
-		if err := json.Unmarshal(data, &st); err != nil {
-			continue
-		}
-		if st.BlockedUntil.IsZero() || !now.Before(st.BlockedUntil) {
+		if !readGHCacheJSON(filepath.Join(rlDir, ent.Name()), &st) || st.BlockedUntil.IsZero() || !now.Before(st.BlockedUntil) {
 			continue
 		}
 		if !found || st.BlockedUntil.After(active.BlockedUntil) {
-			active = st
-			found = true
+			active, found = st, true
 		}
 	}
 	return active, found
 }
 
 // JitteredInterval returns base +/- (frac * base) to spread out polling across panes.
-// If base <= 0 it returns 0; if frac <= 0 it returns base unchanged.
 func JitteredInterval(base time.Duration, frac float64, rng ...*rand.Rand) time.Duration {
-	if base <= 0 {
-		return 0
+	if base <= 0 || frac <= 0 {
+		return max(base, 0)
 	}
-	if frac <= 0 {
-		return base
-	}
-	if frac > 0.9 {
-		frac = 0.9
-	}
-	var u float64
+	frac = min(frac, 0.9)
+	u := rand.Float64()
 	if len(rng) > 0 && rng[0] != nil {
 		u = rng[0].Float64()
-	} else {
-		u = rand.Float64()
 	}
-	// Map u in [0,1) to [-frac, +frac).
-	offset := (u*2 - 1) * frac
-	jittered := time.Duration(float64(base) * (1 + offset))
-	if jittered < time.Millisecond {
-		return time.Millisecond
-	}
-	return jittered
+	return max(time.Duration(float64(base)*(1+(u*2-1)*frac)), time.Millisecond)
 }
 
-func (c *GHCache) entryPath(canonicalURL string) string {
-	sum := sha256.Sum256([]byte(canonicalURL))
-	return filepath.Join(c.dir, "entries", hex.EncodeToString(sum[:])+".json")
+func readGHCacheJSON(path string, out any) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && json.Unmarshal(data, out) == nil
 }
 
-func (c *GHCache) rateLimitPath(bucket string) string {
-	sum := sha256.Sum256([]byte(bucket))
-	return filepath.Join(c.dir, "ratelimit", hex.EncodeToString(sum[:])+".json")
+func (c *GHCache) entryPath(canonicalURL string) string { return c.hashedPath("entries", canonicalURL) }
+func (c *GHCache) rateLimitPath(bucket string) string   { return c.hashedPath("ratelimit", bucket) }
+
+func (c *GHCache) hashedPath(subdir, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(c.dir, subdir, hex.EncodeToString(sum[:])+".json")
+}
+
+func parseHeaderInt(resp *http.Response, name string) (int, bool) {
+	s := strings.TrimSpace(resp.Header.Get(name))
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.Atoi(s)
+	return v, err == nil
 }
 
 func rateLimitBucketKey(baseURL string) string {
@@ -413,26 +355,19 @@ func parseRetryAfter(val string, now time.Time) (time.Duration, bool) {
 }
 
 func isRateLimit403(resp *http.Response, body []byte, hasRemaining bool, remaining int) bool {
-	if hasRemaining && remaining == 0 {
+	if (hasRemaining && remaining == 0) || strings.TrimSpace(resp.Header.Get("Retry-After")) != "" {
 		return true
 	}
-	if strings.TrimSpace(resp.Header.Get("Retry-After")) != "" {
-		return true
-	}
-	msg := strings.ToLower(extractGHAPIErrorMessage(body))
-	return strings.Contains(msg, "rate limit")
+	return strings.Contains(strings.ToLower(extractGHAPIErrorMessage(body)), "rate limit")
 }
 
 func computeBlockedUntil(now, resetAt time.Time, retryAfter time.Duration) time.Time {
+	candidate := now.Add(defaultGHRateLimitFallbackBackoff)
 	if retryAfter > 0 {
-		candidate := now.Add(retryAfter)
-		if resetAt.After(candidate) {
-			return resetAt
-		}
-		return candidate
+		candidate = now.Add(retryAfter)
 	}
-	if resetAt.After(now) {
+	if resetAt.After(now) && (retryAfter <= 0 || resetAt.After(candidate)) {
 		return resetAt
 	}
-	return now.Add(defaultGHRateLimitFallbackBackoff)
+	return candidate
 }

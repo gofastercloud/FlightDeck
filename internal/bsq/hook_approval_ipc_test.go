@@ -12,6 +12,7 @@ import (
 )
 
 func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	ledgerStore, _, err := ledger.Open(ledger.Options{
 		Dir:   filepath.Join(tmp, "ledger"),
@@ -88,6 +89,7 @@ func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
 }
 
 func TestPreToolUseHook_DirectApprovalIPCDenied(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	ipcStore, err := NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {

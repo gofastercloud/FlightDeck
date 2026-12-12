@@ -78,6 +78,7 @@ func runStopHookForTest(t *testing.T, payload string, env map[string]string, dep
 }
 
 func TestPMReportReminder_AgyAndClaudeBackends(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	for _, tc := range []struct {
@@ -117,6 +118,7 @@ func TestPMReportReminder_AgyAndClaudeBackends(t *testing.T) {
 }
 
 func TestPMReportReminder_UnreadDispatchDoesNotTrigger(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
@@ -142,6 +144,7 @@ func TestPMReportReminder_UnreadDispatchDoesNotTrigger(t *testing.T) {
 }
 
 func TestPMReportReminder_DoneOrBlockedClearsAndNewDispatchTriggers(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	for _, replyTag := range []string{"[done]", "[blocked]"} {
@@ -182,6 +185,7 @@ func TestPMReportReminder_DoneOrBlockedClearsAndNewDispatchTriggers(t *testing.T
 }
 
 func TestPMReportReminder_LoopGuardsAndNonDoneStops(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
@@ -215,6 +219,7 @@ func TestPMReportReminder_LoopGuardsAndNonDoneStops(t *testing.T) {
 }
 
 func TestPMReportReminder_ActiveWorkersAndStatusReset(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	now := base
 	boardsDir := t.TempDir()
@@ -261,6 +266,7 @@ func TestPMReportReminder_ActiveWorkersAndStatusReset(t *testing.T) {
 }
 
 func TestPMReportReminder_CooldownAndZeroOverride(t *testing.T) {
+	t.Parallel()
 	base := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	now := base
 	boardsDir := t.TempDir()
@@ -310,6 +316,7 @@ func TestPMReportReminder_CooldownAndZeroOverride(t *testing.T) {
 }
 
 func TestPMReportReminder_ConfigEnvAndDotEnvPrecedence(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()
@@ -370,6 +377,7 @@ func TestPMReportReminder_ConfigEnvAndDotEnvPrecedence(t *testing.T) {
 }
 
 func TestPMReportReminder_SkipsPMAndMissingProject(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	boardsDir := t.TempDir()
 	hooksDir := t.TempDir()

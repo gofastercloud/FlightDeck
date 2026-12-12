@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -81,16 +80,15 @@ func buildSessionStartRepomapPrefix(workdir string, env func(string) string) str
 	fastHead := readHeadSHAFromGitDir(gitDir, commonDir)
 	idxSize, idxMtimeNs := statGitIndex(gitDir)
 
-	cached, hasCache := readRepomapPrefixCache(cachePath)
+	cached, hasCache := readHookJSON[repomapPrefixCache](cachePath)
 	if hasCache && (cached.Version != cacheVer || cached.Budget != budget || cached.Prefix == "") {
 		hasCache = false
 	}
 
 	var treeHash string
-	var treeHashed bool
 	if hasCache && fastHead != "" && cached.HeadSHA == fastHead &&
 		cached.IndexSize == idxSize && cached.IndexMtimeNs == idxMtimeNs {
-		treeHash, treeHashed = computeWorktreeStatHash(workdir), true
+		treeHash = computeWorktreeStatHash(workdir)
 		if treeHash != "" && cached.TreeStatHash == treeHash {
 			return cached.Prefix
 		}
@@ -115,7 +113,7 @@ func buildSessionStartRepomapPrefix(workdir string, env func(string) string) str
 
 	// Re-stat .git/index after git status, as git status may refresh index stat metadata.
 	idxSize, idxMtimeNs = statGitIndex(gitDir)
-	if !treeHashed {
+	if treeHash == "" {
 		treeHash = computeWorktreeStatHash(workdir)
 	}
 
@@ -280,12 +278,4 @@ func computeWorktreeStatHash(workdir string) string {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-func readRepomapPrefixCache(cachePath string) (repomapPrefixCache, bool) {
-	var entry repomapPrefixCache
-	if data, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(data, &entry) == nil {
-		return entry, true
-	}
-	return repomapPrefixCache{}, false
 }

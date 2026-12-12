@@ -20,8 +20,8 @@ threats:
       - AML.T0051.000
     anchors:
       - internal/bsq/grant.go:189-257
-      - internal/bsq/grant.go:297-367
-      - internal/bsq/policy.go:888-945
+      - internal/bsq/grant.go:227-273
+      - internal/bsq/policy.go:724-764
     description: >
       Builders could attempt to forge .bsq/worktree-grant.json to expand
       allowed_globs or escalate their role to cto/cos by reading the host HMAC
@@ -34,7 +34,7 @@ threats:
       rejects ungranted builder/cto BSQ_ROLE values
       (internal/bsq/grant.go:218-257, 450-477). isDeniedCredentialPath
       blocks all agent reads/writes to grant.key, .ssh, .aws, .netrc, and .env*
-      files (internal/bsq/policy.go:888-945).
+      files (internal/bsq/policy.go:724-764).
     residual_risk: Low
 
   - id: TM-GOV-002

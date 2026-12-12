@@ -198,11 +198,12 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 		}
 		deduped = append(deduped, a)
 	}
-	var files []string
+
 	rawFiles := opts.Files
 	if len(rawFiles) == 0 && opts.ChangedOnly {
 		rawFiles, _ = gitChangedFiles(ctx, workdir)
 	}
+	var files []string
 	for fSeen, i := map[string]struct{}{}, 0; i < len(rawFiles); i++ {
 		if n := normaliseDiagFile(workdir, rawFiles[i]); n != "" && fileExists(filepath.Join(workdir, n)) {
 			if _, ok := fSeen[n]; !ok {
@@ -284,15 +285,35 @@ func appendLinterFindings(suite *LinterSuiteResult, res LinterResult) {
 	}
 }
 
+type limitedOutputBuffer struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (l *limitedOutputBuffer) Write(p []byte) (int, error) {
+	if rem := l.limit - l.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			l.buf.Write(p[:rem])
+			l.truncated = true
+		} else {
+			l.buf.Write(p)
+		}
+	} else if len(p) > 0 {
+		l.truncated = true
+	}
+	return len(p), nil
+}
+
 func defaultLinterCommandRunner(ctx context.Context, workdir, bin string, args []string) ([]byte, int, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = workdir
-	var buf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &buf, &buf
+	lb := limitedOutputBuffer{limit: maxLinterOutputBytes}
+	cmd.Stdout, cmd.Stderr = &lb, &lb
 	err := cmd.Run()
-	out := buf.Bytes()
-	if len(out) > maxLinterOutputBytes {
-		out = append(append([]byte(nil), out[:maxLinterOutputBytes]...), []byte("\n...[output truncated]")...)
+	out := lb.buf.Bytes()
+	if lb.truncated {
+		out = append(out, []byte("\n...[output truncated]")...)
 	}
 	if err == nil {
 		return out, 0, nil
@@ -303,8 +324,6 @@ func defaultLinterCommandRunner(ctx context.Context, workdir, bin string, args [
 	}
 	return out, 1, err
 }
-
-// --- Declarative Built-in Registry & Custom Linter Adapter ---
 
 type builtinLinterSpec struct {
 	name, detectKey, format, mode, skipReason string
@@ -379,11 +398,10 @@ func (a *CustomLinterAdapter) binAndArgs() (string, []string) {
 			return cmds[0].Args[0], cmds[0].Args[1:]
 		}
 	}
-	parts := strings.Fields(a.cfg.Command)
-	if len(parts) == 0 {
-		return "", nil
+	if parts := strings.Fields(a.cfg.Command); len(parts) > 0 {
+		return parts[0], parts[1:]
 	}
-	return parts[0], parts[1:]
+	return "", nil
 }
 func (a *CustomLinterAdapter) binName() string { b, _ := a.binAndArgs(); return b }
 func (a *CustomLinterAdapter) commandDisplay() string {
@@ -554,11 +572,10 @@ func (a *CustomLinterAdapter) Run(ctx context.Context, workdir string, files []s
 }
 
 func runCommandAdapter(ctx context.Context, name string, sev FindingSeverity, workdir, bin string, args []string, format string, runner LinterCommandRunner, timeout time.Duration) (LinterResult, error) {
-	runCtx, cancel := context.WithTimeout(ctx, max(timeout, defaultLinterTimeout))
-	if timeout > 0 {
-		cancel()
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
+	if timeout <= 0 {
+		timeout = defaultLinterTimeout
 	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	start := time.Now()
 	out, exitCode, err := runner(runCtx, workdir, bin, args)
@@ -569,20 +586,19 @@ func runCommandAdapter(ctx context.Context, name string, sev FindingSeverity, wo
 	}
 	summary := "ok"
 	if !passed {
-		if len(diags) > 0 {
+		switch {
+		case len(diags) > 0:
 			summary = fmt.Sprintf("%d diagnostic(s): %s", len(diags), diags[0].Message)
-		} else if outStr != "" {
+		case outStr != "":
 			summary = strings.TrimSpace(strings.SplitN(outStr, "\n", 2)[0])
-		} else if err != nil {
+		case err != nil:
 			summary = err.Error()
-		} else {
+		default:
 			summary = fmt.Sprintf("exit %d", exitCode)
 		}
 	}
 	return LinterResult{Name: name, Command: strings.TrimSpace(filepath.Base(bin) + " " + strings.Join(args, " ")), Severity: sev, Passed: passed, ExitCode: exitCode, DurationMs: time.Since(start).Milliseconds(), Output: outStr, Summary: truncateLinterSummary(summary, 240), Diagnostics: diags}, nil
 }
-
-// --- Structured Diagnostic Parsing ---
 
 var (
 	lineDiagRe = regexp.MustCompile(`^(.+?):(\d+)(?::(\d+))?:\s*(.+)$`)
@@ -660,8 +676,6 @@ func parseJSONDiagnostics(linter string, defaultSev FindingSeverity, workdir, ra
 	return out, true
 }
 
-// --- Language Detection, LSP Probing & Path Helpers ---
-
 var langMarkers = map[string][2][]string{
 	"go": {{"go.mod"}, nil}, "python": {{"pyproject.toml", "setup.py", "requirements.txt"}, {".py"}},
 	"javascript": {{"package.json"}, {".js", ".jsx", ".mjs", ".cjs"}}, "typescript": {{"tsconfig.json"}, {".ts", ".tsx"}},
@@ -698,7 +712,7 @@ func checkstyleConfigPath(workdir string) string {
 	return ""
 }
 
-// DetectLanguageLSPs probes project language detection and LSP binary availability across Go, Python, JS/TS, Rust, and Java.
+// DetectLanguageLSPs probes project language detection and LSP binary availability.
 func DetectLanguageLSPs(workdir string, lookPath func(string) (string, error)) []LanguageLSPStatus {
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -747,11 +761,16 @@ func resolveNodeOrPathTool(workdir, bin string, lookPath func(string) (string, e
 
 func fileExists(path string) bool { info, err := os.Stat(path); return err == nil && !info.IsDir() }
 
-func discoverFilesByExt(workdir string, exts []string) []string {
+func extLookupSet(exts []string) map[string]struct{} {
 	extSet := make(map[string]struct{}, len(exts))
 	for _, e := range exts {
 		extSet[strings.ToLower(e)] = struct{}{}
 	}
+	return extSet
+}
+
+func discoverFilesByExt(workdir string, exts []string) []string {
+	extSet := extLookupSet(exts)
 	var out []string
 	_ = filepath.WalkDir(workdir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -776,10 +795,7 @@ func discoverFilesByExt(workdir string, exts []string) []string {
 }
 
 func filterFilesByExt(files []string, exts ...string) []string {
-	extSet := make(map[string]struct{}, len(exts))
-	for _, e := range exts {
-		extSet[strings.ToLower(e)] = struct{}{}
-	}
+	extSet := extLookupSet(exts)
 	var out []string
 	for _, f := range files {
 		if _, ok := extSet[strings.ToLower(filepath.Ext(f))]; ok {
@@ -827,9 +843,7 @@ func normaliseDiagFile(workdir, file string) string {
 
 func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
 	for _, ref := range []string{"HEAD", "origin/main...HEAD"} {
-		cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "--diff-filter=ACMR", ref)
-		cmd.Dir = workdir
-		out, err := cmd.Output()
+		out, err := runGitOutput(ctx, workdir, "diff", "--name-only", "--diff-filter=ACMR", ref)
 		if err != nil {
 			if ref == "HEAD" {
 				return nil, err
@@ -837,7 +851,7 @@ func gitChangedFiles(ctx context.Context, workdir string) ([]string, error) {
 			continue
 		}
 		var files []string
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 			if line = strings.TrimSpace(line); line != "" && fileExists(filepath.Join(workdir, line)) {
 				files = append(files, line)
 			}

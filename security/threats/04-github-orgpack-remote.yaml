@@ -58,7 +58,7 @@ threats:
     anchors:
       - internal/bsq/gh_app.go:137-240
       - internal/bsq/gh_app.go:282-327
-      - internal/bsq/gh_app.go:536-560
+      - internal/bsq/gh_app.go:417-440
       - internal/bsq/gh_exec.go:89-131
       - internal/bsq/gh_exec.go:221-283
     description: >
@@ -68,7 +68,7 @@ threats:
     mitigation: >
       ResolveGHAppConfig and loadSecureGHAppEnvFile enforce strict 0600 file
       permissions on both github-app.env and the .pem private key
-      (internal/bsq/gh_app.go:536-578). GHAppTokenSource mints short-lived
+      (internal/bsq/gh_app.go:417-455). GHAppTokenSource mints short-lived
       repository- and role-scoped installation tokens via RolePermissions
       (internal/bsq/gh_app.go:282-327, 368-415), injected via bsq gh
       (internal/bsq/gh_exec.go:89-131) and bsq git-credential
@@ -130,7 +130,7 @@ threats:
     anchors:
       - internal/bsq/gh_cache.go:205-215
       - internal/bsq/gh_cache.go:249-310
-      - internal/bsq/gh_cache.go:357-380
+      - internal/bsq/gh_cache.go:300-310
     description: >
       Multi-pane fleet polling shares a local GitHub REST ETag and rate-limit
       cache on disk. World-readable cache files or persisted bearer tokens could
@@ -141,7 +141,7 @@ threats:
       UpdateRateLimitFromResponse (internal/bsq/gh_cache.go:249-310) enforce
       0o700 directories and atomic 0o600 files, persist zero authorisation
       headers or tokens, coordinate cross-process rate-limit backoff, and spread
-      polling via JitteredInterval (internal/bsq/gh_cache.go:357-380).
+      polling via JitteredInterval (internal/bsq/gh_cache.go:300-310).
     residual_risk: Low
 
   - id: TM-EXT-005

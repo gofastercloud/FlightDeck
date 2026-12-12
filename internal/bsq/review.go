@@ -41,36 +41,25 @@ var DefaultReviewBounds = [4]float64{0.08, 0.08, 0.84, 0.82}
 
 // ReviewOptions configures `bsq review`.
 type ReviewOptions struct {
-	Session   string
-	Workdir   string
-	SelfBin   string
-	Backend   Backend
-	Mode      ReviewMode
-	PRNumber  int
-	Builder   string
-	CustomCmd []string
-	Action    ReviewAction
-	Bounds    [4]float64
-	Replace   bool
-	Acorn     string
-	Runner    RexAPIRunner
-	LookPath  func(string) (string, error)
+	Session, Workdir, SelfBin, Builder, Acorn string
+	Backend                                   Backend
+	Mode                                      ReviewMode
+	PRNumber                                  int
+	CustomCmd                                 []string
+	Action                                    ReviewAction
+	Bounds                                    [4]float64
+	Replace                                   bool
+	Runner                                    RexAPIRunner
+	LookPath                                  func(string) (string, error)
 }
 
 // RunReview creates, toggles, minimises, restores, or closes a floating review
 // layer in the target Rex session without disturbing the 4-pane tiled layout.
 func RunReview(opts ReviewOptions) (string, error) {
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = ResolveSessionEnv(os.Getenv)
-	}
-	if session == "" {
-		session = strings.TrimSpace(os.Getenv("REX_BLOCK"))
-	}
+	session := firstNonEmpty(strings.TrimSpace(opts.Session), ResolveSessionEnv(os.Getenv), strings.TrimSpace(os.Getenv("REX_BLOCK")))
 	if session == "" {
 		return "", errors.New("no Rex session specified: pass --session, set FLIGHTDECK_SESSION, or run inside a Rex pane")
 	}
-
 	action := opts.Action
 	if action == "" {
 		action = ReviewToggle
@@ -80,7 +69,6 @@ func RunReview(opts ReviewOptions) (string, error) {
 	default:
 		return "", fmt.Errorf("invalid review action %q: must be toggle, show, minimize, or close", action)
 	}
-
 	bounds := opts.Bounds
 	if bounds == [4]float64{} {
 		bounds = DefaultReviewBounds
@@ -88,7 +76,6 @@ func RunReview(opts ReviewOptions) (string, error) {
 	if err := validateReviewBounds(bounds); err != nil {
 		return "", err
 	}
-
 	runner := opts.Runner
 	if runner == nil {
 		runner = DefaultRexAPIRunner
@@ -106,18 +93,19 @@ func RunReview(opts ReviewOptions) (string, error) {
 	if err := json.Unmarshal(viewRaw, &view); err != nil {
 		return "", fmt.Errorf("parse session.view response: %w", err)
 	}
-
-	sid := view.SessionID
-	if sid == "" {
-		sid = session
-	}
+	sid := firstNonEmpty(view.SessionID, session)
 	windowID, existing := ResolveFloatingLayerTarget(view, "", "review")
 	if windowID == "" {
 		return "", errors.New("no active window found in Rex session")
 	}
 
-	switch action {
-	case ReviewClose:
+	setState := func(state string, focus *bool, verb string) (string, error) {
+		if err := CallSetLayerState(runner, session, sid, existing.LayerID, state, focus); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s floating review layer %s.", verb, existing.LayerID), nil
+	}
+	if action == ReviewClose {
 		if existing == nil {
 			return "No floating review layer open.", nil
 		}
@@ -125,53 +113,32 @@ func RunReview(opts ReviewOptions) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Closed floating review layer %s.", existing.LayerID), nil
-
-	case ReviewMinimize:
+	}
+	if action == ReviewMinimize {
 		if existing == nil {
 			return "", errors.New("no floating review layer found to minimise")
 		}
 		if existing.State == "minimized" {
 			return fmt.Sprintf("Floating review layer %s is already minimised.", existing.LayerID), nil
 		}
-		if err := CallSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Minimised floating review layer %s.", existing.LayerID), nil
-
-	case ReviewShow:
-		if existing != nil && !opts.Replace {
+		return setState("minimized", nil, "Minimised")
+	}
+	if existing != nil && !opts.Replace {
+		if action == ReviewShow || existing.State == "minimized" {
 			focus := true
-			if err := CallSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Restored floating review layer %s.", existing.LayerID), nil
+			return setState("normal", &focus, "Restored")
 		}
-
-	case ReviewToggle:
-		if existing != nil && !opts.Replace {
-			if existing.State == "minimized" {
-				focus := true
-				if err := CallSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
-					return "", err
-				}
-				return fmt.Sprintf("Restored floating review layer %s.", existing.LayerID), nil
-			}
-			if err := CallSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Minimised floating review layer %s.", existing.LayerID), nil
+		if action == ReviewToggle {
+			return setState("minimized", nil, "Minimised")
 		}
 	}
 
-	// Build the command before closing any existing layer when Replace is set,
-	// so invalid options fail before destroying the current layer.
+	// Build command before closing any existing layer when Replace is set.
 	label, command, err := buildReviewCommand(opts, lookPath)
 	if err != nil {
 		return "", err
 	}
-
 	workdir := resolveAbsWorkdir(opts.Workdir)
-
 	if existing != nil && opts.Replace {
 		if err := CallCloseLayer(runner, session, sid, existing.LayerID); err != nil {
 			return "", err
@@ -200,8 +167,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 		}
 	}
 
-	req := NewLayerRequest(sid, windowID, bounds, label, workdir, command, reviewEnv, false)
-	resp, err := CallNewLayer(runner, session, req)
+	resp, err := CallNewLayer(runner, session, NewLayerRequest(sid, windowID, bounds, label, workdir, command, reviewEnv, false))
 	if err != nil {
 		return "", err
 	}
@@ -216,7 +182,7 @@ func validateReviewBounds(b [4]float64) error {
 	return nil
 }
 
-func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error)) (label string, command []string, err error) {
+func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error)) (string, []string, error) {
 	mode := opts.Mode
 	if mode == "" {
 		switch {
@@ -228,79 +194,52 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 			mode = ReviewModePR
 		}
 	}
-
 	switch mode {
 	case ReviewModePR:
 		if opts.PRNumber > 0 {
 			return fmt.Sprintf("review:pr-%d", opts.PRNumber), []string{"gh", "pr", "diff", strconv.Itoa(opts.PRNumber)}, nil
 		}
 		return "review", []string{"gh", "pr", "diff"}, nil
-
 	case ReviewModeGit:
 		if _, err := lookPath("lazygit"); err == nil {
 			return "review:git", []string{"lazygit"}, nil
 		}
 		return "review:git", []string{"git", "diff", "--stat"}, nil
-
 	case ReviewModeRetro:
 		backend, err := ResolveBackend(string(opts.Backend))
 		if err != nil {
 			return "", nil, err
 		}
 		return "review:retro", []string{resolveSelfBin(opts.SelfBin), "retro", "--backend", string(backend)}, nil
-
 	case ReviewModeBuilder:
 		builder := strings.TrimSpace(opts.Builder)
 		if builder == "" {
 			return "", nil, errors.New("builder mode requires --builder <name>")
 		}
 		cmdStr := "git status && git diff --stat"
-		if wd := resolveReviewWorkdir(opts.Workdir); wd != "" {
-			if v, err := LoadLatestCriticVerdict(wd, builder); err == nil {
-				summary := FormatCriticVerdictReceipt(v)
-				cmdStr = fmt.Sprintf("%s && printf '\\n--- Critic Verdict ---\\n%%s\\n' %s", cmdStr, shellSingleQuote(summary))
-			}
+		if v, err := LoadLatestCriticVerdict(resolveAbsWorkdir(opts.Workdir), builder); err == nil {
+			cmdStr = fmt.Sprintf("%s && printf '\\n--- Critic Verdict ---\\n%%s\\n' %s", cmdStr, shellSingleQuote(FormatCriticVerdictReceipt(v)))
 		}
 		return "review:builder-" + builder, []string{"sh", "-c", cmdStr}, nil
-
 	case ReviewModeCritic:
-		wd := resolveReviewWorkdir(opts.Workdir)
-		_, verdict, err := FindLatestCriticVerdictFile(wd)
+		_, verdict, err := FindLatestCriticVerdictFile(resolveAbsWorkdir(opts.Workdir))
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return "review:critic", []string{"sh", "-c", "printf 'No critic verdicts found in .bsq/verdicts/\\n'"}, nil
 			}
 			return "", nil, err
 		}
-		receipt := FormatCriticVerdictReceipt(verdict)
-		return "review:critic", []string{"sh", "-c", "printf '%s\\n' " + shellSingleQuote(receipt)}, nil
-
+		return "review:critic", []string{"sh", "-c", "printf '%s\\n' " + shellSingleQuote(FormatCriticVerdictReceipt(verdict))}, nil
 	case ReviewModeMQ:
 		return "review:mq", []string{resolveSelfBin(opts.SelfBin), "mq", "status"}, nil
-
 	case ReviewModeCustom:
 		if len(opts.CustomCmd) == 0 {
 			return "", nil, errors.New("custom mode requires a command")
 		}
 		return "review:custom", opts.CustomCmd, nil
-
 	default:
 		return "", nil, fmt.Errorf("invalid review mode %q: must be pr, git, retro, builder, critic, mq, or custom", mode)
 	}
-}
-
-func resolveReviewWorkdir(explicit string) string {
-	wd := strings.TrimSpace(explicit)
-	if wd == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			return cwd
-		}
-		return ""
-	}
-	if abs, err := filepath.Abs(wd); err == nil {
-		return abs
-	}
-	return wd
 }
 
 // FindLatestCriticVerdictFile locates and loads the most recent CriticVerdict
@@ -314,7 +253,6 @@ func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) 
 	if err != nil {
 		return "", CriticVerdict{}, err
 	}
-
 	var bestPath string
 	var bestVerdict CriticVerdict
 	found := false
@@ -328,16 +266,11 @@ func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) 
 			continue
 		}
 		var v CriticVerdict
-		if err := json.Unmarshal(raw, &v); err != nil {
-			continue
-		}
-		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
+		if err := json.Unmarshal(raw, &v); err != nil || v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
 			continue
 		}
 		if !found || isNewerVerdictReceipt(v, fullPath, bestVerdict, bestPath) {
-			bestPath = fullPath
-			bestVerdict = v
-			found = true
+			bestPath, bestVerdict, found = fullPath, v, true
 		}
 	}
 	if !found {
@@ -367,10 +300,8 @@ func FormatCriticVerdictReceipt(v CriticVerdict) string {
 	if v.HeadSHA != "" || v.DiffSHA != "" {
 		fmt.Fprintf(&b, "HeadSHA: %s  DiffSHA: %s\n", v.HeadSHA, v.DiffSHA)
 	}
-	if v.AntiFalsification != nil {
-		af := v.AntiFalsification
-		fmt.Fprintf(&b, "Anti-Falsification: static=%d ownership=%d revert=%s\n",
-			af.StaticViolations, af.OwnershipViolations, af.RevertCheckOutcome)
+	if af := v.AntiFalsification; af != nil {
+		fmt.Fprintf(&b, "Anti-Falsification: static=%d ownership=%d revert=%s\n", af.StaticViolations, af.OwnershipViolations, af.RevertCheckOutcome)
 	}
 	if len(v.EvidenceCommands) > 0 {
 		b.WriteString("\nEvidence Commands:\n")

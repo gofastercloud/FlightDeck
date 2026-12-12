@@ -43,7 +43,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 | `TM-WEB-004` | File Browse Path Traversal & Credential Disclosure | High | `ASI02` | `internal/web/browse.go:63-147` | Low |
 | `TM-WEB-005` | Web Push SSRF & Payload Secret Leakage | Medium | `ASI02` | `internal/webpush/sender.go:177-228` | Low |
 | `TM-EXT-001` | Poisoned Org Policy Pack Skills & Symlinks | High | `ASI04` | `internal/bsq/org_pack.go:53-112` | Medium |
-| `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/bsq/gh_app.go:536-560` | Low |
+| `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/bsq/gh_app.go:417-440` | Low |
 | `TM-EXT-003` | Remote Rex RPC Command Injection | High | `ASI05` | `internal/bsq/rex_remote.go:552-564` | Medium |
 | `TM-EXT-004` | GitHub REST ETag Cache Leakage & Rate-Limit Exhaustion | Medium | `ASI03`, `ASI08` | `internal/bsq/gh_cache.go:205-215` | Low |
 | `TM-EXT-005` | Untrusted Fork/Bot PR Execution & Cross-Repo Metadata Leakage | High | `ASI01`, `ASI06` | `internal/bsq/watch.go:548-595` | Low |

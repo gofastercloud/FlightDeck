@@ -12,6 +12,7 @@ import (
 )
 
 func TestCoSHandoverHook_ThresholdCooldownAndCapsule(t *testing.T) {
+	t.Parallel()
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
 	workdir := t.TempDir()
@@ -114,6 +115,7 @@ func TestCoSHandoverHook_ThresholdCooldownAndCapsule(t *testing.T) {
 }
 
 func TestCoSHandoverHook_DualReadPrecedenceAndTruncation(t *testing.T) {
+	t.Parallel()
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
 	workdir := t.TempDir()

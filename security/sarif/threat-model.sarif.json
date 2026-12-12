@@ -206,7 +206,7 @@
           "ruleId": "TM-EXT-002",
           "level": "error",
           "message": { "text": "High (Residual: Low) — GitHub App private key exposure or over-scoped installation tokens (ASI03). Mitigated by verifyStrict0600File and role/repo-scoped GHAppTokenSource." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/gh_app.go" }, "region": { "startLine": 536 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/gh_app.go" }, "region": { "startLine": 417 } } }]
         },
         {
           "ruleId": "TM-EXT-003",

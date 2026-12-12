@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +20,7 @@ const (
 	ghClientUserAgent        = "bordersquirrel-bsq"
 	ghClientAPIVersion       = "2022-11-28"
 	ghClientAcceptHeader     = "application/vnd.github+json"
-	ghClientMaxRespBytes     = 4 << 20 // 4 MiB bounded read
+	ghClientMaxRespBytes     = 4 << 20
 	ghClientMaxErrMsgBytes   = 256
 	ghClientMaxTimelinePages = 5
 )
@@ -33,22 +35,17 @@ type GHClient struct {
 
 // NewGHClient constructs a GHClient targeting baseURL (defaulting to https://api.github.com).
 func NewGHClient(baseURL string, tokens TokenProvider, httpClient *http.Client) *GHClient {
-	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if base == "" {
-		base = defaultGHAPIBaseURL
-	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &GHClient{
-		baseURL:    base,
+		baseURL:    cmp.Or(strings.TrimRight(strings.TrimSpace(baseURL), "/"), defaultGHAPIBaseURL),
 		tokens:     tokens,
 		httpClient: httpClient,
 		Cache:      NewGHCache(GHCacheOptions{}),
 	}
 }
 
-// GHPullRequest represents a single GitHub pull request returned by GET /repos/{owner}/{repo}/pulls/{number}.
 type GHPullRequest struct {
 	Number            int        `json:"number"`
 	Title             string     `json:"title"`
@@ -75,18 +72,15 @@ type GHPullRequest struct {
 	Body              string     `json:"body"`
 }
 
-// TimelineActor identifies the GitHub actor on an issue or PR timeline event.
 type TimelineActor struct {
 	Login string `json:"login"`
 	Type  string `json:"type"`
 }
 
-// TimelineLabel identifies the label attached or removed in a timeline event.
 type TimelineLabel struct {
 	Name string `json:"name"`
 }
 
-// TimelineEvent represents an event from GET /repos/{owner}/{repo}/issues/{number}/timeline.
 type TimelineEvent struct {
 	Event     string         `json:"event"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -94,7 +88,6 @@ type TimelineEvent struct {
 	Label     *TimelineLabel `json:"label,omitempty"`
 }
 
-// GHIssueDetail represents an issue with author provenance and body for read-only triage.
 type GHIssueDetail struct {
 	Number            int          `json:"number"`
 	Title             string       `json:"title"`
@@ -108,7 +101,6 @@ type GHIssueDetail struct {
 	UpdatedAt         time.Time    `json:"updated_at"`
 }
 
-// GHMergeRequest configures PUT /repos/{owner}/{repo}/pulls/{number}/merge.
 type GHMergeRequest struct {
 	MergeMethod   string `json:"merge_method,omitempty"`
 	SHA           string `json:"sha,omitempty"`
@@ -116,7 +108,6 @@ type GHMergeRequest struct {
 	CommitMessage string `json:"commit_message,omitempty"`
 }
 
-// GHReviewComment represents a pull request review comment.
 type GHReviewComment struct {
 	ID        int64     `json:"id"`
 	Path      string    `json:"path"`
@@ -128,7 +119,6 @@ type GHReviewComment struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// GHCheckSuite represents a GitHub check suite on a commit ref.
 type GHCheckSuite struct {
 	ID         int64     `json:"id"`
 	Status     string    `json:"status"`
@@ -138,7 +128,6 @@ type GHCheckSuite struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// GHCheckRun represents a GitHub check run on a commit ref.
 type GHCheckRun struct {
 	ID          int64     `json:"id"`
 	Name        string    `json:"name"`
@@ -150,7 +139,6 @@ type GHCheckRun struct {
 	CompletedAt time.Time `json:"completed_at"`
 }
 
-// GHIssueListOpts configures ListIssues.
 type GHIssueListOpts struct {
 	State  string
 	Labels []string
@@ -165,52 +153,43 @@ func (c *GHClient) VerifyInstallation(ctx context.Context) error {
 	return c.doJSON(ctx, http.MethodGet, "/installation/repositories?per_page=1", nil, &payload)
 }
 
-// ListPullRequests lists pull requests for owner/repo.
-// state may be "open", "closed", "all", or "merged".
-func (c *GHClient) ListPullRequests(ctx context.Context, owner, repo, state string, limit int) ([]PRItem, error) {
+func ghRepoPath(owner, repo, suffix string, args ...any) (string, error) {
 	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
+		return "", err
 	}
-	wantMerged := strings.EqualFold(strings.TrimSpace(state), "merged")
+	return fmt.Sprintf("/repos/%s/%s"+suffix, append([]any{url.PathEscape(owner), url.PathEscape(repo)}, args...)...), nil
+}
+
+func (c *GHClient) fetchRawPullRequests(ctx context.Context, owner, repo, state string, limit int) ([]rawGHPullRequest, error) {
 	apiState := strings.ToLower(strings.TrimSpace(state))
 	switch apiState {
-	case "", "open":
-		apiState = "open"
 	case "merged", "closed":
 		apiState = "closed"
 	case "all":
-		apiState = "all"
 	default:
 		apiState = "open"
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-
-	path := fmt.Sprintf("/repos/%s/%s/pulls?state=%s&sort=updated&direction=desc&per_page=%d",
-		url.PathEscape(owner), url.PathEscape(repo), url.QueryEscape(apiState), limit)
-
-	var raw []struct {
-		Number    int        `json:"number"`
-		Title     string     `json:"title"`
-		HTMLURL   string     `json:"html_url"`
-		State     string     `json:"state"`
-		Draft     bool       `json:"draft"`
-		UpdatedAt time.Time  `json:"updated_at"`
-		MergedAt  *time.Time `json:"merged_at"`
-		Body      string     `json:"body"`
-		Head      struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			Ref string `json:"ref"`
-		} `json:"base"`
+	path, err := ghRepoPath(owner, repo, "/pulls?state=%s&sort=updated&direction=desc&per_page=%d", url.QueryEscape(apiState), limit)
+	if err != nil {
+		return nil, err
 	}
+	var raw []rawGHPullRequest
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
+	return raw, nil
+}
 
+// ListPullRequests lists pull requests for owner/repo ("open", "closed", "all", or "merged").
+func (c *GHClient) ListPullRequests(ctx context.Context, owner, repo, state string, limit int) ([]PRItem, error) {
+	wantMerged := strings.EqualFold(strings.TrimSpace(state), "merged")
+	raw, err := c.fetchRawPullRequests(ctx, owner, repo, state, limit)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]PRItem, 0, len(raw))
 	for _, r := range raw {
 		if wantMerged && (r.MergedAt == nil || r.MergedAt.IsZero()) {
@@ -223,73 +202,27 @@ func (c *GHClient) ListPullRequests(ctx context.Context, owner, repo, state stri
 			prState = "MERGED"
 		}
 		item := PRItem{
-			Number:      r.Number,
-			Title:       r.Title,
-			URL:         r.HTMLURL,
-			HeadRefName: r.Head.Ref,
-			HeadRefOid:  r.Head.SHA,
-			BaseRefName: r.Base.Ref,
-			IsDraft:     r.Draft,
-			State:       prState,
-			UpdatedAt:   r.UpdatedAt,
-			MergedAt:    mergedAt,
-			Body:        r.Body,
+			Number: r.Number, Title: r.Title, URL: r.HTMLURL,
+			HeadRefName: r.Head.Ref, HeadRefOid: r.Head.SHA, BaseRefName: r.Base.Ref,
+			IsDraft: r.Draft, State: prState, UpdatedAt: r.UpdatedAt, MergedAt: mergedAt, Body: r.Body,
 		}
 		if wantMerged {
-			if comments, err := c.listIssueComments(ctx, owner, repo, r.Number); err == nil {
-				item.Comments = comments
-			}
-			if reviews, err := c.listPullReviews(ctx, owner, repo, r.Number); err == nil {
-				item.Reviews = reviews
-			}
+			p1, _ := ghRepoPath(owner, repo, "/issues/%d/comments?per_page=100", r.Number)
+			p2, _ := ghRepoPath(owner, repo, "/pulls/%d/reviews?per_page=100", r.Number)
+			_ = c.doJSON(ctx, http.MethodGet, p1, nil, &item.Comments)
+			_ = c.doJSON(ctx, http.MethodGet, p2, nil, &item.Reviews)
 		}
 		items = append(items, item)
 	}
 	return items, nil
 }
 
-func (c *GHClient) listIssueComments(ctx context.Context, owner, repo string, number int) ([]PRTextEntry, error) {
-	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100",
-		url.PathEscape(owner), url.PathEscape(repo), number)
-	var raw []struct {
-		Body string `json:"body"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]PRTextEntry, 0, len(raw))
-	for _, cmt := range raw {
-		out = append(out, PRTextEntry{Body: cmt.Body})
-	}
-	return out, nil
-}
-
-func (c *GHClient) listPullReviews(ctx context.Context, owner, repo string, number int) ([]PRTextEntry, error) {
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews?per_page=100",
-		url.PathEscape(owner), url.PathEscape(repo), number)
-	var raw []struct {
-		Body  string `json:"body"`
-		State string `json:"state"`
-	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
-		return nil, err
-	}
-	out := make([]PRTextEntry, 0, len(raw))
-	for _, rev := range raw {
-		out = append(out, PRTextEntry{Body: rev.Body, State: rev.State})
-	}
-	return out, nil
-}
-
 // GetPullRequest fetches a single pull request including head SHA, mergeable state, and provenance.
 func (c *GHClient) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := validateRepoNumberPath(owner, repo, number, "pull request", "/pulls/%d", number)
+	if err != nil {
 		return GHPullRequest{}, err
 	}
-	if number <= 0 {
-		return GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)
 	var raw rawGHPullRequest
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return GHPullRequest{}, err
@@ -297,27 +230,13 @@ func (c *GHClient) GetPullRequest(ctx context.Context, owner, repo string, numbe
 	return raw.toGHPullRequest(), nil
 }
 
-// ListPullRequestsWithProvenance lists pull requests for owner/repo including
-// fork provenance and author metadata.
+// ListPullRequestsWithProvenance lists pull requests for owner/repo including fork provenance and author metadata.
 func (c *GHClient) ListPullRequestsWithProvenance(ctx context.Context, owner, repo, state string, limit int) ([]GHPullRequest, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
+	if strings.EqualFold(strings.TrimSpace(state), "merged") {
+		state = "open"
 	}
-	apiState := strings.ToLower(strings.TrimSpace(state))
-	switch apiState {
-	case "", "open":
-		apiState = "open"
-	case "closed", "all":
-	default:
-		apiState = "open"
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
-	path := fmt.Sprintf("/repos/%s/%s/pulls?state=%s&sort=updated&direction=desc&per_page=%d",
-		url.PathEscape(owner), url.PathEscape(repo), url.QueryEscape(apiState), limit)
-	var raw []rawGHPullRequest
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
+	raw, err := c.fetchRawPullRequests(ctx, owner, repo, state, limit)
+	if err != nil {
 		return nil, err
 	}
 	out := make([]GHPullRequest, 0, len(raw))
@@ -370,48 +289,30 @@ func (raw rawGHPullRequest) toGHPullRequest() GHPullRequest {
 	if raw.Base.Repo != nil {
 		baseRepo = strings.TrimSpace(raw.Base.Repo.FullName)
 	}
-	isFork := headRepo == "" || !strings.EqualFold(headRepo, baseRepo)
 	return GHPullRequest{
-		Number:            raw.Number,
-		Title:             raw.Title,
-		HTMLURL:           raw.HTMLURL,
-		State:             raw.State,
-		Draft:             raw.Draft,
-		HeadRef:           raw.Head.Ref,
-		HeadSHA:           raw.Head.SHA,
-		BaseRef:           raw.Base.Ref,
-		HeadRepoFullName:  headRepo,
-		BaseRepoFullName:  baseRepo,
-		IsFork:            isFork,
+		Number: raw.Number, Title: raw.Title, HTMLURL: raw.HTMLURL, State: raw.State, Draft: raw.Draft,
+		HeadRef: raw.Head.Ref, HeadSHA: raw.Head.SHA, BaseRef: raw.Base.Ref,
+		HeadRepoFullName: headRepo, BaseRepoFullName: baseRepo,
+		IsFork:            headRepo == "" || !strings.EqualFold(headRepo, baseRepo),
 		AuthorLogin:       strings.TrimSpace(raw.User.Login),
 		AuthorType:        strings.TrimSpace(raw.User.Type),
 		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation),
-		Additions:         raw.Additions,
-		Deletions:         raw.Deletions,
-		ChangedFiles:      raw.ChangedFiles,
-		Mergeable:         raw.Mergeable,
-		MergeableState:    raw.MergeableState,
-		Merged:            raw.Merged,
-		MergedAt:          raw.MergedAt,
-		UpdatedAt:         raw.UpdatedAt,
-		Body:              raw.Body,
+		Additions:         raw.Additions, Deletions: raw.Deletions, ChangedFiles: raw.ChangedFiles,
+		Mergeable: raw.Mergeable, MergeableState: raw.MergeableState,
+		Merged: raw.Merged, MergedAt: raw.MergedAt, UpdatedAt: raw.UpdatedAt, Body: raw.Body,
 	}
 }
 
-// ListIssueTimeline lists timeline events for issue or PR #number with bounded pagination.
-func (c *GHClient) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+func paginateTimeline(owner, repo string, number int, fetch func(endpoint string) ([]TimelineEvent, error)) ([]TimelineEvent, error) {
+	if err := validateRepoNumber(owner, repo, number, "issue/PR"); err != nil {
 		return nil, err
-	}
-	if number <= 0 {
-		return nil, fmt.Errorf("invalid issue/PR number %d", number)
 	}
 	var all []TimelineEvent
 	for page := 1; page <= ghClientMaxTimelinePages; page++ {
-		path := fmt.Sprintf("/repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
+		ep := fmt.Sprintf("repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
 			url.PathEscape(owner), url.PathEscape(repo), number, page)
-		var batch []TimelineEvent
-		if err := c.doJSON(ctx, http.MethodGet, path, nil, &batch); err != nil {
+		batch, err := fetch(ep)
+		if err != nil {
 			return nil, err
 		}
 		all = append(all, batch...)
@@ -422,49 +323,42 @@ func (c *GHClient) ListIssueTimeline(ctx context.Context, owner, repo string, nu
 	return all, nil
 }
 
-// ListIssueTimelineViaGHCLI fetches issue/PR timeline events using `gh api` CLI
-// when GHClient REST mode is not active.
+// ListIssueTimeline lists timeline events for issue or PR #number with bounded pagination.
+func (c *GHClient) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
+	return paginateTimeline(owner, repo, number, func(ep string) ([]TimelineEvent, error) {
+		var batch []TimelineEvent
+		if err := c.doJSON(ctx, http.MethodGet, "/"+ep, nil, &batch); err != nil {
+			return nil, err
+		}
+		return batch, nil
+	})
+}
+
+// ListIssueTimelineViaGHCLI fetches issue/PR timeline events using `gh api` CLI.
 func ListIssueTimelineViaGHCLI(ctx context.Context, workdir, owner, repo string, number int) ([]TimelineEvent, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
-	}
-	if number <= 0 {
-		return nil, fmt.Errorf("invalid issue/PR number %d", number)
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var all []TimelineEvent
-	for page := 1; page <= ghClientMaxTimelinePages; page++ {
-		endpoint := fmt.Sprintf("repos/%s/%s/issues/%d/timeline?per_page=100&page=%d",
-			url.PathEscape(owner), url.PathEscape(repo), number, page)
+	return paginateTimeline(owner, repo, number, func(ep string) ([]TimelineEvent, error) {
 		out, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Repos: []string{owner + "/" + repo}},
-			"api", "-H", "Accept: "+ghClientAcceptHeader, endpoint,
-		)
+			"api", "-H", "Accept: "+ghClientAcceptHeader, ep)
 		if err != nil {
-			return nil, fmt.Errorf("gh api %s: %w", endpoint, err)
+			return nil, fmt.Errorf("gh api %s: %w", ep, err)
 		}
 		var batch []TimelineEvent
 		if err := json.Unmarshal(out, &batch); err != nil {
 			return nil, fmt.Errorf("decode gh api timeline: %w", err)
 		}
-		all = append(all, batch...)
-		if len(batch) < 100 {
-			break
-		}
-	}
-	return all, nil
+		return batch, nil
+	})
 }
 
 // GetIssueDetail fetches a single issue with author provenance and body for read-only triage.
 func (c *GHClient) GetIssueDetail(ctx context.Context, owner, repo string, number int) (GHIssueDetail, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := validateRepoNumberPath(owner, repo, number, "issue", "/issues/%d", number)
+	if err != nil {
 		return GHIssueDetail{}, err
 	}
-	if number <= 0 {
-		return GHIssueDetail{}, fmt.Errorf("invalid issue number %d", number)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), number)
 	var raw struct {
 		Number            int          `json:"number"`
 		Title             string       `json:"title"`
@@ -483,59 +377,42 @@ func (c *GHClient) GetIssueDetail(ctx context.Context, owner, repo string, numbe
 		return GHIssueDetail{}, err
 	}
 	return GHIssueDetail{
-		Number:            raw.Number,
-		Title:             raw.Title,
-		HTMLURL:           raw.HTMLURL,
-		State:             strings.ToUpper(strings.TrimSpace(raw.State)),
-		Body:              raw.Body,
-		AuthorLogin:       strings.TrimSpace(raw.User.Login),
-		AuthorType:        strings.TrimSpace(raw.User.Type),
-		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation),
-		Labels:            raw.Labels,
-		UpdatedAt:         raw.UpdatedAt,
+		Number: raw.Number, Title: raw.Title, HTMLURL: raw.HTMLURL,
+		State: strings.ToUpper(strings.TrimSpace(raw.State)), Body: raw.Body,
+		AuthorLogin: strings.TrimSpace(raw.User.Login), AuthorType: strings.TrimSpace(raw.User.Type),
+		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation), Labels: raw.Labels, UpdatedAt: raw.UpdatedAt,
 	}, nil
 }
 
 // CommentPullRequest posts an issue comment on pull request #number.
 func (c *GHClient) CommentPullRequest(ctx context.Context, owner, repo string, number int, body string) error {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := validateRepoNumberPath(owner, repo, number, "pull request", "/issues/%d/comments", number)
+	if err != nil {
 		return err
 	}
-	if number <= 0 {
-		return fmt.Errorf("invalid pull request number %d", number)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments", url.PathEscape(owner), url.PathEscape(repo), number)
 	return c.doJSON(ctx, http.MethodPost, path, map[string]string{"body": body}, nil)
 }
 
 // MergePullRequest merges pull request #number via PUT /repos/{owner}/{repo}/pulls/{number}/merge.
 func (c *GHClient) MergePullRequest(ctx context.Context, owner, repo string, number int, req GHMergeRequest) error {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := validateRepoNumberPath(owner, repo, number, "pull request", "/pulls/%d/merge", number)
+	if err != nil {
 		return err
 	}
-	if number <= 0 {
-		return fmt.Errorf("invalid pull request number %d", number)
-	}
 	method := strings.ToLower(strings.TrimSpace(req.MergeMethod))
-	switch method {
-	case "squash", "merge", "rebase":
-	default:
+	if !slices.Contains([]string{"squash", "merge", "rebase"}, method) {
 		method = DefaultMQMergeMethod
 	}
 	req.MergeMethod = method
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", url.PathEscape(owner), url.PathEscape(repo), number)
 	return c.doJSON(ctx, http.MethodPut, path, req, nil)
 }
 
 // ListPRReviewComments lists line-level review comments on pull request #number.
 func (c *GHClient) ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]GHReviewComment, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := validateRepoNumberPath(owner, repo, number, "pull request", "/pulls/%d/comments?per_page=100", number)
+	if err != nil {
 		return nil, err
 	}
-	if number <= 0 {
-		return nil, fmt.Errorf("invalid pull request number %d", number)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/comments?per_page=100", url.PathEscape(owner), url.PathEscape(repo), number)
 	var raw []struct {
 		ID        int64     `json:"id"`
 		Path      string    `json:"path"`
@@ -554,34 +431,33 @@ func (c *GHClient) ListPRReviewComments(ctx context.Context, owner, repo string,
 	out := make([]GHReviewComment, 0, len(raw))
 	for _, r := range raw {
 		out = append(out, GHReviewComment{
-			ID:        r.ID,
-			Path:      r.Path,
-			Line:      r.Line,
-			Body:      r.Body,
-			HTMLURL:   r.HTMLURL,
-			UserLogin: r.User.Login,
-			CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt,
+			ID: r.ID, Path: r.Path, Line: r.Line, Body: r.Body,
+			HTMLURL: r.HTMLURL, UserLogin: r.User.Login, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		})
 	}
 	return out, nil
 }
 
+func (c *GHClient) getCommitResource(ctx context.Context, owner, repo, ref, resource string, out any) error {
+	if ref = strings.TrimSpace(ref); ref == "" {
+		if err := validateOwnerRepo(owner, repo); err != nil {
+			return err
+		}
+		return errors.New("ref is required")
+	}
+	path, err := ghRepoPath(owner, repo, "/commits/%s/%s?per_page=100", url.PathEscape(ref), resource)
+	if err != nil {
+		return err
+	}
+	return c.doJSON(ctx, http.MethodGet, path, nil, out)
+}
+
 // ListCheckSuites lists GitHub check suites for a commit ref.
 func (c *GHClient) ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]GHCheckSuite, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
-	}
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return nil, errors.New("ref is required")
-	}
-	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-suites?per_page=100",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
 	var payload struct {
 		CheckSuites []GHCheckSuite `json:"check_suites"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &payload); err != nil {
+	if err := c.getCommitResource(ctx, owner, repo, ref, "check-suites", &payload); err != nil {
 		return nil, err
 	}
 	return payload.CheckSuites, nil
@@ -589,19 +465,10 @@ func (c *GHClient) ListCheckSuites(ctx context.Context, owner, repo, ref string)
 
 // ListCheckRunsForRef lists GitHub check runs for a commit ref.
 func (c *GHClient) ListCheckRunsForRef(ctx context.Context, owner, repo, ref string) ([]GHCheckRun, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
-	}
-	ref = strings.TrimSpace(ref)
-	if ref == "" {
-		return nil, errors.New("ref is required")
-	}
-	path := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100",
-		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(ref))
 	var payload struct {
 		CheckRuns []GHCheckRun `json:"check_runs"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &payload); err != nil {
+	if err := c.getCommitResource(ctx, owner, repo, ref, "check-runs", &payload); err != nil {
 		return nil, err
 	}
 	return payload.CheckRuns, nil
@@ -615,8 +482,7 @@ func (c *GHClient) ListRecentFailedCheckRuns(ctx context.Context, owner, repo st
 	}
 	var failed []GHCheckRun
 	for _, r := range runs {
-		switch strings.ToLower(strings.TrimSpace(r.Conclusion)) {
-		case "failure", "timed_out", "cancelled", "action_required", "startup_failure":
+		if slices.Contains([]string{"failure", "timed_out", "cancelled", "action_required", "startup_failure"}, strings.ToLower(strings.TrimSpace(r.Conclusion))) {
 			failed = append(failed, r)
 		}
 	}
@@ -625,26 +491,20 @@ func (c *GHClient) ListRecentFailedCheckRuns(ctx context.Context, owner, repo st
 
 // ListIssues lists issues for owner/repo, filtering out pull requests returned by /issues.
 func (c *GHClient) ListIssues(ctx context.Context, owner, repo string, opts GHIssueListOpts) ([]IssueItem, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return nil, err
-	}
-	state := strings.ToLower(strings.TrimSpace(opts.State))
-	if state == "" {
-		state = "open"
-	}
 	limit := opts.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-
 	q := url.Values{}
-	q.Set("state", state)
+	q.Set("state", cmp.Or(strings.ToLower(strings.TrimSpace(opts.State)), "open"))
 	q.Set("per_page", strconv.Itoa(limit))
 	if len(opts.Labels) > 0 {
 		q.Set("labels", strings.Join(opts.Labels, ","))
 	}
-
-	path := fmt.Sprintf("/repos/%s/%s/issues?%s", url.PathEscape(owner), url.PathEscape(repo), q.Encode())
+	path, err := ghRepoPath(owner, repo, "/issues?%s", q.Encode())
+	if err != nil {
+		return nil, err
+	}
 	var raw []struct {
 		Number      int             `json:"number"`
 		Title       string          `json:"title"`
@@ -658,27 +518,20 @@ func (c *GHClient) ListIssues(ctx context.Context, owner, repo string, opts GHIs
 	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
-
 	items := make([]IssueItem, 0, len(raw))
 	for _, r := range raw {
-		// GitHub's /issues endpoint includes pull requests; filter them out.
 		if len(r.PullRequest) > 0 && string(r.PullRequest) != "null" {
 			continue
 		}
 		items = append(items, IssueItem{
-			Number:    r.Number,
-			Title:     r.Title,
-			URL:       r.HTMLURL,
-			Labels:    r.Labels,
-			Milestone: r.Milestone,
-			State:     strings.ToUpper(strings.TrimSpace(r.State)),
-			UpdatedAt: r.UpdatedAt,
+			Number: r.Number, Title: r.Title, URL: r.HTMLURL, Labels: r.Labels,
+			Milestone: r.Milestone, State: strings.ToUpper(strings.TrimSpace(r.State)), UpdatedAt: r.UpdatedAt,
 		})
 	}
 	return items, nil
 }
 
-func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any, out any) error {
+func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil {
 		return errors.New("GHClient is nil")
 	}
@@ -688,7 +541,6 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	endpoint := c.baseURL + path
 	isGET := method == http.MethodGet
 	cache := c.Cache
@@ -705,13 +557,7 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 			if hasCached {
 				return decodeGHJSON(method, path, cachedEntry.Body, out)
 			}
-			return &GHRateLimitError{
-				ResetAt:    rlState.ResetAt,
-				Remaining:  rlState.Remaining,
-				Limit:      rlState.Limit,
-				RetryAfter: rlState.RetryAfter,
-				Message:    rlState.Reason,
-			}
+			return newGHRateLimitError(rlState, rlState.Reason)
 		}
 		if hasCached && !IsGHForceRefresh(ctx) && cache.IsFresh(cachedEntry, now) {
 			return decodeGHJSON(method, path, cachedEntry.Body, out)
@@ -722,7 +568,6 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 	if err != nil {
 		return fmt.Errorf("acquire GitHub token: %w", err)
 	}
-
 	var bodyReader io.Reader
 	if reqBody != nil {
 		encoded, err := json.Marshal(reqBody)
@@ -731,18 +576,12 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 		}
 		bodyReader = bytes.NewReader(encoded)
 	}
-
 	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
 	if err != nil {
 		return fmt.Errorf("build GitHub HTTP request: %w", err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+tok)
-	httpReq.Header.Set("Accept", ghClientAcceptHeader)
-	httpReq.Header.Set("X-GitHub-Api-Version", ghClientAPIVersion)
+	setGHHeaders(httpReq, tok, reqBody != nil)
 	httpReq.Header.Set("User-Agent", ghClientUserAgent)
-	if reqBody != nil {
-		httpReq.Header.Set("Content-Type", "application/json")
-	}
 	if isGET && hasCached && strings.TrimSpace(cachedEntry.ETag) != "" {
 		httpReq.Header.Set("If-None-Match", cachedEntry.ETag)
 	}
@@ -766,49 +605,47 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody any,
 			if isGET && hasCached {
 				return decodeGHJSON(method, path, cachedEntry.Body, out)
 			}
-			return &GHRateLimitError{
-				ResetAt:    rlState.ResetAt,
-				Remaining:  rlState.Remaining,
-				Limit:      rlState.Limit,
-				RetryAfter: rlState.RetryAfter,
-				Message:    extractGHAPIErrorMessage(respBytes),
-			}
+			return newGHRateLimitError(rlState, extractGHAPIErrorMessage(respBytes))
 		}
 	}
 
 	if isGET && hasCached && resp.StatusCode == http.StatusNotModified {
 		cachedEntry.FetchedAt = now
 		if rlState.UpdatedAt.Equal(now) {
-			cachedEntry.Remaining = rlState.Remaining
-			cachedEntry.ResetAt = rlState.ResetAt
+			cachedEntry.Remaining, cachedEntry.ResetAt = rlState.Remaining, rlState.ResetAt
 		}
 		if cache != nil {
 			_ = cache.PutEntry(endpoint, cachedEntry)
 		}
 		return decodeGHJSON(method, path, cachedEntry.Body, out)
 	}
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := extractGHAPIErrorMessage(respBytes)
-		if msg == "" {
-			return fmt.Errorf("GitHub API %s %s failed with HTTP %d", method, stripQuery(path), resp.StatusCode)
+		if msg := extractGHAPIErrorMessage(respBytes); msg != "" {
+			return fmt.Errorf("GitHub API %s %s failed with HTTP %d: %s", method, stripQuery(path), resp.StatusCode, msg)
 		}
-		return fmt.Errorf("GitHub API %s %s failed with HTTP %d: %s", method, stripQuery(path), resp.StatusCode, msg)
+		return fmt.Errorf("GitHub API %s %s failed with HTTP %d", method, stripQuery(path), resp.StatusCode)
 	}
-
 	if isGET && cache != nil {
 		_ = cache.PutEntry(endpoint, GHCacheEntry{
-			URL:        endpoint,
-			ETag:       strings.TrimSpace(resp.Header.Get("ETag")),
-			Body:       respBytes,
-			FetchedAt:  now,
-			StatusCode: resp.StatusCode,
-			Remaining:  rlState.Remaining,
-			ResetAt:    rlState.ResetAt,
+			URL: endpoint, ETag: strings.TrimSpace(resp.Header.Get("ETag")),
+			Body: respBytes, FetchedAt: now, StatusCode: resp.StatusCode,
+			Remaining: rlState.Remaining, ResetAt: rlState.ResetAt,
 		})
 	}
-
 	return decodeGHJSON(method, path, respBytes, out)
+}
+
+func setGHHeaders(req *http.Request, bearer string, hasBody bool) {
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	req.Header.Set("Accept", ghClientAcceptHeader)
+	req.Header.Set("X-GitHub-Api-Version", ghClientAPIVersion)
+	if hasBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+}
+
+func newGHRateLimitError(st GHRateLimitState, msg string) *GHRateLimitError {
+	return &GHRateLimitError{ResetAt: st.ResetAt, Remaining: st.Remaining, Limit: st.Limit, RetryAfter: st.RetryAfter, Message: msg}
 }
 
 func decodeGHJSON(method, path string, raw []byte, out any) error {
@@ -827,27 +664,42 @@ func validateOwnerRepo(owner, repo string) error {
 	return nil
 }
 
-func stripQuery(path string) string {
-	if idx := strings.IndexByte(path, '?'); idx >= 0 {
-		return path[:idx]
+func validateRepoNumber(owner, repo string, number int, label string) error {
+	if err := validateOwnerRepo(owner, repo); err != nil {
+		return err
 	}
-	return path
+	if number <= 0 {
+		return fmt.Errorf("invalid %s number %d", label, number)
+	}
+	return nil
+}
+
+func validateRepoNumberPath(owner, repo string, number int, label, suffix string, args ...any) (string, error) {
+	if err := validateRepoNumber(owner, repo, number, label); err != nil {
+		return "", err
+	}
+	return ghRepoPath(owner, repo, suffix, args...)
+}
+
+func stripQuery(path string) string {
+	before, _, _ := strings.Cut(path, "?")
+	return before
+}
+
+func truncateGHMsg(s string) string {
+	if msg := strings.TrimSpace(s); len(msg) > ghClientMaxErrMsgBytes {
+		return msg[:ghClientMaxErrMsgBytes] + "..."
+	} else {
+		return msg
+	}
 }
 
 func extractGHAPIErrorMessage(body []byte) string {
 	var errObj struct {
 		Message string `json:"message"`
 	}
-	if err := json.Unmarshal(body, &errObj); err == nil && strings.TrimSpace(errObj.Message) != "" {
-		msg := strings.TrimSpace(errObj.Message)
-		if len(msg) > ghClientMaxErrMsgBytes {
-			return msg[:ghClientMaxErrMsgBytes] + "..."
-		}
-		return msg
+	if json.Unmarshal(body, &errObj) == nil && strings.TrimSpace(errObj.Message) != "" {
+		return truncateGHMsg(errObj.Message)
 	}
-	msg := strings.TrimSpace(string(body))
-	if len(msg) > ghClientMaxErrMsgBytes {
-		return msg[:ghClientMaxErrMsgBytes] + "..."
-	}
-	return msg
+	return truncateGHMsg(string(body))
 }
