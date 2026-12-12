@@ -63,21 +63,21 @@ func defaultInitDeps() initDeps {
 
 // InitScan captures the non-destructive repository scan performed by `bsq init`.
 type InitScan struct {
-	Dir              string   `json:"dir"`
-	DetectedMode     initMode `json:"detected_mode"`
-	DetectedStacks   []string `json:"detected_stacks,omitempty"`
-	PrimaryStack     string   `json:"primary_stack"`
-	Linters          []string `json:"linters,omitempty"`
-	CIWorkflows      []string `json:"ci_workflows,omitempty"`
-	HasAgentsMD      bool     `json:"has_agents_md"`
-	HasBSQEnv        bool     `json:"has_bsq_env"`
-	BSQEnvPath       string   `json:"bsq_env_path,omitempty"`
-	HasBSQStandards  bool     `json:"has_bsq_standards"`
-	IsGitRepo        bool     `json:"is_git_repo"`
-	GitHooksPath     string   `json:"git_hooks_path,omitempty"`
-	HasPrePushHook   bool     `json:"has_pre_push_hook"`
-	GitHubRemote     string   `json:"github_remote,omitempty"`
-	ExistingFiles    int      `json:"existing_files"`
+	Dir             string   `json:"dir"`
+	DetectedMode    initMode `json:"detected_mode"`
+	DetectedStacks  []string `json:"detected_stacks,omitempty"`
+	PrimaryStack    string   `json:"primary_stack"`
+	Linters         []string `json:"linters,omitempty"`
+	CIWorkflows     []string `json:"ci_workflows,omitempty"`
+	HasAgentsMD     bool     `json:"has_agents_md"`
+	HasBSQEnv       bool     `json:"has_bsq_env"`
+	BSQEnvPath      string   `json:"bsq_env_path,omitempty"`
+	HasBSQStandards bool     `json:"has_bsq_standards"`
+	IsGitRepo       bool     `json:"is_git_repo"`
+	GitHooksPath    string   `json:"git_hooks_path,omitempty"`
+	HasPrePushHook  bool     `json:"has_pre_push_hook"`
+	GitHubRemote    string   `json:"github_remote,omitempty"`
+	ExistingFiles   int      `json:"existing_files"`
 }
 
 // InitAction describes a planned or applied filesystem/git action.
