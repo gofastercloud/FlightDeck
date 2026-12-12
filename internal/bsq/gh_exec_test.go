@@ -57,6 +57,7 @@ printf "ARGS=%s\n" "$*"
 }
 
 func TestRunGHWrapper_InjectsTokenInChildEnvAndPropagatesExitCode(t *testing.T) {
+	t.Parallel()
 	binDir := t.TempDir()
 	fakeGH := writeFakeGHBinary(t, binDir)
 	emptyGHConfig := t.TempDir()
@@ -129,6 +130,7 @@ func TestRunGHWrapper_InjectsTokenInChildEnvAndPropagatesExitCode(t *testing.T) 
 }
 
 func TestGHCommandEnv_FallbackWhenUnconfiguredAndErrorWhenBroken(t *testing.T) {
+	t.Parallel()
 	emptyConfigDir := t.TempDir()
 	baseEnv := []string{
 		"HOME=" + t.TempDir(),
@@ -176,6 +178,7 @@ func TestGHCommandEnv_FallbackWhenUnconfiguredAndErrorWhenBroken(t *testing.T) {
 }
 
 func TestRunGHOutput_ExtractsRepoFlagAndCapturesOutput(t *testing.T) {
+	t.Parallel()
 	binDir := t.TempDir()
 	fakeGH := writeFakeGHBinary(t, binDir)
 	ts := &stubRoleTokenSource{token: "ghs_output_token"}
@@ -197,6 +200,7 @@ func TestRunGHOutput_ExtractsRepoFlagAndCapturesOutput(t *testing.T) {
 }
 
 func TestSharedGHAppTokenSource_CachesAcrossCalls(t *testing.T) {
+	t.Parallel()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("generate RSA key: %v", err)
@@ -268,6 +272,7 @@ func TestSharedGHAppTokenSource_CachesAcrossCalls(t *testing.T) {
 }
 
 func TestRunGitCredential_ProtocolsHostsInjectionAndNoOps(t *testing.T) {
+	t.Parallel()
 	ts := &stubRoleTokenSource{token: "ghs_git_cred_token"}
 
 	// 1. Happy path: github.com https with path=owner/repo.git

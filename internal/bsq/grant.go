@@ -1,15 +1,13 @@
 package bsq
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,20 +15,14 @@ import (
 const (
 	// WorktreeGrantVersion is the current schema version for signed worktree grants.
 	WorktreeGrantVersion = 1
-
 	// WorktreeGrantRelPath is the worktree-relative path to the signed grant manifest.
 	WorktreeGrantRelPath = ".bsq/worktree-grant.json"
 
-	// RolePM is the pure Project Manager role.
-	RolePM = "pm"
-	// RoleCoS is the Chief of Staff (orchestrator) role.
-	RoleCoS = "cos"
-	// RoleBuilder is the worktree-scoped builder role.
+	RolePM      = "pm"
+	RoleCoS     = "cos"
 	RoleBuilder = "builder"
-	// RoleCritic is the zero-context adversarial critic role.
-	RoleCritic = "critic"
-	// RoleCTO is the tech-lead / merge-authority role.
-	RoleCTO = "cto"
+	RoleCritic  = "critic"
+	RoleCTO     = "cto"
 )
 
 // WorktreeGrant binds an agent identity, role, task, and file-ownership globs
@@ -61,8 +53,7 @@ type RoleResolution struct {
 	DenyReason string         `json:"deny_reason,omitempty"`
 }
 
-// ResolveGrantKeyPath resolves the host-scoped HMAC signing key path using
-// unified config precedence: explicit -> BSQ_GRANT_KEY_PATH -> bsq.env -> .bsq.env -> DefaultGrantKeyPath.
+// ResolveGrantKeyPath resolves the host-scoped HMAC signing key path using unified config precedence.
 func ResolveGrantKeyPath(explicit, workdir string, getenv func(string) string) string {
 	return ResolveStringConfig(explicit, workdir, EnvGrantKeyPath, DefaultGrantKeyPath(getenv), getenv)
 }
@@ -74,7 +65,6 @@ func LoadOrCreateGrantKey(path string) ([]byte, error) {
 	if path == "" {
 		return nil, errors.New("grant key path is empty")
 	}
-
 	data, err := os.ReadFile(path)
 	if err == nil {
 		if len(data) == 0 {
@@ -85,30 +75,17 @@ func LoadOrCreateGrantKey(path string) ([]byte, error) {
 	if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read grant key %s: %w", path, err)
 	}
-
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create grant key dir %s: %w", dir, err)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create grant key dir %s: %w", filepath.Dir(path), err)
 	}
-
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("generate grant key: %w", err)
 	}
-
 	if err := WriteFileAtomic(path, key, 0o600); err != nil {
 		return nil, fmt.Errorf("install grant key %s: %w", path, err)
 	}
 	return key, nil
-}
-
-func isValidGrantRole(role string) bool {
-	switch role {
-	case RoleBuilder, RoleCritic, RoleCTO:
-		return true
-	default:
-		return false
-	}
 }
 
 func normaliseGrantForSigning(g WorktreeGrant) WorktreeGrant {
@@ -130,23 +107,19 @@ func validateGrantFields(g WorktreeGrant) (time.Time, error) {
 	if g.Version != WorktreeGrantVersion {
 		return time.Time{}, fmt.Errorf("unsupported grant version %d", g.Version)
 	}
-	if !isValidGrantRole(g.Role) {
+	if !slices.Contains([]string{RoleBuilder, RoleCritic, RoleCTO}, g.Role) {
 		return time.Time{}, fmt.Errorf("invalid grant role %q", g.Role)
 	}
-	if strings.TrimSpace(g.RunID) == "" {
-		return time.Time{}, errors.New("grant run_id is required")
-	}
-	if strings.TrimSpace(g.Session) == "" {
-		return time.Time{}, errors.New("grant session is required")
-	}
-	if strings.TrimSpace(g.TaskID) == "" {
-		return time.Time{}, errors.New("grant task_id is required")
-	}
-	if strings.TrimSpace(g.AgentID) == "" {
-		return time.Time{}, errors.New("grant agent_id is required")
-	}
-	if strings.TrimSpace(g.WorktreeRoot) == "" {
-		return time.Time{}, errors.New("grant worktree_root is required")
+	for _, req := range []struct{ name, val string }{
+		{"run_id", g.RunID},
+		{"session", g.Session},
+		{"task_id", g.TaskID},
+		{"agent_id", g.AgentID},
+		{"worktree_root", g.WorktreeRoot},
+	} {
+		if strings.TrimSpace(req.val) == "" {
+			return time.Time{}, fmt.Errorf("grant %s is required", req.name)
+		}
 	}
 	if _, err := time.Parse(time.RFC3339Nano, g.IssuedAt); err != nil {
 		return time.Time{}, fmt.Errorf("invalid grant issued_at: %w", err)
@@ -170,21 +143,13 @@ func SignWorktreeGrant(g WorktreeGrant, key []byte) (WorktreeGrant, error) {
 	if _, err := validateGrantFields(g); err != nil {
 		return WorktreeGrant{}, err
 	}
-	if g.AllowedGlobs == nil {
-		g.AllowedGlobs = []string{}
-	}
-	if g.DeniedGlobs == nil {
-		g.DeniedGlobs = []string{}
-	}
-
-	payload, err := canonicalGrantPayload(g)
+	norm := normaliseGrantForSigning(g)
+	sig, err := SignHMACJSON(key, norm)
 	if err != nil {
-		return WorktreeGrant{}, fmt.Errorf("marshal canonical grant payload: %w", err)
+		return WorktreeGrant{}, err
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write(payload)
-	g.Signature = hex.EncodeToString(mac.Sum(nil))
-	return g, nil
+	norm.Signature = sig
+	return norm, nil
 }
 
 // VerifyWorktreeGrant verifies the grant schema, HMAC-SHA256 signature, expiry,
@@ -197,29 +162,12 @@ func VerifyWorktreeGrant(g WorktreeGrant, canonicalCwd string, key []byte, now t
 	if err != nil {
 		return err
 	}
-	if len(g.Signature) != 64 {
-		return errors.New("invalid grant signature length")
+	if err := VerifyHMACJSON(key, normaliseGrantForSigning(g), g.Signature); err != nil {
+		return err
 	}
-	gotSig, err := hex.DecodeString(g.Signature)
-	if err != nil {
-		return fmt.Errorf("invalid grant signature hex: %w", err)
-	}
-
-	payload, err := canonicalGrantPayload(g)
-	if err != nil {
-		return fmt.Errorf("marshal canonical grant payload: %w", err)
-	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write(payload)
-	expectedSig := mac.Sum(nil)
-	if !hmac.Equal(gotSig, expectedSig) {
-		return errors.New("grant signature mismatch")
-	}
-
 	if !now.Before(expiresAt) {
 		return fmt.Errorf("grant expired at %s", g.ExpiresAt)
 	}
-
 	canonicalRoot, err := canonicaliseExistingPath(g.WorktreeRoot)
 	if err != nil {
 		canonicalRoot = filepath.Clean(g.WorktreeRoot)
@@ -231,31 +179,21 @@ func VerifyWorktreeGrant(g WorktreeGrant, canonicalCwd string, key []byte, now t
 }
 
 // WriteWorktreeGrant signs and atomically writes <worktreeRoot>/.bsq/worktree-grant.json
-// with 0444 permissions (cleanly replacing any existing 0444 manifest) and registers
-// .bsq/ in the repository's git info/exclude via `git rev-parse --git-path info/exclude`.
+// with 0444 permissions and registers .bsq/ in git info/exclude.
 func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (string, error) {
 	canonicalRoot, err := canonicaliseExistingPath(worktreeRoot)
 	if err != nil {
 		return "", fmt.Errorf("canonicalise worktree root %q: %w", worktreeRoot, err)
 	}
 	g.WorktreeRoot = canonicalRoot
-
 	signed, err := SignWorktreeGrant(g, key)
 	if err != nil {
 		return "", err
 	}
-
-	data, err := json.MarshalIndent(signed, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("marshal worktree grant: %w", err)
-	}
-	data = append(data, '\n')
-
 	targetPath := ResolveRepoStatePath(canonicalRoot, "worktree-grant.json")
-	if err := WriteFileAtomic(targetPath, data, 0o444); err != nil {
+	if err := WriteJSONAtomic(targetPath, signed, 0o444); err != nil {
 		return "", fmt.Errorf("install worktree grant %s: %w", targetPath, err)
 	}
-
 	if err := EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
 		return "", err
 	}
@@ -263,14 +201,12 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 }
 
 // FindWorktreeGrant walks upward from canonicalised startDir, bounded by a .git
-// entry (file or directory) or the filesystem root, returning the first
-// .bsq/worktree-grant.json found.
+// entry or filesystem root, returning the first .bsq/worktree-grant.json found.
 func FindWorktreeGrant(startDir string) (string, bool) {
 	dir, err := canonicalisePathOrAncestor(startDir)
 	if err != nil || dir == "" {
 		return "", false
 	}
-
 	for {
 		candidate := filepath.Join(dir, WorktreeGrantRelPath)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
@@ -287,73 +223,45 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 	}
 }
 
-// ResolveEffectiveRole resolves the caller's role following RFC-001 Section 3.2 precedence:
-//  1. Canonicalise cwd (cwd -> workspacePaths[0] -> os.Getwd()).
-//  2. Walk upward for .bsq/worktree-grant.json.
-//  3. Valid grant -> grant.Role + *WorktreeGrant.
-//  4. Invalid / tampered / expired / out-of-root grant -> FailClosed: true.
-//  5. No grant + BSQ_ROLE in {"pm","orchestrator","cos"} -> "pm" or "cos".
-//  6. No grant + BSQ_ROLE == "" -> non-BorderSquirrel session (Role: "", allow).
+// ResolveEffectiveRole resolves the caller's role following RFC-001 Section 3.2 precedence.
 func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(string) string, key []byte, now time.Time) RoleResolution {
 	get := resolveGetenv(getenv)
-
 	rawCwd := strings.TrimSpace(cwd)
 	if rawCwd == "" && len(workspacePaths) > 0 {
 		rawCwd = strings.TrimSpace(workspacePaths[0])
 	}
 	if rawCwd == "" {
-		if wd, err := os.Getwd(); err == nil {
-			rawCwd = wd
-		}
+		rawCwd, _ = os.Getwd()
 	}
-
 	canonicalCwd, err := canonicalisePathOrAncestor(rawCwd)
 	if err != nil {
 		canonicalCwd = filepath.Clean(rawCwd)
 	}
 
 	if grantPath, ok := FindWorktreeGrant(canonicalCwd); ok {
+		fail := func(reason string) RoleResolution {
+			return RoleResolution{GrantPath: grantPath, FailClosed: true, DenyReason: reason}
+		}
 		data, err := os.ReadFile(grantPath)
 		if err != nil {
-			return RoleResolution{
-				GrantPath:  grantPath,
-				FailClosed: true,
-				DenyReason: fmt.Sprintf("read worktree grant %s: %v", grantPath, err),
-			}
+			return fail(fmt.Sprintf("read worktree grant %s: %v", grantPath, err))
 		}
 		var grant WorktreeGrant
 		if err := json.Unmarshal(data, &grant); err != nil {
-			return RoleResolution{
-				GrantPath:  grantPath,
-				FailClosed: true,
-				DenyReason: fmt.Sprintf("parse worktree grant %s: %v", grantPath, err),
-			}
+			return fail(fmt.Sprintf("parse worktree grant %s: %v", grantPath, err))
 		}
 		if len(key) == 0 {
-			return RoleResolution{
-				GrantPath:  grantPath,
-				FailClosed: true,
-				DenyReason: "worktree grant present but signing key is unavailable",
-			}
+			return fail("worktree grant present but signing key is unavailable")
 		}
 		if err := VerifyWorktreeGrant(grant, canonicalCwd, key, now); err != nil {
-			return RoleResolution{
-				GrantPath:  grantPath,
-				FailClosed: true,
-				DenyReason: fmt.Sprintf("invalid worktree grant: %v", err),
-			}
+			return fail(fmt.Sprintf("invalid worktree grant: %v", err))
 		}
-		return RoleResolution{
-			Role:      grant.Role,
-			Grant:     &grant,
-			GrantPath: grantPath,
-		}
+		return RoleResolution{Role: grant.Role, Grant: &grant, GrantPath: grantPath}
 	}
 
-	envRole := strings.ToLower(LookupEnv(get, "BSQ_ROLE"))
-	switch envRole {
+	switch envRole := strings.ToLower(LookupEnv(get, "BSQ_ROLE")); envRole {
 	case "":
-		return RoleResolution{Role: ""}
+		return RoleResolution{}
 	case RolePM:
 		return RoleResolution{Role: RolePM}
 	case "orchestrator", RoleCoS:
@@ -383,8 +291,7 @@ func canonicaliseExistingPath(p string) (string, error) {
 }
 
 // canonicalisePathOrAncestor resolves symlinks for p even when p itself does
-// not yet exist, by walking up to the nearest existing ancestor and re-attaching
-// the remaining relative suffix.
+// not yet exist, by walking up to the nearest existing ancestor.
 func canonicalisePathOrAncestor(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
@@ -395,14 +302,11 @@ func canonicalisePathOrAncestor(p string) (string, error) {
 		return "", err
 	}
 	abs = filepath.Clean(abs)
-
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return filepath.Clean(resolved), nil
 	}
-
 	var suffix []string
-	cur := abs
-	for {
+	for cur := abs; ; {
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return abs, nil
@@ -410,28 +314,17 @@ func canonicalisePathOrAncestor(p string) (string, error) {
 		suffix = append(suffix, filepath.Base(cur))
 		cur = parent
 		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, 1+len(suffix))
-			parts = append(parts, resolved)
-			for i := len(suffix) - 1; i >= 0; i-- {
-				parts = append(parts, suffix[i])
-			}
-			return filepath.Clean(filepath.Join(parts...)), nil
+			slices.Reverse(suffix)
+			return filepath.Clean(filepath.Join(append([]string{resolved}, suffix...)...)), nil
 		}
 	}
 }
 
 func pathWithinRoot(target, root string) bool {
-	if target == "" || root == "" {
-		return false
-	}
-	t := filepath.Clean(target)
-	r := filepath.Clean(root)
-	if !filepath.IsAbs(t) || !filepath.IsAbs(r) {
+	t, r := filepath.Clean(target), filepath.Clean(root)
+	if target == "" || root == "" || !filepath.IsAbs(t) || !filepath.IsAbs(r) {
 		return false
 	}
 	rel, err := filepath.Rel(r, t)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }

@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,8 +33,6 @@ var (
 	ErrApprovalIPCTimeout = errors.New("approval ipc: timed out waiting for resolution")
 )
 
-// ApprovalIPCRequest describes a durable approval request opened by a hook,
-// ACP client, escalation, or CLI caller.
 type ApprovalIPCRequest struct {
 	ID          string        `json:"id,omitempty"`
 	DedupKey    string        `json:"dedup_key,omitempty"`
@@ -52,7 +51,6 @@ type ApprovalIPCRequest struct {
 	CallbackURL string        `json:"callback_url,omitempty"`
 }
 
-// ApprovalIPCRecord is the durable JSON record persisted in pending/ or resolved/.
 type ApprovalIPCRecord struct {
 	ID                string     `json:"id"`
 	DedupKey          string     `json:"dedup_key"`
@@ -80,7 +78,6 @@ type ApprovalIPCRecord struct {
 	BiometricVerified bool       `json:"biometric_verified,omitempty"`
 }
 
-// ApprovalIPCResolution is returned by ResolveApproval and WaitResolution.
 type ApprovalIPCResolution struct {
 	ID                string    `json:"id"`
 	DedupKey          string    `json:"dedup_key,omitempty"`
@@ -97,16 +94,12 @@ type ApprovalIPCResolution struct {
 	Stale             bool      `json:"stale,omitempty"`
 }
 
-// ResolveDetails carries optional structured fields for ResolveApprovalWithDetails.
 type ResolveDetails struct {
-	Choice            string
-	Text              string
-	ResolvedVia       string
-	BiometricVerified bool
+	Choice, Text, ResolvedVia string
+	BiometricVerified         bool
 }
 
-// ResolveApprovalsDir returns the durable approval IPC directory for a workdir
-// or host state directory.
+// ResolveApprovalsDir returns the durable approval IPC directory for a workdir or host state directory.
 func ResolveApprovalsDir(workdir string, getenv func(string) string) string {
 	if getenv != nil {
 		if envDir := strings.TrimSpace(LookupEnv(getenv, "BSQ_APPROVALS_DIR")); envDir != "" {
@@ -119,18 +112,14 @@ func ResolveApprovalsDir(workdir string, getenv func(string) string) string {
 	return ResolveStateFile(getenv, "approvals")
 }
 
-// ApprovalIPCStore manages a durable, atomic file-backed approval IPC queue
-// with flock locking and optional ledger event emission.
+// ApprovalIPCStore manages a durable, atomic file-backed approval IPC queue.
 type ApprovalIPCStore struct {
-	dir          string
-	pendingDir   string
-	resolvedDir  string
-	lockPath     string
-	lockFile     *os.File
-	ledger       *ledger.Store
-	now          func() time.Time
-	pollInterval time.Duration
-	mu           sync.Mutex
+	dir, pendingDir, resolvedDir, lockPath string
+	lockFile                               *os.File
+	ledger                                 *ledger.Store
+	now                                    func() time.Time
+	pollInterval                           time.Duration
+	mu                                     sync.Mutex
 }
 
 // NewApprovalIPCStore opens or initialises a durable approval IPC queue under dir.
@@ -139,8 +128,7 @@ func NewApprovalIPCStore(dir string, ledgerStore *ledger.Store) (*ApprovalIPCSto
 	if dir == "" {
 		return nil, errors.New("approval ipc: dir must not be empty")
 	}
-	pendingDir := filepath.Join(dir, "pending")
-	resolvedDir := filepath.Join(dir, "resolved")
+	pendingDir, resolvedDir := filepath.Join(dir, "pending"), filepath.Join(dir, "resolved")
 	for _, d := range []string{dir, pendingDir, resolvedDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("approval ipc: mkdir %s: %w", d, err)
@@ -152,14 +140,8 @@ func NewApprovalIPCStore(dir string, ledgerStore *ledger.Store) (*ApprovalIPCSto
 		return nil, fmt.Errorf("approval ipc: open lock %s: %w", lockPath, err)
 	}
 	return &ApprovalIPCStore{
-		dir:          dir,
-		pendingDir:   pendingDir,
-		resolvedDir:  resolvedDir,
-		lockPath:     lockPath,
-		lockFile:     lockFile,
-		ledger:       ledgerStore,
-		now:          time.Now,
-		pollInterval: defaultApprovalPollInterval,
+		dir: dir, pendingDir: pendingDir, resolvedDir: resolvedDir, lockPath: lockPath,
+		lockFile: lockFile, ledger: ledgerStore, now: time.Now, pollInterval: defaultApprovalPollInterval,
 	}, nil
 }
 
@@ -195,160 +177,130 @@ func BuildDedupKey(req ApprovalIPCRequest) string {
 	if dk := strings.TrimSpace(req.DedupKey); dk != "" {
 		return dk
 	}
-	reqID := strings.TrimSpace(req.RequestID)
-	if reqID == "" {
-		reqID = strings.TrimSpace(req.ID)
-	}
-	parts := []string{
-		strings.TrimSpace(req.Host),
-		strings.TrimSpace(req.Session),
-		strings.TrimSpace(req.Pane),
-		strings.TrimSpace(req.Source),
-		strings.TrimSpace(req.Kind),
-		reqID,
-		strings.TrimSpace(req.Title),
-		strings.TrimSpace(req.Summary),
-	}
-	return strings.Join(parts, "\x00")
+	return strings.Join([]string{
+		strings.TrimSpace(req.Host), strings.TrimSpace(req.Session), strings.TrimSpace(req.Pane),
+		strings.TrimSpace(req.Source), strings.TrimSpace(req.Kind), firstNonEmpty(req.RequestID, req.ID),
+		strings.TrimSpace(req.Title), strings.TrimSpace(req.Summary),
+	}, "\x00")
 }
 
-// OpenApproval idempotently writes a durable pending approval record using a
-// deterministic DedupKey and emits APPROVAL_OPENED to the ledger if configured.
-// Returns (record, created, err). If an approval with the same ID is already
-// pending or already resolved, created is false and the existing record is returned.
+func (s *ApprovalIPCStore) recordPath(resolved bool, id string) string {
+	if resolved {
+		return filepath.Join(s.resolvedDir, id+".json")
+	}
+	return filepath.Join(s.pendingDir, id+".json")
+}
+
+func (s *ApprovalIPCStore) withLock(how int, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lockFile == nil {
+		return errors.New("approval ipc: store is closed")
+	}
+	if err := syscall.Flock(int(s.lockFile.Fd()), how); err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN) }()
+	return fn()
+}
+
+// OpenApproval idempotently writes a durable pending approval record and emits APPROVAL_OPENED.
 func (s *ApprovalIPCStore) OpenApproval(req ApprovalIPCRequest) (ApprovalIPCRecord, bool, error) {
 	dedupKey := BuildDedupKey(req)
-	id := sanitiseApprovalID(req.ID)
-	if id == "" {
-		id = DeterministicApprovalID(dedupKey)
-	}
-	kind := strings.TrimSpace(req.Kind)
-	if kind == "" {
-		kind = "permission"
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flockLocked(syscall.LOCK_EX); err != nil {
+	id := cmp.Or(sanitiseApprovalID(req.ID), DeterministicApprovalID(dedupKey))
+	var rec ApprovalIPCRecord
+	var created bool
+	err := s.withLock(syscall.LOCK_EX, func() error {
+		for _, isResolved := range []bool{true, false} {
+			if existing, ok, err := readIPCRecord(s.recordPath(isResolved, id)); err == nil && ok {
+				rec = existing
+				return nil
+			}
+		}
+		now := s.now().UTC()
+		var expiresAt *time.Time
+		ttl := req.TTL
+		if ttl == 0 {
+			ttl = defaultApprovalTTL
+		}
+		if ttl > 0 {
+			exp := now.Add(ttl)
+			expiresAt = &exp
+		}
+		rec = ApprovalIPCRecord{
+			ID: id, DedupKey: dedupKey, RequestID: strings.TrimSpace(req.RequestID),
+			Source: strings.TrimSpace(req.Source), Host: strings.TrimSpace(req.Host),
+			Session: strings.TrimSpace(req.Session), Pane: strings.TrimSpace(req.Pane),
+			Kind: firstNonEmpty(req.Kind, "permission"), Title: strings.TrimSpace(req.Title),
+			Summary: strings.TrimSpace(req.Summary), Excerpt: req.Excerpt,
+			HeadSHA: strings.TrimSpace(req.HeadSHA), Project: strings.TrimSpace(req.Project),
+			OpenedAt: now, ExpiresAt: expiresAt,
+		}
+		if err := WriteJSONAtomic(s.recordPath(false, id), rec, 0o600); err != nil {
+			return fmt.Errorf("approval ipc: write pending %s: %w", id, err)
+		}
+		s.emitLedger(ledger.EventApprovalOpened, rec, ledger.ApprovalInfo{
+			ID: rec.ID, DedupKey: rec.DedupKey, Channel: "ipc",
+			Host: rec.Host, Session: rec.Session, Pane: rec.Pane,
+			Kind: rec.Kind, Title: rec.Title, Summary: rec.Summary,
+			HeadSHA: rec.HeadSHA, OpenedAt: rec.OpenedAt,
+		})
+		created = true
+		return nil
+	})
+	if err != nil {
 		return ApprovalIPCRecord{}, false, err
 	}
-	defer func() { _ = s.flockLocked(syscall.LOCK_UN) }()
-
-	// Never re-open an already-resolved approval.
-	resolvedPath := filepath.Join(s.resolvedDir, id+".json")
-	if existing, ok, err := readIPCRecord(resolvedPath); err == nil && ok {
-		return existing, false, nil
+	if created && strings.TrimSpace(req.CallbackURL) != "" {
+		go notifyIPCCallback(strings.TrimSpace(req.CallbackURL), rec)
 	}
-
-	pendingPath := filepath.Join(s.pendingDir, id+".json")
-	if existing, ok, err := readIPCRecord(pendingPath); err == nil && ok {
-		return existing, false, nil
-	}
-
-	now := s.now().UTC()
-	var expiresAt *time.Time
-	ttl := req.TTL
-	if ttl == 0 {
-		ttl = defaultApprovalTTL
-	}
-	if ttl > 0 {
-		exp := now.Add(ttl)
-		expiresAt = &exp
-	}
-
-	rec := ApprovalIPCRecord{
-		ID:        id,
-		DedupKey:  dedupKey,
-		RequestID: strings.TrimSpace(req.RequestID),
-		Source:    strings.TrimSpace(req.Source),
-		Host:      strings.TrimSpace(req.Host),
-		Session:   strings.TrimSpace(req.Session),
-		Pane:      strings.TrimSpace(req.Pane),
-		Kind:      kind,
-		Title:     strings.TrimSpace(req.Title),
-		Summary:   strings.TrimSpace(req.Summary),
-		Excerpt:   req.Excerpt,
-		HeadSHA:   strings.TrimSpace(req.HeadSHA),
-		Project:   strings.TrimSpace(req.Project),
-		OpenedAt:  now,
-		ExpiresAt: expiresAt,
-	}
-
-	if err := writeIPCRecordAtomic(pendingPath, rec); err != nil {
-		return ApprovalIPCRecord{}, false, fmt.Errorf("approval ipc: write pending %s: %w", id, err)
-	}
-
-	if s.ledger != nil {
-		s.emitOpenedLedger(rec)
-	}
-
-	if cb := strings.TrimSpace(req.CallbackURL); cb != "" {
-		go notifyIPCCallback(cb, rec)
-	}
-
-	return rec, true, nil
+	return rec, created, nil
 }
 
-// ListPending scans durable pending records, pruning/reconciling any records
-// that are already resolved or expired, and returns active pending records
-// sorted newest-first.
+// ListPending scans durable pending records, pruning resolved or expired records,
+// and returns active pending records sorted newest-first.
 func (s *ApprovalIPCStore) ListPending() ([]ApprovalIPCRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flockLocked(syscall.LOCK_EX); err != nil {
-		return nil, err
-	}
-	defer func() { _ = s.flockLocked(syscall.LOCK_UN) }()
-
-	entries, err := os.ReadDir(s.pendingDir)
-	if err != nil {
-		return nil, fmt.Errorf("approval ipc: read pending dir: %w", err)
-	}
-
-	now := s.now().UTC()
-	out := make([]ApprovalIPCRecord, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
+	var out []ApprovalIPCRecord
+	err := s.withLock(syscall.LOCK_EX, func() error {
+		entries, err := os.ReadDir(s.pendingDir)
+		if err != nil {
+			return fmt.Errorf("approval ipc: read pending dir: %w", err)
 		}
-		pendingPath := filepath.Join(s.pendingDir, entry.Name())
-		resolvedPath := filepath.Join(s.resolvedDir, entry.Name())
-
-		// Reconcile if resolved file already exists.
-		if _, err := os.Stat(resolvedPath); err == nil {
-			_ = os.Remove(pendingPath)
-			continue
-		}
-
-		rec, ok, err := readIPCRecord(pendingPath)
-		if err != nil || !ok {
-			continue
-		}
-
-		if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
-			rec.ResolvedAt = &now
-			rec.Decision = "expired"
-			rec.Approved = false
-			rec.ResolvedVia = "ttl"
-			rec.Note = "approval expired"
-			_ = writeIPCRecordAtomic(resolvedPath, rec)
-			_ = os.Remove(pendingPath)
-			if s.ledger != nil {
-				s.emitResolvedLedger(rec)
+		now := s.now().UTC()
+		out = make([]ApprovalIPCRecord, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
 			}
-			continue
+			pendingPath := filepath.Join(s.pendingDir, entry.Name())
+			resolvedPath := filepath.Join(s.resolvedDir, entry.Name())
+			if _, err := os.Stat(resolvedPath); err == nil {
+				_ = os.Remove(pendingPath)
+				continue
+			}
+			rec, ok, err := readIPCRecord(pendingPath)
+			if err != nil || !ok {
+				continue
+			}
+			if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
+				rec.ResolvedAt, rec.Decision, rec.Approved = &now, "expired", false
+				rec.ResolvedVia, rec.Note = "ttl", "approval expired"
+				_ = WriteJSONAtomic(resolvedPath, rec, 0o600)
+				_ = os.Remove(pendingPath)
+				s.emitResolvedLedger(rec)
+				continue
+			}
+			out = append(out, rec)
 		}
-
-		out = append(out, rec)
-	}
-
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].OpenedAt.Equal(out[j].OpenedAt) {
-			return out[i].OpenedAt.After(out[j].OpenedAt)
-		}
-		return out[i].ID < out[j].ID
+		sort.Slice(out, func(i, j int) bool {
+			if !out[i].OpenedAt.Equal(out[j].OpenedAt) {
+				return out[i].OpenedAt.After(out[j].OpenedAt)
+			}
+			return out[i].ID < out[j].ID
+		})
+		return nil
 	})
-	return out, nil
+	return out, err
 }
 
 // GetRecord returns a pending or resolved approval record by ID.
@@ -357,117 +309,86 @@ func (s *ApprovalIPCStore) GetRecord(id string) (ApprovalIPCRecord, bool, error)
 	if id == "" {
 		return ApprovalIPCRecord{}, false, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flockLocked(syscall.LOCK_SH); err != nil {
-		return ApprovalIPCRecord{}, false, err
-	}
-	defer func() { _ = s.flockLocked(syscall.LOCK_UN) }()
-
-	if rec, ok, err := readIPCRecord(filepath.Join(s.resolvedDir, id+".json")); err == nil && ok {
-		return rec, true, nil
-	}
-	if rec, ok, err := readIPCRecord(filepath.Join(s.pendingDir, id+".json")); err == nil && ok {
-		return rec, true, nil
-	}
-	return ApprovalIPCRecord{}, false, nil
+	var out ApprovalIPCRecord
+	var found bool
+	err := s.withLock(syscall.LOCK_SH, func() error {
+		for _, isResolved := range []bool{true, false} {
+			if rec, ok, err := readIPCRecord(s.recordPath(isResolved, id)); err == nil && ok {
+				out, found = rec, true
+				return nil
+			}
+		}
+		return nil
+	})
+	return out, found, err
 }
 
 // ResolveApproval atomically transitions a pending approval to resolved.
-// Duplicate resolutions return AlreadyResolved=true, Stale=true without error
-// or double-execution. Missing IDs return ErrApprovalIPCNotFound.
 func (s *ApprovalIPCStore) ResolveApproval(id, decision, actor, note string) (ApprovalIPCResolution, error) {
 	return s.ResolveApprovalWithDetails(id, decision, actor, note, ResolveDetails{})
 }
 
-// ResolveApprovalWithDetails atomically transitions a pending approval to
-// resolved with optional choice/text/biometric metadata.
+// ResolveApprovalWithDetails atomically transitions a pending approval to resolved with optional details.
 func (s *ApprovalIPCStore) ResolveApprovalWithDetails(id, decision, actor, note string, details ResolveDetails) (ApprovalIPCResolution, error) {
 	id = sanitiseApprovalID(id)
 	if id == "" {
 		return ApprovalIPCResolution{Stale: true}, ErrApprovalIPCNotFound
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flockLocked(syscall.LOCK_EX); err != nil {
-		return ApprovalIPCResolution{}, err
-	}
-	defer func() { _ = s.flockLocked(syscall.LOCK_UN) }()
-
-	resolvedPath := filepath.Join(s.resolvedDir, id+".json")
-	if existing, ok, err := readIPCRecord(resolvedPath); err == nil && ok {
-		_ = os.Remove(filepath.Join(s.pendingDir, id+".json"))
-		res := resolutionFromRecord(existing)
-		res.AlreadyResolved = true
-		res.Stale = true
-		return res, nil
-	}
-
-	pendingPath := filepath.Join(s.pendingDir, id+".json")
-	rec, ok, err := readIPCRecord(pendingPath)
-	if err != nil {
-		return ApprovalIPCResolution{}, fmt.Errorf("approval ipc: read pending %s: %w", id, err)
-	}
-	if !ok {
-		return ApprovalIPCResolution{ID: id, Stale: true}, ErrApprovalIPCNotFound
-	}
-
-	now := s.now().UTC()
-	normDecision := normaliseIPCDecision(decision)
-	via := strings.TrimSpace(details.ResolvedVia)
-	if via == "" {
-		via = "ipc"
-	}
-
-	rec.ResolvedAt = &now
-	rec.Decision = normDecision
-	rec.Approved = isApprovedDecision(normDecision)
-	rec.Actor = strings.TrimSpace(actor)
-	rec.Note = strings.TrimSpace(note)
-	rec.Choice = strings.TrimSpace(details.Choice)
-	rec.Text = details.Text
-	rec.ResolvedVia = via
-	rec.BiometricVerified = details.BiometricVerified
-
-	if err := writeIPCRecordAtomic(resolvedPath, rec); err != nil {
-		return ApprovalIPCResolution{}, fmt.Errorf("approval ipc: write resolved %s: %w", id, err)
-	}
-	_ = os.Remove(pendingPath)
-
-	if s.ledger != nil {
+	var res ApprovalIPCResolution
+	err := s.withLock(syscall.LOCK_EX, func() error {
+		resolvedPath, pendingPath := s.recordPath(true, id), s.recordPath(false, id)
+		if existing, ok, err := readIPCRecord(resolvedPath); err == nil && ok {
+			_ = os.Remove(pendingPath)
+			res = resolutionFromRecord(existing)
+			res.AlreadyResolved, res.Stale = true, true
+			return nil
+		}
+		rec, ok, err := readIPCRecord(pendingPath)
+		if err != nil {
+			return fmt.Errorf("approval ipc: read pending %s: %w", id, err)
+		}
+		if !ok {
+			res = ApprovalIPCResolution{ID: id, Stale: true}
+			return ErrApprovalIPCNotFound
+		}
+		now := s.now().UTC()
+		normDecision := normaliseIPCDecision(decision)
+		rec.ResolvedAt, rec.Decision = &now, normDecision
+		rec.Approved = isApprovedDecision(normDecision)
+		rec.Actor, rec.Note = strings.TrimSpace(actor), strings.TrimSpace(note)
+		rec.Choice, rec.Text = strings.TrimSpace(details.Choice), details.Text
+		rec.ResolvedVia = firstNonEmpty(details.ResolvedVia, "ipc")
+		rec.BiometricVerified = details.BiometricVerified
+		if err := WriteJSONAtomic(resolvedPath, rec, 0o600); err != nil {
+			return fmt.Errorf("approval ipc: write resolved %s: %w", id, err)
+		}
+		_ = os.Remove(pendingPath)
 		s.emitResolvedLedger(rec)
-	}
-
-	return resolutionFromRecord(rec), nil
+		res = resolutionFromRecord(rec)
+		return nil
+	})
+	return res, err
 }
 
-// WaitResolution blocks until the specified approval ID is resolved, ctx is
-// cancelled, or timeout expires, without touching any Rex PTY.
+// WaitResolution blocks until the specified approval ID is resolved, ctx is cancelled, or timeout expires.
 func (s *ApprovalIPCStore) WaitResolution(ctx context.Context, id string, timeout time.Duration) (ApprovalIPCResolution, error) {
 	id = sanitiseApprovalID(id)
 	if id == "" {
 		return ApprovalIPCResolution{}, ErrApprovalIPCNotFound
 	}
-
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-
 	interval := s.pollInterval
 	if interval <= 0 {
 		interval = defaultApprovalPollInterval
 	}
-
 	for {
-		if res, done, err := s.checkResolved(id); err != nil {
-			return ApprovalIPCResolution{}, err
-		} else if done {
-			return res, nil
+		if res, done, err := s.checkResolved(id); err != nil || done {
+			return res, err
 		}
-
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
@@ -482,86 +403,43 @@ func (s *ApprovalIPCStore) WaitResolution(ctx context.Context, id string, timeou
 }
 
 func (s *ApprovalIPCStore) checkResolved(id string) (ApprovalIPCResolution, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.flockLocked(syscall.LOCK_SH); err != nil {
-		return ApprovalIPCResolution{}, false, err
-	}
-	defer func() { _ = s.flockLocked(syscall.LOCK_UN) }()
-
-	resolvedPath := filepath.Join(s.resolvedDir, id+".json")
-	if rec, ok, err := readIPCRecord(resolvedPath); err == nil && ok {
-		return resolutionFromRecord(rec), true, nil
-	}
-
-	pendingPath := filepath.Join(s.pendingDir, id+".json")
-	rec, ok, err := readIPCRecord(pendingPath)
-	if err != nil {
-		return ApprovalIPCResolution{}, false, err
-	}
-	if !ok {
-		return ApprovalIPCResolution{}, false, ErrApprovalIPCNotFound
-	}
-	if rec.ExpiresAt != nil && !s.now().UTC().Before(*rec.ExpiresAt) {
-		return ApprovalIPCResolution{}, false, ErrApprovalIPCTimeout
-	}
-	return ApprovalIPCResolution{}, false, nil
-}
-
-func (s *ApprovalIPCStore) flockLocked(how int) error {
-	if s.lockFile == nil {
-		return errors.New("approval ipc: store is closed")
-	}
-	return syscall.Flock(int(s.lockFile.Fd()), how)
-}
-
-func (s *ApprovalIPCStore) emitOpenedLedger(rec ApprovalIPCRecord) {
-	payload, err := json.Marshal(ledger.ApprovalInfo{
-		ID:       rec.ID,
-		DedupKey: rec.DedupKey,
-		Channel:  "ipc",
-		Host:     rec.Host,
-		Session:  rec.Session,
-		Pane:     rec.Pane,
-		Kind:     rec.Kind,
-		Title:    rec.Title,
-		Summary:  rec.Summary,
-		HeadSHA:  rec.HeadSHA,
-		OpenedAt: rec.OpenedAt,
+	var res ApprovalIPCResolution
+	var done bool
+	err := s.withLock(syscall.LOCK_SH, func() error {
+		if rec, ok, err := readIPCRecord(s.recordPath(true, id)); err == nil && ok {
+			res, done = resolutionFromRecord(rec), true
+			return nil
+		}
+		rec, ok, err := readIPCRecord(s.recordPath(false, id))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrApprovalIPCNotFound
+		}
+		if rec.ExpiresAt != nil && !s.now().UTC().Before(*rec.ExpiresAt) {
+			return ErrApprovalIPCTimeout
+		}
+		return nil
 	})
-	if err != nil {
-		return
-	}
-	_, _ = s.ledger.Append(ledger.Envelope{
-		Type:    ledger.EventApprovalOpened,
-		Session: rec.Session,
-		Pane:    rec.Pane,
-		TaskID:  rec.ID,
-		Payload: payload,
-	})
+	return res, done, err
 }
 
 func (s *ApprovalIPCStore) emitResolvedLedger(rec ApprovalIPCRecord) {
-	payload, err := json.Marshal(ledger.ApprovalResolvedPayload{
-		ApprovalID:        rec.ID,
-		Channel:           "ipc",
-		Action:            rec.Decision,
-		Resolution:        rec.Decision,
-		ResolvedVia:       rec.ResolvedVia,
-		HeadSHA:           rec.HeadSHA,
-		UserID:            rec.Actor,
-		BiometricVerified: rec.BiometricVerified,
+	s.emitLedger(ledger.EventApprovalResolved, rec, ledger.ApprovalResolvedPayload{
+		ApprovalID: rec.ID, Channel: "ipc", Action: rec.Decision,
+		Resolution: rec.Decision, ResolvedVia: rec.ResolvedVia,
+		HeadSHA: rec.HeadSHA, UserID: rec.Actor, BiometricVerified: rec.BiometricVerified,
 	})
-	if err != nil {
+}
+
+func (s *ApprovalIPCStore) emitLedger(eventType ledger.EventType, rec ApprovalIPCRecord, payloadObj any) {
+	if s.ledger == nil {
 		return
 	}
-	_, _ = s.ledger.Append(ledger.Envelope{
-		Type:    ledger.EventApprovalResolved,
-		Session: rec.Session,
-		Pane:    rec.Pane,
-		TaskID:  rec.ID,
-		Payload: payload,
-	})
+	if payload, err := json.Marshal(payloadObj); err == nil {
+		_, _ = s.ledger.Append(ledger.Envelope{Type: eventType, Session: rec.Session, Pane: rec.Pane, TaskID: rec.ID, Payload: payload})
+	}
 }
 
 func readIPCRecord(path string) (ApprovalIPCRecord, bool, error) {
@@ -579,18 +457,9 @@ func readIPCRecord(path string) (ApprovalIPCRecord, bool, error) {
 	return rec, true, nil
 }
 
-func writeIPCRecordAtomic(path string, rec ApprovalIPCRecord) error {
-	return WriteJSONAtomic(path, rec, 0o600)
-}
-
 func sanitiseApprovalID(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
 	var b strings.Builder
-	b.Grow(len(raw))
-	for _, r := range raw {
+	for _, r := range strings.TrimSpace(raw) {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
 			b.WriteRune(r)
 		}
@@ -599,19 +468,13 @@ func sanitiseApprovalID(raw string) string {
 }
 
 func normaliseIPCDecision(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
+	switch d := strings.ToLower(strings.TrimSpace(raw)); d {
 	case "approve", "approved", "yes", "y", "allow":
 		return "approve"
 	case "deny", "denied", "no", "n", "reject":
 		return "deny"
-	case "choice":
-		return "choice"
-	case "text":
-		return "text"
-	case "expired", "timeout":
-		return strings.ToLower(strings.TrimSpace(raw))
 	default:
-		return strings.ToLower(strings.TrimSpace(raw))
+		return d
 	}
 }
 
@@ -625,17 +488,9 @@ func resolutionFromRecord(rec ApprovalIPCRecord) ApprovalIPCResolution {
 		resolvedAt = *rec.ResolvedAt
 	}
 	return ApprovalIPCResolution{
-		ID:                rec.ID,
-		DedupKey:          rec.DedupKey,
-		Decision:          rec.Decision,
-		Approved:          rec.Approved,
-		Actor:             rec.Actor,
-		Note:              rec.Note,
-		Choice:            rec.Choice,
-		Text:              rec.Text,
-		ResolvedVia:       rec.ResolvedVia,
-		BiometricVerified: rec.BiometricVerified,
-		ResolvedAt:        resolvedAt,
+		ID: rec.ID, DedupKey: rec.DedupKey, Decision: rec.Decision, Approved: rec.Approved,
+		Actor: rec.Actor, Note: rec.Note, Choice: rec.Choice, Text: rec.Text,
+		ResolvedVia: rec.ResolvedVia, BiometricVerified: rec.BiometricVerified, ResolvedAt: resolvedAt,
 	}
 }
 
@@ -644,14 +499,12 @@ func notifyIPCCallback(callbackURL string, rec ApprovalIPCRecord) {
 	if err != nil {
 		return
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
 	req, err := http.NewRequest(http.MethodPost, callbackURL, bytes.NewReader(body))
 	if err != nil {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err == nil && resp != nil {
+	if resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req); err == nil && resp != nil {
 		_ = resp.Body.Close()
 	}
 }

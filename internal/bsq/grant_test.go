@@ -10,6 +10,7 @@ import (
 )
 
 func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	xdg := filepath.Join(tmp, "xdg-state")
 	workdir := filepath.Join(tmp, "repo")
@@ -89,6 +90,7 @@ func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
 }
 
 func TestGrantSignAndVerify(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root, err := canonicaliseExistingPath(tmp)
 	if err != nil {
@@ -238,6 +240,7 @@ func TestGrantWriteReissueAndLinkedWorktreeExclude(t *testing.T) {
 }
 
 func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root, err := canonicaliseExistingPath(tmp)
 	if err != nil {
@@ -340,6 +343,7 @@ func TestGrantResolveEffectiveRolePrecedence(t *testing.T) {
 }
 
 func TestWorktreeGrantSpecDigestCompatibilityAndBinding(t *testing.T) {
+	t.Parallel()
 	rawRoot := t.TempDir()
 	root, err := canonicaliseExistingPath(rawRoot)
 	if err != nil {

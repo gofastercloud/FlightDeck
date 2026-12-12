@@ -9,6 +9,7 @@ import (
 )
 
 func TestLoadOrgPack_EmptyReturnsNil(t *testing.T) {
+	t.Parallel()
 	pack, err := LoadOrgPack("")
 	if err != nil {
 		t.Fatalf("LoadOrgPack(\"\") unexpected error: %v", err)
@@ -19,6 +20,7 @@ func TestLoadOrgPack_EmptyReturnsNil(t *testing.T) {
 }
 
 func TestLoadOrgPack_MissingOrNotDirErrors(t *testing.T) {
+	t.Parallel()
 	if _, err := LoadOrgPack(filepath.Join(t.TempDir(), "does-not-exist")); err == nil {
 		t.Fatal("expected error for missing org-pack dir")
 	}
@@ -32,6 +34,7 @@ func TestLoadOrgPack_MissingOrNotDirErrors(t *testing.T) {
 }
 
 func TestLoadOrgPack_LoadsValidContentsAndHandlesMissingOptionalFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "policy.json"), []byte(`{
 		"forbidden_globs": ["secrets/**", ".env*"],
@@ -94,6 +97,7 @@ func TestLoadOrgPack_LoadsValidContentsAndHandlesMissingOptionalFiles(t *testing
 }
 
 func TestLoadOrgPack_RejectsSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "secret.json")
 	if err := os.WriteFile(outsideFile, []byte(`{"forbidden_globs":["*"]}`), 0o644); err != nil {
@@ -170,6 +174,7 @@ func TestLoadOrgPack_RejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestLoadOrgPack_RubricCappedAt16KB(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	oversized := strings.Repeat("a", MaxCriticRubricBytes+2048)
 	if err := os.WriteFile(filepath.Join(dir, "critic-rubric.md"), []byte(oversized), 0o644); err != nil {
@@ -188,6 +193,7 @@ func TestLoadOrgPack_RubricCappedAt16KB(t *testing.T) {
 }
 
 func TestMonotonicMergeHelpers(t *testing.T) {
+	t.Parallel()
 	globs := MergeForbiddenGlobs([]string{"secrets/**", "*.pem"}, []string{"*.pem", "vendor/**"})
 	if !reflect.DeepEqual(globs, []string{"secrets/**", "*.pem", "vendor/**"}) {
 		t.Fatalf("MergeForbiddenGlobs = %v", globs)
@@ -206,8 +212,8 @@ func TestMonotonicMergeHelpers(t *testing.T) {
 		{Name: "lint", Command: "golangci-lint run", Severity: "advisory"},
 	}
 	repoLinters := []OrgPackLinter{
-		{Name: "sec", Command: "true", Severity: "advisory"},      // attempt to downgrade & weaken
-		{Name: "lint", Command: "custom", Severity: "blocking"},   // upgrade advisory -> blocking
+		{Name: "sec", Command: "true", Severity: "advisory"},    // attempt to downgrade & weaken
+		{Name: "lint", Command: "custom", Severity: "blocking"}, // upgrade advisory -> blocking
 		{Name: "extra", Command: "go vet ./...", Severity: "blocking"},
 	}
 	mergedLinters := MergeOrgAndRepoLinters(orgLinters, repoLinters)
@@ -226,6 +232,7 @@ func TestMonotonicMergeHelpers(t *testing.T) {
 }
 
 func TestSyncOrgPackSkills_IdempotentAndNeverClobbers(t *testing.T) {
+	t.Parallel()
 	// Empty packDir is a no-op.
 	if synced, err := SyncOrgPackSkills("", t.TempDir()); err != nil || len(synced) != 0 {
 		t.Fatalf("expected no-op for empty packDir, got (%v, %v)", synced, err)

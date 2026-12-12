@@ -47,6 +47,7 @@ func generateTestRSAKeyPair(t *testing.T) (*rsa.PrivateKey, []byte, []byte) {
 }
 
 func TestParseRSAPrivateKeyPEM(t *testing.T) {
+	t.Parallel()
 	key, pkcs1, pkcs8 := generateTestRSAKeyPair(t)
 
 	parsed1, err := ParseRSAPrivateKeyPEM(pkcs1)
@@ -87,6 +88,7 @@ func TestParseRSAPrivateKeyPEM(t *testing.T) {
 }
 
 func TestSignGHAppJWT(t *testing.T) {
+	t.Parallel()
 	key, _, _ := generateTestRSAKeyPair(t)
 	now := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
 
@@ -152,6 +154,7 @@ func TestSignGHAppJWT(t *testing.T) {
 }
 
 func TestMintGHInstallationToken(t *testing.T) {
+	t.Parallel()
 	key, pkcs1, _ := generateTestRSAKeyPair(t)
 	now := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
 	expires := now.Add(time.Hour)
@@ -303,6 +306,7 @@ func TestMintGHInstallationToken(t *testing.T) {
 }
 
 func TestRolePermissions(t *testing.T) {
+	t.Parallel()
 	cases := map[string]map[string]string{
 		"builder": {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
 		"cto":     {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
@@ -326,6 +330,7 @@ func TestRolePermissions(t *testing.T) {
 }
 
 func TestResolveGHAppConfig(t *testing.T) {
+	t.Parallel()
 	_, pkcs1, _ := generateTestRSAKeyPair(t)
 
 	t.Run("unconfigured_returns_false_nil", func(t *testing.T) {
@@ -421,6 +426,7 @@ func TestResolveGHAppConfig(t *testing.T) {
 }
 
 func TestGHAppTokenSource_CachingRefreshAndConcurrency(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 	var mintCalls atomic.Int32
 
