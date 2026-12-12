@@ -143,6 +143,7 @@ type WatchOptions struct {
 	FleetWakeProject                                 string
 	FleetWakeRunner                                  FleetRunner
 	FleetWakeStateDir, FleetWakeBoardDir             string
+	Deadman                                          *DeadmanReconciler
 }
 
 // WatchOutcome records the result of handling a single WatchEvent.
@@ -161,18 +162,20 @@ type WatchOutcome struct {
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt   time.Time      `json:"started_at"`
-	FinishedAt  time.Time      `json:"finished_at"`
-	Repos       []string       `json:"repos"`
-	Observed    int            `json:"observed"`
-	SkippedDup  int            `json:"skipped_dup"`
-	Dispatched  int            `json:"dispatched"`
-	Buzzed      int            `json:"buzzed"`
-	Errors      int            `json:"errors"`
-	DryRun      bool           `json:"dry_run,omitempty"`
-	Outcomes    []WatchOutcome `json:"outcomes,omitempty"`
-	FleetWoken  int            `json:"fleet_woken,omitempty"`
-	FleetErrors []string       `json:"fleet_errors,omitempty"`
+	StartedAt        time.Time      `json:"started_at"`
+	FinishedAt       time.Time      `json:"finished_at"`
+	Repos            []string       `json:"repos"`
+	Observed         int            `json:"observed"`
+	SkippedDup       int            `json:"skipped_dup"`
+	Dispatched       int            `json:"dispatched"`
+	Buzzed           int            `json:"buzzed"`
+	Errors           int            `json:"errors"`
+	DryRun           bool           `json:"dry_run,omitempty"`
+	Outcomes         []WatchOutcome `json:"outcomes,omitempty"`
+	FleetWoken       int            `json:"fleet_woken,omitempty"`
+	FleetErrors      []string       `json:"fleet_errors,omitempty"`
+	DeadmanWoken     int            `json:"deadman_woken,omitempty"`
+	DeadmanEscalated int            `json:"deadman_escalated,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
@@ -366,9 +369,16 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 	wg.Wait()
 
 	if w.opts.FleetWakeSweep && !w.opts.DryRun {
+		runner := cmp.Or[FleetRunner](w.opts.FleetWakeRunner, &rexFleetRunner{})
+		report := DiscoverFleet(FleetOptions{
+			Project:   w.opts.FleetWakeProject,
+			LocalOnly: w.opts.FleetWakeLocalOnly,
+			Runner:    runner,
+			StateDir:  w.opts.FleetWakeStateDir,
+		})
 		res, err := SweepUnreadHighSignalWakes(FleetWakeSweepOptions{
 			Project: w.opts.FleetWakeProject, LocalOnly: w.opts.FleetWakeLocalOnly,
-			Runner: w.opts.FleetWakeRunner, StateDir: w.opts.FleetWakeStateDir,
+			Report: &report, Runner: runner, StateDir: w.opts.FleetWakeStateDir,
 			BoardDir: w.opts.FleetWakeBoardDir, Getenv: w.getenv, Now: w.now,
 		})
 		summary.FleetWoken += res.Woken
@@ -378,6 +388,26 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 		} else if len(res.Errors) > 0 {
 			summary.Errors += len(res.Errors)
 			summary.FleetErrors = append(summary.FleetErrors, res.Errors...)
+		}
+
+		dm := w.opts.Deadman
+		if dm == nil {
+			dm = NewDeadmanReconciler(DeadmanOptions{
+				StateDir: w.opts.FleetWakeStateDir,
+				BoardDir: w.opts.FleetWakeBoardDir,
+				Workdir:  w.opts.Workdir,
+				Runner:   runner,
+				Getenv:   w.getenv,
+				Now:      w.now,
+			})
+		}
+		dmInputs := BuildDeadmanInputsFromReport(ctx, report, w.source, w.cfg.Repos, dm.boardDir)
+		dmRes := dm.ReconcileOnce(dmInputs)
+		summary.DeadmanWoken += dmRes.CIGreenWoken + dmRes.StrikesFired
+		summary.DeadmanEscalated += dmRes.Escalated
+		if len(dmRes.Errors) > 0 {
+			summary.Errors += len(dmRes.Errors)
+			summary.FleetErrors = append(summary.FleetErrors, dmRes.Errors...)
 		}
 	}
 	summary.FinishedAt = w.now()

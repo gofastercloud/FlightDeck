@@ -324,10 +324,10 @@ func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps,
 		Project: project,
 		Runner:  runner,
 	}
-	escSrc := &web.EscalationSourceAdapter{
+	escSrc := web.WithDeadmanEscalations(&web.EscalationSourceAdapter{
 		Project: project,
 		Runner:  runner,
-	}
+	}, "")
 	dispatcher := &web.ActionDispatcherAdapter{
 		Runner: runner,
 	}

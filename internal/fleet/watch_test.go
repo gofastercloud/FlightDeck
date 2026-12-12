@@ -626,3 +626,93 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 		t.Fatalf("expected trusted PR to be allowed, got %+v", d)
 	}
 }
+
+func TestWatcherRunWatchOnce_DeadmanCIGreenWake(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	boardDir := filepath.Join(stateDir, "boards")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+
+	runner := &fakeFleetRunner{
+		hosts: []string{"proxmox"},
+		sessions: map[string][]bsq.RexSessionInfo{
+			"proxmox": {{SessionID: "s:1", Label: "BS-Core"}},
+		},
+		remoteMeta: map[string]map[string]bsq.SessionMeta{
+			"proxmox": {
+				"BS-Core": {Session: "BS-Core", Project: "Alpha", Repos: []string{"org/core"}},
+			},
+		},
+		views: map[string]bsq.RexViewResponse{
+			"proxmox/BS-Core": makeTestView("s:1", map[string]string{
+				"orchestrator": "blk:orch",
+				"agents":       "blk:agents",
+				"prs":          "blk:prs",
+			}),
+		},
+		blockMethod: map[string][]byte{
+			"proxmox/BS-Core/blk:agents/program_status": []byte(`{"records":[{"app":"flightdeck","state":"waiting","msg":"waiting"}]}`),
+		},
+		captures: map[string]string{
+			"proxmox/BS-Core/blk:orch": "> \n",
+			"proxmox/BS-Core/prs":      "OPEN PULL REQUESTS (1)\n",
+		},
+	}
+
+	src := &stubWatchSource{
+		prs: []gh.PRItem{{Number: 77, Title: "Fix", HeadRefOid: "sha77", UpdatedAt: now}},
+		suitesBySHA: map[string][]gh.GHCheckSuite{
+			"sha77": {{ID: 1, Status: "completed", Conclusion: "success", UpdatedAt: now}},
+		},
+	}
+
+	w, err := NewWatcher(WatchOptions{
+		Workdir:           t.TempDir(),
+		LedgerDir:         t.TempDir(),
+		Repos:             []string{"org/core"},
+		Source:            src,
+		Dispatcher:        &stubWatchDispatcher{},
+		FleetWakeSweep:    true,
+		FleetWakeProject:  "Alpha",
+		FleetWakeRunner:   runner,
+		FleetWakeStateDir: stateDir,
+		FleetWakeBoardDir: boardDir,
+		Getenv:            func(string) string { return "" },
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("NewWatcher: %v", err)
+	}
+
+	// T=0: PR #77 is green, 0 active workers, 0s elapsed -> no wake yet.
+	sum, err := w.RunWatchOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunWatchOnce T=0: %v", err)
+	}
+	if sum.DeadmanWoken != 0 || len(runner.sent) != 0 {
+		t.Fatalf("expected 0 deadman wakes at T=0, got sum=%+v sent=%+v", sum, runner.sent)
+	}
+
+	// T=+3m05s: PR #77 has been green with 0 active workers > 3m -> wake CoS once.
+	now = now.Add(3*time.Minute + 5*time.Second)
+	sum, err = w.RunWatchOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunWatchOnce T=+3m05s: %v", err)
+	}
+	if sum.DeadmanWoken != 1 || len(runner.sent) != 1 {
+		t.Fatalf("expected 1 deadman wake at T=+3m05s, got sum=%+v sent=%+v", sum, runner.sent)
+	}
+	if got := runner.sent[0].message; got != "PR #77 is CI-green with 0 active workers — review/merge or report blocked" {
+		t.Fatalf("unexpected wake message: %q", got)
+	}
+
+	// T=+4m05s: deduplicated per PR+headSHA -> 0 additional wakes.
+	now = now.Add(1 * time.Minute)
+	sum, err = w.RunWatchOnce(context.Background())
+	if err != nil {
+		t.Fatalf("RunWatchOnce T=+4m05s: %v", err)
+	}
+	if sum.DeadmanWoken != 0 || len(runner.sent) != 1 {
+		t.Fatalf("expected deduped 0 wakes at T=+4m05s, got sum=%+v sent=%+v", sum, runner.sent)
+	}
+}

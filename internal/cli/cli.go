@@ -1260,6 +1260,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 					report.Warnings = append(report.Warnings, fmt.Sprintf("cos compact sweep: %s", strings.Join(compactRes.Errors, "; ")))
 				}
 			}
+			fleet.ApplyDeadmanOverlay("", &report)
 			w, _ := termSize()
 			var quota *dash.QuotaSnapshot
 			if quotaPoller != nil {
