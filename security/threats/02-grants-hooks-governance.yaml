@@ -20,7 +20,7 @@ threats:
       - AML.T0051.000
     anchors:
       - internal/bsq/grant.go:189-257
-      - internal/bsq/grant.go:408-478
+      - internal/bsq/grant.go:297-367
       - internal/bsq/policy.go:888-945
     description: >
       Builders could attempt to forge .bsq/worktree-grant.json to expand

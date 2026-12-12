@@ -243,7 +243,6 @@ func EnsurePMRules(home string) (string, error) {
 	if err := os.WriteFile(p, []byte(pmRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
-	legacyCleanup(dir, "flightdeck-pm.md")
 	return p, nil
 }
 

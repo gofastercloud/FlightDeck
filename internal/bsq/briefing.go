@@ -179,40 +179,10 @@ func WriteRecoveryBriefing(workdir, pane string, b RecoveryBriefing) (string, er
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", fmt.Errorf("create briefing dir %s: %w", dir, err)
 	}
+	if err := WriteFileAtomic(target, []byte(b.Content), 0o640); err != nil {
+		return "", fmt.Errorf("write briefing file: %w", err)
+	}
 
-	tmp, err := os.CreateTemp(dir, ".reset-briefing-*.tmp")
-	if err != nil {
-		return "", fmt.Errorf("create temp briefing file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if err := tmp.Chmod(0o640); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("chmod temp briefing file: %w", err)
-	}
-	if _, err := tmp.WriteString(b.Content); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("write temp briefing file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("sync temp briefing file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("close temp briefing file: %w", err)
-	}
-	if err := os.Rename(tmpPath, target); err != nil {
-		return "", fmt.Errorf("rename temp briefing file: %w", err)
-	}
-	cleanup = false
-
-	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	return target, nil
 }

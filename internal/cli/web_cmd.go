@@ -236,12 +236,6 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 			fmt.Fprintf(stderr, "bsq web serve: tailscale serve --bg --set-path %s %s: %v (%s)\n", cfg.BasePath, target, err, strings.TrimSpace(string(out)))
 			return 1
 		}
-		if cfg.BasePath == bsq.DefaultWebBasePath {
-			legacyTarget := "http://" + cfg.ListenAddr + bsq.LegacyWebBasePath
-			if out, err := runner.Run(context.Background(), nil, "tailscale", "serve", "--bg", "--set-path", bsq.LegacyWebBasePath, legacyTarget); err != nil {
-				fmt.Fprintf(stderr, "bsq web serve: warning: tailscale serve --bg --set-path %s %s: %v (%s)\n", bsq.LegacyWebBasePath, legacyTarget, err, strings.TrimSpace(string(out)))
-			}
-		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -387,23 +387,16 @@ func TestWebServeTailscaleSetPath(t *testing.T) {
 	}
 }
 
-func TestWebServeTailscaleDualMountBSQ(t *testing.T) {
+func TestWebServeTailscaleMountBSQ(t *testing.T) {
 	dir := t.TempDir()
 	var calls [][]string
 	runner := &fakeWebRunner{
 		fn: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 			calls = append(calls, append([]string{name}, args...))
-			// Simulate legacy /flightdeck mount failing non-fatally; primary /bsq succeeds.
-			if len(args) >= 4 && args[3] == "/flightdeck" {
-				return []byte("legacy mount failed"), os.ErrPermission
-			}
 			return nil, nil
 		},
 	}
 
-	// Simulate Ctrl-C / immediate listen error by binding an already-closed or invalid address?
-	// Instead, use a valid ephemeral port and verify ValidateBindAddress / tailscale calls
-	// by making listen fail after tailscale serve runs (bind an existing listener).
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -424,19 +417,12 @@ func TestWebServeTailscaleDualMountBSQ(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("expected exit 1 from busy port, got %d", code)
 	}
-	if len(calls) != 2 {
-		t.Fatalf("expected 2 tailscale calls (/bsq + /flightdeck), got %d: %v", len(calls), calls)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 tailscale call (/bsq), got %d: %v", len(calls), calls)
 	}
 	wantPrimary := []string{"tailscale", "serve", "--bg", "--set-path", "/bsq", "http://" + ln.Addr().String() + "/bsq"}
-	wantLegacy := []string{"tailscale", "serve", "--bg", "--set-path", "/flightdeck", "http://" + ln.Addr().String() + "/flightdeck"}
 	if strings.Join(calls[0], "|") != strings.Join(wantPrimary, "|") {
 		t.Fatalf("primary tailscale call = %v, want %v", calls[0], wantPrimary)
-	}
-	if strings.Join(calls[1], "|") != strings.Join(wantLegacy, "|") {
-		t.Fatalf("legacy tailscale call = %v, want %v", calls[1], wantLegacy)
-	}
-	if !strings.Contains(stderr.String(), "warning: tailscale serve --bg --set-path /flightdeck") {
-		t.Fatalf("expected non-fatal warning for /flightdeck mount in stderr, got:\n%s", stderr.String())
 	}
 }
 

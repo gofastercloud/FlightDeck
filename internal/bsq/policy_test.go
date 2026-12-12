@@ -359,7 +359,7 @@ func TestPolicyDualAdapterOutputFormatters(t *testing.T) {
 	if err := json.Unmarshal(denyAgy, &agyObj); err != nil {
 		t.Fatalf("invalid agy deny JSON: %v", err)
 	}
-	if agyObj["decision"] != "deny" || !strings.HasPrefix(agyObj["reason"], "[FlightDeck] ") {
+	if agyObj["decision"] != "deny" || !strings.HasPrefix(agyObj["reason"], "[bsq] ") {
 		t.Fatalf("unexpected agy deny payload: %+v", agyObj)
 	}
 
@@ -376,7 +376,7 @@ func TestPolicyDualAdapterOutputFormatters(t *testing.T) {
 
 	// Claude deny.
 	denyClaude := FormatClaudePreToolUseOutput(denyDecision("blocked"), "")
-	if !strings.Contains(string(denyClaude), `"permissionDecision":"deny"`) || !strings.Contains(string(denyClaude), `[FlightDeck] blocked`) {
+	if !strings.Contains(string(denyClaude), `"permissionDecision":"deny"`) || !strings.Contains(string(denyClaude), `[bsq] blocked`) {
 		t.Fatalf("unexpected claude deny payload: %s", string(denyClaude))
 	}
 }

@@ -1,7 +1,6 @@
 package bsq
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -98,33 +96,9 @@ func LoadOrCreateGrantKey(path string) ([]byte, error) {
 		return nil, fmt.Errorf("generate grant key: %w", err)
 	}
 
-	tmp, err := os.CreateTemp(dir, ".grant.key.*")
-	if err != nil {
-		return nil, fmt.Errorf("create temp grant key: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return nil, fmt.Errorf("chmod temp grant key: %w", err)
-	}
-	if _, err := tmp.Write(key); err != nil {
-		_ = tmp.Close()
-		return nil, fmt.Errorf("write temp grant key: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("close temp grant key: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := WriteFileAtomic(path, key, 0o600); err != nil {
 		return nil, fmt.Errorf("install grant key %s: %w", path, err)
 	}
-	cleanup = false
 	return key, nil
 }
 
@@ -278,94 +252,14 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	data = append(data, '\n')
 
 	targetPath := ResolveRepoStatePath(canonicalRoot, "worktree-grant.json")
-	grantDir := filepath.Dir(targetPath)
-	if err := os.MkdirAll(grantDir, 0o755); err != nil {
-		return "", fmt.Errorf("create grant dir %s: %w", grantDir, err)
-	}
-
-	tmp, err := os.CreateTemp(grantDir, ".worktree-grant.json.*")
-	if err != nil {
-		return "", fmt.Errorf("create temp worktree grant: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("write temp worktree grant: %w", err)
-	}
-	if err := tmp.Chmod(0o444); err != nil {
-		_ = tmp.Close()
-		return "", fmt.Errorf("chmod temp worktree grant: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("close temp worktree grant: %w", err)
-	}
-	if err := os.Rename(tmpName, targetPath); err != nil {
+	if err := WriteFileAtomic(targetPath, data, 0o444); err != nil {
 		return "", fmt.Errorf("install worktree grant %s: %w", targetPath, err)
 	}
-	cleanup = false
 
 	if err := EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
 		return "", err
 	}
 	return targetPath, nil
-}
-
-// EnsureGitInfoExclude appends pattern to the repository's info/exclude file
-// resolved via `git -C <worktreeRoot> rev-parse --git-path info/exclude`.
-func EnsureGitInfoExclude(worktreeRoot, pattern string) error {
-	pattern = strings.TrimSpace(pattern)
-	if pattern == "" {
-		return nil
-	}
-	cmd := exec.Command("git", "-C", worktreeRoot, "rev-parse", "--git-path", "info/exclude")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git rev-parse --git-path info/exclude in %q: %w (%s)", worktreeRoot, err, strings.TrimSpace(stderr.String()))
-	}
-
-	excludePath := strings.TrimSpace(stdout.String())
-	if excludePath == "" {
-		return fmt.Errorf("git rev-parse --git-path info/exclude returned empty path for %q", worktreeRoot)
-	}
-	if !filepath.IsAbs(excludePath) {
-		excludePath = filepath.Join(worktreeRoot, excludePath)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
-		return fmt.Errorf("create git info dir for %s: %w", excludePath, err)
-	}
-
-	existing, err := os.ReadFile(excludePath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", excludePath, err)
-	}
-	for _, line := range strings.Split(string(existing), "\n") {
-		if strings.TrimSpace(line) == pattern {
-			return nil
-		}
-	}
-
-	var buf bytes.Buffer
-	buf.Write(existing)
-	if len(existing) > 0 && !bytes.HasSuffix(existing, []byte("\n")) {
-		buf.WriteByte('\n')
-	}
-	buf.WriteString(pattern)
-	buf.WriteByte('\n')
-
-	if err := os.WriteFile(excludePath, buf.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", excludePath, err)
-	}
-	return nil
 }
 
 // FindWorktreeGrant walks upward from canonicalised startDir, bounded by a .git

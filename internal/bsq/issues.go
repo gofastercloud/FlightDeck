@@ -300,14 +300,6 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 	return b.String()
 }
 
-func shortRepoName(repo string) string {
-	repo = strings.TrimSpace(repo)
-	if idx := strings.LastIndex(repo, "/"); idx >= 0 && idx+1 < len(repo) {
-		return repo[idx+1:]
-	}
-	return repo
-}
-
 func deduplicateIssues(items []IssueItem) []IssueItem {
 	seen := make(map[int]struct{}, len(items))
 	out := make([]IssueItem, 0, len(items))

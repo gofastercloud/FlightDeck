@@ -55,7 +55,7 @@ func setupValidDoctorHome(t *testing.T, symlinkSkill bool) (string, string) {
 		t.Fatal(err)
 	}
 
-	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"decision":"deny","reason":"[FlightDeck] orchestrator cannot edit"}`)
+	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"decision":"deny","reason":"[bsq] orchestrator cannot edit"}`)
 	hooks := fmt.Sprintf(`{
   "rex-osc7501": {
     "SessionStart": [{"type": "command", "command": "%s hook session-start", "timeout": 10}],
@@ -267,7 +267,7 @@ func setupValidClaudeDoctorHome(t *testing.T, symlinkSkill bool) string {
 		t.Fatal(err)
 	}
 
-	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[FlightDeck] orchestrator cannot edit"}}`)
+	bin := writeFakeFlightDeckBin(t, t.TempDir(), `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[bsq] orchestrator cannot edit"}}`)
 	settings := fmt.Sprintf(`{
   "env": {
     "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
@@ -841,7 +841,7 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 				return []byte("version: 1.0.1\napi: revision 31\n"), nil
 			case slices.Contains(args, "run"):
 				script := args[len(args)-1]
-				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+				if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 					return nil, nil
 				}
 				if dl, ok := ctx.Deadline(); ok {
@@ -954,7 +954,7 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 				return []byte("version: 1.0.1\napi: revision 31\n"), nil
 			case slices.Contains(args, "run"):
 				script := args[len(args)-1]
-				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+				if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 					return nil, nil
 				}
 				return nil, mockExitError{code: 42, msg: "rex run failed"}
@@ -1037,7 +1037,7 @@ func TestRexRemoteDoctorProbeHostScriptAndIsolation(t *testing.T) {
 						return []byte("version: 1.0.1\napi: revision 31\n"), nil
 					case slices.Contains(args, "run"):
 						script := args[len(args)-1]
-						if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+						if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 							return nil, nil
 						}
 						for i := 0; i+1 < len(args); i++ {
@@ -1323,64 +1323,5 @@ func TestDoctorGHAuthOptionalWithGHApp(t *testing.T) {
 	}
 	if byName["gh auth"].Status != CheckPass || !strings.Contains(byName["gh auth"].Detail, "GitHub App") {
 		t.Fatalf("expected gh auth CheckPass with GitHub App detail, got %+v", byName["gh auth"])
-	}
-}
-
-func TestDoctorLegacyPathsCheck(t *testing.T) {
-	home := t.TempDir()
-	xdgConfig := filepath.Join(home, ".config")
-	xdgState := filepath.Join(home, ".local", "state")
-	workdir := t.TempDir()
-
-	getenv := func(k string) string {
-		switch k {
-		case "HOME":
-			return home
-		case "XDG_CONFIG_HOME":
-			return xdgConfig
-		case "XDG_STATE_HOME":
-			return xdgState
-		default:
-			return ""
-		}
-	}
-
-	// Clean home and workdir -> no legacy-paths warning.
-	if res := legacyCleanupCheck(home, xdgConfig, workdir, getenv); len(res) != 0 {
-		t.Fatalf("expected no legacy-paths check when clean, got %+v", res)
-	}
-
-	// Populate legacy rule, state, config, and repo paths.
-	rulePath := filepath.Join(home, ".gemini", "config", "rules", "flightdeck-cos.md")
-	if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rulePath, []byte("legacy\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(xdgState, "flightdeck"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(xdgConfig, "flightdeck"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(workdir, ".flightdeck"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workdir, ".flightdeck.env"), []byte("X=1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workdir, ".env.flightdeck"), []byte("export X=1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	res := legacyCleanupCheck(home, xdgConfig, workdir, getenv)
-	if len(res) != 1 || res[0].Name != "legacy-paths" || res[0].Status != CheckWarn {
-		t.Fatalf("expected 1 CheckWarn legacy-paths result, got %+v", res)
-	}
-	for _, want := range []string{"flightdeck-cos.md", ".flightdeck.env", ".env.flightdeck", "bsq install"} {
-		if !strings.Contains(res[0].Detail, want) {
-			t.Errorf("legacy-paths detail missing %q: %s", want, res[0].Detail)
-		}
 	}
 }

@@ -196,7 +196,6 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 		results = append(results, checkRepoEnvFile(workdir)...)
-		results = append(results, legacyCleanupCheck(home, xdgConfigHome, workdir, getenv)...)
 		results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 		return results
 	}
@@ -221,7 +220,6 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
 	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
 	results = append(results, checkRepoEnvFile(workdir)...)
-	results = append(results, legacyCleanupCheck(home, xdgConfigHome, workdir, getenv)...)
 	results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
 	return results
 }
@@ -1367,53 +1365,5 @@ func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(stri
 		Status: CheckPass,
 		Detail: fmt.Sprintf("project %q: %d repo(s) uniform visibility (public=%d, private=%d, unknown=%d)",
 			project, len(repos), len(vis.PublicRepos), len(vis.PrivateRepos), len(vis.UnknownRepos)),
-	}}
-}
-
-func legacyCleanupCheck(home, xdgConfigHome, workdir string, getenv func(string) string) []CheckResult {
-	var candidates []string
-	if h := strings.TrimSpace(home); h != "" {
-		candidates = append(candidates,
-			filepath.Join(h, ".gemini", "config", "rules", "flightdeck-cos.md"),
-			filepath.Join(h, ".gemini", "config", "rules", "flightdeck-pm.md"),
-			filepath.Join(h, ".claude", "flightdeck-cos.md"),
-			filepath.Join(h, ".claude", "flightdeck-pm.md"),
-		)
-	}
-	var stateDir string
-	if xdgState := strings.TrimSpace(resolveGetenv(getenv)("XDG_STATE_HOME")); xdgState != "" {
-		stateDir = filepath.Join(xdgState, "flightdeck")
-	} else if h := strings.TrimSpace(home); h != "" {
-		stateDir = filepath.Join(h, ".local", "state", "flightdeck")
-	}
-	if stateDir != "" {
-		candidates = append(candidates, stateDir)
-	}
-	if cfg := strings.TrimSpace(xdgConfigHome); cfg != "" {
-		candidates = append(candidates, filepath.Join(cfg, "flightdeck"))
-	} else if h := strings.TrimSpace(home); h != "" {
-		candidates = append(candidates, filepath.Join(h, ".config", "flightdeck"))
-	}
-	if wd := strings.TrimSpace(workdir); wd != "" {
-		candidates = append(candidates,
-			filepath.Join(wd, ".flightdeck"),
-			filepath.Join(wd, ".flightdeck.env"),
-			filepath.Join(wd, ".env.flightdeck"),
-		)
-	}
-
-	var found []string
-	for _, p := range candidates {
-		if _, err := os.Lstat(p); err == nil {
-			found = append(found, p)
-		}
-	}
-	if len(found) == 0 {
-		return nil
-	}
-	return []CheckResult{{
-		Name:   "legacy-paths",
-		Status: CheckWarn,
-		Detail: fmt.Sprintf("found legacy FlightDeck paths (%s); remove them or run `bsq install` to clean up stale rule files", strings.Join(found, ", ")),
 	}}
 }

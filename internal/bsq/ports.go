@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -206,39 +205,7 @@ func writePortLeasesFileAtomic(leasesPath string, leases []PortLease) error {
 	}
 	payload = append(payload, '\n')
 
-	dir := filepath.Dir(leasesPath)
-	tmp, err := os.CreateTemp(dir, "port-leases-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp port leases file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if err := tmp.Chmod(0600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp port leases file: %w", err)
-	}
-	if _, err := tmp.Write(payload); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temp port leases file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync temp port leases file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp port leases file: %w", err)
-	}
-	if err := os.Rename(tmpPath, leasesPath); err != nil {
-		return fmt.Errorf("rename temp port leases file: %w", err)
-	}
-	cleanup = false
-	return nil
+	return WriteFileAtomic(leasesPath, payload, 0o600)
 }
 
 // AcquirePortLease acquires an exclusive flock on port-leases.lock, prunes stale
@@ -489,52 +456,8 @@ func WriteWorktreeEnvFile(worktreeRoot string, envMap map[string]string) (string
 	if err := os.Chmod(envPath, 0640); err != nil {
 		return "", fmt.Errorf("chmod %q: %w", envPath, err)
 	}
-	if err := ensureEnvGitExclude(root, envBSQFile); err != nil {
+	if err := EnsureGitInfoExcludeOptional(root, envBSQFile); err != nil {
 		return "", err
 	}
 	return envPath, nil
-}
-
-func ensureEnvGitExclude(worktreeRoot, pattern string) error {
-	cmd := exec.Command("git", "-C", worktreeRoot, "rev-parse", "--git-path", "info/exclude")
-	out, err := cmd.Output()
-	if err != nil {
-		// Not a Git worktree (e.g. plain temp dir); nothing to exclude.
-		return nil
-	}
-	excludePath := strings.TrimSpace(string(out))
-	if excludePath == "" {
-		return nil
-	}
-	if !filepath.IsAbs(excludePath) {
-		excludePath = filepath.Join(worktreeRoot, excludePath)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0755); err != nil {
-		return fmt.Errorf("create git exclude dir for %q: %w", excludePath, err)
-	}
-
-	existing, err := os.ReadFile(excludePath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read git exclude %q: %w", excludePath, err)
-	}
-
-	for _, line := range strings.Split(string(existing), "\n") {
-		if strings.TrimSpace(line) == pattern {
-			return nil
-		}
-	}
-
-	var updated bytes.Buffer
-	updated.Write(existing)
-	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-		updated.WriteByte('\n')
-	}
-	updated.WriteString(pattern)
-	updated.WriteByte('\n')
-
-	if err := os.WriteFile(excludePath, updated.Bytes(), 0644); err != nil {
-		return fmt.Errorf("write git exclude %q: %w", excludePath, err)
-	}
-	return nil
 }

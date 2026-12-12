@@ -87,13 +87,6 @@ func TestReleaseArchiveName(t *testing.T) {
 	if got != "bsq_0.6.0_darwin_arm64.tar.gz" {
 		t.Fatalf("got %q, want %q", got, "bsq_0.6.0_darwin_arm64.tar.gz")
 	}
-	legacy, err := LegacyReleaseArchiveName("v0.6.0", "darwin", "arm64")
-	if err != nil {
-		t.Fatalf("LegacyReleaseArchiveName: %v", err)
-	}
-	if legacy != "flightdeck_0.6.0_darwin_arm64.tar.gz" {
-		t.Fatalf("legacy got %q, want %q", legacy, "flightdeck_0.6.0_darwin_arm64.tar.gz")
-	}
 	if _, err := ReleaseArchiveName("v0.6.0", "windows", "amd64"); err == nil {
 		t.Fatal("expected error for unsupported OS")
 	}
@@ -189,14 +182,10 @@ func TestRunUpgrade_CheckAndInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("successful upgrade atomically replaces bsq binary, maintains flightdeck symlink, and runs post-install hooks", func(t *testing.T) {
+	t.Run("successful upgrade atomically replaces bsq binary and runs post-install hooks", func(t *testing.T) {
 		dir := t.TempDir()
 		bsqPath := filepath.Join(dir, "bsq")
-		shimPath := filepath.Join(dir, "flightdeck")
 		if err := os.WriteFile(bsqPath, []byte("old-bin"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink("bsq", shimPath); err != nil {
 			t.Fatal(err)
 		}
 
@@ -209,7 +198,7 @@ func TestRunUpgrade_CheckAndInstall(t *testing.T) {
 			CurrentVersion: "dev",
 			GOOS:           "darwin",
 			GOARCH:         "arm64",
-			ExecutablePath: shimPath, // invoked via flightdeck symlink
+			ExecutablePath: bsqPath,
 			Stdout:         &stdout,
 			Getenv: func(k string) string {
 				if k == "BSQ_RELEASE_API_URL" {
@@ -251,10 +240,6 @@ func TestRunUpgrade_CheckAndInstall(t *testing.T) {
 		if info.Mode().Perm()&0o111 == 0 {
 			t.Fatalf("expected executable permissions, got %v", info.Mode().Perm())
 		}
-		linkTarget, err := os.Readlink(shimPath)
-		if err != nil || linkTarget != "bsq" {
-			t.Fatalf("expected flightdeck -> bsq symlink, got target=%q err=%v", linkTarget, err)
-		}
 		wantInstalledPath := bsqPath
 		if resolved, err := filepath.EvalSymlinks(bsqPath); err == nil && resolved != "" {
 			wantInstalledPath = resolved
@@ -272,57 +257,8 @@ func TestRunUpgrade_CheckAndInstall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(entries) != 2 {
-			t.Fatalf("expected only bsq and flightdeck in %s, got %d entries", dir, len(entries))
-		}
-	})
-
-	t.Run("falls back to legacy flightdeck archive when bsq archive is absent", func(t *testing.T) {
-		legacyBin := []byte("#!/bin/sh\necho legacy-v0.6.0\n")
-		legacyArchive := "flightdeck_0.6.0_linux_amd64.tar.gz"
-		legacyBytes := buildTestTarGz(t, map[string][]byte{"flightdeck": legacyBin})
-		legacyChecksums := fmt.Sprintf("%s  %s\n", sha256Hex(legacyBytes), legacyArchive)
-
-		var legSrv *httptest.Server
-		legSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/releases/latest":
-				_ = json.NewEncoder(w).Encode(githubRelease{
-					TagName: "v0.6.0",
-					Assets: []githubReleaseAsset{
-						{Name: legacyArchive, BrowserDownloadURL: legSrv.URL + "/download/" + legacyArchive},
-						{Name: "checksums.txt", BrowserDownloadURL: legSrv.URL + "/download/checksums.txt"},
-					},
-				})
-			case "/download/checksums.txt":
-				_, _ = w.Write([]byte(legacyChecksums))
-			case "/download/" + legacyArchive:
-				_, _ = w.Write(legacyBytes)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-		defer legSrv.Close()
-
-		dir := t.TempDir()
-		bsqPath := filepath.Join(dir, "bsq")
-		if err := os.WriteFile(bsqPath, []byte("old"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := RunUpgrade(UpgradeOptions{
-			CurrentVersion: "v0.5.0",
-			ReleaseAPIURL:  legSrv.URL + "/releases/latest",
-			GOOS:           "linux",
-			GOARCH:         "amd64",
-			ExecutablePath: bsqPath,
-			InstallBackend: func(string, Backend) error { return nil },
-			ReloadRex:      func() error { return nil },
-		}); err != nil {
-			t.Fatalf("RunUpgrade legacy fallback: %v", err)
-		}
-		got, _ := os.ReadFile(bsqPath)
-		if !bytes.Equal(got, legacyBin) {
-			t.Fatalf("got %q, want %q", got, legacyBin)
+		if len(entries) != 1 {
+			t.Fatalf("expected only bsq in %s, got %d entries", dir, len(entries))
 		}
 	})
 }

@@ -77,7 +77,7 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 		t.Fatalf("agy allow = %q, want \"{}\\\\n\"", out.String())
 	}
 
-	// 2. Agy deny (outside AllowedGlobs) -> {"decision":"deny","reason":"[FlightDeck] ..."}
+	// 2. Agy deny (outside AllowedGlobs) -> {"decision":"deny","reason":"[bsq] ..."}
 	out.Reset()
 	agyDeny := `{"cwd":` + `"` + wt + `"` + `,"toolCall":{"name":"edit_file","args":{"Path":"cmd/main.go"}}}`
 	RunHook("guard", strings.NewReader(agyDeny), &out, "/dev/null", env)
@@ -85,7 +85,7 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &agyResp); err != nil {
 		t.Fatalf("unmarshal agy deny %q: %v", out.String(), err)
 	}
-	if agyResp["decision"] != "deny" || !strings.HasPrefix(agyResp["reason"], "[FlightDeck]") {
+	if agyResp["decision"] != "deny" || !strings.HasPrefix(agyResp["reason"], "[bsq]") {
 		t.Fatalf("unexpected agy deny response: %+v", agyResp)
 	}
 
@@ -113,7 +113,7 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 	}
 	if claudeResp.HookSpecificOutput.HookEventName != "PreToolUse" ||
 		claudeResp.HookSpecificOutput.PermissionDecision != "deny" ||
-		!strings.HasPrefix(claudeResp.HookSpecificOutput.PermissionDecisionReason, "[FlightDeck]") {
+		!strings.HasPrefix(claudeResp.HookSpecificOutput.PermissionDecisionReason, "[bsq]") {
 		t.Fatalf("unexpected claude deny response: %+v", claudeResp)
 	}
 

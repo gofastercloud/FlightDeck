@@ -24,7 +24,7 @@ evidence:
   - "internal/bsq/fleet_wake.go:14-62"
   - "internal/bsq/rex_events.go:19-78"
   - "internal/bsq/down.go:14-80"
-  - "internal/bsq/perm_error.go:11-27"
+  - "internal/bsq/config.go:1274-1290"
   - "PR #241"
   - "PR #242"
   - "PR #248"
@@ -39,7 +39,7 @@ Previously, Pure PM sessions relied on periodic `10-15m` polling timers to detec
 ## Decision
 
 1. **Event-Driven High-Signal Auto-Wake & Mechanical Sweep (`internal/bsq/fleet_wake.go:14-62`, `internal/bsq/rex_events.go:19-78`):** Classify Fleet Board posts into high-signal markers (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`) versus routine `[status]` updates. High-signal posts wake idle/waiting target panes immediately with a `30s` per-session debounce (`DefaultFleetWakeDebounce`), backed by a mechanical safety-net sweep (`DefaultFleetRewakeCooldown = 5m`) that self-heals dropped wakes.
-2. **Explicit `EPERM`/`EACCES` Surfacing (`internal/bsq/perm_error.go:11-27`):** Classify local filesystem and socket permission failures explicitly via `IsPermissionError` so fleet commands fail loud instead of reporting sessions as offline or empty.
+2. **Explicit `EPERM`/`EACCES` Surfacing (`internal/bsq/config.go:1274-1290`):** Classify local filesystem and socket permission failures explicitly via `IsPermissionError` so fleet commands fail loud instead of reporting sessions as offline or empty.
 3. **Guarded Clean Teardown (`internal/bsq/down.go:14-80`):** Provide `bsq down` with `--dry-run`, an active-worker safety guard (overridable only via `--force`), ephemeral port-lease reaping, PGID cleanup, and transient state removal.
 
 ## Consequences

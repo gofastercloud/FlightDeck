@@ -891,34 +891,10 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 	if err := os.MkdirAll(leaseDir, 0o700); err != nil {
 		return WorktreeLease{}, fmt.Errorf("create worktree lease dir %q: %w", leaseDir, err)
 	}
-	tmp, err := os.CreateTemp(leaseDir, ".worktree-lease-*.tmp")
-	if err != nil {
-		return WorktreeLease{}, fmt.Errorf("create temp worktree lease: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return WorktreeLease{}, fmt.Errorf("chmod temp worktree lease: %w", err)
-	}
-	if _, err := tmp.Write(encoded); err != nil {
-		_ = tmp.Close()
-		return WorktreeLease{}, fmt.Errorf("write temp worktree lease: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return WorktreeLease{}, fmt.Errorf("close temp worktree lease: %w", err)
-	}
-	if err := os.Rename(tmpName, leasePath); err != nil {
+	if err := WriteFileAtomic(leasePath, encoded, 0o600); err != nil {
 		return WorktreeLease{}, fmt.Errorf("install worktree lease %q: %w", leasePath, err)
 	}
-	cleanup = false
-	if err := ensureEnvGitExclude(canonWT, WorktreeLeaseRelPath); err != nil {
+	if err := EnsureGitInfoExcludeOptional(canonWT, WorktreeLeaseRelPath); err != nil {
 		return WorktreeLease{}, fmt.Errorf("exclude worktree lease in git: %w", err)
 	}
 	return lease, nil

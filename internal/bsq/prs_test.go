@@ -145,7 +145,7 @@ func TestEnrichPRsWithTelemetry(t *testing.T) {
 	basePRs := []PRItem{
 		{Number: 101, Title: "Pass PR", HeadRefName: "feat/pass", HeadRefOid: "sha-pass-1", State: "OPEN"},
 		{Number: 102, Title: "Stale PR", HeadRefName: "feat/stale", HeadRefOid: "sha-new-2", State: "OPEN"},
-		{Number: 103, Title: "Fail PR", HeadRefName: "feat/fail", HeadRefOid: "sha-fail-3", State: "OPEN", Body: "FlightDeck-Task: task-fail"},
+		{Number: 103, Title: "Fail PR", HeadRefName: "feat/fail", HeadRefOid: "sha-fail-3", State: "OPEN", Body: "BSQ-Task: task-fail"},
 		{Number: 104, Title: "Ejected PR", HeadRefName: "feat/eject", State: "OPEN"},
 		{Number: 105, Title: "Bisect PR", HeadRefName: "feat/bisect", State: "OPEN"},
 		{Number: 106, Title: "Landing PR", HeadRefName: "feat/land", State: "OPEN"},

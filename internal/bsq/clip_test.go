@@ -500,7 +500,7 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 				return nil, os.ErrNotExist
 			case slices.Contains(args, "run"):
 				script := args[len(args)-1]
-				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+				if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 					return nil, nil
 				}
 				return []byte("blk_clip_1\n"), nil
@@ -570,7 +570,7 @@ func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
 			switch {
 			case slices.Contains(args, "run"):
 				script := args[len(args)-1]
-				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+				if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 					return nil, nil
 				}
 				remoteCmd = script

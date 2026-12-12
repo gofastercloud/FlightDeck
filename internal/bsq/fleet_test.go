@@ -1640,7 +1640,7 @@ func TestRexFleetRunner_ProbeRemoteHost_SingleRPC(t *testing.T) {
 	}
 	cmdRunner := &fakeRexCommandRunner{
 		fn: func(ctx context.Context, args []string) ([]byte, error) {
-			if hasArg(args, "run") && !hasArg(args, "rm -f /tmp/fd-rpc-probe1.out /tmp/fd-rpc-probe1.out.tmp /tmp/fd-rpc-probe1.err /tmp/fd-rpc-probe1.in") {
+			if hasArg(args, "run") && !hasArg(args, "rm -f /tmp/bsq-rpc-probe1.out /tmp/bsq-rpc-probe1.out.tmp /tmp/bsq-rpc-probe1.err /tmp/bsq-rpc-probe1.in") {
 				rpcCalls++
 				// Verify single-RPC probe resolves XDG_STATE_HOME dynamically.
 				script := args[len(args)-1]
@@ -1650,7 +1650,7 @@ func TestRexFleetRunner_ProbeRemoteHost_SingleRPC(t *testing.T) {
 				return []byte("blk:probe\n"), nil
 			}
 			if hasArg(args, "cp") {
-				// CopyFrom(":/tmp/fd-rpc-...out", localPath)
+				// CopyFrom(":/tmp/bsq-rpc-...out", localPath)
 				localPath := args[len(args)-1]
 				if err := os.WriteFile(localPath, []byte(probePayload), 0o644); err != nil {
 					return nil, err

@@ -1012,16 +1012,16 @@ func matchSegments(pSegs, sSegs []string) bool {
 func formatReasonWithPrefix(reason string) string {
 	r := strings.TrimSpace(reason)
 	if r == "" {
-		return "[FlightDeck] action denied by policy"
+		return "[bsq] action denied by policy"
 	}
-	if strings.HasPrefix(r, "[FlightDeck]") {
+	if strings.HasPrefix(r, "[bsq]") {
 		return r
 	}
-	return "[FlightDeck] " + r
+	return "[bsq] " + r
 }
 
 // FormatAgyPreToolUseOutput formats a PolicyDecision for Antigravity's PreToolUse hook.
-// Allow -> "{}\n"; Deny -> {"decision":"deny","reason":"[FlightDeck] ..."} with static fallback.
+// Allow -> "{}\n"; Deny -> {"decision":"deny","reason":"[bsq] ..."} with static fallback.
 func FormatAgyPreToolUseOutput(d PolicyDecision) []byte {
 	if d.Allowed {
 		return []byte("{}\n")
@@ -1035,7 +1035,7 @@ func FormatAgyPreToolUseOutput(d PolicyDecision) []byte {
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return []byte("{\"decision\":\"deny\",\"reason\":\"[FlightDeck] internal serialisation error\"}\n")
+		return []byte("{\"decision\":\"deny\",\"reason\":\"[bsq] internal serialisation error\"}\n")
 	}
 	return append(b, '\n')
 }
@@ -1074,7 +1074,7 @@ func FormatClaudePreToolUseOutput(d PolicyDecision, updatedCommand string) []byt
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return []byte("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[FlightDeck] internal serialisation error\"}}\n")
+		return []byte("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[bsq] internal serialisation error\"}}\n")
 	}
 	return append(b, '\n')
 }
