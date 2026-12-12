@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 func writeSwarmFixture(t *testing.T, brainDir, coordID, membersJSON, boardJSONL string, modTime time.Time) {
@@ -25,6 +26,9 @@ func writeSwarmFixture(t *testing.T, brainDir, coordID, membersJSON, boardJSONL 
 		t.Fatal(err)
 	}
 	if boardJSONL != "" {
+		if !strings.HasSuffix(boardJSONL, "\n") {
+			boardJSONL += "\n"
+		}
 		bPath := filepath.Join(swarmDir, "board.jsonl")
 		if err := os.WriteFile(bPath, []byte(boardJSONL), 0o644); err != nil {
 			t.Fatal(err)
@@ -40,6 +44,9 @@ func writeTranscriptFixture(t *testing.T, brainDir, convID, lines string, modTim
 	logsDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
 	if err := os.MkdirAll(logsDir, 0o755); err != nil {
 		t.Fatal(err)
+	}
+	if lines != "" && !strings.HasSuffix(lines, "\n") {
+		lines += "\n"
 	}
 	tPath := filepath.Join(logsDir, "transcript.jsonl")
 	if err := os.WriteFile(tPath, []byte(lines), 0o644); err != nil {
@@ -892,7 +899,7 @@ func TestIsCTONameAndNormaliseRetroRole(t *testing.T) {
 		if role, _ := normaliseRetroRole(tc.name, "worker"); role != tc.wantRole {
 			t.Errorf("normaliseRetroRole(%q, worker) = %q, want %q", tc.name, role, tc.wantRole)
 		}
-		if role, _ := normaliseClaudeRole(claudeTeamMember{Name: tc.name, AgentType: "general-purpose"}, false); role != tc.wantRole {
+		if role, _ := normaliseClaudeRole(telemetry.ClaudeTeamMember{Name: tc.name, AgentType: "general-purpose"}, false); role != tc.wantRole {
 			t.Errorf("normaliseClaudeRole(%q) = %q, want %q", tc.name, role, tc.wantRole)
 		}
 	}
