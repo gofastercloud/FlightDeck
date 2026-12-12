@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -336,14 +337,14 @@ func TestCollectStatsProjectUserTeamScopes(t *testing.T) {
 		Now:       func() time.Time { return now },
 		BrainDir:  t.TempDir(),
 		ClaudeDir: t.TempDir(),
-		DiscoverFleet: func(opts bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
+		DiscoverFleet: func(opts fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
 				Project: opts.Project,
-				Sessions: []bsq.FleetSession{
+				Sessions: []fleet.FleetSession{
 					{Session: "FD-a", Workspace: ws1, Repos: []string{"org/repo-a"}},
 					{Session: "FD-b", Workspace: ws2, Repos: []string{"org/repo-b"}},
 				},
-				UnreachableHosts: []bsq.UnreachableHost{{Host: "pi-2", Error: "timeout"}},
+				UnreachableHosts: []fleet.UnreachableHost{{Host: "pi-2", Error: "timeout"}},
 			}
 		},
 		FetchPRs: func(_ context.Context, repo string, _ *time.Time) ([]StatsPR, error) {

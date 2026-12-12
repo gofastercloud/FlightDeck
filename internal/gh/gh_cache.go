@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -127,7 +129,7 @@ type GHCache struct {
 
 // DefaultGHCacheDir returns the default shared cache directory under the bsq state root.
 func DefaultGHCacheDir() string {
-	return ResolveStateFile(nil, "gh-cache")
+	return bsq.ResolveStateFile(nil, "gh-cache")
 }
 
 // NewGHCache constructs a GHCache with sensible defaults.
@@ -193,7 +195,7 @@ func (c *GHCache) PutEntry(canonicalURL string, entry GHCacheEntry) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	return WriteJSONAtomic(target, entry, 0o600)
+	return bsq.WriteJSONAtomic(target, entry, 0o600)
 }
 
 // GetRateLimit loads the shared rate-limit state for the bucket of baseURL.
@@ -260,7 +262,7 @@ func (c *GHCache) UpdateRateLimitFromResponse(baseURL string, resp *http.Respons
 	if err := os.MkdirAll(filepath.Dir(rlTarget), 0o700); err != nil {
 		return state, isHTTP429 || isHTTP403RL, err
 	}
-	if err := WriteJSONAtomic(rlTarget, state, 0o600); err != nil {
+	if err := bsq.WriteJSONAtomic(rlTarget, state, 0o600); err != nil {
 		return state, isHTTP429 || isHTTP403RL, err
 	}
 	return state, isHTTP429 || isHTTP403RL, nil

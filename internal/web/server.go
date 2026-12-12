@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // Default tuneable values for Config.
@@ -111,15 +110,15 @@ func normalizeBasePath(raw string) string {
 
 // FleetProvider supplies live fleet discovery snapshots for GET /api/v1/fleet.
 type FleetProvider interface {
-	Discover(ctx context.Context, project string) bsq.FleetReport
+	Discover(ctx context.Context, project string) fleet.FleetReport
 }
 
-// DefaultFleetProvider delegates to bsq.DiscoverFleet.
+// DefaultFleetProvider delegates to fleet.DiscoverFleet.
 type DefaultFleetProvider struct{}
 
 // Discover implements FleetProvider.
-func (DefaultFleetProvider) Discover(_ context.Context, project string) bsq.FleetReport {
-	return bsq.DiscoverFleet(bsq.FleetOptions{
+func (DefaultFleetProvider) Discover(_ context.Context, project string) fleet.FleetReport {
+	return fleet.DiscoverFleet(fleet.FleetOptions{
 		Project: project,
 	})
 }
@@ -135,7 +134,7 @@ type ServerDependencies struct {
 	Docs          DocBackend
 	Chat          *ChatBridge
 	SSE           *SSEHub
-	RexEvents     <-chan bsq.RexEvent
+	RexEvents     <-chan fleet.RexEvent
 	ErrorLog      io.Writer
 	Identity      IdentityResolver
 	Authenticator Authenticator
@@ -157,7 +156,7 @@ type Server struct {
 	chat       *ChatBridge
 	sse        *SSEHub
 	mu         sync.RWMutex
-	rexEvents  <-chan bsq.RexEvent
+	rexEvents  <-chan fleet.RexEvent
 	errorLog   io.Writer
 	identity   IdentityResolver
 	auth       Authenticator
@@ -432,7 +431,7 @@ func writeErrorJSON(w http.ResponseWriter, status int, msg string) {
 
 // SetRexEvents sets the incoming Rex event stream channel used by RunEventLoop.
 // Must be called before RunEventLoop starts.
-func (s *Server) SetRexEvents(ch <-chan bsq.RexEvent) {
+func (s *Server) SetRexEvents(ch <-chan fleet.RexEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rexEvents = ch
@@ -533,12 +532,12 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 				continue
 			}
 			switch ev.Kind {
-			case bsq.RexEventStreamError:
+			case fleet.RexEventStreamError:
 				if streamHealthy {
 					streamHealthy = false
 					ticker.Reset(pollInterval)
 				}
-			case bsq.RexEventReconcile:
+			case fleet.RexEventReconcile:
 				scheduleRefresh()
 			default:
 				if !streamHealthy {

@@ -3,18 +3,17 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type stubAgentScanner struct {
 	bySession map[string][]FleetAgentNode
 }
 
-func (s stubAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) []FleetAgentNode {
+func (s stubAgentScanner) ScanAgents(_ context.Context, sess fleet.FleetSession) []FleetAgentNode {
 	return s.bySession[sess.Session]
 }
 
@@ -22,9 +21,9 @@ func TestFleetAPI_NestedProjectSessionAgentHierarchy(t *testing.T) {
 	t.Parallel()
 
 	fleet := stubFleetProvider{
-		report: bsq.FleetReport{
+		report: fleet.FleetReport{
 			Project: "bordersquirrel",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{
 					Host:           "local",
 					Session:        "BS-bordersquirrel",
@@ -56,7 +55,7 @@ func TestFleetAPI_NestedProjectSessionAgentHierarchy(t *testing.T) {
 					TotalWorkers:   1,
 				},
 			},
-			UnreachableHosts: []bsq.UnreachableHost{
+			UnreachableHosts: []fleet.UnreachableHost{
 				{Host: "offline-box", Error: "ssh timeout"},
 			},
 		},
@@ -144,9 +143,9 @@ func TestFleetAPI_RoleBadgesAllKinds(t *testing.T) {
 	t.Parallel()
 
 	fleet := stubFleetProvider{
-		report: bsq.FleetReport{
+		report: fleet.FleetReport{
 			Project: "bordersquirrel",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{Host: "local", Session: "BS-bordersquirrel", Project: "bordersquirrel", Role: "orchestrator", State: "working"},
 			},
 		},

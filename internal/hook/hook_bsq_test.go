@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -647,7 +648,7 @@ func TestPMMixedVisibilityHookWarning(t *testing.T) {
 	env := func(string) string { return "" }
 
 	mixedDeps := hookDeps{
-		detectProjectRepos: func(string, []string, bsq.FleetOptions) []string {
+		detectProjectRepos: func(string, []string, fleet.FleetOptions) []string {
 			return []string{"org/public-oss", "org/private-core"}
 		},
 		repoVisibilityFetcher: func(_ context.Context, repo string) (bool, error) {
@@ -660,7 +661,7 @@ func TestPMMixedVisibilityHookWarning(t *testing.T) {
 	}
 
 	uniformDeps := hookDeps{
-		detectProjectRepos: func(string, []string, bsq.FleetOptions) []string {
+		detectProjectRepos: func(string, []string, fleet.FleetOptions) []string {
 			return []string{"org/a", "org/b"}
 		},
 		repoVisibilityFetcher: func(context.Context, string) (bool, error) {
@@ -672,7 +673,7 @@ func TestPMMixedVisibilityHookWarning(t *testing.T) {
 	}
 
 	offlineDeps := hookDeps{
-		detectProjectRepos: func(string, []string, bsq.FleetOptions) []string {
+		detectProjectRepos: func(string, []string, fleet.FleetOptions) []string {
 			return []string{"org/a", "org/b"}
 		},
 		repoVisibilityFetcher: func(context.Context, string) (bool, error) {

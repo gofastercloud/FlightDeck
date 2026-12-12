@@ -4,17 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"strings"
 	"testing"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestRunBackfillSubcommand_FlagsPassed(t *testing.T) {
 	t.Parallel()
 
-	var gotOpts bsq.BackfillOptions
+	var gotOpts session.BackfillOptions
 	var stdout, stderr bytes.Buffer
 
 	code := runBackfillSubcommandWithRunner(
@@ -28,10 +27,10 @@ func TestRunBackfillSubcommand_FlagsPassed(t *testing.T) {
 		},
 		&stdout,
 		&stderr,
-		func(opts bsq.BackfillOptions, w io.Writer) (bsq.BackfillPlan, error) {
+		func(opts session.BackfillOptions, w io.Writer) (session.BackfillPlan, error) {
 			gotOpts = opts
 			_, _ = io.WriteString(w, `{"acorn":"threat-model"}`+"\n")
-			return bsq.BackfillPlan{Acorn: "threat-model"}, nil
+			return session.BackfillPlan{Acorn: "threat-model"}, nil
 		},
 	)
 	if code != 0 {
@@ -103,8 +102,8 @@ func TestRunBackfillSubcommand_UsageAndErrors(t *testing.T) {
 			[]string{"--acorn", "press"},
 			&stdout,
 			&stderr,
-			func(bsq.BackfillOptions, io.Writer) (bsq.BackfillPlan, error) {
-				return bsq.BackfillPlan{}, errors.New("no backfill spec")
+			func(session.BackfillOptions, io.Writer) (session.BackfillPlan, error) {
+				return session.BackfillPlan{}, errors.New("no backfill spec")
 			},
 		)
 		if code != 1 {
@@ -129,7 +128,7 @@ func TestRunBackfillSubcommand_EndToEnd(t *testing.T) {
 		t.Fatalf("exit code = %d, want 0 (stderr=%s)", code, stderr.String())
 	}
 
-	var plan bsq.BackfillPlan
+	var plan session.BackfillPlan
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("unmarshal JSON output: %v\nraw: %s", err, stdout.String())
 	}

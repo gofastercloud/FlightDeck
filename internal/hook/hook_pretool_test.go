@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,7 +188,7 @@ func TestPreToolUse_TamperedGrantFailsClosedAndLatencyBudget(t *testing.T) {
 
 func TestPreToolUse_ClaudeBashEnvFlightdeckInjection(t *testing.T) {
 	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"**"}, nil)
-	if _, err := bsq.WriteWorktreeEnvFile(wt, map[string]string{
+	if _, err := session.WriteWorktreeEnvFile(wt, map[string]string{
 		"BSQ_PORT_BASE":   "41200",
 		"BSQ_SCRATCH_DIR": filepath.Join(t.TempDir(), "scratch"),
 	}); err != nil {
@@ -305,7 +306,7 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 	if err := os.MkdirAll(wtDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bsq.WriteWorktreeEnvFile(wtDir, map[string]string{
+	if _, err := session.WriteWorktreeEnvFile(wtDir, map[string]string{
 		"BSQ_PORT_BASE":   "43000",
 		"BSQ_SCRATCH_DIR": filepath.Join(tmp, "wt-scratch"),
 	}); err != nil {
@@ -328,7 +329,7 @@ func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
 	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 	tmp := t.TempDir()
 	claudeEnvFile := filepath.Join(tmp, "must-not-exist.env")
-	if _, err := bsq.WriteWorktreeEnvFile(wt, map[string]string{
+	if _, err := session.WriteWorktreeEnvFile(wt, map[string]string{
 		"BSQ_PORT_BASE":   "44000",
 		"BSQ_SCRATCH_DIR": filepath.Join(tmp, "scratch"),
 	}); err != nil {
@@ -459,13 +460,13 @@ func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 	}
 
 	// Verify port lease was acquired and is released by worktree-remove.
-	leases, err := bsq.ListPortLeases(bsq.PortLeaseOptions{Getenv: env})
+	leases, err := session.ListPortLeases(session.PortLeaseOptions{Getenv: env})
 	if err != nil || len(leases) != 1 {
 		t.Fatalf("expected 1 port lease, got %d (err=%v)", len(leases), err)
 	}
 	out.Reset()
 	RunHook("worktree-remove", strings.NewReader(`{"worktree_path":"`+wtOut+`"}`), &out, "/dev/null", env)
-	leasesAfter, err := bsq.ListPortLeases(bsq.PortLeaseOptions{Getenv: env})
+	leasesAfter, err := session.ListPortLeases(session.PortLeaseOptions{Getenv: env})
 	if err != nil || len(leasesAfter) != 0 {
 		t.Fatalf("expected 0 port leases after worktree-remove, got %d (err=%v)", len(leasesAfter), err)
 	}

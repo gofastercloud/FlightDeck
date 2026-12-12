@@ -3,7 +3,7 @@ package gate
 import (
 	"context"
 	"errors"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,7 +213,7 @@ func TestRunCritic_AcornDocumentModeRevertSkipRubricAndPersona(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunCritic zero-pollution error: %v", err)
 	}
-	if strings.Contains(zeroPrompt, bsq.AcornRubricHeading) || strings.Contains(zeroPrompt, "persona overlay:") {
+	if strings.Contains(zeroPrompt, session.AcornRubricHeading) || strings.Contains(zeroPrompt, "persona overlay:") {
 		t.Fatalf("zero-pollution violated when Acorn unset:\n%s", zeroPrompt)
 	}
 }

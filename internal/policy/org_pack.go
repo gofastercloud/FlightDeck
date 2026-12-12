@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
+
+const rubricTruncatedSuffix = "\n\n[truncated: custom critic rubric exceeded 16 KB limit]"
 
 const (
 	// OrgRubricHeading is the mandatory section heading prepended by MergeCriticRubric.
@@ -141,7 +144,7 @@ func loadOrgPackPolicy(packRoot string, out *OrgPackPolicy) error {
 
 // ReadBoundedRubricFile reads a custom critic rubric file up to MaxCriticRubricBytes.
 func ReadBoundedRubricFile(f *os.File, path string) (string, error) {
-	text, err := standards.ReadTruncatedReader(f, MaxCriticRubricBytes, rubricTruncatedSuffix)
+	text, err := standards.ReadTruncatedReader(f, bsq.MaxCriticRubricBytes, rubricTruncatedSuffix)
 	if err != nil {
 		return "", fmt.Errorf("read critic rubric %s: %w", path, err)
 	}
@@ -156,7 +159,7 @@ func loadOrgPackRubric(packRoot string) (string, error) {
 		}
 		return "", err
 	}
-	text, err := standards.ReadTruncatedUTF8(resolved, MaxCriticRubricBytes, rubricTruncatedSuffix)
+	text, err := standards.ReadTruncatedUTF8(resolved, bsq.MaxCriticRubricBytes, rubricTruncatedSuffix)
 	if err != nil {
 		return "", fmt.Errorf("read critic rubric %s: %w", resolved, err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"path/filepath"
 	"strings"
@@ -474,7 +475,7 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	var remoteDeleted []string
 	getenv := func(k string) string {
-		if k == bsq.EnvCleanupThreshold {
+		if k == session.EnvCleanupThreshold {
 			return "2"
 		}
 		return ""
@@ -504,7 +505,7 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
 		},
-		CleanupOptions: &bsq.PostMergeCleanupOptions{
+		CleanupOptions: &session.PostMergeCleanupOptions{
 			LedgerDir: ledgerDir,
 			Owner:     "org",
 			Repo:      "repo",
@@ -581,7 +582,7 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 			CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 				return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
 			},
-			CleanupOptions: &bsq.PostMergeCleanupOptions{
+			CleanupOptions: &session.PostMergeCleanupOptions{
 				LedgerDir: ledgerDir,
 				Owner:     "org",
 				Repo:      "repo",
@@ -600,7 +601,7 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 	if !r1.Merged || r1.Status != "merged" {
 		t.Fatalf("merge must succeed even when cleanup is deferred: %+v", r1)
 	}
-	if r1.Cleanup == nil || !r1.Cleanup.Deferred || r1.Cleanup.DeferReason != bsq.CleanupDeferReasonDirtyWorktree {
+	if r1.Cleanup == nil || !r1.Cleanup.Deferred || r1.Cleanup.DeferReason != session.CleanupDeferReasonDirtyWorktree {
 		t.Fatalf("expected dirty worktree defer, got %+v", r1.Cleanup)
 	}
 	if _, err := os.Stat(wtDirty); err != nil {

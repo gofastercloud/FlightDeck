@@ -209,7 +209,12 @@ func TestRunUpgrade_CheckAndInstall(t *testing.T) {
 				}
 				return ""
 			},
-			LookPath: lookPathFor("claude"),
+			LookPath: func(bin string) (string, error) {
+				if bin == "claude" {
+					return "/usr/local/bin/claude", nil
+				}
+				return "", os.ErrNotExist
+			},
 			InstallBackend: func(selfBin string, backend Backend) error {
 				installedPath = selfBin
 				installedBackend = backend

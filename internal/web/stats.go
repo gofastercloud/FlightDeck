@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"strings"
 	"sync"
@@ -231,7 +232,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-func autoDetectFleetProject(rep bsq.FleetReport) string {
+func autoDetectFleetProject(rep fleet.FleetReport) string {
 	if p := strings.TrimSpace(rep.Project); p != "" {
 		return p
 	}
@@ -251,7 +252,7 @@ func autoDetectFleetProject(rep bsq.FleetReport) string {
 	return fallback
 }
 
-func collectFleetUnreachableWarnings(rep bsq.FleetReport) []string {
+func collectFleetUnreachableWarnings(rep fleet.FleetReport) []string {
 	if len(rep.UnreachableHosts) == 0 {
 		return nil
 	}
@@ -262,12 +263,12 @@ func collectFleetUnreachableWarnings(rep bsq.FleetReport) []string {
 	return out
 }
 
-func autoDetectFleetRepo(rep bsq.FleetReport) string {
+func autoDetectFleetRepo(rep fleet.FleetReport) string {
 	repo, _ := autoDetectFleetRepoAndWorkdir(rep)
 	return repo
 }
 
-func autoDetectFleetRepoAndWorkdir(rep bsq.FleetReport) (string, string) {
+func autoDetectFleetRepoAndWorkdir(rep fleet.FleetReport) (string, string) {
 	var fallbackRepo, fallbackWD string
 	for _, sess := range rep.Sessions {
 		ws := strings.TrimSpace(sess.Workspace)

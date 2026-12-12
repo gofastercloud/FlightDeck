@@ -2,9 +2,9 @@ package web
 
 import (
 	"context"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
 
@@ -12,7 +12,7 @@ type stubAcornAgentScanner struct {
 	agents []FleetAgentNode
 }
 
-func (s stubAcornAgentScanner) ScanAgents(_ context.Context, _ bsq.FleetSession) []FleetAgentNode {
+func (s stubAcornAgentScanner) ScanAgents(_ context.Context, _ fleet.FleetSession) []FleetAgentNode {
 	out := make([]FleetAgentNode, len(s.agents))
 	copy(out, s.agents)
 	return out
@@ -21,9 +21,9 @@ func (s stubAcornAgentScanner) ScanAgents(_ context.Context, _ bsq.FleetSession)
 func TestBuildFleetAPIResponse_AcornAndQACriticPropagation(t *testing.T) {
 	t.Parallel()
 
-	report := bsq.FleetReport{
+	report := fleet.FleetReport{
 		Project: "bordersquirrel",
-		Sessions: []bsq.FleetSession{
+		Sessions: []fleet.FleetSession{
 			{
 				Host:           "local",
 				Session:        "BS-security",
@@ -64,7 +64,7 @@ func TestBuildFleetAPIResponse_AcornAndQACriticPropagation(t *testing.T) {
 	}
 
 	// Verify stalledFallbackAgents also classifies qa-* as [CRITIC] and inherits sess.Acorn for generic workers.
-	fallback := stalledFallbackAgents(bsq.FleetSession{
+	fallback := stalledFallbackAgents(fleet.FleetSession{
 		Session:        "BS-security",
 		Acorn:          "security",
 		StalledWorkers: []string{"qa-stats", "worker-1"},

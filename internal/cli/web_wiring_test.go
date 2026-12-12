@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -234,9 +235,9 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	}
 
 	rexSrc := &RexSourceAdapter{
-		Discover: func(bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
-				Sessions: []bsq.FleetSession{
+		Discover: func(fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "FD-App", Workspace: "/tmp/app"},
 				},
 			}
@@ -263,10 +264,10 @@ func TestRexSourceAndActionDispatcherAdapters(t *testing.T) {
 	}
 
 	dispRunner := &fakeWebRunner{}
-	var fleetSent bsq.FleetSendOptions
+	var fleetSent fleet.FleetSendOptions
 	disp := &ActionDispatcherAdapter{
 		Runner: dispRunner,
-		SendFn: func(opts bsq.FleetSendOptions) error {
+		SendFn: func(opts fleet.FleetSendOptions) error {
 			fleetSent = opts
 			return nil
 		},
@@ -357,9 +358,9 @@ func TestEscalationSourceAdapter(t *testing.T) {
 	}
 
 	escSrc := &EscalationSourceAdapter{
-		Discover: func(bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
-				Sessions: []bsq.FleetSession{
+		Discover: func(fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "FD-App", Workspace: ws},
 				},
 			}
@@ -428,9 +429,9 @@ func TestFleetWorkspaceResolverAndDocsWiring(t *testing.T) {
 	}
 
 	resolver := &FleetWorkspaceResolver{
-		Discover: func(bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
-				Sessions: []bsq.FleetSession{
+		Discover: func(fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "FD-FlightDeck", Workspace: ws},
 				},
 			}
@@ -610,9 +611,9 @@ func TestResolveWebRexEventHosts(t *testing.T) {
 
 	got := ResolveWebRexEventHosts(context.Background(), WebRexEventHubOptions{
 		Runner: runner,
-		Discover: func(bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
-				Sessions: []bsq.FleetSession{
+		Discover: func(fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "BS-1"},
 					{Host: "remote-c", Session: "BS-2"},
 				},
@@ -635,7 +636,7 @@ func TestStartWebRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
 
 	events, stopHub, hub := StartWebRexEventHub(ctx, WebRexEventHubOptions{
 		Hosts: []string{"local", "remote-pi"},
-		ClientOpts: bsq.RexEventClientOptions{
+		ClientOpts: fleet.RexEventClientOptions{
 			ReconcileInterval: 30 * time.Second,
 		},
 		Opener: func(_ context.Context, host, _ string, _ bool) (io.ReadCloser, error) {
@@ -674,12 +675,12 @@ func TestStartWebRexEventHubMultiHostAndCleanShutdown(t *testing.T) {
 	_, _ = io.WriteString(localPW, `{"type":"status_changed","session":"BS-Local","status":"working"}`+"\n")
 	_, _ = io.WriteString(remotePW, `{"type":"block_created","session":"BS-Remote","block_id":"b-9"}`+"\n")
 
-	seen := make(map[string]bsq.RexEvent)
+	seen := make(map[string]fleet.RexEvent)
 	waitDeadline := time.After(1 * time.Second)
 	for len(seen) < 2 {
 		select {
 		case ev := <-events:
-			if ev.Kind == bsq.RexEventStatusChanged || ev.Kind == bsq.RexEventBlockCreated {
+			if ev.Kind == fleet.RexEventStatusChanged || ev.Kind == fleet.RexEventBlockCreated {
 				seen[ev.Host] = ev
 			}
 		case <-waitDeadline:

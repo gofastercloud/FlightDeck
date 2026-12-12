@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"os"
 	"path/filepath"
 	"slices"
@@ -667,8 +668,8 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 			}
 		}
 
-		client := bsq.NewRexRemoteClient(bsq.RexRemoteOptions{
-			Config: bsq.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+		client := fleet.NewRexRemoteClient(fleet.RexRemoteOptions{
+			Config: fleet.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
 			Runner: runner,
 			IDGen:  func() string { return "retro1" },
 		})
@@ -723,8 +724,8 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 			}
 		}
 
-		client := bsq.NewRexRemoteClient(bsq.RexRemoteOptions{
-			Config: bsq.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+		client := fleet.NewRexRemoteClient(fleet.RexRemoteOptions{
+			Config: fleet.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
 			Runner: runner,
 			IDGen: func() string {
 				seq++
@@ -812,8 +813,8 @@ func TestCollectFleetRetro_RemotePMRoleAdherenceViaRemoteClient(t *testing.T) {
 		Project: "Gamma",
 		Last:    3,
 		Runner:  fleetRunner,
-		RemoteClient: bsq.NewRexRemoteClient(bsq.RexRemoteOptions{
-			Config: bsq.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
+		RemoteClient: fleet.NewRexRemoteClient(fleet.RexRemoteOptions{
+			Config: fleet.RexRemoteConfig{Timeout: time.Second, CPTimeout: time.Second, RunTimeout: time.Second},
 			Runner: rexRunner,
 			IDGen:  func() string { return "pm1" },
 		}),

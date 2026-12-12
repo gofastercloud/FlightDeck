@@ -134,13 +134,13 @@
           "ruleId": "TM-ACP-005",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Inter-agent Fleet Board context poisoning and message spoofing (ASI06, ASI07). Mitigated by role-restricted evalSwarmSpawn and WorktreeGrant verification." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/fleet_board.go" }, "region": { "startLine": 101 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/fleet_board.go" }, "region": { "startLine": 101 } } }]
         },
         {
           "ruleId": "TM-ACP-006",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Session/project path traversal in bsq down / fleet_wake and silent EPERM/EACCES sandbox masking (ASI02, ASI05). Mitigated by validateDownSessionName, fleetWakeDebouncePath, and IsPermissionError/LocalError fail-closed surfacing." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/down.go" }, "region": { "startLine": 410 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/down.go" }, "region": { "startLine": 410 } } }]
         },
         {
           "ruleId": "TM-GOV-001",
@@ -212,7 +212,7 @@
           "ruleId": "TM-EXT-003",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Remote Rex RPC command injection and transient transport failure (ASI05). Mitigated by sanitiseRPCID, shellQuote, atomic temp-file traps, and block cleanup." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/rex_remote.go" }, "region": { "startLine": 564 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/rex_remote.go" }, "region": { "startLine": 564 } } }]
         },
         {
           "ruleId": "TM-EXT-004",
@@ -224,7 +224,7 @@
           "ruleId": "TM-EXT-005",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Untrusted fork/bot PR execution and cross-repo public/private metadata leakage (ASI01, ASI06). Mitigated by VerifyLabelActorGate, EvaluatePRTrustGate, and CheckMixedRepoVisibility." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/watch.go" }, "region": { "startLine": 634 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/watch.go" }, "region": { "startLine": 634 } } }]
         },
         {
           "ruleId": "TM-HCP-001",
@@ -242,7 +242,7 @@
           "ruleId": "TM-HCP-003",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — Accidental public Tailscale Funnel exposure with NoopAuthenticator (ASI10). Mitigated by CheckTailscaleFunnel hard CheckFail in bsq doctor." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/doctor.go" }, "region": { "startLine": 767 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/doctor.go" }, "region": { "startLine": 767 } } }]
         }
       ]
     }

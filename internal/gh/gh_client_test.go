@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestParseGitHubRemoteURL(t *testing.T) {
@@ -30,7 +32,7 @@ func TestParseGitHubRemoteURL(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		owner, repo, err := ParseGitHubRemoteURL(tc.raw)
+		owner, repo, err := bsq.ParseGitHubRemoteURL(tc.raw)
 		if tc.wantErr {
 			if err == nil {
 				t.Errorf("ParseGitHubRemoteURL(%q) = (%q, %q, nil), want error", tc.raw, owner, repo)
@@ -576,5 +578,21 @@ func TestGHClient_RateLimitBackoffFallbackAndRecovery(t *testing.T) {
 	}
 	if len(prs) != 1 || prs[0].Number != 12 {
 		t.Fatalf("expected fresh PR #12 after reset, got %+v", prs)
+	}
+}
+
+func TestDetectReposEnvAliases(t *testing.T) {
+	t.Setenv("BSQ_REPOS", "")
+	t.Setenv("BSQ_REPOS", "org/one org/two")
+	t.Setenv("AGY_REPOS", "org/legacy")
+	got := DetectRepos(nil)
+	if len(got) != 2 || got[0] != "org/one" || got[1] != "org/two" {
+		t.Fatalf("DetectRepos(BSQ_REPOS) = %v, want [org/one org/two]", got)
+	}
+
+	t.Setenv("BSQ_REPOS", "")
+	got = DetectRepos(nil)
+	if len(got) != 1 || got[0] != "org/legacy" {
+		t.Fatalf("DetectRepos(AGY_REPOS fallback) = %v, want [org/legacy]", got)
 	}
 }

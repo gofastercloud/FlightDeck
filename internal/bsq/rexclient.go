@@ -16,6 +16,47 @@ import (
 // the raw JSON response.
 type RexAPIRunner func(session, method string, payload []byte) ([]byte, error)
 
+const (
+	// RexTerminalFlavor is the Rex block flavor for terminal panes.
+	RexTerminalFlavor = "com.superlogical.terminal.shell"
+	rexTerminalFlavor = RexTerminalFlavor
+)
+
+// RexExitOptions configures pane exit behaviour for a Rex terminal block.
+type RexExitOptions struct {
+	OnCompletion bool `json:"on_completion"`
+}
+
+// RexTerminalOptions configures working directory, environment, command, and
+// exit behaviour for a Rex terminal block.
+type RexTerminalOptions struct {
+	Cwd     string            `json:"cwd,omitempty"`
+	Command []string          `json:"command,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Exit    *RexExitOptions   `json:"exit,omitempty"`
+}
+
+// RexBlockSpec describes a single leaf block in a Rex layout tree.
+type RexBlockSpec struct {
+	Flavor  string             `json:"flavor"`
+	Label   string             `json:"label,omitempty"`
+	Options RexTerminalOptions `json:"options"`
+}
+
+// RexSplitSpec describes a binary split in a Rex layout tree.
+type RexSplitSpec struct {
+	Direction string         `json:"direction"`
+	Ratio     float64        `json:"ratio"`
+	Before    *RexLayoutNode `json:"before"`
+	After     *RexLayoutNode `json:"after"`
+}
+
+// RexLayoutNode represents either a block leaf or a split node in a Rex layout.
+type RexLayoutNode struct {
+	Block *RexBlockSpec `json:"block,omitempty"`
+	Split *RexSplitSpec `json:"split,omitempty"`
+}
+
 // RexSessionInfo represents a single session returned by `rex ls --json`.
 type RexSessionInfo struct {
 	SessionID string `json:"session_id"`

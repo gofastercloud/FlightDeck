@@ -19,9 +19,9 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/down.go:14-80"
-  - "internal/bsq/ports.go:20-45"
-  - "internal/bsq/reaper_unix.go:17-45"
+  - "internal/session/down.go:14-80"
+  - "internal/session/ports.go:20-45"
+  - "internal/session/reaper_unix.go:17-45"
   - "PR #242"
 ---
 
@@ -33,12 +33,12 @@ BorderSquirrel MUST provide a single `bsq down` command to cleanly shut down an 
 
 ## Functional Capabilities
 
-1. **Targeted Session, Tab, and Project Teardown (`internal/bsq/down.go:14-80`):**
+1. **Targeted Session, Tab, and Project Teardown (`internal/session/down.go:14-80`):**
    - `RunDown` resolves either an entire project (`mode: "project"`, targeting the host `BS-PM-<project>` session and all member sessions/tabs) or an individual session (`mode: "session"`), classifying each target as `kill_session` or `close_window`.
    - Supports `--dry-run` to preview planned targets, leases, and state removals without mutating live processes.
-2. **Active-Worker Safety Guard (`internal/bsq/down.go:35-72`):**
+2. **Active-Worker Safety Guard (`internal/session/down.go:35-72`):**
    - Before terminating any target with running workers (`ActiveWorkers > 0`), `bsq down` records `ActiveWarnings` and refuses destructive teardown unless `--force` is explicitly supplied.
-3. **Port Lease Reaping, PGID Cleanup, and State Hygiene (`internal/bsq/ports.go:20-45`, `internal/bsq/reaper_unix.go:17-45`):**
+3. **Port Lease Reaping, PGID Cleanup, and State Hygiene (`internal/session/ports.go:20-45`, `internal/session/reaper_unix.go:17-45`):**
    - Matching ephemeral port leases (`port-leases.json`) are released and non-protected process groups (`PGID`) are terminated (`SIGTERM` followed by `SIGKILL` after grace) to guarantee zero orphaned loopback listeners.
    - Transient per-session state files are removed cleanly without touching git repositories, committed work, or durable Run Ledger history.
 

@@ -35,6 +35,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"os/signal"
@@ -145,7 +147,7 @@ func Main(argv []string, version string) int {
 			fmt.Fprintf(os.Stderr, "bsq up: %v\n", err)
 			return 1
 		}
-		if err := bsq.RunUp(bsq.UpOptions{
+		if err := session.RunUp(session.UpOptions{
 			Session:             parsed.Session,
 			Project:             project,
 			Role:                bsq.LookupEnv(nil, "BSQ_ROLE"),
@@ -262,11 +264,11 @@ func Main(argv []string, version string) int {
 
 		if project != "" {
 			detect := func() []string {
-				return bsq.DetectProjectRepos(project, explicit, bsq.FleetOptions{})
+				return fleet.DetectProjectRepos(project, explicit, fleet.FleetOptions{})
 			}
 			boards.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
 		} else {
-			detect := func() []string { return bsq.DetectRepos(explicit) }
+			detect := func() []string { return gh.DetectRepos(explicit) }
 			boards.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
@@ -311,7 +313,7 @@ func Main(argv []string, version string) int {
 		}
 
 		detect := func() []string {
-			return boards.ResolveIssuesRepos(project, explicit, *allRepos, bsq.FleetOptions{})
+			return boards.ResolveIssuesRepos(project, explicit, *allRepos, fleet.FleetOptions{})
 		}
 		fetcher := boards.DefaultIssueFetcherWithLimit(resolvedLimit)
 		if len(explicit) > 0 && !*allRepos {
@@ -442,7 +444,7 @@ func Main(argv []string, version string) int {
 
 	case "clip":
 		fs := flag.NewFlagSet("clip", flag.ExitOnError)
-		session := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to BSQ_SESSION or \"default\")")
+		sessionFlag := fs.String("session", bsq.ResolveSessionEnv(os.Getenv), "target session name (defaults to BSQ_SESSION or \"default\")")
 		windowFlag := fs.String("window", "", "target Rex window ID or label for multi-window project sessions")
 		hostFlag := fs.String("host", "", "target Rex host for remote snippet/transcript operations")
 		setVal := fs.String("set", "", "save unwrapped command snippet (or \"-\" to read from stdin)")
@@ -464,29 +466,29 @@ func Main(argv []string, version string) int {
 		})
 
 		actionCount := 0
-		action := bsq.ClipDrawer
+		action := session.ClipDrawer
 		if setProvided {
-			action = bsq.ClipSet
+			action = session.ClipSet
 			actionCount++
 		}
 		if *copyFlag {
-			action = bsq.ClipCopy
+			action = session.ClipCopy
 			actionCount++
 		}
 		if *lastResponseFlag {
-			action = bsq.ClipLastResponse
+			action = session.ClipLastResponse
 			actionCount++
 		}
 		if *viewFlag && !*lastResponseFlag {
-			action = bsq.ClipView
+			action = session.ClipView
 			actionCount++
 		}
 		if *drawerFlag {
-			action = bsq.ClipDrawer
+			action = session.ClipDrawer
 			actionCount++
 		}
 		if *closeFlag {
-			action = bsq.ClipClose
+			action = session.ClipClose
 			actionCount++
 		}
 		if actionCount > 1 {
@@ -498,8 +500,8 @@ func Main(argv []string, version string) int {
 			return 2
 		}
 
-		msg, err := bsq.RunClip(bsq.ClipOptions{
-			Session:  *session,
+		msg, err := session.RunClip(session.ClipOptions{
+			Session:  *sessionFlag,
 			Window:   strings.TrimSpace(*windowFlag),
 			Host:     strings.TrimSpace(*hostFlag),
 			Action:   action,
@@ -555,7 +557,7 @@ func Main(argv []string, version string) int {
 			fmt.Fprintln(os.Stderr, "bsq reset: usage: bsq reset [--session <S>] [--window <W>] [orchestrator|agents|fleet|prs|issues|tests]")
 			return 2
 		}
-		if err := bsq.RunReset(bsq.ResetOptions{
+		if err := session.RunReset(session.ResetOptions{
 			Session: strings.TrimSpace(*sessionFlag),
 			Window:  strings.TrimSpace(*windowFlag),
 			Block:   block,
@@ -572,7 +574,7 @@ func Main(argv []string, version string) int {
 		yoloFlag := fs.Bool("yolo", false, "enable YOLO mode when launching BS-PM-<project> (auto-inherited from source session if active)")
 		_ = fs.Parse(args)
 
-		msg, err := bsq.RunPromote(bsq.PromoteOptions{
+		msg, err := session.RunPromote(session.PromoteOptions{
 			Project: strings.TrimSpace(*projectFlag),
 			Session: strings.TrimSpace(*sessionFlag),
 			Workdir: strings.TrimSpace(*workdirFlag),
@@ -588,7 +590,7 @@ func Main(argv []string, version string) int {
 		fs := flag.NewFlagSet("ls", flag.ExitOnError)
 		projectFlag := fs.String("project", "", "filter sessions by project tag")
 		_ = fs.Parse(args)
-		if err := bsq.RunListWithOptions(bsq.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
+		if err := session.RunListWithOptions(session.ListOptions{Project: strings.TrimSpace(*projectFlag)}); err != nil {
 			fmt.Fprintf(os.Stderr, "bsq ls: %v\n", err)
 			return 1
 		}
@@ -606,7 +608,7 @@ func Main(argv []string, version string) int {
 			fmt.Fprintf(os.Stderr, "bsq install: %v\n", err)
 			return 1
 		}
-		if err := bsq.RunInstallBackend(*binPath, backend); err != nil {
+		if err := session.RunInstallBackend(*binPath, backend); err != nil {
 			fmt.Fprintf(os.Stderr, "bsq install: %v\n", err)
 			return 1
 		}
@@ -629,6 +631,7 @@ func Main(argv []string, version string) int {
 			CurrentVersion: version,
 			CheckOnly:      *checkFlag,
 			Backend:        backend,
+			InstallBackend: session.RunInstallBackend,
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "bsq upgrade: %v\n", err)
 			return 1
@@ -899,7 +902,7 @@ func runDash(opts dashOptions) int {
 		reconcileInterval = pollInterval
 	}
 
-	eventClient := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+	eventClient := fleet.NewRexEventClient(fleet.RexEventClientOptions{
 		Session:           opts.session,
 		All:               opts.session == "",
 		ReconcileInterval: -1,
@@ -924,7 +927,7 @@ func runDash(opts dashOptions) int {
 				if !ok {
 					return
 				}
-				if ev.Kind == bsq.RexEventStreamError {
+				if ev.Kind == fleet.RexEventStreamError {
 					streamHealthy = false
 				} else {
 					streamHealthy = true
@@ -1015,11 +1018,11 @@ Subcommands:
 }
 
 type fleetCmdDeps struct {
-	discover     func(bsq.FleetOptions) bsq.FleetReport
-	fleetSend    func(bsq.FleetSendOptions) error
+	discover     func(fleet.FleetOptions) fleet.FleetReport
+	fleetSend    func(fleet.FleetSendOptions) error
 	readUnread   func(project, session string, markRead bool) ([]bsq.FleetBoardMessage, error)
 	readMessages func(project string, sinceSeq int64, toFilter string) ([]bsq.FleetBoardMessage, error)
-	runBoard     func(bsq.FleetBoardOptions) error
+	runBoard     func(fleet.FleetBoardOptions) error
 	getenv       func(string) string
 }
 
@@ -1038,10 +1041,10 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		stderr = os.Stderr
 	}
 	if deps.discover == nil {
-		deps.discover = bsq.DiscoverFleet
+		deps.discover = fleet.DiscoverFleet
 	}
 	if deps.fleetSend == nil {
-		deps.fleetSend = bsq.FleetSend
+		deps.fleetSend = fleet.FleetSend
 	}
 	if deps.readUnread == nil {
 		deps.readUnread = bsq.ReadUnreadFleetMessages
@@ -1050,7 +1053,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		deps.readMessages = bsq.ReadFleetMessages
 	}
 	if deps.runBoard == nil {
-		deps.runBoard = bsq.RunFleetBoard
+		deps.runBoard = fleet.RunFleetBoard
 	}
 	if deps.getenv == nil {
 		deps.getenv = os.Getenv
@@ -1079,7 +1082,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			fmt.Fprintf(stderr, "bsq fleet status: %v\n", err)
 			return 1
 		}
-		report := deps.discover(bsq.FleetOptions{
+		report := deps.discover(fleet.FleetOptions{
 			Project:   project,
 			LocalOnly: *localOnly,
 		})
@@ -1100,7 +1103,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 			rlReset = st.ResetAt
 		}
-		fmt.Fprint(stdout, bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
+		fmt.Fprint(stdout, fleet.RenderFleetStatusWithOptions(report, fleet.FleetStatusRenderOptions{
 			Verbose:          *verbose,
 			Workdir:          ".",
 			RateLimitResetAt: rlReset,
@@ -1189,13 +1192,13 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 
 		var lastSweep time.Time
 		renderOnce := func() {
-			report := bsq.DiscoverFleet(bsq.FleetOptions{
+			report := fleet.DiscoverFleet(fleet.FleetOptions{
 				Project:   project,
 				LocalOnly: *localOnly,
 			})
 			if !*once && time.Since(lastSweep) >= 60*time.Second {
 				lastSweep = time.Now()
-				if sweepRes, sweepErr := bsq.SweepUnreadHighSignalWakes(bsq.FleetWakeSweepOptions{
+				if sweepRes, sweepErr := fleet.SweepUnreadHighSignalWakes(fleet.FleetWakeSweepOptions{
 					Project:   project,
 					LocalOnly: *localOnly,
 					Report:    &report,
@@ -1214,7 +1217,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 				rlReset = st.ResetAt
 			}
-			out := bsq.RenderFleetDashWithOptions(report, bsq.FleetDashRenderOptions{
+			out := fleet.RenderFleetDashWithOptions(report, fleet.FleetDashRenderOptions{
 				Width:            w,
 				Backend:          backend,
 				Quota:            quota,
@@ -1228,7 +1231,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 
 		if *once {
-			_ = bsq.RunFleetDash(ctx, bsq.FleetDashOptions{
+			_ = fleet.RunFleetDash(ctx, fleet.FleetDashOptions{
 				Once: true,
 				Render: func(context.Context) error {
 					renderOnce()
@@ -1275,10 +1278,10 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		} else {
 			hosts = ResolveWebRexEventHosts(loopCtx, WebRexEventHubOptions{
 				Project:  project,
-				Discover: bsq.DiscoverFleet,
+				Discover: fleet.DiscoverFleet,
 			})
 		}
-		hub := bsq.NewRexEventHub(bsq.RexEventClientOptions{
+		hub := fleet.NewRexEventHub(fleet.RexEventClientOptions{
 			All:               true,
 			ReconcileInterval: -1,
 		})
@@ -1286,7 +1289,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			hub.AddHost(h)
 		}
 
-		_ = bsq.RunFleetDash(loopCtx, bsq.FleetDashOptions{
+		_ = fleet.RunFleetDash(loopCtx, fleet.FleetDashOptions{
 			Interval:         *interval,
 			EventHub:         hub,
 			ImmediateTrigger: immediateCh,
@@ -1330,7 +1333,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		targetSession := pos[0]
 		message := strings.Join(pos[1:], " ")
-		if err := deps.fleetSend(bsq.FleetSendOptions{
+		if err := deps.fleetSend(fleet.FleetSendOptions{
 			Project:     project,
 			Host:        strings.TrimSpace(*hostFlag),
 			Session:     targetSession,
@@ -1426,7 +1429,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			return 0
 		}
 		w, _ := termSize()
-		fmt.Fprint(stdout, bsq.RenderFleetBoard(project, msgs, w))
+		fmt.Fprint(stdout, fleet.RenderFleetBoard(project, msgs, w))
 
 	case "board":
 		return runFleetBoardCmdWith(rest, stdin, stdout, stderr, deps.runBoard)
@@ -1442,7 +1445,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 	return 0
 }
 
-func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.RemoteDoctorRunner) int {
+func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner session.RemoteDoctorRunner) int {
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -1487,26 +1490,26 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer, remoteRunner bsq.Remo
 		}
 		rexTimeout := bsq.ResolveDurationConfig(explicitTimeout, ".", bsq.EnvRexTimeout, bsq.DefaultRexTimeout, false, os.Getenv)
 		skewTol := bsq.ResolveDurationConfig(explicitSkew, ".", bsq.EnvClockSkewTolerance, bsq.DefaultClockSkewTolerance, true, os.Getenv)
-		results := bsq.RunRemoteDoctor(bsq.RemoteDoctorOptions{
+		results := session.RunRemoteDoctor(session.RemoteDoctorOptions{
 			Host:               remote,
 			Backend:            backend,
 			RexTimeout:         rexTimeout,
 			ClockSkewTolerance: skewTol,
 			Runner:             remoteRunner,
 		})
-		fmt.Fprint(stdout, bsq.RenderDoctor(results))
-		return bsq.DoctorExitCode(results)
+		fmt.Fprint(stdout, session.RenderDoctor(results))
+		return session.DoctorExitCode(results)
 	}
 
-	results := bsq.RunDoctor(bsq.DoctorOptions{
+	results := session.RunDoctor(session.DoctorOptions{
 		Backend:    backend,
 		BlinktAddr: os.Getenv("BLINKT_ADDR"),
 		Acorn:      strings.TrimSpace(*acornFlag),
 		OrgPackDir: strings.TrimSpace(*orgPackFlag),
 		Project:    project,
 	})
-	fmt.Fprint(stdout, bsq.RenderDoctor(results))
-	return bsq.DoctorExitCode(results)
+	fmt.Fprint(stdout, session.RenderDoctor(results))
+	return session.DoctorExitCode(results)
 }
 
 func runRetroCmd(args []string, stdout, stderr io.Writer) int {
@@ -1592,12 +1595,12 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runFleetBoardCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runFleetBoardCmdWith(args, stdin, stdout, stderr, bsq.RunFleetBoard)
+	return runFleetBoardCmdWith(args, stdin, stdout, stderr, fleet.RunFleetBoard)
 }
 
-func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writer, runBoard func(bsq.FleetBoardOptions) error) int {
+func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writer, runBoard func(fleet.FleetBoardOptions) error) int {
 	if runBoard == nil {
-		runBoard = bsq.RunFleetBoard
+		runBoard = fleet.RunFleetBoard
 	}
 	if stdin == nil {
 		stdin = os.Stdin
@@ -1638,7 +1641,7 @@ func runFleetBoardCmdWith(args []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 
 	w, _ := termSize()
-	if err := runBoard(bsq.FleetBoardOptions{
+	if err := runBoard(fleet.FleetBoardOptions{
 		Project:    *projectFlag,
 		Limit:      *limitFlag,
 		Width:      w,

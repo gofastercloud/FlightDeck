@@ -3,12 +3,11 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestRunDownCmd_FlagsAndValidation(t *testing.T) {
@@ -26,9 +25,9 @@ func TestRunDownCmd_FlagsAndValidation(t *testing.T) {
 	t.Run("mutually exclusive project and session exits 2", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		called := false
-		code := runDownCmdWithRunner([]string{"--project", "alpha", "--session", "BS-alpha"}, &stdout, &stderr, func(bsq.DownOptions) (bsq.DownResult, error) {
+		code := runDownCmdWithRunner([]string{"--project", "alpha", "--session", "BS-alpha"}, &stdout, &stderr, func(session.DownOptions) (session.DownResult, error) {
 			called = true
-			return bsq.DownResult{}, nil
+			return session.DownResult{}, nil
 		})
 		if code != 2 {
 			t.Fatalf("code = %d, want 2", code)
@@ -51,15 +50,15 @@ func TestRunDownCmd_FlagsAndValidation(t *testing.T) {
 
 	t.Run("passes flags and renders summary", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		var gotOpts bsq.DownOptions
-		code := runDownCmdWithRunner([]string{"--project", "alpha", "--dry-run", "--force"}, &stdout, &stderr, func(opts bsq.DownOptions) (bsq.DownResult, error) {
+		var gotOpts session.DownOptions
+		code := runDownCmdWithRunner([]string{"--project", "alpha", "--dry-run", "--force"}, &stdout, &stderr, func(opts session.DownOptions) (session.DownResult, error) {
 			gotOpts = opts
-			return bsq.DownResult{
+			return session.DownResult{
 				Mode:    "project",
 				Project: "alpha",
 				DryRun:  true,
 				Force:   true,
-				Targets: []bsq.DownTarget{{Session: "BS-PM-alpha", Kind: bsq.DownTargetKillSession}},
+				Targets: []session.DownTarget{{Session: "BS-PM-alpha", Kind: session.DownTargetKillSession}},
 			}, nil
 		})
 		if code != 0 {
@@ -75,8 +74,8 @@ func TestRunDownCmd_FlagsAndValidation(t *testing.T) {
 
 	t.Run("runner error exits 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		code := runDownCmdWithRunner([]string{"--session", "BS-alpha"}, &stdout, &stderr, func(bsq.DownOptions) (bsq.DownResult, error) {
-			return bsq.DownResult{}, errors.New("permission denied")
+		code := runDownCmdWithRunner([]string{"--session", "BS-alpha"}, &stdout, &stderr, func(session.DownOptions) (session.DownResult, error) {
+			return session.DownResult{}, errors.New("permission denied")
 		})
 		if code != 1 {
 			t.Fatalf("code = %d, want 1", code)

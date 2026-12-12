@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,13 +153,13 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 	if timeout <= 0 {
 		timeout = defaultLinterTimeout
 	}
-	activeAcorn, err := bsq.LoadActiveAcorn(opts.Acorn, workdir, opts.OrgPackDir, opts.Getenv)
+	activeAcorn, err := session.LoadActiveAcorn(opts.Acorn, workdir, opts.OrgPackDir, opts.Getenv)
 	if err != nil {
 		return LinterSuiteResult{}, err
 	}
 	var acornLinters []policy.OrgPackLinter
 	if activeAcorn != nil {
-		acornLinters = bsq.AcornLayer1Linters(activeAcorn)
+		acornLinters = session.AcornLayer1Linters(activeAcorn)
 	}
 	mergedCustom, err := loadMergedLinters(workdir, opts.OrgPackDir, opts.Getenv, acornLinters)
 	if err != nil {

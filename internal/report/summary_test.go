@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"net/http"
 	"net/http/httptest"
@@ -27,12 +27,12 @@ func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
 		ResolveRepo: func(string) (string, error) {
 			return "gofastercloud/bordersquirrel", nil
 		},
-		DiscoverFleet: func(opts bsq.FleetOptions) bsq.FleetReport {
+		DiscoverFleet: func(opts fleet.FleetOptions) fleet.FleetReport {
 			if !opts.LocalOnly {
 				t.Fatalf("expected LocalOnly=true in single-repo mode")
 			}
-			return bsq.FleetReport{
-				Sessions: []bsq.FleetSession{
+			return fleet.FleetReport{
+				Sessions: []fleet.FleetSession{
 					{
 						Host:         "local",
 						Session:      "FD-bordersquirrel",
@@ -184,17 +184,17 @@ func TestCollectSummary_ProjectMode_EnvAndPartialWarnings(t *testing.T) {
 		ResolveRepo: func(string) (string, error) {
 			return "", errors.New("not a git repo")
 		},
-		DiscoverFleet: func(opts bsq.FleetOptions) bsq.FleetReport {
+		DiscoverFleet: func(opts fleet.FleetOptions) fleet.FleetReport {
 			if opts.Project != "alpha" {
 				t.Fatalf("expected Project=alpha, got %q", opts.Project)
 			}
-			return bsq.FleetReport{
+			return fleet.FleetReport{
 				Project: "alpha",
-				Sessions: []bsq.FleetSession{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "FD-PM-alpha", Role: "pm", State: "waiting", Project: "alpha", Repos: []string{"org/master"}},
 					{Host: "pi-1", Session: "FD-worker", Role: "orchestrator", State: "working", TotalWorkers: 3, Project: "alpha", Repos: []string{"org/service-a"}},
 				},
-				UnreachableHosts: []bsq.UnreachableHost{
+				UnreachableHosts: []fleet.UnreachableHost{
 					{Host: "pi-2", Error: "ssh timeout"},
 				},
 			}
@@ -333,7 +333,7 @@ func TestCollectSummary_GHAppBackend(t *testing.T) {
 		Limit: 3,
 	}, SummaryDeps{
 		Getenv:        func(k string) string { return envMap[k] },
-		DiscoverFleet: func(bsq.FleetOptions) bsq.FleetReport { return bsq.FleetReport{} },
+		DiscoverFleet: func(fleet.FleetOptions) fleet.FleetReport { return fleet.FleetReport{} },
 	})
 	if err != nil {
 		t.Fatalf("CollectSummary GHApp: %v", err)
@@ -402,7 +402,7 @@ fi
 			}
 			return ""
 		},
-		DiscoverFleet: func(bsq.FleetOptions) bsq.FleetReport { return bsq.FleetReport{} },
+		DiscoverFleet: func(fleet.FleetOptions) fleet.FleetReport { return fleet.FleetReport{} },
 	})
 	if err != nil {
 		t.Fatalf("CollectSummary gh CLI fallback: %v", err)
@@ -430,10 +430,10 @@ func TestCollectSummary_MultiRepoIssueSovereigntyFormatting(t *testing.T) {
 		ResolveRepo: func(string) (string, error) {
 			return "", errors.New("no single master repo")
 		},
-		DiscoverFleet: func(opts bsq.FleetOptions) bsq.FleetReport {
-			return bsq.FleetReport{
+		DiscoverFleet: func(opts fleet.FleetOptions) fleet.FleetReport {
+			return fleet.FleetReport{
 				Project: "alpha",
-				Sessions: []bsq.FleetSession{
+				Sessions: []fleet.FleetSession{
 					{Host: "local", Session: "FD-api", Role: "orchestrator", State: "working", Project: "alpha", Repos: []string{"org/api"}},
 					{Host: "local", Session: "FD-web", Role: "orchestrator", State: "waiting", Project: "alpha", Repos: []string{"org/web"}},
 				},
@@ -500,7 +500,7 @@ func TestCollectSummary_ProjectEmptyReposNonNilJSON(t *testing.T) {
 	dir := t.TempDir()
 	report, err := CollectSummary(context.Background(), SummaryOptions{Project: "emptyproj", Workdir: dir}, SummaryDeps{
 		ResolveRepo:   func(string) (string, error) { return "", errors.New("no repo") },
-		DiscoverFleet: func(bsq.FleetOptions) bsq.FleetReport { return bsq.FleetReport{Project: "emptyproj"} },
+		DiscoverFleet: func(fleet.FleetOptions) fleet.FleetReport { return fleet.FleetReport{Project: "emptyproj"} },
 		Getenv:        func(string) string { return "" },
 	})
 	if err != nil {

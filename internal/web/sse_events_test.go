@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type sseFrame struct {
@@ -60,7 +59,7 @@ func TestSSERexEventsInstantDelivery(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	client := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+	client := fleet.NewRexEventClient(fleet.RexEventClientOptions{
 		Host:              "local",
 		All:               true,
 		ReconcileInterval: 30 * time.Second,
@@ -146,7 +145,7 @@ drainLoop:
 		t.Fatalf("write NDJSON to pipe: %v", err)
 	}
 
-	gotKinds := make(map[bsq.RexEventKind]bool)
+	gotKinds := make(map[fleet.RexEventKind]bool)
 	gotFleetTick := false
 	waitDeadline := time.After(1 * time.Second)
 	for len(gotKinds) < 4 || !gotFleetTick {
@@ -157,7 +156,7 @@ drainLoop:
 			}
 			switch f.Event {
 			case EventRexEvent:
-				var ev bsq.RexEvent
+				var ev fleet.RexEvent
 				if err := json.Unmarshal([]byte(f.Data), &ev); err != nil {
 					t.Fatalf("unmarshal rex_event: %v", err)
 				}
@@ -183,7 +182,7 @@ func TestSSERexEventsFallbackAndReconnectRecovery(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	client := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+	client := fleet.NewRexEventClient(fleet.RexEventClientOptions{
 		Host:              "local",
 		All:               true,
 		InitialBackoff:    15 * time.Millisecond,
@@ -283,7 +282,7 @@ func TestSSERexEventsFallbackAndReconnectRecovery(t *testing.T) {
 				t.Fatal("SSE stream closed during recovery")
 			}
 			if f.Event == EventRexEvent {
-				var ev bsq.RexEvent
+				var ev fleet.RexEvent
 				if err := json.Unmarshal([]byte(f.Data), &ev); err != nil {
 					t.Fatalf("unmarshal recovered rex_event: %v", err)
 				}

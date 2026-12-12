@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"net/http"
 	"net/http/httptest"
@@ -226,20 +227,20 @@ func TestResolveIssuesRepos(t *testing.T) {
 		}
 		return []string{"org/master"}
 	}
-	detectProject := func(project string, explicit []string, _ bsq.FleetOptions) []string {
+	detectProject := func(project string, explicit []string, _ fleet.FleetOptions) []string {
 		out := append([]string{"org/api", "org/master", "org/web"}, explicit...)
 		return out
 	}
 
 	t.Run("explicit repo overrides project", func(t *testing.T) {
-		got := resolveIssuesReposWith("alpha", []string{"org/explicit"}, false, bsq.FleetOptions{}, detectCurrent, detectProject)
+		got := resolveIssuesReposWith("alpha", []string{"org/explicit"}, false, fleet.FleetOptions{}, detectCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/explicit"}) {
 			t.Fatalf("got %v, want [org/explicit]", got)
 		}
 	})
 
 	t.Run("PM project mode defaults to Master repo", func(t *testing.T) {
-		got := resolveIssuesReposWith("alpha", nil, false, bsq.FleetOptions{}, detectCurrent, detectProject)
+		got := resolveIssuesReposWith("alpha", nil, false, fleet.FleetOptions{}, detectCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/master"}) {
 			t.Fatalf("got %v, want [org/master]", got)
 		}
@@ -247,14 +248,14 @@ func TestResolveIssuesRepos(t *testing.T) {
 
 	t.Run("PM project mode falls back to project repos when no current repo", func(t *testing.T) {
 		noCurrent := func(args []string) []string { return args }
-		got := resolveIssuesReposWith("alpha", nil, false, bsq.FleetOptions{}, noCurrent, detectProject)
+		got := resolveIssuesReposWith("alpha", nil, false, fleet.FleetOptions{}, noCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/api", "org/master", "org/web"}) {
 			t.Fatalf("got %v, want project repos", got)
 		}
 	})
 
 	t.Run("all-repos aggregates across project", func(t *testing.T) {
-		got := resolveIssuesReposWith("alpha", nil, true, bsq.FleetOptions{}, detectCurrent, detectProject)
+		got := resolveIssuesReposWith("alpha", nil, true, fleet.FleetOptions{}, detectCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/api", "org/master", "org/web"}) {
 			t.Fatalf("got %v, want all project repos", got)
 		}
@@ -262,7 +263,7 @@ func TestResolveIssuesRepos(t *testing.T) {
 
 	t.Run("all-repos uses BSQ_PROJECT env when flag omitted", func(t *testing.T) {
 		t.Setenv("BSQ_PROJECT", "alpha")
-		got := resolveIssuesReposWith("", nil, true, bsq.FleetOptions{}, detectCurrent, detectProject)
+		got := resolveIssuesReposWith("", nil, true, fleet.FleetOptions{}, detectCurrent, detectProject)
 		if !slices.Equal(got, []string{"org/api", "org/master", "org/web"}) {
 			t.Fatalf("got %v, want all project repos from env", got)
 		}

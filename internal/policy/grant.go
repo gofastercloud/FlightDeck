@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -55,7 +57,7 @@ type RoleResolution struct {
 
 // ResolveGrantKeyPath resolves the host-scoped HMAC signing key path using unified config precedence.
 func ResolveGrantKeyPath(explicit, workdir string, getenv func(string) string) string {
-	return ResolveStringConfig(explicit, workdir, EnvGrantKeyPath, DefaultGrantKeyPath(getenv), getenv)
+	return bsq.ResolveStringConfig(explicit, workdir, bsq.EnvGrantKeyPath, bsq.DefaultGrantKeyPath(getenv), getenv)
 }
 
 // LoadOrCreateGrantKey loads the HMAC signing key from path, or atomically generates
@@ -82,7 +84,7 @@ func LoadOrCreateGrantKey(path string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("generate grant key: %w", err)
 	}
-	if err := WriteFileAtomic(path, key, 0o600); err != nil {
+	if err := bsq.WriteFileAtomic(path, key, 0o600); err != nil {
 		return nil, fmt.Errorf("install grant key %s: %w", path, err)
 	}
 	return key, nil
@@ -190,11 +192,11 @@ func WriteWorktreeGrant(worktreeRoot string, g WorktreeGrant, key []byte) (strin
 	if err != nil {
 		return "", err
 	}
-	targetPath := ResolveRepoStatePath(canonicalRoot, "worktree-grant.json")
-	if err := WriteJSONAtomic(targetPath, signed, 0o444); err != nil {
+	targetPath := bsq.ResolveRepoStatePath(canonicalRoot, "worktree-grant.json")
+	if err := bsq.WriteJSONAtomic(targetPath, signed, 0o444); err != nil {
 		return "", fmt.Errorf("install worktree grant %s: %w", targetPath, err)
 	}
-	if err := EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
+	if err := bsq.EnsureGitInfoExclude(canonicalRoot, ".bsq/"); err != nil {
 		return "", err
 	}
 	return targetPath, nil
@@ -225,7 +227,7 @@ func FindWorktreeGrant(startDir string) (string, bool) {
 
 // ResolveEffectiveRole resolves the caller's role following RFC-001 Section 3.2 precedence.
 func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(string) string, key []byte, now time.Time) RoleResolution {
-	get := resolveGetenv(getenv)
+	get := bsq.ResolveGetenv(getenv)
 	rawCwd := strings.TrimSpace(cwd)
 	if rawCwd == "" && len(workspacePaths) > 0 {
 		rawCwd = strings.TrimSpace(workspacePaths[0])
@@ -259,7 +261,7 @@ func ResolveEffectiveRole(cwd string, workspacePaths []string, getenv func(strin
 		return RoleResolution{Role: grant.Role, Grant: &grant, GrantPath: grantPath}
 	}
 
-	switch envRole := strings.ToLower(LookupEnv(get, "BSQ_ROLE")); envRole {
+	switch envRole := strings.ToLower(bsq.LookupEnv(get, "BSQ_ROLE")); envRole {
 	case "":
 		return RoleResolution{}
 	case RolePM:

@@ -11,7 +11,7 @@ BorderSquirrel replaces trust-based prompt guardrails with mechanical in-process
 - **Signed `WorktreeGrant` (`internal/policy/grant.go:41-55`):** Host-issued JSON manifest binding `Role`, `TaskID`, `AgentID`, canonical `WorktreeRoot` (`filepath.EvalSymlinks`), `AllowedGlobs`, `DeniedGlobs`, and `ExpiresAt` with an HMAC-SHA256 `Signature`.
 - **In-Process `PreToolUse` Gate (`internal/policy/policy.go:34-60`):** Normalises tool invocations across `agy` and `claude` into `ToolAction` (`ActionFileRead`, `ActionFileWrite`, `ActionShellExec`, `ActionSwarmSpawn`) and evaluates `PolicyRequest` fail-closed.
 - **Append-Only Run Ledger (`internal/ledger/store.go:18-35`):** Persists events to `.bsq/ledger.jsonl` under kernel `flock(2)` serialisation, `crc32` integrity, torn-final-line repair on `Open`, and periodic snapshot compaction.
-- **Port Leases & PGID Reaping (`internal/bsq/ports.go:27-37`, `internal/bsq/reaper_unix.go:28-45`):** Allocates contiguous loopback port blocks per worktree and reaps entire process groups (`PGID`) on teardown.
+- **Port Leases & PGID Reaping (`internal/session/ports.go:27-37`, `internal/session/reaper_unix.go:28-45`):** Allocates contiguous loopback port blocks per worktree and reaps entire process groups (`PGID`) on teardown.
 
 ## Consequences
 - **Positive:** Compromised or confused builders cannot write outside owned globs, forge roles, or leak orphaned servers across worktree teardown.

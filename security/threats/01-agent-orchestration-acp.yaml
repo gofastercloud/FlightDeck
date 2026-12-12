@@ -80,11 +80,11 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/fleet_board.go:27-55
-      - internal/bsq/fleet_board.go:101-160
+      - internal/fleet/fleet_board.go:27-55
+      - internal/fleet/fleet_board.go:101-160
     description: >
       Shared message boards (FleetBoardMessage in
-      internal/bsq/fleet_board.go:27, 101) persist cross-session
+      internal/fleet/fleet_board.go:27, 101) persist cross-session
       dispatches and status updates. A compromised worker or malformed sender
       identity could inject deceptive instructions into another agent's context
       window across turns.
@@ -113,11 +113,11 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/down.go:135-155
-      - internal/bsq/down.go:410-442
-      - internal/bsq/fleet_wake.go:64-85
+      - internal/session/down.go:135-155
+      - internal/session/down.go:410-442
+      - internal/fleet/fleet_wake.go:64-85
       - internal/bsq/config.go:1277-1290
-      - internal/bsq/fleet.go:630-645
+      - internal/fleet/fleet.go:630-645
     description: >
       Session shutdown (bsq down) and event-driven fleet wake debounce derive
       transient state file paths from session and project identifiers. Crafted
@@ -125,11 +125,11 @@ threats:
       silently swallowing local EPERM/EACCES sandbox failures as offline or empty
       could bypass active-worker shutdown guards.
     mitigation: >
-      validateDownSessionName (internal/bsq/down.go:410-419) and
-      fleetWakeDebouncePath (internal/bsq/fleet_wake.go:64-85) reject path
+      validateDownSessionName (internal/session/down.go:410-419) and
+      fleetWakeDebouncePath (internal/fleet/fleet_wake.go:64-85) reject path
       separators and dot-segments before resolving state files. IsPermissionError
       (internal/bsq/config.go:1277-1290), FleetReport.LocalError
-      (internal/bsq/fleet.go:630-645), and RunDown (internal/bsq/down.go:135-155)
+      (internal/fleet/fleet.go:630-645), and RunDown (internal/session/down.go:135-155)
       surface local EPERM/EACCES failures explicitly (fail-closed) rather than
       reporting an offline or empty fleet.
     residual_risk: Low

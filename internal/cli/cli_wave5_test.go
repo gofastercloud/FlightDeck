@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -350,10 +351,10 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 type fakeRemoteDoctorRunner struct {
 	gotHost    string
 	gotTimeout time.Duration
-	probe      bsq.RemoteHostProbe
+	probe      session.RemoteHostProbe
 }
 
-func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (bsq.RemoteHostProbe, error) {
+func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (session.RemoteHostProbe, error) {
 	f.gotHost = host
 	f.gotTimeout = timeout
 	return f.probe, nil
@@ -362,7 +363,7 @@ func (f *fakeRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (
 func TestRunDoctorCmd_RemoteWiring(t *testing.T) {
 	nowNano := time.Now().UnixNano()
 	runner := &fakeRemoteDoctorRunner{
-		probe: bsq.RemoteHostProbe{
+		probe: session.RemoteHostProbe{
 			RexVersion:     "1.0.1",
 			RexAPIRecv:     31,
 			OS:             "linux",

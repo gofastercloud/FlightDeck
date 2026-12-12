@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"net/http"
 	"os"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // GovernanceRepo identifies a repository root for governance document discovery.
@@ -530,5 +530,5 @@ func sortedSetKeys(m map[string]bool) []string {
 	return keys
 }
 
-// Compile-time check that bsq.FleetReport is referenced cleanly.
-var _ bsq.FleetReport
+// Compile-time check that fleet.FleetReport is referenced cleanly.
+var _ fleet.FleetReport

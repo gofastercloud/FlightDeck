@@ -4,11 +4,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func backfillUsage(w io.Writer) {
@@ -26,13 +25,13 @@ Flags:
 }
 
 func runBackfillSubcommand(args []string, stdout, stderr io.Writer) int {
-	return runBackfillSubcommandWithRunner(args, stdout, stderr, bsq.RunBackfill)
+	return runBackfillSubcommandWithRunner(args, stdout, stderr, session.RunBackfill)
 }
 
 func runBackfillSubcommandWithRunner(
 	args []string,
 	stdout, stderr io.Writer,
-	runner func(bsq.BackfillOptions, io.Writer) (bsq.BackfillPlan, error),
+	runner func(session.BackfillOptions, io.Writer) (session.BackfillPlan, error),
 ) int {
 	if stdout == nil {
 		stdout = os.Stdout
@@ -41,7 +40,7 @@ func runBackfillSubcommandWithRunner(
 		stderr = os.Stderr
 	}
 	if runner == nil {
-		runner = bsq.RunBackfill
+		runner = session.RunBackfill
 	}
 
 	fs := flag.NewFlagSet("backfill", flag.ContinueOnError)
@@ -68,7 +67,7 @@ func runBackfillSubcommandWithRunner(
 		return 2
 	}
 
-	opts := bsq.BackfillOptions{
+	opts := session.BackfillOptions{
 		Acorn:       strings.TrimSpace(*acornFlag),
 		Workdir:     strings.TrimSpace(*workdirFlag),
 		OrgPackDir:  strings.TrimSpace(*orgPackFlag),

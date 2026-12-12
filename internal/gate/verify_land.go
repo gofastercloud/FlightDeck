@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"strconv"
 	"strings"
@@ -75,35 +76,35 @@ type VerifyAndLandOptions struct {
 	Git                                                                                              MQGitRunner
 	GH                                                                                               MQGHRunner
 	CheckRunner                                                                                      func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
-	CleanupOptions                                                                                   *bsq.PostMergeCleanupOptions
+	CleanupOptions                                                                                   *session.PostMergeCleanupOptions
 	RunVisualGate                                                                                    func(ctx context.Context, opts VisualGateOptions) (VisualGateResult, error)
 }
 
 // VerifyAndLandReceipt is the concise, deterministic outcome emitted by `bsq verify-and-land`.
 type VerifyAndLandReceipt struct {
-	PR               int                         `json:"pr" yaml:"pr"`
-	HeadSHA          string                      `json:"head_sha" yaml:"head_sha"`
-	Status           string                      `json:"status" yaml:"status"`
-	Stage            string                      `json:"stage" yaml:"stage"`
-	CriticVerdict    string                      `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
-	Bounces          int                         `json:"bounces" yaml:"bounces"`
-	BounceHistory    []BounceAttempt             `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
-	Advisories       int                         `json:"advisories" yaml:"advisories"`
-	MQStatus         string                      `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
-	CIStatus         string                      `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
-	Merged           bool                        `json:"merged" yaml:"merged"`
-	EscalationCard   string                      `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
-	Error            string                      `json:"error,omitempty" yaml:"error,omitempty"`
-	Cleanup          *bsq.PostMergeCleanupResult `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
-	Sweep            *bsq.SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
-	ThresholdSweep   *bsq.ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
-	CleanupWarnings  []string                    `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
-	VisualStatus     string                      `json:"visual_status,omitempty" yaml:"visual_status,omitempty"`
-	VisualBlocking   []string                    `json:"visual_blocking,omitempty" yaml:"visual_blocking,omitempty"`
-	VisualAdvisories []string                    `json:"visual_advisories,omitempty" yaml:"visual_advisories,omitempty"`
-	VisualArtifacts  []string                    `json:"visual_artifacts,omitempty" yaml:"visual_artifacts,omitempty"`
-	VisualSkipped    bool                        `json:"visual_skipped,omitempty" yaml:"visual_skipped,omitempty"`
-	VisualSkipReason string                      `json:"visual_skip_reason,omitempty" yaml:"visual_skip_reason,omitempty"`
+	PR               int                             `json:"pr" yaml:"pr"`
+	HeadSHA          string                          `json:"head_sha" yaml:"head_sha"`
+	Status           string                          `json:"status" yaml:"status"`
+	Stage            string                          `json:"stage" yaml:"stage"`
+	CriticVerdict    string                          `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
+	Bounces          int                             `json:"bounces" yaml:"bounces"`
+	BounceHistory    []BounceAttempt                 `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
+	Advisories       int                             `json:"advisories" yaml:"advisories"`
+	MQStatus         string                          `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
+	CIStatus         string                          `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
+	Merged           bool                            `json:"merged" yaml:"merged"`
+	EscalationCard   string                          `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
+	Error            string                          `json:"error,omitempty" yaml:"error,omitempty"`
+	Cleanup          *session.PostMergeCleanupResult `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
+	Sweep            *session.SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
+	ThresholdSweep   *session.ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
+	CleanupWarnings  []string                        `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
+	VisualStatus     string                          `json:"visual_status,omitempty" yaml:"visual_status,omitempty"`
+	VisualBlocking   []string                        `json:"visual_blocking,omitempty" yaml:"visual_blocking,omitempty"`
+	VisualAdvisories []string                        `json:"visual_advisories,omitempty" yaml:"visual_advisories,omitempty"`
+	VisualArtifacts  []string                        `json:"visual_artifacts,omitempty" yaml:"visual_artifacts,omitempty"`
+	VisualSkipped    bool                            `json:"visual_skipped,omitempty" yaml:"visual_skipped,omitempty"`
+	VisualSkipReason string                          `json:"visual_skip_reason,omitempty" yaml:"visual_skip_reason,omitempty"`
 }
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
@@ -364,7 +365,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 }
 
 func runPostMergeCleanupAfterLand(ctx context.Context, opts VerifyAndLandOptions, workdir, branch, baseRef, taskID string, getenv func(string) string, nowFn func() time.Time, receipt *VerifyAndLandReceipt) {
-	var cleanupOpts bsq.PostMergeCleanupOptions
+	var cleanupOpts session.PostMergeCleanupOptions
 	if opts.CleanupOptions != nil {
 		cleanupOpts = *opts.CleanupOptions
 	}
@@ -383,19 +384,19 @@ func runPostMergeCleanupAfterLand(ctx context.Context, opts VerifyAndLandOptions
 		cleanupOpts.Now = nowFn
 	}
 
-	cleanupRes, cleanupErr := bsq.CleanupMergedBranch(ctx, cleanupOpts)
+	cleanupRes, cleanupErr := session.CleanupMergedBranch(ctx, cleanupOpts)
 	if cleanupErr != nil {
 		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("post-merge cleanup: %v", cleanupErr))
 	}
 	if cleanupErr == nil || cleanupRes.Branch != "" {
 		receipt.Cleanup = &cleanupRes
 	}
-	if sweepRes, sweepErr := bsq.SweepDeferredCleanups(ctx, cleanupOpts); sweepErr != nil {
+	if sweepRes, sweepErr := session.SweepDeferredCleanups(ctx, cleanupOpts); sweepErr != nil {
 		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("deferred cleanup sweep: %v", sweepErr))
 	} else {
 		receipt.Sweep = &sweepRes
 	}
-	if threshRes, threshErr := bsq.EvaluateAndSweepThreshold(ctx, cleanupOpts); threshErr != nil {
+	if threshRes, threshErr := session.EvaluateAndSweepThreshold(ctx, cleanupOpts); threshErr != nil {
 		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("threshold cleanup sweep: %v", threshErr))
 	} else {
 		receipt.ThresholdSweep = &threshRes

@@ -21,7 +21,7 @@ evidence:
   - "internal/gate/critic.go:30-60"
   - "internal/gate/mq.go:24-60"
   - "internal/gate/verify_land.go:35-57"
-  - "internal/bsq/post_merge_cleanup.go:25-76"
+  - "internal/session/post_merge_cleanup.go:25-76"
   - "PR #216"
   - "PR #226"
 ---
@@ -40,7 +40,7 @@ BorderSquirrel MUST decouple code authoring from code verification through an ep
 2. **Bisecting Merge Queue and One-Command Landing (`internal/gate/mq.go:24-60`, `internal/gate/verify_land.go:35-57`):**
    - `bsq mq` serialises candidate PRs, pre-checks mergeability with `git merge-tree`, runs flaky-guarded binary bisect to isolate failing PRs in a batch, and guards every squash merge with `--match-head-commit` (omitting `--delete-branch` so active `workspace: "share"` worktrees are not corrupted).
    - `bsq verify-and-land <PR#>` orchestrates the bounded Critic bounce loop, Merge Queue verification, CI-green check, `Approved by CTO` marker comment, and squash landing in a single command.
-3. **Mechanical Post-Merge Cleanup & Signed Worktree Leases (`internal/bsq/post_merge_cleanup.go:25-76`):**
+3. **Mechanical Post-Merge Cleanup & Signed Worktree Leases (`internal/session/post_merge_cleanup.go:25-76`):**
    - After landing, `bsq` deletes merged remote/local branches and cleans eligible worktrees while deferring (`CLEANUP_DEFERRED` ledger event) any dirty worktree, active working directory, primary worktree, or worktree holding a valid HMAC-signed `.bsq/worktree-lease.json`.
    - When worktree/branch counts exceed `BSQ_CLEANUP_THRESHOLD` (default `20`), an automatic threshold sweep reclaims stale merged artefacts.
 
