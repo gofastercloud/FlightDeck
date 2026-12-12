@@ -901,7 +901,7 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 		}
 	}
 	for _, rec := range records {
-		if rec.ID == "approval" || rec.State == "blocked" {
+		if (rec.ID == "approval" || rec.State == "blocked") && !isExcludedApprovalApp(rec.App) && !isTestAlertStatus(rec.Title, rec.Msg) {
 			fs.State = "approval_needed"
 			fs.Escalation = cmp.Or(strings.TrimSpace(rec.Msg), fs.Escalation)
 		} else if rec.ID == "" && (rec.App == "flightdeck" || rec.App == "bsq") {
@@ -941,10 +941,34 @@ func applyAgentsProgramStatus(fs *FleetSession, raw []byte) {
 	}
 }
 
+func isExcludedApprovalApp(app string) bool {
+	switch strings.ToLower(strings.TrimSpace(app)) {
+	case "flightdeck-tests", "bsq-tests", "dash", "prs", "issues", "fleet":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTestAlertStatus(title, msg string) bool {
+	upMsg := strings.ToUpper(strings.TrimSpace(msg))
+	upTitle := strings.ToUpper(strings.TrimSpace(title))
+	if strings.HasPrefix(upMsg, "TIMEOUT") || strings.HasPrefix(upMsg, "FAIL") || strings.Contains(upMsg, "--- FAIL:") {
+		return true
+	}
+	if strings.HasPrefix(upTitle, "AT=") && (strings.Contains(upMsg, "TIMEOUT") || strings.Contains(upMsg, "FAIL")) {
+		return true
+	}
+	return false
+}
+
 func applyOrchProgramStatus(fs *FleetSession, raw []byte) {
 	for _, rec := range decodeStatusRecords(raw) {
 		switch rec.State {
 		case "blocked":
+			if isExcludedApprovalApp(rec.App) || isTestAlertStatus(rec.Title, rec.Msg) {
+				continue
+			}
 			fs.State = "approval_needed"
 			fs.Escalation = cmp.Or(fs.Escalation, strings.TrimSpace(rec.Msg))
 			return

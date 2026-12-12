@@ -74,6 +74,11 @@ type PendingApproval struct {
 	Resolution        string              `json:"resolution,omitempty"`
 	Project           string              `json:"project,omitempty"`
 	Biometric         *BiometricChallenge `json:"biometric,omitempty"`
+	Action            string              `json:"action,omitempty"`
+	Target            string              `json:"target,omitempty"`
+	RiskClass         string              `json:"risk_class,omitempty"`
+	Trigger           string              `json:"trigger,omitempty"`
+	RawContext        string              `json:"raw_context,omitempty"`
 }
 
 // ApprovalID returns the deterministic 16-hex-character identifier for an approval.
@@ -85,15 +90,16 @@ func ApprovalID(host, session, blockID, kind, stateSeq string) string {
 
 // RexBlockedItem describes a live Rex OSC 7501 blocked block.
 type RexBlockedItem struct {
-	Host     string
-	Session  string
-	BlockID  string
-	Kind     string // permission | question | auth
-	App      string // e.g. agy | claude
-	StateSeq string
-	Title    string
-	Summary  string
-	HeadSHA  string
+	Host       string
+	Session    string
+	BlockID    string
+	BlockLabel string
+	Kind       string // permission | question | auth
+	App        string // e.g. agy | claude
+	StateSeq   string
+	Title      string
+	Summary    string
+	HeadSHA    string
 }
 
 // RexSource provides live Rex OSC 7501 blocked state, terminal captures, and
@@ -337,6 +343,9 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 		}
 		liveRexIDs := make(map[string]struct{}, len(items))
 		for _, item := range items {
+			if isExcludedRexOSCItem(item) {
+				continue
+			}
 			kind := normaliseApprovalKind(item.Kind, false)
 			id := ApprovalID(item.Host, item.Session, item.BlockID, kind, item.StateSeq)
 			liveRexIDs[id] = struct{}{}
@@ -697,6 +706,7 @@ func (e *ApprovalEngine) ingestOpenedLocked(ap *PendingApproval, openedEvents *[
 	if _, exists := e.approvals[ap.ID]; exists || e.isResolvedDedupLocked(ap.ID, ap.DedupKey) {
 		return false
 	}
+	PopulateApprovalIntent(ap)
 	e.revision++
 	ap.Revision = e.revision
 	e.approvals[ap.ID] = ap
@@ -852,8 +862,45 @@ func normaliseApprovalKind(kind string, allowEscalation bool) string {
 	return "permission"
 }
 
+func isExcludedRexOSCApp(app string) bool {
+	switch strings.ToLower(strings.TrimSpace(app)) {
+	case "flightdeck-tests", "bsq-tests", "dash", "prs", "issues", "fleet":
+		return true
+	default:
+		return false
+	}
+}
+
+func isExcludedRexOSCBlock(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "tests", "dash", "agents", "prs", "issues", "fleet":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTestAlertRexOSC(title, summary string) bool {
+	upSummary := strings.ToUpper(strings.TrimSpace(summary))
+	upTitle := strings.ToUpper(strings.TrimSpace(title))
+	if strings.HasPrefix(upSummary, "TIMEOUT") || strings.HasPrefix(upSummary, "FAIL") || strings.Contains(upSummary, "--- FAIL:") {
+		return true
+	}
+	if strings.HasPrefix(upTitle, "AT=") && (strings.Contains(upSummary, "TIMEOUT") || strings.Contains(upSummary, "FAIL")) {
+		return true
+	}
+	return false
+}
+
+func isExcludedRexOSCItem(item RexBlockedItem) bool {
+	return isExcludedRexOSCApp(item.App) ||
+		isExcludedRexOSCBlock(item.BlockLabel) ||
+		isExcludedRexOSCBlock(item.BlockID) ||
+		isTestAlertRexOSC(item.Title, item.Summary)
+}
+
 func pendingFromIPCRecord(rec policy.ApprovalIPCRecord, captureLines int) PendingApproval {
-	return PendingApproval{
+	ap := PendingApproval{
 		ID: rec.ID, DedupKey: rec.DedupKey, Channel: ChannelIPC, Host: rec.Host, Session: rec.Session,
 		BlockID: rec.Pane, Kind: normaliseApprovalKind(rec.Kind, true), StateSeq: rec.ID, Title: rec.Title,
 		Summary: RedactSecrets(StripANSI(rec.Summary)), Excerpt: SanitiseExcerpt(rec.Excerpt, captureLines),
@@ -861,6 +908,8 @@ func pendingFromIPCRecord(rec policy.ApprovalIPCRecord, captureLines int) Pendin
 		ResolvedAt: rec.ResolvedAt, ResolvedVia: rec.ResolvedVia, ResolvedBy: rec.Actor,
 		Resolution: rec.Decision, Project: rec.Project,
 	}
+	PopulateApprovalIntent(&ap)
+	return ap
 }
 
 // handleListApprovals serves GET /api/v1/approvals.

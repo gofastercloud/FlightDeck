@@ -137,11 +137,7 @@ func (a *WebPushAdapter) NotifyApproval(ctx context.Context, ap PendingApproval)
 	if a == nil || a.Sender == nil {
 		return nil
 	}
-	title := ap.Title
-	if strings.TrimSpace(ap.Session) != "" {
-		title = fmt.Sprintf("[%s] %s", ap.Session, ap.Title)
-	}
-	body := firstNonEmpty(strings.TrimSpace(ap.Summary), strings.TrimSpace(ap.Excerpt))
+	title, body := FormatPushNotification(ap)
 	deepLink, navigate := BuildApprovalNavigateURL(a.Origin, a.BasePath, ap.ID)
 
 	payload, err := webpush.BuildDeclarativePayload(title, body, navigate, webpush.BSQMeta{
@@ -322,6 +318,7 @@ func (a *RexSourceAdapter) listBlockedForSession(ctx context.Context, r CommandR
 			Layers []struct {
 				Blocks []struct {
 					BlockID string `json:"block_id"`
+					Label   string `json:"label"`
 				} `json:"blocks"`
 			} `json:"layers"`
 		} `json:"windows"`
@@ -333,7 +330,7 @@ func (a *RexSourceAdapter) listBlockedForSession(ctx context.Context, r CommandR
 	for _, w := range view.Windows {
 		for _, l := range w.Layers {
 			for _, blk := range l.Blocks {
-				if blk.BlockID == "" {
+				if blk.BlockID == "" || isExcludedRexOSCBlock(blk.Label) || isExcludedRexOSCBlock(blk.BlockID) {
 					continue
 				}
 				payload, _ := json.Marshal(map[string]any{"block_id": blk.BlockID, "method": "program_status", "args": map[string]any{}})
@@ -353,13 +350,18 @@ func (a *RexSourceAdapter) listBlockedForSession(ctx context.Context, r CommandR
 				}
 				for _, rec := range resp.Records {
 					if strings.EqualFold(strings.TrimSpace(rec.State), "blocked") {
-						items = append(items, RexBlockedItem{
-							Host: host, Session: rexSess, BlockID: blk.BlockID, Kind: rec.Kind,
+						item := RexBlockedItem{
+							Host: host, Session: rexSess, BlockID: blk.BlockID, BlockLabel: strings.TrimSpace(blk.Label),
+							Kind:     rec.Kind,
 							App:      strings.TrimSpace(rec.App),
 							StateSeq: firstNonEmpty(strings.TrimSpace(rec.UpdatedAt), strings.TrimSpace(rec.Timestamp), rec.ID+":"+rec.Msg),
 							Title:    firstNonEmpty(strings.TrimSpace(rec.Title), fmt.Sprintf("Blocked in %s", rexSess)),
 							Summary:  strings.TrimSpace(rec.Msg),
-						})
+						}
+						if isExcludedRexOSCItem(item) {
+							continue
+						}
+						items = append(items, item)
 					}
 				}
 			}

@@ -340,11 +340,11 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 			}),
 		},
 		blockMethod: map[string][]byte{
-			"local/BS-LocalApp/blk:l-tests/program_status": []byte(`{"records":[{"app":"flightdeck-tests","state":"done","msg":"PASS (1.2s)"}]}`),
+			"local/BS-LocalApp/blk:l-tests/program_status": []byte(`{"records":[{"app":"bsq-tests","state":"done","msg":"PASS (1.2s)"}]}`),
 			// BS-RemoteAlpha has no SessionMeta, so it falls back to program_resume_records for --project Alpha!
 			"proxmox/BS-RemoteAlpha/blk:p-agents/program_resume_records": []byte(`{"records":[{"chosen":true,"cwd":"/srv/alpha","command":["flightdeck","dash","--project","Alpha"]}]}`),
 			"proxmox/BS-RemoteAlpha/blk:p-agents/program_status":         []byte(`{"records":[{"app":"flightdeck","state":"working","msg":"2 active, 1 waiting"}]}`),
-			"proxmox/BS-RemoteAlpha/blk:p-tests/program_status":          []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo"}]}`),
+			"proxmox/BS-RemoteAlpha/blk:p-tests/program_status":          []byte(`{"records":[{"app":"bsq-tests","state":"error","msg":"FAIL pkg/foo"}]}`),
 		},
 		captures: map[string]string{
 			"local/BS-LocalApp/prs":      "OPEN PULL REQUESTS (3)  (Cmd+Click #ID)\n",
@@ -1441,7 +1441,7 @@ func TestParseTestsProgramStatusInfo(t *testing.T) {
 	})
 
 	t.Run("legacy_msg_fail_pkg_and_updated_at", func(t *testing.T) {
-		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"FAIL pkg/foo","updated_at":"2026-12-10T01:20:00Z"}]}`)
+		raw := []byte(`{"records":[{"app":"bsq-tests","state":"error","msg":"FAIL pkg/foo","updated_at":"2026-12-10T01:20:00Z"}]}`)
 		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
 		if status != "FAIL" || detail != "pkg/foo" {
 			t.Fatalf("got status=%q detail=%q, want FAIL, pkg/foo", status, detail)
@@ -1451,7 +1451,7 @@ func TestParseTestsProgramStatusInfo(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy_msg_test_name_and_timestamp", func(t *testing.T) {
+	t.Run("legacy_flightdeck_tests_compat_and_timestamp", func(t *testing.T) {
 		raw := []byte(`{"records":[{"app":"flightdeck-tests","state":"error","msg":"--- FAIL: TestFoo (0.01s)","timestamp":"2026-12-10T01:10:00Z"}]}`)
 		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
 		if status != "FAIL" || detail != "TestFoo" {
@@ -1461,6 +1461,22 @@ func TestParseTestsProgramStatusInfo(t *testing.T) {
 			t.Fatalf("got lastRun=%v, want 2026-12-10T01:10:00Z", lastRun)
 		}
 	})
+}
+
+func TestProgramStatus_ExcludesNonAgentAppsFromApprovalNeeded(t *testing.T) {
+	t.Parallel()
+	for _, app := range []string{"bsq-tests", "flightdeck-tests", "dash", "prs", "issues", "fleet"} {
+		raw := []byte(`{"records":[{"app":"` + app + `","state":"blocked","title":"at=2026-12-12T05:46:07Z","msg":"TIMEOUT (3m0s)"}]}`)
+		var fs1, fs2 FleetSession
+		applyAgentsProgramStatus(&fs1, raw)
+		if fs1.State == "approval_needed" {
+			t.Fatalf("applyAgentsProgramStatus(%s) unexpectedly set approval_needed", app)
+		}
+		applyOrchProgramStatus(&fs2, raw)
+		if fs2.State == "approval_needed" {
+			t.Fatalf("applyOrchProgramStatus(%s) unexpectedly set approval_needed", app)
+		}
+	}
 }
 
 func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
