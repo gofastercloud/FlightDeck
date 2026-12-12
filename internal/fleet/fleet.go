@@ -850,9 +850,14 @@ func applyResumeRecords(fs *FleetSession, backend *string, raw []byte) {
 }
 
 type programStatusRecord struct {
-	ID, State, Kind, App, Title, Msg string
-	UpdatedAt                        string `json:"updated_at,omitempty"`
-	Timestamp                        string `json:"timestamp,omitempty"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Kind      string `json:"kind"`
+	App       string `json:"app"`
+	Title     string `json:"title"`
+	Msg       string `json:"msg"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
 }
 
 var (
@@ -1138,7 +1143,10 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 
 // FleetWorkerSummary aggregates worker counts across all discovered fleet sessions.
 type FleetWorkerSummary struct {
-	Working, Waiting, Active, Total int
+	Working int `json:"working"`
+	Waiting int `json:"waiting"`
+	Active  int `json:"active"`
+	Total   int `json:"total"`
 }
 
 // AggregateFleetWorkers sums active, waiting, and total worker counts across all sessions in report.
@@ -1262,9 +1270,10 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 			}
 			alertText := formatStatusOrAlert(s)
 			if extraTestAlert != "" {
-				alertText = extraTestAlert + " · " + alertText
-				if formatStatusOrAlert(s) == "-" {
+				if alertText == "-" {
 					alertText = extraTestAlert
+				} else {
+					alertText = extraTestAlert + " · " + alertText
 				}
 			}
 			detail := truncateFleetCol(alertText, cols.status)

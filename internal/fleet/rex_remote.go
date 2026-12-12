@@ -512,7 +512,10 @@ func sanitiseRPCID(id string) string {
 			b.WriteRune(r)
 		}
 	}
-	return cmp.Or(b.String(), defaultRPCIDGen())
+	if s := b.String(); s != "" {
+		return s
+	}
+	return defaultRPCIDGen()
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

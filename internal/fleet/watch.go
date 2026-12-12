@@ -161,15 +161,18 @@ type WatchOutcome struct {
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt                                time.Time `json:"started_at"`
-	FinishedAt                               time.Time `json:"finished_at"`
-	Repos                                    []string  `json:"repos"`
-	Observed, SkippedDup, Dispatched, Buzzed int
-	Errors                                   int            `json:"errors"`
-	DryRun                                   bool           `json:"dry_run,omitempty"`
-	Outcomes                                 []WatchOutcome `json:"outcomes,omitempty"`
-	FleetWoken                               int            `json:"fleet_woken,omitempty"`
-	FleetErrors                              []string       `json:"fleet_errors,omitempty"`
+	StartedAt   time.Time      `json:"started_at"`
+	FinishedAt  time.Time      `json:"finished_at"`
+	Repos       []string       `json:"repos"`
+	Observed    int            `json:"observed"`
+	SkippedDup  int            `json:"skipped_dup"`
+	Dispatched  int            `json:"dispatched"`
+	Buzzed      int            `json:"buzzed"`
+	Errors      int            `json:"errors"`
+	DryRun      bool           `json:"dry_run,omitempty"`
+	Outcomes    []WatchOutcome `json:"outcomes,omitempty"`
+	FleetWoken  int            `json:"fleet_woken,omitempty"`
+	FleetErrors []string       `json:"fleet_errors,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
@@ -809,11 +812,14 @@ func (s *ghCLIWatchSource) ListCheckSuites(ctx context.Context, owner, repo, ref
 
 func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]gh.GHReviewComment, error) {
 	var raw []struct {
-		ID                   int64 `json:"id"`
-		Path, Body, HTMLURL  string
-		Line                 int `json:"line"`
-		CreatedAt, UpdatedAt time.Time
-		User                 struct {
+		ID        int64     `json:"id"`
+		Path      string    `json:"path"`
+		Line      int       `json:"line"`
+		Body      string    `json:"body"`
+		HTMLURL   string    `json:"html_url"`
+		CreatedAt time.Time `json:"created_at"`
+		UpdatedAt time.Time `json:"updated_at"`
+		User      struct {
 			Login string `json:"login"`
 		} `json:"user"`
 	}
