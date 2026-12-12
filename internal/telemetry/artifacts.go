@@ -17,8 +17,7 @@ import (
 const (
 	// DefaultRollupTTL is the short freshness window for cached rollup and
 	// git worktree discovery results.
-	DefaultRollupTTL = 60 * time.Second
-
+	DefaultRollupTTL  = 60 * time.Second
 	rollupCacheSubdir = "pr-rollups"
 )
 
@@ -40,14 +39,10 @@ func LoadTTLJSON[T any](path string, now time.Time, ttl time.Duration) (T, bool)
 		return zero, false
 	}
 	var wrapper TTLCacheFile[T]
-	if err := json.Unmarshal(raw, &wrapper); err != nil {
+	if json.Unmarshal(raw, &wrapper) != nil || wrapper.FetchedAt.IsZero() {
 		return zero, false
 	}
-	if wrapper.FetchedAt.IsZero() {
-		return zero, false
-	}
-	age := now.Sub(wrapper.FetchedAt)
-	if age < 0 || age >= ttl {
+	if age := now.Sub(wrapper.FetchedAt); age < 0 || age >= ttl {
 		return zero, false
 	}
 	return wrapper.Data, true
@@ -55,10 +50,7 @@ func LoadTTLJSON[T any](path string, now time.Time, ttl time.Duration) (T, bool)
 
 // SaveTTLJSON atomically writes v wrapped in a TTLCacheFile[T] to path with 0o600 mode.
 func SaveTTLJSON[T any](path string, v T) error {
-	return WriteCompactJSONAtomic(path, TTLCacheFile[T]{
-		FetchedAt: time.Now().UTC(),
-		Data:      v,
-	}, 0o600)
+	return WriteCompactJSONAtomic(path, TTLCacheFile[T]{FetchedAt: time.Now().UTC(), Data: v}, 0o600)
 }
 
 // WorktreePathsCached discovers git worktree paths associated with workdir
@@ -76,7 +68,6 @@ func WorktreePathsCached(workdir, cacheDir string, ttl time.Duration) ([]string,
 			return cached, nil
 		}
 	}
-
 	paths, err := discoverGitWorktreePaths(workdir)
 	if err != nil {
 		return nil, err
@@ -94,34 +85,22 @@ func discoverGitWorktreePaths(workdir string) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "git", "-C", wd, "worktree", "list", "--porcelain")
-	out, err := cmd.Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", wd, "worktree", "list", "--porcelain").Output()
 	if err != nil {
 		return nil, err
 	}
-
-	mainNorm := NormaliseScopePath(wd)
-	seen := map[string]struct{}{mainNorm: {}}
+	seen := map[string]struct{}{NormaliseScopePath(wd): {}}
 	var extra []string
 	for _, line := range bytes.Split(out, []byte{'\n'}) {
-		s := strings.TrimSpace(string(line))
-		if !strings.HasPrefix(s, "worktree ") {
-			continue
+		if s := strings.TrimSpace(string(line)); strings.HasPrefix(s, "worktree ") {
+			wtPath := strings.TrimSpace(strings.TrimPrefix(s, "worktree "))
+			if norm := NormaliseScopePath(wtPath); norm != "" {
+				if _, ok := seen[norm]; !ok {
+					seen[norm] = struct{}{}
+					extra = append(extra, wtPath)
+				}
+			}
 		}
-		wtPath := strings.TrimSpace(strings.TrimPrefix(s, "worktree "))
-		if wtPath == "" {
-			continue
-		}
-		norm := NormaliseScopePath(wtPath)
-		if norm == "" {
-			continue
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		extra = append(extra, wtPath)
 	}
 	return extra, nil
 }
@@ -172,10 +151,9 @@ func LoadVerdictReceipts(workdir string) ([]VerdictReceipt, error) {
 			continue
 		}
 		vr.Verdict = strings.ToUpper(strings.TrimSpace(vr.Verdict))
-		if vr.TaskID == "" || (vr.Verdict != "PASS" && vr.Verdict != "FAIL") {
-			continue
+		if vr.TaskID != "" && (vr.Verdict == "PASS" || vr.Verdict == "FAIL") {
+			out = append(out, vr)
 		}
-		out = append(out, vr)
 	}
 	return out, nil
 }
@@ -203,8 +181,7 @@ func LoadMQQueue(workdir string) (*MQQueueSnapshot, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return nil, nil
 	}
-	queuePath := filepath.Join(workdir, ".bsq", "mq", "queue.json")
-	raw, err := os.ReadFile(queuePath)
+	raw, err := os.ReadFile(filepath.Join(workdir, ".bsq", "mq", "queue.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -212,10 +189,7 @@ func LoadMQQueue(workdir string) (*MQQueueSnapshot, error) {
 		return nil, err
 	}
 	var snap MQQueueSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return nil, err
-	}
-	return &snap, nil
+	return &snap, json.Unmarshal(raw, &snap)
 }
 
 // LSPEvent mirrors one line of <workdir>/.bsq/lsp-telemetry.jsonl.
@@ -248,8 +222,7 @@ func LoadLSPTelemetry(workdir string, since *time.Time) (LSPSummary, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return LSPSummary{}, nil
 	}
-	path := filepath.Join(workdir, ".bsq", "lsp-telemetry.jsonl")
-	f, err := os.Open(path)
+	f, err := os.Open(filepath.Join(workdir, ".bsq", "lsp-telemetry.jsonl"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return LSPSummary{}, nil
@@ -258,23 +231,14 @@ func LoadLSPTelemetry(workdir string, since *time.Time) (LSPSummary, error) {
 	}
 	defer f.Close()
 
-	sum := LSPSummary{
-		ByCommand: make(map[string]int),
-		ByServer:  make(map[string]int),
-	}
+	sum := LSPSummary{ByCommand: make(map[string]int), ByServer: make(map[string]int)}
 	var totalDuration int64
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
 		var ev LSPEvent
-		if json.Unmarshal([]byte(line), &ev) != nil {
-			continue
-		}
-		if !InWindow(ev.Timestamp, since) {
+		if line == "" || json.Unmarshal([]byte(line), &ev) != nil || !InWindow(ev.Timestamp, since) {
 			continue
 		}
 		sum.TotalCalls++

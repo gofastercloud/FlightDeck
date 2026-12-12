@@ -33,66 +33,56 @@ type TailCache struct {
 }
 
 // NewTailCache constructs an empty thread-safe TailCache.
-func NewTailCache() *TailCache {
-	return &TailCache{
-		cursors: make(map[string]TailCursor),
-	}
-}
+func NewTailCache() *TailCache { return &TailCache{cursors: make(map[string]TailCursor)} }
 
 // Cursor returns the cached TailCursor for path if present.
 func (c *TailCache) Cursor(path string) (TailCursor, bool) {
 	if c == nil {
 		return TailCursor{}, false
 	}
-	key := filepath.Clean(path)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	cur, ok := c.cursors[key]
+	cur, ok := c.cursors[filepath.Clean(path)]
+	c.mu.Unlock()
 	return cur, ok
 }
 
 // SetCursor stores or updates the TailCursor for path.
 func (c *TailCache) SetCursor(path string, cur TailCursor) {
-	if c == nil {
-		return
+	if c != nil {
+		c.mu.Lock()
+		c.cursors[filepath.Clean(path)] = cur
+		c.mu.Unlock()
 	}
-	key := filepath.Clean(path)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cursors[key] = cur
 }
 
 // SnapshotCursors returns a copy of all cached TailCursors keyed by cleaned path.
 func (c *TailCache) SnapshotCursors() map[string]TailCursor {
-	if c == nil {
-		return map[string]TailCursor{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make(map[string]TailCursor, len(c.cursors))
-	for k, v := range c.cursors {
-		out[k] = v
+	out := make(map[string]TailCursor)
+	if c != nil {
+		c.mu.Lock()
+		for k, v := range c.cursors {
+			out[k] = v
+		}
+		c.mu.Unlock()
 	}
 	return out
 }
 
 // Reset clears all cached cursors.
 func (c *TailCache) Reset() {
-	if c == nil {
-		return
+	if c != nil {
+		c.mu.Lock()
+		c.cursors = make(map[string]TailCursor)
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.cursors = make(map[string]TailCursor)
 }
 
 // FileInode extracts the OS inode number from info when available, or 0.
 func FileInode(info os.FileInfo) uint64 {
-	if info == nil {
-		return 0
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
-		return uint64(st.Ino)
+	if info != nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+			return uint64(st.Ino)
+		}
 	}
 	return 0
 }
@@ -115,19 +105,17 @@ func ReadCompleteLines(f *os.File, offset int64) (lines [][]byte, newOffset int6
 		lineBytes, readErr := reader.ReadBytes('\n')
 		if len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\n' {
 			cur += int64(len(lineBytes))
-			trimmed := bytes.TrimSpace(lineBytes)
-			if len(trimmed) > 0 {
+			if trimmed := bytes.TrimSpace(lineBytes); len(trimmed) > 0 {
 				lines = append(lines, trimmed)
 			}
 		}
 		if readErr != nil {
 			if readErr == io.EOF {
-				break
+				return lines, cur, nil
 			}
 			return lines, cur, readErr
 		}
 	}
-	return lines, cur, nil
 }
 
 // ReadTailChunk reads at most maxBytes (defaulting to 64 KiB) from the end of
@@ -142,38 +130,24 @@ func ReadTailChunk(path string, maxBytes int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-
 	info, err := f.Stat()
-	if err != nil {
+	if err != nil || info.Size() <= 0 {
 		return nil, err
 	}
-	size := info.Size()
-	if size <= 0 {
-		return nil, nil
-	}
-
-	truncated := false
-	start := int64(0)
-	if size > maxBytes {
-		start = size - maxBytes
-		truncated = true
-		if _, err := f.Seek(start, io.SeekStart); err != nil {
+	truncated := info.Size() > maxBytes
+	if truncated {
+		if _, err := f.Seek(info.Size()-maxBytes, io.SeekStart); err != nil {
 			return nil, err
 		}
 	}
 	buf, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
+	if err != nil || !truncated {
+		return buf, err
 	}
-	if truncated {
-		if idx := bytes.IndexByte(buf, '\n'); idx >= 0 {
-			buf = buf[idx+1:]
-		} else {
-			// Single line exceeded maxBytes; return empty so caller can fall back.
-			return nil, nil
-		}
+	if idx := bytes.IndexByte(buf, '\n'); idx >= 0 {
+		return buf[idx+1:], nil
 	}
-	return buf, nil
+	return nil, nil
 }
 
 // TranscriptKind identifies the transcript format stored in DiskTranscriptCache.
@@ -226,67 +200,46 @@ type DiskTranscriptCache struct {
 // LoadDiskTranscriptCache loads stats-transcripts-v2.json from cacheDir.
 // Missing or corrupt files degrade gracefully to an empty cache.
 func LoadDiskTranscriptCache(cacheDir string, onParse func(string)) *DiskTranscriptCache {
-	c := &DiskTranscriptCache{
-		entries: make(map[string]CachedTranscriptEntry),
-		seen:    make(map[string]bool),
-		onParse: onParse,
-	}
+	c := &DiskTranscriptCache{entries: make(map[string]CachedTranscriptEntry), seen: make(map[string]bool), onParse: onParse}
 	if strings.TrimSpace(cacheDir) == "" {
 		return c
 	}
 	c.path = filepath.Join(cacheDir, diskTranscriptCacheFile)
-	data, err := os.ReadFile(c.path)
-	if err != nil {
-		return c
+	if data, err := os.ReadFile(c.path); err == nil {
+		var decoded diskTranscriptCacheFileData
+		if json.Unmarshal(data, &decoded) == nil && decoded.Version == diskTranscriptCacheVersion && decoded.Entries != nil {
+			c.entries = decoded.Entries
+		}
 	}
-	var decoded diskTranscriptCacheFileData
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return c
-	}
-	if decoded.Version != diskTranscriptCacheVersion || decoded.Entries == nil {
-		return c
-	}
-	c.entries = decoded.Entries
 	return c
 }
 
-// Get returns a cached entry when kind, mtimeNano, and size all match.
-func (c *DiskTranscriptCache) Get(canonPath string, kind TranscriptKind, mtimeNano, size int64) (CachedTranscriptEntry, bool) {
+func (c *DiskTranscriptCache) lookup(canonPath string, kind TranscriptKind) (CachedTranscriptEntry, bool) {
 	if c == nil {
 		return CachedTranscriptEntry{}, false
 	}
 	key := filepath.Clean(canonPath)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	c.seen[key] = true
 	e, ok := c.entries[key]
-	if !ok {
-		return CachedTranscriptEntry{}, false
-	}
-	if e.Kind != kind || e.MtimeNano != mtimeNano || e.Size != size {
-		return CachedTranscriptEntry{}, false
-	}
-	return e, true
+	c.mu.Unlock()
+	return e, ok && e.Kind == kind
+}
+
+// Get returns a cached entry when kind, mtimeNano, and size all match.
+func (c *DiskTranscriptCache) Get(canonPath string, kind TranscriptKind, mtimeNano, size int64) (CachedTranscriptEntry, bool) {
+	e, ok := c.lookup(canonPath, kind)
+	return e, ok && e.MtimeNano == mtimeNano && e.Size == size
 }
 
 // GetIncremental returns a prior cached entry and its ByteOffset when the file
-// has the same Kind and Inode and has grown (size > ByteOffset > 0), allowing
-// callers to tail only newly appended lines.
+// has the same Kind and Inode and has grown (size > ByteOffset > 0).
 func (c *DiskTranscriptCache) GetIncremental(canonPath string, kind TranscriptKind, inode uint64, size int64) (CachedTranscriptEntry, int64, bool) {
-	if c == nil || inode == 0 {
+	if inode == 0 {
 		return CachedTranscriptEntry{}, 0, false
 	}
-	key := filepath.Clean(canonPath)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.seen[key] = true
-	e, ok := c.entries[key]
-	if !ok {
-		return CachedTranscriptEntry{}, 0, false
-	}
-	if e.Kind != kind || e.Inode != inode || e.ByteOffset <= 0 || size <= e.ByteOffset {
+	e, ok := c.lookup(canonPath, kind)
+	if !ok || e.Inode != inode || e.ByteOffset <= 0 || size <= e.ByteOffset {
 		return CachedTranscriptEntry{}, 0, false
 	}
 	return e, e.ByteOffset, true
@@ -298,13 +251,10 @@ func (c *DiskTranscriptCache) Put(canonPath string, entry CachedTranscriptEntry)
 		return
 	}
 	key := filepath.Clean(canonPath)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	entry.Path = key
-	c.seen[key] = true
-	c.entries[key] = entry
-	c.dirty = true
+	c.mu.Lock()
+	c.seen[key], c.entries[key], c.dirty = true, entry, true
+	c.mu.Unlock()
 }
 
 // NotifyParse invokes the optional onParse callback when a transcript is parsed.
@@ -322,12 +272,11 @@ func (c *DiskTranscriptCache) PruneMissingAndSave() {
 	}
 	c.mu.Lock()
 	for p := range c.entries {
-		if c.seen[p] {
-			continue
-		}
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			delete(c.entries, p)
-			c.dirty = true
+		if !c.seen[p] {
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				delete(c.entries, p)
+				c.dirty = true
+			}
 		}
 	}
 	if !c.dirty {
@@ -344,7 +293,6 @@ func (c *DiskTranscriptCache) PruneMissingAndSave() {
 	c.dirty = false
 	path := c.path
 	c.mu.Unlock()
-
 	_ = WriteCompactJSONAtomic(path, snapshot, 0o600)
 }
 
@@ -364,27 +312,20 @@ func WriteCompactJSONAtomic(path string, v any, mode os.FileMode) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+	if _, err = tmp.Write(data); err == nil {
+		if err = tmp.Chmod(mode); err == nil {
+			err = tmp.Close()
+		} else {
+			_ = tmp.Close()
 		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
+	} else {
 		_ = tmp.Close()
-		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
+	if err == nil {
+		err = os.Rename(tmpPath, path)
 	}
-	if err := tmp.Close(); err != nil {
-		return err
+	if err != nil {
+		_ = os.Remove(tmpPath)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return err
 }

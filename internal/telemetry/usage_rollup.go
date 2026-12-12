@@ -92,20 +92,12 @@ func CollectTranscriptUsage(opts UsageRollupOptions) UsageRollupResult {
 	if minCachePct <= 0 || minCachePct > 100 {
 		minCachePct = DefaultCacheHitMinPct
 	}
-
-	cache := opts.Cache
-	ownsCache := false
+	cache, ownsCache := opts.Cache, false
 	if cache == nil && strings.TrimSpace(opts.CacheDir) != "" {
-		cache = LoadDiskTranscriptCache(opts.CacheDir, opts.OnParse)
-		ownsCache = true
+		cache, ownsCache = LoadDiskTranscriptCache(opts.CacheDir, opts.OnParse), true
 	}
-
-	res := UsageRollupResult{
-		ByModel: make(map[string]*ModelUsage),
-		ByRole:  make(map[roles.Kind]*RoleUsage),
-	}
+	res := UsageRollupResult{ByModel: make(map[string]*ModelUsage), ByRole: make(map[roles.Kind]*RoleUsage)}
 	norm := NewPathNormaliser()
-
 	if strings.TrimSpace(opts.BrainDir) != "" {
 		collectAgyRollup(opts.BrainDir, normWorkdirs, opts.Since, opts.LedgerSessionsWithUsage, minCachePct, cache, norm, &res)
 	}
@@ -115,7 +107,6 @@ func CollectTranscriptUsage(opts UsageRollupOptions) UsageRollupResult {
 	if ownsCache && cache != nil {
 		cache.PruneMissingAndSave()
 	}
-
 	res.CacheHitPct = CacheHitPct(res.InputTokens, res.CachedTokens)
 	return res
 }
@@ -128,16 +119,16 @@ func (r *UsageRollupResult) addSession(s SessionUsage, turns []TranscriptTurn, a
 	r.Sessions = append(r.Sessions, s)
 	r.CacheRegressionAlert = PickWorstCacheAlert(r.CacheRegressionAlert, alert)
 
-	roleBucket := r.ByRole[s.Role]
-	if roleBucket == nil {
-		roleBucket = &RoleUsage{Role: s.Role}
-		r.ByRole[s.Role] = roleBucket
+	rb := r.ByRole[s.Role]
+	if rb == nil {
+		rb = &RoleUsage{Role: s.Role}
+		r.ByRole[s.Role] = rb
 	}
-	roleBucket.Turns += s.Turns
-	roleBucket.InputTokens += s.InputTokens
-	roleBucket.CachedTokens += s.CachedTokens
-	roleBucket.OutputTokens += s.OutputTokens
-	roleBucket.EstCostMicrosUSD += s.EstCostMicrosUSD
+	rb.Turns += s.Turns
+	rb.InputTokens += s.InputTokens
+	rb.CachedTokens += s.CachedTokens
+	rb.OutputTokens += s.OutputTokens
+	rb.EstCostMicrosUSD += s.EstCostMicrosUSD
 
 	for _, t := range turns {
 		m := t.Model
@@ -157,13 +148,6 @@ func (r *UsageRollupResult) addSession(s SessionUsage, turns []TranscriptTurn, a
 	}
 }
 
-type agySwarmMemberRef struct {
-	convID       string
-	name         string
-	rawRole      string
-	defaultModel string
-}
-
 type parsedSessionResult struct {
 	session SessionUsage
 	turns   []TranscriptTurn
@@ -171,22 +155,13 @@ type parsedSessionResult struct {
 	touched bool
 }
 
-func collectAgyRollup(
-	brainDir string,
-	normWorkdirs []string,
-	since *time.Time,
-	ledgerSessions map[string]bool,
-	minCachePct float64,
-	cache *DiskTranscriptCache,
-	norm *PathNormaliser,
-	out *UsageRollupResult,
-) {
+func collectAgyRollup(brainDir string, normWorkdirs []string, since *time.Time, ledgerSessions map[string]bool, minCachePct float64, cache *DiskTranscriptCache, norm *PathNormaliser, out *UsageRollupResult) {
 	entries, err := os.ReadDir(brainDir)
 	if err != nil {
 		return
 	}
-
 	seenConvs := make(map[string]struct{})
+	type memberRef struct{ convID, name, rawRole, defaultModel string }
 
 	// Pass 1: Swarm runs via members.json. If any member workspace or tool call
 	// touches normWorkdirs, attribute all in-window member turns to this repo.
@@ -195,8 +170,7 @@ func collectAgyRollup(
 			continue
 		}
 		coordID := entry.Name()
-		membersPath := filepath.Join(brainDir, coordID, ".system_generated", "swarm", "members.json")
-		raw, err := os.ReadFile(membersPath)
+		raw, err := os.ReadFile(filepath.Join(brainDir, coordID, ".system_generated", "swarm", "members.json"))
 		if err != nil {
 			continue
 		}
@@ -204,50 +178,29 @@ func collectAgyRollup(
 		if json.Unmarshal(raw, &mf) != nil {
 			continue
 		}
-
 		swarmTouched := false
-		var members []agySwarmMemberRef
-		hasCoord := false
+		var members []memberRef
 		memberSeen := make(map[string]struct{})
-
 		for name, m := range mf.Members {
 			convID := strings.TrimSpace(m.ConversationID)
 			if convID == "" && (name == "coordinator" || strings.EqualFold(m.Role, "coordinator")) {
 				convID = coordID
 			}
-			if convID == coordID {
-				hasCoord = true
-			}
 			if !swarmTouched && filepath.IsAbs(strings.TrimSpace(m.Workspace)) && NormPathTouchesAny(norm.Normalise(m.Workspace), normWorkdirs) {
 				swarmTouched = true
 			}
-			if convID != "" {
-				if _, ok := memberSeen[convID]; !ok {
-					memberSeen[convID] = struct{}{}
-					model := strings.TrimSpace(m.AppliedModel)
-					if model == "" {
-						model = strings.TrimSpace(m.Model)
-					}
-					members = append(members, agySwarmMemberRef{
-						convID:       convID,
-						name:         name,
-						rawRole:      m.Role,
-						defaultModel: model,
-					})
+			if _, ok := memberSeen[convID]; convID != "" && !ok {
+				memberSeen[convID] = struct{}{}
+				model := strings.TrimSpace(m.AppliedModel)
+				if model == "" {
+					model = strings.TrimSpace(m.Model)
 				}
+				members = append(members, memberRef{convID, name, m.Role, model})
 			}
 		}
-		if !hasCoord {
-			if _, ok := memberSeen[coordID]; !ok {
-				memberSeen[coordID] = struct{}{}
-				members = append(members, agySwarmMemberRef{
-					convID:  coordID,
-					name:    "coordinator",
-					rawRole: "coordinator",
-				})
-			}
+		if _, ok := memberSeen[coordID]; !ok {
+			members = append(members, memberRef{coordID, "coordinator", "coordinator", ""})
 		}
-
 		var swarmResults []parsedSessionResult
 		for _, m := range members {
 			if _, already := seenConvs[m.convID]; already {
@@ -258,14 +211,10 @@ func collectAgyRollup(
 				continue
 			}
 			tPath := filepath.Join(brainDir, m.convID, ".system_generated", "logs", "transcript.jsonl")
-			roleKind := roles.Classify(m.name, m.rawRole, "").Kind
-			parsed := parseAgySessionForRollup(tPath, m.convID, m.defaultModel, roleKind, normWorkdirs, since, minCachePct, cache, norm)
-			if parsed.touched {
-				swarmTouched = true
-			}
+			parsed := parseAgySessionForRollup(tPath, m.convID, m.defaultModel, roles.Classify(m.name, m.rawRole, "").Kind, normWorkdirs, since, minCachePct, cache, norm)
+			swarmTouched = swarmTouched || parsed.touched
 			swarmResults = append(swarmResults, parsed)
 		}
-
 		if swarmTouched {
 			for _, m := range members {
 				seenConvs[m.convID] = struct{}{}
@@ -280,81 +229,108 @@ func collectAgyRollup(
 
 	// Pass 2: Standalone agy sessions not already attributed via a swarm.
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		convID := entry.Name()
+		if !entry.IsDir() || ledgerSessions[convID] {
 			continue
 		}
-		convID := entry.Name()
-		if _, ok := seenConvs[convID]; ok || ledgerSessions[convID] {
+		if _, ok := seenConvs[convID]; ok {
 			continue
 		}
 		tPath := filepath.Join(brainDir, convID, ".system_generated", "logs", "transcript.jsonl")
-		parsed := parseAgySessionForRollup(tPath, convID, "", roles.KindCoS, normWorkdirs, since, minCachePct, cache, norm)
-		if !parsed.touched || len(parsed.turns) == 0 {
-			continue
+		if parsed := parseAgySessionForRollup(tPath, convID, "", roles.KindCoS, normWorkdirs, since, minCachePct, cache, norm); parsed.touched && len(parsed.turns) > 0 {
+			out.addSession(parsed.session, parsed.turns, parsed.alert)
 		}
-		out.addSession(parsed.session, parsed.turns, parsed.alert)
 	}
 }
 
-func parseAgySessionForRollup(
-	path, convID, defaultModel string,
-	roleKind roles.Kind,
-	normWorkdirs []string,
-	since *time.Time,
-	minCachePct float64,
-	cache *DiskTranscriptCache,
-	norm *PathNormaliser,
-) parsedSessionResult {
+func statTranscript(path string, since *time.Time) (canonPath string, mtimeNs, size int64, inode uint64, ok bool) {
 	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	if err != nil || info.IsDir() || !InWindow(info.ModTime(), since) {
+		return "", 0, 0, 0, false
+	}
+	return filepath.Clean(path), info.ModTime().UnixNano(), info.Size(), FileInode(info), true
+}
+
+func parseAgySessionForRollup(path, convID, defaultModel string, roleKind roles.Kind, normWorkdirs []string, since *time.Time, minCachePct float64, cache *DiskTranscriptCache, norm *PathNormaliser) parsedSessionResult {
+	canonPath, mtimeNs, size, inode, ok := statTranscript(path, since)
+	if !ok {
 		return parsedSessionResult{}
 	}
-	if since != nil && !since.IsZero() && info.ModTime().Before(*since) {
-		return parsedSessionResult{}
-	}
-
-	canonPath := filepath.Clean(path)
-	mtimeNs := info.ModTime().UnixNano()
-	size := info.Size()
-	inode := FileInode(info)
-
 	entry, hit := cache.Get(canonPath, KindAgy, mtimeNs, size)
 	if !hit {
-		var prevEntry CachedTranscriptEntry
-		var startOffset int64
-		if incEntry, incOffset, ok := cache.GetIncremental(canonPath, KindAgy, inode, size); ok {
-			prevEntry = incEntry
-			startOffset = incOffset
-		}
+		prevEntry, startOffset, _ := cache.GetIncremental(canonPath, KindAgy, inode, size)
 		cache.NotifyParse(canonPath)
 		sess, newOffset, err := ParseAgyTranscriptIncremental(canonPath, startOffset, nil)
 		if err != nil {
 			return parsedSessionResult{}
 		}
-		entry = mergeCachedAgyEntry(canonPath, mtimeNs, size, inode, newOffset, prevEntry, sess, norm)
+		turns := append([]CachedTranscriptTurn(nil), prevEntry.Turns...)
+		for _, t := range sess.Turns {
+			if t.Type == "PLANNER_RESPONSE" {
+				turns = append(turns, CachedTranscriptTurn{
+					TSUnixNano: unixNanoOrZero(t.CreatedAt), Model: t.Model,
+					InputTokens: t.InputTokens, CachedTokens: t.CacheReadTokens, OutputTokens: t.OutputTokens,
+				})
+			}
+		}
+		paths := append(append([]string(nil), prevEntry.Paths...), CompactedNormPaths(sess.ToolPaths, norm)...)
+		entry = CachedTranscriptEntry{
+			Path: canonPath, Kind: KindAgy, MtimeNano: mtimeNs, Size: size, Inode: inode, ByteOffset: newOffset,
+			Paths: dedupeSortedStrings(paths), Turns: turns,
+		}
 		cache.Put(canonPath, entry)
 	}
+	return buildRollupSessionResult(entry, convID, KindAgy, roleKind, defaultModel, normWorkdirs, since, minCachePct, false)
+}
 
-	var res parsedSessionResult
-	for _, p := range entry.Paths {
-		if NormPathTouchesAny(p, normWorkdirs) {
-			res.touched = true
-			break
+func collectClaudeRollup(claudeDir string, normWorkdirs []string, since *time.Time, ledgerSessions map[string]bool, minCachePct float64, cache *DiskTranscriptCache, norm *PathNormaliser, out *UsageRollupResult) {
+	for _, p := range DiscoverClaudeTranscripts(claudeDir, "", since) {
+		sessionID := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		if ledgerSessions[sessionID] {
+			continue
+		}
+		canonPath, mtimeNs, size, inode, ok := statTranscript(p, since)
+		if !ok {
+			continue
+		}
+		entry, hit := cache.Get(canonPath, KindClaude, mtimeNs, size)
+		if !hit {
+			cache.NotifyParse(canonPath)
+			sess, newOffset, err := ParseClaudeTranscriptIncremental(canonPath, 0, nil)
+			if err != nil {
+				continue
+			}
+			turns := make([]CachedTranscriptTurn, 0, len(sess.Turns))
+			for _, t := range sess.Turns {
+				turns = append(turns, CachedTranscriptTurn{
+					TSUnixNano: unixNanoOrZero(t.TS), Model: t.Model,
+					InputTokens: t.Usage.UncachedInput(), CachedTokens: t.Usage.CacheReadInputTokens, OutputTokens: t.Usage.OutputTokens,
+				})
+			}
+			entry = CachedTranscriptEntry{
+				Path: canonPath, Kind: KindClaude, MtimeNano: mtimeNs, Size: size, Inode: inode, ByteOffset: newOffset,
+				Paths: CompactedNormPaths(sess.Paths, norm), Turns: turns,
+			}
+			cache.Put(canonPath, entry)
+		}
+		if parsed := buildRollupSessionResult(entry, sessionID, KindClaude, roles.Classify(sessionID, "", "").Kind, "", normWorkdirs, since, minCachePct, true); parsed.touched && len(parsed.turns) > 0 {
+			out.addSession(parsed.session, parsed.turns, parsed.alert)
 		}
 	}
+}
 
-	su := SessionUsage{
-		SessionID: convID,
-		Backend:   KindAgy,
-		Role:      roleKind,
-		Model:     defaultModel,
+func buildRollupSessionResult(entry CachedTranscriptEntry, sessionID string, backend TranscriptKind, roleKind roles.Kind, defaultModel string, normWorkdirs []string, since *time.Time, minCachePct float64, requireTouch bool) parsedSessionResult {
+	touched := slices.ContainsFunc(entry.Paths, func(p string) bool { return NormPathTouchesAny(p, normWorkdirs) })
+	if requireTouch && !touched {
+		return parsedSessionResult{}
 	}
+	su := SessionUsage{SessionID: sessionID, Backend: backend, Role: roleKind, Model: defaultModel}
+	var turns []TranscriptTurn
 	var samples []TurnCacheSample
 	model := defaultModel
 	for _, t := range entry.Turns {
 		if model == "" && t.Model != "" {
-			model = t.Model
-			su.Model = model
+			model, su.Model = t.Model, t.Model
 		}
 		var ts time.Time
 		if t.TSUnixNano != 0 {
@@ -373,221 +349,29 @@ func parseAgySessionForRollup(
 		su.OutputTokens += t.OutputTokens
 		su.EstCostMicrosUSD += cost
 		su.Turns++
-		res.turns = append(res.turns, TranscriptTurn{
-			Timestamp:        ts,
-			Model:            turnModel,
-			InputTokens:      t.InputTokens,
-			CachedTokens:     t.CachedTokens,
-			OutputTokens:     t.OutputTokens,
-			EstCostMicrosUSD: cost,
-		})
-		samples = append(samples, TurnCacheSample{
-			Agent:           convID,
-			InputTokens:     t.InputTokens,
-			CacheReadTokens: t.CachedTokens,
-		})
-	}
-	res.session = su
-	res.alert = DetectCacheRegression(samples, convID, minCachePct)
-	return res
-}
-
-func mergeCachedAgyEntry(
-	canonPath string,
-	mtimeNs, size int64,
-	inode uint64,
-	newOffset int64,
-	prev CachedTranscriptEntry,
-	delta AgySession,
-	norm *PathNormaliser,
-) CachedTranscriptEntry {
-	turns := append([]CachedTranscriptTurn(nil), prev.Turns...)
-	for _, t := range delta.Turns {
-		if t.Type != "PLANNER_RESPONSE" {
-			continue
-		}
-		var tsNs int64
-		if !t.CreatedAt.IsZero() {
-			tsNs = t.CreatedAt.UnixNano()
-		}
-		turns = append(turns, CachedTranscriptTurn{
-			TSUnixNano:   tsNs,
-			Model:        t.Model,
-			InputTokens:  t.InputTokens,
-			CachedTokens: t.CacheReadTokens,
-			OutputTokens: t.OutputTokens,
-		})
-	}
-	combinedPaths := append([]string(nil), prev.Paths...)
-	combinedPaths = append(combinedPaths, CompactedNormPaths(delta.ToolPaths, norm)...)
-	return CachedTranscriptEntry{
-		Path:       canonPath,
-		Kind:       KindAgy,
-		MtimeNano:  mtimeNs,
-		Size:       size,
-		Inode:      inode,
-		ByteOffset: newOffset,
-		Paths:      dedupeSortedStrings(combinedPaths),
-		Turns:      turns,
-	}
-}
-
-func collectClaudeRollup(
-	claudeDir string,
-	normWorkdirs []string,
-	since *time.Time,
-	ledgerSessions map[string]bool,
-	minCachePct float64,
-	cache *DiskTranscriptCache,
-	norm *PathNormaliser,
-	out *UsageRollupResult,
-) {
-	paths := DiscoverClaudeTranscripts(claudeDir, "", since)
-	for _, p := range paths {
-		sessionID := strings.TrimSuffix(filepath.Base(p), ".jsonl")
-		if ledgerSessions[sessionID] {
-			continue
-		}
-		info, err := os.Stat(p)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		if since != nil && !since.IsZero() && info.ModTime().Before(*since) {
-			continue
-		}
-		parsed := parseClaudeSessionForRollup(p, info, sessionID, normWorkdirs, since, minCachePct, cache, norm)
-		if !parsed.touched || len(parsed.turns) == 0 {
-			continue
-		}
-		out.addSession(parsed.session, parsed.turns, parsed.alert)
-	}
-}
-
-func parseClaudeSessionForRollup(
-	path string,
-	info os.FileInfo,
-	sessionID string,
-	normWorkdirs []string,
-	since *time.Time,
-	minCachePct float64,
-	cache *DiskTranscriptCache,
-	norm *PathNormaliser,
-) parsedSessionResult {
-	canonPath := filepath.Clean(path)
-	mtimeNs := info.ModTime().UnixNano()
-	size := info.Size()
-	inode := FileInode(info)
-
-	entry, hit := cache.Get(canonPath, KindClaude, mtimeNs, size)
-	if !hit {
-		cache.NotifyParse(canonPath)
-		// Claude transcripts can update an existing streaming message.id across
-		// appended lines; if we have an incremental offset we only need to
-		// re-parse when the file changed, and ParseClaudeTranscript handles dedupe.
-		sess, newOffset, err := ParseClaudeTranscriptIncremental(canonPath, 0, nil)
-		if err != nil {
-			return parsedSessionResult{}
-		}
-		turns := make([]CachedTranscriptTurn, 0, len(sess.Turns))
-		for _, t := range sess.Turns {
-			var tsNs int64
-			if !t.TS.IsZero() {
-				tsNs = t.TS.UnixNano()
-			}
-			turns = append(turns, CachedTranscriptTurn{
-				TSUnixNano:   tsNs,
-				Model:        t.Model,
-				InputTokens:  t.Usage.UncachedInput(),
-				CachedTokens: t.Usage.CacheReadInputTokens,
-				OutputTokens: t.Usage.OutputTokens,
-			})
-		}
-		entry = CachedTranscriptEntry{
-			Path:       canonPath,
-			Kind:       KindClaude,
-			MtimeNano:  mtimeNs,
-			Size:       size,
-			Inode:      inode,
-			ByteOffset: newOffset,
-			Paths:      CompactedNormPaths(sess.Paths, norm),
-			Turns:      turns,
-		}
-		cache.Put(canonPath, entry)
-	}
-
-	touched := false
-	for _, p := range entry.Paths {
-		if NormPathTouchesAny(p, normWorkdirs) {
-			touched = true
-			break
-		}
-	}
-	if !touched {
-		return parsedSessionResult{}
-	}
-
-	su := SessionUsage{
-		SessionID: sessionID,
-		Backend:   KindClaude,
-		Role:      roles.Classify(sessionID, "", "").Kind,
-	}
-	var turns []TranscriptTurn
-	var samples []TurnCacheSample
-	for _, t := range entry.Turns {
-		if su.Model == "" && t.Model != "" {
-			su.Model = t.Model
-		}
-		var ts time.Time
-		if t.TSUnixNano != 0 {
-			ts = time.Unix(0, t.TSUnixNano).UTC()
-		}
-		if !InWindow(ts, since) {
-			continue
-		}
-		cost := EstimateCostMicrosUSD(t.Model, t.InputTokens, t.CachedTokens, t.OutputTokens)
-		su.InputTokens += t.InputTokens
-		su.CachedTokens += t.CachedTokens
-		su.OutputTokens += t.OutputTokens
-		su.EstCostMicrosUSD += cost
-		su.Turns++
 		turns = append(turns, TranscriptTurn{
-			Timestamp:        ts,
-			Model:            t.Model,
-			InputTokens:      t.InputTokens,
-			CachedTokens:     t.CachedTokens,
-			OutputTokens:     t.OutputTokens,
-			EstCostMicrosUSD: cost,
+			Timestamp: ts, Model: turnModel, InputTokens: t.InputTokens,
+			CachedTokens: t.CachedTokens, OutputTokens: t.OutputTokens, EstCostMicrosUSD: cost,
 		})
-		samples = append(samples, TurnCacheSample{
-			Agent:           sessionID,
-			InputTokens:     t.InputTokens,
-			CacheReadTokens: t.CachedTokens,
-		})
+		samples = append(samples, TurnCacheSample{Agent: sessionID, InputTokens: t.InputTokens, CacheReadTokens: t.CachedTokens})
 	}
-	return parsedSessionResult{
-		session: su,
-		turns:   turns,
-		alert:   DetectCacheRegression(samples, sessionID, minCachePct),
-		touched: true,
+	return parsedSessionResult{session: su, turns: turns, alert: DetectCacheRegression(samples, sessionID, minCachePct), touched: touched}
+}
+
+func unixNanoOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
 	}
+	return t.UnixNano()
 }
 
 func dedupeSortedStrings(in []string) []string {
-	if len(in) <= 1 {
-		return in
-	}
-	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		if s == "" {
-			continue
+		if s != "" {
+			out = append(out, s)
 		}
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
 	}
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }

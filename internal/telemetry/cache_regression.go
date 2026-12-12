@@ -47,22 +47,17 @@ func ResolveCacheHitMinPct(getenv func(string) string) float64 {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	raw := strings.TrimSpace(getenv(EnvCacheHitMinPct))
-	if raw == "" {
-		return DefaultCacheHitMinPct
+	if v, err := strconv.ParseFloat(strings.TrimSpace(getenv(EnvCacheHitMinPct)), 64); err == nil && v > 0 && v <= 100 {
+		return v
 	}
-	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil || v <= 0 || v > 100 {
-		return DefaultCacheHitMinPct
-	}
-	return v
+	return DefaultCacheHitMinPct
 }
 
 // AppendTurnCacheSample appends a sample while keeping the slice bounded.
 func AppendTurnCacheSample(samples []TurnCacheSample, s TurnCacheSample) []TurnCacheSample {
 	samples = append(samples, s)
 	if len(samples) > maxStoredTurnCacheSamples {
-		samples = append([]TurnCacheSample(nil), samples[len(samples)-maxStoredTurnCacheSamples:]...)
+		return append([]TurnCacheSample(nil), samples[len(samples)-maxStoredTurnCacheSamples:]...)
 	}
 	return samples
 }
@@ -74,44 +69,32 @@ func DetectCacheRegression(turns []TurnCacheSample, agent string, minPct float64
 	if minPct <= 0 || minPct > 100 {
 		minPct = DefaultCacheHitMinPct
 	}
-
 	valid := make([]TurnCacheSample, 0, len(turns))
 	for _, t := range turns {
-		if t.InputTokens+t.CacheReadTokens < cacheRegressionMinTurnTokens {
-			continue
+		if t.InputTokens+t.CacheReadTokens >= cacheRegressionMinTurnTokens {
+			valid = append(valid, t)
 		}
-		valid = append(valid, t)
 	}
 	if len(valid) < cacheRegressionMinTurns {
 		return nil
 	}
-
 	var baseIn, baseCached int64
 	for _, t := range valid[:len(valid)-1] {
 		baseIn += t.InputTokens
 		baseCached += t.CacheReadTokens
 	}
 	baseTotal := baseIn + baseCached
-	if baseTotal <= 0 {
+	last := valid[len(valid)-1]
+	recentTotal := last.InputTokens + last.CacheReadTokens
+	if baseTotal <= 0 || recentTotal <= 0 {
 		return nil
 	}
 	baselinePct := float64(baseCached) * 100.0 / float64(baseTotal)
-	if baselinePct < cacheRegressionBaselineMinPct {
-		return nil
-	}
-
-	last := valid[len(valid)-1]
-	recentTotal := last.InputTokens + last.CacheReadTokens
-	if recentTotal <= 0 {
-		return nil
-	}
 	recentPct := float64(last.CacheReadTokens) * 100.0 / float64(recentTotal)
 	dropPct := baselinePct - recentPct
-
-	if recentPct >= minPct && dropPct < cacheRegressionDropMinPP {
+	if baselinePct < cacheRegressionBaselineMinPct || (recentPct >= minPct && dropPct < cacheRegressionDropMinPP) {
 		return nil
 	}
-
 	if agent == "" {
 		agent = last.Agent
 	}
@@ -124,27 +107,15 @@ func DetectCacheRegression(turns []TurnCacheSample, agent string, minPct float64
 	default:
 		reason = fmt.Sprintf("cache hit dropped %.1fpp (%.1f%% -> %.1f%%)", dropPct, baselinePct, recentPct)
 	}
-
 	return &CacheRegressionAlert{
-		Agent:           agent,
-		BaselinePct:     baselinePct,
-		RecentPct:       recentPct,
-		DropPct:         dropPct,
-		MinThresholdPct: minPct,
-		TurnsEvaluated:  len(valid),
-		Reason:          reason,
+		Agent: agent, BaselinePct: baselinePct, RecentPct: recentPct, DropPct: dropPct,
+		MinThresholdPct: minPct, TurnsEvaluated: len(valid), Reason: reason,
 	}
 }
 
 // PickWorstCacheAlert returns whichever alert has the larger DropPct.
 func PickWorstCacheAlert(a, b *CacheRegressionAlert) *CacheRegressionAlert {
-	if a == nil {
-		return b
-	}
-	if b == nil {
-		return a
-	}
-	if b.DropPct > a.DropPct {
+	if a == nil || (b != nil && b.DropPct > a.DropPct) {
 		return b
 	}
 	return a
