@@ -15,6 +15,7 @@ import (
 )
 
 func TestCollectTranscriptUsage_AgyAndClaudeAndDedup(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-24 * time.Hour)
 
@@ -270,6 +271,7 @@ func TestCollectTranscriptUsage_AgyAndClaudeAndDedup(t *testing.T) {
 }
 
 func TestCollectAgyTranscriptUsage_Scale1000DirsFast(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	since := now.Add(-7 * 24 * time.Hour)
 	oldMtime := now.Add(-30 * 24 * time.Hour)
@@ -308,6 +310,7 @@ func TestCollectAgyTranscriptUsage_Scale1000DirsFast(t *testing.T) {
 }
 
 func TestCollectStats_CacheRegressionAlert(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	brainDir := t.TempDir()
 	workdir := t.TempDir()

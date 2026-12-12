@@ -62,6 +62,7 @@ func runSessionStartHookForTest(t *testing.T, payload string, env map[string]str
 }
 
 func TestNextCTORosterName(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -82,6 +83,7 @@ func TestNextCTORosterName(t *testing.T) {
 }
 
 func TestCTORotationWorkingHook_ThresholdsAndDedupe(t *testing.T) {
+	t.Parallel()
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
 	var ctoCtx int64 = 90_000
@@ -133,6 +135,7 @@ func TestCTORotationWorkingHook_ThresholdsAndDedupe(t *testing.T) {
 }
 
 func TestCTORotationWorkingHook_EpicBoundaryDispatch(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
@@ -210,6 +213,7 @@ func TestCTORotationWorkingHook_EpicBoundaryDispatch(t *testing.T) {
 }
 
 func TestCTORotation_FlightdeckEnvAndEnvPrecedence(t *testing.T) {
+	t.Parallel()
 	repoDir := t.TempDir()
 	envFile := filepath.Join(repoDir, "bsq.env")
 	if err := os.WriteFile(envFile, []byte("BSQ_CTO_WARN_CTX=100000\nBSQ_CTO_ROTATE_CTX=140000\n"), 0o644); err != nil {
@@ -260,6 +264,7 @@ func TestCTORotation_FlightdeckEnvAndEnvPrecedence(t *testing.T) {
 }
 
 func TestCTORotation_SessionStartHook(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
@@ -294,6 +299,7 @@ func TestCTORotation_SessionStartHook(t *testing.T) {
 }
 
 func TestCTORotation_IgnoresKilledAndChiefAndSupportsClaudeBackend(t *testing.T) {
+	t.Parallel()
 	claudeCalled := false
 	deps := hookDeps{
 		hooksDir:  t.TempDir(),

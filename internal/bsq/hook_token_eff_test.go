@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionStart_ImmutableFirstPrefixOrdering(t *testing.T) {
+	t.Parallel()
 	repo := setupRepomapFixtureRepo(t)
 	orgDir := filepath.Join(t.TempDir(), "org-pack")
 	writeTestAcornCartridge(t, orgDir, "order-acorn", `{
@@ -263,6 +264,7 @@ func TestSessionStart_SuppressesCoSDirectivesForSwarmWorkers(t *testing.T) {
 }
 
 func TestWorkingHook_SingleScanBrainPerInvocation(t *testing.T) {
+	t.Parallel()
 	hooksDir := t.TempDir()
 	boardsDir := t.TempDir()
 	workdir := t.TempDir()
