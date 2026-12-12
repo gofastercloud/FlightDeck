@@ -1,7 +1,6 @@
 package bsq
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -28,19 +27,14 @@ const (
 	CleanupDeferReasonPrimaryWorktree   = "primary_worktree"
 	CleanupDeferReasonActiveSignedLease = "active_signed_lease"
 
-	// WorktreeLeaseVersion is the current schema version for signed worktree leases.
-	WorktreeLeaseVersion = 1
-	// WorktreeLeaseRelPath is the worktree-relative path to the signed worktree lease.
+	WorktreeLeaseVersion    = 1
 	WorktreeLeaseRelPath    = ".bsq/worktree-lease.json"
 	DefaultWorktreeLeaseTTL = 2 * time.Hour
 
-	// EnvCleanupThreshold configures the worktree/branch count threshold that
-	// triggers an automatic cleanup sweep.
 	EnvCleanupThreshold     = "BSQ_CLEANUP_THRESHOLD"
 	DefaultCleanupThreshold = 20
 )
 
-// RemoteBranchDeleteResult describes the outcome of deleting a remote GitHub branch.
 type RemoteBranchDeleteResult struct {
 	Owner          string `json:"owner"`
 	Repo           string `json:"repo"`
@@ -49,21 +43,11 @@ type RemoteBranchDeleteResult struct {
 	AlreadyDeleted bool   `json:"already_deleted"`
 }
 
-// GitWorktreeInfo describes a single worktree entry parsed from `git worktree list --porcelain`.
 type GitWorktreeInfo struct {
-	Path      string
-	Head      string
-	Branch    string
-	RawBranch string
-	Bare      bool
-	Detached  bool
-	Prunable  bool
-	Locked    bool
-	Primary   bool
+	Path, Head, Branch, RawBranch            string
+	Bare, Detached, Prunable, Locked, Primary bool
 }
 
-// CleanupLedgerPayload is the structured JSON payload emitted for BRANCH_DELETED,
-// WORKTREE_CLEANED, and CLEANUP_DEFERRED ledger events.
 type CleanupLedgerPayload struct {
 	Branch         string `json:"branch"`
 	WorktreePath   string `json:"worktree_path,omitempty"`
@@ -75,36 +59,17 @@ type CleanupLedgerPayload struct {
 	AlreadyDeleted bool   `json:"already_deleted,omitempty"`
 }
 
-// PostMergeCleanupOptions configures mechanical post-merge remote branch,
-// local worktree, port-lease, and local branch cleanup.
 type PostMergeCleanupOptions struct {
-	Workdir       string
-	CallerWorkdir string
-	Branch        string
-	DefaultBranch string
-	Owner         string
-	Repo          string
-	PRNumber      int
-	Session       string
-	Pane          string
-	TaskID        string
-	LedgerDir     string
-	GrantKeyPath  string
-
-	GHClient             *GHClient
-	DeleteRemoteBranchFn func(ctx context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error)
-	ReapWorktreeLeaseFn  func(worktreePath string) error
-	Getenv               func(string) string
-	Now                  func() time.Time
-
-	// SkipRemote skips remote branch deletion (used during local-only sweeps).
-	SkipRemote bool
-	// SkipDuplicateDeferEvent suppresses writing a duplicate CLEANUP_DEFERRED
-	// event when a worktree remains deferred during a sweep.
-	SkipDuplicateDeferEvent bool
+	Workdir, CallerWorkdir, Branch, DefaultBranch, Owner, Repo, Session, Pane, TaskID, LedgerDir, GrantKeyPath string
+	PRNumber                                                                                                   int
+	GHClient                                                                                                   *GHClient
+	DeleteRemoteBranchFn                                                                                       func(ctx context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error)
+	ReapWorktreeLeaseFn                                                                                        func(worktreePath string) error
+	Getenv                                                                                                     func(string) string
+	Now                                                                                                        func() time.Time
+	SkipRemote, SkipDuplicateDeferEvent                                                                        bool
 }
 
-// PostMergeCleanupResult summarises the actions taken by CleanupMergedBranch.
 type PostMergeCleanupResult struct {
 	Branch               string `json:"branch"`
 	WorktreePath         string `json:"worktree_path,omitempty"`
@@ -116,7 +81,6 @@ type PostMergeCleanupResult struct {
 	DeferReason          string `json:"defer_reason,omitempty"`
 }
 
-// SweepDeferredResult summarises an opportunistic sweep of previously deferred cleanups.
 type SweepDeferredResult struct {
 	Checked  int                      `json:"checked"`
 	Cleaned  int                      `json:"cleaned"`
@@ -132,8 +96,7 @@ func normalizeBranchName(branch string) string {
 	return strings.TrimSpace(trimmed)
 }
 
-// IsProtectedBranch reports whether branch is empty, HEAD, main, master,
-// or matches defaultBranch (case-insensitive, trimmed, and stripping refs/heads/).
+// IsProtectedBranch reports whether branch is empty, HEAD, main, master, or defaultBranch.
 func IsProtectedBranch(branch, defaultBranch string) bool {
 	norm := strings.ToLower(normalizeBranchName(branch))
 	switch norm {
@@ -141,10 +104,7 @@ func IsProtectedBranch(branch, defaultBranch string) bool {
 		return true
 	}
 	normDefault := strings.ToLower(normalizeBranchName(defaultBranch))
-	if normDefault != "" && norm == normDefault {
-		return true
-	}
-	return false
+	return normDefault != "" && norm == normDefault
 }
 
 func escapeBranchRefPath(branch string) string {
@@ -155,16 +115,11 @@ func escapeBranchRefPath(branch string) string {
 	return strings.Join(parts, "/")
 }
 
-// DeleteRemoteBranch deletes refs/heads/<branch> via the GitHub REST API.
-// Protected branches are unconditionally rejected before any HTTP call.
-// HTTP 404 Not Found and 422 "Reference does not exist" are treated idempotently
-// as AlreadyDeleted: true with a nil error.
 func (c *GHClient) DeleteRemoteBranch(ctx context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error) {
 	return DeleteRemoteBranch(ctx, c, owner, repo, branch, "")
 }
 
-// DeleteRemoteBranch deletes refs/heads/<branch> via client, enforcing IsProtectedBranch
-// against defaultBranch before issuing the HTTP DELETE request.
+// DeleteRemoteBranch deletes refs/heads/<branch> via client, enforcing IsProtectedBranch.
 func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, branch, defaultBranch string) (RemoteBranchDeleteResult, error) {
 	normBranch := normalizeBranchName(branch)
 	if IsProtectedBranch(normBranch, defaultBranch) {
@@ -182,20 +137,13 @@ func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, bran
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	tok, err := client.tokens.Token(ctx)
 	if err != nil {
 		return RemoteBranchDeleteResult{}, fmt.Errorf("acquire GitHub token: %w", err)
 	}
-
-	path := fmt.Sprintf(
-		"/repos/%s/%s/git/refs/heads/%s",
-		url.PathEscape(strings.TrimSpace(owner)),
-		url.PathEscape(strings.TrimSpace(repo)),
-		escapeBranchRefPath(normBranch),
-	)
-	endpoint := client.baseURL + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
+	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s",
+		url.PathEscape(strings.TrimSpace(owner)), url.PathEscape(strings.TrimSpace(repo)), escapeBranchRefPath(normBranch))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, client.baseURL+path, nil)
 	if err != nil {
 		return RemoteBranchDeleteResult{}, fmt.Errorf("build GitHub HTTP request: %w", err)
 	}
@@ -209,46 +157,30 @@ func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, bran
 		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s: %w", path, err)
 	}
 	defer resp.Body.Close()
-
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
 	if err != nil {
 		return RemoteBranchDeleteResult{}, fmt.Errorf("read GitHub API response (DELETE %s): %w", path, err)
 	}
-
-	res := RemoteBranchDeleteResult{
-		Owner:  strings.TrimSpace(owner),
-		Repo:   strings.TrimSpace(repo),
-		Branch: normBranch,
-	}
-
+	res := RemoteBranchDeleteResult{Owner: strings.TrimSpace(owner), Repo: strings.TrimSpace(repo), Branch: normBranch}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		res.Deleted = true
 		return res, nil
 	}
-
 	msg := extractGHAPIErrorMessage(respBytes)
-	if resp.StatusCode == http.StatusNotFound {
+	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(msg), "reference does not exist")) {
 		res.AlreadyDeleted = true
 		return res, nil
 	}
-	if resp.StatusCode == http.StatusUnprocessableEntity &&
-		strings.Contains(strings.ToLower(msg), "reference does not exist") {
-		res.AlreadyDeleted = true
-		return res, nil
-	}
-
 	if msg == "" {
 		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d", path, resp.StatusCode)
 	}
 	return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d: %s", path, resp.StatusCode, msg)
 }
 
-// ParseGitWorktreePorcelain parses `git worktree list --porcelain` output into
-// structured GitWorktreeInfo entries, marking the first entry as Primary.
+// ParseGitWorktreePorcelain parses `git worktree list --porcelain` output.
 func ParseGitWorktreePorcelain(output string) []GitWorktreeInfo {
 	var worktrees []GitWorktreeInfo
 	var cur *GitWorktreeInfo
-
 	flush := func() {
 		if cur != nil && cur.Path != "" {
 			cur.Primary = len(worktrees) == 0
@@ -256,9 +188,7 @@ func ParseGitWorktreePorcelain(output string) []GitWorktreeInfo {
 		}
 		cur = nil
 	}
-
-	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
-	for _, rawLine := range lines {
+	for _, rawLine := range strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			flush()
@@ -273,9 +203,8 @@ func ParseGitWorktreePorcelain(output string) []GitWorktreeInfo {
 		case strings.HasPrefix(line, "HEAD "):
 			cur.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
 		case strings.HasPrefix(line, "branch "):
-			rawBranch := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
-			cur.RawBranch = rawBranch
-			cur.Branch = normalizeBranchName(rawBranch)
+			cur.RawBranch = strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			cur.Branch = normalizeBranchName(cur.RawBranch)
 		case line == "bare":
 			cur.Bare = true
 		case line == "detached":
@@ -290,67 +219,53 @@ func ParseGitWorktreePorcelain(output string) []GitWorktreeInfo {
 	return worktrees
 }
 
-// CleanupMergedBranch performs mechanical post-merge cleanup for a confirmed
-// merged branch: protected-branch guard, remote branch deletion, safe local
-// worktree inspection/reaping/removal, local branch deletion, and structured
-// ledger event emission.
+func resolveOwnerRepo(owner, repo, workdir string) (string, string) {
+	owner, repo = strings.TrimSpace(owner), strings.TrimSpace(repo)
+	if (owner == "" || repo == "") && strings.TrimSpace(workdir) != "" {
+		if ro, rr, err := ResolveGitHubRepo(workdir); err == nil {
+			owner = firstNonEmpty(owner, ro)
+			repo = firstNonEmpty(repo, rr)
+		}
+	}
+	return owner, repo
+}
+
+// CleanupMergedBranch performs mechanical post-merge cleanup for a confirmed merged branch.
 func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (PostMergeCleanupResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	branch := normalizeBranchName(opts.Branch)
 	if IsProtectedBranch(branch, opts.DefaultBranch) {
 		return PostMergeCleanupResult{}, fmt.Errorf("refusing post-merge cleanup for protected branch %q", opts.Branch)
 	}
-
-	res := PostMergeCleanupResult{
-		Branch: branch,
-	}
-
-	owner := strings.TrimSpace(opts.Owner)
-	repo := strings.TrimSpace(opts.Repo)
-	if (owner == "" || repo == "") && strings.TrimSpace(opts.Workdir) != "" {
-		if resolvedOwner, resolvedRepo, err := ResolveGitHubRepo(opts.Workdir); err == nil {
-			if owner == "" {
-				owner = resolvedOwner
-			}
-			if repo == "" {
-				repo = resolvedRepo
-			}
-		}
-	}
+	res := PostMergeCleanupResult{Branch: branch}
+	owner, repo := resolveOwnerRepo(opts.Owner, opts.Repo, opts.Workdir)
 
 	if !opts.SkipRemote {
-		switch {
-		case opts.DeleteRemoteBranchFn != nil:
-			remoteRes, err := opts.DeleteRemoteBranchFn(ctx, owner, repo, branch)
-			if err != nil {
-				return res, err
-			}
-			res.RemoteDeleted = remoteRes.Deleted
-			res.RemoteAlreadyDeleted = remoteRes.AlreadyDeleted
-		case opts.GHClient != nil && owner != "" && repo != "":
-			remoteRes, err := DeleteRemoteBranch(ctx, opts.GHClient, owner, repo, branch, opts.DefaultBranch)
-			if err != nil {
-				return res, err
-			}
-			res.RemoteDeleted = remoteRes.Deleted
-			res.RemoteAlreadyDeleted = remoteRes.AlreadyDeleted
+		var remoteRes RemoteBranchDeleteResult
+		var err error
+		if opts.DeleteRemoteBranchFn != nil {
+			remoteRes, err = opts.DeleteRemoteBranchFn(ctx, owner, repo, branch)
+		} else if opts.GHClient != nil && owner != "" && repo != "" {
+			remoteRes, err = DeleteRemoteBranch(ctx, opts.GHClient, owner, repo, branch, opts.DefaultBranch)
 		}
+		if err != nil {
+			return res, err
+		}
+		res.RemoteDeleted, res.RemoteAlreadyDeleted = remoteRes.Deleted, remoteRes.AlreadyDeleted
 	}
 
+	emitBranchDeleted := func() {
+		appendCleanupLedgerEventBestEffort(opts, ledger.EventBranchDeleted, CleanupLedgerPayload{
+			Branch: branch, WorktreePath: res.WorktreePath, PRNumber: opts.PRNumber,
+			Owner: owner, Repo: repo, RemoteDeleted: res.RemoteDeleted, AlreadyDeleted: res.RemoteAlreadyDeleted,
+		})
+	}
 	workdir := strings.TrimSpace(opts.Workdir)
 	if workdir == "" {
 		if res.RemoteDeleted {
-			appendCleanupLedgerEventBestEffort(opts, ledger.EventBranchDeleted, CleanupLedgerPayload{
-				Branch:         branch,
-				PRNumber:       opts.PRNumber,
-				Owner:          owner,
-				Repo:           repo,
-				RemoteDeleted:  res.RemoteDeleted,
-				AlreadyDeleted: res.RemoteAlreadyDeleted,
-			})
+			emitBranchDeleted()
 		}
 		return res, nil
 	}
@@ -359,142 +274,56 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 	if err != nil {
 		return res, err
 	}
-
 	callerWorkdir := strings.TrimSpace(opts.CallerWorkdir)
 	if callerWorkdir == "" {
-		if wd, wdErr := os.Getwd(); wdErr == nil {
-			callerWorkdir = wd
-		}
+		callerWorkdir, _ = os.Getwd()
 	}
 	canonCaller := canonicalPath(callerWorkdir)
-
-	var matching []GitWorktreeInfo
-	for _, wt := range worktrees {
-		if wt.Branch == branch {
-			matching = append(matching, wt)
-		}
+	reapFn := opts.ReapWorktreeLeaseFn
+	if reapFn == nil {
+		reapFn = func(wtPath string) error { return defaultReapWorktreeLease(wtPath, opts.Getenv) }
 	}
 
-	if len(matching) == 0 {
-		exists, err := gitLocalBranchExists(ctx, workdir, branch)
-		if err != nil {
-			return res, err
-		}
-		if exists {
-			if err := deleteMergedLocalBranch(ctx, workdir, branch, opts.DefaultBranch); err != nil {
-				return res, err
-			}
-			res.LocalBranchDeleted = true
-		}
-		if res.LocalBranchDeleted || res.RemoteDeleted {
-			appendCleanupLedgerEventBestEffort(opts, ledger.EventBranchDeleted, CleanupLedgerPayload{
-				Branch:         branch,
-				PRNumber:       opts.PRNumber,
-				Owner:          owner,
-				Repo:           repo,
-				RemoteDeleted:  res.RemoteDeleted,
-				AlreadyDeleted: res.RemoteAlreadyDeleted,
+	deferCleanup := func(wtPath, reason string) (PostMergeCleanupResult, error) {
+		res.Deferred, res.DeferReason = true, reason
+		if !opts.SkipDuplicateDeferEvent {
+			appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
+				Branch: branch, WorktreePath: wtPath, PRNumber: opts.PRNumber, Reason: reason, Owner: owner, Repo: repo,
 			})
 		}
 		return res, nil
 	}
 
-	reapFn := opts.ReapWorktreeLeaseFn
-	if reapFn == nil {
-		reapFn = func(wtPath string) error {
-			return defaultReapWorktreeLease(wtPath, opts.Getenv)
+	for _, wt := range worktrees {
+		if wt.Branch != branch {
+			continue
 		}
-	}
-
-	for _, wt := range matching {
 		res.WorktreePath = wt.Path
 		if wt.Primary {
-			res.Deferred = true
-			res.DeferReason = CleanupDeferReasonPrimaryWorktree
-			if !opts.SkipDuplicateDeferEvent {
-				appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
-					Branch:       branch,
-					WorktreePath: wt.Path,
-					PRNumber:     opts.PRNumber,
-					Reason:       CleanupDeferReasonPrimaryWorktree,
-					Owner:        owner,
-					Repo:         repo,
-				})
-			}
-			return res, nil
+			return deferCleanup(wt.Path, CleanupDeferReasonPrimaryWorktree)
 		}
-
-		canonWT := canonicalPath(wt.Path)
-		if canonCaller != "" && canonWT != "" && (canonCaller == canonWT || isSubpath(canonCaller, canonWT)) {
-			res.Deferred = true
-			res.DeferReason = CleanupDeferReasonActiveWorkdir
-			if !opts.SkipDuplicateDeferEvent {
-				appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
-					Branch:       branch,
-					WorktreePath: wt.Path,
-					PRNumber:     opts.PRNumber,
-					Reason:       CleanupDeferReasonActiveWorkdir,
-					Owner:        owner,
-					Repo:         repo,
-				})
-			}
-			return res, nil
+		if canonWT := canonicalPath(wt.Path); canonCaller != "" && canonWT != "" && (canonCaller == canonWT || isSubpath(canonCaller, canonWT)) {
+			return deferCleanup(wt.Path, CleanupDeferReasonActiveWorkdir)
 		}
-
 		if hasActiveSignedWorktreeLease(wt.Path, opts) {
-			res.Deferred = true
-			res.DeferReason = CleanupDeferReasonActiveSignedLease
-			if !opts.SkipDuplicateDeferEvent {
-				appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
-					Branch:       branch,
-					WorktreePath: wt.Path,
-					PRNumber:     opts.PRNumber,
-					Reason:       CleanupDeferReasonActiveSignedLease,
-					Owner:        owner,
-					Repo:         repo,
-				})
-			}
-			return res, nil
+			return deferCleanup(wt.Path, CleanupDeferReasonActiveSignedLease)
 		}
-
-		dirty, err := isGitWorktreeDirty(ctx, wt.Path)
-		if err != nil || dirty {
-			res.Deferred = true
-			res.DeferReason = CleanupDeferReasonDirtyWorktree
-			if !opts.SkipDuplicateDeferEvent {
-				appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
-					Branch:       branch,
-					WorktreePath: wt.Path,
-					PRNumber:     opts.PRNumber,
-					Reason:       CleanupDeferReasonDirtyWorktree,
-					Owner:        owner,
-					Repo:         repo,
-				})
-			}
-			return res, nil
+		if dirty, err := isGitWorktreeDirty(ctx, wt.Path); err != nil || dirty {
+			return deferCleanup(wt.Path, CleanupDeferReasonDirtyWorktree)
 		}
-
 		if err := reapFn(wt.Path); err != nil {
 			return res, fmt.Errorf("reap port lease for %q: %w", wt.Path, err)
 		}
-
-		if err := runGitSimple(ctx, workdir, "worktree", "remove", wt.Path); err != nil {
+		if _, err := runGitOutput(ctx, workdir, "worktree", "remove", wt.Path); err != nil {
 			return res, fmt.Errorf("git worktree remove %q: %w", wt.Path, err)
 		}
 		res.WorktreeRemoved = true
-
-		if err := runGitSimple(ctx, workdir, "worktree", "prune"); err != nil {
+		if _, err := runGitOutput(ctx, workdir, "worktree", "prune"); err != nil {
 			return res, fmt.Errorf("git worktree prune: %w", err)
 		}
-
 		appendCleanupLedgerEventBestEffort(opts, ledger.EventWorktreeCleaned, CleanupLedgerPayload{
-			Branch:         branch,
-			WorktreePath:   wt.Path,
-			PRNumber:       opts.PRNumber,
-			Owner:          owner,
-			Repo:           repo,
-			RemoteDeleted:  res.RemoteDeleted,
-			AlreadyDeleted: res.RemoteAlreadyDeleted,
+			Branch: branch, WorktreePath: wt.Path, PRNumber: opts.PRNumber,
+			Owner: owner, Repo: repo, RemoteDeleted: res.RemoteDeleted, AlreadyDeleted: res.RemoteAlreadyDeleted,
 		})
 	}
 
@@ -507,28 +336,18 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 			return res, err
 		}
 		res.LocalBranchDeleted = true
-		appendCleanupLedgerEventBestEffort(opts, ledger.EventBranchDeleted, CleanupLedgerPayload{
-			Branch:         branch,
-			WorktreePath:   res.WorktreePath,
-			PRNumber:       opts.PRNumber,
-			Owner:          owner,
-			Repo:           repo,
-			RemoteDeleted:  res.RemoteDeleted,
-			AlreadyDeleted: res.RemoteAlreadyDeleted,
-		})
+		emitBranchDeleted()
+	} else if res.RemoteDeleted && res.WorktreePath == "" {
+		emitBranchDeleted()
 	}
-
 	return res, nil
 }
 
-// SweepDeferredCleanups reads previously emitted CLEANUP_DEFERRED ledger events
-// that have not yet been resolved by WORKTREE_CLEANED or BRANCH_DELETED, and
-// re-runs safe local cleanup on each pending target.
+// SweepDeferredCleanups reads unresolved CLEANUP_DEFERRED events and re-runs safe local cleanup.
 func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (SweepDeferredResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	ledgerDir := resolveCleanupLedgerDir(opts)
 	if ledgerDir == "" {
 		return SweepDeferredResult{}, nil
@@ -536,7 +355,6 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 	if _, err := os.Stat(filepath.Join(ledgerDir, "ledger.jsonl")); errors.Is(err, os.ErrNotExist) {
 		return SweepDeferredResult{}, nil
 	}
-
 	store, _, err := ledger.Open(ledger.Options{
 		Dir:          ledgerDir,
 		Fsync:        ledger.ParseFsyncPolicy(ResolveStringConfig("", opts.Workdir, EnvLedgerFsync, DefaultLedgerFsync, opts.Getenv)),
@@ -552,17 +370,11 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 		return SweepDeferredResult{}, fmt.Errorf("read ledger %q: %w", ledgerDir, readErr)
 	}
 
-	type deferredTarget struct {
-		key     string
-		payload CleanupLedgerPayload
-	}
 	pending := make(map[string]CleanupLedgerPayload)
 	var order []string
-
 	makeKey := func(branch, wtPath string) string {
 		return normalizeBranchName(branch) + "\x00" + filepath.Clean(strings.TrimSpace(wtPath))
 	}
-
 	for _, ev := range events {
 		var p CleanupLedgerPayload
 		if len(ev.Payload) > 0 {
@@ -573,7 +385,6 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 			continue
 		}
 		p.Branch = normBranch
-
 		switch ev.Type {
 		case ledger.EventCleanupDeferred:
 			k := makeKey(normBranch, p.WorktreePath)
@@ -582,8 +393,7 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 			}
 			pending[k] = p
 		case ledger.EventWorktreeCleaned:
-			k := makeKey(normBranch, p.WorktreePath)
-			delete(pending, k)
+			delete(pending, makeKey(normBranch, p.WorktreePath))
 		case ledger.EventBranchDeleted:
 			for k, item := range pending {
 				if item.Branch == normBranch && (p.WorktreePath == "" || filepath.Clean(item.WorktreePath) == filepath.Clean(p.WorktreePath)) {
@@ -593,33 +403,21 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 		}
 	}
 
-	targets := make([]deferredTarget, 0, len(pending))
-	for _, k := range order {
-		if p, ok := pending[k]; ok {
-			targets = append(targets, deferredTarget{key: k, payload: p})
-		}
-	}
-
 	var sweepRes SweepDeferredResult
-	for _, t := range targets {
-		if IsProtectedBranch(t.payload.Branch, opts.DefaultBranch) {
+	for _, k := range order {
+		p, ok := pending[k]
+		if !ok || IsProtectedBranch(p.Branch, opts.DefaultBranch) {
 			continue
 		}
 		sweepRes.Checked++
 		itemOpts := opts
-		itemOpts.Branch = t.payload.Branch
-		if itemOpts.Owner == "" {
-			itemOpts.Owner = t.payload.Owner
-		}
-		if itemOpts.Repo == "" {
-			itemOpts.Repo = t.payload.Repo
-		}
+		itemOpts.Branch = p.Branch
+		itemOpts.Owner = firstNonEmpty(itemOpts.Owner, p.Owner)
+		itemOpts.Repo = firstNonEmpty(itemOpts.Repo, p.Repo)
 		if itemOpts.PRNumber == 0 {
-			itemOpts.PRNumber = t.payload.PRNumber
+			itemOpts.PRNumber = p.PRNumber
 		}
-		itemOpts.SkipRemote = true
-		itemOpts.SkipDuplicateDeferEvent = true
-
+		itemOpts.SkipRemote, itemOpts.SkipDuplicateDeferEvent = true, true
 		res, err := CleanupMergedBranch(ctx, itemOpts)
 		if err != nil {
 			return sweepRes, err
@@ -631,32 +429,28 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 			sweepRes.Cleaned++
 		}
 	}
-
 	return sweepRes, nil
 }
 
 func listGitWorktrees(ctx context.Context, workdir string) ([]GitWorktreeInfo, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", workdir, "worktree", "list", "--porcelain")
-	out, err := cmd.CombinedOutput()
+	out, err := runGitOutput(ctx, workdir, "worktree", "list", "--porcelain")
 	if err != nil {
-		return nil, fmt.Errorf("git worktree list --porcelain: %w (%s)", err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("git worktree list --porcelain: %w", err)
 	}
-	return ParseGitWorktreePorcelain(string(out)), nil
+	return ParseGitWorktreePorcelain(out), nil
 }
 
 func isGitWorktreeDirty(ctx context.Context, worktreePath string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "status", "--porcelain")
-	out, err := cmd.CombinedOutput()
+	out, err := runGitOutput(ctx, worktreePath, "status", "--porcelain")
 	if err != nil {
 		return true, fmt.Errorf("git status --porcelain in %q: %w", worktreePath, err)
 	}
-	return len(bytes.TrimSpace(out)) > 0, nil
+	return strings.TrimSpace(out) != "", nil
 }
 
 func gitLocalBranchExists(ctx context.Context, workdir, branch string) (bool, error) {
 	ref := "refs/heads/" + normalizeBranchName(branch)
-	cmd := exec.CommandContext(ctx, "git", "-C", workdir, "show-ref", "--verify", "--quiet", ref)
-	err := cmd.Run()
+	err := exec.CommandContext(ctx, "git", "-C", workdir, "show-ref", "--verify", "--quiet", ref).Run()
 	if err == nil {
 		return true, nil
 	}
@@ -667,24 +461,13 @@ func gitLocalBranchExists(ctx context.Context, workdir, branch string) (bool, er
 	return false, fmt.Errorf("git show-ref %q: %w", ref, err)
 }
 
-// deleteMergedLocalBranch deletes a local branch after a confirmed merge and
-// protected-branch check. Squash-merged branches do not share commit ancestry
-// with the base branch, so `git branch -d` rejects them; `-D` is used here
-// exclusively after IsProtectedBranch and worktree cleanliness checks pass.
 func deleteMergedLocalBranch(ctx context.Context, workdir, branch, defaultBranch string) error {
 	norm := normalizeBranchName(branch)
 	if IsProtectedBranch(norm, defaultBranch) {
 		return fmt.Errorf("refusing to delete protected local branch %q", branch)
 	}
-	return runGitSimple(ctx, workdir, "branch", "-D", norm)
-}
-
-func runGitSimple(ctx context.Context, workdir string, args ...string) error {
-	fullArgs := append([]string{"-C", workdir}, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	if _, err := runGitOutput(ctx, workdir, "branch", "-D", norm); err != nil {
+		return fmt.Errorf("git branch -D %s: %w", norm, err)
 	}
 	return nil
 }
@@ -694,20 +477,13 @@ func defaultReapWorktreeLease(worktreePath string, getenv func(string) string) e
 	if canonTarget == "" {
 		return nil
 	}
-	leaseOpts := PortLeaseOptions{Getenv: getenv}
-	leases, err := ListPortLeases(leaseOpts)
+	leases, err := ListPortLeases(PortLeaseOptions{Getenv: getenv})
 	if err != nil {
 		return err
 	}
 	for _, l := range leases {
-		if l.WorktreePath == "" {
-			continue
-		}
-		if canonicalPath(l.WorktreePath) == canonTarget {
-			if _, reapErr := ReapAndReleaseLease(PortLeaseOptions{
-				Getenv:       getenv,
-				WorktreePath: l.WorktreePath,
-			}, l, nil); reapErr != nil {
+		if l.WorktreePath != "" && canonicalPath(l.WorktreePath) == canonTarget {
+			if _, reapErr := ReapAndReleaseLease(PortLeaseOptions{Getenv: getenv, WorktreePath: l.WorktreePath}, l, nil); reapErr != nil {
 				return reapErr
 			}
 		}
@@ -735,21 +511,15 @@ func isSubpath(child, parent string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	if rel == "." || rel == ".." {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func resolveCleanupLedgerDir(opts PostMergeCleanupOptions) string {
-	if strings.TrimSpace(opts.LedgerDir) != "" {
-		return strings.TrimSpace(opts.LedgerDir)
+	if d := strings.TrimSpace(opts.LedgerDir); d != "" {
+		return d
 	}
-	if strings.TrimSpace(opts.Workdir) != "" {
-		return ResolveLedgerDir(opts.Workdir)
+	if w := strings.TrimSpace(opts.Workdir); w != "" {
+		return ResolveLedgerDir(w)
 	}
 	return ""
 }
@@ -759,39 +529,10 @@ func appendCleanupLedgerEventBestEffort(opts PostMergeCleanupOptions, evType led
 	if ledgerDir == "" {
 		return
 	}
-	if info, err := os.Stat(ledgerDir); err != nil || !info.IsDir() {
-		if err := os.MkdirAll(ledgerDir, 0o750); err != nil {
-			return
-		}
-	}
-	fsyncPolicy := ledger.ParseFsyncPolicy(ResolveStringConfig("", opts.Workdir, EnvLedgerFsync, DefaultLedgerFsync, opts.Getenv))
-	compactEvery := int(ResolveInt64Config(0, opts.Workdir, EnvLedgerCompactEvery, DefaultLedgerCompactEvery, opts.Getenv))
-	store, _, err := ledger.Open(ledger.Options{
-		Dir:          ledgerDir,
-		Fsync:        fsyncPolicy,
-		CompactEvery: compactEvery,
-		Now:          opts.Now,
-	})
-	if err != nil {
-		return
-	}
-	defer func() { _ = store.Close() }()
-
-	rawPayload, err := json.Marshal(payload)
-	if err != nil {
-		rawPayload = []byte("{}")
-	}
-	_, _ = store.Append(ledger.Envelope{
-		Type:    evType,
-		Session: opts.Session,
-		Pane:    opts.Pane,
-		TaskID:  opts.TaskID,
-		Payload: rawPayload,
-	})
+	appendGateLedgerEventBestEffort(opts.Workdir, ledgerDir, 0o750, false, opts.Getenv, opts.Now, evType, opts.Session, opts.Pane, opts.TaskID, payload)
 }
 
-// WorktreeLease binds a worktree path, holder, session, and branch to an
-// HMAC-SHA256 signature using the host grant signing key.
+// WorktreeLease binds a worktree path, holder, session, and branch to an HMAC-SHA256 signature.
 type WorktreeLease struct {
 	Version      int    `json:"version"`
 	WorktreePath string `json:"worktree_path"`
@@ -803,21 +544,15 @@ type WorktreeLease struct {
 	Signature    string `json:"signature"`
 }
 
-// WorktreeLeaseOptions configures signed worktree lease issuance, verification, and listing.
 type WorktreeLeaseOptions struct {
-	Workdir      string
-	GrantKeyPath string
-	Getenv       func(string) string
-	Now          func() time.Time
+	Workdir, GrantKeyPath string
+	Getenv                func(string) string
+	Now                   func() time.Time
 }
 
-// WorktreeLeaseRequest specifies parameters for IssueWorktreeLease.
 type WorktreeLeaseRequest struct {
-	WorktreePath string
-	Holder       string
-	Session      string
-	Branch       string
-	TTL          time.Duration
+	WorktreePath, Holder, Session, Branch string
+	TTL                                   time.Duration
 }
 
 func (o WorktreeLeaseOptions) now() time.Time {
@@ -827,13 +562,9 @@ func (o WorktreeLeaseOptions) now() time.Time {
 	return time.Now().UTC()
 }
 
-func canonicalWorktreeLeasePayload(lease WorktreeLease) ([]byte, error) {
-	lease.Signature = ""
-	return json.Marshal(lease)
-}
-
 func computeWorktreeLeaseMAC(key []byte, lease WorktreeLease) (string, error) {
-	payload, err := canonicalWorktreeLeasePayload(lease)
+	lease.Signature = ""
+	payload, err := json.Marshal(lease)
 	if err != nil {
 		return "", fmt.Errorf("marshal worktree lease payload: %w", err)
 	}
@@ -842,8 +573,7 @@ func computeWorktreeLeaseMAC(key []byte, lease WorktreeLease) (string, error) {
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// IssueWorktreeLease creates and persists an HMAC-SHA256 signed WorktreeLease
-// inside the target worktree (.bsq/worktree-lease.json) using the host grant key.
+// IssueWorktreeLease creates and persists an HMAC-SHA256 signed WorktreeLease.
 func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (WorktreeLease, error) {
 	canonWT := canonicalPath(req.WorktreePath)
 	if canonWT == "" {
@@ -857,22 +587,16 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 	if ttl <= 0 {
 		ttl = DefaultWorktreeLeaseTTL
 	}
-
 	keyPath := ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
 	key, err := LoadOrCreateGrantKey(keyPath)
 	if err != nil {
 		return WorktreeLease{}, fmt.Errorf("load grant key for worktree lease: %w", err)
 	}
-
 	now := opts.now()
 	lease := WorktreeLease{
-		Version:      WorktreeLeaseVersion,
-		WorktreePath: canonWT,
-		Holder:       holder,
-		Session:      strings.TrimSpace(req.Session),
-		Branch:       normalizeBranchName(req.Branch),
-		IssuedAt:     now.Format(time.RFC3339),
-		ExpiresAt:    now.Add(ttl).Format(time.RFC3339),
+		Version: WorktreeLeaseVersion, WorktreePath: canonWT, Holder: holder,
+		Session: strings.TrimSpace(req.Session), Branch: normalizeBranchName(req.Branch),
+		IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(ttl).Format(time.RFC3339),
 	}
 	sig, err := computeWorktreeLeaseMAC(key, lease)
 	if err != nil {
@@ -880,18 +604,11 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 	}
 	lease.Signature = sig
 
-	encoded, err := json.MarshalIndent(lease, "", "  ")
-	if err != nil {
-		return WorktreeLease{}, fmt.Errorf("marshal worktree lease: %w", err)
-	}
-	encoded = append(encoded, '\n')
-
 	leasePath := filepath.Join(canonWT, WorktreeLeaseRelPath)
-	leaseDir := filepath.Dir(leasePath)
-	if err := os.MkdirAll(leaseDir, 0o700); err != nil {
-		return WorktreeLease{}, fmt.Errorf("create worktree lease dir %q: %w", leaseDir, err)
+	if err := os.MkdirAll(filepath.Dir(leasePath), 0o700); err != nil {
+		return WorktreeLease{}, fmt.Errorf("create worktree lease dir %q: %w", filepath.Dir(leasePath), err)
 	}
-	if err := WriteFileAtomic(leasePath, encoded, 0o600); err != nil {
+	if err := WriteJSONAtomic(leasePath, lease, 0o600); err != nil {
 		return WorktreeLease{}, fmt.Errorf("install worktree lease %q: %w", leasePath, err)
 	}
 	if err := EnsureGitInfoExcludeOptional(canonWT, WorktreeLeaseRelPath); err != nil {
@@ -900,8 +617,7 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 	return lease, nil
 }
 
-// VerifyWorktreeLease validates the lease schema, expiry against now, and
-// HMAC-SHA256 signature using the host grant key.
+// VerifyWorktreeLease validates the lease schema, expiry against now, and HMAC-SHA256 signature.
 func VerifyWorktreeLease(opts WorktreeLeaseOptions, lease WorktreeLease, now time.Time) error {
 	if lease.Version != WorktreeLeaseVersion {
 		return fmt.Errorf("unsupported worktree lease version %d", lease.Version)
@@ -932,7 +648,6 @@ func VerifyWorktreeLease(opts WorktreeLeaseOptions, lease WorktreeLease, now tim
 	if err != nil {
 		return fmt.Errorf("decode worktree lease signature: %w", err)
 	}
-
 	keyPath := ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
 	key, err := os.ReadFile(keyPath)
 	if err != nil {
@@ -970,8 +685,7 @@ func readSignedWorktreeLease(worktreePath string) (WorktreeLease, bool, error) {
 	if canonWT == "" {
 		return WorktreeLease{}, false, nil
 	}
-	p := filepath.Join(canonWT, WorktreeLeaseRelPath)
-	data, err := os.ReadFile(p)
+	data, err := os.ReadFile(filepath.Join(canonWT, WorktreeLeaseRelPath))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return WorktreeLease{}, false, nil
@@ -985,8 +699,15 @@ func readSignedWorktreeLease(worktreePath string) (WorktreeLease, bool, error) {
 	return lease, true, nil
 }
 
-// ListActiveWorktreeLeases inspects all git worktrees in opts.Workdir and returns
-// those holding a valid, unexpired signed WorktreeLease.
+func verifyWorktreeLeaseAt(opts WorktreeLeaseOptions, wtPath string, now time.Time) (WorktreeLease, bool) {
+	lease, ok, err := readSignedWorktreeLease(wtPath)
+	if err != nil || !ok || canonicalPath(lease.WorktreePath) != canonicalPath(wtPath) {
+		return WorktreeLease{}, false
+	}
+	return lease, VerifyWorktreeLease(opts, lease, now) == nil
+}
+
+// ListActiveWorktreeLeases inspects all git worktrees in opts.Workdir and returns valid active leases.
 func ListActiveWorktreeLeases(opts WorktreeLeaseOptions, now time.Time) ([]WorktreeLease, error) {
 	if strings.TrimSpace(opts.Workdir) == "" {
 		return nil, nil
@@ -1000,52 +721,29 @@ func ListActiveWorktreeLeases(opts WorktreeLeaseOptions, now time.Time) ([]Workt
 	}
 	var active []WorktreeLease
 	for _, wt := range worktrees {
-		lease, ok, err := readSignedWorktreeLease(wt.Path)
-		if err != nil || !ok {
-			continue
+		if lease, ok := verifyWorktreeLeaseAt(opts, wt.Path, now); ok {
+			active = append(active, lease)
 		}
-		if canonicalPath(lease.WorktreePath) != canonicalPath(wt.Path) {
-			continue
-		}
-		if err := VerifyWorktreeLease(opts, lease, now); err != nil {
-			continue
-		}
-		active = append(active, lease)
 	}
 	return active, nil
 }
 
 func hasActiveSignedWorktreeLease(worktreePath string, opts PostMergeCleanupOptions) bool {
-	lease, ok, err := readSignedWorktreeLease(worktreePath)
-	if err != nil || !ok {
-		return false
-	}
-	if canonicalPath(lease.WorktreePath) != canonicalPath(worktreePath) {
-		return false
-	}
-	leaseOpts := WorktreeLeaseOptions{
-		Workdir:      opts.Workdir,
-		GrantKeyPath: opts.GrantKeyPath,
-		Getenv:       opts.Getenv,
-		Now:          opts.Now,
-	}
-	now := leaseOpts.now()
-	return VerifyWorktreeLease(leaseOpts, lease, now) == nil
+	leaseOpts := WorktreeLeaseOptions{Workdir: opts.Workdir, GrantKeyPath: opts.GrantKeyPath, Getenv: opts.Getenv, Now: opts.Now}
+	_, ok := verifyWorktreeLeaseAt(leaseOpts, worktreePath, leaseOpts.now())
+	return ok
 }
 
-// ResolveCleanupThreshold resolves the worktree/branch count threshold from
-// BSQ_CLEANUP_THRESHOLD -> bsq.env/.bsq.env -> DefaultCleanupThreshold (20).
+// ResolveCleanupThreshold resolves the worktree/branch count threshold.
 func ResolveCleanupThreshold(workdir string, getenv func(string) string) int {
-	val := int(ResolveInt64Config(0, workdir, EnvCleanupThreshold, DefaultCleanupThreshold, getenv))
-	if val <= 0 {
-		return DefaultCleanupThreshold
+	if val := int(ResolveInt64Config(0, workdir, EnvCleanupThreshold, DefaultCleanupThreshold, getenv)); val > 0 {
+		return val
 	}
-	return val
+	return DefaultCleanupThreshold
 }
 
-// CountWorktreesAndBranches returns the current number of git worktrees and
-// local branches in repoDir.
-func CountWorktreesAndBranches(repoDir string) (worktrees int, localBranches int, err error) {
+// CountWorktreesAndBranches returns the current number of git worktrees and local branches in repoDir.
+func CountWorktreesAndBranches(repoDir string) (int, int, error) {
 	dir := strings.TrimSpace(repoDir)
 	if dir == "" {
 		return 0, 0, errors.New("repoDir is required")
@@ -1054,13 +752,12 @@ func CountWorktreesAndBranches(repoDir string) (worktrees int, localBranches int
 	if err != nil {
 		return 0, 0, err
 	}
-	cmd := exec.Command("git", "-C", dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
-	out, err := cmd.CombinedOutput()
+	out, err := runGitOutput(context.Background(), dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
 	if err != nil {
-		return 0, 0, fmt.Errorf("git for-each-ref refs/heads: %w (%s)", err, strings.TrimSpace(string(out)))
+		return 0, 0, fmt.Errorf("git for-each-ref refs/heads: %w", err)
 	}
 	branchCount := 0
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if strings.TrimSpace(line) != "" {
 			branchCount++
 		}
@@ -1068,8 +765,6 @@ func CountWorktreesAndBranches(repoDir string) (worktrees int, localBranches int
 	return len(wts), branchCount, nil
 }
 
-// CleanupThresholdPayload is the structured JSON payload emitted for
-// CLEANUP_THRESHOLD_EXCEEDED ledger events.
 type CleanupThresholdPayload struct {
 	Worktrees     int    `json:"worktrees"`
 	LocalBranches int    `json:"local_branches"`
@@ -1078,7 +773,6 @@ type CleanupThresholdPayload struct {
 	Repo          string `json:"repo,omitempty"`
 }
 
-// ThresholdSweepResult summarises EvaluateAndSweepThreshold execution.
 type ThresholdSweepResult struct {
 	Worktrees     int                      `json:"worktrees"`
 	LocalBranches int                      `json:"local_branches"`
@@ -1088,10 +782,7 @@ type ThresholdSweepResult struct {
 	MergedCleaned []PostMergeCleanupResult `json:"merged_cleaned,omitempty"`
 }
 
-// EvaluateAndSweepThreshold checks current worktree and local branch counts
-// against ResolveCleanupThreshold. When either count meets or exceeds the
-// threshold, it emits CLEANUP_THRESHOLD_EXCEEDED to the ledger and sweeps
-// unleased, clean, merged worktrees and branches.
+// EvaluateAndSweepThreshold checks worktree and local branch counts against ResolveCleanupThreshold.
 func EvaluateAndSweepThreshold(ctx context.Context, opts PostMergeCleanupOptions) (ThresholdSweepResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1102,36 +793,16 @@ func EvaluateAndSweepThreshold(ctx context.Context, opts PostMergeCleanupOptions
 	}
 	threshold := ResolveCleanupThreshold(opts.Workdir, opts.Getenv)
 	res := ThresholdSweepResult{
-		Worktrees:     wtCount,
-		LocalBranches: branchCount,
-		Threshold:     threshold,
-		Exceeded:      wtCount >= threshold || branchCount >= threshold,
+		Worktrees: wtCount, LocalBranches: branchCount, Threshold: threshold,
+		Exceeded: wtCount >= threshold || branchCount >= threshold,
 	}
 	if !res.Exceeded {
 		return res, nil
 	}
-
-	owner := strings.TrimSpace(opts.Owner)
-	repo := strings.TrimSpace(opts.Repo)
-	if (owner == "" || repo == "") && strings.TrimSpace(opts.Workdir) != "" {
-		if ro, rr, rErr := ResolveGitHubRepo(opts.Workdir); rErr == nil {
-			if owner == "" {
-				owner = ro
-			}
-			if repo == "" {
-				repo = rr
-			}
-		}
-	}
-
+	owner, repo := resolveOwnerRepo(opts.Owner, opts.Repo, opts.Workdir)
 	appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupThresholdExceeded, CleanupThresholdPayload{
-		Worktrees:     wtCount,
-		LocalBranches: branchCount,
-		Threshold:     threshold,
-		Owner:         owner,
-		Repo:          repo,
+		Worktrees: wtCount, LocalBranches: branchCount, Threshold: threshold, Owner: owner, Repo: repo,
 	})
-
 	sweepRes, err := SweepDeferredCleanups(ctx, opts)
 	if err != nil {
 		return res, err
@@ -1144,18 +815,14 @@ func EvaluateAndSweepThreshold(ctx context.Context, opts PostMergeCleanupOptions
 			seenBranches[r.Branch] = true
 		}
 	}
-
-	mergedBranches, err := listMergedLocalBranches(ctx, opts.Workdir, opts.DefaultBranch)
-	if err == nil {
+	if mergedBranches, err := listMergedLocalBranches(ctx, opts.Workdir, opts.DefaultBranch); err == nil {
 		for _, b := range mergedBranches {
 			if seenBranches[b] || IsProtectedBranch(b, opts.DefaultBranch) {
 				continue
 			}
 			seenBranches[b] = true
 			itemOpts := opts
-			itemOpts.Branch = b
-			itemOpts.SkipRemote = true
-			itemOpts.SkipDuplicateDeferEvent = true
+			itemOpts.Branch, itemOpts.SkipRemote, itemOpts.SkipDuplicateDeferEvent = b, true, true
 			cRes, cErr := CleanupMergedBranch(ctx, itemOpts)
 			if cErr != nil {
 				return res, cErr
@@ -1163,7 +830,6 @@ func EvaluateAndSweepThreshold(ctx context.Context, opts PostMergeCleanupOptions
 			res.MergedCleaned = append(res.MergedCleaned, cRes)
 		}
 	}
-
 	return res, nil
 }
 
@@ -1180,15 +846,13 @@ func listMergedLocalBranches(ctx context.Context, workdir, defaultBranch string)
 	if base == "" {
 		base = "HEAD"
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", workdir, "branch", "--merged", base, "--format=%(refname:short)")
-	out, err := cmd.CombinedOutput()
+	out, err := runGitOutput(ctx, workdir, "branch", "--merged", base, "--format=%(refname:short)")
 	if err != nil {
 		return nil, fmt.Errorf("git branch --merged %s: %w", base, err)
 	}
 	var branches []string
-	for _, line := range strings.Split(string(out), "\n") {
-		b := normalizeBranchName(line)
-		if b != "" {
+	for _, line := range strings.Split(out, "\n") {
+		if b := normalizeBranchName(line); b != "" {
 			branches = append(branches, b)
 		}
 	}

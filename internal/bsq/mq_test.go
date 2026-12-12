@@ -108,6 +108,7 @@ func (f *fakeGHRunner) MergePR(_ context.Context, _ string, opts MQGHMergeOption
 }
 
 func TestMQResolveConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	envFile := strings.Join([]string{
 		"BSQ_MQ_BATCH_SIZE=6",
@@ -533,6 +534,7 @@ func TestMQRealGitSpeculativeBatchAndCleanup(t *testing.T) {
 }
 
 func TestMQBisectBatch(t *testing.T) {
+	t.Parallel()
 	mkItems := func(nums ...int) []MQItem {
 		out := make([]MQItem, len(nums))
 		for i, n := range nums {
@@ -849,6 +851,7 @@ func TestMQLandingTrailersCIGreenAndStaleVerdict(t *testing.T) {
 }
 
 func TestMQFormatEjectionMessage(t *testing.T) {
+	t.Parallel()
 	item := MQItem{
 		PRNumber:      55,
 		TaskID:        "task-55",
@@ -876,6 +879,7 @@ func TestMQFormatEjectionMessage(t *testing.T) {
 }
 
 func TestMQJSONTagsMatchRFC001(t *testing.T) {
+	t.Parallel()
 	data, err := json.Marshal(MQStore{
 		SchemaVersion: MQSchemaVersion,
 		BaseBranch:    "main",
@@ -1104,6 +1108,7 @@ func TestRunMQ_YOLOSuppressesHumanApprovalAndEscalation(t *testing.T) {
 }
 
 func TestBuildGHMergeArgs_ApprovedByTrailer(t *testing.T) {
+	t.Parallel()
 	// Empty ApprovedBy preserves exact existing behaviour.
 	baseArgs := BuildGHMergeArgs(MQGHMergeOptions{
 		PRNumber: 12,

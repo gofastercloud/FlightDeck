@@ -16,6 +16,7 @@ import (
 )
 
 func TestIsProtectedBranch(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		branch        string
 		defaultBranch string
@@ -47,6 +48,7 @@ func TestIsProtectedBranch(t *testing.T) {
 }
 
 func TestParseGitWorktreePorcelain(t *testing.T) {
+	t.Parallel()
 	raw := `worktree /repo/main
 HEAD 1111111111111111111111111111111111111111
 branch refs/heads/main
@@ -220,6 +222,7 @@ func readLedgerEvents(t *testing.T, ledgerDir string) []ledger.Envelope {
 }
 
 func TestCleanupMergedBranch_CleanWorktreeAndPortLease(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	wtPath := filepath.Join(t.TempDir(), "wt-clean")
 	branch := "feat/clean-wt"
@@ -316,6 +319,7 @@ func TestCleanupMergedBranch_CleanWorktreeAndPortLease(t *testing.T) {
 }
 
 func TestCleanupMergedBranch_DirtyWorktreeDeferred(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		fileName string
@@ -367,6 +371,7 @@ func TestCleanupMergedBranch_DirtyWorktreeDeferred(t *testing.T) {
 }
 
 func TestCleanupMergedBranch_ActiveCallerAndPrimaryGuards(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	wtPath := filepath.Join(t.TempDir(), "wt-active")
 	branch := "feat/active-wt"
@@ -425,6 +430,7 @@ func TestCleanupMergedBranch_ActiveCallerAndPrimaryGuards(t *testing.T) {
 }
 
 func TestSweepDeferredCleanups(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	wtPath := filepath.Join(t.TempDir(), "wt-sweep")
 	branch := "feat/sweep-me"
@@ -517,6 +523,7 @@ func TestSweepDeferredCleanups(t *testing.T) {
 }
 
 func TestWorktreeLease_IssueVerifyTamperExpiryRelease(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	wtPath := filepath.Join(t.TempDir(), "wt-leased")
 	branch := "feat/leased"
@@ -614,6 +621,7 @@ func TestWorktreeLease_IssueVerifyTamperExpiryRelease(t *testing.T) {
 }
 
 func TestResolveCleanupThresholdAndEvaluateSweep(t *testing.T) {
+	t.Parallel()
 	if got := ResolveCleanupThreshold("", func(string) string { return "" }); got != DefaultCleanupThreshold {
 		t.Fatalf("default threshold = %d, want %d", got, DefaultCleanupThreshold)
 	}

@@ -16,6 +16,7 @@ type apiCall struct {
 }
 
 func TestRunReviewToggleLifecycle(t *testing.T) {
+	t.Parallel()
 	var calls []apiCall
 	layerState := "" // "", "visible", "minimized"
 
@@ -173,6 +174,7 @@ func TestRunReviewToggleLifecycle(t *testing.T) {
 }
 
 func TestRunReviewModes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		opts      ReviewOptions
@@ -328,6 +330,7 @@ func TestRunReviewFallsBackToRexBlock(t *testing.T) {
 }
 
 func TestBuildReviewCommand_CriticAndMQModes(t *testing.T) {
+	t.Parallel()
 	lookPath := func(string) (string, error) { return "", errors.New("not found") }
 
 	// MQ mode
@@ -445,6 +448,7 @@ func TestBuildReviewCommand_CriticAndMQModes(t *testing.T) {
 }
 
 func TestFindReviewTarget_MatchesCriticAndMQ(t *testing.T) {
+	t.Parallel()
 	for _, lbl := range []string{"review:critic", "review:mq"} {
 		view := rexViewResponse{
 			ActiveWindowID: "win-1",

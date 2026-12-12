@@ -33,19 +33,17 @@ type PRMetadata struct {
 func (m PRMetadata) EffectiveChangedFiles() []string {
 	seen := make(map[string]bool, len(m.ChangedFiles)+len(m.Files))
 	var out []string
-	for _, p := range m.ChangedFiles {
-		trimmed := strings.TrimSpace(p)
-		if trimmed != "" && !seen[trimmed] {
+	add := func(raw string) {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" && !seen[trimmed] {
 			seen[trimmed] = true
 			out = append(out, trimmed)
 		}
 	}
+	for _, p := range m.ChangedFiles {
+		add(p)
+	}
 	for _, f := range m.Files {
-		trimmed := strings.TrimSpace(f.Path)
-		if trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
-			out = append(out, trimmed)
-		}
+		add(f.Path)
 	}
 	return out
 }
@@ -61,59 +59,49 @@ type BounceAttempt struct {
 
 // VerifyAndLandOptions configures RunVerifyAndLand.
 type VerifyAndLandOptions struct {
-	Workdir        string
-	PRNumber       int
-	TaskID         string
-	MaxBounces     int
-	MergePolicy    MergePolicy
-	Format         string // "yaml" (default) or "json"
-	DryRun         bool
-	YOLO           bool
-	Session        string
-	ApprovedBy     string
-	Contract       *AcceptanceContract
-	VerifyCommands []string
-	Getenv         func(string) string
-	Now            func() time.Time
-	ViewPR         func(ctx context.Context, workdir string, prNumber int) (PRMetadata, error)
-	RunCritic      func(ctx context.Context, opts CriticRunOptions) (CriticRunResult, error)
-	OnBounce       func(ctx context.Context, attempt BounceAttempt) (newHeadSHA string, err error)
-	Git            MQGitRunner
-	GH             MQGHRunner
-	CheckRunner    func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
-	CleanupOptions *PostMergeCleanupOptions
-	VisualMode     string
-	VisualCommand  string
-	VisualURL      string
-	VisualOutDir   string
-	RunVisualGate  func(ctx context.Context, opts VisualGateOptions) (VisualGateResult, error)
+	Workdir, TaskID, Format, Session, ApprovedBy, VisualMode, VisualCommand, VisualURL, VisualOutDir string
+	PRNumber, MaxBounces                                                                             int
+	MergePolicy                                                                                      MergePolicy
+	DryRun, YOLO                                                                                     bool
+	Contract                                                                                         *AcceptanceContract
+	VerifyCommands                                                                                   []string
+	Getenv                                                                                           func(string) string
+	Now                                                                                              func() time.Time
+	ViewPR                                                                                           func(ctx context.Context, workdir string, prNumber int) (PRMetadata, error)
+	RunCritic                                                                                        func(ctx context.Context, opts CriticRunOptions) (CriticRunResult, error)
+	OnBounce                                                                                         func(ctx context.Context, attempt BounceAttempt) (newHeadSHA string, err error)
+	Git                                                                                              MQGitRunner
+	GH                                                                                               MQGHRunner
+	CheckRunner                                                                                      func(ctx context.Context, commands []string, opts CheckRunOptions) ([]CheckRunResult, bool)
+	CleanupOptions                                                                                   *PostMergeCleanupOptions
+	RunVisualGate                                                                                    func(ctx context.Context, opts VisualGateOptions) (VisualGateResult, error)
 }
 
 // VerifyAndLandReceipt is the concise, deterministic outcome emitted by `bsq verify-and-land`.
 type VerifyAndLandReceipt struct {
-	PR              int                     `json:"pr" yaml:"pr"`
-	HeadSHA         string                  `json:"head_sha" yaml:"head_sha"`
-	Status          string                  `json:"status" yaml:"status"`
-	Stage           string                  `json:"stage" yaml:"stage"`
-	CriticVerdict   string                  `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
-	Bounces         int                     `json:"bounces" yaml:"bounces"`
-	BounceHistory   []BounceAttempt         `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
-	Advisories      int                     `json:"advisories" yaml:"advisories"`
-	MQStatus        string                  `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
-	CIStatus        string                  `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
-	Merged          bool                    `json:"merged" yaml:"merged"`
-	EscalationCard  string                  `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
-	Error           string                  `json:"error,omitempty" yaml:"error,omitempty"`
-	Cleanup         *PostMergeCleanupResult `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
-	Sweep           *SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
-	ThresholdSweep  *ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
-	CleanupWarnings []string                `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
-	VisualStatus    string                  `json:"visual_status,omitempty" yaml:"visual_status,omitempty"`
-	VisualBlocking  []string                `json:"visual_blocking,omitempty" yaml:"visual_blocking,omitempty"`
-	VisualAdvisories []string               `json:"visual_advisories,omitempty" yaml:"visual_advisories,omitempty"`
-	VisualArtifacts []string                `json:"visual_artifacts,omitempty" yaml:"visual_artifacts,omitempty"`
-	VisualSkipped   bool                    `json:"visual_skipped,omitempty" yaml:"visual_skipped,omitempty"`
-	VisualSkipReason string                 `json:"visual_skip_reason,omitempty" yaml:"visual_skip_reason,omitempty"`
+	PR               int                     `json:"pr" yaml:"pr"`
+	HeadSHA          string                  `json:"head_sha" yaml:"head_sha"`
+	Status           string                  `json:"status" yaml:"status"`
+	Stage            string                  `json:"stage" yaml:"stage"`
+	CriticVerdict    string                  `json:"critic_verdict,omitempty" yaml:"critic_verdict,omitempty"`
+	Bounces          int                     `json:"bounces" yaml:"bounces"`
+	BounceHistory    []BounceAttempt         `json:"bounce_history,omitempty" yaml:"bounce_history,omitempty"`
+	Advisories       int                     `json:"advisories" yaml:"advisories"`
+	MQStatus         string                  `json:"mq_status,omitempty" yaml:"mq_status,omitempty"`
+	CIStatus         string                  `json:"ci_status,omitempty" yaml:"ci_status,omitempty"`
+	Merged           bool                    `json:"merged" yaml:"merged"`
+	EscalationCard   string                  `json:"escalation_card,omitempty" yaml:"escalation_card,omitempty"`
+	Error            string                  `json:"error,omitempty" yaml:"error,omitempty"`
+	Cleanup          *PostMergeCleanupResult `json:"cleanup,omitempty" yaml:"cleanup,omitempty"`
+	Sweep            *SweepDeferredResult    `json:"sweep,omitempty" yaml:"sweep,omitempty"`
+	ThresholdSweep   *ThresholdSweepResult   `json:"threshold_sweep,omitempty" yaml:"threshold_sweep,omitempty"`
+	CleanupWarnings  []string                `json:"cleanup_warnings,omitempty" yaml:"cleanup_warnings,omitempty"`
+	VisualStatus     string                  `json:"visual_status,omitempty" yaml:"visual_status,omitempty"`
+	VisualBlocking   []string                `json:"visual_blocking,omitempty" yaml:"visual_blocking,omitempty"`
+	VisualAdvisories []string                `json:"visual_advisories,omitempty" yaml:"visual_advisories,omitempty"`
+	VisualArtifacts  []string                `json:"visual_artifacts,omitempty" yaml:"visual_artifacts,omitempty"`
+	VisualSkipped    bool                    `json:"visual_skipped,omitempty" yaml:"visual_skipped,omitempty"`
+	VisualSkipReason string                  `json:"visual_skip_reason,omitempty" yaml:"visual_skip_reason,omitempty"`
 }
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
@@ -132,21 +120,13 @@ func DefaultViewPRMetadata(ctx context.Context, workdir string, prNumber int) (P
 	return meta, nil
 }
 
-type dryRunGHRunner struct {
-	inner MQGHRunner
-}
+type dryRunGHRunner struct{ inner MQGHRunner }
 
-func (d dryRunGHRunner) CommentPR(context.Context, string, int, string) error {
-	return nil
-}
-
+func (dryRunGHRunner) CommentPR(context.Context, string, int, string) error { return nil }
 func (d dryRunGHRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
 	return d.inner.CheckPR(ctx, workdir, prNumber)
 }
-
-func (d dryRunGHRunner) MergePR(context.Context, string, MQGHMergeOptions) error {
-	return nil
-}
+func (dryRunGHRunner) MergePR(context.Context, string, MQGHMergeOptions) error { return nil }
 
 // RunVerifyAndLand executes the bounded Critic bounce loop, enqueues passing PRs
 // into the bisecting Merge Queue, verifies GitHub CI checks, and either lands
@@ -156,20 +136,16 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	receipt := VerifyAndLandReceipt{
-		PR:     opts.PRNumber,
-		Status: "failed",
-		Stage:  "preflight",
+	receipt := VerifyAndLandReceipt{PR: opts.PRNumber, Status: "failed", Stage: "preflight"}
+	fail := func(msg string) (VerifyAndLandReceipt, error) {
+		receipt.Error = msg
+		return receipt, errors.New(msg)
 	}
 	if opts.PRNumber <= 0 {
-		receipt.Error = fmt.Sprintf("invalid PR number %d: must be > 0", opts.PRNumber)
-		return receipt, errors.New(receipt.Error)
+		return fail(fmt.Sprintf("invalid PR number %d: must be > 0", opts.PRNumber))
 	}
 
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
+	workdir := firstNonEmpty(strings.TrimSpace(opts.Workdir), ".")
 	getenv := opts.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -178,17 +154,12 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-
 	maxBounces := int(ResolveVerifyLandMaxBounces(int64(opts.MaxBounces), workdir, getenv))
 	if maxBounces <= 0 {
 		maxBounces = int(DefaultVerifyLandMaxBounces)
 	}
 
-	policyInput := strings.TrimSpace(string(opts.MergePolicy))
-	if policyInput == "" {
-		policyInput = LookupEnv(getenv, "BSQ_MERGE_POLICY")
-	}
-	mergePolicy, err := resolveMergePolicyFromValue(policyInput)
+	mergePolicy, err := resolveMergePolicyFromValue(firstNonEmpty(strings.TrimSpace(string(opts.MergePolicy)), LookupEnv(getenv, "BSQ_MERGE_POLICY")))
 	if err != nil {
 		receipt.Error = err.Error()
 		return receipt, err
@@ -224,177 +195,116 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	}
 	headSHA := strings.TrimSpace(meta.HeadRefOid)
 	if headSHA == "" {
-		receipt.Error = fmt.Sprintf("PR #%d has empty headRefOid", opts.PRNumber)
-		return receipt, errors.New(receipt.Error)
+		return fail(fmt.Sprintf("PR #%d has empty headRefOid", opts.PRNumber))
 	}
 	receipt.HeadSHA = headSHA
-
-	stateUpper := strings.ToUpper(strings.TrimSpace(meta.State))
-	if stateUpper == "MERGED" || stateUpper == "CLOSED" {
-		receipt.Error = fmt.Sprintf("PR #%d is %s and cannot be verified or landed", opts.PRNumber, stateUpper)
-		return receipt, errors.New(receipt.Error)
+	if st := strings.ToUpper(strings.TrimSpace(meta.State)); st == "MERGED" || st == "CLOSED" {
+		return fail(fmt.Sprintf("PR #%d is %s and cannot be verified or landed", opts.PRNumber, st))
 	}
 
-	branch := strings.TrimSpace(meta.HeadRefName)
-	if branch == "" {
-		branch = fmt.Sprintf("pr-%d", opts.PRNumber)
-	}
-	baseRef := strings.TrimSpace(meta.BaseRefName)
-	if baseRef == "" {
-		baseRef = "main"
-	}
-	taskID := strings.TrimSpace(opts.TaskID)
-	if taskID == "" {
-		taskID = fmt.Sprintf("pr-%d", opts.PRNumber)
-	}
+	branch := firstNonEmpty(strings.TrimSpace(meta.HeadRefName), fmt.Sprintf("pr-%d", opts.PRNumber))
+	baseRef := firstNonEmpty(strings.TrimSpace(meta.BaseRefName), "main")
+	taskID := firstNonEmpty(strings.TrimSpace(opts.TaskID), fmt.Sprintf("pr-%d", opts.PRNumber))
 
 	// Stage 1: Bounded zero-context Critic bounce loop.
 	receipt.Stage = "critic"
-	var criticPassed bool
+	criticPassed := false
 	for round := 1; round <= maxBounces; round++ {
 		contract := opts.Contract
 		if contract == nil {
 			if loaded, loadErr := LoadAcceptanceContract(workdir, taskID); loadErr == nil {
 				contract = &loaded
 			} else if opts.RunCritic == nil {
-				defaultContract := AcceptanceContract{
-					SchemaVersion: ContractSchemaVersion,
-					TaskID:        taskID,
-					BaseRef:       baseRef,
-					Goal:          fmt.Sprintf("Verify PR #%d meets acceptance criteria", opts.PRNumber),
-					BehavioralAssertions: []BehavioralAssertion{
-						{ID: "pr-scope", Description: fmt.Sprintf("Verify PR #%d meets acceptance criteria", opts.PRNumber)},
-					},
+				goal := fmt.Sprintf("Verify PR #%d meets acceptance criteria", opts.PRNumber)
+				contract = &AcceptanceContract{
+					SchemaVersion: ContractSchemaVersion, TaskID: taskID, BaseRef: baseRef, Goal: goal,
+					BehavioralAssertions: []BehavioralAssertion{{ID: "pr-scope", Description: goal}},
 				}
-				contract = &defaultContract
 			}
 		}
-
 		criticRes, criticErr := runCritic(ctx, CriticRunOptions{
-			Workdir:  workdir,
-			TaskID:   taskID,
-			Contract: contract,
-			BaseRef:  baseRef,
-			HeadRef:  headSHA,
-			Attempt:  round,
-			PRNumber: opts.PRNumber,
-			Session:  opts.Session,
-			Getenv:   getenv,
-			Now:      nowFn,
+			Workdir: workdir, TaskID: taskID, Contract: contract, BaseRef: baseRef, HeadRef: headSHA,
+			Attempt: round, PRNumber: opts.PRNumber, Session: opts.Session, Getenv: getenv, Now: nowFn,
 		})
 		if criticErr != nil {
-			receipt.Error = fmt.Sprintf("critic round %d failed: %v", round, criticErr)
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("critic round %d failed: %v", round, criticErr))
 		}
-
 		if criticRes.Verdict.Verdict == VerdictPass {
 			receipt.CriticVerdict = string(VerdictPass)
 			receipt.Advisories = len(criticRes.Verdict.AdvisoryFindings)
 			criticPassed = true
 			break
 		}
-
 		attempt := BounceAttempt{
-			Round:         round,
-			HeadSHA:       headSHA,
-			BlockingCount: len(criticRes.Verdict.BlockingFindings),
-			Findings:      criticRes.Verdict.BlockingFindings,
-			VerdictPath:   criticRes.VerdictPath,
+			Round: round, HeadSHA: headSHA, BlockingCount: len(criticRes.Verdict.BlockingFindings),
+			Findings: criticRes.Verdict.BlockingFindings, VerdictPath: criticRes.VerdictPath,
 		}
 		receipt.Bounces++
 		receipt.BounceHistory = append(receipt.BounceHistory, attempt)
 		receipt.CriticVerdict = string(VerdictFail)
-
 		if round == maxBounces || opts.OnBounce == nil {
-			receipt.Error = fmt.Sprintf("critic failed after %d/%d bounce(s) with %d blocking finding(s)", receipt.Bounces, maxBounces, attempt.BlockingCount)
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("critic failed after %d/%d bounce(s) with %d blocking finding(s)", receipt.Bounces, maxBounces, attempt.BlockingCount))
 		}
-
 		nextSHA, bounceErr := opts.OnBounce(ctx, attempt)
 		if bounceErr != nil {
-			receipt.Error = fmt.Sprintf("critic bounce %d handler failed: %v", round, bounceErr)
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("critic bounce %d handler failed: %v", round, bounceErr))
 		}
-		nextSHA = strings.TrimSpace(nextSHA)
-		if nextSHA == "" {
-			// Re-inspect PR metadata to pick up pushed fix commit if handler didn't return SHA.
+		if nextSHA = strings.TrimSpace(nextSHA); nextSHA == "" {
 			if refreshed, refErr := viewPR(ctx, workdir, opts.PRNumber); refErr == nil {
 				nextSHA = strings.TrimSpace(refreshed.HeadRefOid)
 			}
 		}
 		if nextSHA == "" || nextSHA == headSHA {
-			receipt.Error = fmt.Sprintf("critic bounce %d produced no new head SHA (still %s)", round, headSHA)
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("critic bounce %d produced no new head SHA (still %s)", round, headSHA))
 		}
 		headSHA = nextSHA
 		receipt.HeadSHA = headSHA
 	}
-
 	if !criticPassed {
-		receipt.Error = fmt.Sprintf("critic failed after %d bounce(s)", maxBounces)
-		return receipt, errors.New(receipt.Error)
+		return fail(fmt.Sprintf("critic failed after %d bounce(s)", maxBounces))
 	}
 
 	// Stage 1.5: Visual-Reviewer UI-PR gate (auto-triggered on UI globs or --visual=on).
 	changedFiles := meta.EffectiveChangedFiles()
-	uiFiles := DetectUIFiles(changedFiles)
-	if visualMode == "on" || (visualMode == "auto" && len(uiFiles) > 0) {
+	if visualMode == "on" || (visualMode == "auto" && len(DetectUIFiles(changedFiles)) > 0) {
 		receipt.Stage = "visual"
 		runVisual := opts.RunVisualGate
 		if runVisual == nil {
 			runVisual = DefaultRunVisualGate
 		}
 		vRes, vErr := runVisual(ctx, VisualGateOptions{
-			Workdir:       workdir,
-			PRNumber:      opts.PRNumber,
-			ChangedFiles:  changedFiles,
-			VisualMode:    visualMode,
-			VisualCommand: opts.VisualCommand,
-			VisualURL:     opts.VisualURL,
-			VisualOutDir:  opts.VisualOutDir,
-			Getenv:        getenv,
+			Workdir: workdir, PRNumber: opts.PRNumber, ChangedFiles: changedFiles, VisualMode: visualMode,
+			VisualCommand: opts.VisualCommand, VisualURL: opts.VisualURL, VisualOutDir: opts.VisualOutDir, Getenv: getenv,
 		})
 		if vErr != nil {
 			receipt.VisualStatus = "failed"
-			receipt.Error = fmt.Sprintf("visual-reviewer gate error: %v", vErr)
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("visual-reviewer gate error: %v", vErr))
 		}
 		receipt.VisualStatus = vRes.Status
 		receipt.VisualArtifacts = append(receipt.VisualArtifacts, vRes.Artifacts...)
 		receipt.VisualSkipped = vRes.Skipped
 		receipt.VisualSkipReason = vRes.SkipReason
-		for _, adv := range vRes.Advisories {
-			receipt.VisualAdvisories = append(receipt.VisualAdvisories, fmt.Sprintf("%s:%d: [%s] %s", adv.File, adv.Line, adv.Rule, adv.Message))
+		for _, f := range vRes.Advisories {
+			receipt.VisualAdvisories = append(receipt.VisualAdvisories, fmt.Sprintf("%s:%d: [%s] %s", f.File, f.Line, f.Rule, f.Message))
 		}
-		for _, blk := range vRes.Blocking {
-			receipt.VisualBlocking = append(receipt.VisualBlocking, fmt.Sprintf("%s:%d: [%s] %s", blk.File, blk.Line, blk.Rule, blk.Message))
+		for _, f := range vRes.Blocking {
+			receipt.VisualBlocking = append(receipt.VisualBlocking, fmt.Sprintf("%s:%d: [%s] %s", f.File, f.Line, f.Rule, f.Message))
 		}
 		if !vRes.Passed || len(vRes.Blocking) > 0 {
-			receipt.Status = "failed"
 			receipt.VisualStatus = "failed"
-			receipt.Error = fmt.Sprintf("visual-reviewer gate failed with %d blocking finding(s)", len(vRes.Blocking))
-			return receipt, errors.New(receipt.Error)
+			return fail(fmt.Sprintf("visual-reviewer gate failed with %d blocking finding(s)", len(vRes.Blocking)))
 		}
 	}
 
 	// Stage 2: Enqueue into bisecting Merge Queue.
 	receipt.Stage = "mq"
 	if _, err := EnqueueMQ(ctx, MQEnqueueOptions{
-		Workdir:         workdir,
-		PRNumber:        opts.PRNumber,
-		TaskID:          taskID,
-		Branch:          branch,
-		HeadSHA:         headSHA,
-		BaseRef:         baseRef,
-		NeedsHumanAppr:  mergePolicy == MergePolicyHumanApproval,
-		SkipCriticCheck: true,
-		Session:         opts.Session,
-		Now:             nowFn,
-		Getenv:          getenv,
+		Workdir: workdir, PRNumber: opts.PRNumber, TaskID: taskID, Branch: branch, HeadSHA: headSHA,
+		BaseRef: baseRef, NeedsHumanAppr: mergePolicy == MergePolicyHumanApproval,
+		SkipCriticCheck: true, Session: opts.Session, Now: nowFn, Getenv: getenv,
 	}); err != nil {
 		receipt.MQStatus = "enqueue_failed"
-		receipt.Error = fmt.Sprintf("mq enqueue failed: %v", err)
-		return receipt, errors.New(receipt.Error)
+		return fail(fmt.Sprintf("mq enqueue failed: %v", err))
 	}
 
 	// Stage 3: Verify GitHub CI checks are green before landing.
@@ -402,23 +312,20 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	ciStatus, ciSummary, ciErr := ghRunner.CheckPR(ctx, workdir, opts.PRNumber)
 	if ciErr != nil {
 		receipt.CIStatus = "ERROR"
-		receipt.Error = fmt.Sprintf("gh pr checks failed: %v", ciErr)
-		_, _ = EjectMQ(workdir, opts.PRNumber, receipt.Error, nil)
-		return receipt, errors.New(receipt.Error)
+		msg := fmt.Sprintf("gh pr checks failed: %v", ciErr)
+		_, _ = EjectMQ(workdir, opts.PRNumber, msg, nil)
+		return fail(msg)
 	}
 	receipt.CIStatus = string(ciStatus)
 	if ciStatus != MQGHChecksPassed {
-		receipt.Error = fmt.Sprintf("CI checks not green (%s): %s", ciStatus, strings.TrimSpace(ciSummary))
-		_, _ = EjectMQ(workdir, opts.PRNumber, receipt.Error, nil)
-		return receipt, errors.New(receipt.Error)
+		msg := fmt.Sprintf("CI checks not green (%s): %s", ciStatus, strings.TrimSpace(ciSummary))
+		_, _ = EjectMQ(workdir, opts.PRNumber, msg, nil)
+		return fail(msg)
 	}
 
 	// Stage 4: Respect MergePolicy.
 	if mergePolicy == MergePolicyHumanApproval {
-		receipt.Stage = "merge"
-		receipt.Status = "awaiting_human_approval"
-		receipt.MQStatus = "parked_human_approval"
-		receipt.Merged = false
+		receipt.Stage, receipt.Status, receipt.MQStatus = "merge", "awaiting_human_approval", "parked_human_approval"
 		receipt.EscalationCard = formatVerifyLandEscalationCard(opts.PRNumber, branch, baseRef, headSHA, receipt.Advisories)
 		return receipt, nil
 	}
@@ -428,82 +335,45 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	if opts.DryRun {
 		effectiveGH = dryRunGHRunner{inner: ghRunner}
 	}
-
 	mqRes, mqErr := RunMQ(ctx, MQRunOptions{
-		Workdir: workdir,
-		Config: MQConfig{
-			MergePolicy: mergePolicy,
-			MergeMethod: DefaultMQMergeMethod,
-			BaseBranch:  baseRef,
-		},
-		Once:            true,
-		SkipCriticCheck: true,
-		YOLO:            yolo,
-		VerifyCommands:  opts.VerifyCommands,
-		Session:         opts.Session,
-		ApprovedBy:      opts.ApprovedBy,
-		Git:             opts.Git,
-		GH:              effectiveGH,
-		CheckRunner:     opts.CheckRunner,
-		Getenv:          getenv,
-		Now:             nowFn,
+		Workdir: workdir, Config: MQConfig{MergePolicy: mergePolicy, MergeMethod: DefaultMQMergeMethod, BaseBranch: baseRef},
+		Once: true, SkipCriticCheck: true, YOLO: yolo, VerifyCommands: opts.VerifyCommands,
+		Session: opts.Session, ApprovedBy: opts.ApprovedBy, Git: opts.Git, GH: effectiveGH,
+		CheckRunner: opts.CheckRunner, Getenv: getenv, Now: nowFn,
 	})
 	if mqErr != nil {
-		receipt.MQStatus = "failed"
-		receipt.Error = mqErr.Error()
+		receipt.MQStatus, receipt.Error = "failed", mqErr.Error()
 		return receipt, mqErr
 	}
 	if len(mqRes.Ejected) > 0 {
 		receipt.MQStatus = "ejected"
-		receipt.Error = fmt.Sprintf("PR #%d ejected from merge queue: %s", opts.PRNumber, mqRes.Ejected[0].EjectReason)
-		return receipt, errors.New(receipt.Error)
+		return fail(fmt.Sprintf("PR #%d ejected from merge queue: %s", opts.PRNumber, mqRes.Ejected[0].EjectReason))
 	}
 
 	receipt.Stage = "complete"
 	if opts.DryRun {
-		receipt.Status = "dry_run"
-		receipt.MQStatus = "verified"
-		receipt.Merged = false
+		receipt.Status, receipt.MQStatus = "dry_run", "verified"
 		return receipt, nil
 	}
 
-	receipt.Status = "merged"
-	receipt.MQStatus = "merged"
-	receipt.Merged = true
+	receipt.Status, receipt.MQStatus, receipt.Merged = "merged", "merged", true
 	runPostMergeCleanupAfterLand(ctx, opts, workdir, branch, baseRef, taskID, getenv, nowFn, &receipt)
 	return receipt, nil
 }
 
-func runPostMergeCleanupAfterLand(
-	ctx context.Context,
-	opts VerifyAndLandOptions,
-	workdir, branch, baseRef, taskID string,
-	getenv func(string) string,
-	nowFn func() time.Time,
-	receipt *VerifyAndLandReceipt,
-) {
+func runPostMergeCleanupAfterLand(ctx context.Context, opts VerifyAndLandOptions, workdir, branch, baseRef, taskID string, getenv func(string) string, nowFn func() time.Time, receipt *VerifyAndLandReceipt) {
 	var cleanupOpts PostMergeCleanupOptions
 	if opts.CleanupOptions != nil {
 		cleanupOpts = *opts.CleanupOptions
 	}
-	if strings.TrimSpace(cleanupOpts.Workdir) == "" {
-		cleanupOpts.Workdir = workdir
-	}
-	if strings.TrimSpace(cleanupOpts.Branch) == "" {
-		cleanupOpts.Branch = branch
-	}
-	if strings.TrimSpace(cleanupOpts.DefaultBranch) == "" {
-		cleanupOpts.DefaultBranch = baseRef
-	}
+	cleanupOpts.Workdir = firstNonEmpty(strings.TrimSpace(cleanupOpts.Workdir), workdir)
+	cleanupOpts.Branch = firstNonEmpty(strings.TrimSpace(cleanupOpts.Branch), branch)
+	cleanupOpts.DefaultBranch = firstNonEmpty(strings.TrimSpace(cleanupOpts.DefaultBranch), baseRef)
 	if cleanupOpts.PRNumber == 0 {
 		cleanupOpts.PRNumber = opts.PRNumber
 	}
-	if strings.TrimSpace(cleanupOpts.TaskID) == "" {
-		cleanupOpts.TaskID = taskID
-	}
-	if strings.TrimSpace(cleanupOpts.Session) == "" {
-		cleanupOpts.Session = opts.Session
-	}
+	cleanupOpts.TaskID = firstNonEmpty(strings.TrimSpace(cleanupOpts.TaskID), taskID)
+	cleanupOpts.Session = firstNonEmpty(strings.TrimSpace(cleanupOpts.Session), opts.Session)
 	if cleanupOpts.Getenv == nil {
 		cleanupOpts.Getenv = getenv
 	}
@@ -518,16 +388,12 @@ func runPostMergeCleanupAfterLand(
 	if cleanupErr == nil || cleanupRes.Branch != "" {
 		receipt.Cleanup = &cleanupRes
 	}
-
-	sweepRes, sweepErr := SweepDeferredCleanups(ctx, cleanupOpts)
-	if sweepErr != nil {
+	if sweepRes, sweepErr := SweepDeferredCleanups(ctx, cleanupOpts); sweepErr != nil {
 		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("deferred cleanup sweep: %v", sweepErr))
 	} else {
 		receipt.Sweep = &sweepRes
 	}
-
-	threshRes, threshErr := EvaluateAndSweepThreshold(ctx, cleanupOpts)
-	if threshErr != nil {
+	if threshRes, threshErr := EvaluateAndSweepThreshold(ctx, cleanupOpts); threshErr != nil {
 		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("threshold cleanup sweep: %v", threshErr))
 	} else {
 		receipt.ThresholdSweep = &threshRes
@@ -569,21 +435,25 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "yaml":
 		var b strings.Builder
-		fmt.Fprintf(&b, "pr: %d\n", r.PR)
-		fmt.Fprintf(&b, "head_sha: %s\n", yamlScalar(r.HeadSHA))
-		fmt.Fprintf(&b, "status: %s\n", yamlScalar(r.Status))
-		fmt.Fprintf(&b, "stage: %s\n", yamlScalar(r.Stage))
-		if r.CriticVerdict != "" {
-			fmt.Fprintf(&b, "critic_verdict: %s\n", yamlScalar(r.CriticVerdict))
+		writeStr := func(k, v string) {
+			if v != "" {
+				fmt.Fprintf(&b, "%s: %s\n", k, yamlScalar(v))
+			}
 		}
-		fmt.Fprintf(&b, "bounces: %d\n", r.Bounces)
-		fmt.Fprintf(&b, "advisories: %d\n", r.Advisories)
-		if r.MQStatus != "" {
-			fmt.Fprintf(&b, "mq_status: %s\n", yamlScalar(r.MQStatus))
+		writeList := func(k string, items []string) {
+			if len(items) == 0 {
+				return
+			}
+			b.WriteString(k + ":\n")
+			for _, it := range items {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(it))
+			}
 		}
-		if r.CIStatus != "" {
-			fmt.Fprintf(&b, "ci_status: %s\n", yamlScalar(r.CIStatus))
-		}
+		fmt.Fprintf(&b, "pr: %d\nhead_sha: %s\nstatus: %s\nstage: %s\n", r.PR, yamlScalar(r.HeadSHA), yamlScalar(r.Status), yamlScalar(r.Stage))
+		writeStr("critic_verdict", r.CriticVerdict)
+		fmt.Fprintf(&b, "bounces: %d\nadvisories: %d\n", r.Bounces, r.Advisories)
+		writeStr("mq_status", r.MQStatus)
+		writeStr("ci_status", r.CIStatus)
 		fmt.Fprintf(&b, "merged: %t\n", r.Merged)
 		if r.EscalationCard != "" {
 			b.WriteString("escalation_card: |\n")
@@ -591,14 +461,10 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 				b.WriteString("  " + line + "\n")
 			}
 		}
-		if r.Error != "" {
-			fmt.Fprintf(&b, "error: %s\n", yamlScalar(r.Error))
-		}
+		writeStr("error", r.Error)
 		if r.Cleanup != nil {
 			fmt.Fprintf(&b, "cleanup_deferred: %t\n", r.Cleanup.Deferred)
-			if r.Cleanup.DeferReason != "" {
-				fmt.Fprintf(&b, "cleanup_defer_reason: %s\n", yamlScalar(r.Cleanup.DeferReason))
-			}
+			writeStr("cleanup_defer_reason", r.Cleanup.DeferReason)
 		}
 		if r.Sweep != nil {
 			fmt.Fprintf(&b, "sweep_cleaned: %d\n", r.Sweep.Cleaned)
@@ -606,39 +472,15 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 		if r.ThresholdSweep != nil && r.ThresholdSweep.Exceeded {
 			fmt.Fprintf(&b, "threshold_exceeded: %t\n", r.ThresholdSweep.Exceeded)
 		}
-		if len(r.CleanupWarnings) > 0 {
-			b.WriteString("cleanup_warnings:\n")
-			for _, w := range r.CleanupWarnings {
-				fmt.Fprintf(&b, "  - %s\n", yamlScalar(w))
-			}
-		}
-		if r.VisualStatus != "" {
-			fmt.Fprintf(&b, "visual_status: %s\n", yamlScalar(r.VisualStatus))
-		}
+		writeList("cleanup_warnings", r.CleanupWarnings)
+		writeStr("visual_status", r.VisualStatus)
 		if r.VisualSkipped {
 			fmt.Fprintf(&b, "visual_skipped: %t\n", r.VisualSkipped)
 		}
-		if r.VisualSkipReason != "" {
-			fmt.Fprintf(&b, "visual_skip_reason: %s\n", yamlScalar(r.VisualSkipReason))
-		}
-		if len(r.VisualBlocking) > 0 {
-			b.WriteString("visual_blocking:\n")
-			for _, f := range r.VisualBlocking {
-				fmt.Fprintf(&b, "  - %s\n", yamlScalar(f))
-			}
-		}
-		if len(r.VisualAdvisories) > 0 {
-			b.WriteString("visual_advisories:\n")
-			for _, f := range r.VisualAdvisories {
-				fmt.Fprintf(&b, "  - %s\n", yamlScalar(f))
-			}
-		}
-		if len(r.VisualArtifacts) > 0 {
-			b.WriteString("visual_artifacts:\n")
-			for _, a := range r.VisualArtifacts {
-				fmt.Fprintf(&b, "  - %s\n", yamlScalar(a))
-			}
-		}
+		writeStr("visual_skip_reason", r.VisualSkipReason)
+		writeList("visual_blocking", r.VisualBlocking)
+		writeList("visual_advisories", r.VisualAdvisories)
+		writeList("visual_artifacts", r.VisualArtifacts)
 		return b.String(), nil
 	case "json":
 		raw, err := json.MarshalIndent(r, "", "  ")
