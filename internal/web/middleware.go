@@ -30,20 +30,10 @@ type TailscaleHeaderIdentity struct{}
 
 // Resolve implements IdentityResolver.
 func (TailscaleHeaderIdentity) Resolve(r *http.Request) Identity {
-	login := strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
-	name := strings.TrimSpace(r.Header.Get("Tailscale-User-Name"))
-	if login != "" {
-		return Identity{
-			Login:  login,
-			Name:   name,
-			Source: "tailscale",
-		}
+	if login := strings.TrimSpace(r.Header.Get("Tailscale-User-Login")); login != "" {
+		return Identity{Login: login, Name: strings.TrimSpace(r.Header.Get("Tailscale-User-Name")), Source: "tailscale"}
 	}
-	return Identity{
-		Login:  "local",
-		Name:   "Local Operator",
-		Source: "loopback",
-	}
+	return Identity{Login: "local", Name: "Local Operator", Source: "loopback"}
 }
 
 type identityContextKey struct{}
@@ -111,6 +101,10 @@ func isAllowedHost(rawHost string) bool {
 		host = h
 	}
 
+	return isAllowedHostname(host, true)
+}
+
+func isAllowedHostname(host string, allowTS bool) bool {
 	if strings.HasSuffix(host, ".") {
 		return false
 	}
@@ -118,10 +112,8 @@ func isAllowedHost(rawHost string) bool {
 	if lower == "localhost" || lower == "127.0.0.1" || lower == "::1" {
 		return true
 	}
-	if strings.HasSuffix(lower, ".ts.net") && len(lower) > len(".ts.net") {
-		// Ensure no invalid characters or empty labels.
-		labels := strings.Split(lower, ".")
-		for _, lbl := range labels {
+	if allowTS && strings.HasSuffix(lower, ".ts.net") && len(lower) > len(".ts.net") {
+		for _, lbl := range strings.Split(lower, ".") {
 			if lbl == "" {
 				return false
 			}
@@ -150,26 +142,10 @@ func isAllowedOrigin(rawOrigin string) bool {
 	if scheme != "http" && scheme != "https" {
 		return false
 	}
-	hostname := strings.ToLower(u.Hostname())
-	if strings.HasSuffix(hostname, ".") {
-		return false
-	}
 	if port := u.Port(); port != "" && !isValidPort(port) {
 		return false
 	}
-	if hostname == "127.0.0.1" || hostname == "localhost" || hostname == "::1" {
-		return true
-	}
-	if scheme == "https" && strings.HasSuffix(hostname, ".ts.net") && len(hostname) > len(".ts.net") {
-		labels := strings.Split(hostname, ".")
-		for _, lbl := range labels {
-			if lbl == "" {
-				return false
-			}
-		}
-		return true
-	}
-	return false
+	return isAllowedHostname(u.Hostname(), scheme == "https")
 }
 
 func isMutatingMethod(method string) bool {
@@ -217,8 +193,7 @@ func HardeningMiddleware(resolver IdentityResolver, next http.Handler) http.Hand
 		}
 
 		id := resolver.Resolve(r)
-		ctx := ContextWithIdentity(r.Context(), id)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(ContextWithIdentity(r.Context(), id)))
 	})
 }
 
@@ -240,8 +215,7 @@ func AuthMiddleware(auth Authenticator, next http.Handler) http.Handler {
 			writeErrorJSON(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		ctx := WithPrincipal(r.Context(), p)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
 	})
 }
 

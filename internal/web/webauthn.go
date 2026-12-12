@@ -179,29 +179,17 @@ func NewWebAuthnGate(cfg WebAuthnConfig) (*WebAuthnGate, error) {
 	}
 	cfg.Mode = mode
 
-	cfg.RPID = strings.TrimSpace(cfg.RPID)
-	if cfg.RPID == "" {
-		cfg.RPID = "localhost"
-	}
-	cfg.RPName = strings.TrimSpace(cfg.RPName)
-	if cfg.RPName == "" {
-		cfg.RPName = "BorderSquirrel"
-	}
+	cfg.RPID = firstNonEmpty(strings.TrimSpace(cfg.RPID), "localhost")
+	cfg.RPName = firstNonEmpty(strings.TrimSpace(cfg.RPName), "BorderSquirrel")
 	if strings.TrimSpace(cfg.CredsPath) == "" {
 		cfg.CredsPath = DefaultWebAuthnCredsPath()
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.StepUpTTL <= 0 {
-		cfg.StepUpTTL = DefaultStepUpChallengeTTL
-	}
-	if cfg.RegisterTTL <= 0 {
-		cfg.RegisterTTL = DefaultRegisterChallengeTTL
-	}
-	if cfg.MaxPending <= 0 {
-		cfg.MaxPending = DefaultMaxPendingChallenges
-	}
+	cfg.StepUpTTL = orDefault(cfg.StepUpTTL, DefaultStepUpChallengeTTL)
+	cfg.RegisterTTL = orDefault(cfg.RegisterTTL, DefaultRegisterChallengeTTL)
+	cfg.MaxPending = orDefault(cfg.MaxPending, DefaultMaxPendingChallenges)
 
 	secret := make([]byte, len(cfg.HMACSecret))
 	copy(secret, cfg.HMACSecret)
@@ -287,9 +275,9 @@ func (g *WebAuthnGate) BeginRegistration() (WebAuthnCreationOptions, error) {
 	now := g.cfg.Now()
 
 	g.mu.Lock()
-	g.pruneRegChallengesLocked(now)
+	pruneExpired(g.regChallenges, now, func(exp time.Time) time.Time { return exp })
 	if len(g.regChallenges) >= g.cfg.MaxPending {
-		evictOldestRegChallenge(g.regChallenges)
+		evictOldest(g.regChallenges, func(exp time.Time) time.Time { return exp })
 	}
 	g.regChallenges[challenge] = now.Add(g.cfg.RegisterTTL)
 	g.mu.Unlock()
@@ -297,15 +285,8 @@ func (g *WebAuthnGate) BeginRegistration() (WebAuthnCreationOptions, error) {
 	userID := sha256.Sum256([]byte(g.cfg.RPID))
 	return WebAuthnCreationOptions{
 		Challenge: challenge,
-		RP: WebAuthnRP{
-			ID:   g.cfg.RPID,
-			Name: g.cfg.RPName,
-		},
-		User: WebAuthnUser{
-			ID:          base64.RawURLEncoding.EncodeToString(userID[:]),
-			Name:        "operator",
-			DisplayName: "BorderSquirrel Operator",
-		},
+		RP:        WebAuthnRP{ID: g.cfg.RPID, Name: g.cfg.RPName},
+		User:      WebAuthnUser{ID: base64.RawURLEncoding.EncodeToString(userID[:]), Name: "operator", DisplayName: "BorderSquirrel Operator"},
 		PubKeyCredParams: []WebAuthnCredParam{
 			{Type: "public-key", Alg: WebAuthnAlgES256},
 		},
@@ -328,21 +309,11 @@ func (g *WebAuthnGate) FinishRegistration(req RegisterFinishRequest) (WebAuthnCr
 		return WebAuthnCredential{}, fmt.Errorf("%w: missing credential_id", ErrWebAuthnInvalid)
 	}
 
-	rawClientData, err := decodeBase64Flex(req.ClientDataJSONB64)
+	cd, _, err := g.parseClientData(req.ClientDataJSONB64, "webauthn.create")
 	if err != nil {
-		return WebAuthnCredential{}, fmt.Errorf("%w: invalid client_data_json_b64", ErrWebAuthnInvalid)
+		return WebAuthnCredential{}, err
 	}
-	var cd clientDataPayload
-	if err := json.Unmarshal(rawClientData, &cd); err != nil {
-		return WebAuthnCredential{}, fmt.Errorf("%w: malformed clientDataJSON", ErrWebAuthnInvalid)
-	}
-	if cd.Type != "webauthn.create" {
-		return WebAuthnCredential{}, fmt.Errorf("%w: unexpected clientDataJSON type %q", ErrWebAuthnInvalid, cd.Type)
-	}
-	if !g.isOriginAllowed(cd.Origin) {
-		return WebAuthnCredential{}, fmt.Errorf("%w: origin %q not allowed", ErrWebAuthnInvalid, cd.Origin)
-	}
-	if !g.consumeRegChallenge(cd.Challenge) {
+	if !consumeExpiring(&g.mu, g.cfg.Now, g.regChallenges, cd.Challenge, func(exp time.Time) time.Time { return exp }) {
 		return WebAuthnCredential{}, fmt.Errorf("%w: invalid or expired registration challenge", ErrWebAuthnInvalid)
 	}
 
@@ -389,9 +360,9 @@ func (g *WebAuthnGate) IssueStepUpChallenge(approvalID, action, headSHA string) 
 	now := g.cfg.Now()
 
 	g.mu.Lock()
-	g.pruneStepUpNoncesLocked(now)
+	pruneExpired(g.stepUpNonces, now, func(e stepUpChallengeEntry) time.Time { return e.ExpiresAt })
 	if len(g.stepUpNonces) >= g.cfg.MaxPending {
-		evictOldestStepUpNonce(g.stepUpNonces)
+		evictOldest(g.stepUpNonces, func(e stepUpChallengeEntry) time.Time { return e.ExpiresAt })
 	}
 	g.stepUpNonces[nonceB64] = stepUpChallengeEntry{
 		ExpiresAt:  now.Add(g.cfg.StepUpTTL),
@@ -426,16 +397,14 @@ func (g *WebAuthnGate) VerifyAssertion(approvalID, action, headSHA string, asser
 	if assertion == nil {
 		return ErrWebAuthnRequired
 	}
-	if strings.TrimSpace(assertion.CredentialID) == "" ||
-		strings.TrimSpace(assertion.Nonce) == "" ||
-		strings.TrimSpace(assertion.ClientDataJSONB64) == "" ||
-		strings.TrimSpace(assertion.AuthDataB64) == "" ||
-		strings.TrimSpace(assertion.SignatureB64) == "" {
-		return fmt.Errorf("%w: incomplete assertion fields", ErrWebAuthnInvalid)
+	for _, f := range []string{assertion.CredentialID, assertion.Nonce, assertion.ClientDataJSONB64, assertion.AuthDataB64, assertion.SignatureB64} {
+		if strings.TrimSpace(f) == "" {
+			return fmt.Errorf("%w: incomplete assertion fields", ErrWebAuthnInvalid)
+		}
 	}
 
 	// Atomically consume the single-use nonce before cryptographic checks to prevent replays.
-	if !g.consumeStepUpNonce(assertion.Nonce) {
+	if !consumeExpiring(&g.mu, g.cfg.Now, g.stepUpNonces, assertion.Nonce, func(e stepUpChallengeEntry) time.Time { return e.ExpiresAt }) {
 		return fmt.Errorf("%w: invalid, expired, or replayed nonce", ErrWebAuthnInvalid)
 	}
 
@@ -443,19 +412,9 @@ func (g *WebAuthnGate) VerifyAssertion(approvalID, action, headSHA string, asser
 	if err != nil {
 		return fmt.Errorf("%w: invalid nonce encoding", ErrWebAuthnInvalid)
 	}
-	rawClientData, err := decodeBase64Flex(assertion.ClientDataJSONB64)
+	cd, rawClientData, err := g.parseClientData(assertion.ClientDataJSONB64, "webauthn.get")
 	if err != nil {
-		return fmt.Errorf("%w: invalid client_data_json_b64", ErrWebAuthnInvalid)
-	}
-	var cd clientDataPayload
-	if err := json.Unmarshal(rawClientData, &cd); err != nil {
-		return fmt.Errorf("%w: malformed clientDataJSON", ErrWebAuthnInvalid)
-	}
-	if cd.Type != "webauthn.get" {
-		return fmt.Errorf("%w: unexpected clientDataJSON type %q", ErrWebAuthnInvalid, cd.Type)
-	}
-	if !g.isOriginAllowed(cd.Origin) {
-		return fmt.Errorf("%w: origin %q not allowed", ErrWebAuthnInvalid, cd.Origin)
+		return err
 	}
 
 	gotChallenge, err := decodeBase64Flex(cd.Challenge)
@@ -499,7 +458,6 @@ func (g *WebAuthnGate) VerifyAssertion(approvalID, action, headSHA string, asser
 			verifyErr = fmt.Errorf("%w: unknown credential_id", ErrWebAuthnInvalid)
 			return nil
 		}
-
 		spkiDER, err := decodeBase64Flex(creds[idx].SPKIDerb64)
 		if err != nil {
 			verifyErr = fmt.Errorf("%w: corrupted stored spki", ErrWebAuthnInvalid)
@@ -512,16 +470,12 @@ func (g *WebAuthnGate) VerifyAssertion(approvalID, action, headSHA string, asser
 		}
 
 		clientDataHash := sha256.Sum256(rawClientData)
-		signedData := make([]byte, 0, len(authData)+len(clientDataHash))
-		signedData = append(signedData, authData...)
-		signedData = append(signedData, clientDataHash[:]...)
+		signedData := append(append(make([]byte, 0, len(authData)+len(clientDataHash)), authData...), clientDataHash[:]...)
 		digest := sha256.Sum256(signedData)
-
 		if !ecdsa.VerifyASN1(pubKey, digest[:], signature) {
 			verifyErr = fmt.Errorf("%w: signature verification failed", ErrWebAuthnInvalid)
 			return nil
 		}
-
 		if newSignCount != 0 {
 			if newSignCount <= creds[idx].SignCount {
 				verifyErr = fmt.Errorf("%w: sign_count regression (%d <= %d)", ErrWebAuthnInvalid, newSignCount, creds[idx].SignCount)
@@ -577,67 +531,50 @@ func (g *WebAuthnGate) isOriginAllowed(origin string) bool {
 	return isAllowedOrigin(trimmed)
 }
 
-func (g *WebAuthnGate) consumeRegChallenge(challenge string) bool {
-	now := g.cfg.Now()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	exp, ok := g.regChallenges[challenge]
+func consumeExpiring[V any](mu *sync.Mutex, now func() time.Time, m map[string]V, key string, exp func(V) time.Time) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	v, ok := m[key]
 	if !ok {
 		return false
 	}
-	delete(g.regChallenges, challenge)
-	return !now.After(exp)
+	delete(m, key)
+	return !now().After(exp(v))
 }
 
-func (g *WebAuthnGate) consumeStepUpNonce(nonce string) bool {
-	now := g.cfg.Now()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	entry, ok := g.stepUpNonces[nonce]
-	if !ok {
-		return false
+func (g *WebAuthnGate) parseClientData(b64, expectedType string) (clientDataPayload, []byte, error) {
+	raw, err := decodeBase64Flex(b64)
+	if err != nil {
+		return clientDataPayload{}, nil, fmt.Errorf("%w: invalid client_data_json_b64", ErrWebAuthnInvalid)
 	}
-	delete(g.stepUpNonces, nonce)
-	return !now.After(entry.ExpiresAt)
+	var cd clientDataPayload
+	if err := json.Unmarshal(raw, &cd); err != nil {
+		return clientDataPayload{}, nil, fmt.Errorf("%w: malformed clientDataJSON", ErrWebAuthnInvalid)
+	}
+	if cd.Type != expectedType {
+		return clientDataPayload{}, nil, fmt.Errorf("%w: unexpected clientDataJSON type %q", ErrWebAuthnInvalid, cd.Type)
+	}
+	if !g.isOriginAllowed(cd.Origin) {
+		return clientDataPayload{}, nil, fmt.Errorf("%w: origin %q not allowed", ErrWebAuthnInvalid, cd.Origin)
+	}
+	return cd, raw, nil
 }
 
-func (g *WebAuthnGate) pruneRegChallengesLocked(now time.Time) {
-	for k, exp := range g.regChallenges {
-		if now.After(exp) {
-			delete(g.regChallenges, k)
+func pruneExpired[V any](m map[string]V, now time.Time, exp func(V) time.Time) {
+	for k, v := range m {
+		if now.After(exp(v)) {
+			delete(m, k)
 		}
 	}
 }
 
-func (g *WebAuthnGate) pruneStepUpNoncesLocked(now time.Time) {
-	for k, entry := range g.stepUpNonces {
-		if now.After(entry.ExpiresAt) {
-			delete(g.stepUpNonces, k)
-		}
-	}
-}
-
-func evictOldestRegChallenge(m map[string]time.Time) {
+func evictOldest[V any](m map[string]V, ts func(V) time.Time) {
 	var oldestKey string
 	var oldest time.Time
-	for k, exp := range m {
-		if oldestKey == "" || exp.Before(oldest) {
-			oldestKey = k
-			oldest = exp
-		}
-	}
-	if oldestKey != "" {
-		delete(m, oldestKey)
-	}
-}
-
-func evictOldestStepUpNonce(m map[string]stepUpChallengeEntry) {
-	var oldestKey string
-	var oldest time.Time
-	for k, entry := range m {
-		if oldestKey == "" || entry.ExpiresAt.Before(oldest) {
-			oldestKey = k
-			oldest = entry.ExpiresAt
+	for k, v := range m {
+		t := ts(v)
+		if oldestKey == "" || t.Before(oldest) {
+			oldestKey, oldest = k, t
 		}
 	}
 	if oldestKey != "" {
@@ -652,10 +589,7 @@ func (g *WebAuthnGate) loadCredentials() ([]WebAuthnCredential, error) {
 		creds, loadErr = readWebAuthnCredsLocked(g.cfg.CredsPath)
 		return loadErr
 	})
-	if err != nil {
-		return nil, err
-	}
-	return creds, nil
+	return creds, err
 }
 
 func (g *WebAuthnGate) saveCredential(cred WebAuthnCredential) error {
@@ -702,11 +636,7 @@ func writeWebAuthnCredsLocked(path string, creds []WebAuthnCredential) error {
 	if err != nil {
 		return fmt.Errorf("webauthn: marshal credentials: %w", err)
 	}
-	payload = append(payload, '\n')
-	if err := writeFileAtomic(path, payload, WebAuthnCredsFileMode); err != nil {
-		return fmt.Errorf("webauthn: write credentials: %w", err)
-	}
-	return nil
+	return writeFileAtomic(path, append(payload, '\n'), WebAuthnCredsFileMode)
 }
 
 func withWebAuthnFlock(lockPath string, exclusive bool, fn func() error) error {
@@ -718,7 +648,6 @@ func withWebAuthnFlock(lockPath string, exclusive bool, fn func() error) error {
 		return fmt.Errorf("webauthn: open lock %s: %w", lockPath, err)
 	}
 	defer func() { _ = f.Close() }()
-
 	how := syscall.LOCK_SH
 	if exclusive {
 		how = syscall.LOCK_EX
@@ -727,7 +656,6 @@ func withWebAuthnFlock(lockPath string, exclusive bool, fn func() error) error {
 		return fmt.Errorf("webauthn: flock %s: %w", lockPath, err)
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
-
 	return fn()
 }
 
@@ -736,34 +664,30 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create dir %s: %w", dir, err)
 	}
-
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
+	cleanup := func() { _ = os.Remove(tmpPath) }
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
+		cleanup()
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
+		cleanup()
 		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
+		cleanup()
 		return fmt.Errorf("close temp file: %w", err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
+		cleanup()
 		return fmt.Errorf("rename temp file: %w", err)
 	}
-	cleanup = false
 	return nil
 }
 
@@ -784,12 +708,7 @@ func decodeBase64Flex(raw string) ([]byte, error) {
 	if s == "" {
 		return nil, errors.New("empty base64")
 	}
-	for _, enc := range []*base64.Encoding{
-		base64.RawURLEncoding,
-		base64.URLEncoding,
-		base64.RawStdEncoding,
-		base64.StdEncoding,
-	} {
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.StdEncoding} {
 		if b, err := enc.DecodeString(s); err == nil {
 			return b, nil
 		}
@@ -813,12 +732,7 @@ func normaliseWebAuthnAction(action string) string {
 
 func (s *Server) handleWebAuthnStatus(w http.ResponseWriter, _ *http.Request) {
 	if s.webauthn == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"mode":             BiometricModeOff,
-			"enrolled":         false,
-			"credential_count": 0,
-			"rp_id":            "localhost",
-		})
+		writeJSON(w, http.StatusOK, map[string]any{"mode": BiometricModeOff, "enrolled": false, "credential_count": 0, "rp_id": "localhost"})
 		return
 	}
 	status, err := s.webauthn.Status()
@@ -848,17 +762,16 @@ func (s *Server) handleWebAuthnRegisterFinish(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req RegisterFinishRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErrorJSON(w, http.StatusBadRequest, "invalid json body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	cred, err := s.webauthn.FinishRegistration(req)
 	if err != nil {
+		status := http.StatusInternalServerError
 		if errors.Is(err, ErrWebAuthnInvalid) {
-			writeErrorJSON(w, http.StatusUnauthorized, err.Error())
-			return
+			status = http.StatusUnauthorized
 		}
-		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
+		writeErrorJSON(w, status, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, cred)
@@ -872,8 +785,7 @@ type webAuthnChallengeRequest struct {
 
 func (s *Server) handleWebAuthnChallenge(w http.ResponseWriter, r *http.Request) {
 	var req webAuthnChallengeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErrorJSON(w, http.StatusBadRequest, "invalid json body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	if strings.TrimSpace(req.ApprovalID) == "" || strings.TrimSpace(req.Action) == "" {
@@ -893,11 +805,7 @@ func (s *Server) handleWebAuthnChallenge(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, BiometricChallenge{Required: false})
 		return
 	}
-	headSHA := req.HeadSHA
-	if headSHA == "" {
-		headSHA = ap.HeadSHA
-	}
-	ch, err := s.webauthn.IssueStepUpChallenge(ap.ID, req.Action, headSHA)
+	ch, err := s.webauthn.IssueStepUpChallenge(ap.ID, req.Action, firstNonEmpty(req.HeadSHA, ap.HeadSHA))
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
 		return

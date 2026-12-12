@@ -37,10 +37,10 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 | `TM-GOV-002` | Shell Lexer Bypass & Opaque Command Execution | High | `ASI05` | `internal/policy/policy.go:244-260` | Medium |
 | `TM-GOV-003` | Rogue Builder Autonomy & Critic Evasion | High | `ASI10` | `internal/gate/critic.go:705-715` | Low |
 | `TM-GOV-004` | Merge Queue TOCTOU Race on PR Head | High | `ASI02` | `internal/gate/mq.go:866-896` | Low |
-| `TM-WEB-001` | DNS Rebinding, Host Spoofing & CSRF | High | `ASI09` | `internal/web/middleware.go:187-223` | Low |
-| `TM-WEB-002` | WebAuthn Step-Up Replay & Cloned Authenticator | High | `ASI09` | `internal/web/webauthn.go:424-538` | Low |
-| `TM-WEB-003` | Deceptive Approval Excerpts & Terminal TOCTOU | High | `ASI09` | `internal/web/approvals.go:421-498` | Low |
-| `TM-WEB-004` | File Browse Path Traversal & Credential Disclosure | High | `ASI02` | `internal/web/browse.go:80-94` | Low |
+| `TM-WEB-001` | DNS Rebinding, Host Spoofing & CSRF | High | `ASI09` | `internal/web/middleware.go:163-198` | Low |
+| `TM-WEB-002` | WebAuthn Step-Up Replay & Cloned Authenticator | High | `ASI09` | `internal/web/webauthn.go:396-502` | Low |
+| `TM-WEB-003` | Deceptive Approval Excerpts & Terminal TOCTOU | High | `ASI09` | `internal/web/approvals.go:438-473` | Low |
+| `TM-WEB-004` | File Browse Path Traversal & Credential Disclosure | High | `ASI02` | `internal/web/browse.go:71-83` | Low |
 | `TM-WEB-005` | Web Push SSRF & Payload Secret Leakage | Medium | `ASI02` | `internal/webpush/sender.go:177-228` | Low |
 | `TM-EXT-001` | Poisoned Org Policy Pack Skills & Symlinks | High | `ASI04` | `internal/policy/org_pack.go:53-112` | Medium |
 | `TM-EXT-002` | GitHub App Key Exposure & Over-Scoped Tokens | High | `ASI03` | `internal/gh/gh_app.go:417-440` | Low |

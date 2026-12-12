@@ -52,15 +52,19 @@ type SSEHub struct {
 	onConnect atomic.Pointer[func(send func(SSEEvent))]
 }
 
+func storeHook[T any](p *atomic.Pointer[T], fn *T) {
+	p.Store(fn)
+}
+
 // SetTickHook registers fn to run (synchronously, so it must return quickly
 // or spawn its own work) after every fleet.tick broadcast. Passing nil clears
 // the hook.
 func (h *SSEHub) SetTickHook(fn func()) {
 	if fn == nil {
-		h.tickHook.Store(nil)
+		storeHook(&h.tickHook, nil)
 		return
 	}
-	h.tickHook.Store(&fn)
+	storeHook(&h.tickHook, &fn)
 }
 
 // SetOnConnectHook registers fn to run immediately whenever a client connects
@@ -68,24 +72,18 @@ func (h *SSEHub) SetTickHook(fn func()) {
 // to that client without broadcasting to other clients.
 func (h *SSEHub) SetOnConnectHook(fn func(send func(SSEEvent))) {
 	if fn == nil {
-		h.onConnect.Store(nil)
+		storeHook(&h.onConnect, nil)
 		return
 	}
-	h.onConnect.Store(&fn)
+	storeHook(&h.onConnect, &fn)
 }
 
 // NewSSEHub constructs an SSEHub with the given keepalive interval and per-client
 // channel buffer size. Defaults are applied when arguments are <= 0.
 func NewSSEHub(keepalive time.Duration, bufSize int) *SSEHub {
-	if keepalive <= 0 {
-		keepalive = 15 * time.Second
-	}
-	if bufSize <= 0 {
-		bufSize = 64
-	}
 	return &SSEHub{
-		keepalive: keepalive,
-		bufSize:   bufSize,
+		keepalive: orDefault(keepalive, 15*time.Second),
+		bufSize:   orDefault(bufSize, 64),
 		clients:   make(map[uint64]chan []byte),
 	}
 }
@@ -133,36 +131,38 @@ func (h *SSEHub) Subscribe() (id uint64, ch <-chan []byte, unsubscribe func(), o
 	return id, c, unsub, true
 }
 
-// Broadcast serialises ev into SSE wire format and enqueues it to every
-// connected client non-blockingly. Slow clients drop the event rather than
-// stalling publishers.
-func (h *SSEHub) Broadcast(ev SSEEvent) {
+func (h *SSEHub) formatFrame(ev SSEEvent) ([]byte, bool) {
 	if ev.Type == "" {
-		return
+		return nil, false
 	}
 	if ev.ID == "" {
 		ev.ID = fmt.Sprintf("%d", h.seq.Add(1))
 	}
 	payload, err := json.Marshal(ev.Data)
 	if err != nil {
-		return
+		return nil, false
 	}
-	frame := []byte(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", ev.ID, ev.Type, payload))
+	return []byte(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", ev.ID, ev.Type, payload)), true
+}
 
-	h.mu.RLock()
-	if h.closed {
-		h.mu.RUnlock()
+// Broadcast serialises ev into SSE wire format and enqueues it to every
+// connected client non-blockingly. Slow clients drop the event rather than
+// stalling publishers.
+func (h *SSEHub) Broadcast(ev SSEEvent) {
+	frame, ok := h.formatFrame(ev)
+	if !ok {
 		return
 	}
-	for _, ch := range h.clients {
-		select {
-		case ch <- frame:
-		default:
-			// Drop for slow consumer so publishers never block.
+	h.mu.RLock()
+	if !h.closed {
+		for _, ch := range h.clients {
+			select {
+			case ch <- frame:
+			default:
+			}
 		}
 	}
 	h.mu.RUnlock()
-
 	if ev.Type == EventFleetTick {
 		if fn := h.tickHook.Load(); fn != nil {
 			(*fn)()
@@ -204,18 +204,13 @@ func (h *SSEHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if fn := h.onConnect.Load(); fn != nil {
 		writeErr := false
 		(*fn)(func(ev SSEEvent) {
-			if writeErr || ev.Type == "" {
+			if writeErr {
 				return
 			}
-			id := ev.ID
-			if id == "" {
-				id = fmt.Sprintf("%d", h.seq.Add(1))
-			}
-			payload, err := json.Marshal(ev.Data)
-			if err != nil {
+			frame, ok := h.formatFrame(ev)
+			if !ok {
 				return
 			}
-			frame := []byte(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", id, ev.Type, payload))
 			if _, err := w.Write(frame); err != nil {
 				writeErr = true
 				return
