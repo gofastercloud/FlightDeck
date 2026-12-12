@@ -28,5 +28,5 @@ This viewpoint defines the **Technology / Deployment** topology, measurable NFR 
 ## 3. Rollback and Recovery
 
 - **Process Crash Recovery:** Restarting `bsq` or running `bsq reset` reconciles `.bsq/ledger.jsonl` against its latest snapshot (`internal/ledger/store.go:32-35`) and injects a compact recovery briefing.
-- **Merge Queue Recovery:** Interrupted `verify-and-land` or `mq` batches resume from persisted `MQStore` (`internal/bsq/mq.go:58-60`), using `--match-head-commit` to prevent landing stale PR heads.
+- **Merge Queue Recovery:** Interrupted `verify-and-land` or `mq` batches resume from persisted `MQStore` (`internal/gate/mq.go:58-60`), using `--match-head-commit` to prevent landing stale PR heads.
 - **Local Pre-Push Verification:** Full test and Acorn verification gates (`go run ./cmd/bsq acorn check software-architect .`, `go test -race -count=1 ./internal/acorn/...`) execute locally before push, keeping `.github/workflows/ci.yml` lightweight and fast.

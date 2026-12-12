@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
-type summaryCollector func(context.Context, bsq.SummaryOptions, bsq.SummaryDeps) (bsq.SummaryReport, error)
+type summaryCollector func(context.Context, report.SummaryOptions, report.SummaryDeps) (report.SummaryReport, error)
 
 func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCollector) int {
 	if stdout == nil {
@@ -24,12 +24,12 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		stderr = os.Stderr
 	}
 	if collector == nil {
-		collector = bsq.CollectSummary
+		collector = report.CollectSummary
 	}
 
 	fs := flag.NewFlagSet("summary", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	limitFlag := fs.Int("n", bsq.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
+	limitFlag := fs.Int("n", report.DefaultSummaryLimit, "number of Shipped and Up Next items to show")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
 	workdirFlag := fs.String("workdir", ".", "working directory for repo and bsq.env resolution")
@@ -76,7 +76,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		return 2
 	}
 
-	opts := bsq.SummaryOptions{
+	opts := report.SummaryOptions{
 		Limit:   limit,
 		Project: strings.TrimSpace(*projectFlag),
 		Repo:    strings.TrimSpace(*repoFlag),
@@ -84,7 +84,7 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 		JSON:    *jsonFlag,
 	}
 
-	report, err := collector(context.Background(), opts, bsq.SummaryDeps{})
+	rep, err := collector(context.Background(), opts, report.SummaryDeps{})
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq summary: %v\n", err)
 		return 1
@@ -93,13 +93,13 @@ func runSummaryCmd(args []string, stdout, stderr io.Writer, collector summaryCol
 	if *jsonFlag {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
+		if err := enc.Encode(rep); err != nil {
 			fmt.Fprintf(stderr, "bsq summary: encode json: %v\n", err)
 			return 1
 		}
 		return 0
 	}
 
-	fmt.Fprint(stdout, bsq.FormatSummaryText(report))
+	fmt.Fprint(stdout, report.FormatSummaryText(rep))
 	return 0
 }

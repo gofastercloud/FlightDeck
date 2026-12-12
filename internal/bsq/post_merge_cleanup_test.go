@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
 func TestIsProtectedBranch(t *testing.T) {

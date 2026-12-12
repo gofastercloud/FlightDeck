@@ -45,10 +45,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/boards"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
-	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/hook"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
+	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
 )
 
 func formatVersion(v string) string {
@@ -260,10 +264,10 @@ func Main(argv []string, version string) int {
 			detect := func() []string {
 				return bsq.DetectProjectRepos(project, explicit, bsq.FleetOptions{})
 			}
-			bsq.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
+			boards.RunPRBoard(nil, detect, *interval, *once, os.Stdout, nil)
 		} else {
 			detect := func() []string { return bsq.DetectRepos(explicit) }
-			bsq.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
+			boards.RunPRBoard(detect(), detect, *interval, *once, os.Stdout, nil)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
@@ -307,13 +311,13 @@ func Main(argv []string, version string) int {
 		}
 
 		detect := func() []string {
-			return bsq.ResolveIssuesRepos(project, explicit, *allRepos, bsq.FleetOptions{})
+			return boards.ResolveIssuesRepos(project, explicit, *allRepos, bsq.FleetOptions{})
 		}
-		fetcher := bsq.DefaultIssueFetcherWithLimit(resolvedLimit)
+		fetcher := boards.DefaultIssueFetcherWithLimit(resolvedLimit)
 		if len(explicit) > 0 && !*allRepos {
-			bsq.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
+			boards.RunIssuesBoard(explicit, detect, resolvedPoll, *once, os.Stdout, fetcher)
 		} else {
-			bsq.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
+			boards.RunIssuesBoard(detect(), detect, resolvedPoll, *once, os.Stdout, fetcher)
 		}
 		clearResumeOnInterrupt(sigCh, resumeToken)
 
@@ -352,7 +356,7 @@ func Main(argv []string, version string) int {
 			defer stop()
 		}
 
-		code := bsq.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
+		code := boards.RunTestBoard(workdir, *cmdOverride, *poll, resolvedTimeout, *once, os.Stdout)
 		clearResumeOnInterrupt(sigCh, resumeToken)
 		return code
 
@@ -395,17 +399,17 @@ func Main(argv []string, version string) int {
 		}
 
 		actionCount := 0
-		action := bsq.ReviewToggle
+		action := gate.ReviewToggle
 		if *minimize {
-			action = bsq.ReviewMinimize
+			action = gate.ReviewMinimize
 			actionCount++
 		}
 		if *show {
-			action = bsq.ReviewShow
+			action = gate.ReviewShow
 			actionCount++
 		}
 		if *closeLayer {
-			action = bsq.ReviewClose
+			action = gate.ReviewClose
 			actionCount++
 		}
 		if actionCount > 1 {
@@ -419,10 +423,10 @@ func Main(argv []string, version string) int {
 			return 1
 		}
 
-		msg, err := bsq.RunReview(bsq.ReviewOptions{
+		msg, err := gate.RunReview(gate.ReviewOptions{
 			Session:   *session,
 			Backend:   backend,
-			Mode:      bsq.ReviewMode(*mode),
+			Mode:      gate.ReviewMode(*mode),
 			PRNumber:  *prNum,
 			Builder:   *builder,
 			CustomCmd: fs.Args(),
@@ -536,7 +540,7 @@ func Main(argv []string, version string) int {
 		if len(args) > 0 {
 			event = args[0]
 		}
-		bsq.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
+		hook.RunHook(event, os.Stdin, os.Stdout, "/dev/tty", os.Getenv)
 
 	case "reset":
 		fs := flag.NewFlagSet("reset", flag.ExitOnError)
@@ -1123,7 +1127,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			fmt.Fprintln(os.Stderr, "bsq fleet retro: project is required (--project, BSQ_PROJECT, or bsq.env)")
 			return 1
 		}
-		report, err := bsq.CollectFleetRetro(bsq.FleetRetroOptions{
+		rep, err := report.CollectFleetRetro(report.FleetRetroOptions{
 			Project:   project,
 			Last:      *lastFlag,
 			LocalOnly: *localOnly,
@@ -1133,7 +1137,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			return 1
 		}
 		if *jsonOut {
-			data, err := json.MarshalIndent(report, "", "  ")
+			data, err := json.MarshalIndent(rep, "", "  ")
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "bsq fleet retro: %v\n", err)
 				return 1
@@ -1141,7 +1145,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			fmt.Println(string(data))
 			return 0
 		}
-		fmt.Print(bsq.RenderFleetRetroWithOptions(report, bsq.FleetRetroRenderOptions{Verbose: *verbose}))
+		fmt.Print(report.RenderFleetRetroWithOptions(rep, report.FleetRetroRenderOptions{Verbose: *verbose}))
 
 	case "dash":
 		fs := flag.NewFlagSet("fleet dash", flag.ExitOnError)
@@ -1537,16 +1541,16 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bsq retro: %v\n", err)
 		return 1
 	}
-	retroOpts := bsq.RetroOptions{
+	retroOpts := report.RetroOptions{
 		Workdir: *cwd,
 		Last:    *last,
 		All:     *all,
 	}
-	var swarms []bsq.RetroSwarm
+	var swarms []report.RetroSwarm
 	if backend == bsq.BackendClaude {
-		swarms, err = bsq.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
+		swarms, err = report.CollectRetroClaudeWithOptions(*claudeDir, retroOpts)
 	} else {
-		swarms, err = bsq.CollectRetroWithOptions(*brainDir, retroOpts)
+		swarms, err = report.CollectRetroWithOptions(*brainDir, retroOpts)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq retro: %v\n", err)
@@ -1555,26 +1559,26 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 
 	if *jsonOut || *jsonlOut {
 		if swarms == nil {
-			swarms = []bsq.RetroSwarm{}
+			swarms = []report.RetroSwarm{}
 		}
 		workdir := *cwd
 		if *all {
 			workdir = ""
 		}
-		report := bsq.RetroReport{
+		rep := report.RetroReport{
 			GeneratedAt: time.Now().UTC(),
 			Backend:     string(backend),
 			Workdir:     workdir,
 			Swarms:      swarms,
 		}
 		if *jsonlOut {
-			if err := bsq.FormatRetroJSONL(report, stdout); err != nil {
+			if err := report.FormatRetroJSONL(rep, stdout); err != nil {
 				fmt.Fprintf(stderr, "bsq retro: %v\n", err)
 				return 1
 			}
 			return 0
 		}
-		data, err := json.MarshalIndent(report, "", "  ")
+		data, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq retro: %v\n", err)
 			return 1
@@ -1583,7 +1587,7 @@ func runRetroCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprint(stdout, bsq.RenderRetroWithOptions(swarms, bsq.RetroRenderOptions{Verbose: *verbose}))
+	fmt.Fprint(stdout, report.RenderRetroWithOptions(swarms, report.RetroRenderOptions{Verbose: *verbose}))
 	return 0
 }
 

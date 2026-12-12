@@ -19,9 +19,9 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/critic.go:30-60"
-  - "internal/bsq/mq.go:24-60"
-  - "internal/bsq/verify_land.go:35-57"
+  - "internal/gate/critic.go:30-60"
+  - "internal/gate/mq.go:24-60"
+  - "internal/gate/verify_land.go:35-57"
   - "internal/bsq/post_merge_cleanup.go:25-76"
   - "PR #216"
   - "PR #226"
@@ -35,7 +35,7 @@ When a single interactive agent simultaneously converses with the operator, desi
 
 ## Decision
 
-Enforce a strict two-tier orchestration hierarchy (**Chief of Staff → CTO → isolated `workspace: "share"` Builders**) paired with ephemeral zero-context Blind Critics (`internal/bsq/critic.go:30-60`), a serialised bisecting Merge Queue (`internal/bsq/mq.go:24-60`), one-command `bsq verify-and-land` (`internal/bsq/verify_land.go:35-57`), and mechanical post-merge cleanup guarded by signed worktree leases (`internal/bsq/post_merge_cleanup.go:25-76`).
+Enforce a strict two-tier orchestration hierarchy (**Chief of Staff → CTO → isolated `workspace: "share"` Builders**) paired with ephemeral zero-context Blind Critics (`internal/gate/critic.go:30-60`), a serialised bisecting Merge Queue (`internal/gate/mq.go:24-60`), one-command `bsq verify-and-land` (`internal/gate/verify_land.go:35-57`), and mechanical post-merge cleanup guarded by signed worktree leases (`internal/bsq/post_merge_cleanup.go:25-76`).
 
 - The Chief of Staff stays light and never edits code or runs builds.
 - The CTO owns architecture, builder briefing, and merge governance, never reading full PR diffs or running test suites in its own context.

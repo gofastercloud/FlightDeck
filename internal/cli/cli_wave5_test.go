@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
@@ -62,14 +63,14 @@ func TestRunMQCmd_Lifecycle(t *testing.T) {
 	headSHA := initTestGitRepo(t, dir)
 
 	contractPath := filepath.Join(dir, "contract.json")
-	contract := bsq.AcceptanceContract{
-		SchemaVersion:  bsq.ContractSchemaVersion,
+	contract := gate.AcceptanceContract{
+		SchemaVersion:  gate.ContractSchemaVersion,
 		TaskID:         "task-42",
 		BaseRef:        "main",
 		Goal:           "test contract",
 		OwnedPaths:     []string{"feature.txt"},
 		RequiredChecks: []string{"true"},
-		BehavioralAssertions: []bsq.BehavioralAssertion{
+		BehavioralAssertions: []gate.BehavioralAssertion{
 			{ID: "A1", Description: "d", VerificationHint: "h"},
 		},
 	}
@@ -108,7 +109,7 @@ func TestRunMQCmd_Lifecycle(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("mq status --json exit=%d stderr=%s", code, stderr.String())
 	}
-	var store bsq.MQStore
+	var store gate.MQStore
 	if err := json.Unmarshal(stdout.Bytes(), &store); err != nil {
 		t.Fatalf("unmarshal mq status: %v", err)
 	}

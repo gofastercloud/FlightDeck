@@ -151,7 +151,7 @@ func saveRemoteSnippet(opts ClipOptions, host, session, content string) (string,
 
 	var dirExpr string
 	if s := strings.TrimSpace(opts.StateDir); s != "" {
-		dirExpr = shellQuotePosix(s)
+		dirExpr = ShellQuotePosix(s)
 	} else {
 		dirExpr = `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; printf '%s/bsq/snippets' "$base")"`
 	}
@@ -403,13 +403,13 @@ func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
 		client := resolveClipRemoteClient(opts)
 		cmdParts := []string{"bsq", "clip", "--last-response", "--stdout"}
 		if session != "" {
-			cmdParts = append(cmdParts, "--session", shellQuotePosix(session))
+			cmdParts = append(cmdParts, "--session", ShellQuotePosix(session))
 		}
 		if wd := strings.TrimSpace(opts.Workdir); wd != "" {
-			cmdParts = append(cmdParts, "--workdir", shellQuotePosix(wd))
+			cmdParts = append(cmdParts, "--workdir", ShellQuotePosix(wd))
 		}
 		if be := strings.TrimSpace(opts.Backend); be != "" {
-			cmdParts = append(cmdParts, "--backend", shellQuotePosix(be))
+			cmdParts = append(cmdParts, "--backend", ShellQuotePosix(be))
 		}
 		res, err := client.Run(context.Background(), host, RemoteRunRequest{
 			Session: session,
@@ -493,7 +493,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	if bounds == [4]float64{} {
 		bounds = DefaultClipBounds
 	}
-	if err := validateReviewBounds(bounds); err != nil {
+	if err := ValidateReviewBounds(bounds); err != nil {
 		return "", err
 	}
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
 type visualModeFlag string
@@ -31,7 +32,7 @@ func (v *visualModeFlag) Set(s string) error {
 		*v = "off"
 		return nil
 	}
-	norm, err := bsq.ResolveVisualMode(trimmed)
+	norm, err := gate.ResolveVisualMode(trimmed)
 	if err != nil {
 		return err
 	}
@@ -58,13 +59,13 @@ Flags:
 }
 
 func runVerifyAndLandCmd(args []string, stdout, stderr io.Writer) int {
-	return runVerifyAndLandCmdWithRunner(args, stdout, stderr, bsq.RunVerifyAndLand)
+	return runVerifyAndLandCmdWithRunner(args, stdout, stderr, gate.RunVerifyAndLand)
 }
 
 func runVerifyAndLandCmdWithRunner(
 	args []string,
 	stdout, stderr io.Writer,
-	runner func(context.Context, bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error),
+	runner func(context.Context, gate.VerifyAndLandOptions) (gate.VerifyAndLandReceipt, error),
 ) int {
 	if stdout == nil {
 		stdout = os.Stdout
@@ -73,7 +74,7 @@ func runVerifyAndLandCmdWithRunner(
 		stderr = os.Stderr
 	}
 	if runner == nil {
-		runner = bsq.RunVerifyAndLand
+		runner = gate.RunVerifyAndLand
 	}
 
 	fs := flag.NewFlagSet("verify-and-land", flag.ContinueOnError)
@@ -123,7 +124,7 @@ func runVerifyAndLandCmdWithRunner(
 		return 2
 	}
 
-	receipt, runErr := runner(context.Background(), bsq.VerifyAndLandOptions{
+	receipt, runErr := runner(context.Background(), gate.VerifyAndLandOptions{
 		Workdir:       strings.TrimSpace(*workdirFlag),
 		PRNumber:      prNumber,
 		MaxBounces:    *maxBouncesFlag,
@@ -135,7 +136,7 @@ func runVerifyAndLandCmdWithRunner(
 		VisualCommand: strings.TrimSpace(*visualCmdFlag),
 		VisualURL:     strings.TrimSpace(*visualURLFlag),
 	})
-	formatted, fmtErr := bsq.FormatVerifyAndLandReceipt(receipt, format)
+	formatted, fmtErr := gate.FormatVerifyAndLandReceipt(receipt, format)
 	if fmtErr != nil {
 		fmt.Fprintf(stderr, "bsq verify-and-land: %v\n", fmtErr)
 		return 1

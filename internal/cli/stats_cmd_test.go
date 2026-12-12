@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 func TestRunStatsCmdHelpAndValidation(t *testing.T) {
@@ -40,22 +40,22 @@ func TestRunStatsCmdHelpAndValidation(t *testing.T) {
 
 func TestRunStatsCmdJSONAndText(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	var gotOpts bsq.StatsOptions
-	stub := func(_ context.Context, opts bsq.StatsOptions, _ *bsq.StatsDeps) (bsq.StatsReport, error) {
+	var gotOpts report.StatsOptions
+	stub := func(_ context.Context, opts report.StatsOptions, _ *report.StatsDeps) (report.StatsReport, error) {
 		gotOpts = opts
-		return bsq.StatsReport{
-			SchemaVersion: bsq.StatsSchemaVersion,
+		return report.StatsReport{
+			SchemaVersion: report.StatsSchemaVersion,
 			Scope:         opts.Scope,
 			Window:        opts.Since,
 			Project:       opts.Project,
 			Repos:         []string{"gofastercloud/bordersquirrel"},
 			GeneratedAt:   now,
-			Totals: bsq.StatsMetrics{
-				Delivery: bsq.StatsDelivery{PRsOpened: 2, PRsMerged: 1, Additions: 100, Deletions: 20, NetLoC: 80, GrossLoC: 120},
+			Totals: report.StatsMetrics{
+				Delivery: report.StatsDelivery{PRsOpened: 2, PRsMerged: 1, Additions: 100, Deletions: 20, NetLoC: 80, GrossLoC: 120},
 			},
-			Rollups: []bsq.StatsRollupRow{
-				{Key: "gofastercloud/bordersquirrel", Label: "gofastercloud/bordersquirrel", Metrics: bsq.StatsMetrics{
-					Delivery: bsq.StatsDelivery{PRsOpened: 2, PRsMerged: 1, NetLoC: 80},
+			Rollups: []report.StatsRollupRow{
+				{Key: "gofastercloud/bordersquirrel", Label: "gofastercloud/bordersquirrel", Metrics: report.StatsMetrics{
+					Delivery: report.StatsDelivery{PRsOpened: 2, PRsMerged: 1, NetLoC: 80},
 				}},
 			},
 		}, nil
@@ -74,11 +74,11 @@ func TestRunStatsCmdJSONAndText(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--json exit = %d, want 0 (stderr=%s)", code, errBuf.String())
 	}
-	if gotOpts.Scope != bsq.StatsScopeProject || gotOpts.Project != "demo" || gotOpts.Repo != "gofastercloud/bordersquirrel" || gotOpts.Workdir != "/tmp/demo" || gotOpts.Since != "30d" || !gotOpts.JSON || !gotOpts.NoCache {
+	if gotOpts.Scope != report.StatsScopeProject || gotOpts.Project != "demo" || gotOpts.Repo != "gofastercloud/bordersquirrel" || gotOpts.Workdir != "/tmp/demo" || gotOpts.Since != "30d" || !gotOpts.JSON || !gotOpts.NoCache {
 		t.Fatalf("unexpected forwarded opts: %+v", gotOpts)
 	}
 
-	var decoded bsq.StatsReport
+	var decoded report.StatsReport
 	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
 		t.Fatalf("invalid JSON output: %v\n%s", err, out.String())
 	}
@@ -100,8 +100,8 @@ func TestRunStatsCmdJSONAndText(t *testing.T) {
 	// Collector error returns 1
 	out.Reset()
 	errBuf.Reset()
-	errStub := func(context.Context, bsq.StatsOptions, *bsq.StatsDeps) (bsq.StatsReport, error) {
-		return bsq.StatsReport{}, errors.New("boom")
+	errStub := func(context.Context, report.StatsOptions, *report.StatsDeps) (report.StatsReport, error) {
+		return report.StatsReport{}, errors.New("boom")
 	}
 	if code := runStatsCmd([]string{"--scope", "repo"}, &out, &errBuf, errStub); code != 1 {
 		t.Fatalf("collector error exit = %d, want 1", code)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
 func mqUsage(w io.Writer) {
@@ -74,7 +75,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "bsq mq enqueue: read contract %s: %v\n", contractPath, err)
 				return 1
 			}
-			var contract bsq.AcceptanceContract
+			var contract gate.AcceptanceContract
 			if err := json.Unmarshal(raw, &contract); err != nil {
 				fmt.Fprintf(stderr, "bsq mq enqueue: parse contract %s: %v\n", contractPath, err)
 				return 1
@@ -86,7 +87,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			ownedPaths = contract.OwnedPaths
 		}
 
-		item, err := bsq.EnqueueMQ(context.Background(), bsq.MQEnqueueOptions{
+		item, err := gate.EnqueueMQ(context.Background(), gate.MQEnqueueOptions{
 			Workdir:         strings.TrimSpace(*workdirFlag),
 			PRNumber:        *prFlag,
 			TaskID:          taskID,
@@ -117,12 +118,12 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := bsq.LoadMQStore(strings.TrimSpace(*workdirFlag))
+		store, err := gate.LoadMQStore(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq mq status: %v\n", err)
 			return 1
 		}
-		out, err := bsq.FormatMQStatus(store, *jsonOut)
+		out, err := gate.FormatMQStatus(store, *jsonOut)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq mq status: %v\n", err)
 			return 1
@@ -153,9 +154,9 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			policy = resolved
 		}
 
-		res, err := bsq.RunMQ(context.Background(), bsq.MQRunOptions{
+		res, err := gate.RunMQ(context.Background(), gate.MQRunOptions{
 			Workdir: strings.TrimSpace(*workdirFlag),
-			Config: bsq.MQConfig{
+			Config: gate.MQConfig{
 				BaseBranch:  strings.TrimSpace(*baseFlag),
 				MergePolicy: policy,
 			},
@@ -192,7 +193,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "bsq mq eject: --reason is required")
 			return 2
 		}
-		item, err := bsq.EjectMQ(strings.TrimSpace(*workdirFlag), *prFlag, reason, splitCSVList(*conflictFlag))
+		item, err := gate.EjectMQ(strings.TrimSpace(*workdirFlag), *prFlag, reason, splitCSVList(*conflictFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq mq eject: %v\n", err)
 			return 1
@@ -207,7 +208,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := bsq.PauseMQ(strings.TrimSpace(*workdirFlag))
+		store, err := gate.PauseMQ(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq mq pause: %v\n", err)
 			return 1
@@ -222,7 +223,7 @@ func runMQCmd(args []string, stdout, stderr io.Writer) int {
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
-		store, err := bsq.ResumeMQ(strings.TrimSpace(*workdirFlag))
+		store, err := gate.ResumeMQ(strings.TrimSpace(*workdirFlag))
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq mq resume: %v\n", err)
 			return 1

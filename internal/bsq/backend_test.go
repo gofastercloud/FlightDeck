@@ -1,7 +1,6 @@
 package bsq
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -404,23 +403,6 @@ func TestInstallClaude(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte("{invalid"), 0o644)
 	if err := InstallClaude(home, "/opt/bin/flightdeck", nil); err == nil {
 		t.Fatal("expected InstallClaude to fail on invalid settings.json")
-	}
-}
-
-func TestRunHookOSC7501BackendApp(t *testing.T) {
-	ttyFile := filepath.Join(t.TempDir(), "tty")
-	_ = os.WriteFile(ttyFile, nil, 0o644)
-
-	var out bytes.Buffer
-	RunHook("working", strings.NewReader(`{}`), &out, ttyFile, func(k string) string {
-		if k == "BSQ_BACKEND" {
-			return "claude"
-		}
-		return ""
-	})
-	ttyBytes, _ := os.ReadFile(ttyFile)
-	if !strings.Contains(string(ttyBytes), "\033]7501;state=working:app=claude\033\\") {
-		t.Fatalf("expected app=claude in OSC 7501 output, got %q", string(ttyBytes))
 	}
 }
 

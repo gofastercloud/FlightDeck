@@ -11,20 +11,21 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 type stubStatsProvider struct {
-	lastOpts bsq.StatsOptions
+	lastOpts report.StatsOptions
 	calls    int
-	report   bsq.StatsReport
+	report   report.StatsReport
 	err      error
 }
 
-func (s *stubStatsProvider) Collect(_ context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
+func (s *stubStatsProvider) Collect(_ context.Context, opts report.StatsOptions) (report.StatsReport, error) {
 	s.calls++
 	s.lastOpts = opts
 	if s.err != nil {
-		return bsq.StatsReport{}, s.err
+		return report.StatsReport{}, s.err
 	}
 	return s.report, nil
 }
@@ -35,16 +36,16 @@ func (rejectAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
 	return Principal{}, errors.New("denied")
 }
 
-func sampleStatsReport() bsq.StatsReport {
-	return bsq.StatsReport{
-		SchemaVersion: bsq.StatsSchemaVersion,
-		Scope:         bsq.StatsScopeRepo,
+func sampleStatsReport() report.StatsReport {
+	return report.StatsReport{
+		SchemaVersion: report.StatsSchemaVersion,
+		Scope:         report.StatsScopeRepo,
 		Window:        "7d",
 		Project:       "acorns",
 		Repos:         []string{"gofastercloud/bordersquirrel"},
 		GeneratedAt:   time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-		Totals: bsq.StatsMetrics{
-			Delivery: bsq.StatsDelivery{
+		Totals: report.StatsMetrics{
+			Delivery: report.StatsDelivery{
 				PRsOpened: 4,
 				PRsMerged: 3,
 				PRsClosed: 1,
@@ -53,15 +54,15 @@ func sampleStatsReport() bsq.StatsReport {
 				NetLoC:    300,
 				GrossLoC:  540,
 			},
-			Quality: bsq.StatsQuality{
+			Quality: report.StatsQuality{
 				PRsEvaluated:          3,
 				PRsRejected:           1,
 				CriticRounds:          4,
 				FirstPassApproved:     2,
 				FirstPassApprovalRate: 66.7,
 			},
-			CodeQuality: bsq.StatsCodeQuality{
-				ToolDiagnostics: map[string]bsq.ToolDiagCount{
+			CodeQuality: report.StatsCodeQuality{
+				ToolDiagnostics: map[string]report.ToolDiagCount{
 					"go_vet": {Errors: 0, Warnings: 2},
 				},
 				TotalErrors:   0,
@@ -73,7 +74,7 @@ func sampleStatsReport() bsq.StatsReport {
 				TestPasses:    3,
 				TestPassRate:  75,
 			},
-			Tokens: bsq.StatsTokens{
+			Tokens: report.StatsTokens{
 				InputTokens:       120000,
 				CachedTokens:      90000,
 				OutputTokens:      15000,
@@ -83,7 +84,7 @@ func sampleStatsReport() bsq.StatsReport {
 				TokensPerKLoC:     250000,
 			},
 		},
-		Rollups: []bsq.StatsRollupRow{
+		Rollups: []report.StatsRollupRow{
 			{
 				Key:   "gofastercloud/bordersquirrel",
 				Label: "gofastercloud/bordersquirrel",
@@ -117,8 +118,8 @@ func TestStatsEndpointsDefaultsAndBothRoutes(t *testing.T) {
 			if stub.calls != 1 {
 				t.Fatalf("GET %s: Collect calls = %d, want 1", path, stub.calls)
 			}
-			if stub.lastOpts.Scope != bsq.StatsScopeRepo {
-				t.Errorf("GET %s: Scope = %q, want %q", path, stub.lastOpts.Scope, bsq.StatsScopeRepo)
+			if stub.lastOpts.Scope != report.StatsScopeRepo {
+				t.Errorf("GET %s: Scope = %q, want %q", path, stub.lastOpts.Scope, report.StatsScopeRepo)
 			}
 			if stub.lastOpts.Since != "7d" {
 				t.Errorf("GET %s: Since = %q, want 7d", path, stub.lastOpts.Since)
@@ -127,7 +128,7 @@ func TestStatsEndpointsDefaultsAndBothRoutes(t *testing.T) {
 				t.Errorf("GET %s: Project = %q, want acorns", path, stub.lastOpts.Project)
 			}
 
-			var got bsq.StatsReport
+			var got report.StatsReport
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("GET %s: invalid JSON: %v", path, err)
 			}
@@ -143,26 +144,26 @@ func TestStatsEndpointsExplicitParams(t *testing.T) {
 
 	cases := []struct {
 		query       string
-		wantScope   bsq.StatsScope
+		wantScope   report.StatsScope
 		wantProject string
 		wantRepo    string
 		wantSince   string
 	}{
 		{
 			query:       "?scope=project&project=override&since=24h",
-			wantScope:   bsq.StatsScopeProject,
+			wantScope:   report.StatsScopeProject,
 			wantProject: "override",
 			wantSince:   "24h",
 		},
 		{
 			query:       "?scope=user&since=30d",
-			wantScope:   bsq.StatsScopeUser,
+			wantScope:   report.StatsScopeUser,
 			wantProject: "default-proj",
 			wantSince:   "30d",
 		},
 		{
 			query:       "?scope=team&repo=gofastercloud/bordersquirrel&since=all",
-			wantScope:   bsq.StatsScopeTeam,
+			wantScope:   report.StatsScopeTeam,
 			wantProject: "default-proj",
 			wantRepo:    "gofastercloud/bordersquirrel",
 			wantSince:   "all",
@@ -356,10 +357,10 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /api/v1/stats?scope=project without project: status = %d, want 200 (%s)", rec.Code, rec.Body.String())
 		}
-		if stub.lastOpts.Scope != bsq.StatsScopeRepo {
+		if stub.lastOpts.Scope != report.StatsScopeRepo {
 			t.Errorf("fallback Scope = %q, want repo", stub.lastOpts.Scope)
 		}
-		var got bsq.StatsReport
+		var got report.StatsReport
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
@@ -390,12 +391,12 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 				want: "not logged into any GitHub hosts",
 			},
 		} {
-			report, err := bsq.CollectStats(context.Background(), bsq.StatsOptions{
-				Scope:   bsq.StatsScopeProject,
+			rep, err := report.CollectStats(context.Background(), report.StatsOptions{
+				Scope:   report.StatsScopeProject,
 				Project: "bordersquirrel",
 				Workdir: ws,
 				Since:   "7d",
-			}, &bsq.StatsDeps{
+			}, &report.StatsDeps{
 				ResolveRepo: func(string) (string, string, error) {
 					return "gofastercloud", "bordersquirrel", nil
 				},
@@ -410,7 +411,7 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 						},
 					}
 				},
-				FetchPRs: func(context.Context, string, *time.Time) ([]bsq.StatsPR, error) {
+				FetchPRs: func(context.Context, string, *time.Time) ([]report.StatsPR, error) {
 					return nil, tc.err
 				},
 			})
@@ -419,7 +420,7 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 			}
 
 			srv := NewServer(Config{Project: "bordersquirrel"}, ServerDependencies{
-				Stats: &stubStatsProvider{report: report},
+				Stats: &stubStatsProvider{report: rep},
 			})
 			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/stats?scope=project&since=7d", nil)
 			rec := httptest.NewRecorder()
@@ -427,7 +428,7 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%s: status = %d, want 200", tc.name, rec.Code)
 			}
-			var got bsq.StatsReport
+			var got report.StatsReport
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("%s: unmarshal: %v", tc.name, err)
 			}
@@ -453,7 +454,7 @@ func TestStatsEndpointsWarmCacheHitAndTTL(t *testing.T) {
 		cache: newStatsReportCache(),
 		ttl:   60 * time.Second,
 		now:   func() time.Time { return currentNow },
-		collect: func(_ context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
+		collect: func(_ context.Context, opts report.StatsOptions) (report.StatsReport, error) {
 			calls++
 			rep := sampleStatsReport()
 			rep.Window = opts.Since

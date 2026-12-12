@@ -75,7 +75,7 @@ func TestBuildSessionCreateRequestAgy(t *testing.T) {
 		"BSQ_COS_MODEL":    "Gemini 4 Neon (Medium)",
 		"BSQ_CTO_MODEL":    "gemini-4-neon-high",
 		"BSQ_WORKER_MODEL": "gemini-4-hydrogen-medium",
-		"BLINKT_ADDR":             "http://127.0.0.1:8080",
+		"BLINKT_ADDR":      "http://127.0.0.1:8080",
 	}
 	if !reflect.DeepEqual(orch.Options.Env, wantOrchEnv) {
 		t.Fatalf("unexpected orchestrator env:\ngot:  %v\nwant: %v", orch.Options.Env, wantOrchEnv)

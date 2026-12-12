@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
@@ -78,7 +79,7 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 			t.Fatalf("GET %s status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
 	}
-	if statsStub.lastOpts.Project != "bordersquirrel" || statsStub.lastOpts.Scope != bsq.StatsScopeProject {
+	if statsStub.lastOpts.Project != "bordersquirrel" || statsStub.lastOpts.Scope != report.StatsScopeProject {
 		t.Fatalf("expected stats auto-detected project=bordersquirrel scope=project, got %+v", statsStub.lastOpts)
 	}
 

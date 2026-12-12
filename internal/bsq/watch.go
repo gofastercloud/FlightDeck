@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
@@ -86,9 +86,9 @@ type WatchWorkerDispatcher interface {
 	Dispatch(ctx context.Context, req WatchDispatchRequest) (WatchDispatchResult, error)
 }
 
-// WatchVerifier runs autonomous verification (e.g. RunVerifyAndLand) on a PR.
+// WatchVerifier runs autonomous verification (e.g. gate.RunVerifyAndLand) on a PR.
 type WatchVerifier interface {
-	VerifyPR(ctx context.Context, opts VerifyAndLandOptions) (VerifyAndLandReceipt, error)
+	VerifyPR(ctx context.Context, req WatchVerifyRequest) (WatchVerifyReceipt, error)
 }
 
 // WatchNotification describes a selective PWA Face ID / escalation buzz.
@@ -221,9 +221,6 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 		dispatcher = &defaultWatchDispatcher{workdir: workdir, getenv: getenv}
 	}
 	verifier := opts.Verifier
-	if verifier == nil {
-		verifier = defaultWatchVerifier{}
-	}
 	notifier := opts.Notifier
 	if notifier == nil {
 		notifier = &ledgerWatchNotifier{ledgerDir: ledgerDir, session: opts.Session, now: now}
@@ -767,7 +764,7 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 	})
 
 	if prNumber > 0 && w.verifier != nil {
-		receipt, verifyErr := w.verifier.VerifyPR(ctx, VerifyAndLandOptions{
+		receipt, verifyErr := w.verifier.VerifyPR(ctx, WatchVerifyRequest{
 			Workdir: w.opts.Workdir, PRNumber: prNumber, TaskID: ev.EventKey,
 			MergePolicy: w.opts.MergePolicy, DryRun: w.opts.DryRun, Session: w.opts.Session,
 			Getenv: w.getenv, Now: w.now,
@@ -792,7 +789,7 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 	return outcome
 }
 
-func shouldBuzzForReceipt(r VerifyAndLandReceipt) (kind string, buzz bool) {
+func shouldBuzzForReceipt(r WatchVerifyReceipt) (kind string, buzz bool) {
 	status := strings.ToLower(strings.TrimSpace(r.Status))
 	verdict := strings.ToUpper(strings.TrimSpace(r.CriticVerdict))
 	ci := strings.ToLower(strings.TrimSpace(r.CIStatus))
@@ -991,12 +988,6 @@ func (d *defaultWatchDispatcher) Dispatch(ctx context.Context, req WatchDispatch
 		return WatchDispatchResult{}, fmt.Errorf("headless acp dispatch: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return WatchDispatchResult{WorktreePath: wtDir, Summary: strings.TrimSpace(string(out))}, nil
-}
-
-type defaultWatchVerifier struct{}
-
-func (defaultWatchVerifier) VerifyPR(ctx context.Context, opts VerifyAndLandOptions) (VerifyAndLandReceipt, error) {
-	return RunVerifyAndLand(ctx, opts)
 }
 
 type ledgerWatchNotifier struct {

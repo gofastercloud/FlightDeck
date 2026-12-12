@@ -29,14 +29,14 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 
 | ID | Title | Severity | OWASP Agentic | Primary Anchor | Residual Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/bsq/critic.go:1148-1160` | Medium |
+| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/gate/critic.go:1121-1142` | Medium |
 | `TM-ACP-004` | Runaway Agent Loops & Run Ledger Integrity | Medium | `ASI08` | `internal/ledger/store.go:113-189` | Low |
 | `TM-ACP-005` | Fleet Board Context Poisoning & Spoofing | High | `ASI06`, `ASI07` | `internal/bsq/fleet_board.go:101-160` | Medium |
 | `TM-ACP-006` | Session/Project Path Traversal & Silent EPERM/EACCES Masking | High | `ASI02`, `ASI05` | `internal/bsq/down.go:410-442` | Low |
 | `TM-GOV-001` | WorktreeGrant HMAC Key Exposure & Role Escalation | Critical | `ASI03` | `internal/policy/grant.go:218-257` | Low |
 | `TM-GOV-002` | Shell Lexer Bypass & Opaque Command Execution | High | `ASI05` | `internal/policy/policy.go:244-260` | Medium |
-| `TM-GOV-003` | Rogue Builder Autonomy & Critic Evasion | High | `ASI10` | `internal/bsq/critic.go:705-715` | Low |
-| `TM-GOV-004` | Merge Queue TOCTOU Race on PR Head | High | `ASI02` | `internal/bsq/mq.go:866-896` | Low |
+| `TM-GOV-003` | Rogue Builder Autonomy & Critic Evasion | High | `ASI10` | `internal/gate/critic.go:705-715` | Low |
+| `TM-GOV-004` | Merge Queue TOCTOU Race on PR Head | High | `ASI02` | `internal/gate/mq.go:866-896` | Low |
 | `TM-WEB-001` | DNS Rebinding, Host Spoofing & CSRF | High | `ASI09` | `internal/web/middleware.go:187-223` | Low |
 | `TM-WEB-002` | WebAuthn Step-Up Replay & Cloned Authenticator | High | `ASI09` | `internal/web/webauthn.go:424-538` | Low |
 | `TM-WEB-003` | Deceptive Approval Excerpts & Terminal TOCTOU | High | `ASI09` | `internal/web/approvals.go:421-498` | Low |

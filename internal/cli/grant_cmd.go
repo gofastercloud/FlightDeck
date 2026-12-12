@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/spec"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
 const defaultGrantTTL = 4 * time.Hour
@@ -305,10 +305,10 @@ func canonicaliseGrantCwd(dir string) (string, error) {
 func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *policy.WorktreeGrant, verifyErr error) int {
 	if jsonOut {
 		payload := struct {
-			Valid     bool               `json:"valid"`
-			GrantPath string             `json:"grant_path,omitempty"`
+			Valid     bool                  `json:"valid"`
+			GrantPath string                `json:"grant_path,omitempty"`
 			Grant     *policy.WorktreeGrant `json:"grant,omitempty"`
-			Error     string             `json:"error,omitempty"`
+			Error     string                `json:"error,omitempty"`
 		}{
 			Valid:     verifyErr == nil,
 			GrantPath: grantPath,

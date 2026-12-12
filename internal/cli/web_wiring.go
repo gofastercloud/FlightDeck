@@ -18,10 +18,11 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
-	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 const (
@@ -614,7 +615,7 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	}
 	if req.Approver != nil && strings.HasPrefix(msg, "[approved]") {
 		if trailer := req.Approver.ApprovedByTrailer(); trailer != "" {
-			msg = fmt.Sprintf("%s | %s", msg, bsq.FormatApprovedByTrailer(trailer))
+			msg = fmt.Sprintf("%s | %s", msg, gate.FormatApprovedByTrailer(trailer))
 		}
 	}
 

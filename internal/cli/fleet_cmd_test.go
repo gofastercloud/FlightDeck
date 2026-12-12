@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/hook"
 )
 
 func TestRunFleetCmd_StatusPermissionError(t *testing.T) {
@@ -169,7 +170,7 @@ func TestRunFleetCmd_UnreadMarkReadAfterHookDelivery(t *testing.T) {
 	}
 
 	var hookOut bytes.Buffer
-	bsq.RunHook("working", strings.NewReader(`{}`), &hookOut, "", func(k string) string {
+	hook.RunHook("working", strings.NewReader(`{}`), &hookOut, "", func(k string) string {
 		switch k {
 		case "XDG_STATE_HOME":
 			return xdg

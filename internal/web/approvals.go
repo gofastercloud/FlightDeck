@@ -127,9 +127,9 @@ type EscalationSource interface {
 
 // ResolveRequest describes a user's resolution action for a pending approval.
 type ResolveRequest struct {
-	Action          string `json:"action"` // approve | deny | choice | text
-	Choice          string `json:"choice,omitempty"`
-	Text            string `json:"text,omitempty"`
+	Action            string             `json:"action"` // approve | deny | choice | text
+	Choice            string             `json:"choice,omitempty"`
+	Text              string             `json:"text,omitempty"`
 	ExpectedHeadSHA   string             `json:"expected_head_sha,omitempty"`
 	Actor             string             `json:"actor,omitempty"`
 	WebAuthn          *WebAuthnAssertion `json:"webauthn,omitempty"`
@@ -165,9 +165,9 @@ type ApprovalEngine struct {
 	push       PushSender
 	sse        SSEBroadcaster
 
-	mu            sync.RWMutex
-	revision      uint64
-	approvals     map[string]*PendingApproval
+	mu        sync.RWMutex
+	revision  uint64
+	approvals map[string]*PendingApproval
 	// escKeys maps EscalationItem.Key -> approval ID for deduplication.
 	escKeys       map[string]string
 	pushedDedup   map[string]bool

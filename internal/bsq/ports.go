@@ -66,6 +66,9 @@ func (o PortLeaseOptions) stateDir() string {
 	return ResolveStateFile(o.Getenv)
 }
 
+// ResolvedScratchRoot returns the resolved scratch directory root for this PortLeaseOptions.
+func (o PortLeaseOptions) ResolvedScratchRoot() string { return o.scratchRoot() }
+
 func (o PortLeaseOptions) scratchRoot() string {
 	return ResolveStringConfig(
 		o.ScratchRoot,

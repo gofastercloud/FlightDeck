@@ -10,33 +10,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 type stubSummaryProvider struct {
-	lastOpts bsq.SummaryOptions
+	lastOpts report.SummaryOptions
 	calls    int
-	report   bsq.SummaryReport
+	report   report.SummaryReport
 	err      error
 }
 
-func (s *stubSummaryProvider) Collect(_ context.Context, opts bsq.SummaryOptions) (bsq.SummaryReport, error) {
+func (s *stubSummaryProvider) Collect(_ context.Context, opts report.SummaryOptions) (report.SummaryReport, error) {
 	s.calls++
 	s.lastOpts = opts
 	if s.err != nil {
-		return bsq.SummaryReport{}, s.err
+		return report.SummaryReport{}, s.err
 	}
 	return s.report, nil
 }
 
-func sampleSummaryReport() bsq.SummaryReport {
-	return bsq.SummaryReport{
+func sampleSummaryReport() report.SummaryReport {
+	return report.SummaryReport{
 		Mode:        "project",
 		Project:     "acorns",
 		Repos:       []string{"gofastercloud/bordersquirrel"},
 		Limit:       10,
 		GeneratedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
-		Shipped: []bsq.SummaryShippedItem{
+		Shipped: []report.SummaryShippedItem{
 			{
 				Kind:      "pr",
 				Repo:      "gofastercloud/bordersquirrel",
@@ -46,8 +46,8 @@ func sampleSummaryReport() bsq.SummaryReport {
 				Timestamp: time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC),
 			},
 		},
-		InFlight: bsq.SummaryInFlight{
-			Issues: []bsq.SummaryInFlightIssue{
+		InFlight: report.SummaryInFlight{
+			Issues: []report.SummaryInFlightIssue{
 				{
 					Repo:      "gofastercloud/bordersquirrel",
 					Number:    181,
@@ -55,7 +55,7 @@ func sampleSummaryReport() bsq.SummaryReport {
 					Milestone: "M12",
 				},
 			},
-			PRs: []bsq.SummaryInFlightPR{
+			PRs: []report.SummaryInFlightPR{
 				{
 					Repo:    "gofastercloud/bordersquirrel",
 					Number:  191,
@@ -63,7 +63,7 @@ func sampleSummaryReport() bsq.SummaryReport {
 					HeadRef: "feat/m12-pwa-experience",
 				},
 			},
-			Sessions: []bsq.SummarySession{
+			Sessions: []report.SummarySession{
 				{
 					Session: "BS-App",
 					Host:    "local",
@@ -74,7 +74,7 @@ func sampleSummaryReport() bsq.SummaryReport {
 				},
 			},
 		},
-		UpNext: []bsq.SummaryUpNextItem{
+		UpNext: []report.SummaryUpNextItem{
 			{
 				Repo:      "gofastercloud/bordersquirrel",
 				Number:    182,

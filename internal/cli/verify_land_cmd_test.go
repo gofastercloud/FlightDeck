@@ -9,19 +9,20 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
 func TestVerifyAndLandCmd_FlagsAndFormats(t *testing.T) {
-	var gotOpts bsq.VerifyAndLandOptions
+	var gotOpts gate.VerifyAndLandOptions
 	var out, errBuf bytes.Buffer
 
 	code := runVerifyAndLandCmdWithRunner(
 		[]string{"106", "--max-bounces", "4", "--format", "json", "--merge-policy", "ci-green", "--workdir", "/tmp/repo", "--dry-run"},
 		&out,
 		&errBuf,
-		func(_ context.Context, opts bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error) {
+		func(_ context.Context, opts gate.VerifyAndLandOptions) (gate.VerifyAndLandReceipt, error) {
 			gotOpts = opts
-			return bsq.VerifyAndLandReceipt{
+			return gate.VerifyAndLandReceipt{
 				PR:            opts.PRNumber,
 				HeadSHA:       "abc1234",
 				Status:        "dry_run",
@@ -37,7 +38,7 @@ func TestVerifyAndLandCmd_FlagsAndFormats(t *testing.T) {
 	if gotOpts.PRNumber != 106 || gotOpts.MaxBounces != 4 || gotOpts.MergePolicy != bsq.MergePolicyCIGreen || gotOpts.Workdir != "/tmp/repo" || !gotOpts.DryRun {
 		t.Fatalf("unexpected options: %+v", gotOpts)
 	}
-	var parsed bsq.VerifyAndLandReceipt
+	var parsed gate.VerifyAndLandReceipt
 	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
 		t.Fatalf("invalid json output %q: %v", out.String(), err)
 	}
@@ -59,8 +60,8 @@ func TestVerifyAndLandCmd_FailureAndUsage(t *testing.T) {
 		[]string{"--format", "yaml", "99"},
 		&out,
 		&errBuf,
-		func(_ context.Context, opts bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error) {
-			return bsq.VerifyAndLandReceipt{
+		func(_ context.Context, opts gate.VerifyAndLandOptions) (gate.VerifyAndLandReceipt, error) {
+			return gate.VerifyAndLandReceipt{
 				PR:     opts.PRNumber,
 				Status: "failed",
 				Stage:  "critic",
@@ -94,11 +95,11 @@ func TestVerifyAndLandCmd_VisualFlags(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var gotOpts bsq.VerifyAndLandOptions
+			var gotOpts gate.VerifyAndLandOptions
 			var out, errBuf bytes.Buffer
-			code := runVerifyAndLandCmdWithRunner(tc.args, &out, &errBuf, func(_ context.Context, opts bsq.VerifyAndLandOptions) (bsq.VerifyAndLandReceipt, error) {
+			code := runVerifyAndLandCmdWithRunner(tc.args, &out, &errBuf, func(_ context.Context, opts gate.VerifyAndLandOptions) (gate.VerifyAndLandReceipt, error) {
 				gotOpts = opts
-				return bsq.VerifyAndLandReceipt{PR: opts.PRNumber, Status: "merged", Stage: "complete", Merged: true}, nil
+				return gate.VerifyAndLandReceipt{PR: opts.PRNumber, Status: "merged", Stage: "complete", Merged: true}, nil
 			})
 			if code != tc.wantCode {
 				t.Fatalf("code = %d, want %d (stderr=%s)", code, tc.wantCode, errBuf.String())
