@@ -11,6 +11,7 @@ import (
 )
 
 func TestLoadRepoLinters_ArrayObjectAndLegacyFallback(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	legacyDir := filepath.Join(repo, ".bsq")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
@@ -55,6 +56,7 @@ func TestLoadRepoLinters_ArrayObjectAndLegacyFallback(t *testing.T) {
 }
 
 func TestLoadMergedLinters_MonotonicWithOrgPack(t *testing.T) {
+	t.Parallel()
 	orgPack := t.TempDir()
 	if err := os.WriteFile(filepath.Join(orgPack, "linters.json"), []byte(`{
 		"linters": [
@@ -359,6 +361,7 @@ func TestCustomLinterAdapter_ExecutionAndPolicies(t *testing.T) {
 }
 
 func TestParseLinterDiagnostics_LineAndJSON(t *testing.T) {
+	t.Parallel()
 	lineOut := "# github.com/example/pkg\n/tmp/repo/main.go:12:5: [VET01] unreachable code\n./sub/file.go:8: missing return\n"
 	diags := ParseLinterDiagnostics("go-vet", SeverityBlocking, "/tmp/repo", lineOut, "auto")
 	if len(diags) != 2 {
@@ -600,6 +603,7 @@ func TestBuiltinRustAndJavaLinters(t *testing.T) {
 }
 
 func TestDetectLanguageLSPs_AllSixLanguages(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.com/m\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -648,5 +652,209 @@ func TestDetectLanguageLSPs_AllSixLanguages(t *testing.T) {
 	}
 	if byLang["java"].Detected || byLang["java"].Available || byLang["java"].LSPBinary != "jdtls" {
 		t.Fatalf("unexpected java LSP status: %+v", byLang["java"])
+	}
+}
+
+func TestBuiltinLinterRegistry_ParityAndNoPytest(t *testing.T) {
+	t.Setenv("BSQ_ACORN", "")
+	t.Setenv("FLIGHTDECK_ACORN", "")
+
+	for _, spec := range builtinLinterSpecs {
+		if spec.name == "pytest" {
+			t.Fatalf("pytest must not be in builtinLinterSpecs")
+		}
+	}
+
+	cases := []struct {
+		name         string
+		files        map[string]string
+		availBins    map[string]bool
+		failBins     map[string]bool
+		wantRan      []string
+		wantPassed   bool
+		wantBlocking int
+		wantAdvisory int
+	}{
+		{
+			name: "go all tools pass",
+			files: map[string]string{
+				"go.mod":  "module example.com/go\ngo 1.24\n",
+				"main.go": "package main\nfunc main() {}\n",
+			},
+			availBins:  map[string]bool{"go": true, "gofmt": true, "golangci-lint": true, "staticcheck": true},
+			wantRan:    []string{"go-vet", "gofmt", "golangci-lint", "staticcheck"},
+			wantPassed: true,
+		},
+		{
+			name: "go-vet blocking failure fails suite",
+			files: map[string]string{
+				"go.mod":  "module example.com/go\ngo 1.24\n",
+				"main.go": "package main\nfunc main() {}\n",
+			},
+			availBins:    map[string]bool{"go": true},
+			failBins:     map[string]bool{"go": true},
+			wantRan:      []string{"go-vet"},
+			wantPassed:   false,
+			wantBlocking: 1,
+		},
+		{
+			name: "python prefers ty over pyright and drops pytest",
+			files: map[string]string{
+				"pyproject.toml":    "[project]\nname='py'\n",
+				"app.py":            "x = 1\n",
+				"tests/test_app.py": "def test_ok(): pass\n",
+			},
+			availBins:  map[string]bool{"ruff": true, "ty": true, "pyright": true, "pytest": true},
+			wantRan:    []string{"ruff", "ty"},
+			wantPassed: true,
+		},
+		{
+			name: "js/ts prefers biome over eslint",
+			files: map[string]string{
+				"package.json":  `{"name":"web"}`,
+				"tsconfig.json": `{}`,
+				"index.ts":      "export const a = 1;\n",
+			},
+			availBins:    map[string]bool{"biome": true, "eslint": true, "tsc": true},
+			failBins:     map[string]bool{"biome": true},
+			wantRan:      []string{"biome", "tsc"},
+			wantPassed:   true,
+			wantAdvisory: 1,
+		},
+		{
+			name: "rust cargo-check blocking failure fails suite",
+			files: map[string]string{
+				"Cargo.toml":  "[package]\nname='rs'\n",
+				"src/main.rs": "fn main() {}\n",
+			},
+			availBins:    map[string]bool{"cargo": true},
+			failBins:     map[string]bool{"cargo": true},
+			wantRan:      []string{"cargo-check", "cargo-clippy", "rustfmt-check"},
+			wantPassed:   false,
+			wantBlocking: 1,
+			wantAdvisory: 2,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			for rel, content := range tc.files {
+				full := filepath.Join(repo, rel)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var ran []string
+			res, err := RunLinters(context.Background(), LinterRunOptions{
+				Workdir: repo,
+				LookPath: func(bin string) (string, error) {
+					if tc.availBins[bin] {
+						return "/usr/local/bin/" + bin, nil
+					}
+					return "", errors.New("not found")
+				},
+				CmdRunner: func(_ context.Context, _, bin string, _ []string) ([]byte, int, error) {
+					base := filepath.Base(bin)
+					ran = append(ran, base)
+					if tc.failBins[base] {
+						return []byte("main.go:1:1: lint error\n"), 1, errors.New("exit 1")
+					}
+					return nil, 0, nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("RunLinters: %v", err)
+			}
+			if res.Passed != tc.wantPassed {
+				t.Fatalf("Passed=%v, want %v (blocking=%+v, advisory=%+v)", res.Passed, tc.wantPassed, res.BlockingFindings, res.AdvisoryFindings)
+			}
+			if len(res.BlockingFindings) != tc.wantBlocking || len(res.AdvisoryFindings) != tc.wantAdvisory {
+				t.Fatalf("findings mismatch: got blocking=%d advisory=%d, want %d/%d", len(res.BlockingFindings), len(res.AdvisoryFindings), tc.wantBlocking, tc.wantAdvisory)
+			}
+			var activeNames []string
+			for _, r := range res.Results {
+				if !r.Skipped {
+					activeNames = append(activeNames, r.Name)
+				}
+			}
+			if strings.Join(activeNames, ",") != strings.Join(tc.wantRan, ",") {
+				t.Fatalf("ran=%v, want %v (cmd calls=%v)", activeNames, tc.wantRan, ran)
+			}
+		})
+	}
+}
+
+func TestParseLinterDiagnostics_TableDriven(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		linter   string
+		sev      FindingSeverity
+		format   string
+		output   string
+		wantLen  int
+		wantFile string
+		wantLine int
+		wantCode string
+	}{
+		{
+			name:     "ruff line diagnostic",
+			linter:   "ruff",
+			sev:      SeverityBlocking,
+			format:   "line",
+			output:   "/repo/app.py:4:2: [F401] unused import",
+			wantLen:  1,
+			wantFile: "app.py",
+			wantLine: 4,
+			wantCode: "F401",
+		},
+		{
+			name:     "tsc line diagnostic",
+			linter:   "tsc",
+			sev:      SeverityAdvisory,
+			format:   "line",
+			output:   "src/index.ts:10:3: error TS2322: Type string is not assignable",
+			wantLen:  1,
+			wantFile: "src/index.ts",
+			wantLine: 10,
+		},
+		{
+			name:     "json array diagnostic",
+			linter:   "eslint",
+			sev:      SeverityAdvisory,
+			format:   "json",
+			output:   `[{"path":"web/a.js","row":7,"col":1,"rule":"semi","text":"missing semicolon","severity":"warning"}]`,
+			wantLen:  1,
+			wantFile: "web/a.js",
+			wantLine: 7,
+			wantCode: "semi",
+		},
+		{
+			name:    "invalid json with json format returns nil",
+			linter:  "eslint",
+			sev:     SeverityAdvisory,
+			format:  "json",
+			output:  `not json`,
+			wantLen: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ParseLinterDiagnostics(tc.linter, tc.sev, "/repo", tc.output, tc.format)
+			if len(got) != tc.wantLen {
+				t.Fatalf("len=%d, want %d (%+v)", len(got), tc.wantLen, got)
+			}
+			if tc.wantLen > 0 {
+				if got[0].File != tc.wantFile || got[0].Line != tc.wantLine || got[0].Code != tc.wantCode {
+					t.Fatalf("unexpected diag: %+v", got[0])
+				}
+			}
+		})
 	}
 }
