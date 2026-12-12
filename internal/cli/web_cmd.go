@@ -87,6 +87,17 @@ func runWebCmdWithDeps(args []string, stdout, stderr io.Writer, deps webRuntimeD
 	}
 }
 
+// Type aliases preserved for internal/cli callers (web_daemon.go, cli.go, dash_events_test.go).
+type (
+	WebCommandRunner      = web.CommandRunner
+	execWebCommandRunner  = web.ExecCommandRunner
+	WebRexEventHubOptions = web.RexEventHubOptions
+)
+
+func ResolveWebRexEventHosts(ctx context.Context, opts WebRexEventHubOptions) []string {
+	return web.ResolveRexEventHosts(ctx, opts)
+}
+
 func resolveWebRunner(deps webRuntimeDeps) WebCommandRunner {
 	if deps.Runner != nil {
 		return deps.Runner
@@ -243,7 +254,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	events, stopHub, _ := StartWebRexEventHub(ctx, WebRexEventHubOptions{
+	events, stopHub, _ := web.StartRexEventHub(ctx, web.RexEventHubOptions{
 		Project: *projectFlag,
 	})
 
@@ -260,7 +271,7 @@ func runWebServe(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) i
 		listenPath = ""
 	}
 	fmt.Fprintf(stdout, "bsq web listening on http://%s%s", cfg.ListenAddr, listenPath)
-	if pubURL := formatPublicWebURL(cfg.PublicOrigin, cfg.BasePath); pubURL != "" {
+	if pubURL := web.FormatPublicURL(cfg.PublicOrigin, cfg.BasePath); pubURL != "" {
 		fmt.Fprintf(stdout, " (origin %s)", pubURL)
 	}
 	fmt.Fprintln(stdout)
@@ -301,7 +312,7 @@ func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps,
 	}
 	store := webpush.NewStore(deps.SubsPath)
 	sender := webpush.NewSender(vapid, store, cfg.VAPIDSubject)
-	pushAdapter := &WebPushAdapter{
+	pushAdapter := &web.WebPushAdapter{
 		Sender:   sender,
 		TTL:      cfg.PushTTL,
 		Origin:   cfg.PublicOrigin,
@@ -309,24 +320,24 @@ func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps,
 	}
 
 	sse := web.NewSSEHub(web.DefaultSSEKeepalive, 64)
-	rexSrc := &RexSourceAdapter{
+	rexSrc := &web.RexSourceAdapter{
 		Project: project,
 		Runner:  runner,
 	}
-	escSrc := &EscalationSourceAdapter{
+	escSrc := &web.EscalationSourceAdapter{
 		Project: project,
 		Runner:  runner,
 	}
-	dispatcher := &ActionDispatcherAdapter{
+	dispatcher := &web.ActionDispatcherAdapter{
 		Runner: runner,
 	}
-	workspaceResolver := &FleetWorkspaceResolver{
+	workspaceResolver := &web.FleetWorkspaceResolver{
 		Project: project,
 	}
 	approvals := web.NewApprovalEngine(web.ApprovalEngineConfig{
 		ApprovalGrace: cfg.PushDelay,
 		CaptureLines:  web.DefaultCaptureLines,
-		OnResolved:    NewApprovalLedgerSink(workspaceResolver, ""),
+		OnResolved:    web.NewApprovalLedgerSink(workspaceResolver, ""),
 	}, rexSrc, escSrc, dispatcher, pushAdapter, sse)
 	docsBackend := &web.RemoteDocBackend{
 		Local: &web.LocalDocBackend{
@@ -360,7 +371,7 @@ func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps,
 		SSE:       sse,
 		WebAuthn:  webauthnGate,
 		ExtraRoutes: func(mux *http.ServeMux) {
-			RegisterPushRoutes(mux, vapid, store, sender, cfg.PublicOrigin, basePath)
+			web.RegisterPushRoutes(mux, vapid, store, sender, cfg.PublicOrigin, basePath)
 		},
 		StaticHandler: web.NewStaticHandlerWithBasePath(basePath),
 	})
@@ -393,17 +404,6 @@ type webStatusReport struct {
 	SubscriptionCount int    `json:"subscription_count"`
 	FunnelStatus      string `json:"funnel_status"`
 	FunnelDetail      string `json:"funnel_detail"`
-}
-
-func formatPublicWebURL(origin, basePath string) string {
-	o := strings.TrimRight(strings.TrimSpace(origin), "/")
-	if o == "" {
-		return ""
-	}
-	if basePath == "" || basePath == "/" {
-		return o + "/"
-	}
-	return o + basePath + "/"
 }
 
 func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) int {
@@ -472,7 +472,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 		ListenAddr:        cfg.ListenAddr,
 		PublicOrigin:      cfg.PublicOrigin,
 		BasePath:          basePath,
-		PublicURL:         formatPublicWebURL(cfg.PublicOrigin, basePath),
+		PublicURL:         web.FormatPublicURL(cfg.PublicOrigin, basePath),
 		Healthy:           healthy,
 		HealthDetail:      healthDetail,
 		SubscriptionCount: subCount,

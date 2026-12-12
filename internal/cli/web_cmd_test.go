@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -17,6 +20,75 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestBuildWebServeServerDocsNot501(t *testing.T) {
+	dir := t.TempDir()
+	srv, _, _, err := buildWebServeServer(bsq.WebConfig{
+		ListenAddr: "127.0.0.1:0",
+		Biometric:  "off",
+	}, "", webRuntimeDeps{
+		VAPIDPath:         filepath.Join(dir, "vapid.json"),
+		SubsPath:          filepath.Join(dir, "subs.json"),
+		WebAuthnCredsPath: filepath.Join(dir, "webauthn.json"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("buildWebServeServer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:19501/api/v1/sessions/local/nonexistent/docs", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusNotImplemented {
+		t.Fatalf("GET docs returned 501 Not Implemented: %s", rec.Body.String())
+	}
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET docs for unknown session: got %d, want 404 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+type recordedCmd struct {
+	name  string
+	args  []string
+	stdin string
+}
+
+type fakeWebRunner struct {
+	calls []recordedCmd
+	fn    func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
+}
+
+func (f *fakeWebRunner) Run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, recordedCmd{
+		name:  name,
+		args:  append([]string(nil), args...),
+		stdin: string(stdin),
+	})
+	if f.fn != nil {
+		return f.fn(ctx, stdin, name, args...)
+	}
+	return nil, nil
+}
+
+func validTestSubKeys(t *testing.T) webpush.SubscriptionKeys {
+	t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := make([]byte, 16)
+	if _, err := rand.Read(auth); err != nil {
+		t.Fatal(err)
+	}
+	return webpush.SubscriptionKeys{
+		P256dh: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
+		Auth:   base64.RawURLEncoding.EncodeToString(auth),
+	}
+}
 
 func TestWebInitCmd(t *testing.T) {
 	dir := t.TempDir()
@@ -399,7 +471,7 @@ func TestPushTestRoute(t *testing.T) {
 
 	srv := web.NewServer(web.Config{BasePath: "/flightdeck"}, web.ServerDependencies{
 		ExtraRoutes: func(mux *http.ServeMux) {
-			RegisterPushRoutes(mux, vapid, store, sender, "https://box.ts.net", "/flightdeck")
+			web.RegisterPushRoutes(mux, vapid, store, sender, "https://box.ts.net", "/flightdeck")
 		},
 	})
 	defer srv.SSE().Close()

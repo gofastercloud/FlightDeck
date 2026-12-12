@@ -497,7 +497,7 @@ func TestStaticStatsTabWiring(t *testing.T) {
 		t.Error("app.js must not use .innerHTML")
 	}
 	for _, want := range []string{
-		`./api/stats?scope=`,
+		`./api/v1/stats?scope=`,
 		`function fetchStats(`,
 		`function renderStats(`,
 		`statsScope`,
@@ -616,8 +616,8 @@ func TestStaticGovernanceViewAndSafety(t *testing.T) {
 		t.Error("app.js must not use .innerHTML")
 	}
 	for _, want := range []string{
-		`./api/governance`,
-		`./api/governance/doc`,
+		`./api/v1/governance`,
+		`./api/v1/governance/doc`,
 		`Inferred Backfill`,
 		`renderMarkdown`,
 	} {

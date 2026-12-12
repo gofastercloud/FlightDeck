@@ -113,6 +113,7 @@ type WebAuthnCredParam struct {
 // WebAuthnAuthSelection constrains enrollment to platform authenticators with UV.
 type WebAuthnAuthSelection struct {
 	AuthenticatorAttachment string `json:"authenticatorAttachment"`
+	ResidentKey             string `json:"residentKey,omitempty"`
 	UserVerification        string `json:"userVerification"`
 }
 
@@ -310,6 +311,7 @@ func (g *WebAuthnGate) BeginRegistration() (WebAuthnCreationOptions, error) {
 		},
 		AuthenticatorSelection: WebAuthnAuthSelection{
 			AuthenticatorAttachment: "platform",
+			ResidentKey:             "preferred",
 			UserVerification:        "required",
 		},
 		Timeout: WebAuthnTimeoutMS,

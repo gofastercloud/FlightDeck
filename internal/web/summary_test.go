@@ -90,7 +90,7 @@ func sampleSummaryReport() report.SummaryReport {
 func TestSummaryEndpointsDefaultsAndBothRoutes(t *testing.T) {
 	t.Parallel()
 
-	for _, path := range []string{"/api/summary", "/api/v1/summary"} {
+	for _, path := range []string{"/api/v1/summary"} {
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			stub := &stubSummaryProvider{report: sampleSummaryReport()}
@@ -160,9 +160,9 @@ func TestSummaryEndpointsExplicitAndInvalidParams(t *testing.T) {
 
 		for _, q := range []string{"?limit=0", "?limit=-3", "?limit=51", "?limit=abc"} {
 			rec := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/summary"+q, nil))
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/summary"+q, nil))
 			if rec.Code != http.StatusBadRequest {
-				t.Errorf("GET /api/summary%s: status = %d, want 400", q, rec.Code)
+				t.Errorf("GET /api/v1/summary%s: status = %d, want 400", q, rec.Code)
 			}
 		}
 		if stub.calls != 0 {

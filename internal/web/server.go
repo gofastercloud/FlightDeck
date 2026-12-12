@@ -249,13 +249,9 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/fleet", s.handleFleet)
-	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
-	mux.HandleFunc("GET /api/summary", s.handleSummary)
 	mux.HandleFunc("GET /api/v1/summary", s.handleSummary)
-	mux.HandleFunc("GET /api/governance", s.handleGovernanceList)
 	mux.HandleFunc("GET /api/v1/governance", s.handleGovernanceList)
-	mux.HandleFunc("GET /api/governance/doc", s.handleGovernanceDoc)
 	mux.HandleFunc("GET /api/v1/governance/doc", s.handleGovernanceDoc)
 	mux.HandleFunc("GET /api/v1/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/approvals/{id}/resolve", s.handleResolveApproval)
@@ -300,18 +296,6 @@ func stripURLPrefix(r *http.Request, prefix string) *http.Request {
 	}
 	r2.URL = &urlCopy
 	return r2
-}
-
-func isLegacyStaticAssetPath(sub string) bool {
-	if strings.HasPrefix(sub, "/icons/") {
-		return true
-	}
-	switch sub {
-	case "/sw.js", "/manifest.webmanifest", "/app.js", "/mermaid.js", "/styles.css", "/apple-touch-icon.png", "/favicon.png", "/favicon.ico":
-		return true
-	default:
-		return false
-	}
 }
 
 func basePathHandler(basePath string, next http.Handler) http.Handler {

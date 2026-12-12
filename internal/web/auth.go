@@ -14,21 +14,17 @@ var ErrUnauthenticated = errors.New("unauthenticated")
 // Principal represents an authenticated caller across local, Tailscale, or
 // reverse-proxy / Tailscale deployments.
 type Principal struct {
-	OrgID    string   `json:"org_id"`              // "local" in OSS (canonical; mirrors TenantID for backward compat)
-	TenantID string   `json:"tenant_id,omitempty"` // preserved for backward compatibility
-	UserID   string   `json:"user_id"`             // "local-operator" | Tailscale-User-Login | OIDC JWT sub
-	Email    string   `json:"email,omitempty"`
-	Roles    []string `json:"roles,omitempty"`
-	Groups   []string `json:"groups,omitempty"`
+	OrgID  string   `json:"org_id"` // "local" in OSS
+	UserID string   `json:"user_id"`
+	Email  string   `json:"email,omitempty"`
+	Roles  []string `json:"roles,omitempty"`
+	Groups []string `json:"groups,omitempty"`
 }
 
 // EffectiveOrgID returns the canonical organisation identifier, falling back
-// to TenantID and finally "local" for OSS local deployments.
+// to "local" for OSS local deployments.
 func (p Principal) EffectiveOrgID() string {
 	if v := strings.TrimSpace(p.OrgID); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(p.TenantID); v != "" {
 		return v
 	}
 	return "local"
@@ -79,10 +75,9 @@ type NoopAuthenticator struct{}
 // Authenticate implements Authenticator.
 func (NoopAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
 	return Principal{
-		OrgID:    "local",
-		TenantID: "local",
-		UserID:   "local-operator",
-		Roles:    []string{"owner"},
+		OrgID:  "local",
+		UserID: "local-operator",
+		Roles:  []string{"owner"},
 	}, nil
 }
 
@@ -90,11 +85,8 @@ func (NoopAuthenticator) Authenticate(_ *http.Request) (Principal, error) {
 // headers (Tailscale-User-Login and optionally Tailscale-User-Name). It should
 // only be configured when the server sits behind a trusted Tailscale proxy.
 type TailscaleWhoIsAuth struct {
-	// TenantID sets Principal.TenantID (defaults to "local" when empty).
-	TenantID string
-	// TenantPrefix optionally requires Tailscale-User-Login to start with this
-	// prefix when non-empty.
-	TenantPrefix string
+	// OrgID sets Principal.OrgID (defaults to "local" when empty).
+	OrgID string
 	// RequireUserName, when true, also requires Tailscale-User-Name to be
 	// present and non-blank.
 	RequireUserName bool
@@ -112,22 +104,18 @@ func (a TailscaleWhoIsAuth) Authenticate(r *http.Request) (Principal, error) {
 	if a.RequireUserName && strings.TrimSpace(r.Header.Get("Tailscale-User-Name")) == "" {
 		return Principal{}, ErrUnauthenticated
 	}
-	if a.TenantPrefix != "" && !strings.HasPrefix(login, a.TenantPrefix) {
-		return Principal{}, ErrUnauthenticated
-	}
-	tenant := strings.TrimSpace(a.TenantID)
-	if tenant == "" {
-		tenant = "local"
+	orgID := strings.TrimSpace(a.OrgID)
+	if orgID == "" {
+		orgID = "local"
 	}
 	email := strings.TrimSpace(r.Header.Get("Tailscale-User-Email"))
 	if email == "" && strings.Contains(login, "@") {
 		email = login
 	}
 	return Principal{
-		OrgID:    tenant,
-		TenantID: tenant,
-		UserID:   login,
-		Email:    email,
+		OrgID:  orgID,
+		UserID: login,
+		Email:  email,
 	}, nil
 }
 

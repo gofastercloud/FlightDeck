@@ -109,11 +109,11 @@ Keep response under 100ms.
 	})
 
 	// 1. Unfiltered inventory across both local repos.
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/governance status = %d, want 200: %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET /api/v1/governance status = %d, want 200: %s", rec.Code, rec.Body.String())
 	}
 
 	var inv GovernanceInventory
@@ -153,7 +153,7 @@ Keep response under 100ms.
 	}
 
 	// 3. Filter by repo + type + status.
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance?repo=beta&type=SDR&status=accepted", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance?repo=beta&type=SDR&status=accepted", nil)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -168,7 +168,7 @@ Keep response under 100ms.
 	}
 
 	// 4. Invalid query parameters return 400.
-	for _, badURL := range []string{"http://127.0.0.1/api/governance?type=BOGUS", "http://127.0.0.1/api/governance?inferred=maybe"} {
+	for _, badURL := range []string{"http://127.0.0.1/api/v1/governance?type=BOGUS", "http://127.0.0.1/api/v1/governance?inferred=maybe"} {
 		req = httptest.NewRequest(http.MethodGet, badURL, nil)
 		rec = httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
@@ -216,7 +216,7 @@ Valid markdown body.
 	})
 
 	// 1. Valid doc read.
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-0001-valid.md", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-0001-valid.md", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -255,7 +255,7 @@ Valid markdown body.
 	}
 
 	// 3. Missing file returns 404.
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-9999-missing.md", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-9999-missing.md", nil)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -263,7 +263,7 @@ Valid markdown body.
 	}
 
 	// 4. Unknown repo returns 404.
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance/doc?repo=unknown&path=docs/decisions/adr/ADR-0001-valid.md", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance/doc?repo=unknown&path=docs/decisions/adr/ADR-0001-valid.md", nil)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -271,7 +271,7 @@ Valid markdown body.
 	}
 
 	// 5. Missing query params return 400.
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance/doc?repo=alpha", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance/doc?repo=alpha", nil)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -279,7 +279,7 @@ Valid markdown body.
 	}
 
 	// 6. Oversized file returns 413.
-	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-0002-huge.md", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance/doc?repo=alpha&path=docs/decisions/adr/ADR-0002-huge.md", nil)
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -317,11 +317,11 @@ date: 2026-12-01
 		},
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/governance", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/governance", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/governance: status = %d, want 200", rec.Code)
+		t.Fatalf("GET /api/v1/governance: status = %d, want 200", rec.Code)
 	}
 	var inv GovernanceInventory
 	if err := json.Unmarshal(rec.Body.Bytes(), &inv); err != nil {

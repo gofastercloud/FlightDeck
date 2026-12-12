@@ -26,7 +26,7 @@ BorderSquirrel is an OSS local-first control plane for multi-agent software engi
 | `internal/acorn` | `embed.FS` cartridge loader (`org -> user -> builtin`), governance FR/NFR/ADR/SDR validator, and Layer-1 verifiers | `internal/acorn/embed.go:8-18`, `internal/acorn/loader.go:31-70`, `internal/acorn/governance_check.go:15-58`, `internal/acorn/verifier.go:45-144` |
 | `internal/standards` | 4-tier monotonic standards loader (`org -> repo -> user -> builtin`, 64 KiB cap) | `internal/standards/loader.go:13-70` |
 | `internal/ledger` | Append-only `flock`-serialised JSONL Run Ledger with snapshot reconciliation | `internal/ledger/store.go:16-50` |
-| `internal/web` | Loopback-hardened HTTP/SSE server, WebAuthn ES256 step-up, approval engine, doc & read-only governance viewer | `internal/web/server.go:17-49`, `internal/web/approvals.go:21-50`, `internal/web/browse.go:20-50`, `internal/web/governance.go:21-60` |
+| `internal/web` | Loopback-hardened HTTP/SSE server, WebAuthn ES256 step-up, approval engine, doc & read-only governance viewer | `internal/web/server.go:17-49`, `internal/web/approvals.go:21-50`, `internal/web/browse.go:20-54`, `internal/web/browse.go:507-530` |
 | `internal/webpush` | RFC 8030 Declarative Web Push sender with VAPID + AES-128-GCM ECE | `internal/webpush/sender.go:19-50` |
 
 ## 3. Data Viewpoint

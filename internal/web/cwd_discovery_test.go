@@ -72,7 +72,7 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 	}
 
 	// 2. /api/v1/stats and /api/stats
-	for _, path := range []string{"/api/v1/stats", "/api/stats"} {
+	for _, path := range []string{"/api/v1/stats"} {
 		rec = httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
 		if rec.Code != http.StatusOK {
@@ -94,7 +94,7 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 	}
 
 	// 4. /api/governance and /api/v1/governance
-	for _, path := range []string{"/api/governance", "/api/v1/governance"} {
+	for _, path := range []string{"/api/v1/governance"} {
 		rec = httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil))
 		if rec.Code != http.StatusOK {

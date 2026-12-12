@@ -16,7 +16,7 @@ func TestNoopAuthenticator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NoopAuthenticator.Authenticate error: %v", err)
 	}
-	if p.TenantID != "local" || p.UserID != "local-operator" {
+	if p.OrgID != "local" || p.UserID != "local-operator" {
 		t.Fatalf("unexpected principal: %+v", p)
 	}
 }
@@ -42,14 +42,13 @@ func TestTailscaleWhoIsAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if p.TenantID != "local" || p.UserID != "dave@example.com" {
+	if p.OrgID != "local" || p.UserID != "dave@example.com" {
 		t.Fatalf("unexpected principal: %+v", p)
 	}
 
-	// Strict options: TenantID, TenantPrefix, RequireUserName.
+	// Strict options: OrgID, RequireUserName.
 	strict := TailscaleWhoIsAuth{
-		TenantID:        "acme",
-		TenantPrefix:    "eng-",
+		OrgID:           "acme",
 		RequireUserName: true,
 	}
 	req2 := httptest.NewRequest(http.MethodGet, "http://node.tailnet.ts.net/api/v1/fleet", nil)
@@ -63,13 +62,8 @@ func TestTailscaleWhoIsAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error with valid headers: %v", err)
 	}
-	if p2.TenantID != "acme" || p2.UserID != "eng-alice@example.com" {
+	if p2.OrgID != "acme" || p2.UserID != "eng-alice@example.com" {
 		t.Fatalf("unexpected strict principal: %+v", p2)
-	}
-
-	req2.Header.Set("Tailscale-User-Login", "sales-bob@example.com")
-	if _, err := strict.Authenticate(req2); !errors.Is(err, ErrUnauthenticated) {
-		t.Fatalf("expected ErrUnauthenticated for mismatched prefix, got %v", err)
 	}
 }
 
@@ -77,7 +71,7 @@ func TestPrincipalContextRoundTrip(t *testing.T) {
 	if _, ok := PrincipalFromContext(context.Background()); ok {
 		t.Fatal("expected no principal in empty context")
 	}
-	want := Principal{TenantID: "t1", UserID: "u1"}
+	want := Principal{OrgID: "t1", UserID: "u1"}
 	ctx := WithPrincipal(context.Background(), want)
 	got, ok := PrincipalFromContext(ctx)
 	if !ok || !reflect.DeepEqual(got, want) {
@@ -101,7 +95,7 @@ func TestServerDefaultAndStrictAuthMiddleware(t *testing.T) {
 	var observedPrincipal Principal
 	var observedOK bool
 	strictSrv := NewServer(Config{}, ServerDependencies{
-		Authenticator: TailscaleWhoIsAuth{TenantID: "tailnet"},
+		Authenticator: TailscaleWhoIsAuth{OrgID: "tailnet"},
 		ExtraRoutes: func(mux *http.ServeMux) {
 			mux.HandleFunc("GET /api/v1/whoami", func(w http.ResponseWriter, r *http.Request) {
 				observedPrincipal, observedOK = PrincipalFromContext(r.Context())
@@ -149,7 +143,7 @@ func TestServerDefaultAndStrictAuthMiddleware(t *testing.T) {
 	if authRec.Code != http.StatusOK {
 		t.Fatalf("authenticated /api/v1/whoami status = %d, want 200", authRec.Code)
 	}
-	if !observedOK || observedPrincipal.TenantID != "tailnet" || observedPrincipal.UserID != "alice@example.com" {
+	if !observedOK || observedPrincipal.OrgID != "tailnet" || observedPrincipal.UserID != "alice@example.com" {
 		t.Fatalf("unexpected context principal (%+v, %v)", observedPrincipal, observedOK)
 	}
 	var body Principal
@@ -176,7 +170,7 @@ func TestPrincipalOrgFieldsAndApprovedByTrailer(t *testing.T) {
 	// TailscaleWhoIsAuth populates OrgID and Email when login contains '@'.
 	tsReq := httptest.NewRequest(http.MethodGet, "http://node.ts.net/", nil)
 	tsReq.Header.Set("Tailscale-User-Login", "dave@example.com")
-	tsP, err := (TailscaleWhoIsAuth{TenantID: "acme"}).Authenticate(tsReq)
+	tsP, err := (TailscaleWhoIsAuth{OrgID: "acme"}).Authenticate(tsReq)
 	if err != nil {
 		t.Fatalf("TailscaleWhoIsAuth: %v", err)
 	}
