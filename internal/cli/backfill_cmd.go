@@ -1,13 +1,12 @@
 package cli
 
 import (
-	"errors"
-	"flag"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 func backfillUsage(w io.Writer) {
@@ -33,18 +32,12 @@ func runBackfillSubcommandWithRunner(
 	stdout, stderr io.Writer,
 	runner func(session.BackfillOptions, io.Writer) (session.BackfillPlan, error),
 ) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if runner == nil {
 		runner = session.RunBackfill
 	}
 
-	fs := flag.NewFlagSet("backfill", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("backfill", stderr)
 	acornFlag := fs.String("acorn", "", "Acorn cartridge name")
 	workdirFlag := fs.String("workdir", ".", "target repository directory")
 	orgPackFlag := fs.String("org-pack", "", "optional organisation pack directory")
@@ -55,11 +48,8 @@ func runBackfillSubcommandWithRunner(
 	jsonFlag := fs.Bool("json", false, "emit structured JSON payload")
 	fs.Usage = func() { backfillUsage(stderr) }
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "bsq backfill: unexpected argument %q\n", fs.Arg(0))

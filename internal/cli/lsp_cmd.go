@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,16 +25,36 @@ type lspCmdDeps struct {
 	stop     func(context.Context, string, string, bool) (lsp.StopResult, error)
 }
 
-func defaultLSPCmdDeps() lspCmdDeps {
-	return lspCmdDeps{
-		getwd:    os.Getwd,
-		queryDef: lsp.QueryDefinition,
-		queryRef: lsp.QueryReferences,
-		queryHov: lsp.QueryHover,
-		querySym: lsp.QuerySymbols,
-		detect:   lsp.DetectAll,
-		stop:     lsp.StopDaemons,
+func resolveLSPDeps(deps *lspCmdDeps) *lspCmdDeps {
+	def := lspCmdDeps{
+		getwd: os.Getwd, queryDef: lsp.QueryDefinition, queryRef: lsp.QueryReferences,
+		queryHov: lsp.QueryHover, querySym: lsp.QuerySymbols, detect: lsp.DetectAll, stop: lsp.StopDaemons,
 	}
+	if deps == nil {
+		return &def
+	}
+	if deps.getwd == nil {
+		deps.getwd = def.getwd
+	}
+	if deps.queryDef == nil {
+		deps.queryDef = def.queryDef
+	}
+	if deps.queryRef == nil {
+		deps.queryRef = def.queryRef
+	}
+	if deps.queryHov == nil {
+		deps.queryHov = def.queryHov
+	}
+	if deps.querySym == nil {
+		deps.querySym = def.querySym
+	}
+	if deps.detect == nil {
+		deps.detect = def.detect
+	}
+	if deps.stop == nil {
+		deps.stop = def.stop
+	}
+	return deps
 }
 
 func lspUsage(w io.Writer) {
@@ -64,51 +83,21 @@ Exit Codes:
 }
 
 func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
-	if deps == nil {
-		d := defaultLSPCmdDeps()
-		deps = &d
-	} else {
-		def := defaultLSPCmdDeps()
-		if deps.getwd == nil {
-			deps.getwd = def.getwd
-		}
-		if deps.queryDef == nil {
-			deps.queryDef = def.queryDef
-		}
-		if deps.queryRef == nil {
-			deps.queryRef = def.queryRef
-		}
-		if deps.queryHov == nil {
-			deps.queryHov = def.queryHov
-		}
-		if deps.querySym == nil {
-			deps.querySym = def.querySym
-		}
-		if deps.detect == nil {
-			deps.detect = def.detect
-		}
-		if deps.stop == nil {
-			deps.stop = def.stop
-		}
-	}
-
+	deps = resolveLSPDeps(deps)
 	if len(args) == 0 {
 		lspUsage(stderr)
 		return lsp.ExitInvalid
 	}
-	sub := args[0]
+	sub, rest := args[0], args[1:]
 	if sub == "-h" || sub == "--help" || sub == "help" {
 		lspUsage(stdout)
 		return lsp.ExitOK
 	}
-	rest := args[1:]
-
 	if sub == "_daemon" {
 		return runLSPDaemonSubcmd(rest, stderr)
 	}
 
-	fs := flag.NewFlagSet("bsq lsp "+sub, flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("bsq lsp "+sub, stderr)
 	jsonOut := fs.Bool("json", false, "emit compact JSON")
 	rootFlag := fs.String("root", "", "worktree root")
 	worktreeFlag := fs.String("worktree", "", "worktree root")
@@ -117,16 +106,8 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 	allFlag := fs.Bool("all", false, "stop all running LSP daemons")
 	timeout := fs.Duration("timeout", 15*time.Second, "LSP request timeout")
 
-	reordered := reorderFlagsFirst(rest, map[string]bool{
-		"json":         false,
-		"no-daemon":    false,
-		"include-decl": false,
-		"all":          false,
-		"root":         true,
-		"worktree":     true,
-		"timeout":      true,
-	})
-	if err := fs.Parse(reordered); err != nil {
+	posArgs, err := parseFlagsMixed(fs, rest)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return lsp.ExitOK
 		}
@@ -154,23 +135,15 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 		}
 	}
 
-	opts := lsp.QueryOptions{
-		Root:        root,
-		NoDaemon:    *noDaemon,
-		IncludeDecl: *includeDecl,
-		Timeout:     *timeout,
-		LookPath:    deps.lookPath,
-	}
-
+	opts := lsp.QueryOptions{Root: root, NoDaemon: *noDaemon, IncludeDecl: *includeDecl, Timeout: *timeout, LookPath: deps.lookPath}
 	ctx := context.Background()
-	posArgs := fs.Args()
 
 	switch sub {
 	case "status":
 		servers := deps.detect(root)
 		res := lsp.StatusResult{Root: root, Servers: servers}
 		if *jsonOut {
-			return writeLSPJSON(stdout, stderr, res)
+			return writeCompactJSON(stdout, stderr, "bsq lsp", res)
 		}
 		for _, s := range servers {
 			state := "missing"
@@ -196,56 +169,29 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 		}
 		if sub == "hover" {
 			res, err := deps.queryHov(ctx, target, opts)
-			if err != nil {
-				if *jsonOut {
-					return writeLSPErrorJSON(stdout, stderr, "hover", res.Available, res.Server, err)
+			return emitLSPQueryResult(stdout, stderr, sub, *jsonOut, res.Available, res.Server, res.Message, res, err, func() {
+				if strings.TrimSpace(res.Contents) == "" {
+					fmt.Fprintln(stdout, "no hover information")
+				} else {
+					fmt.Fprintln(stdout, res.Contents)
 				}
-				fmt.Fprintf(stderr, "bsq lsp hover: %v\n", err)
-				return lsp.ExitError
-			}
-			if *jsonOut {
-				return writeLSPJSON(stdout, stderr, res)
-			}
-			if !res.Available {
-				fmt.Fprintln(stdout, res.Message)
-				return lsp.ExitOK
-			}
-			if strings.TrimSpace(res.Contents) == "" {
-				fmt.Fprintln(stdout, "no hover information")
-				return lsp.ExitOK
-			}
-			fmt.Fprintln(stdout, res.Contents)
-			return lsp.ExitOK
+			})
 		}
-
 		var res lsp.NavResult
 		if sub == "def" {
 			res, err = deps.queryDef(ctx, target, opts)
 		} else {
 			res, err = deps.queryRef(ctx, target, opts)
 		}
-		if err != nil {
-			if *jsonOut {
-				return writeLSPErrorJSON(stdout, stderr, sub, res.Available, res.Server, err)
+		return emitLSPQueryResult(stdout, stderr, sub, *jsonOut, res.Available, res.Server, res.Message, res, err, func() {
+			if len(res.Locations) == 0 {
+				fmt.Fprintf(stdout, "no %s found\n", sub)
+				return
 			}
-			fmt.Fprintf(stderr, "bsq lsp %s: %v\n", sub, err)
-			return lsp.ExitError
-		}
-		if *jsonOut {
-			return writeLSPJSON(stdout, stderr, res)
-		}
-		if !res.Available {
-			fmt.Fprintln(stdout, res.Message)
-			return lsp.ExitOK
-		}
-		if len(res.Locations) == 0 {
-			fmt.Fprintf(stdout, "no %s found\n", sub)
-			return lsp.ExitOK
-		}
-		for _, loc := range res.Locations {
-			fmt.Fprintln(stdout, loc.String())
-		}
-		return lsp.ExitOK
+			for _, loc := range res.Locations {
+				fmt.Fprintln(stdout, loc.String())
+			}
+		})
 
 	case "syms":
 		if len(posArgs) != 1 || strings.TrimSpace(posArgs[0]) == "" {
@@ -253,32 +199,19 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 			return lsp.ExitInvalid
 		}
 		res, err := deps.querySym(ctx, posArgs[0], opts)
-		if err != nil {
-			if *jsonOut {
-				return writeLSPErrorJSON(stdout, stderr, "syms", res.Available, res.Server, err)
+		return emitLSPQueryResult(stdout, stderr, "syms", *jsonOut, res.Available, res.Server, res.Message, res, err, func() {
+			if len(res.Symbols) == 0 {
+				fmt.Fprintln(stdout, "no symbols found")
+				return
 			}
-			fmt.Fprintf(stderr, "bsq lsp syms: %v\n", err)
-			return lsp.ExitError
-		}
-		if *jsonOut {
-			return writeLSPJSON(stdout, stderr, res)
-		}
-		if !res.Available {
-			fmt.Fprintln(stdout, res.Message)
-			return lsp.ExitOK
-		}
-		if len(res.Symbols) == 0 {
-			fmt.Fprintln(stdout, "no symbols found")
-			return lsp.ExitOK
-		}
-		for _, sym := range res.Symbols {
-			if sym.Container != "" {
-				fmt.Fprintf(stdout, "%s %s (%s)  %s:%d:%d\n", sym.Kind, sym.Name, sym.Container, sym.File, sym.Line, sym.Col)
-			} else {
-				fmt.Fprintf(stdout, "%s %s  %s:%d:%d\n", sym.Kind, sym.Name, sym.File, sym.Line, sym.Col)
+			for _, sym := range res.Symbols {
+				if sym.Container != "" {
+					fmt.Fprintf(stdout, "%s %s (%s)  %s:%d:%d\n", sym.Kind, sym.Name, sym.Container, sym.File, sym.Line, sym.Col)
+				} else {
+					fmt.Fprintf(stdout, "%s %s  %s:%d:%d\n", sym.Kind, sym.Name, sym.File, sym.Line, sym.Col)
+				}
 			}
-		}
-		return lsp.ExitOK
+		})
 
 	case "stop":
 		if len(posArgs) != 0 {
@@ -294,7 +227,7 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 			return lsp.ExitError
 		}
 		if *jsonOut {
-			return writeLSPJSON(stdout, stderr, res)
+			return writeCompactJSON(stdout, stderr, "bsq lsp", res)
 		}
 		if len(res.Stopped) == 0 {
 			fmt.Fprintln(stdout, "no running lsp daemons")
@@ -312,9 +245,27 @@ func runLSPCmd(args []string, stdout, stderr io.Writer, deps *lspCmdDeps) int {
 	}
 }
 
+func emitLSPQueryResult(stdout, stderr io.Writer, sub string, jsonOut, available bool, server, msg string, res any, err error, render func()) int {
+	if err != nil {
+		if jsonOut {
+			return writeLSPErrorJSON(stdout, stderr, sub, available, server, err)
+		}
+		fmt.Fprintf(stderr, "bsq lsp %s: %v\n", sub, err)
+		return lsp.ExitError
+	}
+	if jsonOut {
+		return writeCompactJSON(stdout, stderr, "bsq lsp", res)
+	}
+	if !available {
+		fmt.Fprintln(stdout, msg)
+		return lsp.ExitOK
+	}
+	render()
+	return lsp.ExitOK
+}
+
 func runLSPDaemonSubcmd(args []string, stderr io.Writer) int {
-	fs := flag.NewFlagSet("bsq lsp _daemon", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("bsq lsp _daemon", stderr)
 	root := fs.String("root", "", "worktree root")
 	serverName := fs.String("server", "", "server name")
 	socketPath := fs.String("socket", "", "unix socket path")
@@ -326,24 +277,17 @@ func runLSPDaemonSubcmd(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bsq lsp _daemon: --root, --server, and --socket are required")
 		return lsp.ExitInvalid
 	}
-	var spec lsp.ServerSpec
-	found := false
 	for _, s := range lsp.DefaultRegistry() {
 		if s.Name == *serverName {
-			spec = s
-			found = true
-			break
+			if err := lsp.ServeDaemon(context.Background(), *root, s, *socketPath, *idle); err != nil {
+				fmt.Fprintf(stderr, "bsq lsp _daemon: %v\n", err)
+				return lsp.ExitError
+			}
+			return lsp.ExitOK
 		}
 	}
-	if !found {
-		fmt.Fprintf(stderr, "bsq lsp _daemon: unknown server %q\n", *serverName)
-		return lsp.ExitInvalid
-	}
-	if err := lsp.ServeDaemon(context.Background(), *root, spec, *socketPath, *idle); err != nil {
-		fmt.Fprintf(stderr, "bsq lsp _daemon: %v\n", err)
-		return lsp.ExitError
-	}
-	return lsp.ExitOK
+	fmt.Fprintf(stderr, "bsq lsp _daemon: unknown server %q\n", *serverName)
+	return lsp.ExitInvalid
 }
 
 type lspErrorJSON struct {
@@ -354,49 +298,8 @@ type lspErrorJSON struct {
 }
 
 func writeLSPErrorJSON(stdout, stderr io.Writer, cmd string, available bool, server string, err error) int {
-	_ = writeLSPJSON(stdout, stderr, lspErrorJSON{
-		Command:   cmd,
-		Available: available,
-		Server:    server,
-		Error:     err.Error(),
+	_ = writeCompactJSON(stdout, stderr, "bsq lsp", lspErrorJSON{
+		Command: cmd, Available: available, Server: server, Error: err.Error(),
 	})
 	return lsp.ExitError
-}
-
-func writeLSPJSON(stdout, stderr io.Writer, v any) int {
-	b, err := json.Marshal(v)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq lsp: marshal json: %v\n", err)
-		return lsp.ExitError
-	}
-	_, _ = fmt.Fprintln(stdout, string(b))
-	return lsp.ExitOK
-}
-
-// reorderFlagsFirst moves known flags before positional arguments so callers can
-// pass `bsq lsp def file:1:1 --json` as well as `bsq lsp def --json file:1:1`.
-func reorderFlagsFirst(args []string, takesValue map[string]bool) []string {
-	var flags, pos []string
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			pos = append(pos, args[i:]...)
-			break
-		}
-		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			name := strings.TrimLeft(a, "-")
-			if eq := strings.IndexByte(name, '='); eq >= 0 {
-				flags = append(flags, a)
-				continue
-			}
-			flags = append(flags, a)
-			if takesValue[name] && i+1 < len(args) {
-				i++
-				flags = append(flags, args[i])
-			}
-			continue
-		}
-		pos = append(pos, a)
-	}
-	return append(flags, pos...)
 }

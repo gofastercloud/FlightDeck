@@ -2,9 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -16,28 +13,19 @@ import (
 type linterSuiteRunner func(context.Context, gate.LinterRunOptions) (gate.LinterSuiteResult, error)
 
 func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunner) int {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stdout, stderr = defaultStdio(stdout, stderr)
 	if runner == nil {
 		runner = gate.RunLinters
 	}
 
-	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("lint", stderr)
 	workdirFlag := fs.String("workdir", ".", "repository working directory to lint")
 	orgPackFlag := fs.String("org-pack", "", "optional read-only organisation pack directory (defaults to BSQ_ORG_PACK_DIR)")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
 	changedOnlyFlag := fs.Bool("changed-only", false, "only lint files changed against HEAD/base when applicable")
 	skipBuiltinFlag := fs.Bool("skip-builtin", false, "skip built-in language linters and run only declarative linters.json")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 
 	opts := gate.LinterRunOptions{
@@ -55,11 +43,8 @@ func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunne
 	}
 
 	if *jsonFlag {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if encErr := enc.Encode(res); encErr != nil {
-			fmt.Fprintf(stderr, "bsq lint: encode json: %v\n", encErr)
-			return 1
+		if code := writeJSON(stdout, stderr, "bsq lint", res); code != 0 {
+			return code
 		}
 	} else {
 		renderLintSummary(stdout, res)

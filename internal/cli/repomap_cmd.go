@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -51,8 +49,7 @@ func runRepomapCmd(args []string, stdout, stderr io.Writer, deps *repomapCmdDeps
 		}
 	}
 
-	fs := flag.NewFlagSet("repomap", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("repomap", stderr)
 
 	var (
 		budget       int
@@ -71,14 +68,10 @@ func runRepomapCmd(args []string, stdout, stderr io.Writer, deps *repomapCmdDeps
 	fs.Usage = func() { repomapUsage(stderr) }
 
 	// Allow [dir] either before or after flags.
-	flagArgs, posArgs := splitRepomapArgs(args)
-	if err := fs.Parse(flagArgs); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	posArgs, err := parseFlagsMixed(fs, args)
+	if err != nil {
+		return flagExitCode(err)
 	}
-	posArgs = append(posArgs, fs.Args()...)
 	if len(posArgs) > 1 {
 		fmt.Fprintf(stderr, "bsq repomap: unexpected extra arguments: %s\n", strings.Join(posArgs[1:], " "))
 		return 2
@@ -97,14 +90,7 @@ func runRepomapCmd(args []string, stdout, stderr io.Writer, deps *repomapCmdDeps
 		dir = wd
 	}
 
-	var langs []string
-	if strings.TrimSpace(langRaw) != "" {
-		for _, part := range strings.Split(langRaw, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				langs = append(langs, trimmed)
-			}
-		}
-	}
+	langs := splitCSVList(langRaw)
 
 	res, err := deps.generate(dir, repomap.Options{
 		BudgetTokens: budget,
@@ -155,32 +141,4 @@ func runRepomapCmd(args []string, stdout, stderr io.Writer, deps *repomapCmdDeps
 		return 1
 	}
 	return 0
-}
-
-func splitRepomapArgs(args []string) (flagArgs, posArgs []string) {
-	valueFlags := map[string]bool{
-		"-budget":  true,
-		"--budget": true,
-		"-lang":    true,
-		"--lang":   true,
-		"-out":     true,
-		"--out":    true,
-	}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			posArgs = append(posArgs, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(a, "-") {
-			flagArgs = append(flagArgs, a)
-			if valueFlags[a] && !strings.Contains(a, "=") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		posArgs = append(posArgs, a)
-	}
-	return flagArgs, posArgs
 }

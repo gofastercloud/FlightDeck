@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -24,8 +21,7 @@ Flags:
 }
 
 func runEvalCmd(args []string, version string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlagSet("eval", stderr)
 
 	var (
 		jsonOut      bool
@@ -39,11 +35,8 @@ func runEvalCmd(args []string, version string, stdout, stderr io.Writer) int {
 	fs.StringVar(&taskID, "task", "", "filter to a single task ID")
 	fs.Usage = func() { evalUsage(stderr) }
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+	if code, ok := parseFlags(fs, args); !ok {
+		return code
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "bsq eval: unexpected arguments: %s\n", strings.Join(fs.Args(), " "))
@@ -78,11 +71,8 @@ func runEvalCmd(args []string, version string, stdout, stderr io.Writer) int {
 	}
 
 	if jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "bsq eval: encode json: %v\n", err)
-			return 1
+		if code := writeJSON(stdout, stderr, "bsq eval", report); code != 0 {
+			return code
 		}
 	} else {
 		fmt.Fprint(stdout, eval.FormatText(report))
