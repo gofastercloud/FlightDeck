@@ -155,8 +155,9 @@ type FleetAgentNode struct {
 // FleetSessionNode represents a BorderSquirrel session with nested agents.
 type FleetSessionNode struct {
 	fleet.FleetSession
-	RoleBadge *roles.Badge     `json:"role_badge,omitempty"`
-	Agents    []FleetAgentNode `json:"agents,omitempty"`
+	RoleBadge *roles.Badge         `json:"role_badge,omitempty"`
+	Agents    []FleetAgentNode     `json:"agents,omitempty"`
+	Deadman   *fleet.DeadmanStatus `json:"deadman,omitempty"`
 }
 
 // FleetProjectNode groups sessions under a top-level project (PM-level).
@@ -182,6 +183,7 @@ func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanne
 	if scanner == nil {
 		scanner = DefaultAgentScanner{}
 	}
+	deadmanByKey := ApplyDeadmanToFleetReport("", &report)
 
 	const standaloneProject = "Standalone"
 	grouped := make(map[string][]FleetSessionNode)
@@ -200,7 +202,12 @@ func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanne
 			}
 		}
 		sessBadge := roles.Classify(sess.Session, sess.Role, sess.Acorn)
-		grouped[proj] = append(grouped[proj], FleetSessionNode{FleetSession: sess, RoleBadge: &sessBadge, Agents: agents})
+		var dmPtr *fleet.DeadmanStatus
+		if dm, ok := deadmanByKey[firstNonEmpty(strings.TrimSpace(sess.Host), "local")+"\x00"+strings.TrimSpace(sess.Session)]; ok {
+			dmCopy := dm
+			dmPtr = &dmCopy
+		}
+		grouped[proj] = append(grouped[proj], FleetSessionNode{FleetSession: sess, RoleBadge: &sessBadge, Agents: agents, Deadman: dmPtr})
 	}
 
 	primaryProj := strings.TrimSpace(report.Project)

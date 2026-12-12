@@ -1246,7 +1246,13 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 				} else if len(sweepRes.Errors) > 0 {
 					report.Warnings = append(report.Warnings, fmt.Sprintf("wake sweep: %s", strings.Join(sweepRes.Errors, "; ")))
 				}
+				dm := fleet.NewDeadmanReconciler(fleet.DeadmanOptions{Workdir: "."})
+				dmInputs := fleet.BuildDeadmanInputsFromReport(ctx, report, nil, nil, "")
+				if dmRes := dm.ReconcileOnce(dmInputs); len(dmRes.Errors) > 0 {
+					report.Warnings = append(report.Warnings, fmt.Sprintf("deadman: %s", strings.Join(dmRes.Errors, "; ")))
+				}
 			}
+			fleet.ApplyDeadmanOverlay("", &report)
 			w, _ := termSize()
 			var quota *dash.QuotaSnapshot
 			if quotaPoller != nil {
