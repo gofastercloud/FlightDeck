@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
@@ -72,14 +70,6 @@ type SubagentMeta struct {
 	State          string
 }
 
-type boardLineJSON struct {
-	Seq   int    `json:"seq"`
-	Agent string `json:"agent"`
-	Text  string `json:"text"`
-	Time  string `json:"time"`
-	Kind  string `json:"kind"`
-}
-
 type subagentFileJSON struct {
 	ConversationID     string `json:"conversationId"`
 	SubagentDescriptor struct {
@@ -131,25 +121,12 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 	return meta, true
 }
 
-// BoardTailCache caches incremental byte-offset cursors and parsed posts for swarm/board.jsonl.
-type BoardTailCache struct {
-	mu      sync.Mutex
-	entries map[string]*boardTailEntry
-}
-
-type boardTailEntry struct {
-	inode        uint64
-	offset       int64
-	head         int
-	posts        []BoardPost
-	rawTextBySeq map[int]string
-}
+// BoardTailCache aliases telemetry.TailCache for swarm/board.jsonl incremental tailing.
+type BoardTailCache = telemetry.TailCache
 
 // NewBoardTailCache creates an empty BoardTailCache.
 func NewBoardTailCache() *BoardTailCache {
-	return &BoardTailCache{
-		entries: make(map[string]*boardTailEntry),
-	}
+	return telemetry.NewTailCache()
 }
 
 var defaultBoardTailCache = NewBoardTailCache()
@@ -159,148 +136,27 @@ func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]str
 }
 
 func loadSwarmBoardWithCache(path string, maxPosts int, cache *BoardTailCache) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
-	if maxPosts <= 0 {
-		maxPosts = 3
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return 0, nil, nil, nil, ""
-	}
-	inode := fileInode(info)
-	size := info.Size()
-
-	var entry *boardTailEntry
-	cleanPath := filepath.Clean(path)
-	if cache != nil {
-		cache.mu.Lock()
-		defer cache.mu.Unlock()
-		if cached, ok := cache.entries[cleanPath]; ok {
-			if cached.inode == inode && size >= cached.offset {
-				entry = cached
-			} else {
-				delete(cache.entries, cleanPath)
-			}
-		}
-	}
-	if entry == nil {
-		entry = &boardTailEntry{
-			inode:        inode,
-			rawTextBySeq: make(map[int]string),
-		}
-	}
-
-	if size > entry.offset {
-		f, err := os.Open(path)
-		if err != nil {
-			return 0, nil, nil, nil, ""
-		}
-		if entry.offset > 0 {
-			if _, err := f.Seek(entry.offset, 0); err != nil {
-				_ = f.Close()
-				return 0, nil, nil, nil, ""
-			}
-		}
-		lines, newOffset, _ := telemetry.ReadCompleteLines(f, entry.offset)
-		entry.offset = newOffset
-		for _, raw := range lines {
-			var bl boardLineJSON
-			if err := json.Unmarshal(raw, &bl); err != nil {
-				continue
-			}
-			if bl.Seq > entry.head {
-				entry.head = bl.Seq
-			}
-			entry.rawTextBySeq[bl.Seq] = bl.Text
-			summary := firstLineSummary(bl.Text)
-			eventTag, _, _ := parseBoardEventTag(summary)
-			entry.posts = append(entry.posts, BoardPost{
-				Seq:      bl.Seq,
-				Time:     parseBoardTime(bl.Time),
-				Agent:    strings.TrimSpace(bl.Agent),
-				Kind:     strings.TrimSpace(bl.Kind),
-				EventTag: eventTag,
-				Summary:  summary,
-			})
-		}
-		_ = f.Close()
-	}
-
-	if cache != nil {
-		cache.entries[cleanPath] = entry
-	}
-
-	posts := make([]BoardPost, len(entry.posts))
-	copy(posts, entry.posts)
-	sort.Slice(posts, func(i, j int) bool {
-		return posts[i].Seq > posts[j].Seq
-	})
-	lastPostByAgent := make(map[string]string)
-	var latestStatus string
-	statusSettled := false
-	for _, p := range posts {
-		if p.Agent != "" && p.Summary != "" {
-			if _, exists := lastPostByAgent[p.Agent]; !exists {
-				lastPostByAgent[p.Agent] = p.Summary
-			}
-		}
-		if !statusSettled {
-			if tag, _, ok := parseEscalationTag(entry.rawTextBySeq[p.Seq]); ok && tag == "done" {
-				latestStatus = ""
-				statusSettled = true
-			} else if statusBody, ok := parseStatusPost(entry.rawTextBySeq[p.Seq]); ok {
-				latestStatus = statusBody
-				statusSettled = true
-			}
-		}
-	}
-	activeEsc := DetectActiveEscalation(posts)
-	if len(posts) > maxPosts {
-		posts = posts[:maxPosts]
-	}
-	return entry.head, posts, lastPostByAgent, activeEsc, latestStatus
+	return telemetry.LoadSwarmBoard(path, maxPosts, cache)
 }
 
-// parseBoardEventTag recognises structured Critic & Merge Queue board tags
-// ([critic:pass], [critic:fail], [mq:batch], [mq:ejected]) after optional @mentions.
-func parseBoardEventTag(summary string) (tag string, detail string, ok bool) {
-	s := strings.TrimSpace(summary)
-	for s != "" {
-		s = strings.TrimLeft(s, "*_ \t\r\n")
-		if strings.HasPrefix(s, "@") {
-			idx := strings.IndexAny(s, " \t\r\n")
-			if idx < 0 {
-				return "", "", false
-			}
-			s = strings.TrimSpace(s[idx+1:])
-			continue
-		}
-		break
-	}
-	lower := strings.ToLower(s)
-	for _, candidate := range []string{"critic:pass", "critic:fail", "mq:batch", "mq:ejected"} {
-		prefix := "[" + candidate + "]"
-		if strings.HasPrefix(lower, prefix) {
-			rest := strings.TrimLeft(s[len(prefix):], " \t\r\n:-—*_")
-			return candidate, strings.Join(strings.Fields(rest), " "), true
-		}
-	}
-	return "", "", false
-}
-
-func parseStatusPost(text string) (string, bool) {
+func stripBoardMentions(text string) string {
 	s := strings.TrimSpace(text)
 	for s != "" {
 		s = strings.TrimLeft(s, "*_ \t\r\n")
-		if strings.HasPrefix(s, "@") {
-			idx := strings.IndexAny(s, " \t\r\n")
-			if idx < 0 {
-				return "", false
-			}
-			s = strings.TrimSpace(s[idx+1:])
-			continue
+		if !strings.HasPrefix(s, "@") {
+			break
 		}
-		break
+		idx := strings.IndexAny(s, " \t\r\n")
+		if idx < 0 {
+			return ""
+		}
+		s = strings.TrimSpace(s[idx+1:])
 	}
+	return s
+}
+
+func parseStatusPost(text string) (string, bool) {
+	s := stripBoardMentions(text)
 	const tag = "[status]"
 	if len(s) < len(tag) || !strings.EqualFold(s[:len(tag)], tag) {
 		return "", false
@@ -313,11 +169,9 @@ func parseStatusPost(text string) (string, bool) {
 }
 
 func cleanStatusBody(raw string) string {
-	body := strings.TrimLeft(raw, " \t:-—")
-	body = strings.ReplaceAll(body, "\r\n", "\n")
-	lines := strings.Split(body, "\n")
+	body := strings.ReplaceAll(strings.TrimLeft(raw, " \t:-—"), "\r\n", "\n")
 	var kept []string
-	for _, rawLine := range lines {
+	for _, rawLine := range strings.Split(body, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(line, "```") {
 			rest := strings.TrimPrefix(line, "```")
@@ -345,64 +199,27 @@ func DetectActiveEscalation(posts []BoardPost) *EscalationAlert {
 }
 
 func parseEscalationTag(summary string) (tag string, reason string, ok bool) {
-	s := strings.TrimSpace(summary)
-	for s != "" {
-		s = strings.TrimLeft(s, "*_ \t\r\n")
-		if strings.HasPrefix(s, "@") {
-			idx := strings.IndexAny(s, " \t\r\n")
-			if idx < 0 {
-				return "", "", false
-			}
-			s = strings.TrimSpace(s[idx+1:])
+	s := stripBoardMentions(summary)
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"[escalate]", "[approval]", "[resolved]", "[approved]", "[done]"} {
+		if !strings.HasPrefix(lower, prefix) {
 			continue
 		}
-		break
+		tag = strings.Trim(prefix, "[]")
+		if tag == "escalate" || tag == "approval" {
+			reason = strings.Join(strings.Fields(strings.TrimLeft(s[len(prefix):], " \t\r\n:-—*_")), " ")
+			if reason == "" {
+				reason = "Approval required"
+			}
+		}
+		return tag, reason, true
 	}
-	lower := strings.ToLower(s)
-
-	switch {
-	case strings.HasPrefix(lower, "[escalate]"):
-		return "escalate", cleanEscalationReason(s[len("[escalate]"):]), true
-	case strings.HasPrefix(lower, "[approval]"):
-		return "approval", cleanEscalationReason(s[len("[approval]"):]), true
-	case strings.HasPrefix(lower, "[resolved]"):
-		return "resolved", "", true
-	case strings.HasPrefix(lower, "[approved]"):
-		return "approved", "", true
-	case strings.HasPrefix(lower, "[done]"):
-		return "done", "", true
-	default:
-		return "", "", false
-	}
-}
-
-func cleanEscalationReason(rest string) string {
-	cleaned := strings.TrimLeft(rest, " \t\r\n:-—*_")
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	if cleaned == "" {
-		return "Approval required"
-	}
-	return cleaned
-}
-
-func parseBoardTime(s string) time.Time {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}
-	}
-	if t, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.Local); err == nil {
-		return t
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t
-	}
-	return time.Time{}
+	return "", "", false
 }
 
 func firstLineSummary(text string) string {
 	for _, rawLine := range strings.Split(text, "\n") {
-		fields := strings.Fields(rawLine)
-		if len(fields) > 0 {
+		if fields := strings.Fields(rawLine); len(fields) > 0 {
 			return strings.Join(fields, " ")
 		}
 	}

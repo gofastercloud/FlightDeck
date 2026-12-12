@@ -146,7 +146,7 @@ func extractAgyLastResponse(opts LastResponseOptions) (lastResponseCandidate, er
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for agy conversation %s", chief.ID)
 	}
 
-	text, entryTS, err := readLastAgyAssistantText(trPath)
+	text, entryTS, err := telemetry.ReadLastAgyAssistant(trPath)
 	if err != nil {
 		return lastResponseCandidate{}, err
 	}
@@ -180,10 +180,6 @@ func resolveAgyTranscriptPath(brainDir, convID string) string {
 	return ""
 }
 
-func readLastAgyAssistantText(path string) (string, time.Time, error) {
-	return telemetry.ReadLastAgyAssistant(path)
-}
-
 func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate, error) {
 	if opts.ClaudeDir == "" {
 		return lastResponseCandidate{}, errors.New("claude directory is empty")
@@ -214,7 +210,7 @@ func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate,
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for claude session %s", chief.ID)
 	}
 
-	text, entryTS, err := readLastClaudeAssistantText(trPath)
+	text, entryTS, err := telemetry.ReadLastClaudeAssistant(trPath)
 	if err != nil {
 		return lastResponseCandidate{}, err
 	}
@@ -275,13 +271,9 @@ func claudeTranscriptSessionID(path string) string {
 	return ""
 }
 
-func readLastClaudeAssistantText(path string) (string, time.Time, error) {
-	return telemetry.ReadLastClaudeAssistant(path)
-}
-
 func extractClaudeAssistantText(raw json.RawMessage) string {
 	trimmed := strings.TrimSpace(string(raw))
-	if len(trimmed) == 0 {
+	if trimmed == "" {
 		return ""
 	}
 	if trimmed[0] == '"' {
@@ -292,23 +284,12 @@ func extractClaudeAssistantText(raw json.RawMessage) string {
 		return ""
 	}
 	var parts []string
-	for _, b := range extractClaudeContentBlocks(raw) {
+	for _, b := range telemetry.ExtractClaudeBlocks(raw) {
 		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
 			parts = append(parts, b.Text)
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func parseEntryTime(raw string) time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return time.Time{}
-	}
-	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return t.UTC()
-	}
-	return time.Time{}
 }
 
 // transcriptTimestamp prefers the transcript entry's real timestamp and falls
@@ -434,6 +415,8 @@ func readClaudeChatTurns(path string) ([]ChatTurn, error) {
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
+		ts, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(e.Timestamp))
+		ts = ts.UTC()
 		switch e.Type {
 		case "assistant":
 			if e.Message.Role != "" && e.Message.Role != "assistant" {
@@ -442,13 +425,13 @@ func readClaudeChatTurns(path string) ([]ChatTurn, error) {
 			n := len(turns)
 			if e.Message.ID != "" && e.Message.ID == lastMsgID && n > 0 && turns[n-1].Role == "assistant" {
 				turns[n-1].Text += "\n\n" + text
-				if ts := parseEntryTime(e.Timestamp); !ts.IsZero() {
+				if !ts.IsZero() {
 					turns[n-1].Timestamp = ts
 				}
 				continue
 			}
 			lastMsgID = e.Message.ID
-			turns = append(turns, ChatTurn{Role: "assistant", Text: text, Timestamp: parseEntryTime(e.Timestamp), Index: idx})
+			turns = append(turns, ChatTurn{Role: "assistant", Text: text, Timestamp: ts, Index: idx})
 		case "user":
 			if e.Message.Role != "" && e.Message.Role != "user" {
 				continue
@@ -457,7 +440,7 @@ func readClaudeChatTurns(path string) ([]ChatTurn, error) {
 				continue
 			}
 			lastMsgID = ""
-			turns = append(turns, ChatTurn{Role: "user", Text: text, Timestamp: parseEntryTime(e.Timestamp), Index: idx})
+			turns = append(turns, ChatTurn{Role: "user", Text: text, Timestamp: ts, Index: idx})
 		}
 	}
 	if err := scanner.Err(); err != nil {
