@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
@@ -87,8 +88,19 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 					Project: project,
 					Workdir: workspace,
 					Repos:   repos,
+					PM:      true,
 				})
 			},
+			LocalUpProjectWithMode: func(project, workspace string, repos []string, pmMode bool) error {
+				return session.RunUp(session.UpOptions{
+					Project:    project,
+					Workdir:    workspace,
+					Repos:      repos,
+					PM:         pmMode,
+					Standalone: !pmMode,
+				})
+			},
+			BuildSessionBriefing: buildLocalSessionBriefingForRollout,
 			InstallBackend: session.RunInstallBackend,
 			RunDoctorLocal: func() []bsq.CheckResult {
 				return session.RunDoctor(session.DoctorOptions{Workdir: "."})
@@ -113,6 +125,41 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 	return 0
+}
+
+func buildLocalSessionBriefingForRollout(host, project, targetSession, role, workspace string) (string, error) {
+	if host != "" && host != "local" {
+		return "", nil
+	}
+	if strings.TrimSpace(workspace) == "" {
+		return "", nil
+	}
+	ledgerPath := bsq.ResolveRepoStatePath(workspace, "ledger.jsonl")
+	if _, err := os.Stat(ledgerPath); err != nil {
+		return "", nil
+	}
+	store, _, err := ledger.Open(ledger.Options{Dir: bsq.ResolveRepoStatePath(workspace, "")})
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = store.Close() }()
+	snap, err := store.Snapshot()
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(snap.ActiveWave) == "" && len(snap.OpenEscalations) == 0 && len(snap.Worktrees) == 0 && len(snap.MQEnqueued) == 0 {
+		return "", nil
+	}
+	brief := session.BuildRecoveryBriefing(session.RecoveryBriefingOptions{
+		Session:  targetSession,
+		Role:     role,
+		Pane:     "orchestrator",
+		Workdir:  workspace,
+		Reason:   "post-rollout auto-resume",
+		Snapshot: &snap,
+		MaxBytes: fleet.DefaultRolloutResumeMaxBytes / 2,
+	})
+	return brief.Content, nil
 }
 
 func defaultIsTTY(r io.Reader) bool {

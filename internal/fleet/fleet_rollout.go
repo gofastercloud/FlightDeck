@@ -35,39 +35,49 @@ const (
 
 // FleetRolloutOptions configures RunFleetRollout.
 type FleetRolloutOptions struct {
-	Target         string
-	Projects       []string
-	Remotes        []string
-	Timeout        time.Duration
-	PollInterval   time.Duration
-	DryRun         bool
-	Yes            bool
-	JSON           bool
-	CurrentVersion string
-	Workdir        string
-	Out            io.Writer
-	ErrOut         io.Writer
-	Deps           *FleetRolloutDeps
+	Target                  string
+	Projects                []string
+	Remotes                 []string
+	Timeout                 time.Duration
+	PollInterval            time.Duration
+	PromptReadyTimeout      time.Duration
+	PromptReadyPollInterval time.Duration
+	DryRun                  bool
+	Yes                     bool
+	JSON                    bool
+	CurrentVersion          string
+	Workdir                 string
+	Out                     io.Writer
+	ErrOut                  io.Writer
+	Deps                    *FleetRolloutDeps
 }
 
 // FleetRolloutDeps injects all external interactions for deterministic testing.
 type FleetRolloutDeps struct {
-	DiscoverFleet     func(FleetOptions) FleetReport
-	PostBoard         func(host, project, targetSession, message string) error
-	PollActiveWorkers func(host, project string) (int, error)
-	UpgradeLocal      func(target string) error
-	UpgradeRemote     func(host, target string) error
-	DownProject       func(host, project string) error
-	UpProject         func(host, project, workspace string, repos []string) error
-	LocalDownProject  func(project string) error
-	LocalUpProject    func(project, workspace string, repos []string) error
-	InstallBackend    func(selfBin string, backend bsq.Backend) error
-	RunDoctorLocal    func() []bsq.CheckResult
-	RunDoctorRemote   func(host string) []bsq.CheckResult
-	LocalVersion      func() (string, error)
-	RemoteVersion     func(host string) (string, error)
-	Now               func() time.Time
-	Sleep             func(context.Context, time.Duration) error
+	DiscoverFleet          func(FleetOptions) FleetReport
+	PostBoard              func(host, project, targetSession, message string) error
+	PollActiveWorkers      func(host, project string) (int, error)
+	UpgradeLocal           func(target string) error
+	UpgradeRemote          func(host, target string) error
+	DownProject            func(host, project string) error
+	UpProject              func(host, project, workspace string, repos []string) error
+	UpProjectWithMode      func(host, project, workspace string, repos []string, pmMode bool) error
+	LocalDownProject       func(project string) error
+	LocalUpProject         func(project, workspace string, repos []string) error
+	LocalUpProjectWithMode func(project, workspace string, repos []string, pmMode bool) error
+	InstallBackend         func(selfBin string, backend bsq.Backend) error
+	RunDoctorLocal         func() []bsq.CheckResult
+	RunDoctorRemote        func(host string) []bsq.CheckResult
+	LocalVersion           func() (string, error)
+	RemoteVersion          func(host string) (string, error)
+	HasProjectEnv          func(host, project string) bool
+	ListDispatchedIssues   func(host, project, workspace string, repos []string) ([]string, string, error)
+	ReadUnreadBoard        func(host, project, targetSession string) ([]bsq.FleetBoardMessage, error)
+	BuildSessionBriefing   func(host, project, targetSession, role, workspace string) (string, error)
+	ProbePromptReady       func(host, project, targetSession string) (bool, string, error)
+	InjectResume           func(host, project, targetSession, capsule string) error
+	Now                    func() time.Time
+	Sleep                  func(context.Context, time.Duration) error
 }
 
 // FleetRolloutProject captures the rollout state of a single project on a host.
@@ -78,12 +88,16 @@ type FleetRolloutProject struct {
 	Sessions             []string `json:"sessions,omitempty"`
 	Workspace            string   `json:"workspace,omitempty"`
 	Repos                []string `json:"repos,omitempty"`
+	PMMode               bool     `json:"pm_mode,omitempty"`
+	PreviousMode         string   `json:"previous_mode,omitempty"`
 	InitialActiveWorkers int      `json:"initial_active_workers"`
 	FinalActiveWorkers   int      `json:"final_active_workers"`
 	State                string   `json:"state"`
 	Warned               bool     `json:"warned,omitempty"`
 	Cycled               bool     `json:"cycled,omitempty"`
 	DonePosted           bool     `json:"done_posted,omitempty"`
+	Resumed              bool     `json:"resumed,omitempty"`
+	ResumeSkippedReason  string   `json:"resume_skipped_reason,omitempty"`
 	Error                string   `json:"error,omitempty"`
 	Rollback             string   `json:"rollback,omitempty"`
 }
@@ -188,7 +202,7 @@ func RunFleetRollout(ctx context.Context, opts FleetRolloutOptions) (FleetRollou
 	}
 
 	// Phase 1: Enumerate active projects & sessions.
-	projects, discoverErr := enumerateRolloutProjects(deps, opts.Projects, remotes)
+	projects, sessionsByKey, discoverErr := enumerateRolloutProjects(deps, opts.Projects, remotes)
 	if discoverErr != nil {
 		res.Errors = append(res.Errors, discoverErr.Error())
 		return res, discoverErr
@@ -276,6 +290,7 @@ func RunFleetRollout(ctx context.Context, opts FleetRolloutOptions) (FleetRollou
 		hr.Upgraded = true
 	}
 
+	capsules := make(map[string]RolloutResumeCapsule)
 	if !upgradeFailed {
 		for i := range res.Projects {
 			p := &res.Projects[i]
@@ -285,6 +300,8 @@ func RunFleetRollout(ctx context.Context, opts FleetRolloutOptions) (FleetRollou
 			if hr := hostResults[p.Host]; hr != nil && !hr.Upgraded {
 				continue
 			}
+			key := rolloutProjectKey(p.Host, p.Project)
+			capsules[key] = captureProjectResumeCapsule(deps, *p, sessionsByKey[key])
 			if err := deps.DownProject(p.Host, p.Project); err != nil {
 				p.State = RolloutStateFailed
 				p.Error = fmt.Sprintf("down %s/%s: %v", p.Host, p.Project, err)
@@ -293,7 +310,7 @@ func RunFleetRollout(ctx context.Context, opts FleetRolloutOptions) (FleetRollou
 				res.RollbackSteps = append(res.RollbackSteps, p.Rollback)
 				continue
 			}
-			if err := deps.UpProject(p.Host, p.Project, p.Workspace, p.Repos); err != nil {
+			if err := deps.UpProjectWithMode(p.Host, p.Project, p.Workspace, p.Repos, p.PMMode); err != nil {
 				p.State = RolloutStateFailed
 				p.Error = fmt.Sprintf("up %s/%s: %v", p.Host, p.Project, err)
 				p.Rollback = rollbackGuidanceForProject(p.Host, p.Project, target)
@@ -401,6 +418,19 @@ func RunFleetRollout(ctx context.Context, opts FleetRolloutOptions) (FleetRollou
 		p.State = RolloutStateDone
 	}
 
+	// Phase 7b: Wait for prompt-ready and inject post-rollout resume capsule
+	// only for cleanly cycled projects that have active/in-flight work.
+	for i := range res.Projects {
+		p := &res.Projects[i]
+		if p.State != RolloutStateDone {
+			continue
+		}
+		capKey := rolloutProjectKey(p.Host, p.Project)
+		if err := resumeProjectAfterUp(ctx, deps, p, capsules[capKey], opts.PromptReadyTimeout, opts.PromptReadyPollInterval); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("auto-resume skipped for %s/%s: %v", p.Host, p.Project, err))
+		}
+	}
+
 	if res.HasFailures() {
 		return res, summariseRolloutFailure(res)
 	}
@@ -419,11 +449,11 @@ func RenderFleetRolloutPlan(res FleetRolloutResult, remotes []string) string {
 	} else {
 		fmt.Fprintf(&b, "Projects (%d):\n", len(res.Projects))
 		for _, p := range res.Projects {
-			fmt.Fprintf(&b, "  - %s/%s: active_workers=%d, warn_target=%s, workspace=%s\n",
-				p.Host, p.Project, p.InitialActiveWorkers, emptyDash(p.TargetSession), emptyDash(p.Workspace))
+			fmt.Fprintf(&b, "  - %s/%s: active_workers=%d, mode=%s, warn_target=%s, workspace=%s\n",
+				p.Host, p.Project, p.InitialActiveWorkers, emptyDash(p.PreviousMode), emptyDash(p.TargetSession), emptyDash(p.Workspace))
 		}
 	}
-	b.WriteString("Phases: enumerate -> warn-first [status] -> straight-edge wait -> upgrade binaries -> down/up idle projects -> doctor & version parity -> [done]\n")
+	b.WriteString("Phases: enumerate -> warn-first [status] -> straight-edge wait -> upgrade binaries -> down/up idle projects -> doctor & version parity -> [done] -> auto-resume\n")
 	return b.String()
 }
 
@@ -437,8 +467,8 @@ func RenderFleetRolloutSummary(res FleetRolloutResult) string {
 			h.Host, h.Upgraded, h.DoctorPassed, h.ParityOK, emptyDash(h.Version))
 	}
 	for _, p := range res.Projects {
-		fmt.Fprintf(&b, "  project %-18s host=%-12s state=%-15s active=%d->%d cycled=%v done_posted=%v\n",
-			p.Project, p.Host, p.State, p.InitialActiveWorkers, p.FinalActiveWorkers, p.Cycled, p.DonePosted)
+		fmt.Fprintf(&b, "  project %-18s host=%-12s mode=%-10s state=%-15s active=%d->%d cycled=%v done_posted=%v resumed=%v\n",
+			p.Project, p.Host, emptyDash(p.PreviousMode), p.State, p.InitialActiveWorkers, p.FinalActiveWorkers, p.Cycled, p.DonePosted, p.Resumed)
 	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(&b, "WARN: %s\n", w)
@@ -452,12 +482,16 @@ func RenderFleetRolloutSummary(res FleetRolloutResult) string {
 	return b.String()
 }
 
-func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []string) ([]FleetRolloutProject, error) {
+func rolloutProjectKey(host, project string) string {
+	return host + "/" + project
+}
+
+func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []string) ([]FleetRolloutProject, map[string][]FleetSession, error) {
 	report := deps.DiscoverFleet(FleetOptions{
 		LocalOnly: len(remotes) == 0,
 	})
 	if err := report.LocalError(); err != nil {
-		return nil, fmt.Errorf("discover fleet: %w", err)
+		return nil, nil, fmt.Errorf("discover fleet: %w", err)
 	}
 
 	allowedHosts := map[string]bool{"local": true}
@@ -483,6 +517,7 @@ func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []s
 		project string
 	}
 	grouped := make(map[key]*FleetRolloutProject)
+	sessionsByKey := make(map[string][]FleetSession)
 	for _, s := range report.Sessions {
 		host := strings.TrimSpace(s.Host)
 		if host == "" {
@@ -509,6 +544,8 @@ func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []s
 			grouped[k] = grp
 		}
 		grp.Sessions = append(grp.Sessions, s.Session)
+		sk := rolloutProjectKey(host, proj)
+		sessionsByKey[sk] = append(sessionsByKey[sk], s)
 		grp.InitialActiveWorkers += s.ActiveWorkers
 		grp.FinalActiveWorkers = grp.InitialActiveWorkers
 		if s.Role == "pm" || grp.TargetSession == "" {
@@ -525,6 +562,8 @@ func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []s
 	out := make([]FleetRolloutProject, 0, len(grouped))
 	for _, grp := range grouped {
 		sort.Strings(grp.Sessions)
+		sk := rolloutProjectKey(grp.Host, grp.Project)
+		grp.PMMode, grp.PreviousMode = detectProjectPMMode(deps, grp.Host, grp.Project, sessionsByKey[sk])
 		out = append(out, *grp)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -539,7 +578,7 @@ func enumerateRolloutProjects(deps FleetRolloutDeps, filterProjects, remotes []s
 		}
 		return out[i].Project < out[j].Project
 	})
-	return out, nil
+	return out, sessionsByKey, nil
 }
 
 func waitForStraightEdge(
@@ -658,16 +697,42 @@ func resolveFleetRolloutDeps(opts FleetRolloutOptions) FleetRolloutDeps {
 			return defaultDownProject(host, project)
 		}
 	}
-	if deps.UpProject == nil {
-		deps.UpProject = func(host, project, workspace string, repos []string) error {
+	if deps.UpProjectWithMode == nil {
+		deps.UpProjectWithMode = func(host, project, workspace string, repos []string, pmMode bool) error {
+			if deps.UpProject != nil {
+				return deps.UpProject(host, project, workspace, repos)
+			}
 			if host == "local" || host == "" {
+				if deps.LocalUpProjectWithMode != nil {
+					return deps.LocalUpProjectWithMode(project, workspace, repos, pmMode)
+				}
 				if deps.LocalUpProject != nil {
 					return deps.LocalUpProject(project, workspace, repos)
 				}
 				return errors.New("local up handler is not configured")
 			}
-			return defaultUpProject(host, project, workspace, repos)
+			return defaultUpProjectWithMode(host, project, workspace, repos, pmMode)
 		}
+	}
+	if deps.UpProject == nil {
+		deps.UpProject = func(host, project, workspace string, repos []string) error {
+			return deps.UpProjectWithMode(host, project, workspace, repos, true)
+		}
+	}
+	if deps.HasProjectEnv == nil {
+		deps.HasProjectEnv = defaultHasProjectEnv
+	}
+	if deps.ListDispatchedIssues == nil {
+		deps.ListDispatchedIssues = defaultListDispatchedIssues
+	}
+	if deps.ReadUnreadBoard == nil {
+		deps.ReadUnreadBoard = defaultReadUnreadBoard
+	}
+	if deps.ProbePromptReady == nil {
+		deps.ProbePromptReady = defaultProbePromptReady
+	}
+	if deps.InjectResume == nil {
+		deps.InjectResume = defaultInjectResume
 	}
 	if deps.RunDoctorLocal == nil {
 		deps.RunDoctorLocal = func() []bsq.CheckResult {
@@ -792,8 +857,20 @@ func defaultUpProject(host, project, workspace string, repos []string) error {
 	return upProjectWithClient(context.Background(), nil, host, project, workspace, repos)
 }
 
+func defaultUpProjectWithMode(host, project, workspace string, repos []string, pmMode bool) error {
+	return upProjectWithClientMode(context.Background(), nil, host, project, workspace, repos, pmMode)
+}
+
 func upProjectWithClient(ctx context.Context, client *RexRemoteClient, host, project, workspace string, repos []string) error {
-	cmd := fmt.Sprintf("bsq up --project %s", shellQuote(project))
+	return upProjectWithClientMode(ctx, client, host, project, workspace, repos, true)
+}
+
+func upProjectWithClientMode(ctx context.Context, client *RexRemoteClient, host, project, workspace string, repos []string, pmMode bool) error {
+	modeFlag := "--standalone"
+	if pmMode {
+		modeFlag = "--pm"
+	}
+	cmd := fmt.Sprintf("bsq up --project %s %s", shellQuote(project), modeFlag)
 	if workspace != "" {
 		cmd = fmt.Sprintf("cd %s && %s", shellQuote(workspace), cmd)
 	}
