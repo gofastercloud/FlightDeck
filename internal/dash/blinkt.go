@@ -67,33 +67,23 @@ func (c *BlinktClient) RenewBase(activeWorkers int) {
 	if !c.Reachable {
 		return
 	}
-	leds := activeWorkers
-	if leds > 8 {
-		leds = 8
+	leds := min(activeWorkers, 8)
+	payload := map[string]any{
+		"source":      c.BaseSource,
+		"mode":        "solid",
+		"color":       "#002030",
+		"priority":    10,
+		"ttl_seconds": c.LeaseTTLSec,
+		"label":       "idle",
 	}
-	var payload map[string]any
 	if leds > 0 {
-		payload = map[string]any{
-			"source":      c.BaseSource,
-			"mode":        "bar",
-			"color":       "cyan",
-			"background":  "off",
-			"count":       leds,
-			"priority":    10,
-			"ttl_seconds": c.LeaseTTLSec,
-			"label":       fmt.Sprintf("workers:%d", activeWorkers),
-		}
-	} else {
-		payload = map[string]any{
-			"source":      c.BaseSource,
-			"mode":        "solid",
-			"color":       "#002030",
-			"priority":    10,
-			"ttl_seconds": c.LeaseTTLSec,
-			"label":       "idle",
-		}
+		payload["mode"] = "bar"
+		payload["color"] = "cyan"
+		payload["background"] = "off"
+		payload["count"] = leds
+		payload["label"] = fmt.Sprintf("workers:%d", activeWorkers)
 	}
-	c.post("/v1/lease", payload)
+	c.do(http.MethodPost, "/v1/lease", payload)
 }
 
 // TriggerEffect fires a short one-shot overlay effect (e.g. green wipe-right, red wipe-left).
@@ -101,7 +91,7 @@ func (c *BlinktClient) TriggerEffect(mode, color, label string) {
 	if !c.Reachable {
 		return
 	}
-	c.post("/v1/effect", map[string]any{
+	c.do(http.MethodPost, "/v1/effect", map[string]any{
 		"mode":             mode,
 		"color":            color,
 		"duration_seconds": 0.9,
@@ -115,8 +105,8 @@ func (c *BlinktClient) Clear() {
 	if !c.Reachable {
 		return
 	}
-	c.delete("/v1/lease/" + c.OrchSource)
-	c.delete("/v1/lease/" + c.BaseSource)
+	c.do(http.MethodDelete, "/v1/lease/"+c.OrchSource, nil)
+	c.do(http.MethodDelete, "/v1/lease/"+c.BaseSource, nil)
 }
 
 // SetOrchestrator updates the higher-priority Orchestrator state lease (working/needs-response/error).
@@ -124,7 +114,7 @@ func (c *BlinktClient) SetOrchestrator(mode, color string, period float64, prior
 	if !c.Reachable {
 		return
 	}
-	c.post("/v1/lease", map[string]any{
+	c.do(http.MethodPost, "/v1/lease", map[string]any{
 		"source":      c.OrchSource,
 		"mode":        mode,
 		"color":       color,
@@ -140,34 +130,32 @@ func (c *BlinktClient) ClearOrchestrator() {
 	if !c.Reachable {
 		return
 	}
-	c.delete("/v1/lease/" + c.OrchSource)
+	c.do(http.MethodDelete, "/v1/lease/"+c.OrchSource, nil)
 }
 
-func (c *BlinktClient) post(path string, body any) {
-	b, err := json.Marshal(body)
+func (c *BlinktClient) do(method, path string, body any) {
+	var r *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return
+		}
+		r = bytes.NewReader(b)
+	}
+	var req *http.Request
+	var err error
+	if r != nil {
+		req, err = http.NewRequest(method, c.BaseURL+path, r)
+	} else {
+		req, err = http.NewRequest(method, c.BaseURL+path, nil)
+	}
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequest(http.MethodPost, c.BaseURL+path, bytes.NewReader(b))
-	if err != nil {
-		return
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return
+	if resp, err := c.HTTP.Do(req); err == nil {
+		_ = resp.Body.Close()
 	}
-	_ = resp.Body.Close()
-}
-
-func (c *BlinktClient) delete(path string) {
-	req, err := http.NewRequest(http.MethodDelete, c.BaseURL+path, nil)
-	if err != nil {
-		return
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return
-	}
-	_ = resp.Body.Close()
 }

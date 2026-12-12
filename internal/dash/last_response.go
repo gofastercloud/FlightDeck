@@ -58,34 +58,23 @@ func ExtractLastAssistantResponse(opts LastResponseOptions) (LastResponseResult,
 		opts.ClaudeDir = DefaultClaudeDir()
 	}
 
-	if backend == "agy" {
+	switch backend {
+	case "agy":
 		cand, err := extractAgyLastResponse(opts)
-		if err != nil {
-			return LastResponseResult{}, err
-		}
-		return cand.result, nil
-	}
-	if backend == "claude" {
+		return cand.result, err
+	case "claude":
 		cand, err := extractClaudeLastResponse(opts)
-		if err != nil {
-			return LastResponseResult{}, err
-		}
-		return cand.result, nil
+		return cand.result, err
 	}
 
-	// Auto mode: probe both agy and claude and pick the best match.
 	agyCand, agyErr := extractAgyLastResponse(opts)
 	claudeCand, claudeErr := extractClaudeLastResponse(opts)
-
 	switch {
 	case agyErr == nil && claudeErr == nil:
-		if agyCand.sessionMatch && !claudeCand.sessionMatch {
+		if (agyCand.sessionMatch && !claudeCand.sessionMatch) || !claudeCand.lastActivity.After(agyCand.lastActivity) {
 			return agyCand.result, nil
 		}
-		if claudeCand.lastActivity.After(agyCand.lastActivity) {
-			return claudeCand.result, nil
-		}
-		return agyCand.result, nil
+		return claudeCand.result, nil
 	case agyErr == nil:
 		return agyCand.result, nil
 	case claudeErr == nil:
@@ -108,74 +97,53 @@ func extractAgyLastResponse(opts LastResponseOptions) (lastResponseCandidate, er
 	if opts.BrainDir == "" {
 		return lastResponseCandidate{}, errors.New("agy brain directory is empty")
 	}
-
-	session := strings.TrimSpace(opts.Session)
-	workdir := strings.TrimSpace(opts.Workdir)
-
+	session, workdir := strings.TrimSpace(opts.Session), strings.TrimSpace(opts.Workdir)
 	var chief AgentSummary
-	var found bool
-	var sessionMatched bool
+	var found, sessionMatched bool
 
 	if session != "" {
-		snap := ScanBrain(ScanOptions{
-			BrainDir: opts.BrainDir,
-			Session:  session,
-			Workdir:  workdir,
-		})
-		chief, found = findChiefAgent(snap)
-		if found {
+		if chief, found = findChiefAgent(ScanBrain(ScanOptions{BrainDir: opts.BrainDir, Session: session, Workdir: workdir})); found {
 			sessionMatched = true
 		}
 	}
-
-	// Fall back to workdir-only matching when session matching yields no chief.
 	if !found && (session == "" || workdir != "") {
-		snap := ScanBrain(ScanOptions{
-			BrainDir: opts.BrainDir,
-			Workdir:  workdir,
-		})
-		chief, found = findChiefAgent(snap)
+		chief, found = findChiefAgent(ScanBrain(ScanOptions{BrainDir: opts.BrainDir, Workdir: workdir}))
 	}
-
 	if !found {
 		return lastResponseCandidate{}, errors.New("no matching agy chief conversation found")
 	}
-
 	trPath := resolveAgyTranscriptPath(opts.BrainDir, chief.ID)
 	if trPath == "" {
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for agy conversation %s", chief.ID)
 	}
+	return buildLastResponseCandidate("agy", chief, trPath, sessionMatched, telemetry.ReadLastAgyAssistant)
+}
 
-	text, entryTS, err := telemetry.ReadLastAgyAssistant(trPath)
+func buildLastResponseCandidate(backend string, chief AgentSummary, trPath string, sessionMatch bool, readFn func(string) (string, time.Time, error)) (lastResponseCandidate, error) {
+	text, entryTS, err := readFn(trPath)
 	if err != nil {
 		return lastResponseCandidate{}, err
 	}
 	if strings.TrimSpace(text) == "" {
 		return lastResponseCandidate{}, fmt.Errorf("no non-empty assistant response in %s", trPath)
 	}
-
 	return lastResponseCandidate{
 		result: LastResponseResult{
-			Text:           text,
-			Backend:        "agy",
-			ConversationID: chief.ID,
-			TranscriptPath: trPath,
-			Timestamp:      transcriptTimestamp(entryTS, trPath),
+			Text: text, Backend: backend, ConversationID: chief.ID,
+			TranscriptPath: trPath, Timestamp: transcriptTimestamp(entryTS, trPath),
 		},
 		lastActivity: chief.LastActivity,
-		sessionMatch: sessionMatched,
+		sessionMatch: sessionMatch,
 	}, nil
 }
 
 func resolveAgyTranscriptPath(brainDir, convID string) string {
 	logsDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
-	fullPath := filepath.Join(logsDir, "transcript_full.jsonl")
-	if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
-		return fullPath
-	}
-	compactPath := filepath.Join(logsDir, "transcript.jsonl")
-	if info, err := os.Stat(compactPath); err == nil && !info.IsDir() {
-		return compactPath
+	for _, name := range []string{"transcript_full.jsonl", "transcript.jsonl"} {
+		p := filepath.Join(logsDir, name)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p
+		}
 	}
 	return ""
 }
@@ -184,24 +152,14 @@ func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate,
 	if opts.ClaudeDir == "" {
 		return lastResponseCandidate{}, errors.New("claude directory is empty")
 	}
-
 	workdir := strings.TrimSpace(opts.Workdir)
-	snap := ScanClaude(ClaudeScanOptions{
-		ClaudeDir: opts.ClaudeDir,
-		Workdir:   workdir,
-	})
-	chief, found := findChiefAgent(snap)
+	chief, found := findChiefAgent(ScanClaude(ClaudeScanOptions{ClaudeDir: opts.ClaudeDir, Workdir: workdir}))
 	if !found && workdir != "" {
-		// Fall back to scanning all Claude projects if workdir had no match.
-		snap = ScanClaude(ClaudeScanOptions{
-			ClaudeDir: opts.ClaudeDir,
-		})
-		chief, found = findChiefAgent(snap)
+		chief, found = findChiefAgent(ScanClaude(ClaudeScanOptions{ClaudeDir: opts.ClaudeDir}))
 	}
 	if !found {
 		return lastResponseCandidate{}, errors.New("no matching claude chief conversation found")
 	}
-
 	trPath := findClaudeTranscriptPath(opts.ClaudeDir, workdir, chief.ID)
 	if trPath == "" && workdir != "" {
 		trPath = findClaudeTranscriptPath(opts.ClaudeDir, "", chief.ID)
@@ -209,25 +167,7 @@ func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate,
 	if trPath == "" {
 		return lastResponseCandidate{}, fmt.Errorf("transcript not found for claude session %s", chief.ID)
 	}
-
-	text, entryTS, err := telemetry.ReadLastClaudeAssistant(trPath)
-	if err != nil {
-		return lastResponseCandidate{}, err
-	}
-	if strings.TrimSpace(text) == "" {
-		return lastResponseCandidate{}, fmt.Errorf("no non-empty assistant response in %s", trPath)
-	}
-
-	return lastResponseCandidate{
-		result: LastResponseResult{
-			Text:           text,
-			Backend:        "claude",
-			ConversationID: chief.ID,
-			TranscriptPath: trPath,
-			Timestamp:      transcriptTimestamp(entryTS, trPath),
-		},
-		lastActivity: chief.LastActivity,
-	}, nil
+	return buildLastResponseCandidate("claude", chief, trPath, false, telemetry.ReadLastClaudeAssistant)
 }
 
 func findClaudeTranscriptPath(claudeDir, workdir, sessionID string) string {
@@ -237,7 +177,6 @@ func findClaudeTranscriptPath(claudeDir, workdir, sessionID string) string {
 			return p
 		}
 	}
-	// Fallback: inspect sessionId inside each discovered transcript.
 	for _, p := range paths {
 		if claudeTranscriptSessionID(p) == sessionID {
 			return p
@@ -246,50 +185,44 @@ func findClaudeTranscriptPath(claudeDir, workdir, sessionID string) string {
 	return ""
 }
 
-func claudeTranscriptSessionID(path string) string {
+func scanClaudeLines(path string, maxBuf int, fn func(idx int, e claudeJournalEntry) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return fmt.Errorf("open claude transcript %s: %w", path, err)
 	}
 	defer f.Close()
-
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
+	scanner.Buffer(make([]byte, 0, 64*1024), maxBuf)
+	for idx := 0; scanner.Scan(); idx++ {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
 		var e claudeJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-		if e.SessionID != "" {
-			return e.SessionID
+		if json.Unmarshal([]byte(line), &e) == nil && !fn(idx, e) {
+			return nil
 		}
 	}
-	return ""
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read claude transcript %s: %w", path, err)
+	}
+	return nil
+}
+
+func claudeTranscriptSessionID(path string) string {
+	var sid string
+	_ = scanClaudeLines(path, 4*1024*1024, func(_ int, e claudeJournalEntry) bool {
+		if e.SessionID != "" {
+			sid = e.SessionID
+			return false
+		}
+		return true
+	})
+	return sid
 }
 
 func extractClaudeAssistantText(raw json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" {
-		return ""
-	}
-	if trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(raw, &s); err == nil && strings.TrimSpace(s) != "" {
-			return s
-		}
-		return ""
-	}
-	var parts []string
-	for _, b := range telemetry.ExtractClaudeBlocks(raw) {
-		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-			parts = append(parts, b.Text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
+	return extractClaudeText(raw, false)
 }
 
 // transcriptTimestamp prefers the transcript entry's real timestamp and falls
@@ -388,63 +321,40 @@ func readAgyChatTurns(path string) ([]ChatTurn, error) {
 }
 
 func readClaudeChatTurns(path string) ([]ChatTurn, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open claude transcript %s: %w", path, err)
-	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	var turns []ChatTurn
 	var lastMsgID string
-	idx := -1
-	for scanner.Scan() {
-		idx++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e claudeJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
+	err := scanClaudeLines(path, 16*1024*1024, func(idx int, e claudeJournalEntry) bool {
 		if e.IsAPIErrorMessage || e.Message == nil {
-			continue
+			return true
 		}
 		text := extractClaudeAssistantText(e.Message.Content)
 		if strings.TrimSpace(text) == "" {
-			continue
+			return true
 		}
 		ts, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(e.Timestamp))
 		ts = ts.UTC()
 		switch e.Type {
 		case "assistant":
 			if e.Message.Role != "" && e.Message.Role != "assistant" {
-				continue
+				return true
 			}
-			n := len(turns)
-			if e.Message.ID != "" && e.Message.ID == lastMsgID && n > 0 && turns[n-1].Role == "assistant" {
+			if n := len(turns); e.Message.ID != "" && e.Message.ID == lastMsgID && n > 0 && turns[n-1].Role == "assistant" {
 				turns[n-1].Text += "\n\n" + text
 				if !ts.IsZero() {
 					turns[n-1].Timestamp = ts
 				}
-				continue
+				return true
 			}
 			lastMsgID = e.Message.ID
 			turns = append(turns, ChatTurn{Role: "assistant", Text: text, Timestamp: ts, Index: idx})
 		case "user":
-			if e.Message.Role != "" && e.Message.Role != "user" {
-				continue
-			}
-			if isSystemUserText(text) {
-				continue
+			if (e.Message.Role != "" && e.Message.Role != "user") || isSystemUserText(text) {
+				return true
 			}
 			lastMsgID = ""
 			turns = append(turns, ChatTurn{Role: "user", Text: text, Timestamp: ts, Index: idx})
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read claude transcript %s: %w", path, err)
-	}
-	return turns, nil
+		return true
+	})
+	return turns, err
 }

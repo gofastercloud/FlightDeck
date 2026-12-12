@@ -91,33 +91,21 @@ func ParseAgyUsageJSON(raw []byte, now time.Time) (*QuotaSnapshot, error) {
 			Buckets: make([]QuotaBucket, 0, len(g.Buckets)),
 		}
 		for _, rb := range g.Buckets {
-			rem := rb.RemainingFraction
-			if rem < 0 {
-				rem = 0
-			} else if rem > 1 {
-				rem = 1
-			}
-
+			rem := min(1.0, max(0.0, rb.RemainingFraction))
 			var resetTime time.Time
 			if rb.ResetTime != "" {
 				if parsed, err := time.Parse(time.RFC3339, rb.ResetTime); err == nil && parsed.Year() > 1970 {
 					resetTime = parsed
 				}
 			}
-
 			var timeUntilReset time.Duration
 			if !resetTime.IsZero() && resetTime.After(now) {
 				timeUntilReset = resetTime.Sub(now)
 			}
-
 			b := QuotaBucket{
-				ID:                rb.ID,
-				Name:              rb.Name,
-				Window:            QuotaWindow(rb.Window),
-				RemainingFraction: rem,
-				UsedPct:           (1 - rem) * 100,
-				ResetTime:         resetTime,
-				TimeUntilReset:    timeUntilReset,
+				ID: rb.ID, Name: rb.Name, Window: QuotaWindow(rb.Window),
+				RemainingFraction: rem, UsedPct: (1 - rem) * 100,
+				ResetTime: resetTime, TimeUntilReset: timeUntilReset,
 			}
 			computeBucketMetrics(&b, 0)
 			qg.Buckets = append(qg.Buckets, b)
@@ -226,24 +214,14 @@ func (t *QuotaTracker) Record(snap *QuotaSnapshot, now time.Time) {
 		for bi := range snap.Groups[gi].Buckets {
 			b := &snap.Groups[gi].Buckets[bi]
 			buf := t.samples[b.ID]
-
-			// Detect window rollover: ResetTime advancing by >1m, or zero<->non-zero transition.
 			if len(buf) > 0 {
 				last := buf[len(buf)-1]
-				zeroChanged := last.resetTime.IsZero() != b.ResetTime.IsZero()
-				advanced := !last.resetTime.IsZero() && !b.ResetTime.IsZero() && b.ResetTime.Sub(last.resetTime) > time.Minute
-				if zeroChanged || advanced {
+				if (last.resetTime.IsZero() != b.ResetTime.IsZero()) ||
+					(!last.resetTime.IsZero() && !b.ResetTime.IsZero() && b.ResetTime.Sub(last.resetTime) > time.Minute) {
 					buf = nil
 				}
 			}
-
-			buf = append(buf, quotaSample{
-				ts:                now,
-				remainingFraction: b.RemainingFraction,
-				resetTime:         b.ResetTime,
-			})
-
-			// Prune samples older than MaxAge.
+			buf = append(buf, quotaSample{ts: now, remainingFraction: b.RemainingFraction, resetTime: b.ResetTime})
 			cutoff := now.Add(-maxAge)
 			keepFrom := 0
 			for keepFrom < len(buf) && buf[keepFrom].ts.Before(cutoff) {
@@ -252,25 +230,18 @@ func (t *QuotaTracker) Record(snap *QuotaSnapshot, now time.Time) {
 			if keepFrom > 0 {
 				buf = append([]quotaSample(nil), buf[keepFrom:]...)
 			}
-
-			// Enforce MaxSamples cap.
 			if len(buf) > maxSamples {
 				buf = append([]quotaSample(nil), buf[len(buf)-maxSamples:]...)
 			}
-
 			t.samples[b.ID] = buf
 
 			liveRate := 0.0
 			if len(buf) >= 2 {
-				oldest := buf[0]
-				curr := buf[len(buf)-1]
-				dt := curr.ts.Sub(oldest.ts)
-				consumed := oldest.remainingFraction - curr.remainingFraction
+				dt, consumed := buf[len(buf)-1].ts.Sub(buf[0].ts), buf[0].remainingFraction-buf[len(buf)-1].remainingFraction
 				if dt >= time.Minute && consumed > 0.001 {
 					liveRate = (consumed * 100) / dt.Hours()
 				}
 			}
-
 			computeBucketMetrics(b, liveRate)
 		}
 	}
@@ -338,10 +309,7 @@ func (p *QuotaPoller) Start(ctx context.Context) {
 // FetchOnce executes a single poll with Timeout, updates QuotaTracker, and stores the snapshot.
 // On error, any previously successful snapshot is preserved with Stale=true and Err set.
 func (p *QuotaPoller) FetchOnce(ctx context.Context) *QuotaSnapshot {
-	timeout := p.Timeout
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
+	defaultTimeout := 10 * time.Second
 	fetchFn := p.FetchFunc
 	if fetchFn == nil {
 		fetchFn = func(c context.Context) (*QuotaSnapshot, error) {
@@ -351,50 +319,41 @@ func (p *QuotaPoller) FetchOnce(ctx context.Context) *QuotaSnapshot {
 	if p.tracker == nil {
 		p.tracker = NewQuotaTracker()
 	}
+	timeout := p.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	snap, err := fetchFn(fetchCtx)
-	if err == nil && snap != nil {
-		now := snap.FetchedAt
-		if now.IsZero() {
-			now = time.Now()
-			snap.FetchedAt = now
+	if snap, err := fetchFn(fetchCtx); err == nil && snap != nil {
+		if snap.FetchedAt.IsZero() {
+			snap.FetchedAt = time.Now()
 		}
-		p.tracker.Record(snap, now)
-		snap.Stale = false
-		snap.Err = ""
-
+		p.tracker.Record(snap, snap.FetchedAt)
+		snap.Stale, snap.Err = false, ""
 		p.mu.Lock()
 		p.last = cloneQuotaSnapshot(snap)
 		p.mu.Unlock()
 		return snap
+	} else {
+		errMsg := "empty quota snapshot"
+		if err != nil {
+			errMsg = err.Error()
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.last != nil && len(p.last.Groups) > 0 {
+			stale := cloneQuotaSnapshot(p.last)
+			stale.Stale, stale.Err = true, errMsg
+			p.last = stale
+			return cloneQuotaSnapshot(stale)
+		}
+		errSnap := &QuotaSnapshot{FetchedAt: time.Now(), Err: errMsg}
+		p.last = errSnap
+		return cloneQuotaSnapshot(errSnap)
 	}
-
-	errMsg := "unknown error"
-	if err != nil {
-		errMsg = err.Error()
-	} else if snap == nil {
-		errMsg = "empty quota snapshot"
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.last != nil && len(p.last.Groups) > 0 {
-		stale := cloneQuotaSnapshot(p.last)
-		stale.Stale = true
-		stale.Err = errMsg
-		p.last = stale
-		return cloneQuotaSnapshot(stale)
-	}
-
-	errSnap := &QuotaSnapshot{
-		FetchedAt: time.Now(),
-		Err:       errMsg,
-	}
-	p.last = errSnap
-	return cloneQuotaSnapshot(errSnap)
 }
 
 // Snapshot returns the most recent QuotaSnapshot (or nil if none has been fetched yet).
@@ -410,9 +369,8 @@ func cloneQuotaSnapshot(s *QuotaSnapshot) *QuotaSnapshot {
 	}
 	cp := *s
 	if s.Groups != nil {
-		cp.Groups = make([]QuotaGroup, len(s.Groups))
+		cp.Groups = append([]QuotaGroup(nil), s.Groups...)
 		for i, g := range s.Groups {
-			cp.Groups[i] = g
 			if g.Buckets != nil {
 				cp.Groups[i].Buckets = append([]QuotaBucket(nil), g.Buckets...)
 			}
