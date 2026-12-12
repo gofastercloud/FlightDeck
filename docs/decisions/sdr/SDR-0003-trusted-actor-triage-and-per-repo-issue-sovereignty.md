@@ -30,8 +30,8 @@ confidence: high
 evidence:
   - "internal/fleet/watch.go:634-687"
   - "internal/fleet/watch.go:701-715"
-  - "internal/session/pm.go:209-256"
-  - "internal/session/doctor.go:945-945"
+  - "internal/session/pm.go:153-195"
+  - "internal/session/doctor.go:873-873"
   - "PR #191, PR #197"
 ---
 
@@ -47,7 +47,7 @@ Enforce fail-closed actor provenance on GitHub automation triggers and strict re
 
 1. **Trusted-actor label gate:** `VerifyLabelActorGate` (`internal/fleet/watch.go:634-687`) queries the GitHub Issue/PR Timeline API to verify that the most recent label event for a trigger label was applied by a trusted human maintainer, failing closed on nil clients, API failures, empty timelines, unlabelled state, bots, or untrusted actors.
 2. **Fork and bot PR quarantine:** `EvaluatePRTrustGate` (`internal/fleet/watch.go:701-715`) blocks autonomous builder or test execution for bot/Dependabot PRs, external fork PRs (`head.repo != base.repo`), and untrusted authors, routing them exclusively to read-only PM triage until explicitly approved by a trusted maintainer.
-3. **Per-Repo Issue Sovereignty:** `CheckMixedRepoVisibility` and `FormatMixedVisibilityWarning` (`internal/session/pm.go:209-256`, surfaced in `bsq doctor` at `internal/session/doctor.go:945-945`) detect projects combining public and private repositories and enforce that every issue, label, and milestone is stored strictly inside its owning repository (`gh issue ... -R <owner>/<repo>`).
+3. **Per-Repo Issue Sovereignty:** `CheckMixedRepoVisibility` and `FormatMixedVisibilityWarning` (`internal/session/pm.go:153-195`, surfaced in `bsq doctor` at `internal/session/doctor.go:873-873`) detect projects combining public and private repositories and enforce that every issue, label, and milestone is stored strictly inside its owning repository (`gh issue ... -R <owner>/<repo>`).
 
 ## Consequences
 

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net"
 	"os"
 	"os/exec"
@@ -17,7 +15,9 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
@@ -54,11 +54,10 @@ type DoctorOptions struct {
 
 // RemoteDoctorOptions configures `flightdeck doctor --remote <host>`.
 type RemoteDoctorOptions struct {
-	Host               string
-	Backend            bsq.Backend
-	RexTimeout         time.Duration
-	ClockSkewTolerance time.Duration
-	Runner             RemoteDoctorRunner
+	Host                           string
+	Backend                        bsq.Backend
+	RexTimeout, ClockSkewTolerance time.Duration
+	Runner                         RemoteDoctorRunner
 }
 
 // RemoteDoctorRunner probes a remote Rex host for pre-flight diagnostics.
@@ -101,7 +100,6 @@ func defaultRunCmd(name string, args ...string) ([]byte, error) {
 }
 
 // RunDoctor executes the FlightDeck environment health checks in order.
-// When RemoteHost is set, it delegates to RunRemoteDoctor.
 func RunDoctor(opts DoctorOptions) []CheckResult {
 	if strings.TrimSpace(opts.RemoteHost) != "" {
 		return RunRemoteDoctor(RemoteDoctorOptions{Host: opts.RemoteHost, Backend: opts.Backend, Runner: opts.RemoteRunner})
@@ -110,27 +108,14 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	if err != nil {
 		return []CheckResult{{Name: "backend", Status: CheckFail, Detail: err.Error()}}
 	}
-
 	getenv := bsq.ResolveGetenv(opts.Getenv)
 	home, xdg := opts.Home, opts.XDGConfigHome
 	if home == "" {
 		home, _ = os.UserHomeDir()
-		if xdg == "" {
-			xdg = getenv("XDG_CONFIG_HOME")
-		}
+		xdg = defaultStr(xdg, getenv("XDG_CONFIG_HOME"))
 	}
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		if wd, wdErr := os.Getwd(); wdErr == nil {
-			workdir = wd
-		} else {
-			workdir = "."
-		}
-	}
-	blinktAddr := opts.BlinktAddr
-	if blinktAddr == "" {
-		blinktAddr = getenv("BLINKT_ADDR")
-	}
+	workdir := defaultStr(resolveWorkdir(opts.Workdir), ".")
+	blinktAddr := defaultStr(opts.BlinktAddr, getenv("BLINKT_ADDR"))
 	lookPath := opts.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -166,20 +151,18 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	}
 
 	ghAppRes := checkGHApp(home, xdg, getenv)
-	ghAppHealthy := ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")
-	results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy), ghAppRes)
+	results = append(results, checkGHAuth(lookPath, runCmd, ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")), ghAppRes)
 
 	var cfgRes CheckResult
 	var hookBin, rulesPath, skillPath string
 	if backend == bsq.BackendClaude {
 		cfgRes, hookBin = checkClaudeSettingsJSON(home, checkExec)
-		rulesPath = filepath.Join(home, ".claude", "bsq-cos.md")
-		skillPath = filepath.Join(home, ".claude", "skills", "rex")
+		rulesPath, skillPath = filepath.Join(home, ".claude", "bsq-cos.md"), filepath.Join(home, ".claude", "skills", "rex")
 	} else {
 		cfgRes, hookBin = checkHooksJSON(home, checkExec)
-		rulesPath = filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md")
-		skillPath = filepath.Join(home, ".gemini", "config", "skills", "rex")
+		rulesPath, skillPath = filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md"), filepath.Join(home, ".gemini", "config", "skills", "rex")
 	}
+
 	results = append(results,
 		cfgRes,
 		checkPreToolUseDryRun(hookBin, backend, runDryRun),
@@ -232,8 +215,8 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 		apiDetail = fmt.Sprintf("api %d (%s)", probe.RexAPIRecv, probe.RexVersion)
 	}
 	ghDetail := "authenticated"
-	if strings.TrimSpace(probe.GHVersion) != "" {
-		ghDetail = fmt.Sprintf("authenticated (%s)", probe.GHVersion)
+	if v := strings.TrimSpace(probe.GHVersion); v != "" {
+		ghDetail = fmt.Sprintf("authenticated (%s)", v)
 	}
 	maj, minV, gitOK := parseGitVersion(probe.GitVersion)
 	gitPass := gitOK && (maj > minGitMajorVersion || (maj == minGitMajorVersion && minV >= minGitMinorVersion))
@@ -244,8 +227,8 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 			goRes = CheckResult{Name: "go-race", Status: CheckPass, Detail: probe.GoVersion}
 		} else {
 			d := fmt.Sprintf("%s: -race unsupported (e.g. VMA=39 ARM64); CI covers -race", probe.GoVersion)
-			if strings.TrimSpace(probe.RaceProbeError) != "" {
-				d = fmt.Sprintf("%s: -race probe failed (%s); CI covers -race", probe.GoVersion, probe.RaceProbeError)
+			if e := strings.TrimSpace(probe.RaceProbeError); e != "" {
+				d = fmt.Sprintf("%s: -race probe failed (%s); CI covers -race", probe.GoVersion, e)
 			}
 			goRes = CheckResult{Name: "go-race", Status: CheckWarn, Detail: d}
 		}
@@ -264,8 +247,7 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 
 	return []CheckResult{
 		{Name: "rex-reachability", Status: CheckPass, Detail: host},
-		passOr("rex-api-version", probe.RexAPIRecv >= minRemoteRexAPIRevision, CheckFail,
-			apiDetail, fmt.Sprintf("incompatible api revision %d (require >= %d)", probe.RexAPIRecv, minRemoteRexAPIRevision)),
+		passOr("rex-api-version", probe.RexAPIRecv >= minRemoteRexAPIRevision, CheckFail, apiDetail, fmt.Sprintf("incompatible api revision %d (require >= %d)", probe.RexAPIRecv, minRemoteRexAPIRevision)),
 		passOr("rex-fs-block", probe.FSAvailable, CheckFail, "fs block active", "--no-fs active or fs block unavailable"),
 		passOr("bsq-remote", strings.TrimSpace(probe.FlightDeckBin) != "", CheckFail, probe.FlightDeckBin, "bsq binary missing on remote host"),
 		passOr("agent-backend", strings.TrimSpace(probe.AgentBin) != "", CheckFail, probe.AgentBin, fmt.Sprintf("%s binary missing on remote host", backend)),
@@ -326,7 +308,6 @@ func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (R
 		cpT = bsq.DefaultRexCPTimeout
 	}
 	probeTimeout := runT + cpT + timeout
-
 	agentBin := "agy"
 	if r.backend == bsq.BackendClaude {
 		agentBin = "claude"
@@ -381,10 +362,7 @@ func selectRemoteDoctorSession(lsOut []byte) string {
 	}
 	var fallback string
 	for _, s := range resp.Sessions {
-		name := strings.TrimSpace(s.Label)
-		if name == "" {
-			name = strings.TrimSpace(s.SessionID)
-		}
+		name := defaultStr(s.Label, strings.TrimSpace(s.SessionID))
 		if name == "" {
 			continue
 		}
@@ -444,10 +422,7 @@ func defaultCheckExecutable(binPath string) error {
 
 func extractCommandBinary(cmd string) string {
 	t := strings.TrimSpace(cmd)
-	if t == "" {
-		return ""
-	}
-	if strings.HasPrefix(t, "\"") {
+	if strings.HasPrefix(t, `"`) {
 		if end := strings.IndexByte(t[1:], '"'); end >= 0 {
 			return t[1 : 1+end]
 		}
@@ -474,10 +449,7 @@ func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...s
 	if ghAppHealthy {
 		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional (authenticated via GitHub App)"}
 	}
-	detail := strings.TrimSpace(string(out))
-	if detail == "" {
-		detail = err.Error()
-	}
+	detail := defaultStr(string(out), err.Error())
 	if line, _, ok := strings.Cut(detail, "\n"); ok {
 		detail = strings.TrimSpace(line)
 	}
@@ -492,20 +464,14 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 				return home
 			}
 			if k == "XDG_CONFIG_HOME" {
-				if v := strings.TrimSpace(get("XDG_CONFIG_HOME")); v != "" {
-					return v
-				}
-				return xdgConfigHome
+				return defaultStr(get("XDG_CONFIG_HOME"), xdgConfigHome)
 			}
 			return get(k)
 		}
-		if v := strings.TrimSpace(get(k)); v != "" {
-			return v
-		}
 		if k == "XDG_CONFIG_HOME" {
-			return strings.TrimSpace(xdgConfigHome)
+			return defaultStr(get(k), strings.TrimSpace(xdgConfigHome))
 		}
-		return ""
+		return strings.TrimSpace(get(k))
 	}
 	cfg, ok, err := gh.ResolveGHAppConfig("", docGetenv)
 	if err != nil {
@@ -560,34 +526,79 @@ func readJSONConfigMap(name, path string) (map[string]any, *CheckResult) {
 }
 
 func checkHooksJSON(home string, checkExec func(string) error) (CheckResult, string) {
-	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
-	parsed, failRes := readJSONConfigMap("hooks.json", hooksPath)
+	return checkHookConfigFile("hooks.json", filepath.Join(home, ".gemini", "config", "hooks.json"),
+		[]string{"SessionStart", "PreInvocation", "PreToolUse", "Stop"}, false, checkExec)
+}
+
+func checkClaudeSettingsJSON(home string, checkExec func(string) error) (CheckResult, string) {
+	return checkHookConfigFile("settings.json", filepath.Join(home, ".claude", "settings.json"),
+		[]string{"SessionStart", "PreToolUse", "UserPromptSubmit", "Stop", "StopFailure", "TeammateIdle", "CwdChanged", "SubagentStart"}, true, checkExec)
+}
+
+func checkHookConfigFile(name, path string, reqEvents []string, isClaude bool, checkExec func(string) error) (CheckResult, string) {
+	parsed, failRes := readJSONConfigMap(name, path)
 	if failRes != nil {
 		return *failRes, ""
 	}
-	var missing, execErrs []string
+	var problems []string
 	var preToolUseBin string
-	for _, ev := range []string{"SessionStart", "PreInvocation", "PreToolUse", "Stop"} {
-		entries, ok := findHookEventEntries(parsed, ev)
-		if !ok {
-			missing = append(missing, ev)
-			continue
+	if !isClaude {
+		var missing []string
+		for _, ev := range reqEvents {
+			entries, ok := findHookEventEntries(parsed, ev)
+			if !ok {
+				missing = append(missing, ev)
+				continue
+			}
+			for _, entry := range entries {
+				if m, ok := entry.(map[string]any); ok {
+					if msg := validateHookCmd(ev, m, checkExec, &preToolUseBin); msg != "" {
+						problems = append(problems, msg)
+					}
+				}
+			}
 		}
-		for _, entry := range entries {
-			if m, ok := entry.(map[string]any); ok {
-				if msg := validateHookCmd(ev, m, checkExec, &preToolUseBin); msg != "" {
-					execErrs = append(execErrs, msg)
+		if len(missing) > 0 {
+			return CheckResult{Name: name, Status: CheckFail, Detail: "missing events: " + strings.Join(missing, ", ")}, preToolUseBin
+		}
+	} else {
+		if envMap, _ := parsed["env"].(map[string]any); envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
+			problems = append(problems, "missing env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
+		}
+		hooksMap, _ := parsed["hooks"].(map[string]any)
+		for _, ev := range reqEvents {
+			if items, ok := hooksMap[ev].([]any); !ok || len(items) == 0 {
+				problems = append(problems, "missing hooks."+ev)
+			}
+		}
+		nonMatcher := map[string]bool{"UserPromptSubmit": true, "Stop": true, "TeammateIdle": true, "CwdChanged": true, "WorktreeCreate": true}
+		for ev, rawEntries := range hooksMap {
+			entries, _ := rawEntries.([]any)
+			for _, rawEntry := range entries {
+				entry, ok := rawEntry.(map[string]any)
+				if !ok {
+					continue
+				}
+				if nonMatcher[ev] {
+					if _, hasMatcher := entry["matcher"]; hasMatcher {
+						problems = append(problems, "unexpected matcher key on non-matcher event "+ev)
+					}
+				}
+				innerHooks, _ := entry["hooks"].([]any)
+				for _, rawHook := range innerHooks {
+					if h, ok := rawHook.(map[string]any); ok {
+						if msg := validateHookCmd(ev, h, checkExec, &preToolUseBin); msg != "" {
+							problems = append(problems, msg)
+						}
+					}
 				}
 			}
 		}
 	}
-	if len(missing) > 0 {
-		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: "missing events: " + strings.Join(missing, ", ")}, preToolUseBin
+	if len(problems) > 0 {
+		return CheckResult{Name: name, Status: CheckFail, Detail: strings.Join(problems, "; ")}, ""
 	}
-	if len(execErrs) > 0 {
-		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: strings.Join(execErrs, "; ")}, ""
-	}
-	return CheckResult{Name: "hooks.json", Status: CheckPass, Detail: hooksPath}, preToolUseBin
+	return CheckResult{Name: name, Status: CheckPass, Detail: path}, preToolUseBin
 }
 
 func findHookEventEntries(doc map[string]any, event string) ([]any, bool) {
@@ -626,52 +637,6 @@ func checkRexSkillAt(skillDir string) CheckResult {
 		}
 	}
 	return CheckResult{Name: "rex skill", Status: CheckPass, Detail: skillDir}
-}
-
-func checkClaudeSettingsJSON(home string, checkExec func(string) error) (CheckResult, string) {
-	settingsPath := filepath.Join(home, ".claude", "settings.json")
-	parsed, failRes := readJSONConfigMap("settings.json", settingsPath)
-	if failRes != nil {
-		return *failRes, ""
-	}
-	var problems []string
-	if envMap, _ := parsed["env"].(map[string]any); envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
-		problems = append(problems, "missing env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
-	}
-	hooksMap, _ := parsed["hooks"].(map[string]any)
-	for _, ev := range []string{"SessionStart", "PreToolUse", "UserPromptSubmit", "Stop", "StopFailure", "TeammateIdle", "CwdChanged", "SubagentStart"} {
-		if items, ok := hooksMap[ev].([]any); !ok || len(items) == 0 {
-			problems = append(problems, "missing hooks."+ev)
-		}
-	}
-	nonMatcher := map[string]bool{"UserPromptSubmit": true, "Stop": true, "TeammateIdle": true, "CwdChanged": true, "WorktreeCreate": true}
-	var preToolUseBin string
-	for ev, rawEntries := range hooksMap {
-		entries, _ := rawEntries.([]any)
-		for _, rawEntry := range entries {
-			entry, ok := rawEntry.(map[string]any)
-			if !ok {
-				continue
-			}
-			if nonMatcher[ev] {
-				if _, hasMatcher := entry["matcher"]; hasMatcher {
-					problems = append(problems, "unexpected matcher key on non-matcher event "+ev)
-				}
-			}
-			innerHooks, _ := entry["hooks"].([]any)
-			for _, rawHook := range innerHooks {
-				if h, ok := rawHook.(map[string]any); ok {
-					if msg := validateHookCmd(ev, h, checkExec, &preToolUseBin); msg != "" {
-						problems = append(problems, msg)
-					}
-				}
-			}
-		}
-	}
-	if len(problems) > 0 {
-		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: strings.Join(problems, "; ")}, ""
-	}
-	return CheckResult{Name: "settings.json", Status: CheckPass, Detail: settingsPath}, preToolUseBin
 }
 
 func defaultRunPreToolUseDryRun(binPath string, backend bsq.Backend) ([]byte, error) {
@@ -748,11 +713,7 @@ func checkRexLuaModule(home, xdgConfigHome string) CheckResult {
 }
 
 func checkBlinkt(addr string, probeHTTP func(string) bool) CheckResult {
-	detail := "reachable"
-	if strings.TrimSpace(addr) != "" {
-		detail = addr
-	}
-	return passOr("blinkt", probeHTTP(addr), CheckWarn, detail, "not reachable (optional)")
+	return passOr("blinkt", probeHTTP(addr), CheckWarn, defaultStr(addr, "reachable"), "not reachable (optional)")
 }
 
 func webPortFromAddr(addr string) string {
@@ -762,12 +723,9 @@ func webPortFromAddr(addr string) string {
 	return defaultWebPort
 }
 
-// CheckTailscaleFunnel verifies that no public Tailscale Funnel exposes the
-// FlightDeck web console port while authentication is disabled.
+// CheckTailscaleFunnel verifies that no public Tailscale Funnel exposes the web console port.
 func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error)) CheckResult {
-	if strings.TrimSpace(webPort) == "" {
-		webPort = defaultWebPort
-	}
+	webPort = defaultStr(webPort, defaultWebPort)
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
@@ -781,14 +739,8 @@ func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string
 	text := strings.TrimSpace(string(out))
 	lower := strings.ToLower(text)
 	isOff := strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off")
-	if err != nil {
-		if isOff {
-			return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
-		}
-		if text == "" {
-			text = err.Error()
-		}
-		return CheckResult{Name: "tailscale-funnel", Status: CheckWarn, Detail: "unable to query tailscale funnel status: " + text}
+	if err != nil && !isOff {
+		return CheckResult{Name: "tailscale-funnel", Status: CheckWarn, Detail: "unable to query tailscale funnel status: " + defaultStr(text, err.Error())}
 	}
 	if text == "" || isOff {
 		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
@@ -823,11 +775,8 @@ func publicTailscaleFunnelBlocks(text string) []string {
 	var public []string
 	for _, lines := range blocks {
 		hLower := strings.ToLower(lines[0])
-		if strings.Contains(hLower, "(tailnet only)") {
-			continue
-		}
 		body := strings.Join(lines, "\n")
-		if strings.Contains(hLower, "(funnel on)") || (strings.HasPrefix(hLower, "https://") && strings.Contains(strings.ToLower(body), "proxy")) {
+		if !strings.Contains(hLower, "(tailnet only)") && (strings.Contains(hLower, "(funnel on)") || (strings.HasPrefix(hLower, "https://") && strings.Contains(strings.ToLower(body), "proxy"))) {
 			public = append(public, body)
 		}
 	}
@@ -837,19 +786,19 @@ func publicTailscaleFunnelBlocks(text string) []string {
 // RenderDoctor formats the diagnostic checklist and summary line.
 func RenderDoctor(results []CheckResult) string {
 	var b strings.Builder
-	var passed, warned, failed int
+	var counts [3]int
 	for _, r := range results {
 		switch r.Status {
 		case CheckPass:
-			passed++
+			counts[0]++
 		case CheckWarn:
-			warned++
+			counts[1]++
 		case CheckFail:
-			failed++
+			counts[2]++
 		}
 		fmt.Fprintf(&b, "%-4s  %-18s  %s\n", r.Status, r.Name, r.Detail)
 	}
-	fmt.Fprintf(&b, "\n%d passed, %d warnings, %d failed\n", passed, warned, failed)
+	fmt.Fprintf(&b, "\n%d passed, %d warnings, %d failed\n", counts[0], counts[1], counts[2])
 	return b.String()
 }
 

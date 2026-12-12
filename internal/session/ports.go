@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"maps"
 	"net"
 	"os"
@@ -16,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -24,8 +25,7 @@ const (
 	envBSQFile         = ".env.bsq"
 )
 
-// PortLease records a contiguous TCP port-block lease and associated scratch
-// directory assigned to a worktree session.
+// PortLease records a contiguous TCP port-block lease and associated scratch directory.
 type PortLease struct {
 	Slot         int       `json:"slot"`
 	BasePort     int       `json:"base_port"`
@@ -38,76 +38,39 @@ type PortLease struct {
 	HeartbeatAt  time.Time `json:"heartbeat_at"`
 }
 
-// PortLeaseOptions configures port-block lease allocation, persistence, and
-// deterministic test hooks.
+// PortLeaseOptions configures port-block lease allocation and persistence.
 type PortLeaseOptions struct {
-	Session        string
-	WorktreePath   string
-	PID            int
-	PGID           int
-	ProtectedPGIDs []int
-
-	StateDir    string
-	ScratchRoot string
-	RangeStart  int
-	Stride      int
-	MaxSlots    int
-
-	Getenv     func(string) string
-	Now        func() time.Time
-	PGIDAlive  func(pgid int) bool
-	PathExists func(path string) bool
-	ProbePort  func(port int) error
+	Session, WorktreePath, StateDir, ScratchRoot string
+	PID, PGID, RangeStart, Stride, MaxSlots      int
+	ProtectedPGIDs                               []int
+	Getenv                                       func(string) string
+	Now                                          func() time.Time
+	PGIDAlive                                    func(pgid int) bool
+	PathExists                                   func(path string) bool
+	ProbePort                                    func(port int) error
 }
 
 func (o PortLeaseOptions) stateDir() string {
-	if strings.TrimSpace(o.StateDir) != "" {
-		return o.StateDir
-	}
-	return bsq.ResolveStateFile(o.Getenv)
+	return defaultStr(o.StateDir, bsq.ResolveStateFile(o.Getenv))
 }
 
-// ResolvedScratchRoot returns the resolved scratch directory root for this PortLeaseOptions.
+// ResolvedScratchRoot returns the resolved scratch directory root.
 func (o PortLeaseOptions) ResolvedScratchRoot() string { return o.scratchRoot() }
 
 func (o PortLeaseOptions) scratchRoot() string {
-	return bsq.ResolveStringConfig(
-		o.ScratchRoot,
-		o.WorktreePath,
-		bsq.EnvScratchRoot,
-		bsq.DefaultScratchRoot(o.Getenv),
-		o.Getenv,
-	)
+	return bsq.ResolveStringConfig(o.ScratchRoot, o.WorktreePath, bsq.EnvScratchRoot, bsq.DefaultScratchRoot(o.Getenv), o.Getenv)
 }
 
 func (o PortLeaseOptions) rangeStart() int {
-	return int(bsq.ResolveInt64Config(
-		int64(o.RangeStart),
-		o.WorktreePath,
-		bsq.EnvPortRangeStart,
-		bsq.DefaultPortRangeStart,
-		o.Getenv,
-	))
+	return int(bsq.ResolveInt64Config(int64(o.RangeStart), o.WorktreePath, bsq.EnvPortRangeStart, bsq.DefaultPortRangeStart, o.Getenv))
 }
 
 func (o PortLeaseOptions) stride() int {
-	return int(bsq.ResolveInt64Config(
-		int64(o.Stride),
-		o.WorktreePath,
-		bsq.EnvPortStride,
-		bsq.DefaultPortStride,
-		o.Getenv,
-	))
+	return int(bsq.ResolveInt64Config(int64(o.Stride), o.WorktreePath, bsq.EnvPortStride, bsq.DefaultPortStride, o.Getenv))
 }
 
 func (o PortLeaseOptions) maxSlots() int {
-	return int(bsq.ResolveInt64Config(
-		int64(o.MaxSlots),
-		o.WorktreePath,
-		bsq.EnvPortMaxSlots,
-		bsq.DefaultPortMaxSlots,
-		o.Getenv,
-	))
+	return int(bsq.ResolveInt64Config(int64(o.MaxSlots), o.WorktreePath, bsq.EnvPortMaxSlots, bsq.DefaultPortMaxSlots, o.Getenv))
 }
 
 func (o PortLeaseOptions) now() time.Time {
@@ -121,10 +84,7 @@ func (o PortLeaseOptions) pgidAlive(pgid int) bool {
 	if o.PGIDAlive != nil {
 		return o.PGIDAlive(pgid)
 	}
-	if pgid <= 1 {
-		return false
-	}
-	return syscall.Kill(-pgid, 0) != syscall.ESRCH
+	return pgid > 1 && syscall.Kill(-pgid, 0) != syscall.ESRCH
 }
 
 func (o PortLeaseOptions) pathExists(path string) bool {
@@ -147,35 +107,23 @@ func (o PortLeaseOptions) probePort(port int) error {
 }
 
 func isProtectedPGID(pgid int, protected []int) bool {
-	if pgid <= 0 {
-		return false
-	}
-	for _, p := range protected {
-		if p > 0 && p == pgid {
-			return true
-		}
-	}
-	return false
+	return pgid > 0 && slices.Contains(protected, pgid)
 }
 
 func withPortLeasesLock(stateDir string, how int, fn func(leasesPath string) error) error {
-	if err := os.MkdirAll(stateDir, 0700); err != nil {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return fmt.Errorf("create bsq state dir %q: %w", stateDir, err)
 	}
 	lockPath := filepath.Join(stateDir, portLeasesLockName)
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return fmt.Errorf("open port leases lock %q: %w", lockPath, err)
 	}
 	defer f.Close()
-
 	if err := syscall.Flock(int(f.Fd()), how); err != nil {
 		return fmt.Errorf("flock port leases lock %q: %w", lockPath, err)
 	}
-	defer func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	}()
-
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
 	return fn(filepath.Join(stateDir, portLeasesFileName))
 }
 
@@ -206,108 +154,82 @@ func writePortLeasesFileAtomic(leasesPath string, leases []PortLease) error {
 }
 
 // AcquirePortLease acquires an exclusive flock on port-leases.lock, prunes stale
-// leases, finds the lowest free slot whose entire port stride on 127.0.0.1 is
-// unbound, persists port-leases.json (0600), and creates the slot scratch dir (0700).
+// leases, finds the lowest free slot, persists port-leases.json, and creates the scratch dir.
 func AcquirePortLease(opts PortLeaseOptions) (PortLease, error) {
 	if isProtectedPGID(opts.PGID, opts.ProtectedPGIDs) {
 		return PortLease{}, fmt.Errorf("refusing to acquire port lease for protected pgid %d", opts.PGID)
 	}
-
-	rangeStart := opts.rangeStart()
-	stride := opts.stride()
-	maxSlots := opts.maxSlots()
+	rangeStart, stride, maxSlots := opts.rangeStart(), opts.stride(), opts.maxSlots()
 	if rangeStart <= 0 || stride <= 0 || maxSlots <= 0 {
 		return PortLease{}, fmt.Errorf("invalid port range configuration: start=%d stride=%d maxSlots=%d", rangeStart, stride, maxSlots)
 	}
-
-	stateDir := opts.stateDir()
 	scratchRoot := opts.scratchRoot()
 	worktreePath := strings.TrimSpace(opts.WorktreePath)
 	if worktreePath != "" {
 		worktreePath = filepath.Clean(worktreePath)
 	}
-
 	pid := opts.PID
 	if pid <= 0 {
 		pid = os.Getpid()
 	}
 
 	var acquired PortLease
-	err := withPortLeasesLock(stateDir, syscall.LOCK_EX, func(leasesPath string) error {
+	err := withPortLeasesLock(opts.stateDir(), syscall.LOCK_EX, func(leasesPath string) error {
 		existing, err := readPortLeasesFile(leasesPath)
 		if err != nil {
 			return err
 		}
-
 		active := make([]PortLease, 0, len(existing))
 		usedSlots := make(map[int]bool, len(existing))
 		for _, l := range existing {
-			if l.PGID > 1 && !opts.pgidAlive(l.PGID) {
-				continue
-			}
-			if l.WorktreePath != "" && !opts.pathExists(l.WorktreePath) {
+			if (l.PGID > 1 && !opts.pgidAlive(l.PGID)) || (l.WorktreePath != "" && !opts.pathExists(l.WorktreePath)) {
 				continue
 			}
 			active = append(active, l)
 			usedSlots[l.Slot] = true
 		}
 
-		chosenSlot := -1
-		chosenBase := 0
+		chosenSlot, chosenBase := -1, 0
 		for s := 0; s < maxSlots; s++ {
 			if usedSlots[s] {
 				continue
 			}
 			base := rangeStart + s*stride
-			blockFree := true
+			free := true
 			for p := base; p < base+stride; p++ {
-				if err := opts.probePort(p); err != nil {
-					blockFree = false
+				if opts.probePort(p) != nil {
+					free = false
 					break
 				}
 			}
-			if blockFree {
-				chosenSlot = s
-				chosenBase = base
+			if free {
+				chosenSlot, chosenBase = s, base
 				break
 			}
 		}
-
 		if chosenSlot < 0 {
 			return fmt.Errorf("no free contiguous port block available across %d slots (start=%d stride=%d)", maxSlots, rangeStart, stride)
 		}
 
 		now := opts.now()
 		acquired = PortLease{
-			Slot:         chosenSlot,
-			BasePort:     chosenBase,
-			Stride:       stride,
-			Session:      opts.Session,
-			WorktreePath: worktreePath,
-			PID:          pid,
-			PGID:         opts.PGID,
-			AcquiredAt:   now,
-			HeartbeatAt:  now,
+			Slot: chosenSlot, BasePort: chosenBase, Stride: stride,
+			Session: opts.Session, WorktreePath: worktreePath,
+			PID: pid, PGID: opts.PGID, AcquiredAt: now, HeartbeatAt: now,
 		}
-		active = append(active, acquired)
-
-		if err := writePortLeasesFileAtomic(leasesPath, active); err != nil {
+		if err := writePortLeasesFileAtomic(leasesPath, append(active, acquired)); err != nil {
 			return err
 		}
-
 		scratchDir := ScratchDirForLease(acquired, scratchRoot)
-		if err := os.MkdirAll(scratchDir, 0700); err != nil {
+		if err := os.MkdirAll(scratchDir, 0o700); err != nil {
 			return fmt.Errorf("create scratch dir %q: %w", scratchDir, err)
 		}
-		if err := os.Chmod(scratchDir, 0700); err != nil {
+		if err := os.Chmod(scratchDir, 0o700); err != nil {
 			return fmt.Errorf("chmod scratch dir %q: %w", scratchDir, err)
 		}
 		return nil
 	})
-	if err != nil {
-		return PortLease{}, err
-	}
-	return acquired, nil
+	return acquired, err
 }
 
 func releasePortLeasesWhere(opts PortLeaseOptions, drop func(PortLease) bool) error {
@@ -350,10 +272,7 @@ func ListPortLeases(opts PortLeaseOptions) ([]PortLease, error) {
 		leases, readErr = readPortLeasesFile(leasesPath)
 		return readErr
 	})
-	if err != nil {
-		return nil, err
-	}
-	return leases, nil
+	return leases, err
 }
 
 // HeartbeatPortLease updates HeartbeatAt for the specified slot under flock.
@@ -363,68 +282,47 @@ func HeartbeatPortLease(opts PortLeaseOptions, slot int) error {
 		if err != nil {
 			return err
 		}
-		found := false
 		now := opts.now()
 		for i := range leases {
 			if leases[i].Slot == slot {
 				leases[i].HeartbeatAt = now
-				found = true
-				break
+				return writePortLeasesFileAtomic(leasesPath, leases)
 			}
 		}
-		if !found {
-			return fmt.Errorf("port lease for slot %d not found", slot)
-		}
-		return writePortLeasesFileAtomic(leasesPath, leases)
+		return fmt.Errorf("port lease for slot %d not found", slot)
 	})
 }
 
-// ScratchDirForLease returns the isolated per-worktree scratch directory path:
-// <ScratchRoot>/<SanitiseSessionName(session)>/<slot>.
+// ScratchDirForLease returns <ScratchRoot>/<SanitiseSessionName(session)>/<slot>.
 func ScratchDirForLease(lease PortLease, scratchRoot string) string {
-	root := strings.TrimSpace(scratchRoot)
-	if root == "" {
-		root = bsq.DefaultScratchRoot(nil)
-	}
-	return filepath.Join(root, bsq.SanitiseSessionName(lease.Session), strconv.Itoa(lease.Slot))
+	return filepath.Join(defaultStr(scratchRoot, bsq.DefaultScratchRoot(nil)), bsq.SanitiseSessionName(lease.Session), strconv.Itoa(lease.Slot))
 }
 
-// PortLeaseEnvMap builds the canonical BorderSquirrel port and scratch environment
-// map for a leased worktree slot.
+// PortLeaseEnvMap builds the canonical BorderSquirrel port and scratch environment map.
 func PortLeaseEnvMap(lease PortLease, scratchRoot string) map[string]string {
 	return map[string]string{
 		"BSQ_WORKTREE_SLOT": strconv.Itoa(lease.Slot),
 		"BSQ_PORT_BASE":     strconv.Itoa(lease.BasePort),
-		"BSQ_PORT_HTTP":     strconv.Itoa(lease.BasePort + 0),
+		"BSQ_PORT_HTTP":     strconv.Itoa(lease.BasePort),
 		"BSQ_PORT_MCP":      strconv.Itoa(lease.BasePort + 1),
 		"BSQ_PORT_METRICS":  strconv.Itoa(lease.BasePort + 2),
 		"BSQ_SCRATCH_DIR":   ScratchDirForLease(lease, scratchRoot),
 	}
 }
 
-func shellSingleQuote(val string) string {
-	return "'" + strings.ReplaceAll(val, "'", `'\''`) + "'"
-}
-
-// FormatClaudeEnvExports renders envMap as deterministic POSIX `export KEY='val'`
-// lines suitable for $CLAUDE_ENV_FILE and .env.bsq.
+// FormatClaudeEnvExports renders envMap as deterministic POSIX `export KEY='val'` lines.
 func FormatClaudeEnvExports(envMap map[string]string) string {
 	if len(envMap) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	for _, k := range slices.Sorted(maps.Keys(envMap)) {
-		b.WriteString("export ")
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(shellSingleQuote(envMap[k]))
-		b.WriteByte('\n')
+		fmt.Fprintf(&b, "export %s='%s'\n", k, strings.ReplaceAll(envMap[k], "'", `'\''`))
 	}
 	return b.String()
 }
 
-// WriteWorktreeEnvFile writes <worktreeRoot>/.env.bsq with 0640 permissions
-// and registers .env.bsq in Git's info/exclude via `git rev-parse --git-path info/exclude`.
+// WriteWorktreeEnvFile writes <worktreeRoot>/.env.bsq (0640) and registers it in Git's info/exclude.
 func WriteWorktreeEnvFile(worktreeRoot string, envMap map[string]string) (string, error) {
 	root := strings.TrimSpace(worktreeRoot)
 	if root == "" {

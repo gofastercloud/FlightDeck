@@ -3,23 +3,21 @@ package session
 import (
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 )
 
-// DownTargetKind describes how a targeted BorderSquirrel Rex session or tab
-// is shut down.
+// DownTargetKind describes how a targeted BorderSquirrel Rex session or tab is shut down.
 type DownTargetKind string
 
 const (
-	// DownTargetKillSession terminates an entire Rex session.
 	DownTargetKillSession DownTargetKind = "kill_session"
-	// DownTargetCloseWindow closes a single member CoS tab inside a host PM session.
 	DownTargetCloseWindow DownTargetKind = "close_window"
 )
 
@@ -38,28 +36,19 @@ type DownTarget struct {
 
 // DownOptions configures RunDown.
 type DownOptions struct {
-	Project        string
-	Session        string
-	DryRun         bool
-	Force          bool
-	Workdir        string
-	StateDir       string
-	PortStateDir   string
-	ScratchRoot    string
-	BrainDir       string
-	ClaudeDir      string
-	ProtectedPGIDs []int
-
-	Getenv         func(string) string
-	Runner         fleet.FleetRunner
-	RexKill        func(session string) error
-	RexCloseWindow func(hostSession, windowID string) error
-	ReapLease      func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
+	Project, Session, Workdir, StateDir, PortStateDir, ScratchRoot, BrainDir, ClaudeDir string
+	DryRun, Force                                                                       bool
+	ProtectedPGIDs                                                                      []int
+	Getenv                                                                              func(string) string
+	Runner                                                                              fleet.FleetRunner
+	RexKill                                                                             func(session string) error
+	RexCloseWindow                                                                      func(hostSession, windowID string) error
+	ReapLease                                                                           func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
 }
 
 // DownResult summarises the planned or executed shutdown actions.
 type DownResult struct {
-	Mode              string       `json:"mode"` // "project" or "session"
+	Mode              string       `json:"mode"`
 	Project           string       `json:"project,omitempty"`
 	Session           string       `json:"session,omitempty"`
 	DryRun            bool         `json:"dry_run"`
@@ -72,43 +61,25 @@ type DownResult struct {
 	ActiveWarnings    []string     `json:"active_warnings,omitempty"`
 }
 
-// RunDown resolves the target project or session, checks the active-worker
-// guard, terminates the targeted Rex sessions/tabs, reaps matching ephemeral
-// port leases, and removes transient per-session state files.
+// RunDown resolves the target project or session, checks the active-worker guard,
+// terminates targeted Rex sessions/tabs, reaps matching port leases, and removes transient state.
 func RunDown(opts DownOptions) (DownResult, error) {
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-
-	project := strings.TrimSpace(opts.Project)
-	session := strings.TrimSpace(opts.Session)
+	getenv := bsq.ResolveGetenv(opts.Getenv)
+	project, session := strings.TrimSpace(opts.Project), strings.TrimSpace(opts.Session)
 	if project != "" && session != "" {
 		return DownResult{}, errors.New("--project and --session are mutually exclusive")
 	}
 
-	res := DownResult{
-		DryRun: opts.DryRun,
-		Force:  opts.Force,
-	}
-
+	res := DownResult{DryRun: opts.DryRun, Force: opts.Force}
 	if project != "" {
 		if err := bsq.ValidateProjectName(project); err != nil {
 			return res, err
 		}
-		res.Mode = "project"
-		res.Project = project
+		res.Mode, res.Project = "project", project
 	} else {
 		res.Mode = "session"
-		if session == "" {
-			session = bsq.ResolveSessionEnv(getenv)
-		}
-		if session == "" {
-			workdir := strings.TrimSpace(opts.Workdir)
-			if workdir == "" {
-				workdir, _ = os.Getwd()
-			}
-			session = DeriveSessionName("", workdir, nil)
+		if session = defaultStr(session, bsq.ResolveSessionEnv(getenv)); session == "" {
+			session = DeriveSessionName("", resolveWorkdir(opts.Workdir), nil)
 		}
 		if err := validateDownSessionName(session); err != nil {
 			return res, err
@@ -116,36 +87,21 @@ func RunDown(opts DownOptions) (DownResult, error) {
 		res.Session = session
 	}
 
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		stateDir = bsq.SessionMetaDir()
-	}
+	stateDir := resolveStateDir(opts.StateDir)
 	baseStateDir := bsq.ResolveStateFile(getenv)
 	if strings.TrimSpace(opts.StateDir) != "" {
 		baseStateDir = filepath.Dir(stateDir)
 	}
-	portStateDir := strings.TrimSpace(opts.PortStateDir)
-	if portStateDir == "" {
-		portStateDir = baseStateDir
-	}
-	scratchRoot := strings.TrimSpace(opts.ScratchRoot)
-	if scratchRoot == "" {
-		scratchRoot = bsq.DefaultScratchRoot(getenv)
-	}
+	portStateDir := defaultStr(opts.PortStateDir, baseStateDir)
+	scratchRoot := defaultStr(opts.ScratchRoot, bsq.DefaultScratchRoot(getenv))
 
-	if _, err := os.ReadDir(stateDir); err != nil && !os.IsNotExist(err) {
-		if bsq.IsPermissionError(err) {
-			return res, fmt.Errorf("read session state dir %q: %w", stateDir, err)
-		}
+	if _, err := os.ReadDir(stateDir); err != nil && !os.IsNotExist(err) && bsq.IsPermissionError(err) {
+		return res, fmt.Errorf("read session state dir %q: %w", stateDir, err)
 	}
 	metaMap := bsq.ReadSessionMetaDir(stateDir)
 
 	report := fleet.DiscoverFleet(fleet.FleetOptions{
-		LocalOnly: true,
-		Runner:    opts.Runner,
-		StateDir:  stateDir,
-		BrainDir:  opts.BrainDir,
-		ClaudeDir: opts.ClaudeDir,
+		LocalOnly: true, Runner: opts.Runner, StateDir: stateDir, BrainDir: opts.BrainDir, ClaudeDir: opts.ClaudeDir,
 	})
 	if err := report.LocalError(); err != nil {
 		return res, fmt.Errorf("discover local rex sessions: %w", err)
@@ -164,18 +120,14 @@ func RunDown(opts DownOptions) (DownResult, error) {
 		pmSession := bsq.PMSessionName(project)
 		associated[pmSession] = true
 		for _, m := range metaMap {
-			if m.Project == project || m.Session == pmSession || m.ParentSession == pmSession {
-				if m.Session != "" {
-					associated[m.Session] = true
-				}
+			if (m.Project == project || m.Session == pmSession || m.ParentSession == pmSession) && m.Session != "" {
+				associated[m.Session] = true
 			}
 		}
-
 		seenTargets := make(map[string]bool)
 		hasPMTab := false
 		for _, s := range report.Sessions {
-			matches := s.Project == project || s.Session == pmSession || s.ParentSession == pmSession
-			if !matches {
+			if s.Project != project && s.Session != pmSession && s.ParentSession != pmSession {
 				continue
 			}
 			associated[s.Session] = true
@@ -189,23 +141,13 @@ func RunDown(opts DownOptions) (DownResult, error) {
 			if !seenTargets[s.Session] {
 				seenTargets[s.Session] = true
 				targets = append(targets, DownTarget{
-					Session:       s.Session,
-					Project:       s.Project,
-					Role:          s.Role,
-					Kind:          DownTargetKillSession,
-					State:         s.State,
-					ActiveWorkers: s.ActiveWorkers,
+					Session: s.Session, Project: s.Project, Role: s.Role,
+					Kind: DownTargetKillSession, State: s.State, ActiveWorkers: s.ActiveWorkers,
 				})
 			}
 		}
 		if hasPMTab && !seenTargets[pmSession] {
-			seenTargets[pmSession] = true
-			targets = append(targets, DownTarget{
-				Session: pmSession,
-				Project: project,
-				Role:    "pm",
-				Kind:    DownTargetKillSession,
-			})
+			targets = append(targets, DownTarget{Session: pmSession, Project: project, Role: "pm", Kind: DownTargetKillSession})
 		}
 	} else {
 		associated[session] = true
@@ -219,31 +161,15 @@ func RunDown(opts DownOptions) (DownResult, error) {
 				if w := formatActiveWorkerWarning(s); w != "" {
 					activeWarnings = append(activeWarnings, w)
 				}
+				kind := DownTargetKillSession
 				if strings.TrimSpace(s.ParentSession) != "" {
-					targets = append(targets, DownTarget{
-						Session:       s.Session,
-						ParentSession: s.ParentSession,
-						WindowID:      s.WindowID,
-						WindowName:    s.WindowName,
-						Project:       s.Project,
-						Role:          s.Role,
-						Kind:          DownTargetCloseWindow,
-						State:         s.State,
-						ActiveWorkers: s.ActiveWorkers,
-					})
-				} else {
-					targets = append(targets, DownTarget{
-						Session:       s.Session,
-						Project:       s.Project,
-						Role:          s.Role,
-						Kind:          DownTargetKillSession,
-						State:         s.State,
-						ActiveWorkers: s.ActiveWorkers,
-					})
+					kind = DownTargetCloseWindow
 				}
-				continue
-			}
-			if s.ParentSession == session {
+				targets = append(targets, DownTarget{
+					Session: s.Session, ParentSession: s.ParentSession, WindowID: s.WindowID, WindowName: s.WindowName,
+					Project: s.Project, Role: s.Role, Kind: kind, State: s.State, ActiveWorkers: s.ActiveWorkers,
+				})
+			} else if s.ParentSession == session {
 				associated[s.Session] = true
 				if w := formatActiveWorkerWarning(s); w != "" {
 					activeWarnings = append(activeWarnings, w)
@@ -252,27 +178,17 @@ func RunDown(opts DownOptions) (DownResult, error) {
 		}
 	}
 
-	sort.Slice(targets, func(i, j int) bool {
-		return targets[i].Session < targets[j].Session
-	})
+	sort.Slice(targets, func(i, j int) bool { return targets[i].Session < targets[j].Session })
 	sort.Strings(activeWarnings)
-	res.Targets = targets
-	res.ActiveWarnings = activeWarnings
+	res.Targets, res.ActiveWarnings = targets, activeWarnings
 
 	if len(activeWarnings) > 0 && !opts.Force && !opts.DryRun {
 		return res, fmt.Errorf("refusing to shut down active session(s): %s; pass --force to override", strings.Join(activeWarnings, "; "))
 	}
 
-	leaseOpts := PortLeaseOptions{
-		StateDir:    portStateDir,
-		ScratchRoot: scratchRoot,
-		Getenv:      getenv,
-	}
+	leaseOpts := PortLeaseOptions{StateDir: portStateDir, ScratchRoot: scratchRoot, Getenv: getenv}
 	leasesPath := filepath.Join(portStateDir, portLeasesFileName)
 	if _, statErr := os.Stat(leasesPath); statErr != nil {
-		if bsq.IsPermissionError(statErr) {
-			return res, fmt.Errorf("stat port leases %q: %w", leasesPath, statErr)
-		}
 		if !os.IsNotExist(statErr) {
 			return res, fmt.Errorf("stat port leases %q: %w", leasesPath, statErr)
 		}
@@ -291,7 +207,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 	if opts.DryRun {
 		return res, nil
 	}
-
 	killSession := opts.RexKill
 	if killSession == nil {
 		killSession = defaultRexKillSession
@@ -302,18 +217,15 @@ func RunDown(opts DownOptions) (DownResult, error) {
 	}
 
 	for _, t := range targets {
-		switch t.Kind {
-		case DownTargetCloseWindow:
+		if t.Kind == DownTargetCloseWindow {
 			if strings.TrimSpace(t.WindowID) == "" {
 				return res, fmt.Errorf("cannot close member tab %q in %q: missing window ID", t.Session, t.ParentSession)
 			}
 			if err := closeWindow(t.ParentSession, t.WindowID); err != nil {
 				return res, fmt.Errorf("close window %s in %s: %w", t.WindowID, t.ParentSession, err)
 			}
-		default:
-			if err := killSession(t.Session); err != nil {
-				return res, fmt.Errorf("kill session %s: %w", t.Session, err)
-			}
+		} else if err := killSession(t.Session); err != nil {
+			return res, fmt.Errorf("kill session %s: %w", t.Session, err)
 		}
 		res.StoppedSessions = append(res.StoppedSessions, t.Session)
 	}
@@ -322,10 +234,7 @@ func RunDown(opts DownOptions) (DownResult, error) {
 	if reaper == nil {
 		reaper = ReapAndReleaseLease
 	}
-	protectedPGIDs := make([]int, 0, 1+len(opts.ProtectedPGIDs))
-	protectedPGIDs = append(protectedPGIDs, syscall.Getpgrp())
-	protectedPGIDs = append(protectedPGIDs, opts.ProtectedPGIDs...)
-
+	protectedPGIDs := append([]int{syscall.Getpgrp()}, opts.ProtectedPGIDs...)
 	for _, lease := range res.Leases {
 		if _, err := reaper(leaseOpts, lease, protectedPGIDs); err != nil {
 			return res, fmt.Errorf("reap lease slot %d (%s): %w", lease.Slot, lease.Session, err)
@@ -338,7 +247,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 		sessionList = append(sessionList, s)
 	}
 	sort.Strings(sessionList)
-
 	for _, s := range sessionList {
 		for _, p := range transientSessionStatePaths(stateDir, baseStateDir, s) {
 			if err := os.Remove(p); err != nil {
@@ -350,7 +258,6 @@ func RunDown(opts DownOptions) (DownResult, error) {
 			res.RemovedStateFiles = append(res.RemovedStateFiles, p)
 		}
 	}
-
 	return res, nil
 }
 
@@ -361,22 +268,15 @@ func RenderDownSummary(res DownResult) string {
 	if res.DryRun {
 		prefix = "[dry-run] "
 	}
-
+	label := fmt.Sprintf("session %q", res.Session)
+	if res.Mode == "project" {
+		label = fmt.Sprintf("project %q", res.Project)
+	}
 	if len(res.Targets) == 0 && len(res.Leases) == 0 && len(res.RemovedStateFiles) == 0 {
-		if res.Mode == "project" {
-			fmt.Fprintf(&b, "%sNo running sessions, leases, or transient state found for project %q.\n", prefix, res.Project)
-		} else {
-			fmt.Fprintf(&b, "%sNo running session, leases, or transient state found for %q.\n", prefix, res.Session)
-		}
+		fmt.Fprintf(&b, "%sNo running sessions, leases, or transient state found for %s.\n", prefix, label)
 		return b.String()
 	}
-
-	if res.Mode == "project" {
-		fmt.Fprintf(&b, "%sShutting down project %q:\n", prefix, res.Project)
-	} else {
-		fmt.Fprintf(&b, "%sShutting down session %q:\n", prefix, res.Session)
-	}
-
+	fmt.Fprintf(&b, "%sShutting down %s:\n", prefix, label)
 	for _, t := range res.Targets {
 		if t.Kind == DownTargetCloseWindow {
 			fmt.Fprintf(&b, "  - close tab %s (window %s in %s)\n", t.Session, t.WindowID, t.ParentSession)
@@ -392,8 +292,7 @@ func RenderDownSummary(res DownResult) string {
 		fmt.Fprintf(&b, "  - removed %d transient state file(s)\n", len(res.RemovedStateFiles))
 	}
 	if res.DryRun && len(res.ActiveWarnings) > 0 {
-		fmt.Fprintf(&b, "  warning: active workers detected (%s); pass --force to shut down\n",
-			strings.Join(res.ActiveWarnings, "; "))
+		fmt.Fprintf(&b, "  warning: active workers detected (%s); pass --force to shut down\n", strings.Join(res.ActiveWarnings, "; "))
 	}
 	return b.String()
 }
@@ -409,11 +308,10 @@ func formatActiveWorkerWarning(s fleet.FleetSession) string {
 }
 
 func validateDownSessionName(session string) error {
-	s := strings.TrimSpace(session)
-	if s == "" {
-		return errors.New("session name is required")
-	}
-	if strings.ContainsAny(s, `/\`) || s == "." || s == ".." {
+	if err := validateSessionPathSafe(session); err != nil {
+		if strings.TrimSpace(session) == "" {
+			return err
+		}
 		return fmt.Errorf("invalid session name %q: must not contain path separators or traversal segments", session)
 	}
 	return nil
@@ -426,10 +324,7 @@ func transientSessionStatePaths(stateDir, baseStateDir, session string) []string
 	safe := bsq.SanitiseSessionName(session)
 	var paths []string
 	if stateDir != "" {
-		paths = append(paths,
-			filepath.Join(stateDir, session+".json"),
-			filepath.Join(stateDir, session+".json.tmp"),
-		)
+		paths = append(paths, filepath.Join(stateDir, session+".json"), filepath.Join(stateDir, session+".json.tmp"))
 	}
 	if baseStateDir != "" {
 		paths = append(paths,
@@ -445,7 +340,6 @@ func transientSessionStatePaths(stateDir, baseStateDir, session string) []string
 func defaultRexKillSession(session string) error {
 	return rexRun(nil, "--autostart=false", "kill", session)
 }
-
 func defaultRexCloseWindow(hostSession, windowID string) error {
 	return rexRun(nil, "--autostart=false", "window", "close", "-s", hostSession, windowID)
 }

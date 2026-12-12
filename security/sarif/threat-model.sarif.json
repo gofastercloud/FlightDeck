@@ -140,7 +140,7 @@
           "ruleId": "TM-ACP-006",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Session/project path traversal in bsq down / fleet_wake and silent EPERM/EACCES sandbox masking (ASI02, ASI05). Mitigated by validateDownSessionName, fleetWakeDebouncePath, and IsPermissionError/LocalError fail-closed surfacing." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/down.go" }, "region": { "startLine": 410 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/down.go" }, "region": { "startLine": 310 } } }]
         },
         {
           "ruleId": "TM-GOV-001",
