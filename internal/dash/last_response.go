@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // LastResponseOptions configures transcript-backed extraction of the most recent
@@ -179,35 +181,7 @@ func resolveAgyTranscriptPath(brainDir, convID string) string {
 }
 
 func readLastAgyAssistantText(path string) (string, time.Time, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("open agy transcript %s: %w", path, err)
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-
-	var lastText string
-	var lastTS time.Time
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var entry transcriptEntry
-		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			continue
-		}
-		if entry.Source == "MODEL" && entry.Type == "PLANNER_RESPONSE" && strings.TrimSpace(entry.Content) != "" {
-			lastText = entry.Content
-			lastTS = parseEntryTime(entry.CreatedAt)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return "", time.Time{}, fmt.Errorf("read agy transcript %s: %w", path, err)
-	}
-	return lastText, lastTS, nil
+	return telemetry.ReadLastAgyAssistant(path)
 }
 
 func extractClaudeLastResponse(opts LastResponseOptions) (lastResponseCandidate, error) {
@@ -302,49 +276,7 @@ func claudeTranscriptSessionID(path string) string {
 }
 
 func readLastClaudeAssistantText(path string) (string, time.Time, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("open claude transcript %s: %w", path, err)
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-
-	var lastMsgID string
-	var lastText string
-	var lastTS time.Time
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e claudeJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-		if e.Type != "assistant" || e.IsAPIErrorMessage || e.Message == nil {
-			continue
-		}
-		if e.Message.Role != "" && e.Message.Role != "assistant" {
-			continue
-		}
-		text := extractClaudeAssistantText(e.Message.Content)
-		if strings.TrimSpace(text) == "" {
-			continue
-		}
-		if e.Message.ID != "" && e.Message.ID == lastMsgID {
-			lastText += "\n\n" + text
-		} else {
-			lastMsgID = e.Message.ID
-			lastText = text
-		}
-		lastTS = parseEntryTime(e.Timestamp)
-	}
-	if err := scanner.Err(); err != nil {
-		return "", time.Time{}, fmt.Errorf("read claude transcript %s: %w", path, err)
-	}
-	return lastText, lastTS, nil
+	return telemetry.ReadLastClaudeAssistant(path)
 }
 
 func extractClaudeAssistantText(raw json.RawMessage) string {
@@ -448,25 +380,12 @@ func isSystemUserText(text string) bool {
 }
 
 func readAgyChatTurns(path string) ([]ChatTurn, error) {
-	f, err := os.Open(path)
+	sess, err := telemetry.ParseAgyTranscript(path)
 	if err != nil {
 		return nil, fmt.Errorf("open agy transcript %s: %w", path, err)
 	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	var turns []ChatTurn
-	idx := -1
-	for scanner.Scan() {
-		idx++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e transcriptEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
+	for idx, e := range sess.Turns {
 		if strings.TrimSpace(e.Content) == "" {
 			continue
 		}
@@ -482,10 +401,7 @@ func readAgyChatTurns(path string) ([]ChatTurn, error) {
 		default:
 			continue
 		}
-		turns = append(turns, ChatTurn{Role: role, Text: e.Content, Timestamp: parseEntryTime(e.CreatedAt), Index: idx})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read agy transcript %s: %w", path, err)
+		turns = append(turns, ChatTurn{Role: role, Text: e.Content, Timestamp: e.CreatedAt, Index: idx})
 	}
 	return turns, nil
 }

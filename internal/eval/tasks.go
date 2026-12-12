@@ -1,7 +1,6 @@
 package eval
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/repomap"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 type taskSpec struct {
@@ -299,30 +299,32 @@ func (e errSentinel) Error() string { return string(e) }
 	})
 }
 
-type synthTurn struct {
-	PR           int `json:"pr"`
-	InputTokens  int `json:"input_tokens"`
-	CachedTokens int `json:"cached_tokens"`
-	OutputTokens int `json:"output_tokens"`
+type synthTranscriptLine struct {
+	Type            string `json:"type"`
+	Model           string `json:"model"`
+	InputTokens     int64  `json:"input_tokens"`
+	CacheReadTokens int64  `json:"cache_read_tokens"`
+	OutputTokens    int64  `json:"output_tokens"`
+	Content         string `json:"content"`
 }
 
 func runTranscriptRollupTask(workDir string) TaskResult {
 	return measureTask(TaskTranscriptRollup, "Session Transcript Token Rollup", func() (bool, map[string]float64, string) {
 		dir := filepath.Join(workDir, "transcripts")
-		baselineTurns := []synthTurn{
-			{PR: 1, InputTokens: 28000, CachedTokens: 0, OutputTokens: 2400},
-			{PR: 1, InputTokens: 31000, CachedTokens: 0, OutputTokens: 2100},
-			{PR: 2, InputTokens: 29500, CachedTokens: 0, OutputTokens: 2500},
-			{PR: 2, InputTokens: 32500, CachedTokens: 0, OutputTokens: 2000},
+		baselineTurns := []synthTranscriptLine{
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 28000, CacheReadTokens: 0, OutputTokens: 2400, Content: "pr-1"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 31000, CacheReadTokens: 0, OutputTokens: 2100, Content: "pr-1"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 29500, CacheReadTokens: 0, OutputTokens: 2500, Content: "pr-2"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 32500, CacheReadTokens: 0, OutputTokens: 2000, Content: "pr-2"},
 		}
-		optimizedTurns := []synthTurn{
-			{PR: 1, InputTokens: 18000, CachedTokens: 13500, OutputTokens: 1400},
-			{PR: 1, InputTokens: 17500, CachedTokens: 14500, OutputTokens: 1200},
-			{PR: 2, InputTokens: 18500, CachedTokens: 14800, OutputTokens: 1300},
-			{PR: 2, InputTokens: 17000, CachedTokens: 14200, OutputTokens: 1100},
+		optimizedTurns := []synthTranscriptLine{
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 4500, CacheReadTokens: 13500, OutputTokens: 1400, Content: "pr-1"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 3000, CacheReadTokens: 14500, OutputTokens: 1200, Content: "pr-1"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 3700, CacheReadTokens: 14800, OutputTokens: 1300, Content: "pr-2"},
+			{Type: "PLANNER_RESPONSE", Model: "gemini-4-hydrogen-medium", InputTokens: 2800, CacheReadTokens: 14200, OutputTokens: 1100, Content: "pr-2"},
 		}
 
-		writeTurns := func(rel string, turns []synthTurn) error {
+		writeTurns := func(rel string, turns []synthTranscriptLine) error {
 			var lines []string
 			for _, t := range turns {
 				b, err := json.Marshal(t)
@@ -340,42 +342,38 @@ func runTranscriptRollupTask(workDir string) TaskResult {
 			return false, nil, err.Error()
 		}
 
-		rollup := func(rel string) (tokPerPR float64, cacheHitPct float64, err error) {
-			f, err := os.Open(filepath.Join(dir, rel))
+		rollup := func(rel string) (tokPerPR float64, cacheHitPct float64, costMicros int64, err error) {
+			sess, err := telemetry.ParseAgyTranscript(filepath.Join(dir, rel))
 			if err != nil {
-				return 0, 0, err
+				return 0, 0, 0, err
 			}
-			defer f.Close()
-
-			prs := map[int]bool{}
-			var totalInput, totalCached, totalOutput int
-			sc := bufio.NewScanner(f)
-			for sc.Scan() {
-				var t synthTurn
-				if err := json.Unmarshal(sc.Bytes(), &t); err != nil {
-					return 0, 0, err
+			prs := map[string]bool{}
+			var totalInput, totalCached, totalOutput int64
+			for _, t := range sess.Turns {
+				if t.Type != "PLANNER_RESPONSE" {
+					continue
 				}
-				prs[t.PR] = true
+				if t.Content != "" {
+					prs[t.Content] = true
+				}
 				totalInput += t.InputTokens
-				totalCached += t.CachedTokens
+				totalCached += t.CacheReadTokens
 				totalOutput += t.OutputTokens
 			}
-			if err := sc.Err(); err != nil {
-				return 0, 0, err
+			if len(prs) == 0 || (totalInput+totalCached) == 0 {
+				return 0, 0, 0, fmt.Errorf("empty transcript %s", rel)
 			}
-			if len(prs) == 0 || totalInput == 0 {
-				return 0, 0, fmt.Errorf("empty transcript %s", rel)
-			}
-			tokPerPR = round2(float64(totalInput+totalOutput) / float64(len(prs)))
-			cacheHitPct = round2(float64(totalCached) / float64(totalInput) * 100.0)
-			return tokPerPR, cacheHitPct, nil
+			tokPerPR = round2(float64(totalInput+totalCached+totalOutput) / float64(len(prs)))
+			cacheHitPct = round2(telemetry.CacheHitPct(totalInput, totalCached))
+			costMicros = telemetry.EstimateCostMicrosUSD(sess.LastModel, totalInput, totalCached, totalOutput)
+			return tokPerPR, cacheHitPct, costMicros, nil
 		}
 
-		baseTokPerPR, _, err := rollup("baseline.jsonl")
+		baseTokPerPR, _, _, err := rollup("baseline.jsonl")
 		if err != nil {
 			return false, nil, err.Error()
 		}
-		optTokPerPR, optCacheHitPct, err := rollup("optimized.jsonl")
+		optTokPerPR, optCacheHitPct, optCostMicros, err := rollup("optimized.jsonl")
 		if err != nil {
 			return false, nil, err.Error()
 		}
@@ -388,7 +386,7 @@ func runTranscriptRollupTask(workDir string) TaskResult {
 			"cache_hit_pct":          optCacheHitPct,
 			"token_savings_pct":      savingsPct,
 		}
-		notes := fmt.Sprintf("tok/PR=%.0f->%.0f (-%.1f%%) cache_hit=%.1f%%", baseTokPerPR, optTokPerPR, savingsPct, optCacheHitPct)
+		notes := fmt.Sprintf("tok/PR=%.0f->%.0f (-%.1f%%) cache_hit=%.1f%% cost=%s", baseTokPerPR, optTokPerPR, savingsPct, optCacheHitPct, telemetry.FormatMicrosUSD(optCostMicros))
 		return passed, metrics, notes
 	})
 }

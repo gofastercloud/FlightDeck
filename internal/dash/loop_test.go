@@ -9,6 +9,7 @@ import (
 )
 
 func TestEffectiveIntervalAndNotifyTrigger(t *testing.T) {
+	t.Parallel()
 	ch := make(chan struct{}, 1)
 
 	if got := (RefreshLoopOptions{}).EffectiveInterval(); got != DefaultPollInterval {
@@ -34,6 +35,7 @@ func TestEffectiveIntervalAndNotifyTrigger(t *testing.T) {
 }
 
 func TestRunRefreshLoopEventTriggerImmediate(t *testing.T) {
+	t.Parallel()
 	trigger := make(chan struct{}, 4)
 	refreshed := make(chan time.Time, 8)
 
@@ -72,6 +74,7 @@ func TestRunRefreshLoopEventTriggerImmediate(t *testing.T) {
 }
 
 func TestRunRefreshLoopDebounceCoalescesBurst(t *testing.T) {
+	t.Parallel()
 	trigger := make(chan struct{}, 32)
 	var count atomic.Int32
 	refreshed := make(chan struct{}, 16)
@@ -115,6 +118,7 @@ func TestRunRefreshLoopDebounceCoalescesBurst(t *testing.T) {
 }
 
 func TestRunRefreshLoopNilEventTriggerPreservesPolling(t *testing.T) {
+	t.Parallel()
 	var count atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -146,6 +150,7 @@ func TestRunRefreshLoopNilEventTriggerPreservesPolling(t *testing.T) {
 }
 
 func TestRunRefreshLoopEventTriggerCloseFallsBackToPoll(t *testing.T) {
+	t.Parallel()
 	trigger := make(chan struct{})
 	var count atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
@@ -182,6 +187,7 @@ func TestRunRefreshLoopEventTriggerCloseFallsBackToPoll(t *testing.T) {
 }
 
 func TestRunRefreshLoopImmediateTrigger(t *testing.T) {
+	t.Parallel()
 	immediate := make(chan struct{}, 1)
 	refreshed := make(chan struct{}, 4)
 

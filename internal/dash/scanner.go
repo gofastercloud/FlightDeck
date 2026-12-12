@@ -1,7 +1,6 @@
 package dash
 
 import (
-	"bufio"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,9 +9,45 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
+
+const (
+	// EnvCacheHitMinPct configures the minimum per-turn cache-hit percentage
+	// before a cache-hit regression alert is raised.
+	EnvCacheHitMinPct = telemetry.EnvCacheHitMinPct
+
+	// DefaultCacheHitMinPct is the default minimum cache-hit percentage threshold.
+	DefaultCacheHitMinPct = telemetry.DefaultCacheHitMinPct
+)
+
+// TurnCacheSample records uncached and cached input tokens for a single turn.
+type TurnCacheSample = telemetry.TurnCacheSample
+
+// CacheRegressionAlert describes a detected drop in per-turn prompt cache hit rate.
+type CacheRegressionAlert = telemetry.CacheRegressionAlert
+
+// ResolveCacheHitMinPct delegates to telemetry.ResolveCacheHitMinPct.
+func ResolveCacheHitMinPct(getenv func(string) string) float64 {
+	return telemetry.ResolveCacheHitMinPct(getenv)
+}
+
+// AppendTurnCacheSample delegates to telemetry.AppendTurnCacheSample.
+func AppendTurnCacheSample(samples []TurnCacheSample, s TurnCacheSample) []TurnCacheSample {
+	return telemetry.AppendTurnCacheSample(samples, s)
+}
+
+// DetectCacheRegression delegates to telemetry.DetectCacheRegression.
+func DetectCacheRegression(turns []TurnCacheSample, agent string, minPct float64) *CacheRegressionAlert {
+	return telemetry.DetectCacheRegression(turns, agent, minPct)
+}
+
+// PickWorstCacheAlert delegates to telemetry.PickWorstCacheAlert.
+func PickWorstCacheAlert(a, b *CacheRegressionAlert) *CacheRegressionAlert {
+	return telemetry.PickWorstCacheAlert(a, b)
+}
 
 // AgentState represents the derived live state of a conversation/worker.
 type AgentState string
@@ -135,24 +170,7 @@ type Snapshot struct {
 	LocalBranchCount     int
 }
 
-type transcriptEntry struct {
-	StepIndex       int            `json:"step_index"`
-	Source          string         `json:"source"`
-	Type            string         `json:"type"`
-	Status          string         `json:"status"`
-	CreatedAt       string         `json:"created_at"`
-	Model           string         `json:"model"`
-	InputTokens     int64          `json:"input_tokens"`
-	CacheReadTokens int64          `json:"cache_read_tokens"`
-	OutputTokens    int64          `json:"output_tokens"`
-	Content         string         `json:"content"`
-	ToolCalls       []transcriptTC `json:"tool_calls"`
-}
-
-type transcriptTC struct {
-	Name string            `json:"name"`
-	Args map[string]string `json:"args"`
-}
+type transcriptTC = telemetry.AgyToolCall
 
 // ScanOptions controls how brain transcripts are discovered and windowed.
 type ScanOptions struct {
@@ -179,19 +197,11 @@ type ScanOptions struct {
 // DefaultBrainDir returns ~/.gemini/antigravity-cli/brain when present,
 // falling back to ~/.gemini/antigravity/brain.
 func DefaultBrainDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return defaultBrainDir(home)
+	return telemetry.DefaultBrainDir()
 }
 
 func defaultBrainDir(home string) string {
-	cliDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
-	if info, err := os.Stat(cliDir); err == nil && info.IsDir() {
-		return cliDir
-	}
-	return filepath.Join(home, ".gemini", "antigravity", "brain")
+	return telemetry.DefaultBrainDirFromHome(home)
 }
 
 type parsedConv struct {
@@ -891,87 +901,28 @@ type parsedResult struct {
 // IsRepoEditPath reports whether targetPath refers to a repository/workspace file
 // rather than an artefact, temp/scratch file, or brain/claude metadata file.
 func IsRepoEditPath(targetPath, brainDir, convID string) bool {
-	return IsRepoEditPathInWorkdir(targetPath, brainDir, convID, "")
+	return telemetry.IsRepoEditPath(targetPath, brainDir, convID)
 }
 
 // IsRepoEditPathInWorkdir reports whether targetPath is a repository edit for
 // workdir (when known) and outside brain, claude, and temp/scratch directories.
 func IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir string) bool {
-	if strings.TrimSpace(targetPath) == "" {
-		return false
-	}
-	clean := filepath.Clean(targetPath)
-	if brainDir != "" && convID != "" {
-		convBrainDir := filepath.Clean(filepath.Join(brainDir, convID))
-		if clean == convBrainDir || strings.HasPrefix(clean, convBrainDir+string(filepath.Separator)) {
-			return false
-		}
-	}
-	if convID != "" {
-		slashed := filepath.ToSlash(clean)
-		needle := "/brain/" + convID
-		if strings.HasSuffix(slashed, needle) || strings.Contains(slashed, needle+"/") {
-			return false
-		}
-	}
-	if isMetadataEditPath(clean) {
-		return false
-	}
-	if strings.TrimSpace(workdir) != "" {
-		return isPathWithinDir(clean, workdir)
-	}
-	return !isScratchTempPath(clean)
+	return telemetry.IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir)
 }
 
 func isMetadataEditPath(clean string) bool {
-	slashed := filepath.ToSlash(clean)
-	if strings.Contains(slashed, "/.gemini/antigravity-cli/brain/") || strings.HasSuffix(slashed, "/.gemini/antigravity-cli/brain") {
-		return true
-	}
-	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
-		return true
-	}
-	return false
+	return telemetry.IsMetadataEditPath(clean)
 }
 
 func isScratchTempPath(clean string) bool {
-	slashed := filepath.ToSlash(clean)
-	for _, prefix := range []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"} {
-		if slashed == prefix || strings.HasPrefix(slashed, prefix+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-func resolvePathForMatch(p string) string {
-	clean := filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
-		return resolved
-	}
-	dir := filepath.Dir(clean)
-	base := filepath.Base(clean)
-	if dir != clean {
-		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(resolvedDir, base)
-		}
-	}
-	return clean
+	return telemetry.IsScratchTempPath(clean)
 }
 
 func isPathWithinDir(targetPath, dir string) bool {
 	if strings.TrimSpace(dir) == "" || strings.TrimSpace(targetPath) == "" {
 		return false
 	}
-	cleanTarget := resolvePathForMatch(targetPath)
-	cleanDir := resolvePathForMatch(dir)
-	if cleanTarget == cleanDir {
-		return true
-	}
-	if cleanDir == string(filepath.Separator) {
-		return strings.HasPrefix(cleanTarget, cleanDir)
-	}
-	return strings.HasPrefix(cleanTarget, cleanDir+string(filepath.Separator))
+	return telemetry.PathTouchesAnyWorkdir(targetPath, []string{telemetry.NormaliseScopePath(dir)})
 }
 
 type bgTask struct {
@@ -1028,30 +979,19 @@ func parseTranscriptWithCache(
 		startOffset = 0
 	}
 
-	f, err := os.Open(path)
+	agySess, newOffset, err := telemetry.ParseAgyTranscriptIncremental(path, startOffset, entry.agySess)
+	if err != nil && startOffset > 0 {
+		entry = newBrainTailEntry(convID)
+		startOffset = 0
+		agySess, newOffset, err = telemetry.ParseAgyTranscriptIncremental(path, 0, nil)
+	}
 	if err != nil {
 		return parsedResult{}, "", nil, nil, nil, false
 	}
-	defer f.Close()
+	entry.agySess = &agySess
 
-	if startOffset > 0 {
-		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
-			// Fall back to full re-parse if seek fails.
-			if _, err2 := f.Seek(0, io.SeekStart); err2 != nil {
-				return parsedResult{}, "", nil, nil, nil, false
-			}
-			entry = newBrainTailEntry(convID)
-			startOffset = 0
-		}
-	}
-
-	newOffset := readCompleteLines(f, startOffset, func(line string) {
-		var e transcriptEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			return
-		}
-
-		ts, _ := time.Parse(time.RFC3339, e.CreatedAt)
+	for _, e := range agySess.Turns[entry.processedTurns:] {
+		ts := e.CreatedAt
 		if !ts.IsZero() {
 			if entry.res.summary.FirstActivity.IsZero() || ts.Before(entry.res.summary.FirstActivity) {
 				entry.res.summary.FirstActivity = ts
@@ -1202,7 +1142,8 @@ func parseTranscriptWithCache(
 
 		entry.lastType = e.Type
 		entry.lastStatus = strings.ToUpper(e.Status)
-	})
+	}
+	entry.processedTurns = len(agySess.Turns)
 
 	lastGrowthAt := entry.cursor.LastGrowthAt
 	if newOffset > startOffset {
@@ -1346,29 +1287,14 @@ func parseSessionLabelAndRole(content string) (string, string) {
 }
 
 func readTranscriptSessionInfo(path string) (string, string) {
-	f, err := os.Open(path)
+	sess, err := telemetry.ParseAgyTranscript(path)
 	if err != nil {
 		return "", ""
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 16*1024), 4*1024*1024)
 	var label, role string
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var e struct {
-			Type    string `json:"type"`
-			Content string `json:"content"`
-		}
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			continue
-		}
-		if e.Type == "SYSTEM_MESSAGE" {
-			if lbl, r := parseSessionLabelAndRole(e.Content); lbl != "" {
+	for _, t := range sess.Turns {
+		if t.Type == "SYSTEM_MESSAGE" {
+			if lbl, r := parseSessionLabelAndRole(t.Content); lbl != "" {
 				label, role = lbl, r
 			}
 		}
@@ -1484,11 +1410,7 @@ func TotalTokens(inputTokens, cacheReadTokens, outputTokens int64) int64 {
 
 // CacheHitPct returns the percentage of input tokens served from cache.
 func CacheHitPct(inputTokens, cacheReadTokens int64) int {
-	totalIn := inputTokens + cacheReadTokens
-	if totalIn <= 0 {
-		return 0
-	}
-	return int((cacheReadTokens * 100) / totalIn)
+	return int(telemetry.CacheHitPct(inputTokens, cacheReadTokens))
 }
 
 const (
@@ -1649,18 +1571,20 @@ type bucketHit struct {
 }
 
 type brainTailEntry struct {
-	cursor       TailCursor
-	res          parsedResult
-	swarmTitle   string
-	added        map[string]string
-	killed       map[string]bool
-	events       []EventEntry
-	openBgTasks  map[string]bgTask
-	bgTaskOrder  []string
-	lastType     string
-	lastStatus   string
-	lastHadTools bool
-	bucketHits   []bucketHit
+	cursor         TailCursor
+	agySess        *telemetry.AgySession
+	processedTurns int
+	res            parsedResult
+	swarmTitle     string
+	added          map[string]string
+	killed         map[string]bool
+	events         []EventEntry
+	openBgTasks    map[string]bgTask
+	bgTaskOrder    []string
+	lastType       string
+	lastStatus     string
+	lastHadTools   bool
+	bucketHits     []bucketHit
 }
 
 func newBrainTailEntry(convID string) *brainTailEntry {
@@ -1798,35 +1722,7 @@ func (c *TailCache) storeClaude(path string, entry *claudeTailEntry) {
 }
 
 func fileInode(info os.FileInfo) uint64 {
-	if info == nil {
-		return 0
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
-		return uint64(st.Ino)
-	}
-	return 0
-}
-
-// readCompleteLines reads newline-terminated lines from r starting at startOffset,
-// invoking fn for each trimmed non-empty line, and returns the exact byte offset
-// immediately after the last complete '\n' (never advancing past a partial trailing line).
-func readCompleteLines(r io.Reader, startOffset int64, fn func(line string)) int64 {
-	reader := bufio.NewReaderSize(r, 64*1024)
-	offset := startOffset
-	for {
-		lineBytes, err := reader.ReadBytes('\n')
-		if len(lineBytes) > 0 && lineBytes[len(lineBytes)-1] == '\n' {
-			offset += int64(len(lineBytes))
-			trimmed := strings.TrimSpace(string(lineBytes))
-			if trimmed != "" {
-				fn(trimmed)
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
-	return offset
+	return telemetry.FileInode(info)
 }
 
 // ProcessInfo describes a single OS process discovered by the child-tree inspector.
@@ -2022,89 +1918,51 @@ func findDescendantsFromList(rootPID int, all []ProcessInfo) []ProcessInfo {
 	return descendants
 }
 
-type criticVerdictFile struct {
-	TaskID    string    `json:"task_id"`
-	Verdict   string    `json:"verdict"`
-	Attempt   int       `json:"attempt"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 func loadCriticStats(workdir string) *CriticStats {
-	if strings.TrimSpace(workdir) == "" {
+	receipts, err := telemetry.LoadVerdictReceipts(workdir)
+	if err != nil || len(receipts) == 0 {
 		return nil
 	}
-	verdictsDir := filepath.Join(workdir, ".bsq", "verdicts")
-	entries, err := os.ReadDir(verdictsDir)
-	if err != nil {
-		return nil
-	}
-
 	var stats CriticStats
 	var latestTS time.Time
-	var latestName string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(verdictsDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var vf criticVerdictFile
-		if err := json.Unmarshal(raw, &vf); err != nil {
-			continue
-		}
-		verdict := strings.ToUpper(strings.TrimSpace(vf.Verdict))
-		if verdict != "PASS" && verdict != "FAIL" {
-			continue
-		}
+	for _, vf := range receipts {
 		stats.Total++
-		if verdict == "PASS" {
+		if vf.Verdict == "PASS" {
 			stats.Passed++
 		} else {
 			stats.Failed++
 		}
-		if stats.Total == 1 || (!vf.CreatedAt.IsZero() && vf.CreatedAt.After(latestTS)) || (vf.CreatedAt.IsZero() && latestTS.IsZero() && e.Name() > latestName) {
+		if stats.Total == 1 || (!vf.CreatedAt.IsZero() && vf.CreatedAt.After(latestTS)) {
 			latestTS = vf.CreatedAt
-			latestName = e.Name()
 			stats.LatestTaskID = vf.TaskID
-			stats.LatestResult = verdict
+			stats.LatestResult = vf.Verdict
 		}
-	}
-	if stats.Total == 0 {
-		return nil
 	}
 	return &stats
 }
 
-type mqStoreFile struct {
-	BaseBranch    string           `json:"base_branch"`
-	Paused        bool             `json:"paused"`
-	ActiveBatchID string           `json:"active_batch_id"`
-	Items         []MergeQueueItem `json:"items"`
-}
-
 func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
-	if strings.TrimSpace(workdir) == "" {
+	store, err := telemetry.LoadMQQueue(workdir)
+	if err != nil || store == nil {
 		return nil
 	}
-	queuePath := filepath.Join(workdir, ".bsq", "mq", "queue.json")
-	raw, err := os.ReadFile(queuePath)
-	if err != nil {
-		return nil
-	}
-	var store mqStoreFile
-	if err := json.Unmarshal(raw, &store); err != nil {
-		return nil
-	}
+	items := make([]MergeQueueItem, len(store.Items))
 	summary := &MergeQueueSummary{
 		BaseBranch:    store.BaseBranch,
 		Paused:        store.Paused,
 		ActiveBatchID: store.ActiveBatchID,
 		Total:         len(store.Items),
-		Items:         store.Items,
+		Items:         items,
 	}
-	for _, it := range store.Items {
+	for i, it := range store.Items {
+		items[i] = MergeQueueItem{
+			PRNumber:    it.PRNumber,
+			TaskID:      it.TaskID,
+			Branch:      it.Branch,
+			State:       it.State,
+			BatchID:     it.BatchID,
+			EjectReason: it.EjectReason,
+		}
 		switch strings.ToUpper(strings.TrimSpace(it.State)) {
 		case "QUEUED", "PRECHECK":
 			summary.Queued++

@@ -2,12 +2,13 @@ package dash
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // ClaudeScanOptions controls how Claude Code JSONL transcripts are discovered and windowed.
@@ -31,30 +32,12 @@ type ClaudeScanOptions struct {
 
 // DefaultClaudeDir returns ~/.claude when the user's home directory is available.
 func DefaultClaudeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude")
+	return telemetry.DefaultClaudeDir()
 }
 
 // EncodeClaudeProjectPath cleans cwd and encodes any character outside [a-zA-Z0-9-] as '-'.
 func EncodeClaudeProjectPath(cwd string) string {
-	if strings.TrimSpace(cwd) == "" {
-		return ""
-	}
-	clean := filepath.Clean(cwd)
-	var b strings.Builder
-	b.Grow(len(clean))
-	for i := 0; i < len(clean); i++ {
-		c := clean[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
-			b.WriteByte(c)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
+	return telemetry.EncodeClaudeProjectPath(cwd)
 }
 
 type claudeParsedSession struct {
@@ -90,21 +73,9 @@ type claudeMessage struct {
 	Usage      *claudeUsage    `json:"usage"`
 }
 
-type claudeUsage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-}
+type claudeUsage = telemetry.ClaudeUsage
 
-type claudeContentBlock struct {
-	Type    string          `json:"type"`
-	Text    string          `json:"text"`
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Input   json.RawMessage `json:"input"`
-	IsError bool            `json:"is_error"`
-}
+type claudeContentBlock = telemetry.ClaudeContentBlock
 
 type claudeTurnTool struct {
 	id    string
@@ -434,20 +405,17 @@ func parseClaudeTranscriptWithCache(
 	}
 	defer f.Close()
 
-	if startOffset > 0 {
-		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
-			if _, err2 := f.Seek(0, io.SeekStart); err2 != nil {
-				return claudeParsedSession{}, false
-			}
-			entry = newClaudeTailEntry(fallbackID)
-			startOffset = 0
-		}
+	lines, newOffset, readErr := telemetry.ReadCompleteLines(f, startOffset)
+	if readErr != nil && startOffset > 0 {
+		entry = newClaudeTailEntry(fallbackID)
+		startOffset = 0
+		lines, newOffset, _ = telemetry.ReadCompleteLines(f, 0)
 	}
 
-	newOffset := readCompleteLines(f, startOffset, func(line string) {
+	for _, rawLine := range lines {
 		var e claudeJournalEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil {
-			return
+		if err := json.Unmarshal(rawLine, &e); err != nil {
+			continue
 		}
 
 		if e.SessionID != "" {
@@ -539,7 +507,7 @@ func parseClaudeTranscriptWithCache(
 				entry.lastAssistantHasPendingTools = true
 			}
 		}
-	})
+	}
 
 	lastGrowthAt := entry.cursor.LastGrowthAt
 	if newOffset > startOffset {
@@ -731,15 +699,7 @@ func extractClaudeUserText(raw json.RawMessage) string {
 }
 
 func extractClaudeContentBlocks(raw json.RawMessage) []claudeContentBlock {
-	trimmed := strings.TrimSpace(string(raw))
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return nil
-	}
-	var blocks []claudeContentBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil {
-		return nil
-	}
-	return blocks
+	return telemetry.ExtractClaudeBlocks(raw)
 }
 
 func isClaudeEditTool(name string) bool {

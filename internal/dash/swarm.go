@@ -8,30 +8,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // SwarmMember represents a single entry in swarm/members.json.
-type SwarmMember struct {
-	Name           string `json:"-"`
-	ConversationID string `json:"conversation_id"`
-	Role           string `json:"role"`
-	DesiredState   string `json:"desired_state"`
-	AppliedModel   string `json:"applied_model"`
-	Model          string `json:"model"`
-	WorkspaceMode  string `json:"workspace_mode"`
-	Workspace      string `json:"workspace"`
-	Phase          string `json:"phase"`
-	WakeMode       string `json:"wake_mode"`
-	WaitSince      int    `json:"wait_since"`
-	LastReadSeq    int    `json:"last_read_seq"`
-	Killed         bool   `json:"killed"`
-}
+type SwarmMember = telemetry.SwarmMemberMeta
 
 // SwarmMembersFile represents the JSON structure of swarm/members.json.
-type SwarmMembersFile struct {
-	Title   string                 `json:"title"`
-	Members map[string]SwarmMember `json:"members"`
-}
+type SwarmMembersFile = telemetry.SwarmMembersFile
 
 // SwarmGoal represents the goal block in swarm/plan.json.
 type SwarmGoal struct {
@@ -55,24 +40,11 @@ type SwarmPlan struct {
 }
 
 // BoardPost represents a single parsed post from swarm/board.jsonl.
-type BoardPost struct {
-	Seq      int
-	Time     time.Time
-	Agent    string
-	Kind     string
-	EventTag string // e.g. "critic:pass", "critic:fail", "mq:batch", "mq:ejected"
-	Summary  string
-}
+type BoardPost = telemetry.BoardPost
 
 // EscalationAlert represents an active, unresolved escalation post on the swarm
 // board or Claude Agent Teams inbox feed.
-type EscalationAlert struct {
-	Seq    int
-	Time   time.Time
-	Agent  string
-	Tag    string // "escalate" or "approval"
-	Reason string // cleaned single-line summary without leading @mention or tag
-}
+type EscalationAlert = telemetry.EscalationAlert
 
 // SwarmMeta aggregates swarm/members.json, swarm/plan.json, and swarm/board.jsonl
 // for a single coordinator conversation.
@@ -117,62 +89,36 @@ type subagentFileJSON struct {
 	State string `json:"state"`
 }
 
+var defaultTelemetryBoardCache = telemetry.NewTailCache()
+
 // loadSwarmMeta reads swarm/members.json, swarm/plan.json, and swarm/board.jsonl
 // under <brainDir>/<coordConvID>/.system_generated/swarm/.
 // Missing or malformed files are ignored gracefully.
 func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool) {
-	if maxPosts <= 0 {
-		maxPosts = 3
-	}
-	swarmDir := filepath.Join(brainDir, coordConvID, ".system_generated", "swarm")
-	membersPath := filepath.Join(swarmDir, "members.json")
-
-	info, err := os.Stat(membersPath)
-	if err != nil || info.IsDir() {
+	tm, ok := telemetry.LoadSwarmMeta(brainDir, coordConvID, maxPosts, defaultTelemetryBoardCache)
+	if !ok {
 		return SwarmMeta{}, false
 	}
-	rawMembers, err := os.ReadFile(membersPath)
-	if err != nil {
-		return SwarmMeta{}, false
+	for i := range tm.BoardPosts {
+		tm.BoardPosts[i].Summary = strings.Join(strings.Fields(tm.BoardPosts[i].Summary), " ")
 	}
-
-	var mf SwarmMembersFile
-	if err := json.Unmarshal(rawMembers, &mf); err != nil {
-		return SwarmMeta{}, false
+	for k, v := range tm.LastPostByAgent {
+		tm.LastPostByAgent[k] = strings.Join(strings.Fields(v), " ")
 	}
-	if len(mf.Members) == 0 && mf.Title == "" {
-		return SwarmMeta{}, false
-	}
-
 	meta := SwarmMeta{
-		CoordConvID:     coordConvID,
-		Title:           strings.TrimSpace(mf.Title),
-		Tasks:           make(map[string]string),
-		MembersByName:   make(map[string]SwarmMember, len(mf.Members)),
-		MembersByConvID: make(map[string]SwarmMember, len(mf.Members)),
-		MembersModTime:  info.ModTime(),
+		CoordConvID:      tm.CoordConvID,
+		Title:            tm.Title,
+		Goal:             tm.Goal,
+		Tasks:            tm.Tasks,
+		MembersByName:    tm.MembersByName,
+		MembersByConvID:  tm.MembersByConvID,
+		BoardHead:        tm.BoardHead,
+		BoardPosts:       tm.BoardPosts,
+		LastPostByAgent:  tm.LastPostByAgent,
+		ActiveEscalation: tm.ActiveEscalation,
+		LatestStatus:     tm.LatestStatus,
+		MembersModTime:   tm.MembersModTime,
 	}
-
-	for name, m := range mf.Members {
-		m.Name = name
-		meta.MembersByName[name] = m
-		if m.ConversationID != "" {
-			meta.MembersByConvID[m.ConversationID] = m
-		}
-	}
-
-	if plan, ok := loadSwarmPlan(filepath.Join(swarmDir, "plan.json")); ok {
-		if line := strings.TrimSpace(plan.Goal.Line); line != "" {
-			meta.Goal = line
-		} else if title := strings.TrimSpace(plan.Goal.Title); title != "" {
-			meta.Goal = title
-		}
-		for k, v := range plan.Tasks {
-			meta.Tasks[k] = v
-		}
-	}
-
-	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation, meta.LatestStatus = loadSwarmBoardWithCache(filepath.Join(swarmDir, "board.jsonl"), maxPosts, defaultBoardTailCache)
 	for _, p := range meta.BoardPosts {
 		if p.EventTag != "" {
 			meta.BoardEvents = append(meta.BoardEvents, EventEntry{
@@ -183,18 +129,6 @@ func loadSwarmMeta(brainDir, coordConvID string, maxPosts int) (SwarmMeta, bool)
 		}
 	}
 	return meta, true
-}
-
-func loadSwarmPlan(path string) (SwarmPlan, bool) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return SwarmPlan{}, false
-	}
-	var plan SwarmPlan
-	if err := json.Unmarshal(raw, &plan); err != nil {
-		return SwarmPlan{}, false
-	}
-	return plan, true
 }
 
 // BoardTailCache caches incremental byte-offset cursors and parsed posts for swarm/board.jsonl.
@@ -221,7 +155,7 @@ func NewBoardTailCache() *BoardTailCache {
 var defaultBoardTailCache = NewBoardTailCache()
 
 func loadSwarmBoard(path string, maxPosts int) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
-	return loadSwarmBoardWithCache(path, maxPosts, nil)
+	return telemetry.LoadSwarmBoard(path, maxPosts, nil)
 }
 
 func loadSwarmBoardWithCache(path string, maxPosts int, cache *BoardTailCache) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
@@ -266,10 +200,12 @@ func loadSwarmBoardWithCache(path string, maxPosts int, cache *BoardTailCache) (
 				return 0, nil, nil, nil, ""
 			}
 		}
-		entry.offset = readCompleteLines(f, entry.offset, func(line string) {
+		lines, newOffset, _ := telemetry.ReadCompleteLines(f, entry.offset)
+		entry.offset = newOffset
+		for _, raw := range lines {
 			var bl boardLineJSON
-			if err := json.Unmarshal([]byte(line), &bl); err != nil {
-				return
+			if err := json.Unmarshal(raw, &bl); err != nil {
+				continue
 			}
 			if bl.Seq > entry.head {
 				entry.head = bl.Seq
@@ -285,7 +221,7 @@ func loadSwarmBoardWithCache(path string, maxPosts int, cache *BoardTailCache) (
 				EventTag: eventTag,
 				Summary:  summary,
 			})
-		})
+		}
 		_ = f.Close()
 	}
 
@@ -403,43 +339,9 @@ func cleanStatusBody(raw string) string {
 	return strings.Join(strings.Fields(strings.Join(kept, " ")), " ")
 }
 
-// DetectActiveEscalation scans posts in chronological order (by Seq ascending,
-// breaking ties by Time ascending) and returns the latest unresolved
-// [escalate] or [approval] alert. Any later post starting with [resolved],
-// [approved], or [done] (after optional leading @mentions) clears the active alert.
+// DetectActiveEscalation delegates to telemetry.DetectActiveEscalation.
 func DetectActiveEscalation(posts []BoardPost) *EscalationAlert {
-	if len(posts) == 0 {
-		return nil
-	}
-	ordered := make([]BoardPost, len(posts))
-	copy(ordered, posts)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].Seq != ordered[j].Seq {
-			return ordered[i].Seq < ordered[j].Seq
-		}
-		return ordered[i].Time.Before(ordered[j].Time)
-	})
-
-	var active *EscalationAlert
-	for _, p := range ordered {
-		tag, reason, ok := parseEscalationTag(p.Summary)
-		if !ok {
-			continue
-		}
-		switch tag {
-		case "escalate", "approval":
-			active = &EscalationAlert{
-				Seq:    p.Seq,
-				Time:   p.Time,
-				Agent:  p.Agent,
-				Tag:    tag,
-				Reason: reason,
-			}
-		case "resolved", "approved", "done":
-			active = nil
-		}
-	}
-	return active
+	return telemetry.DetectActiveEscalation(posts)
 }
 
 func parseEscalationTag(summary string) (tag string, reason string, ok bool) {

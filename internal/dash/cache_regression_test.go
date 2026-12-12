@@ -8,6 +8,7 @@ import (
 )
 
 func TestDetectCacheRegression(t *testing.T) {
+	t.Parallel()
 	// Fewer than 3 non-trivial turns should not fire.
 	if got := DetectCacheRegression([]TurnCacheSample{
 		{InputTokens: 1000, CacheReadTokens: 9000},
@@ -71,6 +72,7 @@ func TestDetectCacheRegression(t *testing.T) {
 }
 
 func TestResolveCacheHitMinPct(t *testing.T) {
+	t.Parallel()
 	if got := ResolveCacheHitMinPct(func(string) string { return "" }); got != DefaultCacheHitMinPct {
 		t.Fatalf("empty env = %v, want %v", got, DefaultCacheHitMinPct)
 	}
@@ -83,6 +85,7 @@ func TestResolveCacheHitMinPct(t *testing.T) {
 }
 
 func TestDashRenderAndJSON_CacheRegressionAlert(t *testing.T) {
+	t.Parallel()
 	alert := &CacheRegressionAlert{
 		Agent:           "cto",
 		BaselinePct:     91.2,
