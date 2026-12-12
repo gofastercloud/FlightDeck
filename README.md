@@ -103,9 +103,9 @@ bsq backfill --acorn architect --dry-run          # preview Acorn-guided FR/NFR/
 
 Custom cartridges resolve in 3-tier precedence (`$BSQ_ORG_PACK_DIR/acorns/<name>` > `~/.config/bsq/acorns/<name>` > embedded built-ins). See [docs/acorns-authoring.md](docs/acorns-authoring.md) to build and publish your own.
 
-## Always-On Watch, Orders, GitHub App & Org Packs
+## Always-On Watch, Scheduled Automation, GitHub App & Org Packs
 
-- **Proactive Always-On Loop (`bsq watch` & `bsq orders`):** Continuously monitors GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`. Enforces a fail-closed **trusted-actor label & fork gate** (`BSQ_TRUSTED_ACTORS` + GitHub Issue/PR Timeline API verification) that blocks bots and untrusted fork/Dependabot PRs from autonomous execution, routing external items to a strictly read-only, prompt-injection-hardened PM triage loop with durable Yes/No owner approval cards. Recurring orders (`dep-vuln-sweep`, `retro-summary`, `stale-worktree-reap`, or custom `.bsq/orders.json`) support 5-field cron expressions (`timezone`, `@hourly`/`@daily`/`@weekly`/`@monthly`), Acorn bindings, idempotent ledger dedupe (`bsq orders history`), and native OS calendar timers (`launchd` / `systemd --user`).
+- **Proactive Always-On Loop (`bsq watch`):** Continuously monitors GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues using headless ACP workers and `bsq verify-and-land`. Enforces a fail-closed **trusted-actor label & fork gate** (`BSQ_TRUSTED_ACTORS` + GitHub Issue/PR Timeline API verification) that blocks bots and untrusted fork/Dependabot PRs from autonomous execution, routing external items to a strictly read-only, prompt-injection-hardened PM triage loop with durable Yes/No owner approval cards. For recurring maintenance tasks, schedule `bsq` directly via native OS timers (`launchd` / `systemd --user`)—see [docs/guides/scheduled-automation.md](docs/guides/scheduled-automation.md).
 - **Native GitHub App Auth (`bsq gh` & `bsq git-credential`):** Place `github-app.env` and `github-app.pem` in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR`) with `chmod 0600` and verify with `bsq doctor`. When unconfigured, `bsq` falls back automatically to your local `gh` CLI.
 - **Monotonic Organisation Packs (`--org-pack` / `BSQ_ORG_PACK_DIR`):** Point `bsq up`, `bsq review`, or `bsq lint` at a read-only org-pack directory containing `policy.json`, `critic-rubric.md`, `linters.json`, and `skills/<name>/SKILL.md`. Repo configs may tighten or extend org packs, never weaken them.
 
@@ -192,9 +192,8 @@ bsq review --mode <pr|git|retro|builder|critic|mq>
 bsq clip <--set|--copy|--last-response|--drawer|--close>
 bsq reset [orchestrator|agents|fleet|prs|issues|tests]
 
-# Always-On Daemon, Orders & GitHub App Helpers
+# Always-On Daemon & GitHub App Helpers
 bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
-bsq orders <list|run --due|history|daemon install>
 bsq gh <args...>
 bsq git-credential <get|store|erase>
 ```
