@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
@@ -139,11 +139,11 @@ func (d *stubWatchDispatcher) Dispatch(_ context.Context, req WatchDispatchReque
 }
 
 type stubWatchVerifier struct {
-	receipt VerifyAndLandReceipt
+	receipt WatchVerifyReceipt
 	err     error
 }
 
-func (v stubWatchVerifier) VerifyPR(_ context.Context, opts VerifyAndLandOptions) (VerifyAndLandReceipt, error) {
+func (v stubWatchVerifier) VerifyPR(_ context.Context, opts WatchVerifyRequest) (WatchVerifyReceipt, error) {
 	r := v.receipt
 	if r.PR == 0 {
 		r.PR = opts.PRNumber
@@ -188,7 +188,7 @@ func TestWatchAllEventClassesAndLedgerDeduplication(t *testing.T) {
 
 	disp := &stubWatchDispatcher{prNum: 12}
 	verifier := stubWatchVerifier{
-		receipt: VerifyAndLandReceipt{
+		receipt: WatchVerifyReceipt{
 			PR:            12,
 			HeadSHA:       "sha-12",
 			CriticVerdict: "PASS",
@@ -321,7 +321,7 @@ func TestWatchConcurrencySemaphoreAndDryRun(t *testing.T) {
 		MaxConcurrent: 2,
 		Source:        src,
 		Dispatcher:    dispLive,
-		Verifier:      stubWatchVerifier{receipt: VerifyAndLandReceipt{Merged: true}},
+		Verifier:      stubWatchVerifier{receipt: WatchVerifyReceipt{Merged: true}},
 		Notifier:      notifDry,
 		Getenv:        func(string) string { return "" },
 	})
@@ -344,31 +344,31 @@ func TestWatchSelectiveBuzzRuleK3AndLoopCancellation(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
-		receipt  VerifyAndLandReceipt
+		receipt  WatchVerifyReceipt
 		wantKind string
 		wantBuzz bool
 	}{
 		{
 			name:     "verified green awaiting Face ID",
-			receipt:  VerifyAndLandReceipt{CriticVerdict: "PASS", CIStatus: "green", Status: "escalated_for_approval", Merged: false},
+			receipt:  WatchVerifyReceipt{CriticVerdict: "PASS", CIStatus: "green", Status: "escalated_for_approval", Merged: false},
 			wantKind: "face_id_signoff",
 			wantBuzz: true,
 		},
 		{
 			name:     "K=3 escalation",
-			receipt:  VerifyAndLandReceipt{CriticVerdict: "FAIL", Bounces: 3, Status: "bounced_max"},
+			receipt:  WatchVerifyReceipt{CriticVerdict: "FAIL", Bounces: 3, Status: "bounced_max"},
 			wantKind: "k3_escalation",
 			wantBuzz: true,
 		},
 		{
 			name:     "merged silently under auto",
-			receipt:  VerifyAndLandReceipt{CriticVerdict: "PASS", CIStatus: "green", Status: "merged", Merged: true},
+			receipt:  WatchVerifyReceipt{CriticVerdict: "PASS", CIStatus: "green", Status: "merged", Merged: true},
 			wantKind: "",
 			wantBuzz: false,
 		},
 		{
 			name:     "in progress bounce 1",
-			receipt:  VerifyAndLandReceipt{CriticVerdict: "FAIL", Bounces: 1, Status: "in_progress"},
+			receipt:  WatchVerifyReceipt{CriticVerdict: "FAIL", Bounces: 1, Status: "in_progress"},
 			wantKind: "",
 			wantBuzz: false,
 		},

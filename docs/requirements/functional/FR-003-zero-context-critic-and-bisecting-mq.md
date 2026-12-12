@@ -18,9 +18,9 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/critic.go:30-60"
-  - "internal/bsq/mq.go:24-60"
-  - "internal/bsq/verify_land.go:35-57"
+  - "internal/gate/critic.go:30-60"
+  - "internal/gate/mq.go:24-60"
+  - "internal/gate/verify_land.go:35-57"
   - "internal/bsq/post_merge_cleanup.go:25-76"
   - "PR #216"
   - "PR #226"
@@ -34,10 +34,10 @@ BorderSquirrel MUST decouple code authoring from code verification through an ep
 
 ## Functional Capabilities
 
-1. **Zero-Context Blind Critic (`internal/bsq/critic.go:30-60`):**
+1. **Zero-Context Blind Critic (`internal/gate/critic.go:30-60`):**
    - `bsq review --mode critic` evaluates pull request diffs against the 6-axis Critic Review Rubric (plus any active Acorn or repo-specific rubric) in a fresh context window isolated from the author's reasoning.
    - Findings distinguish `BLOCKING` defects (which fail the PR and bounce back to the builder) from `ADVISORY` notes (recorded in the receipt without blocking merge).
-2. **Bisecting Merge Queue and One-Command Landing (`internal/bsq/mq.go:24-60`, `internal/bsq/verify_land.go:35-57`):**
+2. **Bisecting Merge Queue and One-Command Landing (`internal/gate/mq.go:24-60`, `internal/gate/verify_land.go:35-57`):**
    - `bsq mq` serialises candidate PRs, pre-checks mergeability with `git merge-tree`, runs flaky-guarded binary bisect to isolate failing PRs in a batch, and guards every squash merge with `--match-head-commit` (omitting `--delete-branch` so active `workspace: "share"` worktrees are not corrupted).
    - `bsq verify-and-land <PR#>` orchestrates the bounded Critic bounce loop, Merge Queue verification, CI-green check, `Approved by CTO` marker comment, and squash landing in a single command.
 3. **Mechanical Post-Merge Cleanup & Signed Worktree Leases (`internal/bsq/post_merge_cleanup.go:25-76`):**

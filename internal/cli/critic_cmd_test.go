@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -30,11 +30,11 @@ func TestRunCriticCmdRecordPassWithBounces(t *testing.T) {
 		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, stderr.String())
 	}
 
-	var res bsq.RecordCriticVerdictResult
+	var res gate.RecordCriticVerdictResult
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		t.Fatalf("decode json output: %v (raw=%s)", err, stdout.String())
 	}
-	if res.TaskID != "pr-42" || res.Verdict.Verdict != bsq.VerdictPass || res.Verdict.Attempt != 3 {
+	if res.TaskID != "pr-42" || res.Verdict.Verdict != gate.VerdictPass || res.Verdict.Attempt != 3 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	if len(res.Recorded) != 3 || len(res.VerdictPaths) != 3 {

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
-type statsCollector func(context.Context, bsq.StatsOptions, *bsq.StatsDeps) (bsq.StatsReport, error)
+type statsCollector func(context.Context, report.StatsOptions, *report.StatsDeps) (report.StatsReport, error)
 
 func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollector) int {
 	if stdout == nil {
@@ -24,16 +24,16 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		stderr = os.Stderr
 	}
 	if collector == nil {
-		collector = bsq.CollectStats
+		collector = report.CollectStats
 	}
 
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	scopeFlag := fs.String("scope", string(bsq.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
+	scopeFlag := fs.String("scope", string(report.StatsScopeRepo), "aggregation scope: repo, project, user, or team")
 	projectFlag := fs.String("project", "", "project tag to aggregate across fleet repos (defaults to BSQ_PROJECT)")
 	repoFlag := fs.String("repo", "", "explicit GitHub repository (owner/repo)")
 	workdirFlag := fs.String("workdir", ".", "working directory for repo, ledger, and bsq.env resolution")
-	sinceFlag := fs.String("since", bsq.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
+	sinceFlag := fs.String("since", report.DefaultStatsWindow, "time window: 24h, 7d, 30d, all, or positive duration")
 	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
 	noCacheFlag := fs.Bool("no-cache", false, "bypass transcript and GitHub PR rollup caches")
 	fs.Usage = func() {
@@ -53,18 +53,18 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		return 2
 	}
 
-	scope, err := bsq.ParseStatsScope(*scopeFlag)
+	scope, err := report.ParseStatsScope(*scopeFlag)
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq stats: %v\n", err)
 		return 2
 	}
 
-	if _, _, err := bsq.ParseStatsSince(*sinceFlag, time.Now().UTC()); err != nil {
+	if _, _, err := report.ParseStatsSince(*sinceFlag, time.Now().UTC()); err != nil {
 		fmt.Fprintf(stderr, "bsq stats: %v\n", err)
 		return 2
 	}
 
-	opts := bsq.StatsOptions{
+	opts := report.StatsOptions{
 		Scope:   scope,
 		Project: strings.TrimSpace(*projectFlag),
 		Repo:    strings.TrimSpace(*repoFlag),
@@ -74,7 +74,7 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 		NoCache: *noCacheFlag,
 	}
 
-	report, err := collector(context.Background(), opts, nil)
+	rep, err := collector(context.Background(), opts, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "bsq stats: %v\n", err)
 		return 1
@@ -83,13 +83,13 @@ func runStatsCmd(args []string, stdout, stderr io.Writer, collector statsCollect
 	if *jsonFlag {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
+		if err := enc.Encode(rep); err != nil {
 			fmt.Fprintf(stderr, "bsq stats: encode json: %v\n", err)
 			return 1
 		}
 		return 0
 	}
 
-	fmt.Fprint(stdout, bsq.FormatStatsText(report))
+	fmt.Fprint(stdout, report.FormatStatsText(rep))
 	return 0
 }

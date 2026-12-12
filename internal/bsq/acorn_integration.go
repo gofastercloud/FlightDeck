@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
-	"github.com/gofastercloud/bordersquirrel/internal/standards"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
 
 // AcornRubricHeading is the section heading inserted for an Acorn cartridge's

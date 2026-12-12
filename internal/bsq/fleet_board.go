@@ -213,7 +213,7 @@ func RunFleetBoardDrawer(opts FleetBoardOptions) (string, error) {
 	if bounds == [4]float64{} {
 		bounds = DefaultBoardBounds
 	}
-	if err := validateReviewBounds(bounds); err != nil {
+	if err := ValidateReviewBounds(bounds); err != nil {
 		return "", err
 	}
 	label := "board"

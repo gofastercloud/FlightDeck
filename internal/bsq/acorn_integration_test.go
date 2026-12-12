@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
-	"github.com/gofastercloud/bordersquirrel/internal/standards"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
 
 func writeTestAcornCartridge(t *testing.T, baseDir, name, manifestJSON string, personas map[string]string, rubric string) string {

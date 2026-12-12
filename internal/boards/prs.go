@@ -1,0 +1,691 @@
+package boards
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+)
+
+const mergedPRRetention = 5 * time.Minute
+
+// RepoPRs holds the fetched PRs (or error) for a single owner/repo.
+type RepoPRs struct {
+	Repo             string
+	PRs              []gh.PRItem
+	Err              string
+	RateLimitResetAt time.Time
+}
+
+// PRFetcher retrieves open PRs for a repo (injectable for tests).
+type PRFetcher func(repo string) ([]gh.PRItem, error)
+
+// DefaultPRFetcher fetches open and recently merged pull requests using the
+// configured GitHub App when present, falling back to `gh pr list` otherwise.
+func DefaultPRFetcher(repo string) ([]gh.PRItem, error) {
+	return defaultPRFetcherWithContext(context.Background(), repo)
+}
+
+func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]gh.PRItem, error) {
+	if cfg, ok, err := gh.ResolveGHAppConfig("", nil); err != nil {
+		return nil, err
+	} else if ok {
+		return fetchPRsViaGHApp(ctx, cfg, repo)
+	}
+	openPRs, err := fetchGHJSONList[gh.PRItem](
+		"pr", "list", "-R", repo, "--state", "open",
+		"--json", "number,title,url,headRefName,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,files,reviewDecision,isDraft,state,updatedAt",
+	)
+	if err != nil {
+		return nil, err
+	}
+	mergedPRs, err := fetchGHJSONList[gh.PRItem](
+		"pr", "list", "-R", repo, "--state", "merged", "--limit", "10",
+		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt,mergedAt,body,comments,reviews",
+	)
+	if err != nil {
+		return openPRs, nil
+	}
+	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
+}
+
+func fetchPRsViaGHApp(ctx context.Context, cfg gh.GHAppConfig, fullRepo string) ([]gh.PRItem, error) {
+	owner, repo, err := bsq.SplitOwnerRepo(fullRepo)
+	if err != nil {
+		return nil, err
+	}
+	client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
+	openPRs, err := client.ListPullRequests(ctx, owner, repo, "open", 30)
+	if err != nil {
+		return nil, err
+	}
+	mergedPRs, err := client.ListPullRequests(ctx, owner, repo, "merged", 10)
+	if err != nil {
+		return openPRs, nil
+	}
+	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
+}
+
+func mergeOpenAndMergedPRs(openPRs, mergedPRs []gh.PRItem) []gh.PRItem {
+	seen := make(map[int]struct{}, len(openPRs))
+	for _, pr := range openPRs {
+		seen[pr.Number] = struct{}{}
+	}
+	for _, pr := range mergedPRs {
+		if _, ok := seen[pr.Number]; !ok {
+			seen[pr.Number] = struct{}{}
+			openPRs = append(openPRs, pr)
+		}
+	}
+	return openPRs
+}
+
+func fetchGHJSONList[T any](args ...string) ([]T, error) {
+	out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, args...)
+	if err != nil {
+		return nil, err
+	}
+	var items []T
+	if len(strings.TrimSpace(string(out))) == 0 {
+		return items, nil
+	}
+	if err := json.Unmarshal(out, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// MergeApprovalLabel returns "Approved by CTO" when any review, comment, or PR body
+// contains a CTO approval/merge marker, otherwise "Approved by Owner".
+func MergeApprovalLabel(pr gh.PRItem) string {
+	hasCTOMarker := func(s string) bool {
+		lower := strings.ToLower(s)
+		return strings.Contains(lower, "approved by cto") || strings.Contains(lower, "merged by cto")
+	}
+	for _, rev := range pr.Reviews {
+		if hasCTOMarker(rev.Body) {
+			return "Approved by CTO"
+		}
+	}
+	for _, c := range pr.Comments {
+		if hasCTOMarker(c.Body) {
+			return "Approved by CTO"
+		}
+	}
+	if hasCTOMarker(pr.Body) {
+		return "Approved by CTO"
+	}
+	return "Approved by Owner"
+}
+
+var bsqTaskTrailerRe = regexp.MustCompile(`(?m)^BSQ-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
+
+// EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
+// repo-local .bsq/verdicts/*.json and .bsq/mq/queue.json.
+func EnrichPRsWithTelemetry(workdir string, prs []gh.PRItem) []gh.PRItem {
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" || len(prs) == 0 {
+		return prs
+	}
+	mqByPR, mqByBranch := loadMQTelemetryMaps(workdir)
+	verdictsByTask, verdictsBySHA := loadCriticTelemetryMaps(workdir)
+	if len(mqByPR) == 0 && len(mqByBranch) == 0 && len(verdictsByTask) == 0 && len(verdictsBySHA) == 0 {
+		return prs
+	}
+	out := append([]gh.PRItem(nil), prs...)
+	for i := range out {
+		pr := &out[i]
+		var taskID string
+		if item, ok := matchPRToMQItem(*pr, mqByPR, mqByBranch); ok {
+			pr.MQBadge = mqStateBadges[item.State]
+			taskID = item.TaskID
+		}
+		if taskID == "" {
+			if m := bsqTaskTrailerRe.FindStringSubmatch(pr.Body); len(m) == 2 {
+				taskID = strings.TrimSpace(m[1])
+			}
+		}
+		if verdict, ok := matchPRToCriticVerdict(*pr, taskID, verdictsByTask, verdictsBySHA); ok {
+			pr.CriticBadge = formatCriticBadge(verdict, pr.HeadRefOid)
+		}
+	}
+	return out
+}
+
+func loadMQTelemetryMaps(workdir string) (map[int]gate.MQItem, map[string]gate.MQItem) {
+	byPR := make(map[int]gate.MQItem)
+	byBranch := make(map[string]gate.MQItem)
+	if _, err := os.Stat(gate.MQStorePath(workdir)); err != nil {
+		return byPR, byBranch
+	}
+	store, err := gate.LoadMQStore(workdir)
+	if err != nil {
+		return byPR, byBranch
+	}
+	for _, item := range store.Items {
+		if item.PRNumber > 0 {
+			if prev, exists := byPR[item.PRNumber]; !exists || item.UpdatedAt.After(prev.UpdatedAt) {
+				byPR[item.PRNumber] = item
+			}
+		}
+		if b := strings.TrimSpace(item.Branch); b != "" {
+			if prev, exists := byBranch[b]; !exists || item.UpdatedAt.After(prev.UpdatedAt) {
+				byBranch[b] = item
+			}
+		}
+	}
+	return byPR, byBranch
+}
+
+func loadCriticTelemetryMaps(workdir string) (map[string]gate.CriticVerdict, map[string]gate.CriticVerdict) {
+	byTask := make(map[string]gate.CriticVerdict)
+	bySHA := make(map[string]gate.CriticVerdict)
+	verdictsDir := bsq.ResolveRepoStatePath(workdir, "verdicts")
+	entries, err := os.ReadDir(verdictsDir)
+	if err != nil {
+		return byTask, bySHA
+	}
+	isNewer := func(cand, cur gate.CriticVerdict) bool {
+		if cand.Attempt != cur.Attempt {
+			return cand.Attempt > cur.Attempt
+		}
+		return cand.CreatedAt.After(cur.CreatedAt)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(verdictsDir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		var v gate.CriticVerdict
+		if json.Unmarshal(raw, &v) != nil || v.TaskID == "" || (v.Verdict != gate.VerdictPass && v.Verdict != gate.VerdictFail) {
+			continue
+		}
+		if prev, ok := byTask[v.TaskID]; !ok || isNewer(v, prev) {
+			byTask[v.TaskID] = v
+		}
+		if sha := strings.ToLower(strings.TrimSpace(v.HeadSHA)); sha != "" {
+			if prev, ok := bySHA[sha]; !ok || isNewer(v, prev) {
+				bySHA[sha] = v
+			}
+		}
+	}
+	return byTask, bySHA
+}
+
+func matchPRToMQItem(pr gh.PRItem, byPR map[int]gate.MQItem, byBranch map[string]gate.MQItem) (gate.MQItem, bool) {
+	if pr.Number > 0 {
+		if item, ok := byPR[pr.Number]; ok {
+			return item, true
+		}
+	}
+	if b := strings.TrimSpace(pr.HeadRefName); b != "" {
+		if item, ok := byBranch[b]; ok {
+			return item, true
+		}
+	}
+	return gate.MQItem{}, false
+}
+
+func matchPRToCriticVerdict(pr gh.PRItem, taskID string, byTask, bySHA map[string]gate.CriticVerdict) (gate.CriticVerdict, bool) {
+	if taskID != "" {
+		if v, ok := byTask[taskID]; ok {
+			return v, true
+		}
+	}
+	if sha := strings.ToLower(strings.TrimSpace(pr.HeadRefOid)); sha != "" {
+		if v, ok := bySHA[sha]; ok {
+			return v, true
+		}
+	}
+	if pr.Number > 0 {
+		if v, ok := byTask[fmt.Sprintf("pr-%d", pr.Number)]; ok {
+			return v, true
+		}
+	}
+	if b := strings.TrimSpace(pr.HeadRefName); b != "" {
+		if v, ok := byTask[b]; ok {
+			return v, true
+		}
+		if v, ok := byTask[bsq.SanitiseToken(b)]; ok {
+			return v, true
+		}
+	}
+	return gate.CriticVerdict{}, false
+}
+
+func formatCriticBadge(v gate.CriticVerdict, headRefOid string) string {
+	prSHA, vSHA := strings.TrimSpace(headRefOid), strings.TrimSpace(v.HeadSHA)
+	if prSHA != "" && vSHA != "" && !strings.EqualFold(prSHA, vSHA) {
+		return "CRITIC:STALE"
+	}
+	switch v.Verdict {
+	case gate.VerdictPass:
+		return "CRITIC:PASS"
+	case gate.VerdictFail:
+		return "CRITIC:FAIL"
+	default:
+		return ""
+	}
+}
+
+var mqStateBadges = map[gate.MQState]string{
+	gate.MQStateQueued:      "MQ:QUEUED",
+	gate.MQStatePrecheck:    "MQ:PRECHECK",
+	gate.MQStateBatchVerify: "MQ:BATCH",
+	gate.MQStateBisecting:   "MQ:BISECT",
+	gate.MQStateLanding:     "MQ:LANDING",
+	gate.MQStateEjected:     "MQ:EJECTED",
+	gate.MQStateMerged:      "MQ:MERGED",
+}
+
+var badgeANSIWrap = map[string]string{
+	"CRITIC:PASS":  "\033[32m",
+	"CRITIC:FAIL":  "\033[31m",
+	"MQ:EJECTED":   "\033[31m",
+	"CRITIC:STALE": "\033[33m",
+	"MQ:BISECT":    "\033[33m",
+	"MQ:MERGED":    "\033[35m",
+	"MQ:QUEUED":    "\033[36m",
+	"MQ:PRECHECK":  "\033[36m",
+	"MQ:BATCH":     "\033[36m",
+	"MQ:LANDING":   "\033[36m",
+}
+
+func colourBadge(badge, text string) string {
+	if prefix, ok := badgeANSIWrap[badge]; ok {
+		return prefix + text + "\033[0m"
+	}
+	return text
+}
+
+func formatPRBadgesForWidth(pr gh.PRItem, avail int) (badgePlain, badgeANSI string) {
+	var parts, ansiParts []string
+	for _, b := range []string{pr.CriticBadge, pr.MQBadge} {
+		if b != "" {
+			parts = append(parts, b)
+			ansiParts = append(ansiParts, colourBadge(b, b))
+		}
+	}
+	if len(parts) == 0 {
+		return "", ""
+	}
+	if full := strings.Join(parts, " "); avail-(2+len([]rune(full))) >= 16 {
+		return full, strings.Join(ansiParts, " ")
+	}
+	var compactParts, compactANSI []string
+	for _, p := range parts {
+		cp := strings.NewReplacer("CRITIC:", "C:", "MQ:", "M:").Replace(p)
+		compactParts = append(compactParts, cp)
+		compactANSI = append(compactANSI, colourBadge(p, cp))
+	}
+	if compact := strings.Join(compactParts, " "); avail-(2+len([]rune(compact))) >= 12 {
+		return compact, strings.Join(compactANSI, " ")
+	}
+	return "", ""
+}
+
+func isRecentlyMerged(pr gh.PRItem, now time.Time) bool {
+	return strings.EqualFold(pr.State, "MERGED") && !pr.MergedAt.IsZero() && now.Sub(pr.MergedAt) <= mergedPRRetention
+}
+
+// RenderPRBoard formats the PR board with OSC 8 hyperlinks and total open PR count.
+func RenderPRBoard(results []RepoPRs, now time.Time) string {
+	return RenderPRBoardWithWidth(results, now, 100)
+}
+
+// RenderPRBoardWithWidth formats the PR board constrained to width terminal columns
+// so each PR row fits on a single line without wrapping.
+func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string {
+	if width <= 0 {
+		width = 80
+	}
+	total := 0
+	var rateLimitReset time.Time
+	for _, r := range results {
+		if !r.RateLimitResetAt.IsZero() && (rateLimitReset.IsZero() || r.RateLimitResetAt.After(rateLimitReset)) {
+			rateLimitReset = r.RateLimitResetAt
+		}
+		if r.Err != "" && len(r.PRs) == 0 {
+			continue
+		}
+		for _, pr := range r.PRs {
+			if !strings.EqualFold(pr.State, "MERGED") {
+				total++
+			}
+		}
+	}
+
+	var b strings.Builder
+	renderBoardHeader(&b, fmt.Sprintf("OPEN PULL REQUESTS (%d)", total), now, width, rateLimitReset)
+	if len(results) == 0 {
+		b.WriteString(trunc("No repo configured. Pass owner/repo args or set BSQ_REPOS.", width) + "\n")
+		return b.String()
+	}
+
+	for _, r := range results {
+		if renderRepoSectionStatus(&b, r.Repo, r.Err, r.RateLimitResetAt, len(r.PRs) == 0, width) {
+			continue
+		}
+		var visible []gh.PRItem
+		for _, pr := range r.PRs {
+			if !strings.EqualFold(pr.State, "MERGED") || isRecentlyMerged(pr, now) {
+				visible = append(visible, pr)
+			}
+		}
+		if len(visible) == 0 {
+			b.WriteString("  No open pull requests.\n")
+			continue
+		}
+		for _, pr := range visible {
+			idText := fmt.Sprintf("#%d", pr.Number)
+			idRunes := len([]rune(idText))
+			idWidth := max(6, idRunes)
+			idCell := osc8(pr.URL, idText) + strings.Repeat(" ", idWidth-idRunes)
+
+			if strings.EqualFold(pr.State, "MERGED") {
+				ago := shortAgo(now, pr.MergedAt)
+				approval := MergeApprovalLabel(pr)
+				fixed := 2 + idWidth + 2 + 2 + 2 + len("MERGED") + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+				if width-fixed < 16 && len([]rune(approval)) > 8 {
+					approval = trunc(approval, max(8, width-(fixed-len([]rune(approval))+16)))
+					fixed = 2 + idWidth + 2 + 2 + 2 + len("MERGED") + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+				}
+				titleW, branchW := fitPRTitleAndBranch(width - fixed)
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  \033[35m%%s\033[0m  %%s  \033[90m(%%s)\033[0m\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), "MERGED", ago, approval)
+				continue
+			}
+
+			status := pr.ReviewDecision
+			if status == "" {
+				if pr.IsDraft {
+					status = "DRAFT"
+				} else {
+					status = "OPEN"
+				}
+			}
+			status = trunc(status, 10)
+			ago := shortAgo(now, pr.UpdatedAt)
+			fixed := 2 + idWidth + 2 + 2 + 2 + 10 + 2 + len([]rune(ago))
+			badgePlain, badgeANSI := formatPRBadgesForWidth(pr, width-fixed)
+			if badgePlain != "" {
+				fixed += 2 + len([]rune(badgePlain))
+			}
+			titleW, branchW := fitPRTitleAndBranch(width - fixed)
+			if badgeANSI != "" {
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s  %%s\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), status, badgeANSI, ago)
+			} else {
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), status, ago)
+			}
+		}
+	}
+	return b.String()
+}
+
+func renderBoardHeader(b *strings.Builder, titlePlain string, now time.Time, width int, rateLimitReset time.Time) {
+	hintPlain := "  (Cmd+Click #ID • press r to refresh)"
+	timePlain := fmt.Sprintf("  •  %s", now.Format("15:04:05"))
+	switch {
+	case len([]rune(titlePlain))+len([]rune(hintPlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m\033[90m%s\033[0m%s\n", titlePlain, hintPlain, timePlain)
+	case len([]rune(titlePlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m%s\n", titlePlain, timePlain)
+	default:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
+	}
+	b.WriteString("\033[90m" + strings.Repeat("─", min(width, 100)) + "\033[0m\n")
+	if !rateLimitReset.IsZero() {
+		fmt.Fprintf(b, "\033[33m%s\033[0m\n", trunc(gh.FormatRateLimitStatus(rateLimitReset), width))
+	}
+}
+
+func renderRepoSectionStatus(b *strings.Builder, repo, errMsg string, rateLimitReset time.Time, noItems bool, width int) bool {
+	fmt.Fprintf(b, "\n\033[1m[%s]\033[0m\n", trunc(repo, max(1, width-2)))
+	if errMsg != "" && noItems {
+		if !rateLimitReset.IsZero() {
+			fmt.Fprintf(b, "  \033[33m%s\033[0m\n", trunc(gh.FormatRateLimitStatus(rateLimitReset), max(1, width-2)))
+		} else {
+			fmt.Fprintf(b, "  \033[31mError:\033[0m %s\n", trunc(errMsg, max(1, width-9)))
+		}
+		return true
+	}
+	return false
+}
+
+func fitPRTitleAndBranch(avail int) (titleW, branchW int) {
+	if avail <= 8 {
+		return max(1, avail/2), max(1, avail-avail/2)
+	}
+	branchW = min(18, max(8, avail/3))
+	titleW = min(42, avail-branchW)
+	if titleW < 8 {
+		titleW = max(4, avail/2)
+		branchW = max(4, avail-titleW)
+	}
+	return titleW, branchW
+}
+
+func detectBoardSize() (width, height int) {
+	width, height = 80, 24
+	if info, err := os.Stdout.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
+		cmd := exec.Command("stty", "size")
+		cmd.Stdin = os.Stdout
+		if out, err := cmd.Output(); err == nil {
+			if fields := strings.Fields(string(out)); len(fields) == 2 {
+				if rows, err := strconv.Atoi(fields[0]); err == nil && rows >= 6 {
+					height = rows
+				}
+				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
+					width = cols
+				}
+				return width, height
+			}
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("COLUMNS")); v != "" {
+		if cols, err := strconv.Atoi(v); err == nil && cols >= 20 {
+			width = cols
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LINES")); v != "" {
+		if rows, err := strconv.Atoi(v); err == nil && rows >= 6 {
+			height = rows
+		}
+	}
+	return width, height
+}
+
+func runRepoBoardLoop[Item any, Res any](
+	repos []string,
+	detectRepos func() []string,
+	dedupeRepos bool,
+	interval, defaultInterval time.Duration,
+	once bool,
+	out io.Writer,
+	fetch func(ctx context.Context, repo string) ([]Item, error),
+	enrich func([]Item) []Item,
+	makeRes func(repo string, items []Item, errMsg string, rlReset time.Time) Res,
+	render func([]Res, time.Time, int) string,
+) {
+	if interval <= 0 {
+		interval = defaultInterval
+	}
+	if !once {
+		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
+		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
+	}
+
+	lastItems := make(map[string][]Item)
+	renderOnce := func(force bool) {
+		currentRepos := repos
+		if len(currentRepos) == 0 && detectRepos != nil {
+			currentRepos = detectRepos()
+		}
+		if dedupeRepos {
+			currentRepos = bsq.DeduplicateRepoList(currentRepos)
+		}
+		ctx := context.Background()
+		if force {
+			ctx = gh.WithGHForceRefresh(ctx)
+		}
+		var results []Res
+		for _, repo := range currentRepos {
+			items, err := fetch(ctx, repo)
+			if err == nil {
+				if enrich != nil {
+					items = enrich(items)
+				}
+				lastItems[repo] = items
+			}
+			var rlReset time.Time
+			if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
+				rlReset = st.ResetAt
+			}
+			var errMsg string
+			if err != nil {
+				var isRLErr bool
+				if rlErr, ok := gh.IsGHRateLimitError(err); ok {
+					rlReset = rlErr.ResetAt
+					isRLErr = true
+				}
+				if prev, ok := lastItems[repo]; ok && len(prev) > 0 && (!rlReset.IsZero() || isRLErr) {
+					items = prev
+				} else {
+					errMsg = err.Error()
+				}
+			}
+			results = append(results, makeRes(repo, items, errMsg, rlReset))
+		}
+		if !once {
+			_, _ = fmt.Fprint(out, "\033[H\033[2J")
+		}
+		width, _ := detectBoardSize()
+		_, _ = fmt.Fprint(out, render(results, time.Now(), width))
+	}
+
+	renderOnce(false)
+	if once {
+		return
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	keyCh := startKeyReader()
+	timer := time.NewTimer(gh.JitteredInterval(interval, 0.15))
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-sigCh:
+			return
+		case k := <-keyCh:
+			if k == 'r' || k == 'R' {
+				renderOnce(true)
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(gh.JitteredInterval(interval, 0.15))
+			}
+		case <-timer.C:
+			renderOnce(false)
+			timer.Reset(gh.JitteredInterval(interval, 0.15))
+		}
+	}
+}
+
+// RunPRBoard runs the live PR dashboard loop (or once if once=true).
+// If repos is empty and detectRepos is non-nil, it re-probes on each refresh
+// so greenfield repos appear automatically once a GitHub remote is configured.
+func RunPRBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
+	workdir, _ := os.Getwd()
+	runRepoBoardLoop(
+		repos, detectRepos, false, interval, bsq.DefaultPRsPoll, once, out,
+		func(ctx context.Context, repo string) ([]gh.PRItem, error) {
+			if fetcher == nil {
+				return defaultPRFetcherWithContext(ctx, repo)
+			}
+			return fetcher(repo)
+		},
+		func(prs []gh.PRItem) []gh.PRItem { return EnrichPRsWithTelemetry(workdir, prs) },
+		func(repo string, items []gh.PRItem, errMsg string, rlReset time.Time) RepoPRs {
+			return RepoPRs{Repo: repo, PRs: items, Err: errMsg, RateLimitResetAt: rlReset}
+		},
+		RenderPRBoardWithWidth,
+	)
+}
+
+func osc8(url, text string) string {
+	if url == "" {
+		return text
+	}
+	return fmt.Sprintf("\033]8;;%s\033\\%s\033]8;;\033\\", url, text)
+}
+
+func trunc(s string, maxLen int) string {
+	r := []rune(s)
+	if len(r) <= maxLen {
+		return s
+	}
+	if maxLen <= 1 {
+		return string(r[:maxLen])
+	}
+	return string(r[:maxLen-1]) + "…"
+}
+
+func shortAgo(now, then time.Time) string {
+	if then.IsZero() {
+		return "—"
+	}
+	d := max(0, now.Sub(then))
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	}
+}
+
+// startKeyReader reads single keypresses on stdin without blocking the main loop.
+// If stdin is not a terminal (EOF), it simply exits quietly.
+func startKeyReader() <-chan byte {
+	ch := make(chan byte, 4)
+	go func() {
+		buf := make([]byte, 1)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil || n == 0 {
+				return
+			}
+			select {
+			case ch <- buf[0]:
+			default:
+			}
+		}
+	}()
+	return ch
+}

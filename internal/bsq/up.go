@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
-	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 

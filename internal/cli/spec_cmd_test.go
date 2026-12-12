@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/spec"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
 func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {

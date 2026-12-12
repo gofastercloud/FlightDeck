@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"io"
 	"os"
 	"sort"
 	"strings"
 	"time"
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // DerivePMSessionName computes BS-PM-<project> when explicit is empty.
@@ -216,7 +216,7 @@ func CheckMixedRepoVisibility(ctx context.Context, repos []string, fetcher RepoV
 	if fetcher == nil {
 		fetcher = DefaultRepoVisibilityFetcher(".")
 	}
-	unique := deduplicateRepoList(repos)
+	unique := DeduplicateRepoList(repos)
 	sort.Strings(unique)
 
 	var report MixedVisibilityReport

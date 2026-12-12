@@ -287,7 +287,7 @@ func TestPortLeaseHeartbeatAndEnvFormatting(t *testing.T) {
 
 	exports := FormatClaudeEnvExports(map[string]string{
 		"BSQ_PORT_BASE": "24000",
-		"QUOTED_VAL":           "a'b",
+		"QUOTED_VAL":    "a'b",
 	})
 	wantExports := "export BSQ_PORT_BASE='24000'\nexport QUOTED_VAL='a'\\''b'\n"
 	if exports != wantExports {

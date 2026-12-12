@@ -55,7 +55,7 @@ threats:
     anchors:
       - internal/policy/policy.go:244-260
       - internal/policy/policy.go:524-573
-      - internal/bsq/hook.go:871-958
+      - internal/hook/hook.go:871-958
     description: >
       An agent executing shell commands via Bash could attempt command
       substitution, eval, variable indirection, or mutator commands (cp, mv,
@@ -86,8 +86,8 @@ threats:
     mitre_atlas:
       - AML.T0048
     anchors:
-      - internal/bsq/critic.go:595-667
-      - internal/bsq/critic.go:705-715
+      - internal/gate/critic.go:595-667
+      - internal/gate/critic.go:705-715
       - internal/policy/policy.go:185-203
     description: >
       A builder could attempt to self-approve its own PR, weaken tests to pass
@@ -97,9 +97,9 @@ threats:
       EvaluatePolicy denies repo writes for Critic, CTO, CoS, and PM roles
       (internal/policy/policy.go:185-203), and BuildAgyCriticCommand /
       BuildClaudeCriticCommand run Critics in isolated read-only mode with
-      BSQ_ROLE=critic (internal/bsq/critic.go:595-667).
+      BSQ_ROLE=critic (internal/gate/critic.go:595-667).
       VerifyVerdictFreshness binds every CriticVerdict to the exact base/head
-      DiffSHA (internal/bsq/critic.go:705-715).
+      DiffSHA (internal/gate/critic.go:705-715).
     residual_risk: Low
 
   - id: TM-GOV-004
@@ -118,8 +118,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/mq.go:866-896
-      - internal/bsq/verify_land.go:115-200
+      - internal/gate/mq.go:866-896
+      - internal/gate/verify_land.go:115-200
     description: >
       Between Critic/CI verification and final merge execution, a compromised
       actor or race condition could push an unreviewed commit to the PR head
@@ -127,7 +127,7 @@ threats:
     mitigation: >
       BuildGHMergeArgs enforces --match-head-commit with the verified HeadSHA on
       every gh pr merge invocation and omits --delete-branch so worktrees remain
-      consistent (internal/bsq/mq.go:866-886). RunVerifyAndLand tracks
+      consistent (internal/gate/mq.go:866-886). RunVerifyAndLand tracks
       PR head SHA and bounce attempts end-to-end
-      (internal/bsq/verify_land.go:115).
+      (internal/gate/verify_land.go:115).
     residual_risk: Low

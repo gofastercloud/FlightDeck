@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
 func runCriticCmd(args []string, stdout, stderr io.Writer) int {
@@ -73,11 +74,11 @@ func runCriticRecordCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	res, err := bsq.RecordCriticVerdict(bsq.RecordCriticVerdictOptions{
+	res, err := gate.RecordCriticVerdict(gate.RecordCriticVerdictOptions{
 		Workdir: strings.TrimSpace(*workdirFlag),
 		PR:      *prFlag,
 		TaskID:  strings.TrimSpace(*taskIDFlag),
-		Verdict: bsq.CriticVerdictStatus(strings.ToUpper(strings.TrimSpace(*verdictFlag))),
+		Verdict: gate.CriticVerdictStatus(strings.ToUpper(strings.TrimSpace(*verdictFlag))),
 		Bounces: *bouncesFlag,
 		Summary: strings.TrimSpace(*summaryFlag),
 		Model:   strings.TrimSpace(*modelFlag),

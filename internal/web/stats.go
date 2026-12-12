@@ -9,17 +9,18 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 // StatsProvider supplies aggregated delivery, quality, and token metrics for
 // GET /api/stats and GET /api/v1/stats.
 type StatsProvider interface {
-	Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error)
+	Collect(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error)
 }
 
 type cachedWebStatsEntry struct {
 	fetchedAt time.Time
-	report    bsq.StatsReport
+	report    report.StatsReport
 }
 
 type statsReportCache struct {
@@ -35,7 +36,7 @@ func newStatsReportCache() *statsReportCache {
 
 var defaultWebStatsCache = newStatsReportCache()
 
-func webStatsCacheKey(opts bsq.StatsOptions) string {
+func webStatsCacheKey(opts report.StatsOptions) string {
 	return fmt.Sprintf("%s|%s|%s|%s|%s",
 		strings.ToLower(strings.TrimSpace(string(opts.Scope))),
 		strings.TrimSpace(opts.Project),
@@ -45,7 +46,7 @@ func webStatsCacheKey(opts bsq.StatsOptions) string {
 	)
 }
 
-func cloneStatsReport(r bsq.StatsReport) bsq.StatsReport {
+func cloneStatsReport(r report.StatsReport) report.StatsReport {
 	out := r
 	if r.Repos != nil {
 		out.Repos = append([]string(nil), r.Repos...)
@@ -54,11 +55,11 @@ func cloneStatsReport(r bsq.StatsReport) bsq.StatsReport {
 		out.Warnings = append([]string(nil), r.Warnings...)
 	}
 	if r.Rollups != nil {
-		out.Rollups = make([]bsq.StatsRollupRow, len(r.Rollups))
+		out.Rollups = make([]report.StatsRollupRow, len(r.Rollups))
 		copy(out.Rollups, r.Rollups)
 		for i := range out.Rollups {
 			if r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics != nil {
-				m := make(map[string]bsq.ToolDiagCount, len(r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics))
+				m := make(map[string]report.ToolDiagCount, len(r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics))
 				for k, v := range r.Rollups[i].Metrics.CodeQuality.ToolDiagnostics {
 					m[k] = v
 				}
@@ -67,7 +68,7 @@ func cloneStatsReport(r bsq.StatsReport) bsq.StatsReport {
 		}
 	}
 	if r.Totals.CodeQuality.ToolDiagnostics != nil {
-		m := make(map[string]bsq.ToolDiagCount, len(r.Totals.CodeQuality.ToolDiagnostics))
+		m := make(map[string]report.ToolDiagCount, len(r.Totals.CodeQuality.ToolDiagnostics))
 		for k, v := range r.Totals.CodeQuality.ToolDiagnostics {
 			m[k] = v
 		}
@@ -76,24 +77,24 @@ func cloneStatsReport(r bsq.StatsReport) bsq.StatsReport {
 	return out
 }
 
-// DefaultStatsProvider delegates to bsq.CollectStats with a short-TTL
+// DefaultStatsProvider delegates to report.CollectStats with a short-TTL
 // in-memory response cache so warm /api/stats requests return in <1ms.
 type DefaultStatsProvider struct {
 	cache   *statsReportCache
 	ttl     time.Duration
 	now     func() time.Time
-	collect func(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error)
+	collect func(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error)
 }
 
 // Collect implements StatsProvider.
-func (p DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions) (bsq.StatsReport, error) {
+func (p DefaultStatsProvider) Collect(ctx context.Context, opts report.StatsOptions) (report.StatsReport, error) {
 	cache := p.cache
 	if cache == nil {
 		cache = defaultWebStatsCache
 	}
 	ttl := p.ttl
 	if ttl <= 0 {
-		ttl = bsq.DefaultStatsRollupTTL
+		ttl = report.DefaultStatsRollupTTL
 	}
 	nowFn := p.now
 	if nowFn == nil {
@@ -101,8 +102,8 @@ func (p DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions
 	}
 	collectFn := p.collect
 	if collectFn == nil {
-		collectFn = func(c context.Context, o bsq.StatsOptions) (bsq.StatsReport, error) {
-			return bsq.CollectStats(c, o, nil)
+		collectFn = func(c context.Context, o report.StatsOptions) (report.StatsReport, error) {
+			return report.CollectStats(c, o, nil)
 		}
 	}
 
@@ -120,19 +121,19 @@ func (p DefaultStatsProvider) Collect(ctx context.Context, opts bsq.StatsOptions
 		}
 	}
 
-	report, err := collectFn(ctx, opts)
+	rep, err := collectFn(ctx, opts)
 	if err != nil {
-		return bsq.StatsReport{}, err
+		return report.StatsReport{}, err
 	}
 
 	cache.mu.Lock()
 	cache.entries[key] = cachedWebStatsEntry{
 		fetchedAt: nowFn(),
-		report:    cloneStatsReport(report),
+		report:    cloneStatsReport(rep),
 	}
 	cache.mu.Unlock()
 
-	return report, nil
+	return rep, nil
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -140,9 +141,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	rawScope := strings.TrimSpace(q.Get("scope"))
 	if rawScope == "" {
-		rawScope = string(bsq.StatsScopeRepo)
+		rawScope = string(report.StatsScopeRepo)
 	}
-	scope, err := bsq.ParseStatsScope(rawScope)
+	scope, err := report.ParseStatsScope(rawScope)
 	if err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid scope: %v", err))
 		return
@@ -155,7 +156,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if rawSince == "" {
 		rawSince = "7d"
 	}
-	if _, _, err := bsq.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
+	if _, _, err := report.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid since: %v", err))
 		return
 	}
@@ -168,12 +169,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	workdir := ""
 	var fleetWarnings []string
 
-	if scope == bsq.StatsScopeProject && project == "" && s.fleet != nil {
+	if scope == report.StatsScopeProject && project == "" && s.fleet != nil {
 		rep := s.fleet.Discover(r.Context(), "")
 		project = autoDetectFleetProject(rep)
 		fleetWarnings = collectFleetUnreachableWarnings(rep)
 	}
-	if scope == bsq.StatsScopeRepo && repo == "" && s.fleet != nil {
+	if scope == report.StatsScopeRepo && repo == "" && s.fleet != nil {
 		if _, _, err := bsq.ResolveGitHubRepo("."); err != nil {
 			rep := s.fleet.Discover(r.Context(), project)
 			fleetWarnings = append(fleetWarnings, collectFleetUnreachableWarnings(rep)...)
@@ -181,7 +182,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 				project = autoDetectFleetProject(rep)
 			}
 			if project != "" && strings.TrimSpace(q.Get("scope")) == "" {
-				scope = bsq.StatsScopeProject
+				scope = report.StatsScopeProject
 			} else {
 				discoveredRepo, discoveredWD := autoDetectFleetRepoAndWorkdir(rep)
 				if discoveredRepo != "" {
@@ -194,14 +195,14 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if scope == bsq.StatsScopeProject && project == "" {
-		scope = bsq.StatsScopeRepo
+	if scope == report.StatsScopeProject && project == "" {
+		scope = report.StatsScopeRepo
 		fleetWarnings = append(fleetWarnings, "No active project detected; showing local repository telemetry.")
 	}
 
 	noCache := strings.TrimSpace(q.Get("nocache")) == "1" || strings.TrimSpace(q.Get("no_cache")) == "1"
 
-	report, err := s.stats.Collect(r.Context(), bsq.StatsOptions{
+	report, err := s.stats.Collect(r.Context(), report.StatsOptions{
 		Scope:   scope,
 		Project: project,
 		Repo:    repo,

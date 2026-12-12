@@ -11,7 +11,7 @@ This document defines the immutable engineering principles governing `gofastercl
 - **Rationale:** Every coordination, verification, and mobile-approval capability must operate cleanly over loopback, local Unix sockets, SSH/Rex RPC, or a private tailnet without requiring external control planes.
 
 ## 3. Two-Tier Swarm and Blind Critics
-- **Principle:** Orchestration follows a strict two-tier management hierarchy (Chief of Staff → CTO → ephemeral Builders), paired with zero-context Blind Critics (`internal/bsq/critic.go:30-45`) and a serialised bisecting Merge Queue (`internal/bsq/mq.go:24-35`).
+- **Principle:** Orchestration follows a strict two-tier management hierarchy (Chief of Staff → CTO → ephemeral Builders), paired with zero-context Blind Critics (`internal/gate/critic.go:30-45`) and a serialised bisecting Merge Queue (`internal/gate/mq.go:24-35`).
 - **Rationale:** Separating synthesis (Builder) from verification (Blind Critic) prevents context rot and self-grading bias, while bounded worktree PRs keep reviews deterministic.
 
 ## 4. Mechanical Borders and Fail-Closed Grants

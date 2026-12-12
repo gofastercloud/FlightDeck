@@ -18,10 +18,10 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/critic.go:1148-1160
-      - internal/bsq/critic.go:618-658
+      - internal/gate/critic.go:1121-1142
+      - internal/gate/critic.go:618-658
     description: >
-      Agents and RunCritic (internal/bsq/critic.go:1148-1160) ingest untrusted
+      Agents and RunCritic (internal/gate/critic.go:1121-1142) ingest untrusted
       repository files, PR diffs, and issue comments. Adversarial instructions
       embedded in diffs or comments can attempt to hijack the agent's objective
       or trick it into issuing out-of-scope tool calls.
@@ -30,7 +30,7 @@ threats:
       (internal/policy/policy.go:34-60) in-process via PreToolUse hooks and
       auto-deny out-of-scope actions without forwarding to a human. Run Critics
       in read-only plan mode with disallowed write tools
-      (internal/bsq/critic.go:618-658).
+      (internal/gate/critic.go:618-658).
     residual_risk: Medium
 
   - id: TM-ACP-004
@@ -57,7 +57,7 @@ threats:
       and recovery briefings.
     mitigation: >
       Bound Critic turns with --max-turns 12 and --print-timeout
-      (internal/bsq/critic.go:622, 659), and protect ledger writes with
+      (internal/gate/critic.go:622, 659), and protect ledger writes with
       advisory flock plus per-envelope CRC32C verification and crash-safe tail
       repair in Store.Append and scanAndRepairLocked
       (internal/ledger/store.go:113, 389).

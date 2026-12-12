@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
-	"github.com/gofastercloud/bordersquirrel/internal/roles"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
 
 // FleetRunner abstracts Rex CLI calls for cross-host fleet discovery and send.
@@ -1087,7 +1087,7 @@ func parseTestsProgramStatusInfo(raw []byte) (status, detail string, lastRun *ti
 			}
 		}
 		if status == "FAIL" && detail == "" {
-			detail = summariseFailingPackages(rec.Msg)
+			detail = SummariseFailingPackages(rec.Msg)
 		}
 		return status, detail, lastRun
 	}

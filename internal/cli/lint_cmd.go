@@ -10,10 +10,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
-type linterSuiteRunner func(context.Context, bsq.LinterRunOptions) (bsq.LinterSuiteResult, error)
+type linterSuiteRunner func(context.Context, gate.LinterRunOptions) (gate.LinterSuiteResult, error)
 
 func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunner) int {
 	if stdout == nil {
@@ -23,7 +23,7 @@ func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunne
 		stderr = os.Stderr
 	}
 	if runner == nil {
-		runner = bsq.RunLinters
+		runner = gate.RunLinters
 	}
 
 	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
@@ -40,7 +40,7 @@ func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunne
 		return 2
 	}
 
-	opts := bsq.LinterRunOptions{
+	opts := gate.LinterRunOptions{
 		Workdir:     strings.TrimSpace(*workdirFlag),
 		OrgPackDir:  strings.TrimSpace(*orgPackFlag),
 		ChangedOnly: *changedOnlyFlag,
@@ -71,7 +71,7 @@ func runLintCmd(args []string, stdout, stderr io.Writer, runner linterSuiteRunne
 	return 0
 }
 
-func renderLintSummary(w io.Writer, res bsq.LinterSuiteResult) {
+func renderLintSummary(w io.Writer, res gate.LinterSuiteResult) {
 	for _, r := range res.Results {
 		status := "PASS"
 		detail := r.Summary
@@ -79,7 +79,7 @@ func renderLintSummary(w io.Writer, res bsq.LinterSuiteResult) {
 		case r.Skipped:
 			status = "SKIP"
 			detail = r.SkipReason
-		case !r.Passed && r.Severity == bsq.SeverityBlocking:
+		case !r.Passed && r.Severity == gate.SeverityBlocking:
 			status = "FAIL"
 		case !r.Passed:
 			status = "WARN"

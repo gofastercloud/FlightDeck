@@ -7,6 +7,14 @@ import (
 	"time"
 )
 
+func testEnvMap(vals map[string]string) func(string) string {
+	return func(key string) string { return vals[key] }
+}
+
+func testEnvLookup(m map[string]string) func(string) string {
+	return func(key string) string { return m[key] }
+}
+
 func TestReadRepoEnvKey(t *testing.T) {
 	if got := ReadRepoEnvKey("", "FOO"); got != "" {
 		t.Fatalf("empty workdir: got %q, want empty", got)
@@ -714,12 +722,6 @@ func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
 	// Fresh repo defaults to .bsq.
 	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".bsq"); got != want {
 		t.Fatalf("fresh ResolveLedgerDir = %q, want %q", got, want)
-	}
-	if got, want := ContractPath(repo, "t-1"), filepath.Join(repo, ".bsq", "contracts", "t-1.json"); got != want {
-		t.Fatalf("fresh ContractPath = %q, want %q", got, want)
-	}
-	if got, want := VerdictPath(repo, "t-1", 1), filepath.Join(repo, ".bsq", "verdicts", "t-1-attempt-1.json"); got != want {
-		t.Fatalf("fresh VerdictPath = %q, want %q", got, want)
 	}
 	if got, want := BriefingPath(repo, "agents"), filepath.Join(repo, ".bsq", "reset-briefing-agents.md"); got != want {
 		t.Fatalf("fresh BriefingPath = %q, want %q", got, want)

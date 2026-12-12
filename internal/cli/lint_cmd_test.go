@@ -7,20 +7,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gate"
 )
 
 func TestRunLintCmd_HumanAndJSONModes(t *testing.T) {
 	t.Run("passes with exit 0 and forwards flags", func(t *testing.T) {
-		var gotOpts bsq.LinterRunOptions
+		var gotOpts gate.LinterRunOptions
 		var stdout, stderr bytes.Buffer
-		code := runLintCmd([]string{"--workdir", "/tmp/repo", "--org-pack", "/tmp/org", "--changed-only", "--skip-builtin"}, &stdout, &stderr, func(_ context.Context, opts bsq.LinterRunOptions) (bsq.LinterSuiteResult, error) {
+		code := runLintCmd([]string{"--workdir", "/tmp/repo", "--org-pack", "/tmp/org", "--changed-only", "--skip-builtin"}, &stdout, &stderr, func(_ context.Context, opts gate.LinterRunOptions) (gate.LinterSuiteResult, error) {
 			gotOpts = opts
-			return bsq.LinterSuiteResult{
+			return gate.LinterSuiteResult{
 				Passed: true,
-				Results: []bsq.LinterResult{
-					{Name: "go-vet", Severity: bsq.SeverityBlocking, Passed: true, Summary: "ok"},
-					{Name: "ruff", Severity: bsq.SeverityBlocking, Passed: true, Skipped: true, SkipReason: "language/project not detected"},
+				Results: []gate.LinterResult{
+					{Name: "go-vet", Severity: gate.SeverityBlocking, Passed: true, Summary: "ok"},
+					{Name: "ruff", Severity: gate.SeverityBlocking, Passed: true, Skipped: true, SkipReason: "language/project not detected"},
 				},
 			}, nil
 		})
@@ -38,21 +38,21 @@ func TestRunLintCmd_HumanAndJSONModes(t *testing.T) {
 
 	t.Run("fails with exit 1 on blocking failure and supports --json", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		code := runLintCmd([]string{"--json"}, &stdout, &stderr, func(_ context.Context, _ bsq.LinterRunOptions) (bsq.LinterSuiteResult, error) {
-			return bsq.LinterSuiteResult{
+		code := runLintCmd([]string{"--json"}, &stdout, &stderr, func(_ context.Context, _ gate.LinterRunOptions) (gate.LinterSuiteResult, error) {
+			return gate.LinterSuiteResult{
 				Passed: false,
-				Results: []bsq.LinterResult{
-					{Name: "go-vet", Severity: bsq.SeverityBlocking, Passed: false, ExitCode: 1, Summary: "unreachable code"},
+				Results: []gate.LinterResult{
+					{Name: "go-vet", Severity: gate.SeverityBlocking, Passed: false, ExitCode: 1, Summary: "unreachable code"},
 				},
-				BlockingFindings: []bsq.BlockingFinding{
-					{Code: bsq.FindingLinterFailed, Severity: bsq.SeverityBlocking, File: "main.go", Line: 10, Message: "[go-vet] unreachable code"},
+				BlockingFindings: []gate.BlockingFinding{
+					{Code: gate.FindingLinterFailed, Severity: gate.SeverityBlocking, File: "main.go", Line: 10, Message: "[go-vet] unreachable code"},
 				},
 			}, nil
 		})
 		if code != 1 {
 			t.Fatalf("expected exit 1, got %d", code)
 		}
-		var parsed bsq.LinterSuiteResult
+		var parsed gate.LinterSuiteResult
 		if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
 			t.Fatalf("invalid json output: %v\n%s", err, stdout.String())
 		}

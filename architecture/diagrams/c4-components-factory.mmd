@@ -3,8 +3,8 @@ flowchart LR
   cto["CTO Worker (Architecture & Merge)"]
   builder["Builder Worker (workspace: share)"]
   grant["PreToolUse Grant Gate (internal/policy/policy.go)"]
-  critic["Zero-Context Critic (internal/bsq/critic.go)"]
-  mq["Bisecting Merge Queue (internal/bsq/mq.go)"]
+  critic["Zero-Context Critic (internal/gate/critic.go)"]
+  mq["Bisecting Merge Queue (internal/gate/mq.go)"]
   gh["GitHub PR (--match-head-commit)"]
 
   cos -->|"Epic Brief & Constraints"| cto

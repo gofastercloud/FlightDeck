@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
 const (
@@ -18,21 +19,21 @@ const (
 // SummaryProvider supplies executive status summaries for GET /api/summary and
 // GET /api/v1/summary.
 type SummaryProvider interface {
-	Collect(ctx context.Context, opts bsq.SummaryOptions) (bsq.SummaryReport, error)
+	Collect(ctx context.Context, opts report.SummaryOptions) (report.SummaryReport, error)
 }
 
-// DefaultSummaryProvider delegates to bsq.CollectSummary.
+// DefaultSummaryProvider delegates to report.CollectSummary.
 type DefaultSummaryProvider struct{}
 
 // Collect implements SummaryProvider.
-func (DefaultSummaryProvider) Collect(ctx context.Context, opts bsq.SummaryOptions) (bsq.SummaryReport, error) {
-	return bsq.CollectSummary(ctx, opts, bsq.SummaryDeps{})
+func (DefaultSummaryProvider) Collect(ctx context.Context, opts report.SummaryOptions) (report.SummaryReport, error) {
+	return report.CollectSummary(ctx, opts, report.SummaryDeps{})
 }
 
-// SummaryResponse extends bsq.SummaryReport with ready-to-paste plain text and
+// SummaryResponse extends report.SummaryReport with ready-to-paste plain text and
 // Markdown renderings for the PWA one-tap status update generator.
 type SummaryResponse struct {
-	bsq.SummaryReport
+	report.SummaryReport
 	Text     string `json:"text"`
 	Markdown string `json:"markdown"`
 }
@@ -66,7 +67,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	report, err := s.summary.Collect(r.Context(), bsq.SummaryOptions{
+	rep, err := s.summary.Collect(r.Context(), report.SummaryOptions{
 		Limit:   limit,
 		Project: project,
 		Repo:    repo,
@@ -77,16 +78,16 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := SummaryResponse{
-		SummaryReport: report,
-		Text:          bsq.FormatSummaryText(report),
-		Markdown:      formatSummaryMarkdown(report),
+		SummaryReport: rep,
+		Text:          report.FormatSummaryText(rep),
+		Markdown:      formatSummaryMarkdown(rep),
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func formatSummaryMarkdown(report bsq.SummaryReport) string {
+func formatSummaryMarkdown(report report.SummaryReport) string {
 	var b strings.Builder
 
 	multiRepo := report.Mode == "project" || len(report.Repos) > 1

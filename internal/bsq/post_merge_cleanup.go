@@ -232,11 +232,11 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 		if err := reapFn(wt.Path); err != nil {
 			return res, fmt.Errorf("reap port lease for %q: %w", wt.Path, err)
 		}
-		if _, err := runGitOutput(ctx, workdir, "worktree", "remove", wt.Path); err != nil {
+		if _, err := RunGitOutput(ctx, workdir, "worktree", "remove", wt.Path); err != nil {
 			return res, fmt.Errorf("git worktree remove %q: %w", wt.Path, err)
 		}
 		res.WorktreeRemoved = true
-		if _, err := runGitOutput(ctx, workdir, "worktree", "prune"); err != nil {
+		if _, err := RunGitOutput(ctx, workdir, "worktree", "prune"); err != nil {
 			return res, fmt.Errorf("git worktree prune: %w", err)
 		}
 		appendCleanupLedgerEventBestEffort(opts, ledger.EventWorktreeCleaned, CleanupLedgerPayload{
@@ -351,7 +351,7 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 }
 
 func listGitWorktrees(ctx context.Context, workdir string) ([]GitWorktreeInfo, error) {
-	out, err := runGitOutput(ctx, workdir, "worktree", "list", "--porcelain")
+	out, err := RunGitOutput(ctx, workdir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git worktree list --porcelain: %w", err)
 	}
@@ -359,7 +359,7 @@ func listGitWorktrees(ctx context.Context, workdir string) ([]GitWorktreeInfo, e
 }
 
 func isGitWorktreeDirty(ctx context.Context, worktreePath string) (bool, error) {
-	out, err := runGitOutput(ctx, worktreePath, "status", "--porcelain")
+	out, err := RunGitOutput(ctx, worktreePath, "status", "--porcelain")
 	if err != nil {
 		return true, fmt.Errorf("git status --porcelain in %q: %w", worktreePath, err)
 	}
@@ -384,7 +384,7 @@ func deleteMergedLocalBranch(ctx context.Context, workdir, branch, defaultBranch
 	if IsProtectedBranch(norm, defaultBranch) {
 		return fmt.Errorf("refusing to delete protected local branch %q", branch)
 	}
-	if _, err := runGitOutput(ctx, workdir, "branch", "-D", norm); err != nil {
+	if _, err := RunGitOutput(ctx, workdir, "branch", "-D", norm); err != nil {
 		return fmt.Errorf("git branch -D %s: %w", norm, err)
 	}
 	return nil
@@ -447,7 +447,7 @@ func appendCleanupLedgerEventBestEffort(opts PostMergeCleanupOptions, evType led
 	if ledgerDir == "" {
 		return
 	}
-	appendGateLedgerEventBestEffort(opts.Workdir, ledgerDir, 0o750, false, opts.Getenv, opts.Now, evType, opts.Session, opts.Pane, opts.TaskID, payload)
+	AppendGateLedgerEventBestEffort(opts.Workdir, ledgerDir, 0o750, false, opts.Getenv, opts.Now, evType, opts.Session, opts.Pane, opts.TaskID, payload)
 }
 
 // WorktreeLease binds a worktree path, holder, session, and branch to an HMAC-SHA256 signature.
@@ -649,7 +649,7 @@ func CountWorktreesAndBranches(repoDir string) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	out, err := runGitOutput(context.Background(), dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	out, err := RunGitOutput(context.Background(), dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
 	if err != nil {
 		return 0, 0, fmt.Errorf("git for-each-ref refs/heads: %w", err)
 	}
@@ -743,7 +743,7 @@ func listMergedLocalBranches(ctx context.Context, workdir, defaultBranch string)
 	if base == "" {
 		base = "HEAD"
 	}
-	out, err := runGitOutput(ctx, workdir, "branch", "--merged", base, "--format=%(refname:short)")
+	out, err := RunGitOutput(ctx, workdir, "branch", "--merged", base, "--format=%(refname:short)")
 	if err != nil {
 		return nil, fmt.Errorf("git branch --merged %s: %w", base, err)
 	}
