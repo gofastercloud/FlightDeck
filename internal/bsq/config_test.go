@@ -1033,26 +1033,6 @@ func TestResolveWatchConfig(t *testing.T) {
 	}
 }
 
-func TestResolveOrdersFile(t *testing.T) {
-	dir := t.TempDir()
-	nilEnv := func(string) string { return "" }
-
-	if got, want := ResolveOrdersFile("", dir, nilEnv), filepath.Join(dir, ".bsq", "orders.json"); got != want {
-		t.Fatalf("fresh ResolveOrdersFile = %q, want %q", got, want)
-	}
-
-	// Env var overrides repo state path and resolves relative paths against workdir.
-	env := testEnvMap(map[string]string{"BSQ_ORDERS_FILE": "custom/orders.json"})
-	if got, want := ResolveOrdersFile("", dir, env), filepath.Join(dir, "custom", "orders.json"); got != want {
-		t.Fatalf("env ResolveOrdersFile = %q, want %q", got, want)
-	}
-
-	// Explicit flag overrides env.
-	if got, want := ResolveOrdersFile("/abs/orders.json", dir, env), "/abs/orders.json"; got != want {
-		t.Fatalf("explicit ResolveOrdersFile = %q, want %q", got, want)
-	}
-}
-
 func TestResolveAcorn(t *testing.T) {
 	dir := t.TempDir()
 	nilEnv := func(string) string { return "" }

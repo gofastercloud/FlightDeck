@@ -35,20 +35,17 @@ When a change spans multiple repositories, BorderSquirrel introduces a **Pure `P
 
 ---
 
-## 3.3 Unattended `Watch` & `Orders` on `hobby-pi`
+## 3.3 Unattended `Watch` & Scheduled Automation on `hobby-pi`
 
-For always-on automation on a workstation or ARM64 `hobby-pi` node, `bsq watch` and `bsq orders` run headless ACP workers without requiring an interactive `Rex` session:
+For always-on automation on a workstation or ARM64 `hobby-pi` node, `bsq watch` runs headless ACP workers without requiring an interactive `Rex` session:
 
 ```bash
 bsq watch --repos owner/repo --interval 2m --label bsq:ready --max-concurrent 2
 bsq watch daemon install             # install launchd / systemd --user daemon
-bsq orders list                      # inspect built-in and .bsq/orders.json schedules
-bsq orders run --due                 # execute due recurring orders now
-bsq orders daemon install            # install launchd / systemd --user orders timer
 ```
 
 - **`bsq watch`:** Monitors GitHub `check_suite.failed`, PR review comments, and `bsq:ready` issues, dispatching headless ACP workers and `bsq verify-and-land`, and buzzing the `Tailscale PWA` only on green verified PRs or `K=3` escalations.
-- **`bsq orders`:** Runs declarative recurring maintenance schedules—built-in `dep-vuln-sweep`, `retro-summary`, and `stale-worktree-reap`, plus custom `.bsq/orders.json` entries—persisted in the `Run Ledger`.
+- **Scheduled Automation:** Use native OS timers (`systemd --user` or `launchd`) to invoke `bsq` CLI commands on a schedule; see [docs/guides/scheduled-automation.md](../docs/guides/scheduled-automation.md).
 - **Native GitHub App Auth (with `gh` CLI Fallback):** Unattended daemons can use `0600`-verified `github-app.env` and `github-app.pem` in `~/.config/bsq/` (`BSQ_GH_APP_CONFIG_DIR` / `$XDG_CONFIG_HOME/bsq`) for 1-hour cached installation tokens, or fall back automatically to local `gh` CLI credentials when unconfigured.
 
 ---

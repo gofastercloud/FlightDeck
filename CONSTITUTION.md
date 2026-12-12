@@ -18,7 +18,7 @@ BorderSquirrel is released under the **MIT licence** ([LICENSE](LICENSE)), **100
 Writing, verifying, and shipping great code is our primary mission.
 
 - The core coding loop (`CoS → CTO → Builders → Blind Critic → Merge Queue`) exists to turn clear requirements into small, race-tested, reviewed pull requests.
-- Everything else — domain Acorns (`--acorn`), scheduled orders (`bsq orders`), and the Tailscale approval PWA (`bsq web`) — is **strictly additive, opt-in, and invisible unless explicitly requested**. Omitting `--acorn` leaves the pure software factory completely untouched.
+- Everything else — domain Acorns (`--acorn`), scheduled OS timer runs ([docs/guides/scheduled-automation.md](docs/guides/scheduled-automation.md)), and the Tailscale approval PWA (`bsq web`) — is **strictly additive, opt-in, and invisible unless explicitly requested**. Omitting `--acorn` leaves the pure software factory completely untouched.
 
 ---
 

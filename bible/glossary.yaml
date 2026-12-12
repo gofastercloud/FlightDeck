@@ -70,11 +70,6 @@ terms:
     forbidden_synonyms: ["plugin pack", "agent template"]
     definition: "A declarative domain cartridge (--acorn <name>) that adapts role personas, skills, WorktreeGrant globs, Layer-1 checks, and runtime ports for non-code or specialised workflows with zero pollution when omitted."
 
-  - canonical_name: "Orders"
-    aliases: ["bsq orders"]
-    forbidden_synonyms: ["cron jobs", "scheduled tasks"]
-    definition: "Declarative recurring maintenance schedules (built-in dep-vuln-sweep, retro-summary, stale-worktree-reap, or custom .bsq/orders.json) persisted in the Run Ledger."
-
   - canonical_name: "Watch"
     aliases: ["bsq watch"]
     forbidden_synonyms: ["daemon watcher", "CI poller"]
@@ -98,4 +93,4 @@ terms:
   - canonical_name: "hobby-pi"
     aliases: []
     forbidden_synonyms: ["raspberry pi server", "home node"]
-    definition: "A low-power always-on local or ARM64 host (such as a Raspberry Pi on a Tailscale tailnet) running bsq watch, bsq orders, and bsq web via systemd --user or launchd daemons."
+    definition: "A low-power always-on local or ARM64 host (such as a Raspberry Pi on a Tailscale tailnet) running bsq watch, scheduled OS timers, and bsq web via systemd --user or launchd daemons."
