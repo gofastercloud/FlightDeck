@@ -56,10 +56,7 @@ func resolveRunner(r CommandRunner) CommandRunner {
 }
 
 func resolveTimeout(d time.Duration) time.Duration {
-	if d > 0 {
-		return d
-	}
-	return defaultWebCommandTimeout
+	return orDefault(d, defaultWebCommandTimeout)
 }
 
 func rexBaseArgs(host string, timeout time.Duration) []string {
@@ -105,10 +102,7 @@ func openWorkspaceLedger(workdir string, fsync ledger.FsyncPolicy, requireExisti
 	} else if os.MkdirAll(ledgerDir, 0o755) != nil {
 		return nil
 	}
-	st, _, err := ledger.Open(ledger.Options{Dir: ledgerDir, Fsync: fsync, DisableAutoCompact: requireExisting})
-	if err != nil {
-		return nil
-	}
+	st, _, _ := ledger.Open(ledger.Options{Dir: ledgerDir, Fsync: fsync, DisableAutoCompact: requireExisting})
 	return st
 }
 
@@ -165,7 +159,7 @@ func (a *WebPushAdapter) DismissApproval(_ context.Context, _ PendingApproval) e
 
 // RegisterPushRoutes registers the Web Push VAPID, subscription, and test endpoints on mux.
 func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *webpush.Store, sender *webpush.Sender, origin, basePath string) {
-	mux.HandleFunc("GET /api/v1/push/vapid-public-key", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/push/vapid-public-key", func(w http.ResponseWriter, _ *http.Request) {
 		if vapid == nil || strings.TrimSpace(vapid.PublicKey) == "" {
 			writeErrorJSON(w, http.StatusServiceUnavailable, "VAPID public key unavailable")
 			return
@@ -173,18 +167,19 @@ func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *web
 		writeJSON(w, http.StatusOK, map[string]string{"public_key": vapid.PublicKey})
 	})
 
-	mux.HandleFunc("POST /api/v1/push/subscribe", func(w http.ResponseWriter, r *http.Request) {
+	requireStore := func(w http.ResponseWriter) bool {
 		if store == nil {
 			writeErrorJSON(w, http.StatusServiceUnavailable, "push subscription store unavailable")
-			return
 		}
+		return store != nil
+	}
+
+	mux.HandleFunc("POST /api/v1/push/subscribe", func(w http.ResponseWriter, r *http.Request) {
 		var sub webpush.Subscription
-		if !decodeJSONBody(w, r, &sub) {
+		if !requireStore(w) || !decodeJSONBody(w, r, &sub) {
 			return
 		}
-		if sub.UserAgent == "" {
-			sub.UserAgent = strings.TrimSpace(r.UserAgent())
-		}
+		sub.UserAgent = firstNonEmpty(sub.UserAgent, strings.TrimSpace(r.UserAgent()))
 		if err := store.Upsert(sub); err != nil {
 			writeErrorJSON(w, http.StatusBadRequest, err.Error())
 			return
@@ -193,14 +188,10 @@ func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *web
 	})
 
 	mux.HandleFunc("POST /api/v1/push/unsubscribe", func(w http.ResponseWriter, r *http.Request) {
-		if store == nil {
-			writeErrorJSON(w, http.StatusServiceUnavailable, "push subscription store unavailable")
-			return
-		}
 		var req struct {
 			Endpoint string `json:"endpoint"`
 		}
-		if !decodeJSONBody(w, r, &req) {
+		if !requireStore(w) || !decodeJSONBody(w, r, &req) {
 			return
 		}
 		if strings.TrimSpace(req.Endpoint) == "" {
@@ -236,8 +227,8 @@ func RegisterPushRoutes(mux *http.ServeMux, vapid *webpush.VAPIDKeys, store *web
 		navigate := FormatPublicURL(origin, basePath)
 		if navigate == "" {
 			navigate = "/"
-			if basePath != "" && basePath != "/" {
-				navigate = basePath + "/"
+			if norm := normalizeBasePath(basePath); norm != "/" {
+				navigate = norm + "/"
 			}
 		}
 		payload, err := webpush.BuildDeclarativePayload("BorderSquirrel Push Test", "Lock-screen notifications are working!", navigate, webpush.BSQMeta{Kind: "test"})
@@ -338,7 +329,6 @@ func (a *RexSourceAdapter) listBlockedForSession(ctx context.Context, r CommandR
 	if json.Unmarshal(out, &view) != nil {
 		return nil
 	}
-
 	var items []RexBlockedItem
 	for _, w := range view.Windows {
 		for _, l := range w.Layers {
@@ -362,19 +352,15 @@ func (a *RexSourceAdapter) listBlockedForSession(ctx context.Context, r CommandR
 					continue
 				}
 				for _, rec := range resp.Records {
-					if !strings.EqualFold(strings.TrimSpace(rec.State), "blocked") {
-						continue
+					if strings.EqualFold(strings.TrimSpace(rec.State), "blocked") {
+						items = append(items, RexBlockedItem{
+							Host: host, Session: rexSess, BlockID: blk.BlockID, Kind: rec.Kind,
+							App:      strings.TrimSpace(rec.App),
+							StateSeq: firstNonEmpty(strings.TrimSpace(rec.UpdatedAt), strings.TrimSpace(rec.Timestamp), rec.ID+":"+rec.Msg),
+							Title:    firstNonEmpty(strings.TrimSpace(rec.Title), fmt.Sprintf("Blocked in %s", rexSess)),
+							Summary:  strings.TrimSpace(rec.Msg),
+						})
 					}
-					items = append(items, RexBlockedItem{
-						Host:     host,
-						Session:  rexSess,
-						BlockID:  blk.BlockID,
-						Kind:     rec.Kind,
-						App:      strings.TrimSpace(rec.App),
-						StateSeq: firstNonEmpty(strings.TrimSpace(rec.UpdatedAt), strings.TrimSpace(rec.Timestamp), rec.ID+":"+rec.Msg),
-						Title:    firstNonEmpty(strings.TrimSpace(rec.Title), fmt.Sprintf("Blocked in %s", rexSess)),
-						Summary:  strings.TrimSpace(rec.Msg),
-					})
 				}
 			}
 		}
@@ -472,6 +458,24 @@ type ActionDispatcherAdapter struct {
 	SendFn  func(opts fleet.FleetSendOptions) error
 }
 
+func runRexSendKey(ctx context.Context, r CommandRunner, baseArgs []string, session, block, key string) error {
+	args := append(append([]string{}, baseArgs...), "send-key", "-s", session, "-b", block, key)
+	if out, err := r.Run(ctx, nil, "rex", args...); err != nil {
+		return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func runRexSendText(ctx context.Context, r CommandRunner, baseArgs []string, session, block, text string) error {
+	if text != "" {
+		args := append(append([]string{}, baseArgs...), "send", "-s", session, "-b", block, "--", text)
+		if out, err := r.Run(ctx, nil, "rex", args...); err != nil {
+			return fmt.Errorf("rex send: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	return runRexSendKey(ctx, r, baseArgs, session, block, "enter")
+}
+
 // SendRexInput injects terminal input or a special control key into a Rex block.
 func (a *ActionDispatcherAdapter) SendRexInput(ctx context.Context, host, session, blockID, input string) error {
 	if strings.TrimSpace(session) == "" {
@@ -482,26 +486,13 @@ func (a *ActionDispatcherAdapter) SendRexInput(ctx context.Context, host, sessio
 	}
 	r := resolveRunner(a.Runner)
 	base := rexBaseArgs(host, a.Timeout)
-	sendKey := func(key string) error {
-		args := append(append([]string{}, base...), "send-key", "-s", session, "-b", blockID, key)
-		if out, err := r.Run(ctx, nil, "rex", args...); err != nil {
-			return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
 	switch input {
 	case "\x0b":
-		return sendKey("ctrl+k")
+		return runRexSendKey(ctx, r, base, session, blockID, "ctrl+k")
 	case "\x1b":
-		return sendKey("esc")
+		return runRexSendKey(ctx, r, base, session, blockID, "esc")
 	}
-	if text := strings.TrimRight(input, "\r\n"); text != "" {
-		args := append(append([]string{}, base...), "send", "-s", session, "-b", blockID, "--", text)
-		if out, err := r.Run(ctx, nil, "rex", args...); err != nil {
-			return fmt.Errorf("rex send: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
-	}
-	return sendKey("enter")
+	return runRexSendText(ctx, r, base, session, blockID, strings.TrimRight(input, "\r\n"))
 }
 
 // SendEscalationReply resolves an escalation by posting to the orchestrator
@@ -543,8 +534,7 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	if strings.TrimSpace(approval.Session) == "" {
 		return errors.New("cannot dispatch escalation reply: missing session")
 	}
-	block := firstNonEmpty(strings.TrimSpace(approval.BlockID), "orchestrator")
-	return a.SendRexInput(ctx, approval.Host, approval.Session, block, msg+"\r")
+	return a.SendRexInput(ctx, approval.Host, approval.Session, firstNonEmpty(strings.TrimSpace(approval.BlockID), "orchestrator"), msg+"\r")
 }
 
 // FleetWorkspaceResolver implements SessionWorkspaceResolver using live fleet discovery.
@@ -596,9 +586,7 @@ func NewApprovalLedgerSink(resolver SessionWorkspaceResolver, fallbackWorkdir st
 			HeadSHA: ap.HeadSHA, BiometricVerified: req.BiometricVerified,
 		}
 		if p := ap.ResolvedPrincipal; p != nil {
-			payload.OrgID = p.EffectiveOrgID()
-			payload.UserID = p.UserID
-			payload.Email = p.Email
+			payload.OrgID, payload.UserID, payload.Email = p.EffectiveOrgID(), p.UserID, p.Email
 			payload.Roles = append([]string(nil), p.Roles...)
 			payload.Groups = append([]string(nil), p.Groups...)
 		}
@@ -633,10 +621,8 @@ func NewApprovalEngineWithIPC(
 	if err != nil {
 		return nil, nil, err
 	}
-	cfg.IPCStore = ipcStore
-	cfg.LedgerStore = ledgerStore
-	eng := NewApprovalEngine(cfg, rex, esc, dispatcher, push, sse)
-	return eng, func() {
+	cfg.IPCStore, cfg.LedgerStore = ipcStore, ledgerStore
+	return NewApprovalEngine(cfg, rex, esc, dispatcher, push, sse), func() {
 		_ = ipcStore.Close()
 		if ledgerStore != nil {
 			_ = ledgerStore.Close()
@@ -690,7 +676,6 @@ func ResolveRexEventHosts(ctx context.Context, opts RexEventHubOptions) []string
 			}
 		}
 	}
-
 	sort.Strings(remotes)
 	return append([]string{"local"}, remotes...)
 }
@@ -710,14 +695,12 @@ func parseRexHostsList(data []byte) []string {
 	}
 	var out []string
 	for _, entry := range resp.Hosts {
-		label := strings.TrimSpace(entry.Host.Label)
-		if entry.Held || label == "" {
-			continue
-		}
-		for _, ep := range entry.Host.Endpoints {
-			if strings.TrimSpace(ep) != "" {
-				out = append(out, label)
-				break
+		if label := strings.TrimSpace(entry.Host.Label); !entry.Held && label != "" {
+			for _, ep := range entry.Host.Endpoints {
+				if strings.TrimSpace(ep) != "" {
+					out = append(out, label)
+					break
+				}
 			}
 		}
 	}
@@ -736,12 +719,10 @@ func StartRexEventHub(parentCtx context.Context, opts RexEventHubOptions) (<-cha
 	if strings.TrimSpace(opts.RexBin) != "" {
 		baseOpts.RexBin = opts.RexBin
 	}
-
 	hub := fleet.NewRexEventHub(baseOpts)
 	for _, h := range ResolveRexEventHosts(parentCtx, opts) {
 		hub.AddHost(h)
 	}
-
 	ch, unsub := hub.Subscribe()
 	hubCtx, cancel := context.WithCancel(parentCtx)
 	done := make(chan struct{})
@@ -749,7 +730,6 @@ func StartRexEventHub(parentCtx context.Context, opts RexEventHubOptions) (<-cha
 		defer close(done)
 		_ = hub.Run(hubCtx)
 	}()
-
 	var stopOnce sync.Once
 	return ch, func() {
 		stopOnce.Do(func() {

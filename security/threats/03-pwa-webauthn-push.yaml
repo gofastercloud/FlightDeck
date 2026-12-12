@@ -19,8 +19,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/middleware.go:90-174
-      - internal/web/middleware.go:187-223
+      - internal/web/middleware.go:80-148
+      - internal/web/middleware.go:163-198
     description: >
       Because the local OSS Web Console binds on loopback and Tailscale Serve
       origins, a malicious browser tab could attempt DNS rebinding or
@@ -31,7 +31,7 @@ threats:
       application/json Content-Type on all mutating HTTP methods, and defensive
       headers (Content-Security-Policy default-src 'self', X-Frame-Options DENY,
       X-Content-Type-Options nosniff, Referrer-Policy no-referrer) at
-      internal/web/middleware.go:187-217.
+      internal/web/middleware.go:163-193.
     residual_risk: Low
 
   - id: TM-WEB-002
@@ -50,8 +50,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/webauthn.go:380-423
-      - internal/web/webauthn.go:424-538
+      - internal/web/webauthn.go:352-391
+      - internal/web/webauthn.go:396-502
     description: >
       High-risk actions (such as PR merges or destructive commands) require
       biometric step-up. An attacker capturing an assertion could attempt to
@@ -62,7 +62,7 @@ threats:
       cryptographic checks, binds the challenge to (nonce, approvalID, action,
       headSHA) via computeStepUpChallenge, validates origin and RP ID hash,
       verifies the P-256 ECDSA signature, and rejects sign_count regressions
-      under an exclusive flock (internal/web/webauthn.go:424-538).
+      under an exclusive flock (internal/web/webauthn.go:396-502).
     residual_risk: Low
 
   - id: TM-WEB-003
@@ -81,8 +81,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/approvals.go:421-498
-      - internal/web/approvals.go:736-778
+      - internal/web/approvals.go:438-473
+      - internal/web/approvals.go:807-817
     description: >
       An agent could emit ANSI escape sequences to disguise a dangerous command
       in the PWA approval card, or advance terminal state between notification
@@ -90,10 +90,10 @@ threats:
     mitigation: >
       SanitiseExcerpt strips ANSI CSI/OSC/ESC sequences and redacts PEM keys,
       Bearer tokens, and API keys before display
-      (internal/web/approvals.go:736-778). ApprovalEngine.Resolve re-queries live
+      (internal/web/approvals.go:807-817). ApprovalEngine.Resolve re-queries live
       Rex state and rejects resolution with ErrConflict if the block is no longer
       blocked, StateSeq changed, or HeadSHA drifted
-      (internal/web/approvals.go:436-498).
+      (internal/web/approvals.go:438-473).
     residual_risk: Low
 
   - id: TM-WEB-004
@@ -112,8 +112,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/browse.go:80-94
-      - internal/web/browse.go:254-321
+      - internal/web/browse.go:71-83
+      - internal/web/browse.go:223-293
     description: >
       An authenticated PWA client or crafted query parameter could request
       arbitrary host files, symlink targets, or .env / .pem / .ssh files via
@@ -123,9 +123,9 @@ threats:
       dot-segments, enforces isDeniedBrowseCredentialPath (.env*, .pem, .key,
       .ssh, .aws, .gnupg, .config/gh/hosts.yml, .netrc), and restricts reads to
       a strict whitelist (root *.md, docs/**/*.md, .bsq|.flightdeck contracts
-      and verdicts) at internal/web/browse.go:80-94. LocalDocBackend verifies
+      and verdicts) at internal/web/browse.go:71-83. LocalDocBackend verifies
       canonical symlink containment with isWithinResolvedRoot
-      (internal/web/browse.go:315-321).
+      (internal/web/browse.go:287-293).
     residual_risk: Low
 
   - id: TM-WEB-005

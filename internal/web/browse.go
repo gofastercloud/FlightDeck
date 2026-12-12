@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,23 +56,12 @@ type SessionWorkspaceResolver interface {
 }
 
 func cleanRelativePath(relPath string) (string, error) {
-	if relPath == "" {
-		return "", fmt.Errorf("%w: empty path", ErrDocForbidden)
-	}
-	if strings.ContainsRune(relPath, '\x00') || strings.ContainsRune(relPath, '\\') {
-		return "", fmt.Errorf("%w: illegal character in path", ErrDocForbidden)
-	}
-	if strings.HasPrefix(relPath, "/") {
-		return "", fmt.Errorf("%w: leading slash not permitted", ErrDocForbidden)
-	}
-	for _, seg := range strings.Split(relPath, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return "", fmt.Errorf("%w: invalid path segment %q", ErrDocForbidden, seg)
-		}
+	if relPath == "" || strings.ContainsAny(relPath, "\x00\\") || strings.HasPrefix(relPath, "/") {
+		return "", fmt.Errorf("%w: invalid path %q", ErrDocForbidden, relPath)
 	}
 	cleaned := path.Clean(relPath)
 	if cleaned != relPath || cleaned == "." || strings.HasPrefix(cleaned, "..") {
-		return "", fmt.Errorf("%w: non-canonical path", ErrDocForbidden)
+		return "", fmt.Errorf("%w: non-canonical path %q", ErrDocForbidden, relPath)
 	}
 	return cleaned, nil
 }
@@ -91,32 +82,21 @@ func ValidateDocPath(relPath string) (string, error) {
 	return cleaned, nil
 }
 
-func hasAllowedStructuredDocExt(lower string) bool {
-	for _, ext := range []string{".md", ".mmd", ".yaml", ".yml", ".json"} {
-		if strings.HasSuffix(lower, ext) {
-			return true
-		}
-	}
-	return false
-}
-
 func matchesDocWhitelist(p string) bool {
 	lower := strings.ToLower(p)
-	if !strings.Contains(p, "/") && strings.HasSuffix(lower, ".md") {
-		return true
+	ext := path.Ext(lower)
+	if !strings.Contains(p, "/") {
+		return ext == ".md"
 	}
-	if strings.HasPrefix(p, "docs/") && strings.HasSuffix(lower, ".md") {
-		return true
+	if strings.HasPrefix(p, "docs/") {
+		return ext == ".md"
 	}
-	if (strings.HasPrefix(p, "security/") || strings.HasPrefix(p, "architecture/")) && hasAllowedStructuredDocExt(lower) {
-		return true
+	if strings.HasPrefix(p, "security/") || strings.HasPrefix(p, "architecture/") {
+		return slices.Contains([]string{".md", ".mmd", ".yaml", ".yml", ".json"}, ext)
 	}
 	for _, prefix := range []string{".bsq/contracts/", ".bsq/verdicts/"} {
-		if strings.HasPrefix(p, prefix) && strings.HasSuffix(lower, ".json") {
-			rest := strings.TrimPrefix(p, prefix)
-			if rest != "" && !strings.Contains(rest, "/") {
-				return true
-			}
+		if rest, ok := strings.CutPrefix(p, prefix); ok && ext == ".json" && rest != "" && !strings.Contains(rest, "/") {
+			return true
 		}
 	}
 	return false
@@ -125,11 +105,8 @@ func matchesDocWhitelist(p string) bool {
 func isDeniedBrowseCredentialPath(slashPath string) bool {
 	lower := strings.ToLower(slashPath)
 	base := path.Base(lower)
-	if strings.HasPrefix(base, ".env") ||
-		strings.HasSuffix(base, ".pem") ||
-		strings.HasSuffix(base, ".key") ||
-		strings.Contains(base, "secret") ||
-		strings.Contains(base, "credential") {
+	if strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
+		strings.Contains(base, "secret") || strings.Contains(base, "credential") {
 		return true
 	}
 	for _, seg := range strings.Split(lower, "/") {
@@ -145,12 +122,16 @@ type LocalDocBackend struct {
 	Resolver SessionWorkspaceResolver
 }
 
+func (b *LocalDocBackend) resolveRoot(ctx context.Context, host, session string) (string, error) {
+	if b.Resolver == nil {
+		return "", errors.New("workspace resolver not configured")
+	}
+	return b.Resolver.ResolveWorkspace(ctx, host, session)
+}
+
 // ListDocs implements DocBackend.
 func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, _ int64) ([]DocEntry, error) {
-	if b.Resolver == nil {
-		return nil, errors.New("workspace resolver not configured")
-	}
-	root, err := b.Resolver.ResolveWorkspace(ctx, host, session)
+	root, err := b.resolveRoot(ctx, host, session)
 	if err != nil {
 		return nil, err
 	}
@@ -169,16 +150,9 @@ func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, _ 
 		}
 	}
 
-	if dirEntries, err := os.ReadDir(resolvedRoot); err == nil {
-		for _, de := range dirEntries {
-			if !de.IsDir() {
-				addIfValid(de.Name())
-			}
-		}
-	}
+	readDirFiles(resolvedRoot, addIfValid)
 	for _, dirName := range []string{"docs", "security", "architecture"} {
-		subDir := filepath.Join(resolvedRoot, dirName)
-		if resolvedDir, err := filepath.EvalSymlinks(subDir); err == nil && isWithinResolvedRoot(resolvedRoot, resolvedDir) {
+		if resolvedDir, ok := evalSubdirWithinRoot(resolvedRoot, dirName); ok {
 			_ = filepath.WalkDir(resolvedDir, func(p string, d fs.DirEntry, walkErr error) error {
 				if walkErr == nil && !d.IsDir() {
 					if relFromDir, err := filepath.Rel(resolvedDir, p); err == nil {
@@ -190,22 +164,31 @@ func (b *LocalDocBackend) ListDocs(ctx context.Context, host, session string, _ 
 		}
 	}
 	for _, sub := range []string{".bsq/contracts", ".bsq/verdicts"} {
-		subDir := filepath.Join(resolvedRoot, filepath.FromSlash(sub))
-		resolvedSub, err := filepath.EvalSymlinks(subDir)
-		if err != nil || !isWithinResolvedRoot(resolvedRoot, resolvedSub) {
-			continue
-		}
-		if dirEntries, err := os.ReadDir(resolvedSub); err == nil {
-			for _, de := range dirEntries {
-				if !de.IsDir() {
-					addIfValid(path.Join(sub, de.Name()))
-				}
-			}
+		if resolvedSub, ok := evalSubdirWithinRoot(resolvedRoot, sub); ok {
+			readDirFiles(resolvedSub, func(name string) { addIfValid(path.Join(sub, name)) })
 		}
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return entries, nil
+}
+
+func evalSubdirWithinRoot(resolvedRoot, sub string) (string, bool) {
+	resolvedSub, err := filepath.EvalSymlinks(filepath.Join(resolvedRoot, filepath.FromSlash(sub)))
+	if err != nil || !isWithinResolvedRoot(resolvedRoot, resolvedSub) {
+		return "", false
+	}
+	return resolvedSub, true
+}
+
+func readDirFiles(dir string, fn func(name string)) {
+	if dirEntries, err := os.ReadDir(dir); err == nil {
+		for _, de := range dirEntries {
+			if !de.IsDir() {
+				fn(de.Name())
+			}
+		}
+	}
 }
 
 func statSafeDoc(resolvedRoot, rel string) (DocEntry, bool) {
@@ -226,14 +209,15 @@ func (b *LocalDocBackend) ReadDoc(ctx context.Context, host, session, relPath st
 	if err != nil {
 		return DocContent{}, err
 	}
-	if b.Resolver == nil {
-		return DocContent{}, errors.New("workspace resolver not configured")
-	}
-	root, err := b.Resolver.ResolveWorkspace(ctx, host, session)
+	root, err := b.resolveRoot(ctx, host, session)
 	if err != nil {
 		return DocContent{}, err
 	}
-	return readLocalDocFile(root, cleaned, maxBytes)
+	_, content, info, err := readContainedFile(root, cleaned, maxBytes)
+	if err != nil {
+		return DocContent{}, err
+	}
+	return DocContent{Path: cleaned, Content: content, Size: int64(len(content)), ModTime: info.ModTime().UTC()}, nil
 }
 
 func readContainedFile(root, cleaned string, maxBytes int64) (string, string, os.FileInfo, error) {
@@ -265,43 +249,31 @@ func readContainedFile(root, cleaned string, maxBytes int64) (string, string, os
 	}
 	defer f.Close()
 
-	info, err := f.Stat()
-	if err != nil {
-		return "", "", nil, err
-	}
-	if info.IsDir() {
-		return "", "", nil, fmt.Errorf("%w: target is a directory", ErrDocForbidden)
-	}
-	if maxBytes <= 0 {
-		maxBytes = DefaultMaxDocBytes
-	}
-	if info.Size() > maxBytes {
-		return "", "", nil, fmt.Errorf("%w: %d bytes exceeds limit %d", ErrDocTooLarge, info.Size(), maxBytes)
-	}
-	content, err := readBoundedFile(f, maxBytes)
+	content, info, err := readBoundedOSFile(f, maxBytes)
 	if err != nil {
 		return "", "", nil, err
 	}
 	return resolvedTarget, content, info, nil
 }
 
-func readLocalDocFile(root, cleaned string, maxBytes int64) (DocContent, error) {
-	_, content, info, err := readContainedFile(root, cleaned, maxBytes)
+func readBoundedOSFile(f *os.File, maxBytes int64) (string, os.FileInfo, error) {
+	info, err := f.Stat()
 	if err != nil {
-		return DocContent{}, err
+		return "", nil, err
 	}
-	return DocContent{
-		Path:    cleaned,
-		Content: content,
-		Size:    int64(len(content)),
-		ModTime: info.ModTime().UTC(),
-	}, nil
+	if info.IsDir() {
+		return "", nil, fmt.Errorf("%w: target is a directory", ErrDocForbidden)
+	}
+	maxBytes = orDefault(maxBytes, DefaultMaxDocBytes)
+	if info.Size() > maxBytes {
+		return "", nil, fmt.Errorf("%w: %d bytes exceeds limit %d", ErrDocTooLarge, info.Size(), maxBytes)
+	}
+	content, err := readBoundedFile(f, maxBytes)
+	return content, info, err
 }
 
 func readBoundedFile(r io.Reader, maxBytes int64) (string, error) {
-	if maxBytes <= 0 {
-		maxBytes = DefaultMaxDocBytes
-	}
+	maxBytes = orDefault(maxBytes, DefaultMaxDocBytes)
 	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return "", err
@@ -352,20 +324,28 @@ type RemoteDocBackend struct {
 	Remote   RemoteCopier
 }
 
-// ListDocs lists whitelisted docs on local or remote hosts.
-func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, maxBytes int64) ([]DocEntry, error) {
+func (b *RemoteDocBackend) localOrRemoteRoot(ctx context.Context, host, session string) (bool, string, error) {
 	if host == "" || host == "local" {
 		if b.Local == nil {
-			return nil, errors.New("local doc backend not configured")
+			return true, "", errors.New("local doc backend not configured")
 		}
-		return b.Local.ListDocs(ctx, host, session, maxBytes)
+		return true, "", nil
 	}
 	if b.Resolver == nil || b.Remote == nil {
-		return nil, errors.New("remote doc backend not configured")
+		return false, "", errors.New("remote doc backend not configured")
 	}
 	root, err := b.Resolver.ResolveWorkspace(ctx, host, session)
+	return false, root, err
+}
+
+// ListDocs lists whitelisted docs on local or remote hosts.
+func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, maxBytes int64) ([]DocEntry, error) {
+	useLocal, root, err := b.localOrRemoteRoot(ctx, host, session)
 	if err != nil {
 		return nil, err
+	}
+	if useLocal {
+		return b.Local.ListDocs(ctx, host, session, maxBytes)
 	}
 	cmd := fmt.Sprintf("cd %s && find . -maxdepth 4 -type f \\( -name '*.md' -o -path './security/*.mmd' -o -path './security/*/*.mmd' -o -path './security/*.yaml' -o -path './security/*/*.yaml' -o -path './security/*.yml' -o -path './security/*/*.yml' -o -path './security/*.json' -o -path './security/*/*.json' -o -path './architecture/*.mmd' -o -path './architecture/*/*.mmd' -o -path './architecture/*.yaml' -o -path './architecture/*/*.yaml' -o -path './architecture/*.yml' -o -path './architecture/*/*.yml' -o -path './architecture/*.json' -o -path './architecture/*/*.json' -o -path './.bsq/contracts/*.json' -o -path './.bsq/verdicts/*.json' \\) 2>/dev/null", shellQuote(root))
 	out, err := b.Remote.RunRemote(ctx, host, session, cmd)
@@ -375,13 +355,11 @@ func (b *RemoteDocBackend) ListDocs(ctx context.Context, host, session string, m
 	var entries []DocEntry
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(line, "./"))
-		if line == "" {
-			continue
+		if line != "" {
+			if _, err := ValidateDocPath(line); err == nil {
+				entries = append(entries, DocEntry{Path: line})
+			}
 		}
-		if _, err := ValidateDocPath(line); err != nil {
-			continue
-		}
-		entries = append(entries, DocEntry{Path: line})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return entries, nil
@@ -393,18 +371,12 @@ func (b *RemoteDocBackend) ReadDoc(ctx context.Context, host, session, relPath s
 	if err != nil {
 		return DocContent{}, err
 	}
-	if host == "" || host == "local" {
-		if b.Local == nil {
-			return DocContent{}, errors.New("local doc backend not configured")
-		}
-		return b.Local.ReadDoc(ctx, host, session, cleaned, maxBytes)
-	}
-	if b.Resolver == nil || b.Remote == nil {
-		return DocContent{}, errors.New("remote doc backend not configured")
-	}
-	root, err := b.Resolver.ResolveWorkspace(ctx, host, session)
+	useLocal, root, err := b.localOrRemoteRoot(ctx, host, session)
 	if err != nil {
 		return DocContent{}, err
+	}
+	if useLocal {
+		return b.Local.ReadDoc(ctx, host, session, cleaned, maxBytes)
 	}
 	tmpFile, err := os.CreateTemp("", "bsq-web-doc-*")
 	if err != nil {
@@ -423,23 +395,11 @@ func (b *RemoteDocBackend) ReadDoc(ctx context.Context, host, session, relPath s
 	}
 	defer f.Close()
 
-	info, err := f.Stat()
+	content, info, err := readBoundedOSFile(f, maxBytes)
 	if err != nil {
 		return DocContent{}, err
 	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return DocContent{}, fmt.Errorf("%w: %d bytes exceeds limit %d", ErrDocTooLarge, info.Size(), maxBytes)
-	}
-	content, err := readBoundedFile(f, maxBytes)
-	if err != nil {
-		return DocContent{}, err
-	}
-	return DocContent{
-		Path:    cleaned,
-		Content: content,
-		Size:    int64(len(content)),
-		ModTime: info.ModTime().UTC(),
-	}, nil
+	return DocContent{Path: cleaned, Content: content, Size: int64(len(content)), ModTime: info.ModTime().UTC()}, nil
 }
 
 func shellQuote(s string) string {
@@ -447,14 +407,8 @@ func shellQuote(s string) string {
 }
 
 func (s *Server) handleListDocs(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimSpace(r.PathValue("host"))
-	session := strings.TrimSpace(r.PathValue("session"))
-	if host == "" || session == "" {
-		writeErrorJSON(w, http.StatusBadRequest, "host and session are required")
-		return
-	}
-	if s.docs == nil {
-		writeErrorJSON(w, http.StatusNotImplemented, "document browser not configured")
+	host, session, ok := requireHostSessionSvc(w, r, s.docs == nil, "document browser not configured")
+	if !ok {
 		return
 	}
 	docs, err := s.docs.ListDocs(r.Context(), host, session, s.cfg.MaxDocBytes)
@@ -466,14 +420,8 @@ func (s *Server) handleListDocs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReadDoc(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimSpace(r.PathValue("host"))
-	session := strings.TrimSpace(r.PathValue("session"))
-	if host == "" || session == "" {
-		writeErrorJSON(w, http.StatusBadRequest, "host and session are required")
-		return
-	}
-	if s.docs == nil {
-		writeErrorJSON(w, http.StatusNotImplemented, "document browser not configured")
+	host, session, ok := requireHostSessionSvc(w, r, s.docs == nil, "document browser not configured")
+	if !ok {
 		return
 	}
 	doc, err := s.docs.ReadDoc(r.Context(), host, session, r.PathValue("path"), s.cfg.MaxDocBytes)
@@ -491,16 +439,16 @@ func (s *Server) handleReadDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeDocError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
 	switch {
 	case errors.Is(err, ErrDocForbidden):
-		writeErrorJSON(w, http.StatusForbidden, err.Error())
+		status = http.StatusForbidden
 	case errors.Is(err, ErrDocTooLarge):
-		writeErrorJSON(w, http.StatusRequestEntityTooLarge, err.Error())
+		status = http.StatusRequestEntityTooLarge
 	case errors.Is(err, ErrDocNotFound):
-		writeErrorJSON(w, http.StatusNotFound, err.Error())
-	default:
-		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
+		status = http.StatusNotFound
 	}
+	writeErrorJSON(w, status, err.Error())
 }
 
 // GovernanceRepo identifies a repository root for governance document discovery.
@@ -551,27 +499,22 @@ func (p DefaultGovernanceProvider) Repos(ctx context.Context, project string) ([
 	if p.Fleet != nil {
 		for _, sess := range p.Fleet.Discover(ctx, project).Sessions {
 			host := strings.TrimSpace(sess.Host)
-			if host != "" && !strings.EqualFold(host, "local") {
-				continue
-			}
-			if ws := strings.TrimSpace(sess.Workspace); ws != "" {
-				name := ""
+			if (host == "" || strings.EqualFold(host, "local")) && strings.TrimSpace(sess.Workspace) != "" {
+				var name string
 				if len(sess.Repos) > 0 {
 					name = sess.Repos[0]
 				}
-				addRepo(name, ws)
+				addRepo(name, sess.Workspace)
 			}
 		}
 	}
 
-	wd := strings.TrimSpace(p.Workdir)
-	if wd == "" {
+	wd := firstNonEmpty(strings.TrimSpace(p.Workdir), func() string {
 		if cwd, err := os.Getwd(); err == nil {
-			wd = cwd
-		} else {
-			wd = "."
+			return cwd
 		}
-	}
+		return "."
+	}())
 	canonWD := canonicaliseGovernanceRoot(wd)
 	if !seenRoots[canonWD] && (len(repos) == 0 || hasGovernanceDirs(canonWD)) {
 		addRepo(filepath.Base(canonWD), canonWD)
@@ -588,8 +531,7 @@ func (p DefaultGovernanceProvider) Repos(ctx context.Context, project string) ([
 
 func hasGovernanceDirs(root string) bool {
 	for _, entry := range governanceDirToType {
-		p := filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(entry.prefix, "/")))
-		if info, err := os.Stat(p); err == nil && info.IsDir() {
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(strings.TrimSuffix(entry.prefix, "/")))); err == nil && info.IsDir() {
 			return true
 		}
 	}
@@ -656,16 +598,22 @@ type GovernanceDocDetail struct {
 	ParseError string    `json:"parse_error,omitempty"`
 }
 
-func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
+func (s *Server) resolveGovernanceRepos(w http.ResponseWriter, r *http.Request) (string, []GovernanceRepo, bool) {
 	if s.governance == nil {
 		writeErrorJSON(w, http.StatusNotImplemented, "governance viewer not configured")
-		return
+		return "", nil, false
 	}
+	project := s.queryProject(r)
+	repos, err := s.governance.Repos(r.Context(), project)
+	if err != nil {
+		writeErrorJSON(w, http.StatusInternalServerError, fmt.Sprintf("discover governance repos: %v", err))
+		return "", nil, false
+	}
+	return project, repos, true
+}
+
+func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	project := strings.TrimSpace(q.Get("project"))
-	if project == "" {
-		project = s.cfg.Project
-	}
 	filterRepo := strings.TrimSpace(q.Get("repo"))
 	filterType := strings.ToUpper(strings.TrimSpace(q.Get("type")))
 	if filterType != "" {
@@ -687,17 +635,15 @@ func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
 		}
 		filterInferred = &parsed
 	}
-
-	repos, err := s.governance.Repos(r.Context(), project)
-	if err != nil {
-		writeErrorJSON(w, http.StatusInternalServerError, fmt.Sprintf("discover governance repos: %v", err))
+	project, repos, ok := s.resolveGovernanceRepos(w, r)
+	if !ok {
 		return
 	}
 
-	repoNames := make([]string, 0, len(repos))
+	var repoNames []string
 	repoSet, typeSet, statusSet := make(map[string]bool), make(map[string]bool), make(map[string]bool)
 	var hasInferred bool
-	var allDocs []GovernanceDocSummary
+	var filtered []GovernanceDocSummary
 	var warnings []string
 
 	for _, repo := range repos {
@@ -709,7 +655,6 @@ func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, doc := range discovered {
 			summary := governanceSummaryFromAcorn(repo.Name, doc)
-			allDocs = append(allDocs, summary)
 			if summary.Type != "" {
 				typeSet[string(summary.Type)] = true
 			}
@@ -719,18 +664,16 @@ func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
 			if summary.Inferred {
 				hasInferred = true
 			}
+			if (filterRepo == "" || summary.Repo == filterRepo) &&
+				(filterType == "" || string(summary.Type) == filterType) &&
+				(filterStatus == "" || strings.ToLower(strings.TrimSpace(summary.Status)) == filterStatus) &&
+				(filterInferred == nil || summary.Inferred == *filterInferred) {
+				filtered = append(filtered, summary)
+			}
 		}
 	}
-
-	filtered := make([]GovernanceDocSummary, 0, len(allDocs))
-	for _, doc := range allDocs {
-		if (filterRepo != "" && doc.Repo != filterRepo) ||
-			(filterType != "" && string(doc.Type) != filterType) ||
-			(filterStatus != "" && strings.ToLower(strings.TrimSpace(doc.Status)) != filterStatus) ||
-			(filterInferred != nil && doc.Inferred != *filterInferred) {
-			continue
-		}
-		filtered = append(filtered, doc)
+	if filtered == nil {
+		filtered = []GovernanceDocSummary{}
 	}
 	sort.Slice(filtered, func(i, j int) bool {
 		if filtered[i].Repo != filtered[j].Repo {
@@ -747,24 +690,13 @@ func (s *Server) handleGovernanceList(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, GovernanceInventory{
-		Project: project,
-		Repos:   repoNames,
-		Docs:    filtered,
-		Facets: GovernanceFacets{
-			Repos:       sortedSetKeys(repoSet),
-			Types:       sortedSetKeys(typeSet),
-			Statuses:    sortedSetKeys(statusSet),
-			HasInferred: hasInferred,
-		},
+		Project: project, Repos: repoNames, Docs: filtered,
+		Facets:   GovernanceFacets{Repos: slices.Sorted(maps.Keys(repoSet)), Types: slices.Sorted(maps.Keys(typeSet)), Statuses: slices.Sorted(maps.Keys(statusSet)), HasInferred: hasInferred},
 		Warnings: warnings,
 	})
 }
 
 func (s *Server) handleGovernanceDoc(w http.ResponseWriter, r *http.Request) {
-	if s.governance == nil {
-		writeErrorJSON(w, http.StatusNotImplemented, "governance viewer not configured")
-		return
-	}
 	q := r.URL.Query()
 	repoName := strings.TrimSpace(q.Get("repo"))
 	relPath := q.Get("path")
@@ -772,13 +704,8 @@ func (s *Server) handleGovernanceDoc(w http.ResponseWriter, r *http.Request) {
 		writeErrorJSON(w, http.StatusBadRequest, "repo and path query parameters are required")
 		return
 	}
-	project := strings.TrimSpace(q.Get("project"))
-	if project == "" {
-		project = s.cfg.Project
-	}
-	repos, err := s.governance.Repos(r.Context(), project)
-	if err != nil {
-		writeErrorJSON(w, http.StatusInternalServerError, fmt.Sprintf("discover governance repos: %v", err))
+	_, repos, ok := s.resolveGovernanceRepos(w, r)
+	if !ok {
 		return
 	}
 	for _, repo := range repos {
@@ -797,23 +724,11 @@ func (s *Server) handleGovernanceDoc(w http.ResponseWriter, r *http.Request) {
 }
 
 func governanceSummaryFromAcorn(repo string, doc acorn.GovernanceDoc) GovernanceDocSummary {
-	inferred := doc.Inferred || strings.EqualFold(strings.TrimSpace(doc.Source), "backfill")
 	return GovernanceDocSummary{
-		Repo:       repo,
-		Type:       doc.Type,
-		ID:         doc.ID,
-		Title:      doc.Title,
-		Status:     doc.Status,
-		Date:       doc.Date,
-		RelPath:    doc.RelPath,
-		Owners:     doc.Owners,
-		Tags:       doc.Tags,
-		Links:      doc.Links,
-		RiskLevel:  doc.RiskLevel,
-		Source:     doc.Source,
-		Inferred:   inferred,
-		Confidence: doc.Confidence,
-		Evidence:   doc.Evidence,
+		Repo: repo, Type: doc.Type, ID: doc.ID, Title: doc.Title, Status: doc.Status, Date: doc.Date,
+		RelPath: doc.RelPath, Owners: doc.Owners, Tags: doc.Tags, Links: doc.Links, RiskLevel: doc.RiskLevel,
+		Source: doc.Source, Inferred: doc.Inferred || strings.EqualFold(strings.TrimSpace(doc.Source), "backfill"),
+		Confidence: doc.Confidence, Evidence: doc.Evidence,
 	}
 }
 
@@ -865,36 +780,13 @@ func readGovernanceDocFromRoot(rootDir, repoName, relPath string, maxBytes int64
 	parsed, parseErr := acorn.ParseGovernanceDoc(resolvedTarget, cleaned, docType, raw)
 	if parseErr != nil {
 		return GovernanceDocDetail{
-			GovernanceDocSummary: GovernanceDocSummary{
-				Repo:    repoName,
-				Type:    docType,
-				Title:   path.Base(cleaned),
-				RelPath: cleaned,
-			},
-			Content:    rawStr,
-			Body:       rawStr,
-			Size:       int64(len(raw)),
-			ModTime:    info.ModTime().UTC(),
-			ParseError: parseErr.Error(),
+			GovernanceDocSummary: GovernanceDocSummary{Repo: repoName, Type: docType, Title: path.Base(cleaned), RelPath: cleaned},
+			Content:              rawStr, Body: rawStr, Size: int64(len(raw)), ModTime: info.ModTime().UTC(), ParseError: parseErr.Error(),
 		}, nil
 	}
 	return GovernanceDocDetail{
 		GovernanceDocSummary: governanceSummaryFromAcorn(repoName, parsed),
-		Threats:              parsed.Threats,
-		Controls:             parsed.Controls,
-		ReviewBy:             parsed.ReviewBy,
-		Content:              rawStr,
-		Body:                 parsed.Body,
-		Size:                 int64(len(raw)),
-		ModTime:              info.ModTime().UTC(),
+		Threats:              parsed.Threats, Controls: parsed.Controls, ReviewBy: parsed.ReviewBy,
+		Content: rawStr, Body: parsed.Body, Size: int64(len(raw)), ModTime: info.ModTime().UTC(),
 	}, nil
-}
-
-func sortedSetKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

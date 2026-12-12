@@ -56,14 +56,11 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess fleet.FleetSession
 		if stateStr == "killed" {
 			continue
 		}
-		name := strings.TrimSpace(a.Name)
-		if name == "" {
-			name = strings.TrimSpace(a.ID)
-		}
+		name := firstNonEmpty(strings.TrimSpace(a.Name), strings.TrimSpace(a.ID))
 		if name == "" {
 			continue
 		}
-		badge := classifyWebAgent(sess.Session, a.Role, name)
+		badge := classifyWebAgentWithAcorn(sess.Session, a.Role, name, "")
 		role := string(badge.Kind)
 		isStalled := a.State == dash.StateStalled || stalledSet[strings.ToLower(name)]
 		if isStalled {
@@ -78,16 +75,9 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess fleet.FleetSession
 		}
 		seenNames[strings.ToLower(name)] = true
 		agents = append(agents, FleetAgentNode{
-			ID:         a.ID,
-			Name:       name,
-			Role:       role,
-			RoleBadge:  &badge,
-			State:      stateStr,
-			Model:      strings.TrimSpace(a.Model),
-			Task:       strings.TrimSpace(a.Task),
-			LastAction: strings.TrimSpace(a.LastAction),
-			ContextPct: ctxPct,
-			Stalled:    isStalled,
+			ID: a.ID, Name: name, Role: role, RoleBadge: &badge, State: stateStr,
+			Model: strings.TrimSpace(a.Model), Task: strings.TrimSpace(a.Task),
+			LastAction: strings.TrimSpace(a.LastAction), ContextPct: ctxPct, Stalled: isStalled,
 		})
 	}
 	agents = append(agents, stalledFallbackAgents(sess, seenNames)...)
@@ -110,19 +100,10 @@ func stalledFallbackAgents(sess fleet.FleetSession, seen map[string]bool) []Flee
 		}
 		badge := roles.Classify(name, "worker", sess.Acorn)
 		out = append(out, FleetAgentNode{
-			ID:        name,
-			Name:      name,
-			Role:      string(badge.Kind),
-			RoleBadge: &badge,
-			State:     "stalled",
-			Stalled:   true,
+			ID: name, Name: name, Role: string(badge.Kind), RoleBadge: &badge, State: "stalled", Stalled: true,
 		})
 	}
 	return out
-}
-
-func classifyWebAgent(session, rawRole, name string) roles.Badge {
-	return classifyWebAgentWithAcorn(session, rawRole, name, "")
 }
 
 func classifyWebAgentWithAcorn(session, rawRole, name, acorn string) roles.Badge {
@@ -134,24 +115,22 @@ func classifyWebAgentWithAcorn(session, rawRole, name, acorn string) roles.Badge
 	return roles.Classify(name, rawRole, acorn)
 }
 
+var fleetRoleRank = map[string]int{
+	"chief": 0, "cos": 0, "pm": 0,
+	"cto":       1,
+	"acorn_sme": 2,
+	"critic":    3,
+}
+
 func sortFleetAgents(agents []FleetAgentNode) {
 	roleRank := func(role string) int {
-		switch role {
-		case "chief", "cos", "pm":
-			return 0
-		case "cto":
-			return 1
-		case "acorn_sme":
-			return 2
-		case "critic":
-			return 3
-		default:
-			return 4
+		if r, ok := fleetRoleRank[role]; ok {
+			return r
 		}
+		return 4
 	}
 	sort.Slice(agents, func(i, j int) bool {
-		ri, rj := roleRank(agents[i].Role), roleRank(agents[j].Role)
-		if ri != rj {
+		if ri, rj := roleRank(agents[i].Role), roleRank(agents[j].Role); ri != rj {
 			return ri < rj
 		}
 		return agents[i].Name < agents[j].Name
@@ -209,10 +188,7 @@ func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanne
 	var projectOrder []string
 
 	for _, sess := range report.Sessions {
-		proj := strings.TrimSpace(sess.Project)
-		if proj == "" {
-			proj = standaloneProject
-		}
+		proj := firstNonEmpty(strings.TrimSpace(sess.Project), standaloneProject)
 		if _, exists := grouped[proj]; !exists {
 			projectOrder = append(projectOrder, proj)
 		}
@@ -224,11 +200,7 @@ func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanne
 			}
 		}
 		sessBadge := roles.Classify(sess.Session, sess.Role, sess.Acorn)
-		grouped[proj] = append(grouped[proj], FleetSessionNode{
-			FleetSession: sess,
-			RoleBadge:    &sessBadge,
-			Agents:       agents,
-		})
+		grouped[proj] = append(grouped[proj], FleetSessionNode{FleetSession: sess, RoleBadge: &sessBadge, Agents: agents})
 	}
 
 	primaryProj := strings.TrimSpace(report.Project)
@@ -266,12 +238,7 @@ func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanne
 			return sessions[i].Host < sessions[j].Host
 		})
 
-		node := FleetProjectNode{
-			Project:      proj,
-			State:        "idle",
-			SessionCount: len(sessions),
-			Sessions:     sessions,
-		}
+		node := FleetProjectNode{Project: proj, State: "idle", SessionCount: len(sessions), Sessions: sessions}
 		for _, s := range sessions {
 			if node.PMSession == "" && isPMSession(s.FleetSession) {
 				node.PMSession = s.Session

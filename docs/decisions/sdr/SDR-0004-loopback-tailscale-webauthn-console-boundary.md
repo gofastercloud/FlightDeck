@@ -30,11 +30,11 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/web/middleware.go:90-174"
-  - "internal/web/middleware.go:187-246"
-  - "internal/web/webauthn.go:380-538"
-  - "internal/web/approvals.go:421-498"
-  - "internal/web/approvals.go:736-778"
+  - "internal/web/middleware.go:80-148"
+  - "internal/web/middleware.go:163-221"
+  - "internal/web/webauthn.go:352-502"
+  - "internal/web/approvals.go:438-473"
+  - "internal/web/approvals.go:807-817"
   - "internal/web/auth.go:16-132"
   - "internal/session/doctor.go:767-809"
 ---
@@ -49,10 +49,10 @@ The BorderSquirrel Web Console and PWA allow operators to inspect agent sessions
 
 Enforce layered transport, browser, and cryptographic authentication boundaries on the Web Console:
 
-1. **HTTP hardening:** `HardeningMiddleware` (`internal/web/middleware.go:90-174`, `internal/web/middleware.go:187-223`) enforces strict `Host` and `Origin` allowlists, requires `application/json` on mutating HTTP methods, and sets `Content-Security-Policy: default-src 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
-2. **Cryptographic WebAuthn step-up:** `WebAuthnGate.VerifyAssertion` (`internal/web/webauthn.go:380-538`) atomically consumes a single-use nonce before cryptographic validation, binds the challenge to `(nonce, approvalID, action, headSHA)`, verifies origin, RP ID hash, and P-256 ECDSA signature, and rejects `sign_count` regressions under an exclusive file lock.
-3. **Approval integrity:** `SanitiseExcerpt` (`internal/web/approvals.go:736-778`) strips ANSI escape sequences and redacts secrets before rendering, while `ApprovalEngine.Resolve` (`internal/web/approvals.go:421-498`) re-verifies live Rex `StateSeq` and `HeadSHA` to prevent terminal TOCTOU.
-4. **Trusted-proxy identity and Funnel guard:** `AuthMiddleware` and `TailscaleWhoIsAuth` (`internal/web/auth.go:16-132`, `internal/web/middleware.go:229-246`) assume loopback-only binding behind a trusted local Tailscale Serve or reverse-proxy ingress, and `CheckTailscaleFunnel` (`internal/session/doctor.go:767-809`) emits a hard `CheckFail` whenever a public Funnel targets the web port with authentication disabled.
+1. **HTTP hardening:** `HardeningMiddleware` (`internal/web/middleware.go:80-148`, `internal/web/middleware.go:163-198`) enforces strict `Host` and `Origin` allowlists, requires `application/json` on mutating HTTP methods, and sets `Content-Security-Policy: default-src 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
+2. **Cryptographic WebAuthn step-up:** `WebAuthnGate.VerifyAssertion` (`internal/web/webauthn.go:352-502`) atomically consumes a single-use nonce before cryptographic validation, binds the challenge to `(nonce, approvalID, action, headSHA)`, verifies origin, RP ID hash, and P-256 ECDSA signature, and rejects `sign_count` regressions under an exclusive file lock.
+3. **Approval integrity:** `SanitiseExcerpt` (`internal/web/approvals.go:807-817`) strips ANSI escape sequences and redacts secrets before rendering, while `ApprovalEngine.Resolve` (`internal/web/approvals.go:438-473`) re-verifies live Rex `StateSeq` and `HeadSHA` to prevent terminal TOCTOU.
+4. **Trusted-proxy identity and Funnel guard:** `AuthMiddleware` and `TailscaleWhoIsAuth` (`internal/web/auth.go:16-132`, `internal/web/middleware.go:204-221`) assume loopback-only binding behind a trusted local Tailscale Serve or reverse-proxy ingress, and `CheckTailscaleFunnel` (`internal/session/doctor.go:767-809`) emits a hard `CheckFail` whenever a public Funnel targets the web port with authentication disabled.
 
 ## Consequences
 

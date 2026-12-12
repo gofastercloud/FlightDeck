@@ -2,12 +2,10 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -90,29 +88,16 @@ func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, pro
 	var out []ChatMessage
 
 	if strings.TrimSpace(project) != "" {
-		boardMsgs, err := bsq.ReadFleetMessages(project, 0, "")
-		if err == nil {
+		if boardMsgs, err := bsq.ReadFleetMessages(project, 0, ""); err == nil {
 			for _, m := range boardMsgs {
 				if m.To != session && m.From != session && m.To != "@all" {
 					continue
 				}
 				ts, _ := time.Parse(time.RFC3339, m.TS)
-				id := m.MsgID
-				if id == "" {
-					id = fmt.Sprintf("board-%d", m.Seq)
-				}
 				out = append(out, ChatMessage{
-					ID:         id,
-					Source:     "fleet_board",
-					Host:       host,
-					Session:    session,
-					Project:    m.Project,
-					From:       m.From,
-					To:         m.To,
-					Text:       m.Text,
-					Timestamp:  ts,
-					Seq:        m.Seq,
-					OriginHost: m.OriginHost,
+					ID:     firstNonEmpty(m.MsgID, fmt.Sprintf("board-%d", m.Seq)),
+					Source: "fleet_board", Host: host, Session: session, Project: m.Project,
+					From: m.From, To: m.To, Text: m.Text, Timestamp: ts, Seq: m.Seq, OriginHost: m.OriginHost,
 				})
 			}
 		}
@@ -123,12 +108,7 @@ func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, pro
 		workdir, _ = s.Resolver.ResolveWorkspace(ctx, host, session)
 	}
 	turns, err := dash.ExtractRecentChatTurns(dash.LastResponseOptions{
-		Session: session,
-		Workdir: workdir,
-		Backend: "auto",
-
-		BrainDir:  s.BrainDir,
-		ClaudeDir: s.ClaudeDir,
+		Session: session, Workdir: workdir, Backend: "auto", BrainDir: s.BrainDir, ClaudeDir: s.ClaudeDir,
 	}, chatTurnWindow)
 	if err == nil {
 		for _, t := range turns {
@@ -136,17 +116,12 @@ func (s *DefaultChatSource) ListMessages(ctx context.Context, host, session, pro
 				continue
 			}
 			m := ChatMessage{
-				ID:        fmt.Sprintf("%s-%s-%d", t.Role, t.ConversationID, t.Index),
-				Host:      host,
-				Session:   session,
-				Project:   project,
-				Text:      t.Text,
-				Timestamp: t.Timestamp,
+				ID:   fmt.Sprintf("%s-%s-%d", t.Role, t.ConversationID, t.Index),
+				Host: host, Session: session, Project: project, Text: t.Text, Timestamp: t.Timestamp,
+				Source: sourceUserTurn, From: "operator", To: session,
 			}
 			if t.Role == "assistant" {
 				m.Source, m.From, m.To = sourceAssistant, session, "operator"
-			} else {
-				m.Source, m.From, m.To = sourceUserTurn, "operator", session
 			}
 			out = append(out, m)
 		}
@@ -185,23 +160,12 @@ func (DefaultChatSender) Send(ctx context.Context, host, session string, req Cha
 		})
 	}
 
-	block := strings.TrimSpace(req.TargetBlock)
-	if block == "" {
-		block = "orchestrator"
-	}
+	block := firstNonEmpty(strings.TrimSpace(req.TargetBlock), "orchestrator")
 	var baseArgs []string
 	if host != "" && host != "local" {
 		baseArgs = append(baseArgs, "-S", host)
 	}
-	sendArgs := append(append([]string{}, baseArgs...), "send", "-s", session, "-b", block, "--", req.Text)
-	if out, err := exec.CommandContext(ctx, "rex", sendArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rex send: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	keyArgs := append(append([]string{}, baseArgs...), "send-key", "-s", session, "-b", block, "enter")
-	if out, err := exec.CommandContext(ctx, "rex", keyArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rex send-key: %w (%s)", err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return runRexSendText(ctx, ExecCommandRunner{}, baseArgs, session, block, req.Text)
 }
 
 // idempotencyEntry stores a cached ChatSendResult with an expiry timestamp.
@@ -247,12 +211,6 @@ func NewChatBridge(
 	maxEntries int,
 	now func() time.Time,
 ) *ChatBridge {
-	if ttl <= 0 {
-		ttl = 10 * time.Minute
-	}
-	if maxEntries <= 0 {
-		maxEntries = 1024
-	}
 	if now == nil {
 		now = time.Now
 	}
@@ -260,8 +218,8 @@ func NewChatBridge(
 		source:     source,
 		sender:     sender,
 		sse:        sse,
-		ttl:        ttl,
-		max:        maxEntries,
+		ttl:        orDefault(ttl, 10*time.Minute),
+		max:        orDefault(maxEntries, 1024),
 		maxHistory: DefaultChatHistoryMax,
 		now:        now,
 		cache:      make(map[string]idempotencyEntry),
@@ -347,19 +305,10 @@ func dropTranscriptEchoes(msgs []ChatMessage) []ChatMessage {
 		want := normaliseChatText(w.Text)
 		best, bestDiff := -1, transcriptEchoWindow+1
 		for ti, t := range msgs {
-			if t.Source != sourceUserTurn {
+			if _, gone := drop[ti]; gone || t.Source != sourceUserTurn || normaliseChatText(t.Text) != want {
 				continue
 			}
-			if _, gone := drop[ti]; gone {
-				continue
-			}
-			if normaliseChatText(t.Text) != want {
-				continue
-			}
-			diff := t.Timestamp.Sub(w.Timestamp)
-			if diff < 0 {
-				diff = -diff
-			}
+			diff := absDuration(t.Timestamp.Sub(w.Timestamp))
 			if diff <= transcriptEchoWindow && diff < bestDiff {
 				best, bestDiff = ti, diff
 			}
@@ -378,6 +327,13 @@ func dropTranscriptEchoes(msgs []ChatMessage) []ChatMessage {
 		}
 	}
 	return kept
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
 }
 
 // latestAssistant returns the newest assistant_response message, if any.
@@ -410,21 +366,12 @@ func (b *ChatBridge) noteAssistant(host, session, project string, msgs []ChatMes
 	w, ok := b.watched[key]
 	if !ok {
 		if len(b.watched) >= maxWatched {
-			var oldestKey string
-			var oldest time.Time
-			for k, v := range b.watched {
-				if oldestKey == "" || v.touched.Before(oldest) {
-					oldestKey, oldest = k, v.touched
-				}
-			}
-			delete(b.watched, oldestKey)
+			evictOldest(b.watched, func(cw *chatWatch) time.Time { return cw.touched })
 		}
 		w = &chatWatch{host: host, session: session}
 		b.watched[key] = w
 	}
-	w.project = project
-	w.touched = now
-	w.lastAssistantID = last.ID
+	w.project, w.touched, w.lastAssistantID = project, now, last.ID
 }
 
 // PollAssistantUpdates re-reads each recently watched session and broadcasts a
@@ -465,19 +412,12 @@ func (b *ChatBridge) PollAssistantUpdates(ctx context.Context) {
 			w.lastAssistantID = last.ID
 		}
 		b.mu.Unlock()
-		if !changed {
-			continue
+		if changed {
+			b.sse.Broadcast(SSEEvent{
+				Type: EventChatMessage,
+				Data: map[string]any{"host": t.host, "session": t.session, "id": last.ID, "source": last.Source, "timestamp": last.Timestamp},
+			})
 		}
-		b.sse.Broadcast(SSEEvent{
-			Type: EventChatMessage,
-			Data: map[string]any{
-				"host":      t.host,
-				"session":   t.session,
-				"id":        last.ID,
-				"source":    last.Source,
-				"timestamp": last.Timestamp,
-			},
-		})
 	}
 }
 
@@ -497,24 +437,28 @@ func (b *ChatBridge) TriggerAssistantPoll() {
 
 func matchesFleetBoardMessage(outbound ChatMessage, sourceMsgs []ChatMessage) bool {
 	for _, sm := range sourceMsgs {
-		if sm.Source != "fleet_board" {
-			continue
-		}
-		if sm.Text != outbound.Text || sm.To != outbound.To {
+		if sm.Source != "fleet_board" || sm.Text != outbound.Text || sm.To != outbound.To {
 			continue
 		}
 		if outbound.From != "" && sm.From != "" && sm.From != outbound.From {
 			continue
 		}
-		diff := sm.Timestamp.Sub(outbound.Timestamp)
-		if diff < 0 {
-			diff = -diff
-		}
-		if diff <= fleetBoardDedupWindow {
+		if absDuration(sm.Timestamp.Sub(outbound.Timestamp)) <= fleetBoardDedupWindow {
 			return true
 		}
 	}
 	return false
+}
+
+func (b *ChatBridge) lookupIdempotencyLocked(cacheKey string, now time.Time) (ChatSendResult, bool) {
+	b.evictExpiredLocked(now)
+	entry, ok := b.cache[cacheKey]
+	if !ok {
+		return ChatSendResult{}, false
+	}
+	dup := entry.result
+	dup.Deduplicated = true
+	return dup, true
 }
 
 // Send dispatches a chat message, enforcing MsgID idempotency within the
@@ -533,14 +477,11 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 
 	if msgID != "" {
 		b.mu.Lock()
-		b.evictExpiredLocked(now)
-		if entry, ok := b.cache[cacheKey]; ok {
-			b.mu.Unlock()
-			dup := entry.result
-			dup.Deduplicated = true
+		dup, ok := b.lookupIdempotencyLocked(cacheKey, now)
+		b.mu.Unlock()
+		if ok {
 			return dup, nil
 		}
-		b.mu.Unlock()
 	}
 
 	if err := b.sender.Send(ctx, host, session, req); err != nil {
@@ -548,24 +489,14 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 	}
 
 	res := ChatSendResult{
-		MsgID:        msgID,
-		Host:         host,
-		Session:      session,
-		Project:      req.Project,
-		TargetBlock:  req.TargetBlock,
-		Direct:       req.Direct,
-		Deduplicated: false,
-		SentAt:       now.UTC(),
+		MsgID: msgID, Host: host, Session: session, Project: req.Project,
+		TargetBlock: req.TargetBlock, Direct: req.Direct, SentAt: now.UTC(),
 	}
 
 	if msgID != "" {
 		b.mu.Lock()
-		b.evictExpiredLocked(now)
-		// Double-check in case of concurrent identical MsgID.
-		if entry, ok := b.cache[cacheKey]; ok {
+		if dup, ok := b.lookupIdempotencyLocked(cacheKey, now); ok {
 			b.mu.Unlock()
-			dup := entry.result
-			dup.Deduplicated = true
 			return dup, nil
 		}
 		for len(b.order) >= b.max {
@@ -573,31 +504,15 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 			b.order = b.order[1:]
 			delete(b.cache, oldest)
 		}
-		b.cache[cacheKey] = idempotencyEntry{
-			result:    res,
-			expiresAt: now.Add(b.ttl),
-		}
+		b.cache[cacheKey] = idempotencyEntry{result: res, expiresAt: now.Add(b.ttl)}
 		b.order = append(b.order, cacheKey)
 		b.mu.Unlock()
 	}
 
-	if msgID == "" {
-		msgID = fmt.Sprintf("web-%d", now.UnixNano())
-	}
-	from := strings.TrimSpace(req.From)
-	if from == "" {
-		from = "operator"
-	}
+	msgID = firstNonEmpty(msgID, fmt.Sprintf("web-%d", now.UnixNano()))
 	outbound := ChatMessage{
-		ID:        msgID,
-		Source:    "web",
-		Host:      host,
-		Session:   session,
-		Project:   req.Project,
-		From:      from,
-		To:        session,
-		Text:      req.Text,
-		Timestamp: res.SentAt,
+		ID: msgID, Source: "web", Host: host, Session: session, Project: req.Project,
+		From: firstNonEmpty(strings.TrimSpace(req.From), "operator"), To: session, Text: req.Text, Timestamp: res.SentAt,
 	}
 
 	sessionKey := host + "\x00" + session
@@ -606,10 +521,7 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 		b.history = make(map[string][]ChatMessage)
 	}
 	hist := append(b.history[sessionKey], outbound)
-	maxHist := b.maxHistory
-	if maxHist <= 0 {
-		maxHist = DefaultChatHistoryMax
-	}
+	maxHist := orDefault(b.maxHistory, DefaultChatHistoryMax)
 	if len(hist) > maxHist {
 		hist = hist[len(hist)-maxHist:]
 	}
@@ -617,10 +529,7 @@ func (b *ChatBridge) Send(ctx context.Context, host, session string, req ChatSen
 	b.mu.Unlock()
 
 	if b.sse != nil {
-		b.sse.Broadcast(SSEEvent{
-			Type: EventChatMessage,
-			Data: outbound,
-		})
+		b.sse.Broadcast(SSEEvent{Type: EventChatMessage, Data: outbound})
 	}
 
 	return res, nil
@@ -644,44 +553,26 @@ func (b *ChatBridge) evictExpiredLocked(now time.Time) {
 
 // handleGetChat serves GET /api/v1/sessions/{host}/{session}/chat.
 func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimSpace(r.PathValue("host"))
-	session := strings.TrimSpace(r.PathValue("session"))
-	if host == "" || session == "" {
-		writeErrorJSON(w, http.StatusBadRequest, "host and session are required")
+	host, session, ok := requireHostSessionSvc(w, r, s.chat == nil, "chat bridge not configured")
+	if !ok {
 		return
 	}
-	if s.chat == nil {
-		writeErrorJSON(w, http.StatusNotImplemented, "chat bridge not configured")
-		return
-	}
-	project := strings.TrimSpace(r.URL.Query().Get("project"))
-	msgs, err := s.chat.ListMessages(r.Context(), host, session, project)
+	msgs, err := s.chat.ListMessages(r.Context(), host, session, strings.TrimSpace(r.URL.Query().Get("project")))
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"host":     host,
-		"session":  session,
-		"messages": msgs,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"host": host, "session": session, "messages": msgs})
 }
 
 // handlePostChat serves POST /api/v1/sessions/{host}/{session}/chat.
 func (s *Server) handlePostChat(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimSpace(r.PathValue("host"))
-	session := strings.TrimSpace(r.PathValue("session"))
-	if host == "" || session == "" {
-		writeErrorJSON(w, http.StatusBadRequest, "host and session are required")
-		return
-	}
-	if s.chat == nil {
-		writeErrorJSON(w, http.StatusNotImplemented, "chat bridge not configured")
+	host, session, ok := requireHostSessionSvc(w, r, s.chat == nil, "chat bridge not configured")
+	if !ok {
 		return
 	}
 	var req ChatSendRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErrorJSON(w, http.StatusBadRequest, "invalid json body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	if req.From == "" {

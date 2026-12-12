@@ -35,32 +35,20 @@ func (p DefaultStatsProvider) Collect(ctx context.Context, opts report.StatsOpti
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
-	rawScope := strings.TrimSpace(q.Get("scope"))
-	if rawScope == "" {
-		rawScope = string(report.StatsScopeRepo)
-	}
+	rawScope := firstNonEmpty(strings.TrimSpace(q.Get("scope")), string(report.StatsScopeRepo))
 	scope, err := report.ParseStatsScope(rawScope)
 	if err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid scope: %v", err))
 		return
 	}
 
-	rawSince := strings.TrimSpace(q.Get("since"))
-	if rawSince == "" {
-		rawSince = strings.TrimSpace(q.Get("window"))
-	}
-	if rawSince == "" {
-		rawSince = "7d"
-	}
+	rawSince := firstNonEmpty(strings.TrimSpace(q.Get("since")), strings.TrimSpace(q.Get("window")), "7d")
 	if _, _, err := report.ParseStatsSince(rawSince, time.Now().UTC()); err != nil {
 		writeErrorJSON(w, http.StatusBadRequest, fmt.Sprintf("invalid since: %v", err))
 		return
 	}
 
-	project := strings.TrimSpace(q.Get("project"))
-	if project == "" {
-		project = s.cfg.Project
-	}
+	project := s.queryProject(r)
 	repo := strings.TrimSpace(q.Get("repo"))
 	workdir := ""
 	var fleetWarnings []string
@@ -99,12 +87,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	noCache := strings.TrimSpace(q.Get("nocache")) == "1" || strings.TrimSpace(q.Get("no_cache")) == "1"
 
 	rep, err := s.stats.Collect(r.Context(), report.StatsOptions{
-		Scope:   scope,
-		Project: project,
-		Repo:    repo,
-		Workdir: workdir,
-		Since:   rawSince,
-		NoCache: noCache,
+		Scope: scope, Project: project, Repo: repo, Workdir: workdir, Since: rawSince, NoCache: noCache,
 	})
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, "failed to collect stats")
@@ -156,11 +139,6 @@ func collectFleetUnreachableWarnings(rep fleet.FleetReport) []string {
 		out = append(out, fmt.Sprintf("fleet host %s unreachable: %s", uh.Host, uh.Error))
 	}
 	return out
-}
-
-func autoDetectFleetRepo(rep fleet.FleetReport) string {
-	repo, _ := autoDetectFleetRepoAndWorkdir(rep)
-	return repo
 }
 
 func autoDetectFleetRepoAndWorkdir(rep fleet.FleetReport) (string, string) {

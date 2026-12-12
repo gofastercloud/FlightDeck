@@ -53,42 +53,29 @@ type Config struct {
 	BasePath              string
 }
 
+func orDefault[T ~int | ~int64](v, d T) T {
+	if v <= 0 {
+		return d
+	}
+	return v
+}
+
 // WithDefaults returns a copy of Config with zero-valued fields populated
 // using documented defaults.
 func (c Config) WithDefaults() Config {
 	if strings.TrimSpace(c.ListenAddr) == "" {
 		c.ListenAddr = DefaultListenAddr
 	}
-	if c.PollInterval <= 0 {
-		c.PollInterval = DefaultPollInterval
-	}
-	if c.ReconcilePollInterval <= 0 {
-		c.ReconcilePollInterval = DefaultReconcilePollInterval
-	}
-	if c.ApprovalGrace <= 0 {
-		c.ApprovalGrace = DefaultApprovalGrace
-	}
-	if c.PushTTL <= 0 {
-		c.PushTTL = DefaultPushTTL
-	}
-	if c.SSEKeepalive <= 0 {
-		c.SSEKeepalive = DefaultSSEKeepalive
-	}
-	if c.MaxDocBytes <= 0 {
-		c.MaxDocBytes = DefaultMaxDocBytes
-	}
-	if c.CaptureLines <= 0 {
-		c.CaptureLines = DefaultCaptureLines
-	}
-	if c.ChatIdempotencyTTL <= 0 {
-		c.ChatIdempotencyTTL = DefaultChatIdempotencyTTL
-	}
-	if c.ChatIdempotencyMax <= 0 {
-		c.ChatIdempotencyMax = DefaultChatIdempotencyMax
-	}
-	if c.ReadHeaderTimeout <= 0 {
-		c.ReadHeaderTimeout = DefaultReadHeaderTimeout
-	}
+	c.PollInterval = orDefault(c.PollInterval, DefaultPollInterval)
+	c.ReconcilePollInterval = orDefault(c.ReconcilePollInterval, DefaultReconcilePollInterval)
+	c.ApprovalGrace = orDefault(c.ApprovalGrace, DefaultApprovalGrace)
+	c.PushTTL = orDefault(c.PushTTL, DefaultPushTTL)
+	c.SSEKeepalive = orDefault(c.SSEKeepalive, DefaultSSEKeepalive)
+	c.MaxDocBytes = orDefault(c.MaxDocBytes, DefaultMaxDocBytes)
+	c.CaptureLines = orDefault(c.CaptureLines, DefaultCaptureLines)
+	c.ChatIdempotencyTTL = orDefault(c.ChatIdempotencyTTL, DefaultChatIdempotencyTTL)
+	c.ChatIdempotencyMax = orDefault(c.ChatIdempotencyMax, DefaultChatIdempotencyMax)
+	c.ReadHeaderTimeout = orDefault(c.ReadHeaderTimeout, DefaultReadHeaderTimeout)
 	c.BasePath = normalizeBasePath(c.BasePath)
 	return c
 }
@@ -195,16 +182,12 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	}
 	approvals := deps.Approvals
 	if approvals == nil {
-		approvals = NewApprovalEngine(ApprovalEngineConfig{
-			ApprovalGrace: cfg.ApprovalGrace,
-			CaptureLines:  cfg.CaptureLines,
-		}, nil, nil, nil, nil, sse)
+		approvals = NewApprovalEngine(ApprovalEngineConfig{ApprovalGrace: cfg.ApprovalGrace, CaptureLines: cfg.CaptureLines}, nil, nil, nil, nil, sse)
 	}
 	chat := deps.Chat
 	if chat == nil {
 		chat = NewChatBridge(&DefaultChatSource{}, DefaultChatSender{}, sse, cfg.ChatIdempotencyTTL, cfg.ChatIdempotencyMax, nil)
 	}
-	// Detect new assistant replies on every fleet tick and push chat.message.
 	sse.SetTickHook(chat.TriggerAssistantPoll)
 	identity := deps.Identity
 	if identity == nil {
@@ -216,34 +199,14 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 	}
 
 	s := &Server{
-		cfg:        cfg,
-		fleet:      fleet,
-		agents:     agents,
-		stats:      stats,
-		summary:    summary,
-		governance: governance,
-		approvals:  approvals,
-		docs:       deps.Docs,
-		chat:       chat,
-		sse:        sse,
-		rexEvents:  deps.RexEvents,
-		errorLog:   deps.ErrorLog,
-		identity:   identity,
-		auth:       auth,
-		webauthn:   deps.WebAuthn,
+		cfg: cfg, fleet: fleet, agents: agents, stats: stats, summary: summary,
+		governance: governance, approvals: approvals, docs: deps.Docs, chat: chat, sse: sse,
+		rexEvents: deps.RexEvents, errorLog: deps.ErrorLog, identity: identity, auth: auth, webauthn: deps.WebAuthn,
 	}
-	// Emit an authoritative approvals.snapshot immediately on SSE connect/reconnect.
 	sse.SetOnConnectHook(func(send func(SSEEvent)) {
 		items, rev := s.approvals.Snapshot()
 		s.enrichApprovalsForClient(items)
-		send(SSEEvent{
-			Type: EventApprovalsSnapshot,
-			Data: map[string]any{
-				"approvals": items,
-				"count":     len(items),
-				"revision":  rev,
-			},
-		})
+		send(SSEEvent{Type: EventApprovalsSnapshot, Data: map[string]any{"approvals": items, "count": len(items), "revision": rev}})
 	})
 
 	mux := http.NewServeMux()
@@ -284,15 +247,9 @@ func NewServer(cfg Config, deps ServerDependencies) *Server {
 func stripURLPrefix(r *http.Request, prefix string) *http.Request {
 	r2 := r.Clone(r.Context())
 	urlCopy := *r.URL
-	urlCopy.Path = strings.TrimPrefix(r.URL.Path, prefix)
-	if urlCopy.Path == "" {
-		urlCopy.Path = "/"
-	}
+	urlCopy.Path = firstNonEmpty(strings.TrimPrefix(r.URL.Path, prefix), "/")
 	if r.URL.RawPath != "" && strings.HasPrefix(r.URL.RawPath, prefix) {
-		urlCopy.RawPath = strings.TrimPrefix(r.URL.RawPath, prefix)
-		if urlCopy.RawPath == "" {
-			urlCopy.RawPath = "/"
-		}
+		urlCopy.RawPath = firstNonEmpty(strings.TrimPrefix(r.URL.RawPath, prefix), "/")
 	}
 	r2.URL = &urlCopy
 	return r2
@@ -300,10 +257,8 @@ func stripURLPrefix(r *http.Request, prefix string) *http.Request {
 
 func basePathHandler(basePath string, next http.Handler) http.Handler {
 	prefix := basePath + "/"
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
-		if p == basePath {
+		if r.URL.Path == basePath {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				w.Header().Set("Allow", "GET, HEAD")
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -316,9 +271,8 @@ func basePathHandler(basePath string, next http.Handler) http.Handler {
 			http.Redirect(w, r, target, http.StatusMovedPermanently)
 			return
 		}
-		if strings.HasPrefix(p, prefix) {
-			next.ServeHTTP(w, stripURLPrefix(r, basePath))
-			return
+		if strings.HasPrefix(r.URL.Path, prefix) {
+			r = stripURLPrefix(r, basePath)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -353,17 +307,11 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err := s.ValidateBindAddress(); err != nil {
 		return err
 	}
-
 	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.cfg.ListenAddr, err)
 	}
-
-	httpSrv := &http.Server{
-		Handler:           s.handler,
-		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
-	}
-
+	httpSrv := &http.Server{Handler: s.handler, ReadHeaderTimeout: s.cfg.ReadHeaderTimeout}
 	errCh := make(chan error, 1)
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -372,7 +320,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		}
 		errCh <- nil
 	}()
-
 	select {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -394,13 +341,27 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) queryProject(r *http.Request) string {
+	return firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("project")), s.cfg.Project)
+}
+
 func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
-	project := strings.TrimSpace(r.URL.Query().Get("project"))
-	if project == "" {
-		project = s.cfg.Project
-	}
-	report := s.fleet.Discover(r.Context(), project)
+	report := s.fleet.Discover(r.Context(), s.queryProject(r))
 	writeJSON(w, http.StatusOK, buildFleetAPIResponse(r.Context(), report, s.agents))
+}
+
+func requireHostSessionSvc(w http.ResponseWriter, r *http.Request, unconfigured bool, msg string) (string, string, bool) {
+	host := strings.TrimSpace(r.PathValue("host"))
+	session := strings.TrimSpace(r.PathValue("session"))
+	if host == "" || session == "" {
+		writeErrorJSON(w, http.StatusBadRequest, "host and session are required")
+		return "", "", false
+	}
+	if unconfigured {
+		writeErrorJSON(w, http.StatusNotImplemented, msg)
+		return "", "", false
+	}
+	return host, session, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -439,14 +400,8 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 	errLog := s.errorLog
 	s.mu.RUnlock()
 
-	pollInterval := s.cfg.PollInterval
-	if pollInterval <= 0 {
-		pollInterval = DefaultPollInterval
-	}
-	reconcileInterval := s.cfg.ReconcilePollInterval
-	if reconcileInterval <= 0 {
-		reconcileInterval = DefaultReconcilePollInterval
-	}
+	pollInterval := orDefault(s.cfg.PollInterval, DefaultPollInterval)
+	reconcileInterval := orDefault(s.cfg.ReconcilePollInterval, DefaultReconcilePollInterval)
 	debounce := s.cfg.EventDebounce
 	if debounce == 0 {
 		debounce = DefaultEventDebounce
@@ -461,12 +416,7 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 			}
 		}
 		if s.sse != nil {
-			s.sse.Broadcast(SSEEvent{
-				Type: EventFleetTick,
-				Data: map[string]any{
-					"ts": time.Now().UTC(),
-				},
-			})
+			s.sse.Broadcast(SSEEvent{Type: EventFleetTick, Data: map[string]any{"ts": time.Now().UTC()}})
 		}
 	}
 
@@ -503,8 +453,7 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 			stopEventTimer(&debounceTimer, &debounceCh)
 			pollOnce()
 		case <-debounceCh:
-			debounceTimer = nil
-			debounceCh = nil
+			debounceTimer, debounceCh = nil, nil
 			pollOnce()
 		case ev, ok := <-rexEvents:
 			if !ok {
@@ -529,10 +478,7 @@ func (s *Server) RunEventLoop(ctx context.Context) {
 					ticker.Reset(reconcileInterval)
 				}
 				if s.sse != nil {
-					s.sse.Broadcast(SSEEvent{
-						Type: EventRexEvent,
-						Data: ev,
-					})
+					s.sse.Broadcast(SSEEvent{Type: EventRexEvent, Data: ev})
 				}
 				scheduleRefresh()
 			}

@@ -51,40 +51,54 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
-	project := strings.TrimSpace(q.Get("project"))
-	if project == "" {
-		project = s.cfg.Project
-	}
+	project := s.queryProject(r)
 	repo := strings.TrimSpace(q.Get("repo"))
 	if project == "" && repo == "" && s.fleet != nil {
 		if _, _, err := bsq.ResolveGitHubRepo("."); err != nil {
 			rep := s.fleet.Discover(r.Context(), "")
 			if p := autoDetectFleetProject(rep); p != "" {
 				project = p
-			} else if discoveredRepo := autoDetectFleetRepo(rep); discoveredRepo != "" {
+			} else if discoveredRepo, _ := autoDetectFleetRepoAndWorkdir(rep); discoveredRepo != "" {
 				repo = discoveredRepo
 			}
 		}
 	}
 
-	rep, err := s.summary.Collect(r.Context(), report.SummaryOptions{
-		Limit:   limit,
-		Project: project,
-		Repo:    repo,
-	})
+	rep, err := s.summary.Collect(r.Context(), report.SummaryOptions{Limit: limit, Project: project, Repo: repo})
 	if err != nil {
 		writeErrorJSON(w, http.StatusInternalServerError, "failed to collect summary")
 		return
 	}
 
-	resp := SummaryResponse{
-		SummaryReport: rep,
-		Text:          report.FormatSummaryText(rep),
-		Markdown:      formatSummaryMarkdown(rep),
-	}
-
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, SummaryResponse{
+		SummaryReport: rep, Text: report.FormatSummaryText(rep), Markdown: formatSummaryMarkdown(rep),
+	})
+}
+
+func formatMDRef(num int, url string) string {
+	ref := fmt.Sprintf("#%d", num)
+	if url != "" {
+		return fmt.Sprintf("[%s](%s)", ref, url)
+	}
+	return ref
+}
+
+func appendMDLine(b *strings.Builder, line string, multiRepo bool, repo string, extra ...string) {
+	var meta []string
+	if multiRepo && repo != "" {
+		meta = append(meta, repo)
+	}
+	for _, e := range extra {
+		if e != "" {
+			meta = append(meta, e)
+		}
+	}
+	if len(meta) > 0 {
+		fmt.Fprintf(b, "%s _(%s)_\n", line, strings.Join(meta, ", "))
+		return
+	}
+	fmt.Fprintf(b, "%s\n", line)
 }
 
 func formatSummaryMarkdown(report report.SummaryReport) string {
@@ -108,22 +122,15 @@ func formatSummaryMarkdown(report report.SummaryReport) string {
 			if item.Kind != "release" {
 				ref = fmt.Sprintf("#%d", item.Number)
 			}
-			var meta []string
-			if multiRepo && item.Repo != "" {
-				meta = append(meta, item.Repo)
-			}
+			var ts string
 			if !item.Timestamp.IsZero() {
-				meta = append(meta, item.Timestamp.UTC().Format("2006-01-02"))
+				ts = item.Timestamp.UTC().Format("2006-01-02")
 			}
 			label := fmt.Sprintf("**%s** %s", ref, item.Title)
 			if item.URL != "" {
 				label = fmt.Sprintf("[%s](%s) %s", ref, item.URL, item.Title)
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "- `[%s]` %s _(%s)_\n", item.Kind, label, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "- `[%s]` %s\n", item.Kind, label)
-			}
+			appendMDLine(&b, fmt.Sprintf("- `[%s]` %s", item.Kind, label), multiRepo, item.Repo, ts)
 		}
 	}
 
@@ -132,40 +139,14 @@ func formatSummaryMarkdown(report report.SummaryReport) string {
 		b.WriteString("- _(none)_\n")
 	} else {
 		for _, issue := range report.InFlight.Issues {
-			ref := fmt.Sprintf("#%d", issue.Number)
-			if issue.URL != "" {
-				ref = fmt.Sprintf("[#%d](%s)", issue.Number, issue.URL)
-			}
-			var meta []string
-			if multiRepo && issue.Repo != "" {
-				meta = append(meta, issue.Repo)
-			}
-			if issue.Milestone != "" {
-				meta = append(meta, issue.Milestone)
-			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "- Issue %s %s _(%s)_\n", ref, issue.Title, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "- Issue %s %s\n", ref, issue.Title)
-			}
+			appendMDLine(&b, fmt.Sprintf("- Issue %s %s", formatMDRef(issue.Number, issue.URL), issue.Title), multiRepo, issue.Repo, issue.Milestone)
 		}
 		for _, pr := range report.InFlight.PRs {
-			ref := fmt.Sprintf("#%d", pr.Number)
-			if pr.URL != "" {
-				ref = fmt.Sprintf("[#%d](%s)", pr.Number, pr.URL)
-			}
-			var meta []string
-			if multiRepo && pr.Repo != "" {
-				meta = append(meta, pr.Repo)
-			}
+			var draft string
 			if pr.Draft {
-				meta = append(meta, "draft")
+				draft = "draft"
 			}
-			if len(meta) > 0 {
-				fmt.Fprintf(&b, "- PR %s %s _(%s)_\n", ref, pr.Title, strings.Join(meta, ", "))
-			} else {
-				fmt.Fprintf(&b, "- PR %s %s\n", ref, pr.Title)
-			}
+			appendMDLine(&b, fmt.Sprintf("- PR %s %s", formatMDRef(pr.Number, pr.URL), pr.Title), multiRepo, pr.Repo, draft)
 		}
 		for _, sess := range report.InFlight.Sessions {
 			fmt.Fprintf(&b, "- Session `%s` (%s, %s, %d workers)\n", sess.Session, sess.Host, sess.State, sess.Workers)
@@ -177,10 +158,6 @@ func formatSummaryMarkdown(report report.SummaryReport) string {
 		b.WriteString("- _(none)_\n")
 	} else {
 		for _, item := range report.UpNext {
-			ref := fmt.Sprintf("#%d", item.Number)
-			if item.URL != "" {
-				ref = fmt.Sprintf("[#%d](%s)", item.Number, item.URL)
-			}
 			var meta []string
 			if item.Priority != "" {
 				meta = append(meta, item.Priority)
@@ -192,9 +169,9 @@ func formatSummaryMarkdown(report report.SummaryReport) string {
 				meta = append(meta, item.Milestone)
 			}
 			if len(meta) > 0 {
-				fmt.Fprintf(&b, "- %s %s _(%s)_\n", ref, item.Title, strings.Join(meta, ", "))
+				fmt.Fprintf(&b, "- %s %s _(%s)_\n", formatMDRef(item.Number, item.URL), item.Title, strings.Join(meta, ", "))
 			} else {
-				fmt.Fprintf(&b, "- %s %s\n", ref, item.Title)
+				fmt.Fprintf(&b, "- %s %s\n", formatMDRef(item.Number, item.URL), item.Title)
 			}
 		}
 	}

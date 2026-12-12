@@ -170,25 +170,25 @@
           "ruleId": "TM-WEB-001",
           "level": "error",
           "message": { "text": "High (Residual: Low) — DNS rebinding, Host spoofing, and CSRF on Web Console (ASI09). Mitigated by HardeningMiddleware Host/Origin allowlists and strict application/json checks." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/middleware.go" }, "region": { "startLine": 187 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/middleware.go" }, "region": { "startLine": 163 } } }]
         },
         {
           "ruleId": "TM-WEB-002",
           "level": "error",
           "message": { "text": "High (Residual: Low) — WebAuthn step-up replay or cloned authenticator (ASI09). Mitigated by single-use nonce consumption, bound challenge, P-256 verification, and sign_count monotonicity." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/webauthn.go" }, "region": { "startLine": 424 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/webauthn.go" }, "region": { "startLine": 396 } } }]
         },
         {
           "ruleId": "TM-WEB-003",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Deceptive approval excerpts and terminal TOCTOU resolution (ASI09). Mitigated by SanitiseExcerpt and live StateSeq/HeadSHA verification in ApprovalEngine.Resolve." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/approvals.go" }, "region": { "startLine": 421 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/approvals.go" }, "region": { "startLine": 438 } } }]
         },
         {
           "ruleId": "TM-WEB-004",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Path traversal and credential disclosure via File Browse API (ASI02). Mitigated by ValidateDocPath whitelist, credential denylist, and isWithinResolvedRoot." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/browse.go" }, "region": { "startLine": 80 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/web/browse.go" }, "region": { "startLine": 71 } } }]
         },
         {
           "ruleId": "TM-WEB-005",

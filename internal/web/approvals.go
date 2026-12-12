@@ -176,33 +176,17 @@ type ApprovalEngine struct {
 
 // NewApprovalEngine constructs an ApprovalEngine with injected dependencies.
 func NewApprovalEngine(
-	cfg ApprovalEngineConfig,
-	rex RexSource,
-	esc EscalationSource,
-	dispatcher ActionDispatcher,
-	push PushSender,
-	sse SSEBroadcaster,
+	cfg ApprovalEngineConfig, rex RexSource, esc EscalationSource, dispatcher ActionDispatcher, push PushSender, sse SSEBroadcaster,
 ) *ApprovalEngine {
-	if cfg.ApprovalGrace <= 0 {
-		cfg.ApprovalGrace = 1500 * time.Millisecond
-	}
-	if cfg.CaptureLines <= 0 {
-		cfg.CaptureLines = 25
-	}
+	cfg.ApprovalGrace = orDefault(cfg.ApprovalGrace, 1500*time.Millisecond)
+	cfg.CaptureLines = orDefault(cfg.CaptureLines, 25)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	return &ApprovalEngine{
-		cfg:           cfg,
-		rex:           rex,
-		esc:           esc,
-		dispatcher:    dispatcher,
-		push:          push,
-		sse:           sse,
-		approvals:     make(map[string]*PendingApproval),
-		escKeys:       make(map[string]string),
-		pushedDedup:   make(map[string]bool),
-		resolvedDedup: make(map[string]bool),
+		cfg: cfg, rex: rex, esc: esc, dispatcher: dispatcher, push: push, sse: sse,
+		approvals: make(map[string]*PendingApproval), escKeys: make(map[string]string),
+		pushedDedup: make(map[string]bool), resolvedDedup: make(map[string]bool),
 	}
 }
 
@@ -218,16 +202,13 @@ func (e *ApprovalEngine) Revision() uint64 {
 func (e *ApprovalEngine) Snapshot() ([]PendingApproval, uint64) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-
-	out := e.sortedListLocked()
-	return out, e.revision
+	return e.sortedListLocked(), e.revision
 }
 
 // List returns all tracked approvals sorted with open items first, then newest.
 func (e *ApprovalEngine) List() []PendingApproval {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.sortedListLocked()
+	out, _ := e.Snapshot()
+	return out
 }
 
 func (e *ApprovalEngine) sortedListLocked() []PendingApproval {
@@ -236,10 +217,8 @@ func (e *ApprovalEngine) sortedListLocked() []PendingApproval {
 		out = append(out, *a)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		iOpen := out[i].ResolvedAt == nil
-		jOpen := out[j].ResolvedAt == nil
-		if iOpen != jOpen {
-			return iOpen
+		if (out[i].ResolvedAt == nil) != (out[j].ResolvedAt == nil) {
+			return out[i].ResolvedAt == nil
 		}
 		return out[i].OpenedAt.After(out[j].OpenedAt)
 	})
@@ -251,79 +230,48 @@ func (e *ApprovalEngine) sortedListLocked() []PendingApproval {
 // broadcasting approval.opened.
 func (e *ApprovalEngine) OpenDirect(ctx context.Context, req policy.ApprovalIPCRequest) (PendingApproval, bool, error) {
 	now := e.cfg.Now()
-	var ap *PendingApproval
+	var ap PendingApproval
 	if e.cfg.IPCStore != nil {
 		rec, created, err := e.cfg.IPCStore.OpenApproval(req)
 		if err != nil {
 			return PendingApproval{}, false, err
 		}
+		ap = pendingFromIPCRecord(rec, e.cfg.CaptureLines)
 		if !created && rec.ResolvedAt != nil {
 			e.mu.Lock()
-			e.resolvedDedup[rec.ID] = true
-			if rec.DedupKey != "" {
-				e.resolvedDedup[rec.DedupKey] = true
-			}
+			e.markResolvedDedupLocked(ap)
 			e.mu.Unlock()
-			return pendingFromIPCRecord(rec, e.cfg.CaptureLines), false, nil
+			return ap, false, nil
 		}
-		ap = pendingFromIPCRecordPtr(rec, e.cfg.CaptureLines)
 	} else {
 		dk := policy.BuildDedupKey(req)
-		id := strings.TrimSpace(req.ID)
-		if id == "" {
-			id = policy.DeterministicApprovalID(dk)
-		}
-		ap = &PendingApproval{
-			ID:         id,
-			DedupKey:   dk,
-			Channel:    ChannelIPC,
-			Host:       req.Host,
-			Session:    req.Session,
-			BlockID:    req.Pane,
-			Kind:       normaliseApprovalKind(req.Kind),
-			StateSeq:   id,
-			Title:      req.Title,
-			Summary:    RedactSecrets(StripANSI(req.Summary)),
-			Excerpt:    SanitiseExcerpt(req.Excerpt, e.cfg.CaptureLines),
-			HeadSHA:    req.HeadSHA,
-			OpenedAt:   now,
-			GraceUntil: now,
-			Project:    req.Project,
+		id := firstNonEmpty(strings.TrimSpace(req.ID), policy.DeterministicApprovalID(dk))
+		ap = PendingApproval{
+			ID: id, DedupKey: dk, Channel: ChannelIPC, Host: req.Host, Session: req.Session, BlockID: req.Pane,
+			Kind: normaliseApprovalKind(req.Kind, true), StateSeq: id, Title: req.Title,
+			Summary: RedactSecrets(StripANSI(req.Summary)), Excerpt: SanitiseExcerpt(req.Excerpt, e.cfg.CaptureLines),
+			HeadSHA: req.HeadSHA, OpenedAt: now, GraceUntil: now, Project: req.Project,
 		}
 	}
 
-	var opened *PendingApproval
-	var shouldPush bool
+	var opened, pushNotify []PendingApproval
 	e.mu.Lock()
 	if existing, exists := e.approvals[ap.ID]; exists {
 		out := *existing
 		e.mu.Unlock()
 		return out, false, nil
 	}
-	if e.resolvedDedup[ap.ID] || (ap.DedupKey != "" && e.resolvedDedup[ap.DedupKey]) {
+	if !e.ingestOpenedLocked(&ap, &opened) {
 		e.mu.Unlock()
-		return *ap, false, nil
+		return ap, false, nil
 	}
-	e.revision++
-	ap.Revision = e.revision
-	dedupKey := approvalDedupKey(*ap)
-	if !e.pushedDedup[dedupKey] && !now.Before(ap.GraceUntil) {
-		ap.PushSent = true
-		e.pushedDedup[dedupKey] = true
-		shouldPush = true
+	if e.notifyPushIfReadyLocked(&ap, now) {
+		pushNotify = append(pushNotify, ap)
 	}
-	e.approvals[ap.ID] = ap
-	cp := *ap
-	opened = &cp
 	e.mu.Unlock()
 
-	if e.sse != nil && opened != nil {
-		e.sse.Broadcast(SSEEvent{Type: EventApprovalOpened, Data: *opened})
-	}
-	if e.push != nil && shouldPush && opened != nil {
-		_ = e.push.NotifyApproval(ctx, *opened)
-	}
-	return *opened, true, nil
+	e.emitEvents(ctx, opened, nil, nil, pushNotify)
+	return ap, true, nil
 }
 
 // Get returns a single approval by ID.
@@ -343,11 +291,7 @@ func (e *ApprovalEngine) Get(id string) (PendingApproval, bool) {
 //  3. Dispatches delayed push notifications for open approvals past ApprovalGrace.
 func (e *ApprovalEngine) Poll(ctx context.Context) error {
 	now := e.cfg.Now()
-
-	var openedEvents []PendingApproval
-	var resolvedEvents []PendingApproval
-	var pushDismiss []PendingApproval
-	var pushNotify []PendingApproval
+	var openedEvents, resolvedEvents, pushDismiss, pushNotify []PendingApproval
 
 	// Channel 0 (Primary): Durable Approval IPC store.
 	if e.cfg.IPCStore != nil {
@@ -356,64 +300,30 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 			return fmt.Errorf("poll approval ipc: %w", err)
 		}
 		liveIPCIDs := make(map[string]struct{}, len(ipcItems))
+		e.mu.Lock()
 		for _, rec := range ipcItems {
 			liveIPCIDs[rec.ID] = struct{}{}
-			e.mu.Lock()
-			_, exists := e.approvals[rec.ID]
-			alreadyResolved := e.resolvedDedup[rec.ID] || (rec.DedupKey != "" && e.resolvedDedup[rec.DedupKey])
-			if !exists && !alreadyResolved {
-				ap := pendingFromIPCRecordPtr(rec, e.cfg.CaptureLines)
-				e.revision++
-				ap.Revision = e.revision
-				e.approvals[rec.ID] = ap
-				openedEvents = append(openedEvents, *ap)
-			}
-			e.mu.Unlock()
+			ap := pendingFromIPCRecord(rec, e.cfg.CaptureLines)
+			e.ingestOpenedLocked(&ap, &openedEvents)
 		}
-
-		// Reconcile any open IPC approvals that were resolved or expired out-of-band (CLI/IPC/TTL).
-		e.mu.Lock()
 		var missingIDs []string
 		for _, ap := range e.approvals {
-			if ap.Channel != ChannelIPC || ap.ResolvedAt != nil {
-				continue
-			}
-			if _, stillLive := liveIPCIDs[ap.ID]; !stillLive {
-				missingIDs = append(missingIDs, ap.ID)
+			if ap.Channel == ChannelIPC && ap.ResolvedAt == nil {
+				if _, stillLive := liveIPCIDs[ap.ID]; !stillLive {
+					missingIDs = append(missingIDs, ap.ID)
+				}
 			}
 		}
 		e.mu.Unlock()
-
 		for _, id := range missingIDs {
 			rec, found, _ := e.cfg.IPCStore.GetRecord(id)
 			e.mu.Lock()
-			ap, ok := e.approvals[id]
-			if ok && ap.ResolvedAt == nil {
-				t := now
-				via := ResolvedViaIPC
-				by := ""
-				resolution := "cleared"
+			if ap, ok := e.approvals[id]; ok && ap.ResolvedAt == nil {
+				t, via, by, res := now, ResolvedViaIPC, "", "cleared"
 				if found && rec.ResolvedAt != nil {
-					t = *rec.ResolvedAt
-					if rec.ResolvedVia != "" {
-						via = rec.ResolvedVia
-					}
-					by = rec.Actor
-					if rec.Decision != "" {
-						resolution = rec.Decision
-					}
+					t, via, by, res = *rec.ResolvedAt, firstNonEmpty(rec.ResolvedVia, via), rec.Actor, firstNonEmpty(rec.Decision, res)
 				}
-				ap.ResolvedAt = &t
-				ap.ResolvedVia = via
-				ap.ResolvedBy = by
-				ap.Resolution = resolution
-				e.revision++
-				ap.Revision = e.revision
-				e.markResolvedDedupLocked(*ap)
-				resolvedEvents = append(resolvedEvents, *ap)
-				if ap.PushSent {
-					pushDismiss = append(pushDismiss, *ap)
-				}
+				e.resolveLocked(ap, t, via, by, res, nil, &resolvedEvents, &pushDismiss)
 			}
 			e.mu.Unlock()
 		}
@@ -427,16 +337,15 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 		}
 		liveRexIDs := make(map[string]struct{}, len(items))
 		for _, item := range items {
-			kind := normaliseRexKind(item.Kind)
+			kind := normaliseApprovalKind(item.Kind, false)
 			id := ApprovalID(item.Host, item.Session, item.BlockID, kind, item.StateSeq)
 			liveRexIDs[id] = struct{}{}
 
 			e.mu.RLock()
 			_, exists := e.approvals[id]
-			alreadyResolved := e.resolvedDedup[id]
-			ipcActive := e.hasActiveIPCForBlockLocked(item.Session, item.BlockID)
+			skip := exists || e.resolvedDedup[id] || e.hasActiveIPCForBlockLocked(item.Session, item.BlockID)
 			e.mu.RUnlock()
-			if exists || alreadyResolved || ipcActive {
+			if skip {
 				continue
 			}
 			if e.cfg.IPCStore != nil {
@@ -449,108 +358,54 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 			}
 
 			rawCapture, _ := e.rex.CaptureBlock(ctx, item.Host, item.Session, item.BlockID, e.cfg.CaptureLines)
-			excerpt := SanitiseExcerpt(rawCapture, e.cfg.CaptureLines)
-			headSHA := item.HeadSHA
-			if headSHA == "" {
-				headSHA, _ = e.rex.CurrentHeadSHA(ctx, item.Host, item.Session)
-			}
-
-			ap := &PendingApproval{
-				ID:         id,
-				Channel:    ChannelRexOSC,
-				Host:       item.Host,
-				Session:    item.Session,
-				BlockID:    item.BlockID,
-				Kind:       kind,
-				App:        strings.TrimSpace(item.App),
-				StateSeq:   item.StateSeq,
-				Title:      item.Title,
-				Summary:    item.Summary,
-				Excerpt:    excerpt,
-				HeadSHA:    headSHA,
-				OpenedAt:   now,
-				GraceUntil: now.Add(e.cfg.ApprovalGrace),
+			ap := PendingApproval{
+				ID: id, Channel: ChannelRexOSC, Host: item.Host, Session: item.Session, BlockID: item.BlockID,
+				Kind: kind, App: strings.TrimSpace(item.App), StateSeq: item.StateSeq,
+				Title: item.Title, Summary: item.Summary, Excerpt: SanitiseExcerpt(rawCapture, e.cfg.CaptureLines),
+				HeadSHA:  e.resolveRexHeadSHA(ctx, item.Host, item.Session, item.HeadSHA),
+				OpenedAt: now, GraceUntil: now.Add(e.cfg.ApprovalGrace),
 			}
 			e.mu.Lock()
-			if _, dup := e.approvals[id]; !dup && !e.resolvedDedup[id] {
-				e.revision++
-				ap.Revision = e.revision
-				e.approvals[id] = ap
-				openedEvents = append(openedEvents, *ap)
-			}
+			e.ingestOpenedLocked(&ap, &openedEvents)
 			e.mu.Unlock()
 		}
-
-		// Auto-dismiss any open Rex approvals that disappeared from live blocked state.
 		e.mu.Lock()
 		e.dismissMissingLocked(ChannelRexOSC, liveRexIDs, now, ResolvedViaRexTerminal, "dismissed_in_terminal", &resolvedEvents, &pushDismiss)
 		e.mu.Unlock()
 	}
 
-	// Channel 2: Escalations (swarm board + ledger).
+	var items []EscalationItem
 	if e.esc != nil {
-		items, err := e.esc.ListEscalations(ctx)
-		if err != nil {
+		var err error
+		if items, err = e.esc.ListEscalations(ctx); err != nil {
 			return fmt.Errorf("poll escalations: %w", err)
 		}
 		liveEscIDs := make(map[string]struct{}, len(items))
+		e.mu.Lock()
 		for _, item := range items {
-			seq := item.Seq
-			if seq == "" && item.Key != "" {
-				seq = item.Key
-			}
-			id := ApprovalID(item.Host, item.Session, item.BlockID, "escalation", seq)
-
-			e.mu.RLock()
-			if mappedID, ok := e.escKeys[item.Key]; ok && item.Key != "" {
-				id = mappedID
-			}
-			_, exists := e.approvals[id]
-			e.mu.RUnlock()
-
+			id, seq := e.escalationIDLocked(item)
 			liveEscIDs[id] = struct{}{}
-			if exists {
+			if _, exists := e.approvals[id]; exists {
 				continue
 			}
-
 			openedAt := now
 			if !item.Time.IsZero() && item.Time.Before(now) {
 				openedAt = item.Time
 			}
-			title := fmt.Sprintf("Escalation from %s", item.Agent)
-			if strings.TrimSpace(item.Agent) == "" {
-				title = "Escalation"
+			title := "Escalation"
+			if strings.TrimSpace(item.Agent) != "" {
+				title = "Escalation from " + item.Agent
 			}
-			ap := &PendingApproval{
-				ID:         id,
-				Channel:    ChannelEscalation,
-				Host:       item.Host,
-				Session:    item.Session,
-				BlockID:    item.BlockID,
-				Kind:       "escalation",
-				StateSeq:   seq,
-				Title:      title,
-				Summary:    RedactSecrets(StripANSI(item.Reason)),
-				HeadSHA:    item.HeadSHA,
-				OpenedAt:   openedAt,
-				GraceUntil: openedAt.Add(e.cfg.ApprovalGrace),
-				Project:    item.Project,
+			ap := PendingApproval{
+				ID: id, Channel: ChannelEscalation, Host: item.Host, Session: item.Session, BlockID: item.BlockID,
+				Kind: "escalation", StateSeq: seq, Title: title,
+				Summary: RedactSecrets(StripANSI(item.Reason)), HeadSHA: item.HeadSHA,
+				OpenedAt: openedAt, GraceUntil: openedAt.Add(e.cfg.ApprovalGrace), Project: item.Project,
 			}
-			e.mu.Lock()
-			if _, dup := e.approvals[id]; !dup && !e.resolvedDedup[id] {
-				e.revision++
-				ap.Revision = e.revision
-				e.approvals[id] = ap
-				if item.Key != "" {
-					e.escKeys[item.Key] = id
-				}
-				openedEvents = append(openedEvents, *ap)
+			if e.ingestOpenedLocked(&ap, &openedEvents) && item.Key != "" {
+				e.escKeys[item.Key] = id
 			}
-			e.mu.Unlock()
 		}
-
-		// Auto-dismiss open escalation approvals that are no longer active.
-		e.mu.Lock()
 		e.dismissMissingLocked(ChannelEscalation, liveEscIDs, now, ResolvedViaRexTerminal, "cleared", &resolvedEvents, &pushDismiss)
 		e.mu.Unlock()
 	}
@@ -558,33 +413,13 @@ func (e *ApprovalEngine) Poll(ctx context.Context) error {
 	// Idempotent anti-flap grace check: send push at most once per DedupKey / ID.
 	e.mu.Lock()
 	for _, ap := range e.approvals {
-		dedupKey := approvalDedupKey(*ap)
-		if ap.ResolvedAt == nil && !ap.PushSent && !e.pushedDedup[dedupKey] && !now.Before(ap.GraceUntil) {
-			ap.PushSent = true
-			e.pushedDedup[dedupKey] = true
+		if ap.ResolvedAt == nil && e.notifyPushIfReadyLocked(ap, now) {
 			pushNotify = append(pushNotify, *ap)
 		}
 	}
 	e.mu.Unlock()
 
-	if e.sse != nil {
-		for _, ap := range openedEvents {
-			e.sse.Broadcast(SSEEvent{Type: EventApprovalOpened, Data: ap})
-		}
-		for _, ap := range resolvedEvents {
-			e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: ap})
-		}
-	}
-
-	if e.push != nil {
-		for _, ap := range pushDismiss {
-			_ = e.push.DismissApproval(ctx, ap)
-		}
-		for _, ap := range pushNotify {
-			_ = e.push.NotifyApproval(ctx, ap)
-		}
-	}
-
+	e.emitEvents(ctx, openedEvents, resolvedEvents, pushDismiss, pushNotify)
 	return nil
 }
 
@@ -593,19 +428,8 @@ func (e *ApprovalEngine) dismissMissingLocked(channel string, liveIDs map[string
 		if ap.Channel != channel || ap.ResolvedAt != nil {
 			continue
 		}
-		if _, stillLive := liveIDs[ap.ID]; stillLive {
-			continue
-		}
-		t := now
-		ap.ResolvedAt = &t
-		ap.ResolvedVia = via
-		ap.Resolution = resolution
-		e.revision++
-		ap.Revision = e.revision
-		e.markResolvedDedupLocked(*ap)
-		*resolvedEvents = append(*resolvedEvents, *ap)
-		if ap.PushSent {
-			*pushDismiss = append(*pushDismiss, *ap)
+		if _, stillLive := liveIDs[ap.ID]; !stillLive {
+			e.resolveLocked(ap, now, via, "", resolution, nil, resolvedEvents, pushDismiss)
 		}
 	}
 }
@@ -625,122 +449,16 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 		return PendingApproval{}, fmt.Errorf("%w: approval %s already resolved via %s", ErrConflict, id, snapshot.ResolvedVia)
 	}
 
-	// Direct IPC resolution (never touches Rex PTY).
-	if snapshot.Channel == ChannelIPC {
-		if req.ExpectedHeadSHA != "" && snapshot.HeadSHA != "" && req.ExpectedHeadSHA != snapshot.HeadSHA {
-			return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match pinned %s", ErrConflict, req.ExpectedHeadSHA, snapshot.HeadSHA)
-		}
-		if e.cfg.IPCStore != nil {
-			actor := strings.TrimSpace(req.Actor)
-			if actor == "" {
-				actor = "web"
-			}
-			ipcRes, err := e.cfg.IPCStore.ResolveApprovalWithDetails(id, req.Action, actor, req.Text, policy.ResolveDetails{
-				Choice:            req.Choice,
-				Text:              req.Text,
-				ResolvedVia:       ResolvedViaWeb,
-				BiometricVerified: req.BiometricVerified,
-			})
-			if err != nil {
-				if errors.Is(err, policy.ErrApprovalIPCNotFound) {
-					e.dismissStaleApproval(ctx, id, "cleared")
-					return PendingApproval{}, fmt.Errorf("%w: approval %s is no longer pending", ErrConflict, id)
-				}
-				return PendingApproval{}, err
-			}
-			if ipcRes.AlreadyResolved || ipcRes.Stale {
-				e.dismissStaleApproval(ctx, id, "already_resolved")
-				return PendingApproval{}, fmt.Errorf("%w: approval %s already resolved via %s", ErrConflict, id, ipcRes.ResolvedVia)
-			}
-		}
-	} else if snapshot.Channel == ChannelRexOSC && e.rex != nil {
-		liveItems, err := e.rex.ListBlocked(ctx)
-		if err != nil {
-			return PendingApproval{}, fmt.Errorf("verify live rex state: %w", err)
-		}
-		var matched *RexBlockedItem
-		for i := range liveItems {
-			it := &liveItems[i]
-			if it.Host == snapshot.Host && it.Session == snapshot.Session && it.BlockID == snapshot.BlockID {
-				matched = it
-				break
-			}
-		}
-		if matched == nil {
-			e.dismissStaleApproval(ctx, id, "dismissed_in_terminal")
-			return PendingApproval{}, fmt.Errorf("%w: rex block %s is no longer blocked", ErrConflict, snapshot.BlockID)
-		}
-		if matched.StateSeq != snapshot.StateSeq {
-			return PendingApproval{}, fmt.Errorf("%w: state_seq moved from %q to %q", ErrConflict, snapshot.StateSeq, matched.StateSeq)
-		}
-
-		liveSHA := matched.HeadSHA
-		if liveSHA == "" {
-			liveSHA, _ = e.rex.CurrentHeadSHA(ctx, snapshot.Host, snapshot.Session)
-		}
-		if snapshot.HeadSHA != "" && liveSHA != "" && liveSHA != snapshot.HeadSHA {
-			return PendingApproval{}, fmt.Errorf("%w: head_sha changed from %s to %s", ErrConflict, snapshot.HeadSHA, liveSHA)
-		}
-		if req.ExpectedHeadSHA != "" && liveSHA != "" && req.ExpectedHeadSHA != liveSHA {
-			return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match live %s", ErrConflict, req.ExpectedHeadSHA, liveSHA)
-		}
-	} else {
-		if snapshot.Channel == ChannelEscalation && e.esc != nil {
-			liveEscs, err := e.esc.ListEscalations(ctx)
-			if err != nil {
-				return PendingApproval{}, fmt.Errorf("verify live escalation state: %w", err)
-			}
-			stillLive := false
-			for _, item := range liveEscs {
-				seq := item.Seq
-				if seq == "" && item.Key != "" {
-					seq = item.Key
-				}
-				candID := ApprovalID(item.Host, item.Session, item.BlockID, "escalation", seq)
-				e.mu.RLock()
-				if mappedID, ok := e.escKeys[item.Key]; ok && item.Key != "" {
-					candID = mappedID
-				}
-				e.mu.RUnlock()
-				if candID == id {
-					stillLive = true
-					break
-				}
-			}
-			if !stillLive {
-				e.dismissStaleApproval(ctx, id, "cleared")
-				return PendingApproval{}, fmt.Errorf("%w: escalation %s is already cleared", ErrConflict, id)
-			}
-		}
-		if req.ExpectedHeadSHA != "" && snapshot.HeadSHA != "" && req.ExpectedHeadSHA != snapshot.HeadSHA {
-			return PendingApproval{}, fmt.Errorf("%w: expected_head_sha %s does not match pinned %s", ErrConflict, req.ExpectedHeadSHA, snapshot.HeadSHA)
-		}
+	actor := firstNonEmpty(strings.TrimSpace(req.Actor), "web")
+	if err := e.verifyResolveLive(ctx, id, snapshot, req, actor); err != nil {
+		return PendingApproval{}, err
 	}
-
-	// Build and dispatch action.
-	if e.dispatcher != nil {
-		switch snapshot.Channel {
-		case ChannelRexOSC:
-			input, err := formatRexResolutionInput(snapshot, req)
-			if err != nil {
-				return PendingApproval{}, err
-			}
-			if err := e.dispatcher.SendRexInput(ctx, snapshot.Host, snapshot.Session, snapshot.BlockID, input); err != nil {
-				return PendingApproval{}, err
-			}
-		case ChannelEscalation:
-			if err := e.dispatcher.SendEscalationReply(ctx, snapshot, req); err != nil {
-				return PendingApproval{}, err
-			}
-		}
+	if err := e.dispatchResolveAction(ctx, snapshot, req); err != nil {
+		return PendingApproval{}, err
 	}
 
 	now := e.cfg.Now()
-	actor := strings.TrimSpace(req.Actor)
-	if actor == "" {
-		actor = "web"
-	}
-
+	var resolvedEvents, pushDismiss []PendingApproval
 	e.mu.Lock()
 	ap, ok := e.approvals[id]
 	if !ok {
@@ -751,62 +469,123 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 		e.mu.Unlock()
 		return PendingApproval{}, fmt.Errorf("%w: approval %s concurrently resolved", ErrConflict, id)
 	}
-	ap.ResolvedAt = &now
-	ap.ResolvedVia = ResolvedViaWeb
-	ap.ResolvedBy = actor
-	if req.Approver != nil {
-		pCopy := *req.Approver
-		ap.ResolvedPrincipal = &pCopy
-	}
-	ap.Resolution = summariseResolution(req)
-	e.revision++
-	ap.Revision = e.revision
-	e.markResolvedDedupLocked(*ap)
+	e.resolveLocked(ap, now, ResolvedViaWeb, actor, summariseResolution(req), req.Approver, &resolvedEvents, &pushDismiss)
 	out := *ap
 	e.mu.Unlock()
 
-	if e.push != nil && out.PushSent {
-		_ = e.push.DismissApproval(ctx, out)
-	}
-	if e.sse != nil {
-		e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: out})
-	}
+	e.emitEvents(ctx, nil, resolvedEvents, pushDismiss, nil)
 	if e.cfg.OnResolved != nil {
 		e.cfg.OnResolved(ctx, out, req)
 	}
 	return out, nil
 }
 
-func (e *ApprovalEngine) dismissStaleApproval(ctx context.Context, id, resolution string) {
-	now := e.cfg.Now()
-	e.mu.Lock()
-	ap, ok := e.approvals[id]
-	if !ok || ap.ResolvedAt != nil {
-		e.mu.Unlock()
-		return
+func (e *ApprovalEngine) verifyResolveLive(ctx context.Context, id string, snapshot PendingApproval, req ResolveRequest, actor string) error {
+	if snapshot.Channel != ChannelRexOSC && req.ExpectedHeadSHA != "" && snapshot.HeadSHA != "" && req.ExpectedHeadSHA != snapshot.HeadSHA {
+		return fmt.Errorf("%w: expected_head_sha %s does not match pinned %s", ErrConflict, req.ExpectedHeadSHA, snapshot.HeadSHA)
 	}
-	ap.ResolvedAt = &now
-	ap.ResolvedVia = ResolvedViaRexTerminal
-	ap.Resolution = resolution
-	e.revision++
-	ap.Revision = e.revision
-	e.markResolvedDedupLocked(*ap)
-	out := *ap
-	e.mu.Unlock()
+	switch {
+	case snapshot.Channel == ChannelIPC:
+		if e.cfg.IPCStore != nil {
+			ipcRes, err := e.cfg.IPCStore.ResolveApprovalWithDetails(id, req.Action, actor, req.Text, policy.ResolveDetails{
+				Choice: req.Choice, Text: req.Text, ResolvedVia: ResolvedViaWeb, BiometricVerified: req.BiometricVerified,
+			})
+			if err != nil {
+				if errors.Is(err, policy.ErrApprovalIPCNotFound) {
+					e.dismissStaleApproval(ctx, id, "cleared")
+					return fmt.Errorf("%w: approval %s is no longer pending", ErrConflict, id)
+				}
+				return err
+			}
+			if ipcRes.AlreadyResolved || ipcRes.Stale {
+				e.dismissStaleApproval(ctx, id, "already_resolved")
+				return fmt.Errorf("%w: approval %s already resolved via %s", ErrConflict, id, ipcRes.ResolvedVia)
+			}
+		}
+		return nil
+	case snapshot.Channel == ChannelRexOSC && e.rex != nil:
+		liveItems, err := e.rex.ListBlocked(ctx)
+		if err != nil {
+			return fmt.Errorf("verify live rex state: %w", err)
+		}
+		var matched *RexBlockedItem
+		for i := range liveItems {
+			if it := &liveItems[i]; it.Host == snapshot.Host && it.Session == snapshot.Session && it.BlockID == snapshot.BlockID {
+				matched = it
+				break
+			}
+		}
+		if matched == nil {
+			e.dismissStaleApproval(ctx, id, "dismissed_in_terminal")
+			return fmt.Errorf("%w: rex block %s is no longer blocked", ErrConflict, snapshot.BlockID)
+		}
+		if matched.StateSeq != snapshot.StateSeq {
+			return fmt.Errorf("%w: state_seq moved from %q to %q", ErrConflict, snapshot.StateSeq, matched.StateSeq)
+		}
+		liveSHA := e.resolveRexHeadSHA(ctx, snapshot.Host, snapshot.Session, matched.HeadSHA)
+		if snapshot.HeadSHA != "" && liveSHA != "" && liveSHA != snapshot.HeadSHA {
+			return fmt.Errorf("%w: head_sha changed from %s to %s", ErrConflict, snapshot.HeadSHA, liveSHA)
+		}
+		if req.ExpectedHeadSHA != "" && liveSHA != "" && req.ExpectedHeadSHA != liveSHA {
+			return fmt.Errorf("%w: expected_head_sha %s does not match live %s", ErrConflict, req.ExpectedHeadSHA, liveSHA)
+		}
+		return nil
+	case snapshot.Channel == ChannelEscalation && e.esc != nil:
+		liveEscs, err := e.esc.ListEscalations(ctx)
+		if err != nil {
+			return fmt.Errorf("verify live escalation state: %w", err)
+		}
+		stillLive := false
+		e.mu.RLock()
+		for _, item := range liveEscs {
+			if candID, _ := e.escalationIDLocked(item); candID == id {
+				stillLive = true
+				break
+			}
+		}
+		e.mu.RUnlock()
+		if !stillLive {
+			e.dismissStaleApproval(ctx, id, "cleared")
+			return fmt.Errorf("%w: escalation %s is already cleared", ErrConflict, id)
+		}
+	}
+	return nil
+}
 
-	if e.push != nil && out.PushSent {
-		_ = e.push.DismissApproval(ctx, out)
+func (e *ApprovalEngine) dispatchResolveAction(ctx context.Context, snapshot PendingApproval, req ResolveRequest) error {
+	if e.dispatcher == nil {
+		return nil
 	}
-	if e.sse != nil {
-		e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: out})
+	switch snapshot.Channel {
+	case ChannelRexOSC:
+		input, err := formatRexResolutionInput(snapshot, req)
+		if err != nil {
+			return err
+		}
+		return e.dispatcher.SendRexInput(ctx, snapshot.Host, snapshot.Session, snapshot.BlockID, input)
+	case ChannelEscalation:
+		return e.dispatcher.SendEscalationReply(ctx, snapshot, req)
+	default:
+		return nil
 	}
 }
 
+func (e *ApprovalEngine) dismissStaleApproval(ctx context.Context, id, resolution string) {
+	now := e.cfg.Now()
+	var resolvedEvents, pushDismiss []PendingApproval
+	e.mu.Lock()
+	if ap, ok := e.approvals[id]; ok && ap.ResolvedAt == nil {
+		e.resolveLocked(ap, now, ResolvedViaRexTerminal, "", resolution, nil, &resolvedEvents, &pushDismiss)
+	}
+	e.mu.Unlock()
+	e.emitEvents(ctx, nil, resolvedEvents, pushDismiss, nil)
+}
+
 func formatRexResolutionInput(ap PendingApproval, req ResolveRequest) (string, error) {
-	act := strings.ToLower(strings.TrimSpace(req.Action))
-	switch act {
+	interactive := ap.Kind == "permission" && !yesNoPromptRe.MatchString(ap.Excerpt)
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "approve", "yes", "y":
-		if ap.Kind == "permission" && !hasYesNoPrompt(ap.Excerpt) {
+		if interactive {
 			if isAgyApproval(ap) {
 				// agy interactive permission menus confirm via Ctrl-K rather than y+Enter.
 				return "\x0b", nil
@@ -818,11 +597,9 @@ func formatRexResolutionInput(ap PendingApproval, req ResolveRequest) (string, e
 		}
 		return "y\r", nil
 	case "deny", "no", "n":
-		if ap.Kind == "permission" && !hasYesNoPrompt(ap.Excerpt) {
-			if isAgyApproval(ap) || isClaudeApproval(ap) {
-				// Esc cancels interactive permission menus without risking accidental option-1 confirmation.
-				return "\x1b", nil
-			}
+		if interactive && (isAgyApproval(ap) || isClaudeApproval(ap)) {
+			// Esc cancels interactive permission menus without risking accidental option-1 confirmation.
+			return "\x1b", nil
 		}
 		return "n\r", nil
 	case "choice":
@@ -842,46 +619,28 @@ func formatRexResolutionInput(ap PendingApproval, req ResolveRequest) (string, e
 
 var yesNoPromptRe = regexp.MustCompile(`(?i)[\[(]y/n[\])]`)
 
-func hasYesNoPrompt(excerpt string) bool {
-	return yesNoPromptRe.MatchString(excerpt)
-}
-
 func isAgyApproval(ap PendingApproval) bool {
 	app := strings.ToLower(strings.TrimSpace(ap.App))
-	if app == "agy" || app == "antigravity" {
-		return true
-	}
 	lower := strings.ToLower(ap.Excerpt)
-	return strings.Contains(lower, "ctrl+k") || strings.Contains(lower, "ctrl-k") || strings.Contains(lower, "^k")
+	return app == "agy" || app == "antigravity" ||
+		strings.Contains(lower, "ctrl+k") || strings.Contains(lower, "ctrl-k") || strings.Contains(lower, "^k")
 }
 
 func isClaudeApproval(ap PendingApproval) bool {
-	if strings.EqualFold(strings.TrimSpace(ap.App), "claude") {
-		return true
-	}
-	return strings.Contains(ap.Excerpt, "❯ 1.") ||
+	return strings.EqualFold(strings.TrimSpace(ap.App), "claude") ||
+		strings.Contains(ap.Excerpt, "❯ 1.") ||
 		strings.Contains(ap.Excerpt, "Do you want to proceed?") ||
 		strings.Contains(ap.Excerpt, "Yes, and don't ask again")
 }
 
 func summariseResolution(req ResolveRequest) string {
-	act := strings.ToLower(strings.TrimSpace(req.Action))
-	switch act {
+	switch act := strings.ToLower(strings.TrimSpace(req.Action)); act {
 	case "choice":
 		return "choice:" + strings.TrimSpace(req.Choice)
 	case "text":
 		return "text"
 	default:
 		return act
-	}
-}
-
-func normaliseRexKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "permission", "question", "auth":
-		return strings.ToLower(strings.TrimSpace(kind))
-	default:
-		return "permission"
 	}
 }
 
@@ -897,19 +656,11 @@ func MergeEscalationSources(
 	seenReasons := make(map[string]struct{})
 
 	if alert := dash.DetectActiveEscalation(posts); alert != nil {
-		reasonKey := strings.ToLower(strings.TrimSpace(alert.Reason))
-		seenReasons[reasonKey] = struct{}{}
+		seenReasons[strings.ToLower(strings.TrimSpace(alert.Reason))] = struct{}{}
 		items = append(items, EscalationItem{
-			Key:     fmt.Sprintf("board:%s:%s:%d", host, session, alert.Seq),
-			Host:    host,
-			Session: session,
-			Project: project,
-			Seq:     fmt.Sprintf("board-%d", alert.Seq),
-			Agent:   alert.Agent,
-			Tag:     alert.Tag,
-			Reason:  alert.Reason,
-			HeadSHA: headSHA,
-			Time:    alert.Time,
+			Key:  fmt.Sprintf("board:%s:%s:%d", host, session, alert.Seq),
+			Host: host, Session: session, Project: project, Seq: fmt.Sprintf("board-%d", alert.Seq),
+			Agent: alert.Agent, Tag: alert.Tag, Reason: alert.Reason, HeadSHA: headSHA, Time: alert.Time,
 		})
 	}
 
@@ -921,34 +672,100 @@ func MergeEscalationSources(
 		if len(env.Payload) > 0 {
 			_ = json.Unmarshal(env.Payload, &info)
 		}
-		reasonKey := strings.ToLower(strings.TrimSpace(info.Reason))
-		if reasonKey != "" {
+		if reasonKey := strings.ToLower(strings.TrimSpace(info.Reason)); reasonKey != "" {
 			if _, dup := seenReasons[reasonKey]; dup {
 				continue
 			}
 			seenReasons[reasonKey] = struct{}{}
 		}
-		seq := fmt.Sprintf("ledger-%d", env.Seq)
-		key := fmt.Sprintf("ledger:%s:%s:%s", host, session, info.ID)
-		if info.ID == "" {
-			key = fmt.Sprintf("ledger:%s:%s:%d", host, session, env.Seq)
-		}
 		items = append(items, EscalationItem{
-			Key:     key,
-			Host:    host,
-			Session: session,
-			Project: project,
-			BlockID: info.Pane,
-			Seq:     seq,
-			Agent:   info.Pane,
-			Tag:     "escalate",
-			Reason:  info.Reason,
-			HeadSHA: headSHA,
-			Time:    env.TS,
+			Key:  fmt.Sprintf("ledger:%s:%s:%s", host, session, firstNonEmpty(info.ID, fmt.Sprintf("%d", env.Seq))),
+			Host: host, Session: session, Project: project, BlockID: info.Pane,
+			Seq: fmt.Sprintf("ledger-%d", env.Seq), Agent: info.Pane, Tag: "escalate",
+			Reason: info.Reason, HeadSHA: headSHA, Time: env.TS,
 		})
 	}
 
 	return items
+}
+
+func (e *ApprovalEngine) isResolvedDedupLocked(id, dedupKey string) bool {
+	return e.resolvedDedup[id] || (dedupKey != "" && e.resolvedDedup[dedupKey])
+}
+
+func (e *ApprovalEngine) ingestOpenedLocked(ap *PendingApproval, openedEvents *[]PendingApproval) bool {
+	if _, exists := e.approvals[ap.ID]; exists || e.isResolvedDedupLocked(ap.ID, ap.DedupKey) {
+		return false
+	}
+	e.revision++
+	ap.Revision = e.revision
+	e.approvals[ap.ID] = ap
+	*openedEvents = append(*openedEvents, *ap)
+	return true
+}
+
+func (e *ApprovalEngine) resolveLocked(ap *PendingApproval, at time.Time, via, by, resolution string, principal *Principal, resolvedEvents, pushDismiss *[]PendingApproval) {
+	ap.ResolvedAt = &at
+	ap.ResolvedVia = via
+	ap.ResolvedBy = by
+	if principal != nil {
+		pCopy := *principal
+		ap.ResolvedPrincipal = &pCopy
+	}
+	ap.Resolution = resolution
+	e.revision++
+	ap.Revision = e.revision
+	e.markResolvedDedupLocked(*ap)
+	*resolvedEvents = append(*resolvedEvents, *ap)
+	if ap.PushSent {
+		*pushDismiss = append(*pushDismiss, *ap)
+	}
+}
+
+func (e *ApprovalEngine) notifyPushIfReadyLocked(ap *PendingApproval, now time.Time) bool {
+	dk := approvalDedupKey(*ap)
+	if e.pushedDedup[dk] || now.Before(ap.GraceUntil) {
+		return false
+	}
+	ap.PushSent = true
+	e.pushedDedup[dk] = true
+	return true
+}
+
+func (e *ApprovalEngine) escalationIDLocked(item EscalationItem) (string, string) {
+	seq := firstNonEmpty(item.Seq, item.Key)
+	id := ApprovalID(item.Host, item.Session, item.BlockID, "escalation", seq)
+	if mappedID, ok := e.escKeys[item.Key]; ok && item.Key != "" {
+		id = mappedID
+	}
+	return id, seq
+}
+
+func (e *ApprovalEngine) resolveRexHeadSHA(ctx context.Context, host, session, candidate string) string {
+	if candidate != "" || e.rex == nil {
+		return candidate
+	}
+	sha, _ := e.rex.CurrentHeadSHA(ctx, host, session)
+	return sha
+}
+
+func (e *ApprovalEngine) emitEvents(ctx context.Context, opened, resolved, pushDismiss, pushNotify []PendingApproval) {
+	if e.sse != nil {
+		for _, ap := range opened {
+			e.sse.Broadcast(SSEEvent{Type: EventApprovalOpened, Data: ap})
+		}
+		for _, ap := range resolved {
+			e.sse.Broadcast(SSEEvent{Type: EventApprovalResolved, Data: ap})
+		}
+	}
+	if e.push != nil {
+		for _, ap := range pushDismiss {
+			_ = e.push.DismissApproval(ctx, ap)
+		}
+		for _, ap := range pushNotify {
+			_ = e.push.NotifyApproval(ctx, ap)
+		}
+	}
 }
 
 // ANSI CSI and OSC stripping regexes.
@@ -967,6 +784,7 @@ func StripANSI(s string) string {
 }
 
 // Secret redaction patterns.
+// ANSI CSI and OSC stripping regexes.
 var (
 	pemBlockRegex     = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	bearerRegex       = regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*`)
@@ -987,12 +805,8 @@ func RedactSecrets(s string) string {
 // SanitiseExcerpt strips ANSI sequences, redacts secrets, and keeps at most
 // maxLines trailing lines.
 func SanitiseExcerpt(raw string, maxLines int) string {
-	if maxLines <= 0 {
-		maxLines = 25
-	}
-	cleaned := RedactSecrets(StripANSI(raw))
-	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
-	cleaned = strings.TrimRight(cleaned, "\n")
+	maxLines = orDefault(maxLines, 25)
+	cleaned := strings.TrimRight(strings.ReplaceAll(RedactSecrets(StripANSI(raw)), "\r\n", "\n"), "\n")
 	if cleaned == "" {
 		return ""
 	}
@@ -1023,58 +837,37 @@ func (e *ApprovalEngine) hasActiveIPCForBlockLocked(session, blockID string) boo
 }
 
 func approvalDedupKey(ap PendingApproval) string {
-	if strings.TrimSpace(ap.DedupKey) != "" {
-		return ap.DedupKey
-	}
-	return ap.ID
+	return firstNonEmpty(strings.TrimSpace(ap.DedupKey), ap.ID)
 }
 
-func normaliseApprovalKind(kind string) string {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "permission", "question", "auth", "escalation":
-		return strings.ToLower(strings.TrimSpace(kind))
-	default:
-		return "permission"
+func normaliseApprovalKind(kind string, allowEscalation bool) string {
+	switch k := strings.ToLower(strings.TrimSpace(kind)); k {
+	case "permission", "question", "auth":
+		return k
+	case "escalation":
+		if allowEscalation {
+			return k
+		}
 	}
+	return "permission"
 }
 
 func pendingFromIPCRecord(rec policy.ApprovalIPCRecord, captureLines int) PendingApproval {
-	return *pendingFromIPCRecordPtr(rec, captureLines)
-}
-
-func pendingFromIPCRecordPtr(rec policy.ApprovalIPCRecord, captureLines int) *PendingApproval {
-	return &PendingApproval{
-		ID:          rec.ID,
-		DedupKey:    rec.DedupKey,
-		Channel:     ChannelIPC,
-		Host:        rec.Host,
-		Session:     rec.Session,
-		BlockID:     rec.Pane,
-		Kind:        normaliseApprovalKind(rec.Kind),
-		StateSeq:    rec.ID,
-		Title:       rec.Title,
-		Summary:     RedactSecrets(StripANSI(rec.Summary)),
-		Excerpt:     SanitiseExcerpt(rec.Excerpt, captureLines),
-		HeadSHA:     rec.HeadSHA,
-		OpenedAt:    rec.OpenedAt,
-		GraceUntil:  rec.OpenedAt,
-		ResolvedAt:  rec.ResolvedAt,
-		ResolvedVia: rec.ResolvedVia,
-		ResolvedBy:  rec.Actor,
-		Resolution:  rec.Decision,
-		Project:     rec.Project,
+	return PendingApproval{
+		ID: rec.ID, DedupKey: rec.DedupKey, Channel: ChannelIPC, Host: rec.Host, Session: rec.Session,
+		BlockID: rec.Pane, Kind: normaliseApprovalKind(rec.Kind, true), StateSeq: rec.ID, Title: rec.Title,
+		Summary: RedactSecrets(StripANSI(rec.Summary)), Excerpt: SanitiseExcerpt(rec.Excerpt, captureLines),
+		HeadSHA: rec.HeadSHA, OpenedAt: rec.OpenedAt, GraceUntil: rec.OpenedAt,
+		ResolvedAt: rec.ResolvedAt, ResolvedVia: rec.ResolvedVia, ResolvedBy: rec.Actor,
+		Resolution: rec.Decision, Project: rec.Project,
 	}
 }
 
 // handleListApprovals serves GET /api/v1/approvals.
-func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleListApprovals(w http.ResponseWriter, _ *http.Request) {
 	items, rev := s.approvals.Snapshot()
 	s.enrichApprovalsForClient(items)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"approvals": items,
-		"count":     len(items),
-		"revision":  rev,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": items, "count": len(items), "revision": rev})
 }
 
 func (s *Server) enrichApprovalsForClient(items []PendingApproval) {
@@ -1098,23 +891,18 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ResolveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErrorJSON(w, http.StatusBadRequest, "invalid json body")
+	if !decodeJSONBody(w, r, &req) {
 		return
 	}
 	if p, ok := PrincipalFromContext(r.Context()); ok {
-		pCopy := p
-		req.Approver = &pCopy
-		if req.Actor == "" {
-			req.Actor = p.UserID
-		}
+		req.Approver = &p
+		req.Actor = firstNonEmpty(req.Actor, p.UserID)
 	} else if req.Actor == "" {
 		if ident, ok := IdentityFromContext(r.Context()); ok {
 			req.Actor = ident.Login
 		}
 	}
 	req.BiometricVerified = false
-
 	if s.webauthn != nil {
 		if ap, ok := s.approvals.Get(id); ok && ap.ResolvedAt == nil && s.webauthn.RequiresBiometric(ap.Kind, req.Action) {
 			if err := s.webauthn.VerifyAssertion(ap.ID, req.Action, ap.HeadSHA, req.WebAuthn); err != nil {
@@ -1127,14 +915,13 @@ func (s *Server) handleResolveApproval(w http.ResponseWriter, r *http.Request) {
 
 	resolved, err := s.approvals.Resolve(r.Context(), id, req)
 	if err != nil {
-		switch {
-		case errors.Is(err, ErrNotFound):
-			writeErrorJSON(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, ErrConflict):
-			writeErrorJSON(w, http.StatusConflict, err.Error())
-		default:
-			writeErrorJSON(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrNotFound) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, ErrConflict) {
+			status = http.StatusConflict
 		}
+		writeErrorJSON(w, status, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, resolved)
