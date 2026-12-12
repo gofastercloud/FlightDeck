@@ -18,8 +18,8 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/secrets.go:140-153"
-  - "internal/bsq/secrets.go:201-240"
+  - "internal/bsq/secrets.go:123-134"
+  - "internal/bsq/secrets.go:163-210"
 ---
 
 # NFR-107: Headless PTY Environment Allowlist and Symlink-Safe 0o600 Secret Loading
@@ -28,8 +28,8 @@ evidence:
 
 Ephemeral tmpfs secret mounts MUST resist symlink races and accidental serialisation (the headless Linux PTY runtime and its environment allowlist were retired in Wave 1 `#289`):
 
-1. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:201-240`) MUST verify `os.Lstat`, open with `syscall.O_NOFOLLOW`, confirm `os.SameFile` on the opened descriptor, and reject any file with group or other permission bits (`perm&0o077 != 0`).
-2. **Secret redaction on serialisation:** `SecretBundle` JSON marshalling MUST redact all secret values (`internal/bsq/secrets.go:140-153`).
+1. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:163-210`) MUST verify `os.Lstat`, open with `syscall.O_NOFOLLOW`, confirm `os.SameFile` on the opened descriptor, and reject any file with group or other permission bits (`perm&0o077 != 0`).
+2. **Secret redaction on serialisation:** `SecretBundle` JSON marshalling MUST redact all secret values (`internal/bsq/secrets.go:123-134`).
 
 ## Verification Criteria
 

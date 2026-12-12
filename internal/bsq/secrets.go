@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,8 +18,7 @@ import (
 const maxSecretEnvBytes = 1 << 20 // 1 MiB
 
 // SecretBundle holds environment secrets loaded from an ephemeral 0600 file.
-// Secret values are stored as mutable byte slices so Scrub/Close can zero them
-// in memory once injected into a child process environment.
+// Secret values are stored as mutable byte slices so Scrub/Close can zero them in memory.
 type SecretBundle struct {
 	mu       sync.RWMutex
 	entries  map[string][]byte
@@ -42,12 +42,7 @@ func (b *SecretBundle) Keys() []string {
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	keys := make([]string, 0, len(b.entries))
-	for k := range b.entries {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
+	return slices.Sorted(maps.Keys(b.entries))
 }
 
 // ApplyToEnv returns a new environment slice suitable for exec.Cmd.Env by
@@ -57,13 +52,11 @@ func (b *SecretBundle) ApplyToEnv(baseEnv []string) []string {
 	if b == nil {
 		return append(out, baseEnv...)
 	}
-
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.scrubbed || len(b.entries) == 0 {
 		return append(out, baseEnv...)
 	}
-
 	seen := make(map[string]bool, len(b.entries))
 	for _, entry := range baseEnv {
 		if k, _, ok := strings.Cut(entry, "="); ok {
@@ -77,16 +70,10 @@ func (b *SecretBundle) ApplyToEnv(baseEnv []string) []string {
 		}
 		out = append(out, entry)
 	}
-
-	keys := make([]string, 0, len(b.entries))
-	for k := range b.entries {
+	for _, k := range slices.Sorted(maps.Keys(b.entries)) {
 		if !seen[k] {
-			keys = append(keys, k)
+			out = append(out, k+"="+string(b.entries[k]))
 		}
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		out = append(out, k+"="+string(b.entries[k]))
 	}
 	return out
 }
@@ -121,22 +108,16 @@ func (b *SecretBundle) String() string {
 	if b.scrubbed {
 		return "SecretBundle{scrubbed:true}"
 	}
-	keys := make([]string, 0, len(b.entries))
-	for k := range b.entries {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, k+"=[REDACTED]")
+	keys := slices.Sorted(maps.Keys(b.entries))
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + "=[REDACTED]"
 	}
 	return "SecretBundle{" + strings.Join(parts, ", ") + "}"
 }
 
 // GoString implements fmt.GoStringer without leaking secret values.
-func (b *SecretBundle) GoString() string {
-	return b.String()
-}
+func (b *SecretBundle) GoString() string { return b.String() }
 
 // MarshalJSON implements json.Marshaler with all secret values redacted.
 func (b *SecretBundle) MarshalJSON() ([]byte, error) {
@@ -152,47 +133,38 @@ func (b *SecretBundle) MarshalJSON() ([]byte, error) {
 	return json.Marshal(redacted)
 }
 
-// SecretEnvPath resolves the default tmpfs secret-mount path for session:
-// $XDG_RUNTIME_DIR/bsq/secrets/<session>.env, falling back to
-// $XDG_RUNTIME_DIR/flightdeck/secrets/<session>.env if the bsq file does not
-// exist and the legacy flightdeck file does.
+// SecretEnvPath resolves $XDG_RUNTIME_DIR/bsq/secrets/<session>.env.
 func SecretEnvPath(session string, getenv func(string) string) (string, error) {
 	cleanSession, err := sanitiseSecretSessionName(session)
 	if err != nil {
 		return "", err
 	}
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	runtimeDir := strings.TrimSpace(getenv("XDG_RUNTIME_DIR"))
+	runtimeDir := strings.TrimSpace(ResolveGetenv(getenv)("XDG_RUNTIME_DIR"))
 	if runtimeDir == "" {
 		return "", errors.New("XDG_RUNTIME_DIR is not set")
 	}
 	return filepath.Join(runtimeDir, "bsq", "secrets", cleanSession+".env"), nil
 }
 
-// LoadSessionSecrets loads secrets from explicitPath when non-empty, or from
-// SecretEnvPath(session, getenv) otherwise.
+// LoadSessionSecrets loads secrets from explicitPath when non-empty, or SecretEnvPath otherwise.
 func LoadSessionSecrets(session, explicitPath string, getenv func(string) string) (*SecretBundle, error) {
 	target := strings.TrimSpace(explicitPath)
 	if target == "" {
-		resolved, err := SecretEnvPath(session, getenv)
-		if err != nil {
+		var err error
+		if target, err = SecretEnvPath(session, getenv); err != nil {
 			return nil, err
 		}
-		target = resolved
 	}
 	return LoadSecretEnv(target)
 }
 
-// LoadSecretEnv reads and parses a 0600 regular secret env file into a
-// SecretBundle, rejecting symlinks, non-regular files, and overly permissive modes.
+// LoadSecretEnv reads and parses a 0600 regular secret env file into a SecretBundle,
+// rejecting symlinks, non-regular files, and overly permissive modes.
 func LoadSecretEnv(path string) (*SecretBundle, error) {
 	cleanPath := strings.TrimSpace(path)
 	if cleanPath == "" {
 		return nil, errors.New("secret env path must not be empty")
 	}
-
 	linfo, err := os.Lstat(cleanPath)
 	if err != nil {
 		return nil, fmt.Errorf("stat secret env %q: %w", cleanPath, err)
@@ -203,7 +175,6 @@ func LoadSecretEnv(path string) (*SecretBundle, error) {
 	if !linfo.Mode().IsRegular() {
 		return nil, fmt.Errorf("secret env %q must be a regular file", cleanPath)
 	}
-
 	f, err := os.OpenFile(cleanPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open secret env %q: %w", cleanPath, err)
@@ -223,7 +194,6 @@ func LoadSecretEnv(path string) (*SecretBundle, error) {
 	if perm := finfo.Mode().Perm(); perm&0o077 != 0 {
 		return nil, fmt.Errorf("secret env %q has insecure permissions %04o (must not grant group/other access)", cleanPath, perm)
 	}
-
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretEnvBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read secret env %q: %w", cleanPath, err)
@@ -232,7 +202,6 @@ func LoadSecretEnv(path string) (*SecretBundle, error) {
 	if len(data) > maxSecretEnvBytes {
 		return nil, fmt.Errorf("secret env %q exceeds %d bytes", cleanPath, maxSecretEnvBytes)
 	}
-
 	entries, err := parseSecretEnvLines(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse secret env %q: %w", cleanPath, err)
@@ -261,8 +230,7 @@ func sanitiseSecretSessionName(session string) (string, error) {
 
 func parseSecretEnvLines(data []byte) (map[string][]byte, error) {
 	entries := make(map[string][]byte)
-	lines := bytes.Split(data, []byte{'\n'})
-	for idx, rawLine := range lines {
+	for idx, rawLine := range bytes.Split(data, []byte{'\n'}) {
 		lineNum := idx + 1
 		line := strings.TrimSpace(strings.TrimSuffix(string(rawLine), "\r"))
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -271,7 +239,6 @@ func parseSecretEnvLines(data []byte) (map[string][]byte, error) {
 		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
 			line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
 		}
-
 		rawKey, rawVal, ok := strings.Cut(line, "=")
 		if !ok {
 			return nil, fmt.Errorf("line %d: expected KEY=VALUE", lineNum)
@@ -280,7 +247,6 @@ func parseSecretEnvLines(data []byte) (map[string][]byte, error) {
 		if !isValidEnvVarName(key) {
 			return nil, fmt.Errorf("line %d: invalid environment variable name %q", lineNum, key)
 		}
-
 		val, err := parseSecretEnvValue(rawVal)
 		if err != nil {
 			return nil, fmt.Errorf("line %d (%s): %w", lineNum, key, err)
@@ -300,16 +266,14 @@ func isValidEnvVarName(name string) bool {
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		isAlpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isAlpha {
-			return false
-		}
-		if !isAlpha && !isDigit {
+		if (i == 0 && !isAlpha) || (!isAlpha && (c < '0' || c > '9')) {
 			return false
 		}
 	}
 	return true
 }
+
+var secretEscapes = map[byte]byte{'n': '\n', 'r': '\r', 't': '\t', '"': '"', '\\': '\\'}
 
 func parseSecretEnvValue(raw string) ([]byte, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -317,43 +281,26 @@ func parseSecretEnvValue(raw string) ([]byte, error) {
 		return []byte{}, nil
 	}
 	quote := trimmed[0]
-	if quote == '\'' || quote == '"' {
-		if len(trimmed) < 2 || trimmed[len(trimmed)-1] != quote {
-			return nil, errors.New("unterminated quoted value")
-		}
-		inner := trimmed[1 : len(trimmed)-1]
-		if quote == '\'' {
-			return []byte(inner), nil
-		}
-		return unescapeDoubleQuotedSecret(inner), nil
+	if quote != '\'' && quote != '"' {
+		return []byte(trimmed), nil
 	}
-	return []byte(trimmed), nil
-}
-
-func unescapeDoubleQuotedSecret(s string) []byte {
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			switch s[i+1] {
-			case 'n':
-				out = append(out, '\n')
-				i++
-				continue
-			case 'r':
-				out = append(out, '\r')
-				i++
-				continue
-			case 't':
-				out = append(out, '\t')
-				i++
-				continue
-			case '"', '\\':
-				out = append(out, s[i+1])
+	if len(trimmed) < 2 || trimmed[len(trimmed)-1] != quote {
+		return nil, errors.New("unterminated quoted value")
+	}
+	inner := trimmed[1 : len(trimmed)-1]
+	if quote == '\'' {
+		return []byte(inner), nil
+	}
+	out := make([]byte, 0, len(inner))
+	for i := 0; i < len(inner); i++ {
+		if inner[i] == '\\' && i+1 < len(inner) {
+			if rep, ok := secretEscapes[inner[i+1]]; ok {
+				out = append(out, rep)
 				i++
 				continue
 			}
 		}
-		out = append(out, s[i])
+		out = append(out, inner[i])
 	}
-	return out
+	return out, nil
 }

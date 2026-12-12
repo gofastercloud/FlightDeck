@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -29,33 +30,18 @@ const (
 
 var validProjectRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
-// ValidateProjectName ensures a non-empty project tag contains only
-// [a-zA-Z0-9._-]+ (no spaces, slashes, or control characters).
+// ValidateProjectName ensures a non-empty project tag contains only [a-zA-Z0-9._-]+.
 func ValidateProjectName(name string) error {
-	if name == "" {
-		return nil
-	}
-	if !validProjectRe.MatchString(name) {
+	if name != "" && !validProjectRe.MatchString(name) {
 		return fmt.Errorf("invalid project name %q: must match [a-zA-Z0-9._-]+", name)
 	}
 	return nil
 }
 
-// ResolveProject resolves the project tag with precedence:
-// explicit flag -> BSQ_PROJECT env -> bsq.env / .bsq.env in workdir.
-// Empty values are allowed and return ("", nil); non-empty values are validated.
+// ResolveProject resolves the project tag: explicit -> BSQ_PROJECT env -> bsq.env/.bsq.env.
 func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
-	raw := strings.TrimSpace(explicit)
-	if raw == "" {
-		raw = LookupEnv(getenv, "BSQ_PROJECT")
-	}
-	if raw == "" {
-		dir := workdir
-		if dir == "" {
-			dir = "."
-		}
-		raw = ReadRepoEnvKey(dir, "BSQ_PROJECT")
-	}
+	dir := cmp.Or(workdir, ".")
+	raw := cmp.Or(strings.TrimSpace(explicit), LookupEnv(getenv, "BSQ_PROJECT"), ReadRepoEnvKey(dir, "BSQ_PROJECT"))
 	if raw == "" {
 		return "", nil
 	}
@@ -65,45 +51,29 @@ func ResolveProject(explicit, workdir string, getenv func(string) string) (strin
 	return raw, nil
 }
 
-// IsManagedSessionName reports whether name carries a BorderSquirrel (BS-*) Rex session prefix.
-func IsManagedSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultSessionPrefix)
-}
+// IsManagedSessionName reports whether name carries a BS-* Rex session prefix.
+func IsManagedSessionName(name string) bool { return strings.HasPrefix(name, DefaultSessionPrefix) }
 
-// IsPMSessionName reports whether name carries a Pure PM session prefix (BS-PM-*).
-func IsPMSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultPMSessionPrefix)
-}
+// IsPMSessionName reports whether name carries a BS-PM-* Pure PM session prefix.
+func IsPMSessionName(name string) bool { return strings.HasPrefix(name, DefaultPMSessionPrefix) }
 
 // TrimManagedSessionPrefix strips a leading BS- prefix from name, if present.
 func TrimManagedSessionPrefix(name string) string {
-	if strings.HasPrefix(name, DefaultSessionPrefix) {
-		return strings.TrimPrefix(name, DefaultSessionPrefix)
-	}
-	return name
+	return strings.TrimPrefix(name, DefaultSessionPrefix)
 }
 
-// TrimPMSessionPrefix strips a leading BS-PM- prefix from name and
-// reports whether a PM prefix was present.
+// TrimPMSessionPrefix strips a leading BS-PM- prefix from name and reports whether it was present.
 func TrimPMSessionPrefix(name string) (string, bool) {
-	if strings.HasPrefix(name, DefaultPMSessionPrefix) {
-		return strings.TrimPrefix(name, DefaultPMSessionPrefix), true
-	}
-	return "", false
+	return strings.CutPrefix(name, DefaultPMSessionPrefix)
 }
 
 // PMSessionName returns the canonical BS-PM-<project> session name.
-func PMSessionName(project string) string {
-	return DefaultPMSessionPrefix + project
-}
+func PMSessionName(project string) string { return DefaultPMSessionPrefix + project }
 
 // IsPMSessionForProject reports whether name matches BS-PM-<project> (case-insensitive).
 func IsPMSessionForProject(name, project string) bool {
 	p, ok := TrimPMSessionPrefix(strings.TrimSpace(name))
-	if !ok {
-		return false
-	}
-	return strings.EqualFold(p, strings.TrimSpace(project))
+	return ok && strings.EqualFold(p, strings.TrimSpace(project))
 }
 
 // SanitiseSessionName converts a session name into a safe filename stem.
@@ -122,17 +92,17 @@ func SanitiseSessionName(session string) string {
 		}
 	}
 	out := b.String()
-	if out == "" || out == "." || out == ".." {
+	switch out {
+	case "", ".", "..":
 		return "default"
-	}
-	if out == "latest" {
+	case "latest":
 		return "session-latest"
+	default:
+		return out
 	}
-	return out
 }
 
-// SessionMeta stores local metadata for a BorderSquirrel Rex session so fleet
-// discovery and `bsq ls` can map sessions to projects, roles, and repos.
+// SessionMeta stores local metadata for a BorderSquirrel Rex session.
 type SessionMeta struct {
 	Session             string    `json:"session"`
 	ParentSession       string    `json:"parent_session,omitempty"`
@@ -140,7 +110,7 @@ type SessionMeta struct {
 	WindowName          string    `json:"window_name,omitempty"`
 	OrchestratorBlockID string    `json:"orchestrator_block_id,omitempty"`
 	Project             string    `json:"project,omitempty"`
-	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
+	Role                string    `json:"role,omitempty"`
 	Acorn               string    `json:"acorn,omitempty"`
 	Workspace           string    `json:"workspace,omitempty"`
 	Repos               []string  `json:"repos,omitempty"`
@@ -155,18 +125,16 @@ type SessionMeta struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 }
 
-// SessionMetaDir returns the directory where per-session metadata JSON files
-// are persisted ($XDG_STATE_HOME/bsq/sessions).
-func SessionMetaDir() string {
-	return ResolveStateFile(nil, "sessions")
-}
+// SessionMetaDir returns $XDG_STATE_HOME/bsq/sessions.
+func SessionMetaDir() string { return ResolveStateFile(nil, "sessions") }
 
 // WriteSessionMeta persists meta as <SessionMetaDir>/<session>.json.
 func WriteSessionMeta(meta SessionMeta) error {
-	return writeSessionMetaToDir(SessionMetaDir(), meta)
+	return WriteSessionMetaToDir(SessionMetaDir(), meta)
 }
 
-func writeSessionMetaToDir(dir string, meta SessionMeta) error {
+// WriteSessionMetaToDir writes SessionMeta into dir/<session>.json.
+func WriteSessionMetaToDir(dir string, meta SessionMeta) error {
 	session := strings.TrimSpace(meta.Session)
 	if session == "" {
 		return errors.New("session name is required")
@@ -178,25 +146,19 @@ func writeSessionMetaToDir(dir string, meta SessionMeta) error {
 	if meta.UpdatedAt.IsZero() {
 		meta.UpdatedAt = time.Now().UTC()
 	}
-	dst := filepath.Join(dir, session+".json")
-	return WriteJSONAtomic(dst, meta, 0o644)
+	return WriteJSONAtomic(filepath.Join(dir, session+".json"), meta, 0o644)
 }
 
-// ReadSessionMetaDir reads all *.json session metadata files from dir,
-// returning a map keyed by session name. Missing directories or malformed files
-// are ignored gracefully.
+// ReadSessionMetaDir reads all *.json session metadata files from dir, ignoring errors.
 func ReadSessionMetaDir(dir string) map[string]SessionMeta {
-	out, err := ReadSessionMetaDirErr(dir)
-	if err != nil || out == nil {
-		return make(map[string]SessionMeta)
+	if out, err := ReadSessionMetaDirErr(dir); err == nil && out != nil {
+		return out
 	}
-	return out
+	return make(map[string]SessionMeta)
 }
 
 // ReadSessionMetaDirErr reads all *.json session metadata files from dir,
-// returning a map keyed by session name. Missing directories (ENOENT) return an
-// empty map with nil error; permission or other directory-read errors are
-// returned explicitly.
+// returning permission/directory-read errors explicitly.
 func ReadSessionMetaDirErr(dir string) (map[string]SessionMeta, error) {
 	out := make(map[string]SessionMeta)
 	if dir == "" {
@@ -224,23 +186,19 @@ func ReadSessionMetaDirErr(dir string) (map[string]SessionMeta, error) {
 		if err := json.Unmarshal(data, &meta); err != nil {
 			continue
 		}
-		key := strings.TrimSpace(meta.Session)
-		if key == "" {
-			key = strings.TrimSuffix(entry.Name(), ".json")
-			meta.Session = key
-		}
+		key := cmp.Or(strings.TrimSpace(meta.Session), strings.TrimSuffix(entry.Name(), ".json"))
+		meta.Session = key
 		out[key] = meta
 	}
 	return out, nil
 }
 
-// FleetBoardMessage represents a single append-only message on a project's
-// shared Fleet Board.
+// FleetBoardMessage represents a single append-only message on a project's shared Fleet Board.
 type FleetBoardMessage struct {
 	Seq        int64  `json:"seq"`
-	MsgID      string `json:"msg_id,omitempty"`      // 16-byte crypto/rand hex ID for deduplication
-	OriginHost string `json:"origin_host,omitempty"` // "local" or Rex host label
-	AckedAt    string `json:"acked_at,omitempty"`    // RFC3339 timestamp when remote target persisted
+	MsgID      string `json:"msg_id,omitempty"`
+	OriginHost string `json:"origin_host,omitempty"`
+	AckedAt    string `json:"acked_at,omitempty"`
 	TS         string `json:"ts"`
 	Project    string `json:"project"`
 	From       string `json:"from"`
@@ -261,19 +219,15 @@ var (
 )
 
 // GenerateFleetMsgID generates a unique fleet board message ID.
-func GenerateFleetMsgID() string { return generateFleetMsgID() }
-
-func generateFleetMsgID() string {
+func GenerateFleetMsgID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err == nil {
 		return hex.EncodeToString(b[:])
 	}
-	seq := fleetMsgIDFallback.Add(1)
-	return fmt.Sprintf("%016x%016x", time.Now().UnixNano(), seq)
+	return fmt.Sprintf("%016x%016x", time.Now().UnixNano(), fleetMsgIDFallback.Add(1))
 }
 
-// FleetBoardDir returns the directory where project Fleet Boards and cursors
-// are stored ($XDG_STATE_HOME/bsq/boards).
+// FleetBoardDir returns $XDG_STATE_HOME/bsq/boards.
 func FleetBoardDir(getenv func(string) string) (string, error) {
 	return ResolveStateFile(getenv, "boards"), nil
 }
@@ -283,26 +237,35 @@ func FleetBoardPath(boardsDir, project string) string {
 	return filepath.Join(boardsDir, SanitiseSessionName(project)+".jsonl")
 }
 
-// FleetBoardCursorPath returns the per-session read cursor file path for a
-// project's Fleet Board.
+// FleetBoardCursorPath returns the per-session read cursor file path for a project's Fleet Board.
 func FleetBoardCursorPath(boardsDir, project, session string) string {
-	cursorsDir := filepath.Join(boardsDir, SanitiseSessionName(project)+".cursors")
-	return filepath.Join(cursorsDir, SanitiseSessionName(session)+".seq")
+	return filepath.Join(boardsDir, SanitiseSessionName(project)+".cursors", SanitiseSessionName(session)+".seq")
 }
 
-// AppendFleetMessage appends a message to the project's shared Fleet Board
-// using a file lock to guarantee atomic appends and monotonic sequence numbers.
+func validateFleetProject(project string) (string, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return "", errors.New("fleet board requires a non-empty project")
+	}
+	if err := ValidateProjectName(project); err != nil {
+		return "", err
+	}
+	return project, nil
+}
+
+// AppendFleetMessage appends a message to the project's shared Fleet Board.
 func AppendFleetMessage(project, from, to, text string) (FleetBoardMessage, error) {
 	dir, err := FleetBoardDir(os.Getenv)
 	if err != nil {
 		return FleetBoardMessage{}, err
 	}
-	return appendFleetMessageInDir(dir, project, from, to, text)
+	return AppendFleetMessageInDir(dir, project, from, to, text)
 }
 
-func appendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBoardMessage, error) {
-	msg, _, err := ingestFleetMessageInDir(boardsDir, FleetBoardMessage{
-		MsgID:      generateFleetMsgID(),
+// AppendFleetMessageInDir appends a fleet board message in boardsDir.
+func AppendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBoardMessage, error) {
+	msg, _, err := IngestFleetMessageRecordInDir(boardsDir, FleetBoardMessage{
+		MsgID:      GenerateFleetMsgID(),
 		OriginHost: "local",
 		TS:         time.Now().UTC().Format(time.RFC3339),
 		Project:    project,
@@ -313,8 +276,7 @@ func appendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBo
 	return msg, err
 }
 
-// IngestFleetMessage idempotently persists msg to the project's Fleet Board,
-// deduplicating by MsgID and returning a persistence acknowledgement.
+// IngestFleetMessage idempotently persists msg to the project's Fleet Board.
 func IngestFleetMessage(msg FleetBoardMessage) (FleetBoardAck, error) {
 	dir, err := FleetBoardDir(os.Getenv)
 	if err != nil {
@@ -323,129 +285,113 @@ func IngestFleetMessage(msg FleetBoardMessage) (FleetBoardAck, error) {
 	return IngestFleetMessageInDir(dir, msg)
 }
 
-// IngestFleetMessageInDir idempotently persists msg under boardsDir,
-// deduplicating by MsgID and returning a persistence acknowledgement.
+// IngestFleetMessageInDir idempotently persists msg under boardsDir.
 func IngestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardAck, error) {
-	_, ack, err := ingestFleetMessageInDir(boardsDir, msg)
+	_, ack, err := IngestFleetMessageRecordInDir(boardsDir, msg)
 	return ack, err
 }
 
 func withLockedBoardFile(boardPath string, flags int, lockMode int, fn func(f *os.File) error) error {
 	fleetBoardMu.Lock()
 	defer fleetBoardMu.Unlock()
-
 	f, err := os.OpenFile(boardPath, flags, 0o644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-
 	if err := syscall.Flock(int(f.Fd()), lockMode); err != nil {
 		return fmt.Errorf("lock fleet board: %w", err)
 	}
-	defer func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	}()
-
+	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
 	return fn(f)
 }
 
 // NewBoardScanner returns a bufio.Scanner sized for JSONL board lines.
 func NewBoardScanner(r io.Reader) *bufio.Scanner {
-	return newBoardScanner(r)
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	return s
 }
 
-func newBoardScanner(r io.Reader) *bufio.Scanner {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	return scanner
-}
-
-// IngestFleetMessageRecordInDir appends msg to the project board in boardsDir idempotently and returns the stored message and ack.
-func IngestFleetMessageRecordInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
-	return ingestFleetMessageInDir(boardsDir, msg)
-}
-
-func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
-	project := strings.TrimSpace(msg.Project)
-	if project == "" {
-		return FleetBoardMessage{}, FleetBoardAck{}, errors.New("fleet board requires a non-empty project")
+func scanBoardLines(f *os.File, fn func(line string, m FleetBoardMessage, valid bool) (bool, error)) error {
+	scanner := NewBoardScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var m FleetBoardMessage
+		err := json.Unmarshal([]byte(line), &m)
+		stop, cbErr := fn(line, m, err == nil)
+		if cbErr != nil {
+			return cbErr
+		}
+		if stop {
+			return nil
+		}
 	}
-	if err := ValidateProjectName(project); err != nil {
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("scan fleet board: %w", err)
+	}
+	return nil
+}
+
+// IngestFleetMessageRecordInDir appends msg to the project board in boardsDir idempotently.
+func IngestFleetMessageRecordInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
+	project, err := validateFleetProject(msg.Project)
+	if err != nil {
 		return FleetBoardMessage{}, FleetBoardAck{}, err
 	}
 	if strings.TrimSpace(msg.Text) == "" {
 		return FleetBoardMessage{}, FleetBoardAck{}, errors.New("fleet board message cannot be empty")
 	}
-	from := strings.TrimSpace(msg.From)
-	if from == "" {
-		from = "unknown"
-	}
-	to := strings.TrimSpace(msg.To)
-	if to == "" {
-		to = "@all"
-	}
-	msgID := strings.TrimSpace(msg.MsgID)
-	if msgID == "" {
-		msgID = generateFleetMsgID()
-	}
-	ts := strings.TrimSpace(msg.TS)
-	if ts == "" {
-		ts = time.Now().UTC().Format(time.RFC3339)
-	}
-	originHost := strings.TrimSpace(msg.OriginHost)
-
+	msgID := cmp.Or(strings.TrimSpace(msg.MsgID), GenerateFleetMsgID())
+	ts := cmp.Or(strings.TrimSpace(msg.TS), time.Now().UTC().Format(time.RFC3339))
 	if err := os.MkdirAll(boardsDir, 0o755); err != nil {
 		return FleetBoardMessage{}, FleetBoardAck{}, fmt.Errorf("create fleet board directory: %w", err)
 	}
-	boardPath := FleetBoardPath(boardsDir, project)
 
 	var persisted FleetBoardMessage
 	var ack FleetBoardAck
-	err := withLockedBoardFile(boardPath, os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, func(f *os.File) error {
+	err = withLockedBoardFile(FleetBoardPath(boardsDir, project), os.O_CREATE|os.O_RDWR, syscall.LOCK_EX, func(f *os.File) error {
 		var maxSeq int64
-		scanner := newBoardScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
+		var found bool
+		if err := scanBoardLines(f, func(_ string, existing FleetBoardMessage, valid bool) (bool, error) {
+			if !valid {
+				return false, nil
 			}
-			var existing FleetBoardMessage
-			if err := json.Unmarshal([]byte(line), &existing); err == nil {
-				if existing.Seq > maxSeq {
-					maxSeq = existing.Seq
-				}
-				if existing.MsgID != "" && existing.MsgID == msgID {
-					ackedAt := existing.AckedAt
-					if ackedAt == "" {
-						ackedAt = time.Now().UTC().Format(time.RFC3339)
-					}
-					persisted = existing
-					ack = FleetBoardAck{
-						AckedSeq: existing.Seq,
-						MsgID:    existing.MsgID,
-						AckedAt:  ackedAt,
-					}
-					return nil
-				}
+			if existing.Seq > maxSeq {
+				maxSeq = existing.Seq
 			}
+			if existing.MsgID != "" && existing.MsgID == msgID {
+				persisted = existing
+				ack = FleetBoardAck{
+					AckedSeq: existing.Seq,
+					MsgID:    existing.MsgID,
+					AckedAt:  cmp.Or(existing.AckedAt, time.Now().UTC().Format(time.RFC3339)),
+				}
+				found = true
+				return true, nil
+			}
+			return false, nil
+		}); err != nil {
+			return err
 		}
-		if err := scanner.Err(); err != nil {
-			return fmt.Errorf("scan fleet board: %w", err)
+		if found {
+			return nil
 		}
 		if _, err := f.Seek(0, io.SeekEnd); err != nil {
 			return fmt.Errorf("seek fleet board end: %w", err)
 		}
-
 		persisted = FleetBoardMessage{
 			Seq:        maxSeq + 1,
 			MsgID:      msgID,
-			OriginHost: originHost,
+			OriginHost: strings.TrimSpace(msg.OriginHost),
 			AckedAt:    strings.TrimSpace(msg.AckedAt),
 			TS:         ts,
 			Project:    project,
-			From:       from,
-			To:         to,
+			From:       cmp.Or(strings.TrimSpace(msg.From), "unknown"),
+			To:         cmp.Or(strings.TrimSpace(msg.To), "@all"),
 			Text:       msg.Text,
 		}
 		raw, err := json.Marshal(persisted)
@@ -458,14 +404,10 @@ func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoar
 		if err := f.Sync(); err != nil {
 			return fmt.Errorf("sync fleet board: %w", err)
 		}
-		ackedAt := persisted.AckedAt
-		if ackedAt == "" {
-			ackedAt = time.Now().UTC().Format(time.RFC3339)
-		}
 		ack = FleetBoardAck{
 			AckedSeq: persisted.Seq,
 			MsgID:    persisted.MsgID,
-			AckedAt:  ackedAt,
+			AckedAt:  cmp.Or(persisted.AckedAt, time.Now().UTC().Format(time.RFC3339)),
 		}
 		return nil
 	})
@@ -477,42 +419,28 @@ func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoar
 
 // MarkFleetMessageAckedInDir records ackedAt for msgID in boardsDir.
 func MarkFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error {
-	return markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt)
-}
-
-func markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error {
-	project = strings.TrimSpace(project)
-	msgID = strings.TrimSpace(msgID)
-	ackedAt = strings.TrimSpace(ackedAt)
+	project, msgID, ackedAt = strings.TrimSpace(project), strings.TrimSpace(msgID), strings.TrimSpace(ackedAt)
 	if project == "" || msgID == "" || ackedAt == "" {
 		return nil
 	}
-	boardPath := FleetBoardPath(boardsDir, project)
-
-	return withLockedBoardFile(boardPath, os.O_RDWR, syscall.LOCK_EX, func(f *os.File) error {
+	return withLockedBoardFile(FleetBoardPath(boardsDir, project), os.O_RDWR, syscall.LOCK_EX, func(f *os.File) error {
 		var lines [][]byte
 		updated := false
-		scanner := newBoardScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			var m FleetBoardMessage
-			if err := json.Unmarshal([]byte(line), &m); err == nil && m.MsgID == msgID {
+		if err := scanBoardLines(f, func(line string, m FleetBoardMessage, valid bool) (bool, error) {
+			if valid && m.MsgID == msgID {
 				m.AckedAt = ackedAt
 				raw, err := json.Marshal(m)
 				if err != nil {
-					return fmt.Errorf("marshal acked fleet board message: %w", err)
+					return false, fmt.Errorf("marshal acked fleet board message: %w", err)
 				}
 				lines = append(lines, raw)
 				updated = true
-				continue
+				return false, nil
 			}
 			lines = append(lines, []byte(line))
-		}
-		if err := scanner.Err(); err != nil {
-			return fmt.Errorf("scan fleet board for ack update: %w", err)
+			return false, nil
+		}); err != nil {
+			return err
 		}
 		if !updated {
 			return nil
@@ -532,52 +460,30 @@ func markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error
 	})
 }
 
-// ReadFleetMessages reads messages with seq > sinceSeq from project's Fleet
-// Board. When toFilter is non-empty, only messages addressed to toFilter or
-// "@all" are returned.
+// ReadFleetMessages reads messages with seq > sinceSeq from project's Fleet Board.
 func ReadFleetMessages(project string, sinceSeq int64, toFilter string) ([]FleetBoardMessage, error) {
 	dir, err := FleetBoardDir(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	return readFleetMessagesInDir(dir, project, sinceSeq, toFilter)
+	return ReadFleetMessagesInDir(dir, project, sinceSeq, toFilter)
 }
 
-func readFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter string) ([]FleetBoardMessage, error) {
-	project = strings.TrimSpace(project)
-	if project == "" {
-		return nil, errors.New("fleet board requires a non-empty project")
-	}
-	if err := ValidateProjectName(project); err != nil {
+// ReadFleetMessagesInDir reads fleet board messages for project in boardsDir.
+func ReadFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter string) ([]FleetBoardMessage, error) {
+	project, err := validateFleetProject(project)
+	if err != nil {
 		return nil, err
 	}
 	toFilter = strings.TrimSpace(toFilter)
-	boardPath := FleetBoardPath(boardsDir, project)
-
 	var msgs []FleetBoardMessage
-	err := withLockedBoardFile(boardPath, os.O_RDONLY, syscall.LOCK_SH, func(f *os.File) error {
-		scanner := newBoardScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
+	err = withLockedBoardFile(FleetBoardPath(boardsDir, project), os.O_RDONLY, syscall.LOCK_SH, func(f *os.File) error {
+		return scanBoardLines(f, func(_ string, m FleetBoardMessage, valid bool) (bool, error) {
+			if valid && m.Seq > sinceSeq && matchesFleetRecipient(m.To, toFilter) {
+				msgs = append(msgs, m)
 			}
-			var m FleetBoardMessage
-			if err := json.Unmarshal([]byte(line), &m); err != nil {
-				continue
-			}
-			if m.Seq <= sinceSeq {
-				continue
-			}
-			if !matchesFleetRecipient(m.To, toFilter) {
-				continue
-			}
-			msgs = append(msgs, m)
-		}
-		if err := scanner.Err(); err != nil {
-			return fmt.Errorf("scan fleet board: %w", err)
-		}
-		return nil
+			return false, nil
+		})
 	})
 	if err != nil {
 		if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
@@ -589,44 +495,32 @@ func readFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter 
 }
 
 func matchesFleetRecipient(msgTo, filter string) bool {
-	if filter == "" {
+	if filter == "" || msgTo == filter || msgTo == "@all" {
 		return true
 	}
-	if msgTo == filter || msgTo == "@all" {
-		return true
-	}
-	if p1, ok1 := TrimPMSessionPrefix(msgTo); ok1 {
-		if p2, ok2 := TrimPMSessionPrefix(filter); ok2 && p1 == p2 {
-			return true
-		}
-	}
-	return false
+	p1, ok1 := TrimPMSessionPrefix(msgTo)
+	p2, ok2 := TrimPMSessionPrefix(filter)
+	return ok1 && ok2 && p1 == p2
 }
 
-// ReadUnreadFleetMessages reads messages with seq > cursor addressed to session
-// or "@all". When markRead is true and messages were found, it advances the
-// per-session cursor to the highest returned seq.
+// ReadUnreadFleetMessages reads unread messages addressed to session or "@all", optionally advancing cursor.
 func ReadUnreadFleetMessages(project, session string, markRead bool) ([]FleetBoardMessage, error) {
 	dir, err := FleetBoardDir(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
-	return readUnreadFleetMessagesInDir(dir, project, session, markRead)
+	return ReadUnreadFleetMessagesInDir(dir, project, session, markRead)
 }
 
-func readUnreadFleetMessagesInDir(boardsDir, project, session string, markRead bool) ([]FleetBoardMessage, error) {
-	project = strings.TrimSpace(project)
-	if project == "" {
-		return nil, errors.New("fleet board requires a non-empty project")
-	}
-	if err := ValidateProjectName(project); err != nil {
+// ReadUnreadFleetMessagesInDir reads unread fleet board messages for session in boardsDir.
+func ReadUnreadFleetMessagesInDir(boardsDir, project, session string, markRead bool) ([]FleetBoardMessage, error) {
+	project, err := validateFleetProject(project)
+	if err != nil {
 		return nil, err
 	}
-	session = strings.TrimSpace(session)
-	if session == "" {
+	if session = strings.TrimSpace(session); session == "" {
 		return nil, errors.New("fleet board unread check requires a non-empty session")
 	}
-
 	cursorPath := FleetBoardCursorPath(boardsDir, project, session)
 	var cursor int64
 	if raw, err := os.ReadFile(cursorPath); err == nil {
@@ -636,8 +530,7 @@ func readUnreadFleetMessagesInDir(boardsDir, project, session string, markRead b
 	} else if !os.IsNotExist(err) && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("read fleet board cursor: %w", err)
 	}
-
-	msgs, err := readFleetMessagesInDir(boardsDir, project, cursor, session)
+	msgs, err := ReadFleetMessagesInDir(boardsDir, project, cursor, session)
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +542,7 @@ func readUnreadFleetMessagesInDir(boardsDir, project, session string, markRead b
 			}
 		}
 		if maxSeq > cursor {
-			if err := writeFleetCursor(cursorPath, maxSeq); err != nil {
+			if err := WriteFleetCursor(cursorPath, maxSeq); err != nil {
 				return nil, err
 			}
 		}
@@ -657,6 +550,7 @@ func readUnreadFleetMessagesInDir(boardsDir, project, session string, markRead b
 	return msgs, nil
 }
 
-func writeFleetCursor(cursorPath string, seq int64) error {
+// WriteFleetCursor persists the fleet board read cursor to cursorPath.
+func WriteFleetCursor(cursorPath string, seq int64) error {
 	return WriteFileAtomic(cursorPath, []byte(fmt.Sprintf("%d\n", seq)), 0o644)
 }

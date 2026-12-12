@@ -236,7 +236,7 @@
           "ruleId": "TM-HCP-002",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Ephemeral 0600 tmpfs secret mount symlink race or child exfiltration (ASI03). Mitigated by Lstat + O_NOFOLLOW + SameFile + 0600 mode check in LoadSecretEnv." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/secrets.go" }, "region": { "startLine": 201 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/secrets.go" }, "region": { "startLine": 163 } } }]
         },
         {
           "ruleId": "TM-HCP-003",

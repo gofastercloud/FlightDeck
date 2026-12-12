@@ -18,7 +18,7 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/config.go:1274-1290"
+  - "internal/bsq/config.go:835-845"
   - "PR #241"
 ---
 
@@ -32,9 +32,9 @@ BorderSquirrel MUST detect local `EPERM` and `EACCES` filesystem or socket failu
 
 | Metric | Target | Enforcement / Verification |
 | :--- | :--- | :--- |
-| Typed error classification | Matches `os.ErrPermission`, `fs.ErrPermission`, `syscall.EPERM`, and `syscall.EACCES` | `internal/bsq/config.go:1281-1285` |
-| Subprocess error classification | Matches wrapped `"operation not permitted"` and `"permission denied"` strings case-insensitively | `internal/bsq/config.go:1287-1289` |
-| Operator visibility | Fleet and status commands return an actionable permission error rather than an empty/offline snapshot | `internal/bsq/config.go:1274-1290` |
+| Typed error classification | Matches `os.ErrPermission`, `fs.ErrPermission`, `syscall.EPERM`, and `syscall.EACCES` | `internal/bsq/config.go:839-842` |
+| Subprocess error classification | Matches wrapped `"operation not permitted"` and `"permission denied"` strings case-insensitively | `internal/bsq/config.go:843-844` |
+| Operator visibility | Fleet and status commands return an actionable permission error rather than an empty/offline snapshot | `internal/bsq/config.go:835-845` |
 
 ## Failure Boundary & Trade-Offs
 
