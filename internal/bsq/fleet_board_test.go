@@ -170,6 +170,7 @@ func TestFleetBoardUnreadAndCursor(t *testing.T) {
 }
 
 func TestRenderFleetBoard_WidthAware(t *testing.T) {
+	t.Parallel()
 	empty := stripTerminalEscapesForTest(RenderFleetBoard("Alpha", nil, 80))
 	if !strings.Contains(empty, "FLEET BOARD — Alpha") || !strings.Contains(empty, "(no messages on board yet)") {
 		t.Fatalf("unexpected empty board output:\n%s", empty)
@@ -199,6 +200,7 @@ func TestRenderFleetBoard_WidthAware(t *testing.T) {
 }
 
 func TestRunFleetBoard_OneShotAndView(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	_, err := appendFleetMessageInDir(stateDir, "Alpha", "BS-PM-Alpha", "FD-Core", "hello board")
 	if err != nil {
@@ -238,6 +240,7 @@ func TestRunFleetBoard_OneShotAndView(t *testing.T) {
 }
 
 func TestRunFleetBoardDrawer(t *testing.T) {
+	t.Parallel()
 	var calls []string
 	var lastNewLayer rexNewLayerRequest
 	layerOpen := false
@@ -338,6 +341,7 @@ func TestRunFleetBoardDrawer(t *testing.T) {
 }
 
 func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// AppendFleetMessage generates a 16-byte hex MsgID (32 chars) and OriginHost "local".
@@ -400,6 +404,7 @@ func TestIngestFleetMessageIdempotentAndAck(t *testing.T) {
 }
 
 func TestRunFleetBoard_IngestJSON(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	payload := `{"msg_id":"00112233445566778899aabbccddeeff","origin_host":"mac-mini","project":"Alpha","from":"BS-PM-Alpha","to":"FD-Worker","text":"[dispatch] wave 1"}`
 
@@ -441,6 +446,7 @@ func TestRunFleetBoard_IngestJSON(t *testing.T) {
 }
 
 func TestReadUnreadFleetMessages_MixedPMCompatibility(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if _, err := appendFleetMessageInDir(dir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #1"); err != nil {
 		t.Fatal(err)
@@ -470,6 +476,7 @@ func TestReadUnreadFleetMessages_MixedPMCompatibility(t *testing.T) {
 }
 
 func TestFleetBoard_ENOENTvsPermissionError(t *testing.T) {
+	t.Parallel()
 	// ENOENT on board and cursor returns empty slice cleanly.
 	missingDir := filepath.Join(t.TempDir(), "missing-boards")
 	msgs, err := readFleetMessagesInDir(missingDir, "demo", 0, "")
@@ -519,6 +526,7 @@ func TestFleetBoard_ENOENTvsPermissionError(t *testing.T) {
 }
 
 func TestFormatFleetUnreadHookMessage_UsesBorderSquirrelBanner(t *testing.T) {
+	t.Parallel()
 	got := FormatFleetUnreadHookMessage("Alpha", []FleetBoardMessage{
 		{Seq: 1, From: "BS-PM-Alpha", To: "BS-Core", Text: "check status"},
 	})

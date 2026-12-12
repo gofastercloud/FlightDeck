@@ -60,21 +60,20 @@ type RexEvent struct {
 }
 
 // RexEventStreamOpener opens a newline-delimited JSON stream for a host/session.
-// Injectable for pure-Go unit tests without a live Rex daemon.
 type RexEventStreamOpener func(ctx context.Context, host, session string, all bool) (io.ReadCloser, error)
 
 // RexEventClientOptions configures a RexEventClient instance.
 type RexEventClientOptions struct {
-	Host              string        // optional remote Rex server label/address (empty = local)
-	Session           string        // optional session filter (-s <session>)
-	All               bool          // pass --all when Session == ""
-	RexBin            string        // defaults to "rex"
-	InitialBackoff    time.Duration // default 250ms
-	MaxBackoff        time.Duration // default 15s
-	ReconcileInterval time.Duration // safety-net reconcile tick; 0 defaults to 45s, <0 clamps to 0 (disables)
-	BufferSize        int           // subscriber channel buffer, default 64
+	Host              string
+	Session           string
+	All               bool
+	RexBin            string
+	InitialBackoff    time.Duration
+	MaxBackoff        time.Duration
+	ReconcileInterval time.Duration
+	BufferSize        int
 	Opener            RexEventStreamOpener
-	OnStatus          func(connected bool, err error) // optional observability hook
+	OnStatus          func(connected bool, err error)
 }
 
 // BuildRexEventsArgs builds the CLI argument slice for `rex events --json`.
@@ -89,20 +88,17 @@ func BuildRexEventsArgs(host, session string, all bool) []string {
 	} else if all {
 		args = append(args, "--all")
 	}
-	args = append(args, "--json")
-	return args
+	return append(args, "--json")
 }
 
-// DefaultRexEventStreamOpener spawns `rex --autostart=false [--server <host>] events [-s <session> | --all] --json`
-// and returns stdout as an io.ReadCloser whose Close() terminates and reaps the child process.
+// DefaultRexEventStreamOpener spawns `rex --autostart=false [--server <host>] events [-s <session> | --all] --json`.
 func DefaultRexEventStreamOpener(rexBin string) RexEventStreamOpener {
 	bin := strings.TrimSpace(rexBin)
 	if bin == "" {
 		bin = "rex"
 	}
 	return func(ctx context.Context, host, session string, all bool) (io.ReadCloser, error) {
-		args := BuildRexEventsArgs(host, session, all)
-		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd := exec.CommandContext(ctx, bin, BuildRexEventsArgs(host, session, all)...)
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			return nil, fmt.Errorf("rex events stdout pipe: %w", err)
@@ -111,10 +107,7 @@ func DefaultRexEventStreamOpener(rexBin string) RexEventStreamOpener {
 			_ = stdout.Close()
 			return nil, fmt.Errorf("start %s events: %w", bin, err)
 		}
-		return &rexProcessStream{
-			rc:  stdout,
-			cmd: cmd,
-		}, nil
+		return &rexProcessStream{rc: stdout, cmd: cmd}, nil
 	}
 }
 
@@ -125,9 +118,7 @@ type rexProcessStream struct {
 	closeErr  error
 }
 
-func (s *rexProcessStream) Read(p []byte) (int, error) {
-	return s.rc.Read(p)
-}
+func (s *rexProcessStream) Read(p []byte) (int, error) { return s.rc.Read(p) }
 
 func (s *rexProcessStream) Close() error {
 	s.closeOnce.Do(func() {
@@ -135,92 +126,91 @@ func (s *rexProcessStream) Close() error {
 		if s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}
-		waitErr := s.cmd.Wait()
-		if readCloseErr != nil {
-			s.closeErr = readCloseErr
-			return
-		}
-		// Ignore wait error after forced kill during shutdown.
-		_ = waitErr
+		_ = s.cmd.Wait()
+		s.closeErr = readCloseErr
 	})
 	return s.closeErr
 }
 
+var (
+	oscStatusAliases = map[string]string{
+		"working": "working", "busy": "working", "running": "working", "active": "working",
+		"waiting": "waiting", "blocked": "waiting", "permission": "waiting", "question": "waiting",
+		"auth": "waiting", "needs_input": "waiting", "attention": "waiting",
+		"idle": "idle", "done": "idle", "clear": "idle", "ready": "idle", "stopped": "idle", "completed": "idle",
+	}
+	rexEventKindAliases = map[string]RexEventKind{
+		"session_created": RexEventSessionCreated,
+		"session_removed": RexEventSessionRemoved, "session_closed": RexEventSessionRemoved, "session_deleted": RexEventSessionRemoved,
+		"session_changed": RexEventSessionChanged, "session_updated": RexEventSessionChanged, "session_renamed": RexEventSessionChanged,
+		"window_created": RexEventWindowCreated, "window_opened": RexEventWindowCreated,
+		"window_closed": RexEventWindowClosed, "window_removed": RexEventWindowClosed,
+		"block_created": RexEventBlockCreated, "block_opened": RexEventBlockCreated, "pane_created": RexEventBlockCreated,
+		"block_closed": RexEventBlockClosed, "block_removed": RexEventBlockClosed, "pane_closed": RexEventBlockClosed,
+		"status_changed": RexEventStatusChanged, "osc_7501": RexEventStatusChanged, "osc7501": RexEventStatusChanged,
+		"program_status": RexEventStatusChanged, "block_status": RexEventStatusChanged,
+		"client_attached": RexEventClientAttached, "attach": RexEventClientAttached, "client_joined": RexEventClientAttached, "client_connected": RexEventClientAttached,
+		"client_detached": RexEventClientDetached, "detach": RexEventClientDetached, "client_left": RexEventClientDetached, "client_disconnected": RexEventClientDetached,
+		"reconcile":    RexEventReconcile,
+		"stream_error": RexEventStreamError,
+	}
+)
+
 // ParseRexEventLine parses a single NDJSON line from `rex events --json`.
-// Empty or whitespace-only lines return ok=false, err=nil.
-// Malformed JSON lines return ok=false, err!=nil so callers can skip them without crashing.
 func ParseRexEventLine(host string, line []byte, now time.Time) (RexEvent, bool, error) {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {
 		return RexEvent{}, false, nil
 	}
-
 	var rawMap map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &rawMap); err != nil {
 		return RexEvent{}, false, fmt.Errorf("parse rex event JSON: %w", err)
 	}
-
 	if now.IsZero() {
 		now = time.Now()
 	}
 
-	rawCopy := make([]byte, len(trimmed))
-	copy(rawCopy, trimmed)
+	maps := []map[string]json.RawMessage{rawMap}
+	for _, nestedKey := range []string{"data", "payload", "osc", "params"} {
+		if nestedRaw, ok := rawMap[nestedKey]; ok {
+			var nested map[string]json.RawMessage
+			if json.Unmarshal(nestedRaw, &nested) == nil {
+				maps = append(maps, nested)
+			}
+		}
+	}
+
+	pick := func(keys ...string) string {
+		for _, m := range maps {
+			if v := firstJSONString(m, keys...); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
 
 	rawType := firstJSONString(rawMap, "type", "event", "kind")
 	resolvedHost := strings.TrimSpace(host)
 	if resolvedHost == "" {
 		resolvedHost = firstJSONString(rawMap, "host", "server")
 	}
-
-	session := firstJSONString(rawMap, "session", "session_name", "label")
-	sessionID := firstJSONString(rawMap, "session_id")
-	windowID := firstJSONString(rawMap, "window_id")
-	blockID := firstJSONString(rawMap, "block_id")
-	rawStatus := firstJSONString(rawMap, "status", "state")
-
-	// Also inspect nested payload objects commonly used by custom/OSC events.
-	for _, nestedKey := range []string{"data", "payload", "osc", "params"} {
-		if nestedRaw, ok := rawMap[nestedKey]; ok {
-			var nested map[string]json.RawMessage
-			if err := json.Unmarshal(nestedRaw, &nested); err == nil {
-				if session == "" {
-					session = firstJSONString(nested, "session", "session_name", "label")
-				}
-				if sessionID == "" {
-					sessionID = firstJSONString(nested, "session_id")
-				}
-				if windowID == "" {
-					windowID = firstJSONString(nested, "window_id")
-				}
-				if blockID == "" {
-					blockID = firstJSONString(nested, "block_id")
-				}
-				if rawStatus == "" {
-					rawStatus = firstJSONString(nested, "status", "state")
-				}
-			}
-		}
-	}
-
 	ts := now
 	if tsStr := firstJSONString(rawMap, "timestamp", "ts", "time"); tsStr != "" {
 		if parsedTS, err := parseRexTimestamp(tsStr); err == nil {
 			ts = parsedTS
 		}
 	}
-
-	normStatus := normaliseOSCStatus(rawStatus)
-	kind := mapRexEventKind(rawType, normStatus)
+	normStatus := normaliseOSCStatus(pick("status", "state"))
+	rawCopy := append([]byte(nil), trimmed...)
 
 	return RexEvent{
-		Kind:      kind,
+		Kind:      mapRexEventKind(rawType, normStatus),
 		RawType:   rawType,
 		Host:      resolvedHost,
-		Session:   session,
-		SessionID: sessionID,
-		WindowID:  windowID,
-		BlockID:   blockID,
+		Session:   pick("session", "session_name", "label"),
+		SessionID: pick("session_id"),
+		WindowID:  pick("window_id"),
+		BlockID:   pick("block_id"),
 		Status:    normStatus,
 		Timestamp: ts,
 		Raw:       json.RawMessage(rawCopy),
@@ -234,7 +224,7 @@ func firstJSONString(m map[string]json.RawMessage, keys ...string) string {
 			continue
 		}
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil {
+		if json.Unmarshal(raw, &s) == nil {
 			if trimmed := strings.TrimSpace(s); trimmed != "" {
 				return trimmed
 			}
@@ -252,56 +242,82 @@ func parseRexTimestamp(raw string) (time.Time, error) {
 
 func normaliseOSCStatus(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
-	if s == "" {
-		return ""
+	if norm, ok := oscStatusAliases[s]; ok {
+		return norm
 	}
-	switch s {
-	case "working", "busy", "running", "active":
-		return "working"
-	case "waiting", "blocked", "permission", "question", "auth", "needs_input", "attention":
-		return "waiting"
-	case "idle", "done", "clear", "ready", "stopped", "completed":
-		return "idle"
-	default:
-		return s
-	}
+	return s
 }
 
 func mapRexEventKind(rawType, normStatus string) RexEventKind {
 	norm := strings.ToLower(strings.TrimSpace(rawType))
-	norm = strings.ReplaceAll(norm, ".", "_")
-	norm = strings.ReplaceAll(norm, "-", "_")
-
-	switch norm {
-	case "session_created":
-		return RexEventSessionCreated
-	case "session_removed", "session_closed", "session_deleted":
-		return RexEventSessionRemoved
-	case "session_changed", "session_updated", "session_renamed":
-		return RexEventSessionChanged
-	case "window_created", "window_opened":
-		return RexEventWindowCreated
-	case "window_closed", "window_removed":
-		return RexEventWindowClosed
-	case "block_created", "block_opened", "pane_created":
-		return RexEventBlockCreated
-	case "block_closed", "block_removed", "pane_closed":
-		return RexEventBlockClosed
-	case "status_changed", "osc_7501", "osc7501", "program_status", "block_status":
+	norm = strings.ReplaceAll(strings.ReplaceAll(norm, ".", "_"), "-", "_")
+	if kind, ok := rexEventKindAliases[norm]; ok {
+		return kind
+	}
+	if normStatus != "" && (norm == "" || norm == "custom" || norm == "block_custom" || norm == "osc" || norm == "status") {
 		return RexEventStatusChanged
-	case "client_attached", "attach", "client_joined", "client_connected":
-		return RexEventClientAttached
-	case "client_detached", "detach", "client_left", "client_disconnected":
-		return RexEventClientDetached
-	case "reconcile":
-		return RexEventReconcile
-	case "stream_error":
-		return RexEventStreamError
+	}
+	return RexEventCustom
+}
+
+type rexEventBroker struct {
+	mu     sync.RWMutex
+	subs   map[uint64]chan RexEvent
+	nextID uint64
+}
+
+func newRexEventBroker() rexEventBroker {
+	return rexEventBroker{subs: make(map[uint64]chan RexEvent)}
+}
+
+func (b *rexEventBroker) subscribe(bufSize int) (<-chan RexEvent, func()) {
+	if bufSize <= 0 {
+		bufSize = defaultRexEventBufferSize
+	}
+	ch := make(chan RexEvent, bufSize)
+	b.mu.Lock()
+	id := b.nextID
+	b.nextID++
+	b.subs[id] = ch
+	b.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			b.mu.Lock()
+			if existing, ok := b.subs[id]; ok {
+				delete(b.subs, id)
+				close(existing)
+			}
+			b.mu.Unlock()
+		})
+	}
+}
+
+func (b *rexEventBroker) publish(ev RexEvent) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, ch := range b.subs {
+		publishNonBlocking(ch, ev)
+	}
+}
+
+func publishNonBlocking(ch chan RexEvent, ev RexEvent) {
+	select {
+	case ch <- ev:
+		return
 	default:
-		if normStatus != "" && (norm == "" || norm == "custom" || norm == "block_custom" || norm == "osc" || norm == "status") {
-			return RexEventStatusChanged
-		}
-		return RexEventCustom
+	}
+	if ev.Kind == RexEventReconcile {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+	}
+	select {
+	case ch <- ev:
+	default:
 	}
 }
 
@@ -317,12 +333,8 @@ type RexEventClient struct {
 	bufferSize        int
 	opener            RexEventStreamOpener
 	onStatus          func(connected bool, err error)
-
-	connected atomic.Bool
-
-	mu     sync.RWMutex
-	subs   map[uint64]chan RexEvent
-	nextID uint64
+	connected         atomic.Bool
+	broker            rexEventBroker
 }
 
 // NewRexEventClient constructs a RexEventClient with sensible defaults.
@@ -335,9 +347,7 @@ func NewRexEventClient(opts RexEventClientOptions) *RexEventClient {
 	if maxBackoff <= 0 {
 		maxBackoff = defaultRexMaxBackoff
 	}
-	if maxBackoff < initialBackoff {
-		maxBackoff = initialBackoff
-	}
+	maxBackoff = max(maxBackoff, initialBackoff)
 
 	reconcileInterval := opts.ReconcileInterval
 	if reconcileInterval < 0 {
@@ -350,12 +360,10 @@ func NewRexEventClient(opts RexEventClientOptions) *RexEventClient {
 	if bufSize <= 0 {
 		bufSize = defaultRexEventBufferSize
 	}
-
 	opener := opts.Opener
 	if opener == nil {
 		opener = DefaultRexEventStreamOpener(opts.RexBin)
 	}
-
 	return &RexEventClient{
 		host:              strings.TrimSpace(opts.Host),
 		session:           strings.TrimSpace(opts.Session),
@@ -366,38 +374,17 @@ func NewRexEventClient(opts RexEventClientOptions) *RexEventClient {
 		bufferSize:        bufSize,
 		opener:            opener,
 		onStatus:          opts.OnStatus,
-		subs:              make(map[uint64]chan RexEvent),
+		broker:            newRexEventBroker(),
 	}
 }
 
 // Connected reports whether the underlying Rex event stream is currently connected.
-func (c *RexEventClient) Connected() bool {
-	return c.connected.Load()
-}
+func (c *RexEventClient) Connected() bool { return c.connected.Load() }
 
 // Subscribe registers a non-blocking event subscriber and returns its channel
 // alongside an idempotent unsubscribe function.
 func (c *RexEventClient) Subscribe() (<-chan RexEvent, func()) {
-	ch := make(chan RexEvent, c.bufferSize)
-
-	c.mu.Lock()
-	id := c.nextID
-	c.nextID++
-	c.subs[id] = ch
-	c.mu.Unlock()
-
-	var once sync.Once
-	unsub := func() {
-		once.Do(func() {
-			c.mu.Lock()
-			if existing, ok := c.subs[id]; ok {
-				delete(c.subs, id)
-				close(existing)
-			}
-			c.mu.Unlock()
-		})
-	}
-	return ch, unsub
+	return c.broker.subscribe(c.bufferSize)
 }
 
 // Run streams events until ctx is cancelled, reconnecting with capped exponential
@@ -411,61 +398,34 @@ func (c *RexEventClient) Run(ctx context.Context) error {
 	}
 
 	backoff := c.initialBackoff
-
 	for {
 		if err := ctx.Err(); err != nil {
 			c.setConnected(false, err)
 			return err
 		}
-
 		stream, err := c.opener(ctx, c.host, c.session, c.all)
-		if err != nil {
+		if err == nil {
+			c.setConnected(true, nil)
+			streamErr, healthy := c.consumeStream(ctx, stream, reconcileCh, func() { backoff = c.initialBackoff })
+			_ = stream.Close()
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				c.setConnected(false, ctxErr)
 				return ctxErr
 			}
-			c.setConnected(false, err)
-			c.publish(RexEvent{
-				Kind:      RexEventStreamError,
-				Host:      c.host,
-				Session:   c.session,
-				Timestamp: time.Now(),
-				Err:       err,
-			})
-			if waitErr := c.waitBackoff(ctx, backoff, reconcileCh); waitErr != nil {
-				return waitErr
+			if healthy {
+				backoff = c.initialBackoff
 			}
-			backoff = nextBackoff(backoff, c.maxBackoff)
-			continue
-		}
-
-		c.setConnected(true, nil)
-		streamErr, healthyEvent := c.consumeStream(ctx, stream, reconcileCh, func() {
-			backoff = c.initialBackoff
-		})
-		_ = stream.Close()
-
-		if ctxErr := ctx.Err(); ctxErr != nil {
+			if streamErr == nil {
+				streamErr = io.EOF
+			}
+			err = streamErr
+		} else if ctxErr := ctx.Err(); ctxErr != nil {
 			c.setConnected(false, ctxErr)
 			return ctxErr
 		}
 
-		if healthyEvent {
-			backoff = c.initialBackoff
-		}
-
-		if streamErr == nil {
-			streamErr = io.EOF
-		}
-		c.setConnected(false, streamErr)
-		c.publish(RexEvent{
-			Kind:      RexEventStreamError,
-			Host:      c.host,
-			Session:   c.session,
-			Timestamp: time.Now(),
-			Err:       streamErr,
-		})
-
+		c.setConnected(false, err)
+		c.broker.publish(RexEvent{Kind: RexEventStreamError, Host: c.host, Session: c.session, Timestamp: time.Now(), Err: err})
 		if waitErr := c.waitBackoff(ctx, backoff, reconcileCh); waitErr != nil {
 			return waitErr
 		}
@@ -478,15 +438,9 @@ type streamLineResult struct {
 	err  error
 }
 
-func (c *RexEventClient) consumeStream(
-	ctx context.Context,
-	stream io.ReadCloser,
-	reconcileCh <-chan time.Time,
-	onHealthy func(),
-) (error, bool) {
+func (c *RexEventClient) consumeStream(ctx context.Context, stream io.ReadCloser, reconcileCh <-chan time.Time, onHealthy func()) (error, bool) {
 	lines := make(chan streamLineResult, 16)
 	readerDone := make(chan struct{})
-
 	go func() {
 		defer close(readerDone)
 		defer close(lines)
@@ -494,10 +448,8 @@ func (c *RexEventClient) consumeStream(
 		for {
 			line, err := reader.ReadBytes('\n')
 			if len(line) > 0 {
-				lineCopy := make([]byte, len(line))
-				copy(lineCopy, line)
 				select {
-				case lines <- streamLineResult{line: lineCopy}:
+				case lines <- streamLineResult{line: append([]byte(nil), line...)}:
 				case <-ctx.Done():
 					return
 				}
@@ -511,7 +463,6 @@ func (c *RexEventClient) consumeStream(
 			}
 		}
 	}()
-
 	defer func() {
 		_ = stream.Close()
 		<-readerDone
@@ -529,13 +480,12 @@ func (c *RexEventClient) consumeStream(
 				return io.EOF, healthy
 			}
 			if len(res.line) > 0 {
-				ev, parsed, parseErr := ParseRexEventLine(c.host, res.line, time.Now())
-				if parseErr == nil && parsed {
+				if ev, parsed, parseErr := ParseRexEventLine(c.host, res.line, time.Now()); parseErr == nil && parsed {
 					healthy = true
 					if onHealthy != nil {
 						onHealthy()
 					}
-					c.publish(ev)
+					c.broker.publish(ev)
 				}
 			}
 			if res.err != nil {
@@ -548,7 +498,6 @@ func (c *RexEventClient) consumeStream(
 func (c *RexEventClient) waitBackoff(ctx context.Context, d time.Duration, reconcileCh <-chan time.Time) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -562,50 +511,13 @@ func (c *RexEventClient) waitBackoff(ctx context.Context, d time.Duration, recon
 }
 
 func (c *RexEventClient) emitReconcile() {
-	c.publish(RexEvent{
-		Kind:      RexEventReconcile,
-		Host:      c.host,
-		Session:   c.session,
-		Timestamp: time.Now(),
-	})
+	c.broker.publish(RexEvent{Kind: RexEventReconcile, Host: c.host, Session: c.session, Timestamp: time.Now()})
 }
 
 func (c *RexEventClient) setConnected(connected bool, err error) {
 	prev := c.connected.Swap(connected)
 	if c.onStatus != nil && (prev != connected || err != nil) {
 		c.onStatus(connected, err)
-	}
-}
-
-func (c *RexEventClient) publish(ev RexEvent) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	for _, ch := range c.subs {
-		publishNonBlocking(ch, ev)
-	}
-}
-
-func publishNonBlocking(ch chan RexEvent, ev RexEvent) {
-	select {
-	case ch <- ev:
-		return
-	default:
-	}
-
-	// Coalesce redundant reconcile ticks when a consumer is already backed up.
-	if ev.Kind == RexEventReconcile {
-		return
-	}
-
-	// Drop the oldest buffered event so the stream loop never blocks on a slow consumer.
-	select {
-	case <-ch:
-	default:
-	}
-	select {
-	case ch <- ev:
-	default:
 	}
 }
 
@@ -620,18 +532,15 @@ func nextBackoff(current, max time.Duration) time.Duration {
 	return next
 }
 
-// RexEventHub fans in RexEventClient streams from multiple hosts (local and remote)
-// into a single unified subscriber feed.
+// RexEventHub fans in RexEventClient streams from multiple hosts into a single subscriber feed.
 type RexEventHub struct {
 	baseOpts RexEventClientOptions
-
-	mu      sync.RWMutex
-	hosts   map[string]*hubHostEntry
-	subs    map[uint64]chan RexEvent
-	nextID  uint64
-	runCtx  context.Context
-	running bool
-	wg      sync.WaitGroup
+	mu       sync.RWMutex
+	hosts    map[string]*hubHostEntry
+	broker   rexEventBroker
+	runCtx   context.Context
+	running  bool
+	wg       sync.WaitGroup
 }
 
 type hubHostEntry struct {
@@ -640,36 +549,27 @@ type hubHostEntry struct {
 	cancel context.CancelFunc
 }
 
-// NewRexEventHub creates a multi-host RexEventHub using baseOpts as the template
-// for per-host RexEventClient instances.
+// NewRexEventHub creates a multi-host RexEventHub using baseOpts as the template.
 func NewRexEventHub(baseOpts RexEventClientOptions) *RexEventHub {
 	return &RexEventHub{
 		baseOpts: baseOpts,
 		hosts:    make(map[string]*hubHostEntry),
-		subs:     make(map[uint64]chan RexEvent),
+		broker:   newRexEventBroker(),
 	}
 }
 
-// AddHost registers host with the hub. If Run is already active, streaming for
-// host starts immediately. Adding an already-registered host is a no-op.
+// AddHost registers host with the hub. Adding an already-registered host is a no-op.
 func (h *RexEventHub) AddHost(host string) {
 	key := normaliseHubHost(host)
-
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
 	if _, exists := h.hosts[key]; exists {
 		return
 	}
-
 	opts := h.baseOpts
 	opts.Host = key
-	entry := &hubHostEntry{
-		host:   key,
-		client: NewRexEventClient(opts),
-	}
+	entry := &hubHostEntry{host: key, client: NewRexEventClient(opts)}
 	h.hosts[key] = entry
-
 	if h.running && h.runCtx != nil {
 		h.startHostLocked(h.runCtx, entry)
 	}
@@ -678,14 +578,12 @@ func (h *RexEventHub) AddHost(host string) {
 // RemoveHost stops streaming for host (if running) and removes it from the hub.
 func (h *RexEventHub) RemoveHost(host string) {
 	key := normaliseHubHost(host)
-
 	h.mu.Lock()
 	entry, exists := h.hosts[key]
 	if exists {
 		delete(h.hosts, key)
 	}
 	h.mu.Unlock()
-
 	if exists && entry.cancel != nil {
 		entry.cancel()
 	}
@@ -695,7 +593,6 @@ func (h *RexEventHub) RemoveHost(host string) {
 func (h *RexEventHub) Hosts() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-
 	out := make([]string, 0, len(h.hosts))
 	for k := range h.hosts {
 		out = append(out, k)
@@ -706,34 +603,10 @@ func (h *RexEventHub) Hosts() []string {
 
 // Subscribe registers a non-blocking subscriber for unified events across all hosts.
 func (h *RexEventHub) Subscribe() (<-chan RexEvent, func()) {
-	bufSize := h.baseOpts.BufferSize
-	if bufSize <= 0 {
-		bufSize = defaultRexEventBufferSize
-	}
-	ch := make(chan RexEvent, bufSize)
-
-	h.mu.Lock()
-	id := h.nextID
-	h.nextID++
-	h.subs[id] = ch
-	h.mu.Unlock()
-
-	var once sync.Once
-	unsub := func() {
-		once.Do(func() {
-			h.mu.Lock()
-			if existing, ok := h.subs[id]; ok {
-				delete(h.subs, id)
-				close(existing)
-			}
-			h.mu.Unlock()
-		})
-	}
-	return ch, unsub
+	return h.broker.subscribe(h.baseOpts.BufferSize)
 }
 
-// Run starts all registered host clients and forwards their events until ctx is
-// cancelled, waiting for all host goroutines to exit cleanly before returning.
+// Run starts all registered host clients and forwards their events until ctx is cancelled.
 func (h *RexEventHub) Run(ctx context.Context) error {
 	h.mu.Lock()
 	if h.running {
@@ -770,15 +643,12 @@ func (h *RexEventHub) startHostLocked(parentCtx context.Context, entry *hubHostE
 	}
 	hostCtx, cancel := context.WithCancel(parentCtx)
 	entry.cancel = cancel
-
 	ch, unsub := entry.client.Subscribe()
 	h.wg.Add(2)
-
 	go func() {
 		defer h.wg.Done()
 		_ = entry.client.Run(hostCtx)
 	}()
-
 	go func() {
 		defer h.wg.Done()
 		defer unsub()
@@ -793,25 +663,15 @@ func (h *RexEventHub) startHostLocked(parentCtx context.Context, entry *hubHostE
 				if ev.Host == "" {
 					ev.Host = entry.host
 				}
-				h.publish(ev)
+				h.broker.publish(ev)
 			}
 		}
 	}()
 }
 
-func (h *RexEventHub) publish(ev RexEvent) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	for _, ch := range h.subs {
-		publishNonBlocking(ch, ev)
-	}
-}
-
 func normaliseHubHost(host string) string {
-	trimmed := strings.TrimSpace(host)
-	if trimmed == "" {
-		return "local"
+	if trimmed := strings.TrimSpace(host); trimmed != "" {
+		return trimmed
 	}
-	return trimmed
+	return "local"
 }

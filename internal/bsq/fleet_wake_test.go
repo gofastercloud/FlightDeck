@@ -13,6 +13,7 @@ import (
 )
 
 func TestIsHighSignalFleetMessage(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		text string
 		want bool
@@ -43,6 +44,7 @@ func TestIsHighSignalFleetMessage(t *testing.T) {
 }
 
 func TestFormatFleetWakePrompt(t *testing.T) {
+	t.Parallel()
 	dispatchPrompt := FormatFleetWakePrompt(FleetBoardMessage{
 		Seq:  1,
 		From: "BS-PM-Alpha",
@@ -71,6 +73,7 @@ func TestFormatFleetWakePrompt(t *testing.T) {
 }
 
 func TestTryClaimFleetWake_DebounceAndSanitisation(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	t0 := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
 
@@ -116,6 +119,7 @@ func TestTryClaimFleetWake_DebounceAndSanitisation(t *testing.T) {
 }
 
 func TestFleetSend_HighSignalAndBurstDebounce(t *testing.T) {
+	t.Parallel()
 	newLocalRunner := func(state string) (*fakeFleetRunner, string) {
 		stateDir := t.TempDir()
 		runner := &fakeFleetRunner{
@@ -225,6 +229,7 @@ func TestFleetSend_HighSignalAndBurstDebounce(t *testing.T) {
 }
 
 func TestSweepUnreadHighSignalWakes(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	boardDir := filepath.Join(stateDir, "boards")
 	t0 := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
@@ -349,6 +354,7 @@ func TestSweepUnreadHighSignalWakes(t *testing.T) {
 }
 
 func TestSweepUnreadHighSignalWakes_PropagatesPermissionError(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses chmod 0000 permissions (#281)")
 	}
@@ -384,6 +390,7 @@ func TestSweepUnreadHighSignalWakes_PropagatesPermissionError(t *testing.T) {
 }
 
 func TestWatcherRunWatchOnce_FleetWakeSweep(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	boardDir := filepath.Join(stateDir, "boards")
 	if _, err := appendFleetMessageInDir(boardDir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #77"); err != nil {
@@ -438,6 +445,7 @@ func TestWatcherRunWatchOnce_FleetWakeSweep(t *testing.T) {
 }
 
 func TestFleetSend_StatusYAMLWithDoneDoesNotWake(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	boardDir := filepath.Join(stateDir, "boards")
 	runner := &fakeFleetRunner{
@@ -644,6 +652,7 @@ func TestFleetWake_UnreadCursorSurvivesHookDelivery(t *testing.T) {
 }
 
 func TestIsOrchestratorPaneSafeToWake(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		pane string
@@ -732,6 +741,7 @@ func TestIsOrchestratorPaneSafeToWake(t *testing.T) {
 }
 
 func TestSweepUnreadHighSignalWakes_ZeroClobberDeferral(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
 
 	t.Run("defers on non-idle states, capture error, dirty prompt, and spinner without advancing cursor or consuming claim", func(t *testing.T) {
@@ -845,6 +855,7 @@ func TestSweepUnreadHighSignalWakes_ZeroClobberDeferral(t *testing.T) {
 }
 
 func TestFleetSend_WakeObeysZeroClobberAndDirectForces(t *testing.T) {
+	t.Parallel()
 	newRunner := func(state, pane string, hasCapture bool) (*fakeFleetRunner, string) {
 		stateDir := t.TempDir()
 		caps := map[string]string{}
@@ -934,6 +945,7 @@ func TestFleetSend_WakeObeysZeroClobberAndDirectForces(t *testing.T) {
 }
 
 func TestTryClaimFleetWake_ConcurrentRaceAndRollback(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	t0 := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
 

@@ -19,6 +19,7 @@ import (
 )
 
 func TestResolveProject(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	envFile := filepath.Join(dir, "bsq.env")
 	if err := os.WriteFile(envFile, []byte("BSQ_PROJECT=from-dotenv\n"), 0o644); err != nil {
@@ -399,6 +400,7 @@ func TestDiscoverFleet_LocalRemoteUnreachableAndProjectFilter(t *testing.T) {
 }
 
 func TestRenderFleetStatusAndDash(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Project:     "FlightDeck",
 		GeneratedAt: time.Now().UTC(),
@@ -460,6 +462,7 @@ func TestRenderFleetStatusAndDash(t *testing.T) {
 }
 
 func TestParseRexHostsList(t *testing.T) {
+	t.Parallel()
 	payload := []byte(`{
 		"hosts": [
 			{"host": {"id": "h1", "label": "proxmox", "endpoints": ["ssh://proxmox"]}, "from": "home", "held": false},
@@ -654,6 +657,7 @@ func stripTerminalEscapesForTest(s string) string {
 }
 
 func TestRenderFleetDash_Width80(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Project: "VeryLongProjectNameForWidthTest",
 		Sessions: []FleetSession{
@@ -903,6 +907,7 @@ func TestCollectFleetStatus_PMSharedWorkdirIsolation(t *testing.T) {
 }
 
 func TestAggregateFleetWorkers(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Sessions: []FleetSession{
 			{Session: "BS-a", ActiveWorkers: 2, WaitingWorkers: 1, TotalWorkers: 4},
@@ -924,6 +929,7 @@ func TestAggregateFleetWorkers(t *testing.T) {
 }
 
 func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Project: "FlightDeck",
 		Sessions: []FleetSession{
@@ -1097,6 +1103,7 @@ func TestRenderFleetDashWithOptions_ResponsiveWidthsAndQuota(t *testing.T) {
 }
 
 func TestIsDispatchMessage(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		text string
 		want bool
@@ -1413,6 +1420,7 @@ func TestFleetSend_AutoWake(t *testing.T) {
 }
 
 func TestParseTestsProgramStatusInfo(t *testing.T) {
+	t.Parallel()
 	t.Run("structured_title", func(t *testing.T) {
 		raw := []byte(`{"records":[{"app":"bsq-tests","state":"error","title":"at=2026-12-10T01:35:00Z;fail=pkg/foo (+1)","msg":"--- FAIL: TestBar (0.01s)"}]}`)
 		status, detail, lastRun := parseTestsProgramStatusInfo(raw)
@@ -1448,6 +1456,7 @@ func TestParseTestsProgramStatusInfo(t *testing.T) {
 }
 
 func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
 	freshRun := now.Add(-12 * time.Minute)
 	staleRun := now.Add(-45 * time.Minute)
@@ -1546,6 +1555,7 @@ func TestRenderFleetStatusWithOptions_VerboseAndStaleness(t *testing.T) {
 }
 
 func TestRenderFleetDashWithOptions_TestsContextWideAndNarrow(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
 	freshRun := now.Add(-12 * time.Minute)
 	staleRun := now.Add(-45 * time.Minute)
@@ -1783,6 +1793,7 @@ func TestRexFleetRunner_SendToBlock_TimeoutAndReconnect(t *testing.T) {
 }
 
 func TestApplyResumeRecords_RoleEnvAndFleetDash(t *testing.T) {
+	t.Parallel()
 	t.Run("parses --role flag", func(t *testing.T) {
 		fs := FleetSession{Role: "orchestrator"}
 		backend := ""
@@ -1812,6 +1823,7 @@ func TestApplyResumeRecords_RoleEnvAndFleetDash(t *testing.T) {
 }
 
 func TestFormatTestsContext_ClockSkewTolerance(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
 
 	// Ahead by 3s (<= 5s default tolerance): clamped to <1m ago.
@@ -2098,6 +2110,7 @@ func TestFleetSend_MultiTabPMAndMemberOrchestratorBlockID(t *testing.T) {
 }
 
 func TestResolveOrchestratorBlockTarget_MultiTabFallback(t *testing.T) {
+	t.Parallel()
 	runner := &fakeFleetRunner{
 		views: map[string]rexViewResponse{
 			"local/BS-PM-alpha": makeMultiTabPMView(),
@@ -2463,6 +2476,7 @@ func TestEnrichLocalSession_WorktreeAndBranchCounts(t *testing.T) {
 }
 
 func TestFleetStalledBadge_StatusAndDash(t *testing.T) {
+	t.Parallel()
 	var fs FleetSession
 	raw := []byte(`{"records":[{"id":"","app":"bsq","state":"working","msg":"1 active, 0 waiting"},{"id":"cto/builder-1","app":"bsq","state":"stalled","msg":"no activity 5m"}]}`)
 	applyAgentsProgramStatus(&fs, raw)
@@ -2575,6 +2589,7 @@ func TestDiscoverFleet_RemotePermissionDeniedStaysOffline(t *testing.T) {
 }
 
 func TestReadSessionMetaDirErr_ENOENTvsEACCES(t *testing.T) {
+	t.Parallel()
 	// ENOENT returns empty map and nil error.
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	m, err := ReadSessionMetaDirErr(missing)
@@ -2624,6 +2639,7 @@ func TestFleetSend_PropagatesLocalPermissionError(t *testing.T) {
 }
 
 func TestRenderFleetDash_RoleBadgesAndColors(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Sessions: []FleetSession{
 			{Host: "local", Session: "BS-PM-demo", Project: "demo", Role: "pm", State: "waiting"},
@@ -2648,6 +2664,7 @@ func TestRenderFleetDash_RoleBadgesAndColors(t *testing.T) {
 }
 
 func TestRenderFleetDash_Width80_CriticAndSMEBadgesNotTruncated(t *testing.T) {
+	t.Parallel()
 	report := FleetReport{
 		Sessions: []FleetSession{
 			{Host: "local", Session: "BS-devops", Project: "sec", Role: "orchestrator", Acorn: "devops", State: "working"},
@@ -2669,6 +2686,7 @@ func TestRenderFleetDash_Width80_CriticAndSMEBadgesNotTruncated(t *testing.T) {
 }
 
 func TestTruncateFleetCol_NonPositiveMax(t *testing.T) {
+	t.Parallel()
 	if got := truncateFleetCol("hello", 0); got != "" {
 		t.Errorf("truncateFleetCol(hello, 0) = %q, want empty", got)
 	}
@@ -2678,6 +2696,7 @@ func TestTruncateFleetCol_NonPositiveMax(t *testing.T) {
 }
 
 func TestApplyResumeRecords_Acorn(t *testing.T) {
+	t.Parallel()
 	rawEnv := []byte(`{"records":[{"chosen":true,"env":{"BSQ_ACORN":"security"}}]}`)
 	var fsEnv FleetSession
 	var be string
