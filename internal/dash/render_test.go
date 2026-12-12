@@ -7,6 +7,7 @@ import (
 )
 
 func TestRenderStateBadge_WatchdogStates(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		state AgentState
 		want  string
@@ -25,6 +26,7 @@ func TestRenderStateBadge_WatchdogStates(t *testing.T) {
 }
 
 func TestRender_CriticAndMergeQueueStrip(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt: now,
@@ -65,6 +67,7 @@ func TestRender_CriticAndMergeQueueStrip(t *testing.T) {
 }
 
 func TestResolveContextThresholds(t *testing.T) {
+	t.Parallel()
 	w, c := resolveContextThresholds(RenderOptions{})
 	if w != 150_000 || c != 200_000 {
 		t.Fatalf("default thresholds = (%d, %d), want (150000, 200000)", w, c)
@@ -76,6 +79,7 @@ func TestResolveContextThresholds(t *testing.T) {
 }
 
 func TestRender_WorktreeAndBranchCounts(t *testing.T) {
+	t.Parallel()
 	snap := Snapshot{
 		GeneratedAt:      time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 		WorktreeCount:    4,
@@ -95,6 +99,7 @@ func TestRender_WorktreeAndBranchCounts(t *testing.T) {
 }
 
 func TestRender_StalledAlertAndBadge(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt:    now,
@@ -121,6 +126,7 @@ func TestRender_StalledAlertAndBadge(t *testing.T) {
 }
 
 func TestRender_RoleBadgesAndColors(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt:   now,
@@ -162,6 +168,7 @@ func TestRender_RoleBadgesAndColors(t *testing.T) {
 }
 
 func TestRender_PerAgentSparklinesCtxAndCachePolish(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt:     now,

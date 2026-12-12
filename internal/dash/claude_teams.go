@@ -5,56 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
-// claudeFlexTime unmarshals timestamps encoded as either RFC3339/RFC3339Nano
-// strings or Unix epoch milliseconds (numeric or numeric string).
-type claudeFlexTime struct {
-	time.Time
-}
-
-func (t *claudeFlexTime) UnmarshalJSON(data []byte) error {
-	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" || trimmed == "null" {
-		t.Time = time.Time{}
-		return nil
-	}
-	if trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
-			return nil
-		}
-		s = strings.TrimSpace(s)
-		if s == "" {
-			t.Time = time.Time{}
-			return nil
-		}
-		if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			t.Time = parsed
-			return nil
-		}
-		if parsed, err := time.Parse(time.RFC3339, s); err == nil {
-			t.Time = parsed
-			return nil
-		}
-		if ms, err := strconv.ParseFloat(s, 64); err == nil && ms > 0 {
-			t.Time = time.UnixMilli(int64(ms))
-			return nil
-		}
-		t.Time = time.Time{}
-		return nil
-	}
-	var ms float64
-	if err := json.Unmarshal(data, &ms); err == nil && ms > 0 {
-		t.Time = time.UnixMilli(int64(ms))
-		return nil
-	}
-	t.Time = time.Time{}
-	return nil
-}
+type claudeFlexTime = telemetry.ClaudeFlexTime
 
 // claudeFlexString unmarshals either a JSON string or JSON number as a string.
 type claudeFlexString string
@@ -77,26 +34,9 @@ func (s *claudeFlexString) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type claudeTeamConfig struct {
-	Name          string             `json:"name"`
-	Description   string             `json:"description"`
-	CreatedAt     claudeFlexTime     `json:"createdAt"`
-	LeadAgentID   string             `json:"leadAgentId"`
-	LeadSessionID string             `json:"leadSessionId"`
-	Members       []claudeTeamMember `json:"members"`
-}
+type claudeTeamConfig = telemetry.ClaudeTeamConfig
 
-type claudeTeamMember struct {
-	AgentID   string         `json:"agentId"`
-	Name      string         `json:"name"`
-	AgentType string         `json:"agentType"`
-	Model     string         `json:"model"`
-	JoinedAt  claudeFlexTime `json:"joinedAt"`
-	Cwd       string         `json:"cwd"`
-	SessionID string         `json:"sessionId"`
-	IsActive  *bool          `json:"isActive"`
-	Status    string         `json:"status"`
-}
+type claudeTeamMember = telemetry.ClaudeTeamMember
 
 type claudeTask struct {
 	ID          claudeFlexString `json:"id"`
@@ -116,9 +56,9 @@ type claudeInboxMessage struct {
 }
 
 type claudeTeamMeta struct {
-	TeamID          string
-	Config          claudeTeamConfig
-	ActivityTime    time.Time
+	TeamID           string
+	Config           claudeTeamConfig
+	ActivityTime     time.Time
 	BoardHead        int
 	BoardPosts       []BoardPost
 	LastPostByAgent  map[string]string
@@ -152,17 +92,13 @@ func loadPrimaryClaudeTeam(
 			continue
 		}
 		teamID := e.Name()
-		cfgPath := filepath.Join(teamsDir, teamID, "config.json")
-		info, err := os.Stat(cfgPath)
+		teamDir := filepath.Join(teamsDir, teamID)
+		info, err := os.Stat(filepath.Join(teamDir, "config.json"))
 		if err != nil || info.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(cfgPath)
+		cfg, err := telemetry.LoadClaudeTeam(teamDir)
 		if err != nil {
-			continue
-		}
-		var cfg claudeTeamConfig
-		if err := json.Unmarshal(raw, &cfg); err != nil {
 			continue
 		}
 		if len(cfg.Members) == 0 && strings.TrimSpace(cfg.Name) == "" {

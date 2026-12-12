@@ -9,6 +9,7 @@ import (
 )
 
 func TestFormatJSON_MergeQueueCriticAndWatchdog(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt: now,
@@ -64,6 +65,7 @@ func TestFormatJSON_MergeQueueCriticAndWatchdog(t *testing.T) {
 }
 
 func TestScanBrain_RepoLocalCriticAndMQTelemetry(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 
 	// Gracefully absent when files do not exist
@@ -101,6 +103,7 @@ func TestScanBrain_RepoLocalCriticAndMQTelemetry(t *testing.T) {
 }
 
 func TestFormatJSON_StalledFields(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	snap := Snapshot{
 		GeneratedAt:    now,

@@ -73,6 +73,25 @@ func Render(s Snapshot, opts RenderOptions) string {
 	}
 }
 
+func formatBlinktBadge(active bool) string {
+	if active {
+		return ansiGreen + "● blinkt" + ansiReset
+	}
+	return ansiGrey + "blinkt:off" + ansiReset
+}
+
+func resolveWorktreeBranchCounts(s Snapshot, opts RenderOptions) (int, int) {
+	wtCount := opts.WorktreeCount
+	if wtCount == 0 {
+		wtCount = s.WorktreeCount
+	}
+	brCount := opts.LocalBranchCount
+	if brCount == 0 {
+		brCount = s.LocalBranchCount
+	}
+	return wtCount, brCount
+}
+
 func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	title := opts.Session
 	if title == "" {
@@ -81,10 +100,7 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	if opts.YOLO && maxW < 45 {
 		title = truncate(title, maxInt(4, maxW-18))
 	}
-	blinktBadge := ansiGrey + "blinkt:off" + ansiReset
-	if opts.BlinktActive {
-		blinktBadge = ansiGreen + "● blinkt" + ansiReset
-	}
+	blinktBadge := formatBlinktBadge(opts.BlinktActive)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s%sAGENTS%s  %s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset)
@@ -98,14 +114,7 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 		fmt.Fprintf(&b, "  %s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, 24), ansiReset)
 	}
 	fmt.Fprintf(&b, "  •  %s  •  %s", blinktBadge, s.GeneratedAt.Format("15:04:05"))
-	wtCount := opts.WorktreeCount
-	if wtCount == 0 {
-		wtCount = s.WorktreeCount
-	}
-	brCount := opts.LocalBranchCount
-	if brCount == 0 {
-		brCount = s.LocalBranchCount
-	}
+	wtCount, brCount := resolveWorktreeBranchCounts(s, opts)
 	if wtCount > 0 || brCount > 0 {
 		fmt.Fprintf(&b, "  •  %swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset)
 	}
@@ -381,10 +390,7 @@ func renderHeaderColumn(s Snapshot, opts RenderOptions, maxW int) []string {
 	if title == "" {
 		title = "BorderSquirrel"
 	}
-	blinktBadge := ansiGrey + "blinkt:off" + ansiReset
-	if opts.BlinktActive {
-		blinktBadge = ansiGreen + "● blinkt" + ansiReset
-	}
+	blinktBadge := formatBlinktBadge(opts.BlinktActive)
 
 	var badges string
 	badgeVis := 0
@@ -408,14 +414,7 @@ func renderHeaderColumn(s Snapshot, opts RenderOptions, maxW int) []string {
 		clipVisible(line1, maxW),
 		clipVisible(meta, maxW),
 	}
-	wtCount := opts.WorktreeCount
-	if wtCount == 0 {
-		wtCount = s.WorktreeCount
-	}
-	brCount := opts.LocalBranchCount
-	if brCount == 0 {
-		brCount = s.LocalBranchCount
-	}
+	wtCount, brCount := resolveWorktreeBranchCounts(s, opts)
 	if wtCount > 0 || brCount > 0 {
 		lines = append(lines, clipVisible(fmt.Sprintf("%swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset), maxW))
 	}
@@ -472,87 +471,88 @@ func renderCacheRegressionLine(a *CacheRegressionAlert, maxW int) string {
 	return clipVisible(line, maxW)
 }
 
+type rosterLayout struct {
+	nameW     int
+	roleW     int
+	tokW      int
+	ageW      int
+	actionW   int
+	showModel bool
+	showTools bool
+	showCtx   bool
+	showSpark bool
+}
+
+func resolveRosterLayout(w int) rosterLayout {
+	switch {
+	case w >= 116:
+		return rosterLayout{nameW: 16, roleW: 12, tokW: 6, ageW: 4, actionW: maxInt(12, w-89), showModel: true, showTools: true, showCtx: true, showSpark: true}
+	case w >= 100:
+		return rosterLayout{nameW: 15, roleW: 12, tokW: 6, ageW: 4, actionW: maxInt(12, w-71), showModel: true, showCtx: true}
+	case w >= 84:
+		return rosterLayout{nameW: 15, roleW: 12, tokW: 7, ageW: 5, actionW: maxInt(12, w-73), showModel: true, showTools: true}
+	default:
+		return rosterLayout{nameW: 12, roleW: 8, tokW: 6, ageW: 4, actionW: maxInt(16, w-46)}
+	}
+}
+
 func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
 	if len(s.Agents) == 0 {
 		return []string{clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w)}
 	}
 	hasCTO := hasCTOAgent(s.Agents)
 	visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
-	var lines []string
+	cfg := resolveRosterLayout(w)
 
-	switch {
-	case w >= 116:
-		actionW := maxInt(12, w-89)
-		lines = append(lines, clipVisible(fmt.Sprintf("%s%-16s %-12s %-10s %-11s %5s %6s %4s %-10s %-*s %4s%s",
-			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", "CTX%", "ACT", actionW, "ACTION", "AGE", ansiReset), w))
-		for _, a := range visibleAgents {
-			b := classifyAgentBadge(a, opts.Session)
-			line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %s %s %4s",
-				renderAgentNameCell(a, b, hasCTO, 16),
-				renderAgentRoleCell(b, 12),
-				renderStateBadge(a.State),
-				truncate(friendlyModel(a.Model), 11),
-				a.ToolCalls,
-				renderAgentTokensWithOpts(a, 6, opts),
-				renderAgentCtxCell(a, opts, 4),
-				renderAgentSparkCell(a, 10),
-				renderAgentActionAt(a, actionW, s.GeneratedAt),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			lines = append(lines, clipVisible(line, w))
+	hdrCols := []string{
+		fmt.Sprintf("%-*s", cfg.nameW, "AGENT"),
+		fmt.Sprintf("%-*s", cfg.roleW, "ROLE"),
+		fmt.Sprintf("%-10s", "STATE"),
+	}
+	if cfg.showModel {
+		hdrCols = append(hdrCols, fmt.Sprintf("%-11s", "MODEL"))
+	}
+	if cfg.showTools {
+		hdrCols = append(hdrCols, fmt.Sprintf("%5s", "TOOLS"))
+	}
+	hdrCols = append(hdrCols, fmt.Sprintf("%*s", cfg.tokW, "TOKENS"))
+	if cfg.showCtx {
+		hdrCols = append(hdrCols, fmt.Sprintf("%4s", "CTX%"))
+	}
+	if cfg.showSpark {
+		hdrCols = append(hdrCols, fmt.Sprintf("%-10s", "ACT"))
+	}
+	hdrCols = append(hdrCols,
+		fmt.Sprintf("%-*s", cfg.actionW, "ACTION"),
+		fmt.Sprintf("%*s", cfg.ageW, "AGE"),
+	)
+
+	lines := []string{clipVisible(ansiDim+strings.Join(hdrCols, " ")+ansiReset, w)}
+	for _, a := range visibleAgents {
+		b := classifyAgentBadge(a, opts.Session)
+		cols := []string{
+			renderAgentNameCell(a, b, hasCTO, cfg.nameW),
+			renderAgentRoleCell(b, cfg.roleW),
+			renderStateBadge(a.State),
 		}
-	case w >= 100:
-		actionW := maxInt(12, w-71)
-		lines = append(lines, clipVisible(fmt.Sprintf("%s%-15s %-12s %-10s %-11s %6s %4s %-*s %4s%s",
-			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOKENS", "CTX%", actionW, "ACTION", "AGE", ansiReset), w))
-		for _, a := range visibleAgents {
-			b := classifyAgentBadge(a, opts.Session)
-			line := fmt.Sprintf("%s %s %s %-11s %s %s %s %4s",
-				renderAgentNameCell(a, b, hasCTO, 15),
-				renderAgentRoleCell(b, 12),
-				renderStateBadge(a.State),
-				truncate(friendlyModel(a.Model), 11),
-				renderAgentTokensWithOpts(a, 6, opts),
-				renderAgentCtxCell(a, opts, 4),
-				renderAgentActionAt(a, actionW, s.GeneratedAt),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			lines = append(lines, clipVisible(line, w))
+		if cfg.showModel {
+			cols = append(cols, fmt.Sprintf("%-11s", truncate(friendlyModel(a.Model), 11)))
 		}
-	case w >= 84:
-		actionW := maxInt(12, w-73)
-		lines = append(lines, clipVisible(fmt.Sprintf("%s%-15s %-12s %-10s %-11s %5s %7s %-*s %5s%s",
-			ansiDim, "AGENT", "ROLE", "STATE", "MODEL", "TOOLS", "TOKENS", actionW, "ACTION", "AGE", ansiReset), w))
-		for _, a := range visibleAgents {
-			b := classifyAgentBadge(a, opts.Session)
-			line := fmt.Sprintf("%s %s %s %-11s %5d %s %s %5s",
-				renderAgentNameCell(a, b, hasCTO, 15),
-				renderAgentRoleCell(b, 12),
-				renderStateBadge(a.State),
-				truncate(friendlyModel(a.Model), 11),
-				a.ToolCalls,
-				renderAgentTokensWithOpts(a, 7, opts),
-				renderAgentActionAt(a, actionW, s.GeneratedAt),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			lines = append(lines, clipVisible(line, w))
+		if cfg.showTools {
+			cols = append(cols, fmt.Sprintf("%5d", a.ToolCalls))
 		}
-	default:
-		actionW := maxInt(16, w-46)
-		lines = append(lines, clipVisible(fmt.Sprintf("%s%-12s %-8s %-10s %6s %-*s %4s%s",
-			ansiDim, "AGENT", "ROLE", "STATE", "TOKENS", actionW, "ACTION", "AGE", ansiReset), w))
-		for _, a := range visibleAgents {
-			b := classifyAgentBadge(a, opts.Session)
-			line := fmt.Sprintf("%s %s %s %s %s %4s",
-				renderAgentNameCell(a, b, hasCTO, 12),
-				renderAgentRoleCell(b, 8),
-				renderStateBadge(a.State),
-				renderAgentTokensWithOpts(a, 6, opts),
-				renderAgentActionAt(a, actionW, s.GeneratedAt),
-				formatAge(s.GeneratedAt, a.LastActivity),
-			)
-			lines = append(lines, clipVisible(line, w))
+		cols = append(cols, renderAgentTokensWithOpts(a, cfg.tokW, opts))
+		if cfg.showCtx {
+			cols = append(cols, renderAgentCtxCell(a, opts, 4))
 		}
+		if cfg.showSpark {
+			cols = append(cols, renderAgentSparkCell(a, 10))
+		}
+		cols = append(cols,
+			renderAgentActionAt(a, cfg.actionW, s.GeneratedAt),
+			fmt.Sprintf("%*s", cfg.ageW, formatAge(s.GeneratedAt, a.LastActivity)),
+		)
+		lines = append(lines, clipVisible(strings.Join(cols, " "), w))
 	}
 
 	if hiddenKilled > 0 {
@@ -915,29 +915,23 @@ func renderEscalationBanner(esc *EscalationAlert, maxW int) string {
 	return clipVisible(line, maxW)
 }
 
+var stateBadgeTable = map[AgentState]string{
+	StateWorking: ansiBlue + ansiBold + "● WORKING " + ansiReset,
+	StateBgCmd:   ansiCyan + ansiBold + "◔ BG-CMD  " + ansiReset,
+	StateWaiting: ansiYellow + ansiBold + "◐ WAITING " + ansiReset,
+	StateSuspect: ansiYellow + ansiBold + "? SUSPECT " + ansiReset,
+	StateStalled: ansiRed + ansiBold + "! STALLED " + ansiReset,
+	StateBackoff: ansiMagenta + ansiBold + "◷ BACKOFF " + ansiReset,
+	StateBlocked: ansiRed + ansiBold + "✕ BLOCKED " + ansiReset,
+	StateKilled:  ansiGrey + "✕ KILLED  " + ansiReset,
+	StateError:   ansiRed + ansiBold + "✕ ERROR   " + ansiReset,
+}
+
 func renderStateBadge(s AgentState) string {
-	switch s {
-	case StateWorking:
-		return ansiBlue + ansiBold + "● WORKING " + ansiReset
-	case StateBgCmd:
-		return ansiCyan + ansiBold + "◔ BG-CMD  " + ansiReset
-	case StateWaiting:
-		return ansiYellow + ansiBold + "◐ WAITING " + ansiReset
-	case StateSuspect:
-		return ansiYellow + ansiBold + "? SUSPECT " + ansiReset
-	case StateStalled:
-		return ansiRed + ansiBold + "! STALLED " + ansiReset
-	case StateBackoff:
-		return ansiMagenta + ansiBold + "◷ BACKOFF " + ansiReset
-	case StateBlocked:
-		return ansiRed + ansiBold + "✕ BLOCKED " + ansiReset
-	case StateKilled:
-		return ansiGrey + "✕ KILLED  " + ansiReset
-	case StateError:
-		return ansiRed + ansiBold + "✕ ERROR   " + ansiReset
-	default:
-		return ansiGreen + "✓ IDLE    " + ansiReset
+	if badge, ok := stateBadgeTable[s]; ok {
+		return badge
 	}
+	return ansiGreen + "✓ IDLE    " + ansiReset
 }
 
 func renderCriticIndicator(cs *CriticStats, maxW int) string {
@@ -1016,7 +1010,7 @@ func renderSparkline(buckets []int) string {
 	return out.String()
 }
 
-func renderBar(pct, width int) string {
+func renderColoredBar(pct, width int, color string) string {
 	if pct < 0 {
 		pct = 0
 	}
@@ -1024,7 +1018,11 @@ func renderBar(pct, width int) string {
 		pct = 100
 	}
 	filled := (pct * width) / 100
-	return ansiGreen + strings.Repeat("█", filled) + ansiGrey + strings.Repeat("░", width-filled) + ansiReset
+	return color + strings.Repeat("█", filled) + ansiGrey + strings.Repeat("░", width-filled) + ansiReset
+}
+
+func renderBar(pct, width int) string {
+	return renderColoredBar(pct, width, ansiGreen)
 }
 
 func friendlyModel(raw string) string {
@@ -1204,6 +1202,76 @@ func RenderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
 	return renderQuotaLinesCompact(q, maxW)
 }
 
+func formatQuotaBucketParts(bk QuotaBucket, barW int, compact bool) (winLabel, bar, pctStr, rateStr, projStr, rstStr string) {
+	winLabel = "Wk"
+	if bk.Window == Window5h {
+		winLabel = "5h"
+	}
+	usedInt := int(bk.UsedPct + 0.5)
+	bar = renderQuotaBar(usedInt, barW)
+	if compact {
+		pctStr = fmt.Sprintf("%s%3.0f%%%s", quotaColor(bk.UsedPct), bk.UsedPct, ansiReset)
+	} else {
+		pctStr = fmt.Sprintf("%s%4s%s", quotaColor(bk.UsedPct), fmt.Sprintf("%.0f%%", bk.UsedPct), ansiReset)
+	}
+
+	unit := "h"
+	rate := bk.BurnRatePerHour
+	if bk.Window == WindowWeekly {
+		unit = "d"
+		rate *= 24
+	}
+	if bk.BurnRatePerHour <= 0 {
+		if compact {
+			rateStr = ansiDim + "  idle " + ansiReset
+		} else {
+			rateStr = ansiDim + "   idle  " + ansiReset
+		}
+	} else if compact {
+		if rate >= 100 {
+			rateStr = fmt.Sprintf(" %4.0f%%/%s", rate, unit)
+		} else {
+			rateStr = fmt.Sprintf(" %4.1f%%/%s", rate, unit)
+		}
+	} else {
+		rateStr = fmt.Sprintf(" %6.1f%%/%s", rate, unit)
+	}
+
+	if bk.WillExhaust {
+		pColor := ansiYellow
+		if (bk.Window == Window5h && bk.TimeToEmpty < 30*time.Minute) ||
+			(bk.Window == WindowWeekly && bk.TimeToEmpty < 12*time.Hour) {
+			pColor = ansiBold + ansiRed
+		}
+		if compact {
+			projStr = fmt.Sprintf(" %s%s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
+		} else {
+			projStr = fmt.Sprintf("%s%-12s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
+		}
+	} else if bk.ResetTime.IsZero() {
+		if compact {
+			projStr = ansiDim + " unused" + ansiReset
+		} else {
+			projStr = ansiDim + fmt.Sprintf("%-8s", "unused") + ansiReset
+		}
+	} else {
+		prefix := "proj "
+		if compact {
+			prefix = " proj "
+		}
+		projStr = ansiDim + fmt.Sprintf("%s%2.0f%%", prefix, bk.ProjectedEndPct) + ansiReset
+	}
+
+	if !bk.ResetTime.IsZero() && bk.TimeUntilReset > 0 {
+		gap := "  "
+		if compact {
+			gap = " "
+		}
+		rstStr = fmt.Sprintf("%s%srst %s%s", gap, ansiDim, formatDurationShort(bk.TimeUntilReset), ansiReset)
+	}
+	return winLabel, bar, pctStr, rateStr, projStr, rstStr
+}
+
 func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
 	if q == nil {
 		return nil
@@ -1228,51 +1296,7 @@ func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
 		lines = append(lines, clipVisible(header, rowMax))
 
 		for _, bk := range orderedQuotaBuckets(g.Buckets) {
-			winLabel := "Wk"
-			if bk.Window == Window5h {
-				winLabel = "5h"
-			}
-			usedInt := int(bk.UsedPct + 0.5)
-			bar := renderQuotaBar(usedInt, 8)
-			pctStr := fmt.Sprintf("%s%3.0f%%%s", quotaColor(bk.UsedPct), bk.UsedPct, ansiReset)
-
-			var rateStr string
-			if bk.BurnRatePerHour <= 0 {
-				rateStr = ansiDim + "  idle " + ansiReset
-			} else if bk.Window == WindowWeekly {
-				rate := bk.BurnRatePerHour * 24
-				if rate >= 100 {
-					rateStr = fmt.Sprintf(" %4.0f%%/d", rate)
-				} else {
-					rateStr = fmt.Sprintf(" %4.1f%%/d", rate)
-				}
-			} else {
-				if bk.BurnRatePerHour >= 100 {
-					rateStr = fmt.Sprintf(" %4.0f%%/h", bk.BurnRatePerHour)
-				} else {
-					rateStr = fmt.Sprintf(" %4.1f%%/h", bk.BurnRatePerHour)
-				}
-			}
-
-			var projStr string
-			if bk.WillExhaust {
-				pColor := ansiYellow
-				if (bk.Window == Window5h && bk.TimeToEmpty < 30*time.Minute) ||
-					(bk.Window == WindowWeekly && bk.TimeToEmpty < 12*time.Hour) {
-					pColor = ansiBold + ansiRed
-				}
-				projStr = fmt.Sprintf(" %s%s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
-			} else if bk.ResetTime.IsZero() {
-				projStr = ansiDim + " unused" + ansiReset
-			} else {
-				projStr = ansiDim + fmt.Sprintf(" proj %2.0f%%", bk.ProjectedEndPct) + ansiReset
-			}
-
-			rstStr := ""
-			if !bk.ResetTime.IsZero() && bk.TimeUntilReset > 0 {
-				rstStr = fmt.Sprintf(" %srst %s%s", ansiDim, formatDurationShort(bk.TimeUntilReset), ansiReset)
-			}
-
+			winLabel, bar, pctStr, rateStr, projStr, rstStr := formatQuotaBucketParts(bk, 8, true)
 			row := fmt.Sprintf("%s%s:%s %s %s%s%s%s",
 				ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr)
 			lines = append(lines, clipVisible(row, rowMax))
@@ -1313,50 +1337,11 @@ func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot, w int) {
 			if i == 0 {
 				lead = ansiDim + prefix + ansiReset
 			}
-
-			winLabel := "Wk"
-			if bk.Window == Window5h {
-				winLabel = "5h"
-			}
-
-			usedInt := int(bk.UsedPct + 0.5)
-			color := quotaColor(bk.UsedPct)
-			bar := renderQuotaBar(usedInt, 10)
-			pctStr := fmt.Sprintf("%s%4s%s", color, fmt.Sprintf("%.0f%%", bk.UsedPct), ansiReset)
-
-			var rateStr string
-			if bk.BurnRatePerHour <= 0 {
-				rateStr = ansiDim + "   idle  " + ansiReset
-			} else if bk.Window == WindowWeekly {
-				rateStr = fmt.Sprintf(" %6.1f%%/d", bk.BurnRatePerHour*24)
-			} else {
-				rateStr = fmt.Sprintf(" %6.1f%%/h", bk.BurnRatePerHour)
-			}
-
-			var projStr string
-			if bk.WillExhaust {
-				pColor := ansiYellow
-				if (bk.Window == Window5h && bk.TimeToEmpty < 30*time.Minute) ||
-					(bk.Window == WindowWeekly && bk.TimeToEmpty < 12*time.Hour) {
-					pColor = ansiBold + ansiRed
-				}
-				projStr = fmt.Sprintf("%s%-12s%s", pColor, "empty ~"+formatDurationShort(bk.TimeToEmpty), ansiReset)
-			} else if bk.ResetTime.IsZero() {
-				projStr = ansiDim + fmt.Sprintf("%-8s", "unused") + ansiReset
-			} else {
-				projStr = ansiDim + fmt.Sprintf("proj %2.0f%%", bk.ProjectedEndPct) + ansiReset
-			}
-
-			rstStr := ""
-			if !bk.ResetTime.IsZero() && bk.TimeUntilReset > 0 {
-				rstStr = fmt.Sprintf("  %srst %s%s", ansiDim, formatDurationShort(bk.TimeUntilReset), ansiReset)
-			}
-
+			winLabel, bar, pctStr, rateStr, projStr, rstStr := formatQuotaBucketParts(bk, 10, false)
 			lineStale := ""
 			if firstGroup && i == 0 && staleTag != "" {
 				lineStale = staleTag
 			}
-
 			line := fmt.Sprintf("%s%s%s:%s %s%s%s  %s%s%s",
 				lead, ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr, lineStale)
 			b.WriteString(clipVisible(line, w) + "\n")
@@ -1416,15 +1401,7 @@ func quotaColor(usedPct float64) string {
 }
 
 func renderQuotaBar(pct, width int) string {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	filled := (pct * width) / 100
-	color := quotaColor(float64(pct))
-	return color + strings.Repeat("█", filled) + ansiGrey + strings.Repeat("░", width-filled) + ansiReset
+	return renderColoredBar(pct, width, quotaColor(float64(pct)))
 }
 
 func formatDurationShort(d time.Duration) string {
