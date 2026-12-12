@@ -69,7 +69,10 @@
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!reduced && typeof document.startViewTransition === 'function') {
       try {
-        document.startViewTransition(fn);
+        const vt = document.startViewTransition(fn);
+        vt?.ready?.catch(() => {});
+        vt?.finished?.catch(() => {});
+        vt?.updateCallbackDone?.catch(() => {});
         return;
       } catch (_err) {
         // Fall back to direct DOM update.
