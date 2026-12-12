@@ -5,6 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-12
+
+### Added
+- **Mechanical SemVer Enforcement & Release Gate (`bsq release`, `#298`, `#365`)**:
+  - Added `bsq release next|check|cut` (`internal/semver`) to compute the minimum legal next SemVer from Conventional Commits, validate SemVer monotonicity, clean `main`, `CHANGELOG.md` heading, and green CI, and cut annotated git tags and GitHub Releases.
+  - Wired a `PreToolUse` release/tag guard (`bsq hook`) to block ad-hoc `git tag` or `gh release create` outside the verified `bsq release` gate.
+- **Guided GitHub App Setup (`bsq gh setup`, `#294`, `#362`)**:
+  - Added `bsq gh setup` (`--org`, `--no-browser`, `--verify`) for guided GitHub App Manifest creation with `0600` key/env persistence in `~/.config/bsq/` (or `$BSQ_GH_APP_CONFIG_DIR`) and aligned auth documentation.
+- **Governance PWA Upgrades (`#296`, `#339`, `#340`, `#354`, `#363`, `#364`, `#366`)**:
+  - Added a centralised responsive 6-column Kanban project board (`internal/web/kanban.go`, `kanban.js`, `kanban.css`) with ViewTransition `AbortError` handling on rapid updates.
+  - Added intent-first approval summaries (`internal/web/approval_summary.go`) and fixed `rex_osc` false positives.
+  - Added WebAuthn `residentKey` support (`#339`, `#357`) and persisted `--biometric` mode across `launchd`/`systemd` daemon restarts (`#354`).
+- **Post-Rollout Recovery Capsule, Auto-Resume & PM-Mode Relaunch (`#299`, `#361`)**:
+  - Added post-rollout recovery capsule injection, prompt-ready auto-resume, and PM-mode relaunch across `bsq fleet rollout`.
+
+### Changed
+- **Core Diet & 25-Package Layered Modular Architecture (`#289` Waves 1–7)**:
+  - Reduced the codebase by `24,395` net lines across `483` files (`52,483` insertions, `76,878` deletions; `-26,111` net Go LoC across `386` Go files) into a 25-package layered DAG (`cmd/bsq` + `24` `internal/*` packages).
+  - Extracted `internal/telemetry` (Layer 1 unified transcripts, rollups, pricing, paths, and cache regression), `internal/gh`, `internal/policy`, `internal/gate`, `internal/boards`, `internal/report`, `internal/hook`, `internal/fleet`, `internal/session`, and `internal/semver`.
+  - Replaced hardcoded Acorn verifiers with a declarative 6-primitive verifier engine and Tier-1 rules (`internal/acorn/verifier.go`, `#318`, `#324`, `#325`) and replaced 16 hardcoded linter adapters with a declarative registry (`#327`).
+  - Unified `launchd` and `systemd --user` daemon management (`internal/bsq/daemon.go`, `#354`), streamlined `internal/dash` (`-998` LoC in `#360` + `#315`), `internal/web` (`#359`), `internal/spec`, `internal/standards`, `internal/lsp`, `internal/repomap`, and `internal/ledger`.
+  - Improved `SessionStart` hook performance with immutable-first KV ordering, worker CoS suppression, single `ScanBrain`, compact briefings, and `O(S)` repomap budgeting with a `git-HEAD` disk cache (`#304`, `#307`).
+- **Simplified 14-Command Visible CLI Surface (`#355`, `#358`)**:
+  - Consolidated `bsq --help` from `39` top-level commands down to `14` visible commands (`up`, `down`, `ls`, `reset`, `clip`, `fleet`, `web`, `review`, `report`, `acorn`, `install`, `upgrade`, `doctor`, `version`) plus `bsq internal` (`critic`, `eval`, `grant`, `ledger`, `repomap`) and `bsq help --all`, while preserving the full 39-command backwards-compatibility matrix.
+  - Introduced shared CLI helpers and switched flag parsing from `ExitOnError` to `ContinueOnError` (`#355`).
+
+### Removed
+- **Dead Subsystems & Legacy Shims (`#289`, `#295`, `#297`, `#300`, `#302`, `#320`, `#326`, `#329`)**:
+  - Removed `internal/acp`, `internal/runtime`, `bsq acp`, `internal/skills`, `internal/sitegen`, `cmd/sitegen` (`.github/workflows/pages.yml` now deploys static `site/` directly), `orders`/cron subsystems (`#320`), `triage.go` (inlined fail-closed trust gates into `watch`, `#326`), `specialist_lifecycle`, `stall`, and residual `flightdeck` runtime shims (`#300`, `#329`).
+
+### Fixed
+- **Hooks, Rollout & Test Hygiene (`#301`, `#310`, `#328`)**:
+  - Resolved live Rex session targets instead of `_fd_rpc` during `bsq fleet rollout` (`#301`).
+  - Isolated `HOME` during `go test` in `.githooks/pre-push` (`#328`) and resolved `qa-engineer` test skip findings (`#310`).
+
 ## [1.3.0] - 2026-12-12
 
 ### Added
