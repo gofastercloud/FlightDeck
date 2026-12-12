@@ -224,7 +224,7 @@
           "ruleId": "TM-EXT-005",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Untrusted fork/bot PR execution and cross-repo public/private metadata leakage (ASI01, ASI06). Mitigated by VerifyLabelActorGate, EvaluatePRTrustGate, and CheckMixedRepoVisibility." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/triage.go" }, "region": { "startLine": 46 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/watch.go" }, "region": { "startLine": 634 } } }]
         },
         {
           "ruleId": "TM-HCP-001",

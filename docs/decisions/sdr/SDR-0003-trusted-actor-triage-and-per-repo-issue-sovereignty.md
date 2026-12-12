@@ -28,8 +28,8 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/triage.go:46-118"
-  - "internal/bsq/triage.go:132-160"
+  - "internal/bsq/watch.go:634-687"
+  - "internal/bsq/watch.go:701-715"
   - "internal/bsq/pm.go:306-365"
   - "internal/bsq/doctor.go:1350-1350"
   - "PR #191, PR #197"
@@ -45,12 +45,12 @@ In public repositories and mixed public/private multi-repo projects, two distinc
 
 Enforce fail-closed actor provenance on GitHub automation triggers and strict repository-scoped issue isolation:
 
-1. **Trusted-actor label gate:** `VerifyLabelActorGate` (`internal/bsq/triage.go:46-118`) queries the GitHub Issue/PR Timeline API to verify that the most recent label event for a trigger label was applied by a trusted human maintainer, failing closed on nil clients, API failures, empty timelines, unlabelled state, bots, or untrusted actors.
-2. **Fork and bot PR quarantine:** `EvaluatePRTrustGate` (`internal/bsq/triage.go:132-160`) blocks autonomous builder or test execution for bot/Dependabot PRs, external fork PRs (`head.repo != base.repo`), and untrusted authors, routing them exclusively to read-only PM triage until explicitly approved by a trusted maintainer.
+1. **Trusted-actor label gate:** `VerifyLabelActorGate` (`internal/bsq/watch.go:634-687`) queries the GitHub Issue/PR Timeline API to verify that the most recent label event for a trigger label was applied by a trusted human maintainer, failing closed on nil clients, API failures, empty timelines, unlabelled state, bots, or untrusted actors.
+2. **Fork and bot PR quarantine:** `EvaluatePRTrustGate` (`internal/bsq/watch.go:701-715`) blocks autonomous builder or test execution for bot/Dependabot PRs, external fork PRs (`head.repo != base.repo`), and untrusted authors, routing them exclusively to read-only PM triage until explicitly approved by a trusted maintainer.
 3. **Per-Repo Issue Sovereignty:** `CheckMixedRepoVisibility` and `FormatMixedVisibilityWarning` (`internal/bsq/pm.go:306-365`, surfaced in `bsq doctor` at `internal/bsq/doctor.go:1350-1350`) detect projects combining public and private repositories and enforce that every issue, label, and milestone is stored strictly inside its owning repository (`gh issue ... -R <owner>/<repo>`).
 
 ## Consequences
 
 - **Positive:** Prevents untrusted external PRs or labels from achieving arbitrary code execution inside local builder worktrees and stops private-to-public roadmap leakage (`TM-EXT-005`).
 - **Trade-offs:** External contributor PRs require an explicit maintainer triage/approval step before autonomous verification runs.
-- **Verification:** Covered by `triage_test.go`, `pm_test.go`, and `doctor_test.go`, and tracked under `NFR-103`.
+- **Verification:** Covered by `watch_test.go`, `pm_test.go`, and `doctor_test.go`, and tracked under `NFR-103`.
