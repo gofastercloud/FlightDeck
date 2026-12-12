@@ -111,21 +111,25 @@ func TestCheckWebDesignerConsolidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := CheckWebDesigner(dir, WebAgencyCheckOptions{})
+	ac, err := Load("web-designer", LoadOptions{})
 	if err != nil {
-		t.Fatalf("CheckWebDesigner error = %v", err)
+		t.Fatalf("Load web-designer error = %v", err)
+	}
+	rep, err := RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil {
+		t.Fatalf("RunVerifier web-designer error = %v", err)
 	}
 	if !rep.Passed || rep.FilesChecked < 2 {
 		t.Fatalf("expected passing report with >=2 files, got %+v", rep)
 	}
 
-	// Introduce a broken post (missing date) and verify CheckWebDesigner fails.
+	// Introduce a broken post (missing date) and verify web-designer fails.
 	if err := os.WriteFile(filepath.Join(dir, "posts", "bad.md"), []byte("---\ntitle: Bad\n---\n# Bad\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	failRep, err := CheckWebDesigner(dir, WebAgencyCheckOptions{})
+	failRep, err := RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
 	if err != nil {
-		t.Fatalf("CheckWebDesigner fail case error = %v", err)
+		t.Fatalf("RunVerifier web-designer fail case error = %v", err)
 	}
 	if failRep.Passed || len(failRep.Findings) == 0 {
 		t.Fatalf("expected failing report, got %+v", failRep)
@@ -133,34 +137,42 @@ func TestCheckWebDesignerConsolidation(t *testing.T) {
 }
 
 func TestCheckQAEngineer(t *testing.T) {
+	ac, err := Load("qa-engineer", LoadOptions{})
+	if err != nil {
+		t.Fatalf("Load qa-engineer error = %v", err)
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "app_test.go"), []byte("package app\nimport \"testing\"\nfunc TestOK(t *testing.T) {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err := CheckQAEngineer(dir)
-	if err != nil || len(diags) != 0 {
-		t.Fatalf("expected pass, got diags=%v err=%v", diags, err)
+	rep, err := RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || !rep.Passed || len(rep.Findings) != 0 {
+		t.Fatalf("expected pass, got rep=%+v err=%v", rep, err)
 	}
 
 	// Unreferenced skip fails; referenced skip passes.
 	if err := os.WriteFile(filepath.Join(dir, "app_test.go"), []byte("package app\nimport \"testing\"\nfunc TestSkip(t *testing.T) {\n\tt.Skip(\"flaky\")\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err = CheckQAEngineer(dir)
-	if err != nil || len(diags) != 1 {
-		t.Fatalf("expected 1 diagnostic for unreferenced skip, got diags=%v err=%v", diags, err)
+	rep, err = RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || rep.Passed || len(rep.Findings) != 1 {
+		t.Fatalf("expected 1 finding for unreferenced skip, got rep=%+v err=%v", rep, err)
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, "app_test.go"), []byte("package app\nimport \"testing\"\nfunc TestSkipRef(t *testing.T) {\n\tt.Skip(\"tracked in #230\")\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err = CheckQAEngineer(dir)
-	if err != nil || len(diags) != 0 {
-		t.Fatalf("expected pass for referenced skip, got diags=%v err=%v", diags, err)
+	rep, err = RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || !rep.Passed || len(rep.Findings) != 0 {
+		t.Fatalf("expected pass for referenced skip, got rep=%+v err=%v", rep, err)
 	}
 }
 
 func TestCheckTechnicalWriter(t *testing.T) {
+	ac, err := Load("technical-writer", LoadOptions{})
+	if err != nil {
+		t.Fatalf("Load technical-writer error = %v", err)
+	}
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "docs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -172,36 +184,40 @@ func TestCheckTechnicalWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	diags, err := CheckTechnicalWriter(dir)
-	if err != nil || len(diags) != 0 {
-		t.Fatalf("expected pass, got diags=%v err=%v", diags, err)
+	rep, err := RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || !rep.Passed || len(rep.Findings) != 0 {
+		t.Fatalf("expected pass, got rep=%+v err=%v", rep, err)
 	}
 
 	// Broken link + unclosed fence.
 	if err := os.WriteFile(filepath.Join(dir, "docs", "bad.md"), []byte("# \n\nSee [missing](./nope.md).\n\n```go\nfunc f() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err = CheckTechnicalWriter(dir)
-	if err != nil || len(diags) != 3 {
-		t.Fatalf("expected 3 diagnostics, got diags=%v err=%v", diags, err)
+	rep, err = RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || rep.Passed || len(rep.Findings) != 3 {
+		t.Fatalf("expected 3 findings, got rep=%+v err=%v", rep, err)
 	}
 }
 
 func TestCheckProof(t *testing.T) {
+	ac, err := Load("proof", LoadOptions{})
+	if err != nil {
+		t.Fatalf("Load proof error = %v", err)
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "Theorem.lean"), []byte("-- sorry in comment is ok\ntheorem id (n : Nat) : n = n := rfl\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err := CheckProof(dir)
-	if err != nil || len(diags) != 0 {
-		t.Fatalf("expected pass, got diags=%v err=%v", diags, err)
+	rep, err := RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || !rep.Passed || len(rep.Findings) != 0 {
+		t.Fatalf("expected pass, got rep=%+v err=%v", rep, err)
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, "Theorem.lean"), []byte("theorem todo (n : Nat) : n = n := by\n  sorry\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	diags, err = CheckProof(dir)
-	if err != nil || len(diags) != 1 {
-		t.Fatalf("expected 1 diagnostic for sorry, got diags=%v err=%v", diags, err)
+	rep, err = RunVerifier(dir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil || rep.Passed || len(rep.Findings) != 1 {
+		t.Fatalf("expected 1 finding for sorry, got rep=%+v err=%v", rep, err)
 	}
 }

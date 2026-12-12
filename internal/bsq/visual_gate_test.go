@@ -172,8 +172,8 @@ func TestVerifyAndLand_VisualGateAutoTriggerAndModes(t *testing.T) {
 		opts := newOpts(dir, []PRChangedFile{{Path: "site/index.html"}}, "", gh, &called, VisualGateResult{
 			Status: "failed",
 			Passed: false,
-			Blocking: []acorn.VisualReviewerFinding{
-				{Severity: acorn.VisualSeverityBlocking, File: "mobile-390x844", Line: 1, Rule: "horizontal-overflow", Message: "overflow"},
+			Blocking: []acorn.VerifierFinding{
+				{Severity: acorn.SeverityBlocking, File: "mobile-390x844", Line: 1, Rule: "horizontal-overflow", Message: "overflow"},
 			},
 			Artifacts: []string{".bsq/visual-review/pr-264/mobile-390x844.png"},
 		})
@@ -221,8 +221,8 @@ func TestVerifyAndLand_VisualGateAutoTriggerAndModes(t *testing.T) {
 			Passed:     true,
 			Skipped:    true,
 			SkipReason: "playwright Python package not installed",
-			Advisories: []acorn.VisualReviewerFinding{
-				{Severity: acorn.VisualSeverityAdvisory, File: "app.css", Line: 4, Rule: "outline-none-no-focus-visible", Message: "missing :focus-visible"},
+			Advisories: []acorn.VerifierFinding{
+				{Severity: acorn.SeverityAdvisory, File: "app.css", Line: 4, Rule: "outline-none-no-focus-visible", Message: "missing :focus-visible"},
 			},
 			Artifacts: []string{".bsq/visual-review/pr-264/desktop-1440x900.png"},
 		})

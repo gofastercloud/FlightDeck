@@ -6,10 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
-	"time"
 )
 
 // GovernanceDocType identifies a canonical per-repo governance document kind.
@@ -46,46 +44,11 @@ type GovernanceDoc struct {
 	Body       string            `json:"body"`
 }
 
-var (
-	govFRNameRe  = regexp.MustCompile(`^FR-[0-9]{3,}-[a-z0-9][a-z0-9-]*\.md$`)
-	govNFRNameRe = regexp.MustCompile(`^NFR-[0-9]{3,}-[a-z0-9][a-z0-9-]*\.md$`)
-	govADRNameRe = regexp.MustCompile(`^ADR-[0-9]{4,}-[a-z0-9][a-z0-9-]*\.md$`)
-	govSDRNameRe = regexp.MustCompile(`^SDR-[0-9]{4,}-[a-z0-9][a-z0-9-]*\.md$`)
-	govDateRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-)
-
-var validGovStatuses = map[string]bool{
-	"proposed":   true,
-	"accepted":   true,
-	"superseded": true,
-	"deprecated": true,
-}
-
-var validGovRiskLevels = map[string]bool{
-	"low":      true,
-	"medium":   true,
-	"high":     true,
-	"critical": true,
-}
-
-var validGovConfidences = map[string]bool{
-	"high":   true,
-	"medium": true,
-	"low":    true,
-}
-
 var govDocTypeDirs = map[GovernanceDocType]string{
 	GovDocFR:  "docs/requirements/functional",
 	GovDocNFR: "docs/requirements/non-functional",
 	GovDocADR: "docs/decisions/adr",
 	GovDocSDR: "docs/decisions/sdr",
-}
-
-var govDocNamePatterns = map[GovernanceDocType]*regexp.Regexp{
-	GovDocFR:  govFRNameRe,
-	GovDocNFR: govNFRNameRe,
-	GovDocADR: govADRNameRe,
-	GovDocSDR: govSDRNameRe,
 }
 
 var ignoredGovFilenames = map[string]bool{
@@ -447,7 +410,7 @@ func discoverGovernanceDocsForTypes(rootDir string, types []GovernanceDocType) (
 			}
 			relSlash := filepath.ToSlash(rel)
 
-			data, err := readBoundedCheckFile(p, maxCheckFileBytes)
+			data, err := readBoundedVerifierFile(p, maxVerifierFileBytes)
 			if err != nil {
 				errs = append(errs, govDocError{relPath: relSlash, err: err})
 				return nil
@@ -470,142 +433,4 @@ func discoverGovernanceDocsForTypes(rootDir string, types []GovernanceDocType) (
 		return docs[i].RelPath < docs[j].RelPath
 	})
 	return docs, errs
-}
-
-// ValidateGovernanceDoc validates filename conventions, required YAML frontmatter,
-// backfill provenance rules, SDR security metadata, and codebase file:line anchors.
-func ValidateGovernanceDoc(doc GovernanceDoc, rootDir string) []string {
-	var issues []string
-
-	fileRef := doc.RelPath
-	if fileRef == "" {
-		fileRef = doc.Path
-	}
-	baseName := filepath.Base(fileRef)
-
-	if pat, ok := govDocNamePatterns[doc.Type]; ok && baseName != "" && baseName != "." {
-		if !pat.MatchString(baseName) {
-			issues = append(issues, fmt.Sprintf("filename %q does not match required %s pattern %s", baseName, doc.Type, pat.String()))
-		} else if expectedID := expectedGovernanceIDPrefix(baseName); expectedID != "" && doc.ID != "" && doc.ID != expectedID {
-			issues = append(issues, fmt.Sprintf("frontmatter id %q does not match filename prefix %q", doc.ID, expectedID))
-		}
-	}
-
-	if strings.TrimSpace(doc.ID) == "" {
-		issues = append(issues, "missing required frontmatter field \"id\"")
-	}
-	if strings.TrimSpace(doc.Title) == "" {
-		issues = append(issues, "missing required frontmatter field \"title\"")
-	}
-	if strings.TrimSpace(doc.Status) == "" {
-		issues = append(issues, "missing required frontmatter field \"status\"")
-	} else if !validGovStatuses[doc.Status] {
-		issues = append(issues, fmt.Sprintf("invalid status %q (must be proposed, accepted, superseded, or deprecated)", doc.Status))
-	}
-
-	if strings.TrimSpace(doc.Date) == "" {
-		issues = append(issues, "missing required frontmatter field \"date\"")
-	} else if !govDateRe.MatchString(doc.Date) {
-		issues = append(issues, fmt.Sprintf("invalid date %q (must be YYYY-MM-DD)", doc.Date))
-	} else if _, err := time.Parse("2006-01-02", doc.Date); err != nil {
-		issues = append(issues, fmt.Sprintf("invalid calendar date %q: %v", doc.Date, err))
-	}
-
-	if !hasNonEmptyItem(doc.Owners) {
-		issues = append(issues, "missing required frontmatter field \"owners\" (must be non-empty)")
-	}
-
-	if doc.RiskLevel != "" && !validGovRiskLevels[doc.RiskLevel] {
-		issues = append(issues, fmt.Sprintf("invalid risk_level %q (must be low, medium, high, or critical)", doc.RiskLevel))
-	}
-
-	if doc.Type == GovDocSDR {
-		if !hasNonEmptyItem(doc.Threats) {
-			issues = append(issues, "SDR missing required frontmatter field \"threats\" (STRIDE / OWASP ASI / MITRE refs)")
-		}
-		if !hasNonEmptyItem(doc.Controls) {
-			issues = append(issues, "SDR missing required frontmatter field \"controls\"")
-		}
-	}
-
-	if doc.Inferred || doc.Source == "backfill" {
-		if doc.Source != "backfill" {
-			issues = append(issues, "backfill document must set \"source: backfill\"")
-		}
-		if !doc.Inferred {
-			issues = append(issues, "backfill document must set \"inferred: true\"")
-		}
-		if !validGovConfidences[doc.Confidence] {
-			issues = append(issues, fmt.Sprintf("backfill document has invalid or missing confidence %q (must be high, medium, or low)", doc.Confidence))
-		}
-		if !hasNonEmptyItem(doc.Evidence) {
-			issues = append(issues, "backfill document must include non-empty \"evidence\" anchors")
-		}
-		if doc.Status != "proposed" {
-			issues = append(issues, fmt.Sprintf("backfill document must have status \"proposed\" until reviewed (got %q)", doc.Status))
-		}
-	}
-
-	if strings.TrimSpace(rootDir) != "" {
-		absRoot, err := filepath.Abs(rootDir)
-		if err == nil {
-			if canonRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
-				lineCountCache := make(map[string]int)
-				for _, ev := range doc.Evidence {
-					for _, anchor := range extractLineAnchors(ev, true) {
-						if msg := verifyAnchor(anchor, canonRoot, lineCountCache); msg != "" {
-							issues = append(issues, msg)
-						}
-					}
-				}
-				if doc.Body != "" {
-					for _, line := range strings.Split(doc.Body, "\n") {
-						for _, anchor := range extractLineAnchors(line, false) {
-							if msg := verifyAnchor(anchor, canonRoot, lineCountCache); msg != "" {
-								issues = append(issues, msg)
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return issues
-}
-
-func expectedGovernanceIDPrefix(baseName string) string {
-	parts := strings.SplitN(baseName, "-", 3)
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "-" + parts[1]
-}
-
-func hasNonEmptyItem(items []string) bool {
-	for _, item := range items {
-		if strings.TrimSpace(item) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func checkGovernanceDocTypes(canonWorkdir string, types []GovernanceDocType) []string {
-	docs, errs := discoverGovernanceDocsForTypes(canonWorkdir, types)
-	var diags []string
-	for _, err := range errs {
-		var gdErr govDocError
-		if errors.As(err, &gdErr) && gdErr.relPath != "" {
-			diags = append(diags, formatBlockingDiag(gdErr.relPath, 1, gdErr.err.Error()))
-		} else {
-			diags = append(diags, formatBlockingDiag("docs", 1, err.Error()))
-		}
-	}
-	for _, doc := range docs {
-		for _, issue := range ValidateGovernanceDoc(doc, canonWorkdir) {
-			diags = append(diags, formatBlockingDiag(doc.RelPath, 1, issue))
-		}
-	}
-	return diags
 }

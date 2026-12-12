@@ -239,7 +239,7 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("software-architect pass", func(t *testing.T) {
+	t.Run("architect pass", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
 			t.Fatalf("write main.go: %v", err)
@@ -264,6 +264,9 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
+		if !strings.Contains(errBuf.String(), "deprecated") {
+			t.Fatalf("expected deprecation warning on stderr, got:\n%s", errBuf.String())
+		}
 	})
 
 	t.Run("software-architect fail json", func(t *testing.T) {
@@ -277,65 +280,28 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
-		if !strings.Contains(out.String(), `"passed": false`) {
-			t.Fatalf("expected JSON passed=false, got:\n%s", out.String())
+		var rep acorn.VerifierReport
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatalf("unmarshal VerifierReport: %v\n%s", err, out.String())
+		}
+		if rep.Passed || len(rep.Findings) == 0 {
+			t.Fatalf("expected failing VerifierReport, got %+v", rep)
 		}
 	})
 
-	t.Run("studio-density pass", func(t *testing.T) {
+	t.Run("unknown check exits 2", func(t *testing.T) {
 		dir := t.TempDir()
-		slidesDir := filepath.Join(dir, "slides")
-		if err := os.MkdirAll(slidesDir, 0o755); err != nil {
-			t.Fatalf("mkdir slides: %v", err)
-		}
-		if err := os.WriteFile(filepath.Join(slidesDir, "01-intro.md"), []byte("# Intro\n\n- Crisp point one\n- Crisp point two\n"), 0o644); err != nil {
-			t.Fatalf("write slide: %v", err)
-		}
-
 		var out, errBuf bytes.Buffer
-		code := runAcornCmd([]string{"check", "studio-density", dir}, &out, &errBuf)
-		if code != 0 {
-			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
+		code := runAcornCmd([]string{"check", "nonexistent-acorn", dir}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
 	})
 
-	t.Run("studio-density fail", func(t *testing.T) {
-		dir := t.TempDir()
-		slidesDir := filepath.Join(dir, "slides")
-		if err := os.MkdirAll(slidesDir, 0o755); err != nil {
-			t.Fatalf("mkdir slides: %v", err)
-		}
-		content := "# Crowded\n\n- One\n- Two\n- Three\n- Four\n- Five\n- Six\n"
-		if err := os.WriteFile(filepath.Join(slidesDir, "01-crowded.md"), []byte(content), 0o644); err != nil {
-			t.Fatalf("write slide: %v", err)
-		}
-
-		var out, errBuf bytes.Buffer
-		code := runAcornCmd([]string{"check", "studio-density", dir}, &out, &errBuf)
-		if code != 1 {
-			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
-		}
-		if !strings.Contains(out.String(), "slides/01-crowded.md:") || !strings.Contains(out.String(), "blocking:") {
-			t.Fatalf("expected density diagnostic on stdout, got:\n%s", out.String())
-		}
-	})
-
-	t.Run("studio-overflow graceful skip without url", func(t *testing.T) {
-		t.Setenv("BSQ_PORT_HTTP", "")
-		t.Setenv("FLIGHTDECK_PORT_HTTP", "")
-		dir := t.TempDir()
-
-		var out, errBuf bytes.Buffer
-		code := runAcornCmd([]string{"check", "studio-overflow", dir}, &out, &errBuf)
-		if code != 0 {
-			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
-		}
-	})
-
-	t.Run("studio-overflow rejects non-loopback url", func(t *testing.T) {
+	t.Run("ssrf guard rejects non-loopback url", func(t *testing.T) {
 		dir := t.TempDir()
 		var out, errBuf bytes.Buffer
-		code := runAcornCmd([]string{"check", "studio-overflow", "--url", "https://example.com:8080", dir}, &out, &errBuf)
+		code := runAcornCmd([]string{"check", "web-designer", "--url", "https://example.com:8080", dir}, &out, &errBuf)
 		if code != 1 {
 			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
@@ -385,7 +351,7 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
-		if !strings.Contains(out.String(), "advisory: [draft-post]") {
+		if !strings.Contains(out.String(), "advisory: [content-posts-frontmatter]") {
 			t.Fatalf("expected advisory line on stdout, got:\n%s", out.String())
 		}
 	})
@@ -405,12 +371,15 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("code = %d, want 1 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
-		var report acorn.HostmasterCheckReport
+		var report acorn.VerifierReport
 		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 			t.Fatalf("unmarshal json: %v\n%s", err, out.String())
 		}
 		if report.Passed || report.FilesChecked != 1 || len(report.Findings) == 0 {
 			t.Fatalf("unexpected report: %+v", report)
+		}
+		if !strings.Contains(errBuf.String(), "deprecated") {
+			t.Fatalf("expected deprecation warning on stderr, got:\n%s", errBuf.String())
 		}
 	})
 
@@ -434,7 +403,7 @@ func TestRunAcornCmdCheck(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("code = %d, want 0 (stdout: %s, stderr: %s)", code, out.String(), errBuf.String())
 		}
-		var report acorn.WebAgencyCheckReport
+		var report acorn.VerifierReport
 		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 			t.Fatalf("unmarshal json: %v\n%s", err, out.String())
 		}
@@ -696,11 +665,11 @@ func TestRunAcornCheckDevOps(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check devops pass code = %d, want 0 (stdout=%s stderr=%s)", code, outPass.String(), errPass.String())
 	}
-	var passRep lineCheckJSONReport
+	var passRep acorn.VerifierReport
 	if err := json.Unmarshal(outPass.Bytes(), &passRep); err != nil {
 		t.Fatalf("unmarshal pass json: %v\n%s", err, outPass.String())
 	}
-	if !passRep.Passed || passRep.Check != "devops" || len(passRep.Diagnostics) != 0 {
+	if !passRep.Passed || len(passRep.Findings) != 0 {
 		t.Fatalf("unexpected pass report: %+v", passRep)
 	}
 
@@ -713,12 +682,12 @@ func TestRunAcornCheckDevOps(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("check devops fail code = %d, want 1", code)
 	}
-	var failRep lineCheckJSONReport
+	var failRep acorn.VerifierReport
 	if err := json.Unmarshal(outFail.Bytes(), &failRep); err != nil {
 		t.Fatalf("unmarshal fail json: %v\n%s", err, outFail.String())
 	}
-	if failRep.Passed || len(failRep.Diagnostics) == 0 {
-		t.Fatalf("expected failed report with diagnostics, got %+v", failRep)
+	if failRep.Passed || len(failRep.Findings) == 0 {
+		t.Fatalf("expected failed report with findings, got %+v", failRep)
 	}
 }
 
@@ -831,7 +800,7 @@ func TestAcornShowDeprecationAndInitAndNewChecks(t *testing.T) {
 	if code := runAcornCmd([]string{"check", "visual-reviewer", workDir, "--skip-playwright", "--json"}, &vrOut, &vrErr); code != 1 {
 		t.Fatalf("check visual-reviewer bad html code = %d, want 1 (out=%s err=%s)", code, vrOut.String(), vrErr.String())
 	}
-	var vrRep acorn.VisualReviewerCheckReport
+	var vrRep acorn.VerifierReport
 	if err := json.Unmarshal(vrOut.Bytes(), &vrRep); err != nil {
 		t.Fatalf("unmarshal visual-reviewer report: %v\n%s", err, vrOut.String())
 	}
