@@ -319,3 +319,62 @@ func TestFleetWake_DeferredWakeZeroMessageLossEndToEnd(t *testing.T) {
 		t.Fatalf("expected #1 unread after deferred wake + hook delivery, got %+v err=%v", unread, err)
 	}
 }
+
+func TestFleetWake_WrappedAgyBoxDefersAndDeliversOnNextHook(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	stateDir := filepath.Join(xdg, "bsq")
+	boardDir := filepath.Join(stateDir, "boards")
+
+	if _, err := bsq.AppendFleetMessageInDir(boardDir, "Alpha", "BS-Core", "BS-PM-Alpha", "[done] PR #372"); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeFleetRunner{
+		views: map[string]bsq.RexViewResponse{
+			"proxmox/BS-PM-Alpha": makeTestView("s:1", map[string]string{"orchestrator": "blk:orch"}),
+		},
+		captures: map[string]string{
+			"proxmox/BS-PM-Alpha/blk:orch": "╭────────────────────────╮\n│ >                      │\n│   work on bs           │\n╰────────────────────────╯\n",
+		},
+	}
+
+	res, err := fleet.SweepUnreadHighSignalWakes(fleet.FleetWakeSweepOptions{
+		Project: "Alpha",
+		Report: &fleet.FleetReport{
+			Project: "Alpha",
+			Sessions: []fleet.FleetSession{
+				{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:orch"},
+			},
+		},
+		Runner:   runner,
+		StateDir: stateDir,
+		BoardDir: boardDir,
+		Getenv:   os.Getenv,
+		Sleep:    func(time.Duration) {},
+	})
+	if err != nil {
+		t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
+	}
+	if res.Woken != 0 || len(runner.sent) != 0 {
+		t.Fatalf("expected wrapped agy box to defer wake, got res=%+v sent=%+v", res, runner.sent)
+	}
+
+	envPM := func(k string) string {
+		switch k {
+		case "XDG_STATE_HOME":
+			return xdg
+		case "BSQ_PROJECT":
+			return "Alpha"
+		case "BSQ_SESSION":
+			return "BS-PM-Alpha"
+		case "BSQ_ROLE":
+			return "pm"
+		}
+		return ""
+	}
+	var hookOut strings.Builder
+	RunHook("working", strings.NewReader(`{}`), &hookOut, filepath.Join(t.TempDir(), "no-tty"), envPM)
+	if !strings.Contains(hookOut.String(), "[done] PR #372") {
+		t.Fatalf("expected working hook to deliver #1 after wrapped box deferral, got %q", hookOut.String())
+	}
+}
