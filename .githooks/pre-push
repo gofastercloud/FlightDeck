@@ -17,9 +17,19 @@ os="$(uname -s)"
 arch="$(uname -m)"
 race_flag="-race"
 
+gocache="$(go env GOCACHE)"
+gopath="$(go env GOPATH)"
+gomodcache="$(go env GOMODCACHE)"
+tmp_home="$(mktemp -d)"
+trap 'rm -rf "$tmp_home"' EXIT
+
+run_go_test() {
+  HOME="$tmp_home" GOCACHE="$gocache" GOPATH="$gopath" GOMODCACHE="$gomodcache" go test "$@"
+}
+
 if [ "$os" = "Linux" ] && { [ "$arch" = "aarch64" ] || [ "$arch" = "arm64" ]; }; then
   echo "pre-push: Linux $arch detected; probing -race support on ./internal/rexosc..."
-  if ! go test -race -count=1 ./internal/rexosc >/dev/null 2>&1; then
+  if ! run_go_test -race -count=1 ./internal/rexosc >/dev/null 2>&1; then
     echo "pre-push: WARNING: -race is unsupported on this Linux $arch host; omitting -race" >&2
     race_flag=""
   fi
@@ -28,10 +38,10 @@ fi
 run_full_tests() {
   if [ -n "$race_flag" ]; then
     echo "pre-push: running full go test -race -count=1 ./..."
-    go test -race -count=1 ./...
+    run_go_test -race -count=1 ./...
   else
     echo "pre-push: running full go test -count=1 ./..."
-    go test -count=1 ./...
+    run_go_test -count=1 ./...
   fi
 }
 
@@ -95,17 +105,17 @@ done <<< "$changed_files"
 if [ "${#touched_pkgs[@]}" -gt 0 ]; then
   if [ -n "$race_flag" ]; then
     echo "pre-push: running uncached -race tests on touched packages: ${touched_pkgs[*]}"
-    go test -race -count=1 "${touched_pkgs[@]}"
+    run_go_test -race -count=1 "${touched_pkgs[@]}"
   else
     echo "pre-push: running uncached tests on touched packages: ${touched_pkgs[*]}"
-    go test -count=1 "${touched_pkgs[@]}"
+    run_go_test -count=1 "${touched_pkgs[@]}"
   fi
 fi
 
 if [ -n "$race_flag" ]; then
   echo "pre-push: running cached go test -race ./..."
-  go test -race ./...
+  run_go_test -race ./...
 else
   echo "pre-push: running cached go test ./..."
-  go test ./...
+  run_go_test ./...
 fi
