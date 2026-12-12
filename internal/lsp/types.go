@@ -322,62 +322,19 @@ func URIToFile(rawURI, root string) string {
 	return p
 }
 
+var symbolKindNames = [...]string{
+	1: "file", 2: "module", 3: "namespace", 4: "package", 5: "class",
+	6: "method", 7: "property", 8: "field", 9: "constructor", 10: "enum",
+	11: "interface", 12: "func", 13: "var", 14: "const", 15: "string",
+	16: "number", 17: "boolean", 18: "array", 19: "object", 20: "key",
+	21: "null", 22: "enum-member", 23: "struct", 24: "event", 25: "operator",
+	26: "type-param",
+}
+
 // SymbolKindName maps an LSP SymbolKind integer to a compact human-readable label.
 func SymbolKindName(kind int) string {
-	switch kind {
-	case 1:
-		return "file"
-	case 2:
-		return "module"
-	case 3:
-		return "namespace"
-	case 4:
-		return "package"
-	case 5:
-		return "class"
-	case 6:
-		return "method"
-	case 7:
-		return "property"
-	case 8:
-		return "field"
-	case 9:
-		return "constructor"
-	case 10:
-		return "enum"
-	case 11:
-		return "interface"
-	case 12:
-		return "func"
-	case 13:
-		return "var"
-	case 14:
-		return "const"
-	case 15:
-		return "string"
-	case 16:
-		return "number"
-	case 17:
-		return "boolean"
-	case 18:
-		return "array"
-	case 19:
-		return "object"
-	case 20:
-		return "key"
-	case 21:
-		return "null"
-	case 22:
-		return "enum-member"
-	case 23:
-		return "struct"
-	case 24:
-		return "event"
-	case 25:
-		return "operator"
-	case 26:
-		return "type-param"
-	default:
-		return "symbol"
+	if kind >= 1 && kind < len(symbolKindNames) {
+		return symbolKindNames[kind]
 	}
+	return "symbol"
 }

@@ -8,6 +8,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -16,11 +17,11 @@ import (
 // Store manages an append-only, crash-durable JSONL run ledger and its
 // materialised snapshot under a single directory.
 type Store struct {
-	opts               Options
-	ledgerPath         string
-	lockPath           string
-	snapshotPath       string
-	lockFile *os.File
+	opts         Options
+	ledgerPath   string
+	lockPath     string
+	snapshotPath string
+	lockFile     *os.File
 	// mu serialises all in-process flock calls on lockFile because kernel flock(2)
 	// is per-open-file-description rather than refcounted per goroutine; a shared
 	// RLock would let one reader's LOCK_UN release another reader's LOCK_SH.
@@ -36,11 +37,7 @@ func Open(opts Options) (*Store, RepairReport, error) {
 	if opts.Dir == "" {
 		return nil, RepairReport{}, errors.New("ledger: Dir must not be empty")
 	}
-	if opts.Fsync == "" {
-		opts.Fsync = FsyncAlways
-	} else {
-		opts.Fsync = ParseFsyncPolicy(string(opts.Fsync))
-	}
+	opts.Fsync = ParseFsyncPolicy(string(opts.Fsync))
 	if opts.CompactEvery <= 0 && !opts.DisableAutoCompact {
 		opts.CompactEvery = DefaultCompactEvery
 	}
@@ -145,9 +142,7 @@ func (s *Store) Append(ev Envelope) (Envelope, error) {
 		s.lastSeq--
 		return Envelope{}, fmt.Errorf("ledger: marshal envelope: %w", err)
 	}
-	line := make([]byte, len(encoded)+1)
-	copy(line, encoded)
-	line[len(encoded)] = '\n'
+	line := append(encoded, '\n')
 
 	f, err := os.OpenFile(s.ledgerPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
 	if err != nil {
@@ -188,83 +183,87 @@ func (s *Store) Append(ev Envelope) (Envelope, error) {
 // ReadAll reads and CRC-verifies all events currently in ledger.jsonl under a
 // shared lock, returning valid events and any mid-file corruption diagnostics.
 func (s *Store) ReadAll() ([]Envelope, []Diagnostic, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.flock(syscall.LOCK_SH); err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = s.flock(syscall.LOCK_UN) }()
-
-	return s.readAllLocked()
+	var events []Envelope
+	var diags []Diagnostic
+	err := s.withFlock(syscall.LOCK_SH, func() error {
+		var readErr error
+		events, diags, readErr = s.readAllLocked()
+		return readErr
+	})
+	return events, diags, err
 }
 
 // Snapshot returns the current materialised SnapshotState from ledger.snapshot.json.
 func (s *Store) Snapshot() (SnapshotState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.flock(syscall.LOCK_SH); err != nil {
-		return SnapshotState{}, err
-	}
-	defer func() { _ = s.flock(syscall.LOCK_UN) }()
-
-	return s.readSnapshotLocked()
+	var state SnapshotState
+	err := s.withFlock(syscall.LOCK_SH, func() error {
+		var readErr error
+		state, readErr = s.readSnapshotLocked()
+		return readErr
+	})
+	return state, err
 }
 
 // Tail returns events with Seq > sinceSeq up to limit (all when limit <= 0),
 // setting NeedsSnapshot when sinceSeq > 0 and compaction has pruned events
 // needed for contiguous incremental synchronisation.
 func (s *Store) Tail(sinceSeq uint64, limit int) (TailResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var res TailResult
+	err := s.withFlock(syscall.LOCK_SH, func() error {
+		snap, err := s.readSnapshotLocked()
+		if err != nil {
+			return err
+		}
+		events, _, err := s.readAllLocked()
+		if err != nil {
+			return err
+		}
 
-	if err := s.flock(syscall.LOCK_SH); err != nil {
-		return TailResult{}, err
-	}
-	defer func() { _ = s.flock(syscall.LOCK_UN) }()
+		lastSeq := snap.LastSeq
+		if len(events) > 0 && events[len(events)-1].Seq > lastSeq {
+			lastSeq = events[len(events)-1].Seq
+		}
 
-	snap, err := s.readSnapshotLocked()
-	if err != nil {
-		return TailResult{}, err
-	}
-	events, _, err := s.readAllLocked()
-	if err != nil {
-		return TailResult{}, err
-	}
-
-	lastSeq := snap.LastSeq
-	if len(events) > 0 && events[len(events)-1].Seq > lastSeq {
-		lastSeq = events[len(events)-1].Seq
-	}
-
-	needsSnapshot := false
-	if sinceSeq > 0 {
-		if len(events) > 0 {
-			if events[0].Seq > sinceSeq+1 {
+		needsSnapshot := false
+		if sinceSeq > 0 {
+			if len(events) > 0 {
+				if events[0].Seq > sinceSeq+1 {
+					needsSnapshot = true
+				}
+			} else if snap.LastSeq > sinceSeq {
 				needsSnapshot = true
 			}
-		} else if snap.LastSeq > sinceSeq {
-			needsSnapshot = true
 		}
-	}
 
-	var filtered []Envelope
-	for _, ev := range events {
-		if ev.Seq <= sinceSeq {
-			continue
+		var filtered []Envelope
+		for _, ev := range events {
+			if ev.Seq <= sinceSeq {
+				continue
+			}
+			filtered = append(filtered, ev)
+			if limit > 0 && len(filtered) >= limit {
+				break
+			}
 		}
-		filtered = append(filtered, ev)
-		if limit > 0 && len(filtered) >= limit {
-			break
-		}
-	}
 
-	return TailResult{
-		Events:        filtered,
-		LastSeq:       lastSeq,
-		NeedsSnapshot: needsSnapshot,
-	}, nil
+		res = TailResult{
+			Events:        filtered,
+			LastSeq:       lastSeq,
+			NeedsSnapshot: needsSnapshot,
+		}
+		return nil
+	})
+	return res, err
+}
+
+func (s *Store) withFlock(how int, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.flock(how); err != nil {
+		return err
+	}
+	defer func() { _ = s.flock(syscall.LOCK_UN) }()
+	return fn()
 }
 
 func (s *Store) now() time.Time {
@@ -322,6 +321,26 @@ func (s *Store) readSnapshotLocked() (SnapshotState, error) {
 	return state, nil
 }
 
+func scanLedgerLines(data []byte, fn func(lineNum int, offset, lineEnd int64, raw []byte) bool) {
+	offset := int64(0)
+	lineNum := 0
+	for offset < int64(len(data)) {
+		lineNum++
+		relNL := bytes.IndexByte(data[offset:], '\n')
+		lineEnd := int64(len(data))
+		if relNL >= 0 {
+			lineEnd = offset + int64(relNL) + 1
+		}
+		raw := bytes.TrimRight(data[offset:lineEnd], "\r\n")
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if !fn(lineNum, offset, lineEnd, raw) {
+				return
+			}
+		}
+		offset = lineEnd
+	}
+}
+
 func (s *Store) readAllLocked() ([]Envelope, []Diagnostic, error) {
 	data, err := os.ReadFile(s.ledgerPath)
 	if err != nil {
@@ -333,37 +352,15 @@ func (s *Store) readAllLocked() ([]Envelope, []Diagnostic, error) {
 
 	var events []Envelope
 	var diags []Diagnostic
-	offset := int64(0)
-	lineNum := 0
-
-	for offset < int64(len(data)) {
-		lineNum++
-		relNL := bytes.IndexByte(data[offset:], '\n')
-		var lineEnd int64
-		if relNL < 0 {
-			lineEnd = int64(len(data))
-		} else {
-			lineEnd = offset + int64(relNL) + 1
-		}
-
-		raw := bytes.TrimRight(data[offset:lineEnd], "\r\n")
-		if len(bytes.TrimSpace(raw)) == 0 {
-			offset = lineEnd
-			continue
-		}
-
+	scanLedgerLines(data, func(lineNum int, offset, _ int64, raw []byte) bool {
 		ev, reason := parseAndVerifyEnvelope(raw)
 		if reason != "" {
-			diags = append(diags, Diagnostic{
-				Line:   lineNum,
-				Offset: offset,
-				Reason: reason,
-			})
+			diags = append(diags, Diagnostic{Line: lineNum, Offset: offset, Reason: reason})
 		} else {
 			events = append(events, ev)
 		}
-		offset = lineEnd
-	}
+		return true
+	})
 
 	return events, diags, nil
 }
@@ -401,36 +398,21 @@ func (s *Store) scanAndRepairLocked(snapSeq uint64) (RepairReport, uint64, int, 
 	var report RepairReport
 	maxSeq := snapSeq
 	retainedAfterSnap := 0
-	offset := int64(0)
-	lineNum := 0
+	var repairErr error
 
-	for offset < int64(len(data)) {
-		lineNum++
-		relNL := bytes.IndexByte(data[offset:], '\n')
-		var lineEnd int64
-		if relNL < 0 {
-			lineEnd = int64(len(data))
-		} else {
-			lineEnd = offset + int64(relNL) + 1
-		}
-
-		isFinalLine := lineEnd == int64(len(data))
-		raw := bytes.TrimRight(data[offset:lineEnd], "\r\n")
-		if len(bytes.TrimSpace(raw)) == 0 {
-			offset = lineEnd
-			continue
-		}
-
+	scanLedgerLines(data, func(lineNum int, offset, lineEnd int64, raw []byte) bool {
 		ev, reason := parseAndVerifyEnvelope(raw)
 		if reason != "" {
-			if isFinalLine {
+			if lineEnd == int64(len(data)) {
 				tornBytes := data[offset:]
 				bakPath := filepath.Join(s.opts.Dir, fmt.Sprintf("ledger.torn.%d.bak", s.now().UnixNano()))
 				if err := writeFileSync(bakPath, tornBytes, 0o640); err != nil {
-					return report, 0, 0, fmt.Errorf("ledger: write torn backup %s: %w", bakPath, err)
+					repairErr = fmt.Errorf("ledger: write torn backup %s: %w", bakPath, err)
+					return false
 				}
 				if err := os.Truncate(s.ledgerPath, offset); err != nil {
-					return report, 0, 0, fmt.Errorf("ledger: truncate %s: %w", s.ledgerPath, err)
+					repairErr = fmt.Errorf("ledger: truncate %s: %w", s.ledgerPath, err)
+					return false
 				}
 				if f, err := os.OpenFile(s.ledgerPath, os.O_RDWR, 0o640); err == nil {
 					_ = f.Sync()
@@ -440,15 +422,14 @@ func (s *Store) scanAndRepairLocked(snapSeq uint64) (RepairReport, uint64, int, 
 				report.Repaired = true
 				report.BackupPath = bakPath
 				report.TruncatedBytes = int64(len(tornBytes))
-				break
+				return false
 			}
 			report.Diagnostics = append(report.Diagnostics, Diagnostic{
 				Line:   lineNum,
 				Offset: offset,
 				Reason: reason,
 			})
-			offset = lineEnd
-			continue
+			return true
 		}
 
 		if ev.Seq > maxSeq {
@@ -457,7 +438,10 @@ func (s *Store) scanAndRepairLocked(snapSeq uint64) (RepairReport, uint64, int, 
 		if ev.Seq > snapSeq && ev.Type != EventSnapshotCompacted {
 			retainedAfterSnap++
 		}
-		offset = lineEnd
+		return true
+	})
+	if repairErr != nil {
+		return report, 0, 0, repairErr
 	}
 
 	return report, maxSeq, retainedAfterSnap, nil
@@ -475,29 +459,10 @@ func parseAndVerifyEnvelope(raw []byte) (Envelope, string) {
 	if err != nil {
 		return Envelope{}, fmt.Sprintf("crc32 computation failed: %v", err)
 	}
-	if !stringsEqualFold(ev.CRC32, expected) {
+	if !strings.EqualFold(ev.CRC32, expected) {
 		return Envelope{}, fmt.Sprintf("crc32 mismatch: got %s want %s", ev.CRC32, expected)
 	}
 	return ev, ""
-}
-
-func stringsEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		ca, cb := a[i], b[i]
-		if ca >= 'A' && ca <= 'F' {
-			ca += 'a' - 'A'
-		}
-		if cb >= 'A' && cb <= 'F' {
-			cb += 'a' - 'A'
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
 }
 
 func computeEnvelopeCRC(ev Envelope) (string, error) {

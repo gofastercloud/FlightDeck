@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestParseTargetAndPosition(t *testing.T) {
+	t.Parallel()
 	tgt, err := ParseTarget("internal/foo/bar.go:12:5")
 	if err != nil {
 		t.Fatalf("ParseTarget unexpected error: %v", err)
@@ -46,6 +47,7 @@ func TestParseTargetAndPosition(t *testing.T) {
 }
 
 func TestFramingRoundTrip(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	req := Request{JSONRPC: "2.0", ID: 7, Method: "textDocument/hover", Params: map[string]int{"x": 1}}
 	if err := WriteMessage(&buf, req); err != nil {
@@ -65,6 +67,7 @@ func TestFramingRoundTrip(t *testing.T) {
 }
 
 func TestDetectForFileAndWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/test\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -121,6 +124,7 @@ func TestDetectForFileAndWorkspace(t *testing.T) {
 }
 
 func TestClientLifecycleInProcessPipe(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	srcFile := filepath.Join(root, "main.go")
 	if err := os.WriteFile(srcFile, []byte("package main\nfunc Hello() {}\n"), 0o644); err != nil {
@@ -190,7 +194,20 @@ func TestClientLifecycleInProcessPipe(t *testing.T) {
 	<-serverDone
 }
 
+func waitForDaemon(t *testing.T, sock string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if CheckDaemon(sock) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("daemon socket did not become ready")
+}
+
 func TestDaemonSocketRoundTripAndReuse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	srcFile := filepath.Join(root, "main.go")
 	if err := os.WriteFile(srcFile, []byte("package main\nfunc Hello() {}\n"), 0o644); err != nil {
@@ -227,13 +244,7 @@ func TestDaemonSocketRoundTripAndReuse(t *testing.T) {
 	}()
 
 	// Wait for socket to listen.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !CheckDaemon(sock) {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if !CheckDaemon(sock) {
-		t.Fatal("daemon socket did not become ready")
-	}
+	waitForDaemon(t, sock)
 
 	// Two sequential calls reuse the warm daemon without re-initializing.
 	for i := 0; i < 2; i++ {
@@ -263,6 +274,7 @@ func TestDaemonSocketRoundTripAndReuse(t *testing.T) {
 }
 
 func TestQueryGracefulFallbackWhenMissing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	noBins := func(string) (string, error) { return "", errors.New("not found") }
 
@@ -291,6 +303,7 @@ func TestQueryGracefulFallbackWhenMissing(t *testing.T) {
 }
 
 func TestTelemetryRecordAndLoad(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// Missing file returns empty summary without error.
 	empty, err := LoadTelemetry(root, nil)
@@ -470,6 +483,7 @@ func runFakeLSPServer(r io.Reader, w io.Writer, initCount *atomic.Int32) {
 }
 
 func TestDaemonAppErrorNoStdioFallbackAndTelemetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sockDir, err := os.MkdirTemp("", "bsqlsp-err-*")
 	if err != nil {
@@ -530,6 +544,7 @@ func TestDaemonAppErrorNoStdioFallbackAndTelemetry(t *testing.T) {
 }
 
 func TestStopDaemons(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sockDir, err := os.MkdirTemp("", "bsqlsp-stop-*")
 	if err != nil {
@@ -555,13 +570,7 @@ func TestStopDaemons(t *testing.T) {
 		go func() {
 			errCh <- ServeDaemonWithClient(ctx, client, DefaultRegistry()[0], sock, 10*time.Second)
 		}()
-		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) && !CheckDaemon(sock) {
-			time.Sleep(15 * time.Millisecond)
-		}
-		if !CheckDaemon(sock) {
-			t.Fatal("daemon socket did not become ready")
-		}
+		waitForDaemon(t, sock)
 		return sock, errCh
 	}
 
@@ -599,6 +608,7 @@ func TestStopDaemons(t *testing.T) {
 }
 
 func TestDirectoryTargetValidationAndPythonHint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	extlessDir := filepath.Join(root, "cmd", "bsq")
 	goExtDir := filepath.Join(root, "pkg.go")
@@ -651,6 +661,7 @@ func TestDirectoryTargetValidationAndPythonHint(t *testing.T) {
 }
 
 func TestParseLocationsAndSymbolsEmptyNonNil(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []json.RawMessage{nil, json.RawMessage("null"), json.RawMessage("[]")} {
 		locs := parseLocations(raw, "")
 		if locs == nil || len(locs) != 0 {

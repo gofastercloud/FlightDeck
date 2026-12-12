@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,12 +85,8 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			Panes  []string `json:"panes"`
 		}
 		if unmarshalPayload(ev.Payload, &p) {
-			if p.WaveID != "" {
-				state.ActiveWave = p.WaveID
-			} else if p.Wave != "" {
-				state.ActiveWave = p.Wave
-			} else if ev.TaskID != "" {
-				state.ActiveWave = ev.TaskID
+			if wave := cmp.Or(p.WaveID, p.Wave, ev.TaskID); wave != "" {
+				state.ActiveWave = wave
 			}
 			for _, pane := range p.Panes {
 				if pane != "" {
@@ -109,36 +106,18 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			TaskID   string `json:"task_id"`
 		}
 		if unmarshalPayload(ev.Payload, &p) {
-			wtPath := p.Path
-			if wtPath == "" {
-				wtPath = p.Worktree
-			}
-			if wtPath != "" {
-				pane := p.Pane
-				if pane == "" {
-					pane = ev.Pane
-				}
-				taskID := p.TaskID
-				if taskID == "" {
-					taskID = ev.TaskID
-				}
+			if wtPath := cmp.Or(p.Path, p.Worktree); wtPath != "" {
 				state.Worktrees[wtPath] = WorktreeState{
 					Path:   wtPath,
 					Branch: p.Branch,
-					Pane:   pane,
-					TaskID: taskID,
+					Pane:   cmp.Or(p.Pane, ev.Pane),
+					TaskID: cmp.Or(p.TaskID, ev.TaskID),
 				}
 			}
 		}
 
 	case EventCriticVerdict:
-		key := ev.TaskID
-		if key == "" {
-			key = ev.Pane
-		}
-		if key == "" {
-			key = "default"
-		}
+		key := cmp.Or(ev.TaskID, ev.Pane, "default")
 		if len(ev.Payload) > 0 {
 			cp := make([]byte, len(ev.Payload))
 			copy(cp, ev.Payload)
@@ -153,19 +132,11 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			TaskID   string `json:"task_id"`
 		}
 		if unmarshalPayload(ev.Payload, &p) {
-			pr := p.PR
-			if pr == 0 {
-				pr = p.PRNumber
-			}
-			if pr > 0 {
-				taskID := p.TaskID
-				if taskID == "" {
-					taskID = ev.TaskID
-				}
+			if pr := cmp.Or(p.PR, p.PRNumber); pr > 0 {
 				state.MQEnqueued[pr] = MQEntry{
 					PR:     pr,
 					Branch: p.Branch,
-					TaskID: taskID,
+					TaskID: cmp.Or(p.TaskID, ev.TaskID),
 				}
 			}
 		}
@@ -178,11 +149,7 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			MergedAt time.Time `json:"merged_at"`
 		}
 		if unmarshalPayload(ev.Payload, &p) {
-			pr := p.PR
-			if pr == 0 {
-				pr = p.PRNumber
-			}
-			if pr > 0 {
+			if pr := cmp.Or(p.PR, p.PRNumber); pr > 0 {
 				delete(state.MQEnqueued, pr)
 				mergedAt := p.MergedAt
 				if mergedAt.IsZero() {
@@ -217,44 +184,19 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 			Reason string `json:"reason"`
 		}
 		_ = unmarshalPayload(ev.Payload, &p)
-		id := p.ID
-		if id == "" {
-			id = ev.TaskID
-		}
-		if id == "" {
-			id = ev.Pane
-		}
-		if id == "" {
-			id = fmt.Sprintf("seq-%d", ev.Seq)
-		}
-		pane := p.Pane
-		if pane == "" {
-			pane = ev.Pane
-		}
+		id := cmp.Or(p.ID, ev.TaskID, ev.Pane, fmt.Sprintf("seq-%d", ev.Seq))
 		state.OpenEscalations[id] = EscalationInfo{
 			ID:     id,
-			Pane:   pane,
+			Pane:   cmp.Or(p.Pane, ev.Pane),
 			Reason: p.Reason,
 		}
 
 	case EventApprovalOpened:
 		var info ApprovalInfo
 		_ = unmarshalPayload(ev.Payload, &info)
-		if info.ID == "" {
-			info.ID = ev.TaskID
-		}
-		if info.ID == "" {
-			info.ID = ev.Pane
-		}
-		if info.ID == "" {
-			info.ID = fmt.Sprintf("seq-%d", ev.Seq)
-		}
-		if info.Session == "" {
-			info.Session = ev.Session
-		}
-		if info.Pane == "" {
-			info.Pane = ev.Pane
-		}
+		info.ID = cmp.Or(info.ID, ev.TaskID, ev.Pane, fmt.Sprintf("seq-%d", ev.Seq))
+		info.Session = cmp.Or(info.Session, ev.Session)
+		info.Pane = cmp.Or(info.Pane, ev.Pane)
 		if info.OpenedAt.IsZero() {
 			info.OpenedAt = ev.TS
 		}
@@ -267,14 +209,7 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 	case EventApprovalResolved:
 		var p ApprovalResolvedPayload
 		_ = unmarshalPayload(ev.Payload, &p)
-		id := p.ApprovalID
-		if id == "" {
-			id = ev.TaskID
-		}
-		if id == "" {
-			id = ev.Pane
-		}
-		if id != "" {
+		if id := cmp.Or(p.ApprovalID, ev.TaskID, ev.Pane); id != "" {
 			p.ApprovalID = id
 			state.ApprovalRevision++
 			delete(state.OpenApprovals, id)
@@ -298,15 +233,13 @@ func ApplyEvent(state *SnapshotState, ev Envelope) {
 // Compact folds ledger.jsonl into ledger.snapshot.json atomically, rotates
 // ledger.jsonl to ledger.jsonl.1, and records a SNAPSHOT_COMPACTED marker.
 func (s *Store) Compact() (SnapshotState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.flock(syscall.LOCK_EX); err != nil {
-		return SnapshotState{}, err
-	}
-	defer func() { _ = s.flock(syscall.LOCK_UN) }()
-
-	return s.compactLocked()
+	var state SnapshotState
+	err := s.withFlock(syscall.LOCK_EX, func() error {
+		var compactErr error
+		state, compactErr = s.compactLocked()
+		return compactErr
+	})
+	return state, err
 }
 
 func (s *Store) compactLocked() (SnapshotState, error) {

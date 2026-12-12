@@ -94,11 +94,19 @@ func DetectForFile(root, filePath string) (ServerSpec, string, bool) {
 	return DetectForFileWithLookup(root, filePath, exec.LookPath)
 }
 
-// DetectForFileWithLookup is the testable variant of DetectForFile using a custom LookPath function.
-func DetectForFileWithLookup(root, filePath string, lookPath func(string) (string, error)) (ServerSpec, string, bool) {
+func resolveBinary(spec ServerSpec, lookPath func(string) (string, error)) (string, bool) {
+	if len(spec.Command) == 0 {
+		return "", false
+	}
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
+	bin, err := lookPath(spec.Command[0])
+	return bin, err == nil && bin != ""
+}
+
+// DetectForFileWithLookup is the testable variant of DetectForFile using a custom LookPath function.
+func DetectForFileWithLookup(root, filePath string, lookPath func(string) (string, error)) (ServerSpec, string, bool) {
 	absPath := filePath
 	if !filepath.IsAbs(absPath) && root != "" {
 		absPath = filepath.Join(root, absPath)
@@ -120,10 +128,7 @@ func DetectForFileWithLookup(root, filePath string, lookPath func(string) (strin
 			s := spec
 			firstMatch = &s
 		}
-		if len(spec.Command) == 0 {
-			continue
-		}
-		if bin, err := lookPath(spec.Command[0]); err == nil && bin != "" {
+		if bin, ok := resolveBinary(spec, lookPath); ok {
 			return spec, bin, true
 		}
 	}
@@ -140,20 +145,10 @@ func DetectAll(root string) []ServerStatus {
 
 // DetectAllWithLookup is the testable variant of DetectAll.
 func DetectAllWithLookup(root string, lookPath func(string) (string, error), stateDir string) []ServerStatus {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
 	specs := DefaultRegistry()
 	out := make([]ServerStatus, 0, len(specs))
 	for _, spec := range specs {
-		var bin string
-		installed := false
-		if len(spec.Command) > 0 {
-			if resolved, err := lookPath(spec.Command[0]); err == nil && resolved != "" {
-				bin = resolved
-				installed = true
-			}
-		}
+		bin, installed := resolveBinary(spec, lookPath)
 		var sock string
 		var running bool
 		if root != "" {
@@ -181,17 +176,9 @@ func DetectWorkspaceServers(root string) []ServerSpec {
 
 // DetectWorkspaceServersWithLookup is the testable variant of DetectWorkspaceServers.
 func DetectWorkspaceServersWithLookup(root string, lookPath func(string) (string, error)) []ServerSpec {
-	if lookPath == nil {
-		lookPath = exec.LookPath
-	}
-	var matched []ServerSpec
-	var fallback []ServerSpec
+	var matched, fallback []ServerSpec
 	for _, spec := range DefaultRegistry() {
-		if len(spec.Command) == 0 {
-			continue
-		}
-		bin, err := lookPath(spec.Command[0])
-		if err != nil || bin == "" {
+		if _, ok := resolveBinary(spec, lookPath); !ok {
 			continue
 		}
 		if hasAnyRootMarker(root, spec.RootMarkers) {
