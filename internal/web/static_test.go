@@ -197,7 +197,7 @@ func TestStaticIndexHTMLCSPCompliance(t *testing.T) {
 		if body != "" {
 			t.Errorf("index.html contains inline <script> body: %q", body)
 		}
-		if !strings.Contains(attrs, `src="./app.js"`) && !strings.Contains(attrs, `src="./mermaid.js"`) {
+		if !strings.Contains(attrs, `src="./app.js"`) && !strings.Contains(attrs, `src="./kanban.js"`) && !strings.Contains(attrs, `src="./mermaid.js"`) {
 			t.Errorf("unexpected <script> attributes: %q", attrs)
 		}
 	}

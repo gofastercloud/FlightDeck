@@ -1646,7 +1646,7 @@
 
   function setActiveTab(tab) {
     state.activeTab = tab;
-    if (tab !== 'stats' && tab !== 'governance') {
+    if (tab !== 'stats' && tab !== 'governance' && tab !== 'kanban') {
       state.lastNonStatsTab = tab;
     }
     if (tab !== 'chat') {
@@ -1666,6 +1666,11 @@
       dom.desktopGovernanceToggle.classList.toggle('is-active', isGov);
       dom.desktopGovernanceToggle.setAttribute('aria-pressed', String(isGov));
     }
+    if (dom.desktopKanbanToggle) {
+      const isKanban = tab === 'kanban';
+      dom.desktopKanbanToggle.classList.toggle('is-active', isKanban);
+      dom.desktopKanbanToggle.setAttribute('aria-pressed', String(isKanban));
+    }
     if (tab === 'browse') {
       setDetailMode('browse');
     } else if (tab === 'chat') {
@@ -1674,6 +1679,8 @@
       fetchStats();
     } else if (tab === 'governance') {
       fetchGovernance();
+    } else if (tab === 'kanban' && typeof window.bsqKanbanActivate === 'function') {
+      window.bsqKanbanActivate();
     }
   }
 
@@ -2262,6 +2269,9 @@
           renderFleet();
           syncSessionPicker();
         }
+        if (typeof window.bsqKanbanOnFleetTick === 'function') {
+          window.bsqKanbanOnFleetTick(data);
+        }
       } catch (_err) {}
     });
 
@@ -2318,6 +2328,9 @@
           const key = mq.session || 'default';
           state.mqBySession.set(key, mq);
           renderMergeQueueStrip();
+          if (typeof window.bsqKanbanOnFleetTick === 'function') {
+            window.bsqKanbanOnFleetTick(mq);
+          }
         }
       } catch (_err) {}
     });
@@ -2685,6 +2698,15 @@
         }
       });
     }
+    if (dom.desktopKanbanToggle) {
+      dom.desktopKanbanToggle.addEventListener('click', () => {
+        if (state.activeTab === 'kanban') {
+          setActiveTab(state.lastNonStatsTab || 'inbox');
+        } else {
+          setActiveTab('kanban');
+        }
+      });
+    }
     if (dom.govRefreshBtn) {
       dom.govRefreshBtn.addEventListener('click', fetchGovernance);
     }
@@ -2918,6 +2940,7 @@
     dom.chatInput = document.getElementById('chat-input');
     dom.chatSendBtn = document.getElementById('chat-send-btn');
     dom.navButtons = Array.from(document.querySelectorAll('.nav-btn'));
+    dom.desktopKanbanToggle = document.getElementById('desktop-kanban-toggle');
     dom.desktopGovernanceToggle = document.getElementById('desktop-governance-toggle');
     dom.desktopStatsToggle = document.getElementById('desktop-stats-toggle');
     dom.govCount = document.getElementById('gov-count');
