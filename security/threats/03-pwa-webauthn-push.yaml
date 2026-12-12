@@ -50,19 +50,27 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
+      - internal/web/webauthn.go:286-300
       - internal/web/webauthn.go:352-391
       - internal/web/webauthn.go:396-502
+      - internal/cli/web_daemon.go:38-76
+      - internal/bsq/config.go:403-415
     description: >
       High-risk actions (such as PR merges or destructive commands) require
       biometric step-up. An attacker capturing an assertion could attempt to
-      replay it across approvals, actions, or head commits, or use a cloned
-      credential.
+      replay it across approvals, actions, or head commits, use a cloned
+      credential, or silently downgrade biometric enforcement across daemon
+      restarts.
     mitigation: >
-      WebAuthnGate.VerifyAssertion atomically consumes a single-use nonce before
+      WebAuthnGate.BeginRegistration requests ResidentKey "preferred" for
+      platform passkey discoverability (internal/web/webauthn.go:286-300), and
+      VerifyAssertion atomically consumes a single-use nonce before
       cryptographic checks, binds the challenge to (nonce, approvalID, action,
       headSHA) via computeStepUpChallenge, validates origin and RP ID hash,
       verifies the P-256 ECDSA signature, and rejects sign_count regressions
       under an exclusive flock (internal/web/webauthn.go:396-502).
+      WebDaemonSpec / PrintDaemonWithBiometric persist --biometric mode across
+      service restarts (internal/cli/web_daemon.go:38-76, internal/bsq/config.go:403-415).
     residual_risk: Low
 
   - id: TM-WEB-003
@@ -81,19 +89,27 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/web/approvals.go:438-473
-      - internal/web/approvals.go:807-817
+      - internal/web/approvals.go:345-380
+      - internal/web/approvals.go:447-515
+      - internal/web/approvals.go:807-825
+      - internal/web/approval_summary.go:60-126
+      - internal/rexosc/status.go:116-145
     description: >
-      An agent could emit ANSI escape sequences to disguise a dangerous command
-      in the PWA approval card, or advance terminal state between notification
-      and operator tap so the approval applies to a different prompt or commit.
+      An agent could emit ANSI/OSC escape sequences to disguise a dangerous command
+      or trigger false-positive approval prompts in the PWA card, or advance
+      terminal state between notification and operator tap so the approval
+      applies to a different prompt or commit.
     mitigation: >
-      SanitiseExcerpt strips ANSI CSI/OSC/ESC sequences and redacts PEM keys,
-      Bearer tokens, and API keys before display
-      (internal/web/approvals.go:807-817). ApprovalEngine.Resolve re-queries live
-      Rex state and rejects resolution with ErrConflict if the block is no longer
-      blocked, StateSeq changed, or HeadSHA drifted
-      (internal/web/approvals.go:438-473).
+      SanitiseExcerpt and rexosc.SanitiseSingleLine strip ANSI CSI/OSC/ESC
+      sequences and redact PEM keys, Bearer tokens, and API keys before display
+      (internal/web/approvals.go:807-825, internal/rexosc/status.go:116-145).
+      isExcludedRexOSCItem filters non-actionable rex_osc false positives
+      (internal/web/approvals.go:345-380, 895), SummariseApproval and
+      FormatPushNotification render intent-first summaries without raw LLM/PTY
+      dumps (internal/web/approval_summary.go:60-126), and ApprovalEngine.Resolve
+      re-queries live Rex state and rejects resolution with ErrConflict if the
+      block is no longer blocked, StateSeq changed, or HeadSHA drifted
+      (internal/web/approvals.go:447-515).
     residual_risk: Low
 
   - id: TM-WEB-004
@@ -122,7 +138,7 @@ threats:
       ValidateDocPath rejects null bytes, backslashes, leading slashes, and
       dot-segments, enforces isDeniedBrowseCredentialPath (.env*, .pem, .key,
       .ssh, .aws, .gnupg, .config/gh/hosts.yml, .netrc), and restricts reads to
-      a strict whitelist (root *.md, docs/**/*.md, .bsq|.flightdeck contracts
+      a strict whitelist (root *.md, docs/**/*.md, .bsq contracts
       and verdicts) at internal/web/browse.go:71-83. LocalDocBackend verifies
       canonical symlink containment with isWithinResolvedRoot
       (internal/web/browse.go:287-293).

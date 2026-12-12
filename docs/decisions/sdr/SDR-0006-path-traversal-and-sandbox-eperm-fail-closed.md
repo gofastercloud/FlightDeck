@@ -30,11 +30,11 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/session/down.go:112-155"
+  - "internal/session/down.go:66-155"
   - "internal/session/down.go:310-335"
-  - "internal/fleet/fleet_wake.go:64-85"
+  - "internal/fleet/fleet_wake.go:84-96"
   - "internal/bsq/config.go:835-845"
-  - "internal/fleet/fleet.go:630-645"
+  - "internal/fleet/fleet.go:377-402"
   - "internal/web/browse.go:71-83"
   - "internal/web/browse.go:287-293"
   - "PR #241, PR #242, PR #248"
@@ -50,9 +50,9 @@ BorderSquirrel manages transient state files, wake-debounce markers, session met
 
 Apply strict input path containment across state-file handlers and fail closed on local permission denials:
 
-1. **Shutdown and wake-debounce path guards:** `validateDownSessionName` (`internal/session/down.go:310-335`) rejects empty names, path separators (`/`, `\`), `.`, and `..` before computing transient state paths to delete, and `fleetWakeDebouncePath` (`internal/fleet/fleet_wake.go:64-85`) enforces `ValidateProjectName` and rejects `..` or path separators in session names prior to writing debounce JSON.
+1. **Shutdown and wake-debounce path guards:** `validateDownSessionName` (`internal/session/down.go:310-335`) rejects empty names, path separators (`/`, `\`), `.`, and `..` before computing transient state paths to delete, and `fleetWakeDebouncePath` (`internal/fleet/fleet_wake.go:84-96`) enforces `ValidateProjectName` and rejects `..` or path separators in session names prior to writing debounce JSON.
 2. **PWA document browse containment:** `ValidateDocPath` (`internal/web/browse.go:71-83`) blocks traversal, null bytes, and credential paths (`.env*`, `.pem`, `.key`, `.ssh`, `.aws`, `.gnupg`, `.netrc`), while `isWithinResolvedRoot` (`internal/web/browse.go:287-293`) enforces canonical symlink containment.
-3. **Fail-closed `EPERM`/`EACCES` semantics:** `IsPermissionError` (`internal/bsq/config.go:835-845`) detects OS/syscall and wrapped subprocess permission failures; `FleetReport.LocalError` (`internal/fleet/fleet.go:630-645`) and `RunDown` (`internal/session/down.go:135-155`) surface these explicitly rather than reporting an empty or offline fleet.
+3. **Fail-closed `EPERM`/`EACCES` semantics:** `IsPermissionError` (`internal/bsq/config.go:835-845`) detects OS/syscall and wrapped subprocess permission failures; `FleetReport.LocalError` (`internal/fleet/fleet.go:382-390`) and `RunDown` (`internal/session/down.go:66-155`) surface these explicitly rather than reporting an empty or offline fleet.
 
 ## Consequences
 

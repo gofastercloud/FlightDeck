@@ -12,8 +12,8 @@ flowchart LR
   subgraph tb_web_console["Trust Boundary: bsq Web Console (internal/web & internal/webpush)"]
     proc_hardening("HardeningMiddleware (Host/Origin/CSP/JSON)")
     proc_auth("AuthMiddleware (Noop / TailscaleWhoIsAuth)")
-    proc_webauthn("WebAuthnGate (P-256 Step-Up & Replay Nonce)")
-    proc_approvals("ApprovalEngine (TOCTOU SHA/Seq Checks & Secret Redaction)")
+    proc_webauthn("WebAuthnGate (P-256 Step-Up, ResidentKey & Replay Nonce)")
+    proc_approvals("ApprovalEngine (Intent Summary, rex_osc Filter, TOCTOU SHA/Seq & Redaction)")
     proc_browse("DocBackend (Whitelist & Credential Denylist)")
     proc_push("webpush.Sender (VAPID JWT & RFC 8291 ECE)")
     db_webauthn[("WebAuthn Creds (0600 webauthn_creds.json)")]

@@ -4,12 +4,11 @@ flowchart LR
     ext_pwa(["Tailscale PWA Browser"])
   end
 
-  subgraph tb_local_host["Trust Boundary: Local / Hobby-Pi Host (BorderSquirrel Control Plane)"]
+  subgraph tb_local_host["Trust Boundary: Local / Remote Host (BorderSquirrel Control Plane)"]
     proc_web("Web Console Server (internal/web)")
-    proc_fd("FlightDeck Orchestrator & Hooks (internal/bsq)")
-    proc_rt("Headless PTY / Rex Runtime (internal/runtime)")
-    proc_acp("ACP Client & Policy Bridge (internal/acp)")
-    db_ledger[("CRC32C Run Ledger (.flightdeck/ledger.jsonl)")]
+    proc_bsq("BorderSquirrel Orchestrator & Hooks (internal/hook, internal/session, internal/fleet)")
+    proc_rex("Rex Session & Pane Runtime (internal/bsq/rexclient.go)")
+    db_ledger[("CRC32C Run Ledger (.bsq/ledger.jsonl)")]
     db_grantkey[("HMAC Grant Key (0600 grant.key)")]
     db_secrets[("Tmpfs Secrets Env (0600 secrets/*.env)")]
   end
@@ -29,17 +28,16 @@ flowchart LR
     ext_push(["Web Push Services (APNs / FCM / Mozilla)"])
   end
 
-  ext_cli -->|"F01: Local TTY / OS User Auth / Plaintext"| proc_fd
+  ext_cli -->|"F01: Local TTY / OS User Auth / Plaintext"| proc_bsq
   ext_pwa -->|"F02: HTTPS / Tailscale Serve Identity + WebAuthn Step-Up / TLS 1.3"| proc_web
   ext_reverse_proxy -->|"F03: HTTPS / X-BSQ-Principal + 0600 Tmpfs Mount / TLS 1.3"| proc_web
-  proc_web -->|"F04: In-Process Go Call / Principal Context / Local Memory"| proc_rt
-  proc_fd -->|"F05: JSON-RPC over stdio / Grant Policy Bridge / Plaintext Pipe"| proc_acp
-  proc_fd -->|"F06: PTY Master-Slave or Rex CLI / OS User Auth / Plaintext"| proc_rt
-  proc_acp -->|"F07: stdio JSON-RPC / Signed WorktreeGrant + PreToolUse Hook / Plaintext Pipe"| agent_worker
-  proc_fd -->|"F08: File I/O + flock / 0600 Grant Key HMAC-SHA256 / Plaintext"| db_grant
-  proc_fd -->|"F09: File I/O + O_NOFOLLOW / 0600 File Mode Check / Plaintext"| db_secrets
-  proc_fd -->|"F10: Append-Only File I/O + flock / CRC32C Checksum / Plaintext"| db_ledger
-  proc_fd -->|"F11: File I/O / 0600 Key Read / Plaintext"| db_grantkey
-  proc_fd -->|"F12: HTTPS / GitHub App RS256 JWT -> Installation Token / TLS 1.2+"| ext_gh
-  agent_worker -->|"F13: HTTPS / Provider API Key or OAuth / TLS 1.2+"| ext_llm
-  proc_web -->|"F14: HTTPS / VAPID ES256 JWT + RFC 8291 ECE / TLS 1.2+"| ext_push
+  proc_web -->|"F04: Rex CLI / OS User Auth + StateSeq & HeadSHA Check / Plaintext"| proc_rex
+  proc_bsq -->|"F05: Rex CLI / OS User Auth + OSC 7501 Sanitised Status / Plaintext"| proc_rex
+  proc_rex -->|"F06: PTY Master-Slave / Signed WorktreeGrant + PreToolUse Hook / Local Process"| agent_worker
+  proc_bsq -->|"F07: File I/O + flock / 0600 Grant Key HMAC-SHA256 / Plaintext"| db_grant
+  proc_bsq -->|"F08: File I/O + O_NOFOLLOW / 0600 File Mode Check / Plaintext"| db_secrets
+  proc_bsq -->|"F09: Append-Only File I/O + flock / CRC32C Checksum / Plaintext"| db_ledger
+  proc_bsq -->|"F10: File I/O / 0600 Key Read / Plaintext"| db_grantkey
+  proc_bsq -->|"F11: HTTPS / GitHub App RS256 JWT -> Installation Token / TLS 1.2+"| ext_gh
+  agent_worker -->|"F12: HTTPS / Provider API Key or OAuth / TLS 1.2+"| ext_llm
+  proc_web -->|"F13: HTTPS / VAPID ES256 JWT + RFC 8291 ECE / TLS 1.2+"| ext_push
