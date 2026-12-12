@@ -2,7 +2,7 @@ flowchart LR
   cos["Chief of Staff (CoS Pane)"]
   cto["CTO Worker (Architecture & Merge)"]
   builder["Builder Worker (workspace: share)"]
-  grant["PreToolUse Grant Gate (internal/policy/policy.go)"]
+  grant["PreToolUse Grant & SemVer Gate (internal/policy/policy.go)"]
   critic["Zero-Context Critic (internal/gate/critic.go)"]
   mq["Bisecting Merge Queue (internal/gate/mq.go)"]
   gh["GitHub PR (--match-head-commit)"]
@@ -12,6 +12,6 @@ flowchart LR
   builder -->|"Every Tool Call"| grant
   grant -->|"Allow / Fail-Closed Deny"| builder
   builder -->|"Push Feature Branch & Open PR"| gh
-  cto -->|"bsq verify-and-land"| critic
+  cto -->|"bsq review land"| critic
   critic -->|"PASS or BLOCKING Bounce"| mq
   mq -->|"git merge-tree & Bisect Checks"| gh

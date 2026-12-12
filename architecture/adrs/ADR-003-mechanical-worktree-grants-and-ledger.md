@@ -9,7 +9,7 @@ Prompt-level instructions telling agents not to edit unowned files, merge PRs, o
 ## Decision
 BorderSquirrel replaces trust-based prompt guardrails with mechanical in-process enforcement and crash-durable state:
 - **Signed `WorktreeGrant` (`internal/policy/grant.go:41-55`):** Host-issued JSON manifest binding `Role`, `TaskID`, `AgentID`, canonical `WorktreeRoot` (`filepath.EvalSymlinks`), `AllowedGlobs`, `DeniedGlobs`, and `ExpiresAt` with an HMAC-SHA256 `Signature`.
-- **In-Process `PreToolUse` Gate (`internal/policy/policy.go:34-60`):** Normalises tool invocations across `agy` and `claude` into `ToolAction` (`ActionFileRead`, `ActionFileWrite`, `ActionShellExec`, `ActionSwarmSpawn`) and evaluates `PolicyRequest` fail-closed.
+- **In-Process `PreToolUse` Gate (`internal/policy/policy.go:34-60`, `internal/policy/semver_guard.go:245-305`):** Normalises tool invocations across `agy` and `claude` into `ToolAction` (`ActionFileRead`, `ActionFileWrite`, `ActionShellExec`, `ActionSwarmSpawn`) and evaluates `PolicyRequest` plus SemVer release monotonicity (`internal/semver/semver.go:1-60`) fail-closed.
 - **Append-Only Run Ledger (`internal/ledger/store.go:18-35`):** Persists events to `.bsq/ledger.jsonl` under kernel `flock(2)` serialisation, `crc32` integrity, torn-final-line repair on `Open`, and periodic snapshot compaction.
 - **Port Leases & PGID Reaping (`internal/session/ports.go:27-37`, `internal/session/reaper_unix.go:28-45`):** Allocates contiguous loopback port blocks per worktree and reaps entire process groups (`PGID`) on teardown.
 

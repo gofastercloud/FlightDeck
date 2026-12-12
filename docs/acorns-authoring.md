@@ -98,11 +98,11 @@ BorderSquirrel resolves each role's model in strict **4-tier precedence**:
 3. **Acorn manifest `models.<role>`** (Tier 3)
 4. **Global environment defaults** (`BSQ_*_MODEL`) followed by backend defaults (`DefaultModelsForBackend`)
 
-**Backend gating:** Tier 3 Agy Gemini defaults (such as `gemini-4-neon-high` or `Gemini 4 Neon (Medium)`) are applied only when `--backend` is `agy` (or unset). When running `--backend claude` or `--backend acp`, Agy Gemini Acorn defaults are skipped so they never override the active backend's Tier 4 defaults, while Tier 1 CLI flags and Tier 2 `bsq.env` / roster overrides continue to apply.
+**Backend gating:** Tier 3 Agy Gemini defaults (such as `gemini-4-neon-high` or `Gemini 4 Neon (Medium)`) are applied only when `--backend` is `agy` (or unset). When running `--backend claude`, Agy Gemini Acorn defaults are skipped so they never override the active backend's Tier 4 defaults, while Tier 1 CLI flags and Tier 2 `bsq.env` / roster overrides continue to apply.
 
 ### Declarative Governance Backfill (`backfill`)
 
-An optional `backfill` block configures `bsq backfill --acorn <name>` with `description`, `artifacts`, `inputs`, `provenance`, `guardrails`, and a required non-empty `prompt`. Backfilled drafts must never clobber existing accepted documents and must carry `status: proposed`, `source: backfill`, `inferred: true`, `confidence`, and non-empty `evidence` anchors.
+An optional `backfill` block configures `bsq acorn backfill --acorn <name>` with `description`, `artifacts`, `inputs`, `provenance`, `guardrails`, and a required non-empty `prompt`. Backfilled drafts must never clobber existing accepted documents and must carry `status: proposed`, `source: backfill`, `inferred: true`, `confidence`, and non-empty `evidence` anchors.
 
 ## 3-Tier Resolution & Monotonic Precedence
 
@@ -128,7 +128,7 @@ Every third-party Acorn is verified **before** installation into `~/.config/bsq/
 Initialise repository-level coding and publishing standards alongside your cartridge:
 
 ```sh
-bsq standards init
+bsq acorn standards init
 ```
 
 Standards compose monotonically with your Acorn's `critic-rubric.md` and `personas/` without duplicating rules.
@@ -146,7 +146,7 @@ bsq acorn check technical-writer .
 bsq acorn check visual-reviewer . [--url http://127.0.0.1:4173] [--skip-playwright]
 
 # Run the headless Playwright desktop (1440x900) & mobile (390x844) UI/UX gate on a PR
-bsq verify-and-land <PR#> --visual
+bsq review land <PR#> --visual
 
 # Launch a session with the cartridge active
 bsq up --acorn my-acorn

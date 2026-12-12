@@ -38,7 +38,7 @@ BorderSquirrel MUST mint short-lived, role-scoped GitHub App installation tokens
 
 ## Functional Capabilities
 
-1. **Role-Scoped GitHub App Auth & Credential Helper (`internal/gh/gh_app.go:26-55`, `internal/gh/gh_exec.go:16-60`, `internal/gh/setup.go`):**
+1. **Role-Scoped GitHub App Auth & Credential Helper (`internal/gh/gh_app.go:26-55`, `internal/gh/gh_exec.go:16-60`, `internal/gh/setup.go:37-79`):**
    - `bsq gh setup` provides a guided loopback GitHub App Manifest flow (CSRF-checked, `0600` key/env persistence in `ResolveGHAppConfigDir`, zero secret echoing) as the primary auth setup path, with `--verify` to auto-discover installation IDs.
    - `GHAppTokenSource` signs RS256 JWTs using a host-scoped `0600` RSA private key (never stored inside a repo or passed via `rex --env`) and mints 1-hour installation tokens scoped to the active role and target repositories.
    - `bsq gh` and `bsq git-credential` inject the minted token transparently and fall back to local `gh` credentials when no GitHub App is configured.
@@ -51,5 +51,5 @@ BorderSquirrel MUST mint short-lived, role-scoped GitHub App installation tokens
 ## Acceptance Criteria
 
 - When GitHub App configuration is absent, `bsq gh` falls back transparently to local `gh` auth; when partially configured or when key permissions exceed `0600`, it fails closed with an actionable diagnostic.
-- Repeated `bsq prs`, `bsq watch`, and `bsq stats` reads reuse fresh cached entries within `60s` and issue conditional `If-None-Match` requests thereafter.
+- Repeated `bsq prs`, `bsq fleet watch`, and `bsq report stats` reads reuse fresh cached entries within `60s` and issue conditional `If-None-Match` requests thereafter.
 - Rate-limit exhaustion halts further outbound polling until reset rather than hammering the GitHub API.

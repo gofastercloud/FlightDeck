@@ -1,14 +1,14 @@
 sequenceDiagram
-  participant Agent as "Agent / ACP Backend"
+  participant Agent as "Agent (agy / claude)"
   participant Gate as "Policy & Approval Engine"
   participant Ledger as "Run Ledger (flock + fsync)"
   participant Web as "bsq web (SSE + WebAuthn)"
   participant Push as "WebPush Sender (RFC 8030)"
   participant Phone as "Operator PWA (Face ID)"
 
-  Agent->>Gate: "Tool escalation / OSC 7501 blocked"
+  Agent->>Gate: "PreToolUse IPC / Escalation / OSC 7501"
   Gate->>Ledger: "Append PendingApproval event"
-  Ledger-->>Web: "Reconcile snapshot & emit SSE event"
+  Ledger-->>Web: "Reconcile snapshot, summarise intent & emit SSE"
   Web->>Push: "Send VAPID + ECE encrypted alert"
   Push-->>Phone: "Display notification with deep link"
   Phone->>Web: "POST /api/approvals/{id}/resolve + WebAuthn assertion"

@@ -28,7 +28,7 @@ evidence:
 
 ## Requirement Statement
 
-BorderSquirrel MUST conserve GitHub REST API quota across concurrent panes and processes (`bsq prs`, `bsq watch`, `bsq stats`, `bsq web`) using a shared on-disk ETag cache, conditional `If-None-Match` requests, proactive low-quota backoff, and jittered polling intervals.
+BorderSquirrel MUST conserve GitHub REST API quota across concurrent panes and processes (`bsq prs`, `bsq fleet watch`, `bsq report stats`, `bsq web`) using a shared on-disk ETag cache, conditional `If-None-Match` requests, proactive low-quota backoff, and jittered polling intervals.
 
 ## Measurable Targets
 

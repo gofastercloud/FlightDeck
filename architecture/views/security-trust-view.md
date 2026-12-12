@@ -15,14 +15,14 @@ This viewpoint maps BorderSquirrel's SABSA security attributes, explicit trust b
 ## 2. Explicit Trust Boundaries
 
 1. **TB-1 — Untrusted Repo / Prompt Content → Agent Runtime (`TM-ACP-001`..`TM-ACP-003`):**
-   - Untrusted repository files and external PR diffs enter agent context windows.
-   - **Control:** `PreToolUse` hooks evaluate all tool actions in-process via `EvaluatePolicy` (`internal/policy/policy.go:35-60`), and Critics run in read-only plan mode (`internal/gate/critic.go:30-45`) with disallowed write tools.
+   - Untrusted repository files and external PR diffs enter `agy` and `claude` agent context windows.
+   - **Control:** `PreToolUse` hooks evaluate all tool actions and release tags in-process via `EvaluatePolicy` (`internal/policy/policy.go:35-60`) and `EvaluateSemVerGuard` (`internal/policy/semver_guard.go:289-305`), and Critics run in read-only plan mode (`internal/gate/critic.go:30-45`) with disallowed write tools.
 2. **TB-2 — Agent Process → Host Filesystem & GitHub (`TM-GOV-001`..`TM-GOV-004`):**
    - `agy` and `claude` builders invoke tools under `PreToolUse` hooks.
    - **Control:** `WorktreeGrant` HMAC-SHA256 signatures prevent role spoofing; `MergeQueue` enforces `HeadSHA` parity with `--match-head-commit` (`internal/gate/mq.go:38-45`) and zero-context Critic verification (`internal/gate/critic.go:30-45`).
 3. **TB-3 — Tailnet / Loopback Browser → `bsq web` (`TM-WEB-001`..`TM-WEB-005`, `TM-HCP-001`, `TM-HCP-003`):**
    - Mobile PWA traffic arrives over loopback (`127.0.0.1:19501`) or Tailscale Serve HTTPS.
-   - **Control:** `ErrNonLoopbackBind` blocks accidental wildcard exposure (`internal/web/server.go:32`); `TailscaleHeaderIdentity` extracts `Tailscale-User-Login` (`internal/web/middleware.go:29-47`); Host/Origin middleware blocks DNS rebinding and CSRF; `WebAuthn` enforces ES256 `UP | UV` flags (`internal/web/webauthn.go:32-34`); `bsq doctor` flags public Tailscale Funnel with noop auth (`security/README.md:47`).
+   - **Control:** `ErrNonLoopbackBind` blocks accidental wildcard exposure (`internal/web/server.go:32`); `TailscaleHeaderIdentity` extracts `Tailscale-User-Login` (`internal/web/middleware.go:29-47`); Host/Origin middleware blocks DNS rebinding and CSRF; `WebAuthn` enforces ES256 `UP | UV` flags (`internal/web/webauthn.go:32-34`) with `ResidentKey: "preferred"` (`internal/web/webauthn.go:295`); `bsq doctor` flags public Tailscale Funnel with noop auth (`security/README.md:47`).
 4. **TB-4 — External Packs & Remote Rex Hosts (`TM-EXT-001`..`TM-EXT-003`):**
    - `--org-pack` policies, GitHub App tokens, and remote Rex RPC (`hobby-pi`).
    - **Control:** `OrgPackPolicy` enforces monotonic `ForbiddenGlobs` and `RequiredChecks` (`internal/policy/org_pack.go:23-45`) with symlink-escape rejection and `64 KiB` layer caps (`internal/standards/loader.go:13-14`).

@@ -22,8 +22,10 @@ evidence:
   - "internal/ledger/store.go:16-50"
   - "internal/session/briefing.go:1-50"
   - "internal/session/reset.go:1-50"
+  - "internal/fleet/rollout_resume.go:19-53"
   - "PR #189"
   - "PR #232"
+  - "PR #361"
 ---
 
 # NFR-002: Crash-Durable Run Ledger and Bounded Recovery Briefing
@@ -40,7 +42,7 @@ BorderSquirrel MUST persist all operational state transitions, approvals, and cl
 | Cross-process concurrency | Serialised via kernel `flock(2)` + in-process `sync.Mutex` | `internal/ledger/store.go:24-35` |
 | Crash recovery | Torn final JSONL line automatically truncated and reported via `RepairReport` on `Open` | `internal/ledger/store.go:16-50` |
 | Compaction | Automatic snapshot compaction every `CompactEvery` events | `internal/ledger/store.go:16-50` |
-| Recovery briefing size | `<4k` tokens injected on `bsq reset` for clean post-reset auto-resume | `internal/session/briefing.go:1-50`, `internal/session/reset.go:1-50` |
+| Recovery briefing size | `<4k` tokens injected on `bsq reset` or `bsq fleet rollout` for clean auto-resume | `internal/session/briefing.go:1-50`, `internal/session/reset.go:1-50`, `internal/fleet/rollout_resume.go:19-53` |
 
 ## Failure Boundary & Trade-Offs
 

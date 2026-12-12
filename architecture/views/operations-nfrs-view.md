@@ -27,6 +27,6 @@ This viewpoint defines the **Technology / Deployment** topology, measurable NFR 
 
 ## 3. Rollback and Recovery
 
-- **Process Crash Recovery:** Restarting `bsq` or running `bsq reset` reconciles `.bsq/ledger.jsonl` against its latest snapshot (`internal/ledger/store.go:32-35`) and injects a compact recovery briefing.
-- **Merge Queue Recovery:** Interrupted `verify-and-land` or `mq` batches resume from persisted `MQStore` (`internal/gate/mq.go:58-60`), using `--match-head-commit` to prevent landing stale PR heads.
-- **Local Pre-Push Verification:** Full test and Acorn verification gates (`go run ./cmd/bsq acorn check software-architect .`, `go test -race -count=1 ./internal/acorn/...`) execute locally before push, keeping `.github/workflows/ci.yml` lightweight and fast.
+- **Process Crash & Post-Rollout Recovery:** Restarting `bsq` or running `bsq reset` reconciles `.bsq/ledger.jsonl` against its latest snapshot (`internal/ledger/store.go:32-35`) and injects a compact `<4k`-token recovery briefing; `bsq fleet rollout` captures a `RolloutResumeCapsule` (`internal/fleet/rollout_resume.go:19-53`) for prompt-ready auto-resume and PM-mode relaunch.
+- **Merge Queue Recovery:** Interrupted `bsq review land` or `bsq review mq` (compat aliases `verify-and-land` / `mq`) batches resume from persisted `MQStore` (`internal/gate/mq.go:58-60`), using `--match-head-commit` to prevent landing stale PR heads.
+- **Local Pre-Push Verification:** Full test and Acorn verification gates (`go run ./cmd/bsq acorn check architect .`, `go test -race -count=1 ./internal/acorn/...`) execute locally before push, keeping `.github/workflows/ci.yml` lightweight and fast.

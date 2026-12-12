@@ -9,7 +9,7 @@ flowchart LR
 
   subgraph sb_exec["Local & Remote Execution"]
     rex["Rex Fleet (Local Mac & hobby-pi ARM64)"]
-    backends["Coding Backends (agy / claude / ACP v1)"]
+    backends["Coding Backends (agy / claude)"]
   end
 
   github["GitHub API & Repositories (PRs / Issues / CI)"]
@@ -18,8 +18,8 @@ flowchart LR
   operator -->|"CLI / Rex Panes"| bsq
   mobile -->|"HTTPS + WebAuthn ES256"| tailnet
   tailnet -->|"Loopback + Identity Headers"| bsq
-  bsq -->|"Rex RPC / Linux PTY"| rex
-  bsq -->|"stdio JSON-RPC / PreToolUse Hooks"| backends
+  bsq -->|"Rex RPC / Pane Control"| rex
+  bsq -->|"PreToolUse / Stop Hooks"| backends
   bsq -->|"gh CLI / GitHub App JWT"| github
   bsq -->|"VAPID + ECE AES-128-GCM"| pushrelay
   pushrelay -->|"Push Notification"| mobile
