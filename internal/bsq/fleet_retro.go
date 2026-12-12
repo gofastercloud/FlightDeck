@@ -182,24 +182,6 @@ func ParseRetroStream(r io.Reader) (RetroReport, error) {
 	return report, nil
 }
 
-// isCTOName reports whether name matches ^cto(-\d+)?$ (case-insensitive).
-func isCTOName(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "cto" {
-		return true
-	}
-	suffix, ok := strings.CutPrefix(lower, "cto-")
-	if !ok || suffix == "" {
-		return false
-	}
-	for i := 0; i < len(suffix); i++ {
-		if suffix[i] < '0' || suffix[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
 // FleetRetroOptions configures CollectFleetRetro.
 type FleetRetroOptions struct {
 	Project      string

@@ -221,12 +221,6 @@ func ReleaseArchiveName(tagName, goos, goarch string) (string, error) {
 	return releaseArchiveNameWithPrefix("bsq", tagName, goos, goarch)
 }
 
-// LegacyReleaseArchiveName returns the legacy flightdeck GoReleaser archive
-// filename for releases published before the bsq binary rename.
-func LegacyReleaseArchiveName(tagName, goos, goarch string) (string, error) {
-	return releaseArchiveNameWithPrefix("flightdeck", tagName, goos, goarch)
-}
-
 func releaseArchiveNameWithPrefix(prefix, tagName, goos, goarch string) (string, error) {
 	switch goos {
 	case "darwin", "linux":
@@ -345,29 +339,17 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if err != nil {
 		return err
 	}
-	legacyArchiveName, err := LegacyReleaseArchiveName(release.TagName, goos, goarch)
-	if err != nil {
-		return err
-	}
-	var primaryURL, legacyURL, checksumsURL string
+	var archiveURL, checksumsURL string
 	for _, a := range release.Assets {
 		switch a.Name {
 		case archiveName:
-			primaryURL = a.BrowserDownloadURL
-		case legacyArchiveName:
-			legacyURL = a.BrowserDownloadURL
+			archiveURL = a.BrowserDownloadURL
 		case "checksums.txt":
 			checksumsURL = a.BrowserDownloadURL
 		}
 	}
-	archiveURL := primaryURL
 	selectedArchive := archiveName
 	selectedBinary := "bsq"
-	if archiveURL == "" && legacyURL != "" {
-		archiveURL = legacyURL
-		selectedArchive = legacyArchiveName
-		selectedBinary = "flightdeck"
-	}
 	if archiveURL == "" {
 		return fmt.Errorf("release %s does not contain asset %q", release.TagName, archiveName)
 	}
@@ -399,12 +381,6 @@ func RunUpgrade(opts UpgradeOptions) error {
 	}
 
 	binBytes, err := extractBinaryFromTarGz(archiveData, selectedBinary, maxBinaryBytes)
-	if err != nil && selectedBinary != "flightdeck" {
-		if legacyBytes, legErr := extractBinaryFromTarGz(archiveData, "flightdeck", maxBinaryBytes); legErr == nil {
-			binBytes = legacyBytes
-			err = nil
-		}
-	}
 	if err != nil {
 		return fmt.Errorf("extract %s from %s: %w", selectedBinary, selectedArchive, err)
 	}
@@ -421,17 +397,8 @@ func RunUpgrade(opts UpgradeOptions) error {
 		exePath = resolved
 	}
 	targetBinPath := exePath
-	if filepath.Base(exePath) == "flightdeck" {
-		targetBinPath = filepath.Join(filepath.Dir(exePath), "bsq")
-	}
-
 	if err := atomicWriteExecutable(targetBinPath, binBytes); err != nil {
 		return fmt.Errorf("install upgraded binary to %s: %w", targetBinPath, err)
-	}
-	if filepath.Base(targetBinPath) == "bsq" {
-		if err := ensureSiblingSymlink(filepath.Dir(targetBinPath), "flightdeck", "bsq"); err != nil {
-			return fmt.Errorf("maintain flightdeck compatibility symlink: %w", err)
-		}
 	}
 
 	backend := resolveUpgradeBackend(opts.Backend, getenv, opts.LookPath)
@@ -560,33 +527,5 @@ func extractBinaryFromTarGz(archiveData []byte, targetName string, maxBytes int6
 }
 
 func atomicWriteExecutable(targetPath string, data []byte) error {
-	dir := filepath.Dir(targetPath)
-	tmpFile, err := os.CreateTemp(dir, ".bsq-upgrade-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Chmod(0o755); err != nil {
-		_ = tmpFile.Close()
-		return err
-	}
-	if err := tmpFile.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return WriteFileAtomic(targetPath, data, 0o755)
 }

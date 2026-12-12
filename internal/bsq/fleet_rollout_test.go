@@ -428,7 +428,7 @@ func TestFleetRolloutRemoteResolvesLiveSessionInsteadOfFallback(t *testing.T) {
 					return []byte(tc.lsJSON), nil
 				case slices.Contains(args, "run"):
 					script := args[len(args)-1]
-					if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+					if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 						return nil, nil
 					}
 					for i := 0; i+1 < len(args); i++ {

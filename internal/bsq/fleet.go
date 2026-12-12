@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,164 +20,6 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
 )
-
-var validProjectRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-
-// ValidateProjectName ensures a non-empty project tag contains only
-// [a-zA-Z0-9._-]+ (no spaces, slashes, or control characters).
-func ValidateProjectName(name string) error {
-	if name == "" {
-		return nil
-	}
-	if !validProjectRe.MatchString(name) {
-		return fmt.Errorf("invalid project name %q: must match [a-zA-Z0-9._-]+", name)
-	}
-	return nil
-}
-
-// ResolveProject resolves the project tag with precedence:
-// explicit flag -> BSQ_PROJECT env -> bsq.env / .bsq.env in workdir.
-// Empty values are allowed and return ("", nil); non-empty values are validated.
-func ResolveProject(explicit, workdir string, getenv func(string) string) (string, error) {
-	raw := strings.TrimSpace(explicit)
-	if raw == "" {
-		raw = LookupEnv(getenv, "BSQ_PROJECT")
-	}
-	if raw == "" {
-		dir := workdir
-		if dir == "" {
-			dir = "."
-		}
-		raw = ReadRepoEnvKey(dir, "BSQ_PROJECT")
-	}
-	if raw == "" {
-		return "", nil
-	}
-	if err := ValidateProjectName(raw); err != nil {
-		return "", err
-	}
-	return raw, nil
-}
-
-// SessionMeta stores local metadata for a FlightDeck Rex session so fleet
-// discovery and `flightdeck ls` can map sessions to projects, roles, and repos.
-type SessionMeta struct {
-	Session             string    `json:"session"`
-	ParentSession       string    `json:"parent_session,omitempty"`
-	WindowID            string    `json:"window_id,omitempty"`
-	WindowName          string    `json:"window_name,omitempty"`
-	OrchestratorBlockID string    `json:"orchestrator_block_id,omitempty"`
-	Project             string    `json:"project,omitempty"`
-	Role                string    `json:"role,omitempty"` // "orchestrator" or "pm"
-	Acorn               string    `json:"acorn,omitempty"`
-	Workspace           string    `json:"workspace,omitempty"`
-	Repos               []string  `json:"repos,omitempty"`
-	Backend             string    `json:"backend,omitempty"`
-	Yolo                bool      `json:"yolo,omitempty"`
-	CosModel            string    `json:"cos_model,omitempty"`
-	CtoModel            string    `json:"cto_model,omitempty"`
-	WorkerModel         string    `json:"worker_model,omitempty"`
-	MergePolicy         string    `json:"merge_policy,omitempty"`
-	MaxParallelBuilders int       `json:"max_parallel_builders,omitempty"`
-	BinaryVersion       string    `json:"binary_version,omitempty"`
-	UpdatedAt           time.Time `json:"updated_at"`
-}
-
-// SessionMetaDir returns the directory where per-session metadata JSON files
-// are persisted ($XDG_STATE_HOME/bsq/sessions or legacy $XDG_STATE_HOME/flightdeck/sessions).
-func SessionMetaDir() string {
-	return ResolveStateFile(nil, "sessions")
-}
-
-// WriteSessionMeta persists meta as <SessionMetaDir>/<session>.json.
-func WriteSessionMeta(meta SessionMeta) error {
-	return writeSessionMetaToDir(SessionMetaDir(), meta)
-}
-
-func writeSessionMetaToDir(dir string, meta SessionMeta) error {
-	session := strings.TrimSpace(meta.Session)
-	if session == "" {
-		return errors.New("session name is required")
-	}
-	if strings.ContainsAny(session, `/\`) || session == "." || session == ".." {
-		return fmt.Errorf("invalid session name %q for metadata file", session)
-	}
-	meta.Session = session
-	if meta.UpdatedAt.IsZero() {
-		meta.UpdatedAt = time.Now().UTC()
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(meta, "", "  ")
-	if err != nil {
-		return err
-	}
-	dst := filepath.Join(dir, session+".json")
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, dst)
-}
-
-// ReadSessionMetaDir reads all *.json session metadata files from dir,
-// returning a map keyed by session name. Missing directories or malformed files
-// are ignored gracefully.
-func ReadSessionMetaDir(dir string) map[string]SessionMeta {
-	out, err := ReadSessionMetaDirErr(dir)
-	if err != nil || out == nil {
-		return make(map[string]SessionMeta)
-	}
-	return out
-}
-
-// ReadSessionMetaDirErr reads all *.json session metadata files from dir,
-// returning a map keyed by session name. Missing directories (ENOENT) return an
-// empty map with nil error; permission or other directory-read errors are
-// returned explicitly.
-func ReadSessionMetaDirErr(dir string) (map[string]SessionMeta, error) {
-	out := make(map[string]SessionMeta)
-	if dir == "" {
-		return out, nil
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
-			return out, nil
-		}
-		return nil, fmt.Errorf("read session metadata dir %s: %w", dir, err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			if IsPermissionError(err) {
-				return nil, fmt.Errorf("read session metadata %s: %w", entry.Name(), err)
-			}
-			continue
-		}
-		var meta SessionMeta
-		if err := json.Unmarshal(data, &meta); err != nil {
-			continue
-		}
-		key := strings.TrimSpace(meta.Session)
-		if key == "" {
-			key = strings.TrimSuffix(entry.Name(), ".json")
-			meta.Session = key
-		}
-		out[key] = meta
-	}
-	return out, nil
-}
-
-// RexSessionInfo represents a single session returned by `rex ls --json`.
-type RexSessionInfo struct {
-	SessionID string `json:"session_id"`
-	Label     string `json:"label"`
-}
 
 // FleetRunner abstracts Rex CLI calls for cross-host fleet discovery and send.
 type FleetRunner interface {
@@ -570,14 +411,6 @@ func (r *rexFleetRunner) SendToBlock(host, session, blockLabel, message string) 
 
 	keyArgs := append(r.baseArgs(host), "send-key", "-s", session, "-b", blockLabel, "enter")
 	return runRex(keyArgs)
-}
-
-func formatRexCmdErr(err error, out []byte) error {
-	msg := strings.TrimSpace(string(out))
-	if msg != "" {
-		return fmt.Errorf("%s", msg)
-	}
-	return err
 }
 
 // FleetSession describes one FlightDeck session discovered on a local or remote Rex host.

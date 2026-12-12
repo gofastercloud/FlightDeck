@@ -236,7 +236,7 @@ func saveMQStoreUnlocked(workdir string, store MQStore) error {
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	return writeJSONAtomic(MQStorePath(workdir), store, 0o644)
+	return WriteJSONAtomic(MQStorePath(workdir), store, 0o644)
 }
 
 // LoadMQStore reads the persisted merge-queue store under a shared Flock.

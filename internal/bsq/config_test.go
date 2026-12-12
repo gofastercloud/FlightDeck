@@ -259,7 +259,6 @@ func TestConfigRegistryAllKeys(t *testing.T) {
 			{EnvRexReconnectInterval, DefaultRexReconnectInterval, "8s", 8 * time.Second, "6s", 6 * time.Second, 1 * time.Second},
 			{EnvRexReconnectTimeout, DefaultRexReconnectTimeout, "60s", 60 * time.Second, "40s", 40 * time.Second, 10 * time.Second},
 			{EnvClockSkewTolerance, DefaultClockSkewTolerance, "7s", 7 * time.Second, "4s", 4 * time.Second, 2 * time.Second},
-			{EnvHookBudget, DefaultHookBudget, "25ms", 25 * time.Millisecond, "10ms", 10 * time.Millisecond, 5 * time.Millisecond},
 			{EnvCriticTimeout, DefaultCriticTimeout, "6m", 6 * time.Minute, "3m", 3 * time.Minute, 1 * time.Minute},
 			{EnvMQVerifyTimeout, DefaultMQVerifyTimeout, "8m", 8 * time.Minute, "4m", 4 * time.Minute, 2 * time.Minute},
 			{EnvMQCheckInterval, DefaultMQCheckInterval, "20s", 20 * time.Second, "10s", 10 * time.Second, 5 * time.Second},
@@ -797,114 +796,7 @@ func TestResolveCoSWarnCtxAndVerifyLandMaxBounces(t *testing.T) {
 	}
 }
 
-func TestResolveRuntime(t *testing.T) {
-	dir := t.TempDir()
-	nilEnv := func(string) string { return "" }
-
-	got, err := ResolveRuntime("", dir, nilEnv)
-	if err != nil || got != DefaultRuntime {
-		t.Fatalf("default ResolveRuntime = (%q, %v), want (%q, nil)", got, err, DefaultRuntime)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("BSQ_RUNTIME=rex\n"), 0o600); err != nil {
-		t.Fatalf("write .bsq.env: %v", err)
-	}
-	got, err = ResolveRuntime("", dir, nilEnv)
-	if err != nil || got != "rex" {
-		t.Fatalf(".bsq.env ResolveRuntime = (%q, %v), want (\"rex\", nil)", got, err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte("BSQ_RUNTIME=headless\n"), 0o600); err != nil {
-		t.Fatalf("write bsq.env: %v", err)
-	}
-	got, err = ResolveRuntime("", dir, nilEnv)
-	if err != nil || got != "headless" {
-		t.Fatalf("bsq.env ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
-	}
-
-	env := testEnvMap(map[string]string{
-		"BSQ_RUNTIME": "HEADLESS",
-	})
-	got, err = ResolveRuntime("", dir, env)
-	if err != nil || got != "headless" {
-		t.Fatalf("BSQ_RUNTIME ResolveRuntime = (%q, %v), want (\"headless\", nil)", got, err)
-	}
-
-	got, err = ResolveRuntime("REX", dir, env)
-	if err != nil || got != "rex" {
-		t.Fatalf("explicit ResolveRuntime = (%q, %v), want (\"rex\", nil)", got, err)
-	}
-
-	if _, err := ResolveRuntime("podman", dir, nilEnv); err == nil {
-		t.Fatal("invalid ResolveRuntime expected error, got nil")
-	}
-}
-
-func TestResolveRoleModelConfig(t *testing.T) {
-	dir := t.TempDir()
-	nilEnv := func(string) string { return "" }
-
-	// 1. Compiled defaults for BackendACP.
-	defCoS, defCTO, defBuilder := DefaultModelsForBackend(BackendACP)
-	cfg := ResolveRoleModelConfig(dir, BackendACP, nilEnv)
-	if cfg.CoS != defCoS || cfg.CTO != defCTO || cfg.Builder != defBuilder || cfg.Critic != defCTO {
-		t.Fatalf("default ACP RoleModelConfig = %+v, want (%q, %q, %q, %q)", cfg, defCoS, defCTO, defBuilder, defCTO)
-	}
-	if cfg.ACPCommand != DefaultACPCommand || cfg.ACPTimeout != DefaultACPTimeout || cfg.ProviderEndpoint != "" {
-		t.Fatalf("default ACP command/timeout/endpoint = %+v", cfg)
-	}
-
-	// 2. .bsq.env tier.
-	if err := os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte(
-		"BSQ_MODEL_COS=fd-cos\n"+
-			"BSQ_MODEL_CTO=fd-cto\n"+
-			"BSQ_MODEL_BUILDER=fd-builder\n"+
-			"BSQ_MODEL_CRITIC=fd-critic\n"+
-			"BSQ_PROVIDER_ENDPOINT=https://fd.example/v1\n"+
-			"BSQ_ACP_COMMAND=opencode acp --log-level debug\n"+
-			"BSQ_ACP_TIMEOUT=2m\n",
-	), 0o600); err != nil {
-		t.Fatalf("write .bsq.env: %v", err)
-	}
-	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
-	if cfg.CoS != "fd-cos" || cfg.CTO != "fd-cto" || cfg.Builder != "fd-builder" || cfg.Critic != "fd-critic" {
-		t.Fatalf(".bsq.env RoleModelConfig = %+v", cfg)
-	}
-	if cfg.ProviderEndpoint != "https://fd.example/v1" || cfg.ACPCommand != "opencode acp --log-level debug" || cfg.ACPTimeout != 2*time.Minute {
-		t.Fatalf(".bsq.env endpoint/cmd/timeout = %+v", cfg)
-	}
-
-	// 3. bsq.env overrides .bsq.env.
-	if err := os.WriteFile(filepath.Join(dir, "bsq.env"), []byte(
-		"BSQ_MODEL_CTO=bsq-file-cto\n"+
-			"BSQ_ACP_TIMEOUT=3m\n",
-	), 0o600); err != nil {
-		t.Fatalf("write bsq.env: %v", err)
-	}
-	cfg = ResolveRoleModelConfig(dir, BackendACP, nilEnv)
-	if cfg.CTO != "bsq-file-cto" || cfg.ACPTimeout != 3*time.Minute {
-		t.Fatalf("bsq.env override = %+v", cfg)
-	}
-
-	// 4. Env BSQ_*.
-	env := testEnvMap(map[string]string{
-		"BSQ_MODEL_COS":         "env-bsq-cos",
-		"BSQ_MODEL_BUILDER":     "env-bsq-builder",
-		"BSQ_MODEL_CRITIC":      "env-bsq-critic",
-		"BSQ_PROVIDER_ENDPOINT": "https://env-bsq.example/v1",
-		"BSQ_ACP_COMMAND":       "custom-acp",
-		"BSQ_ACP_TIMEOUT":       "90s",
-	})
-	cfg = ResolveRoleModelConfig(dir, BackendACP, env)
-	if cfg.CoS != "env-bsq-cos" || cfg.CTO != "bsq-file-cto" || cfg.Builder != "env-bsq-builder" || cfg.Critic != "env-bsq-critic" {
-		t.Fatalf("env BSQ_* RoleModelConfig = %+v", cfg)
-	}
-	if cfg.ProviderEndpoint != "https://env-bsq.example/v1" || cfg.ACPCommand != "custom-acp" || cfg.ACPTimeout != 90*time.Second {
-		t.Fatalf("env BSQ_* endpoint/cmd/timeout = %+v", cfg)
-	}
-}
-
-func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
+func TestStateWorktreesDir(t *testing.T) {
 	xdg := t.TempDir()
 	got := StateWorktreesDir(testEnvMap(map[string]string{"XDG_STATE_HOME": xdg}))
 	want := filepath.Join(xdg, "bsq", "worktrees")
@@ -917,17 +809,6 @@ func TestStateWorktreesDirAndACPEnvVars(t *testing.T) {
 	wantHome := filepath.Join(home, ".local", "state", "bsq", "worktrees")
 	if gotHome != wantHome {
 		t.Fatalf("StateWorktreesDir(HOME) = %q, want %q", gotHome, wantHome)
-	}
-
-	env := testEnvMap(map[string]string{
-		"BSQ_ACP_AUTH_METHOD":   "gemini-api-key",
-		"BSQ_ACP_THOUGHT_LEVEL": "xhigh",
-	})
-	if gotAuth := ResolveStringConfig("", t.TempDir(), EnvACPAuthMethod, "", env); gotAuth != "gemini-api-key" {
-		t.Fatalf("EnvACPAuthMethod = %q, want gemini-api-key", gotAuth)
-	}
-	if gotThought := ResolveStringConfig("", t.TempDir(), EnvACPThoughtLevel, "", env); gotThought != "xhigh" {
-		t.Fatalf("EnvACPThoughtLevel = %q, want xhigh", gotThought)
 	}
 }
 

@@ -380,22 +380,6 @@ func resolveSummaryRepos(
 	return []string{strings.TrimSpace(cur)}, nil
 }
 
-func readConfiguredRepos(workdir string, getenv func(string) string) []string {
-	raw := cmp.Or(LookupEnv(getenv, "BSQ_REPOS"), ReadRepoEnvKey(workdir, "BSQ_REPOS"))
-	if raw == "" {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	var out []string
-	for _, f := range strings.Fields(raw) {
-		if _, ok := seen[f]; !ok {
-			seen[f] = struct{}{}
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
 func appendFleetWarnings(report *SummaryReport, fleetReport FleetReport) {
 	for _, uh := range fleetReport.UnreachableHosts {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("rex (%s): %s", uh.Host, cmp.Or(strings.TrimSpace(uh.Error), "unreachable")))

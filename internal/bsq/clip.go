@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -72,31 +71,6 @@ func ResolveClipSession(session string, getenv func(string) string) string {
 		return s
 	}
 	return "default"
-}
-
-// SanitiseSessionName converts a session name into a safe filename stem.
-func SanitiseSessionName(session string) string {
-	s := strings.TrimSpace(session)
-	if s == "" {
-		return "default"
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	out := b.String()
-	if out == "" || out == "." || out == ".." {
-		return "default"
-	}
-	if out == "latest" {
-		return "session-latest"
-	}
-	return out
 }
 
 // ClipStateDir returns the directory where BorderSquirrel command snippets are stored.
@@ -209,7 +183,7 @@ func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, 
 		return "", session, false, err
 	}
 
-	tmpDir, err := os.MkdirTemp("", "fd-clip-pull-*")
+	tmpDir, err := os.MkdirTemp("", "bsq-clip-pull-*")
 	if err != nil {
 		return "", session, false, fmt.Errorf("create temp dir for remote snippet: %w", err)
 	}
@@ -540,11 +514,6 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		return "", err
 	}
 
-	runner := opts.Runner
-	if runner == nil {
-		runner = defaultRexAPIRunner
-	}
-
 	metaDir := strings.TrimSpace(opts.MetaDir)
 	if metaDir == "" {
 		metaDir = SessionMetaDir()
@@ -570,140 +539,24 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 		}
 	}
 
-	viewRaw, err := runner(rexSession, "session.view", []byte("{}"))
-	if err != nil {
-		return "", err
-	}
-	var view rexViewResponse
-	if err := json.Unmarshal(viewRaw, &view); err != nil {
-		return "", fmt.Errorf("parse session.view response: %w", err)
-	}
-
-	sid := view.SessionID
-	if sid == "" {
-		sid = rexSession
-	}
-	windowID, existing := findClipTarget(view, targetWindow)
-	if windowID == "" {
-		return "", errors.New("no active window found in Rex session")
-	}
-
-	if opts.Action == ClipClose {
-		if existing == nil {
-			return "No floating clip drawer open.", nil
-		}
-		if err := callCloseLayer(runner, rexSession, sid, existing.LayerID); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Closed floating clip drawer %s.", existing.LayerID), nil
-	}
-
-	if existing != nil {
-		if existing.State == "minimized" {
-			focus := true
-			if err := callSetLayerState(runner, rexSession, sid, existing.LayerID, "normal", &focus); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Restored floating clip drawer %s.", existing.LayerID), nil
-		}
-		if err := callSetLayerState(runner, rexSession, sid, existing.LayerID, "minimized", nil); err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("Minimised floating clip drawer %s.", existing.LayerID), nil
-	}
-
-	selfBin := strings.TrimSpace(opts.SelfBin)
-	if selfBin == "" {
-		if exe, err := os.Executable(); err == nil {
-			selfBin = exe
-		} else {
-			selfBin = "bsq"
-		}
-	}
-
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			workdir = cwd
-		} else {
-			workdir = "."
-		}
-	} else if abs, err := filepath.Abs(workdir); err == nil {
-		workdir = abs
-	}
-
+	selfBin := resolveSelfBin(opts.SelfBin)
 	label := "clip"
 	if s := SanitiseSessionName(session); s != "" && s != "default" {
 		label = "clip:" + s
 	}
 
-	req := rexNewLayerRequest{
-		SessionID: sid,
-		WindowID:  windowID,
-		Bounds:    bounds,
-		Focus:     true,
-		Layout: RexLayoutNode{
-			Block: &RexBlockSpec{
-				Flavor: rexTerminalFlavor,
-				Label:  label,
-				Options: RexTerminalOptions{
-					Cwd:     workdir,
-					Command: []string{selfBin, "clip", "--view", "--session", session},
-					Exit:    &RexExitOptions{OnCompletion: true},
-				},
-			},
-		},
-	}
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return "", fmt.Errorf("marshal session.new_layer request: %w", err)
-	}
-	rawResp, err := runner(rexSession, "session.new_layer", payload)
-	if err != nil {
-		return "", err
-	}
-	var resp rexNewLayerResponse
-	if err := json.Unmarshal(rawResp, &resp); err != nil || resp.LayerID == "" {
-		return "", fmt.Errorf("parse session.new_layer response: %s", string(rawResp))
-	}
-	return fmt.Sprintf("Opened floating clip drawer %s (%s).", resp.LayerID, label), nil
-}
-
-func findClipTarget(view rexViewResponse, targetWindow string) (string, *rexReviewLayer) {
-	windowID := ""
-	if targetWindow != "" {
-		for _, w := range view.Windows {
-			if w.WindowID == targetWindow || (w.Label != "" && w.Label == targetWindow) {
-				windowID = w.WindowID
-				break
-			}
-		}
-	}
-	if windowID == "" {
-		windowID = view.ActiveWindowID
-	}
-	if windowID == "" && len(view.Windows) > 0 {
-		windowID = view.Windows[0].WindowID
-	}
-	for _, w := range view.Windows {
-		if w.WindowID != windowID {
-			continue
-		}
-		for _, layer := range w.Layers {
-			if layer.Kind != "floating" {
-				continue
-			}
-			for _, blk := range layer.Blocks {
-				if blk.Label == "clip" || strings.HasPrefix(blk.Label, "clip:") {
-					return windowID, &rexReviewLayer{
-						LayerID: layer.LayerID,
-						State:   layer.State,
-					}
-				}
-			}
-		}
-	}
-	return windowID, nil
+	return ToggleOrOpenFloatingDrawer(opts.Runner, FloatingDrawerOptions{
+		RexSession:       rexSession,
+		TargetWindow:     targetWindow,
+		LabelPrefix:      "clip",
+		NewLabel:         label,
+		DrawerDesc:       "clip drawer",
+		Close:            opts.Action == ClipClose,
+		Bounds:           bounds,
+		Workdir:          opts.Workdir,
+		Command:          []string{selfBin, "clip", "--view", "--session", session},
+		ExitOnCompletion: true,
+	})
 }
 
 // RenderClipView formats the interactive snippet viewer screen.

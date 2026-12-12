@@ -72,18 +72,18 @@ func TestRexRemoteRunHappyPath(t *testing.T) {
 				t.Fatalf("unexpected --keep-open flag in args: %v", args)
 			}
 			script := args[len(args)-1]
-			if strings.Contains(script, "rm -f /tmp/fd-rpc-abc123.out ") {
+			if strings.Contains(script, "rm -f /tmp/bsq-rpc-abc123.out ") {
 				// Cleanup command.
 				return nil, nil
 			}
-			if !strings.Contains(script, "trap 'rm -f /tmp/fd-rpc-abc123.out.tmp' EXIT") {
+			if !strings.Contains(script, "trap 'rm -f /tmp/bsq-rpc-abc123.out.tmp' EXIT") {
 				t.Fatalf("expected .out.tmp-only EXIT trap in script, got: %s", script)
 			}
 			return []byte("blk_happy_01\n"), nil
 		case slices.Contains(args, "cp"):
 			src := args[len(args)-2]
 			dst := args[len(args)-1]
-			if src != ":/tmp/fd-rpc-abc123.out" {
+			if src != ":/tmp/bsq-rpc-abc123.out" {
 				t.Fatalf("unexpected cp src: %s", src)
 			}
 			if err := os.WriteFile(dst, expectedOut, 0o600); err != nil {
@@ -135,12 +135,12 @@ func TestRexRemoteRunHappyPath(t *testing.T) {
 	if !slices.Equal(calls[0][:len(wantRunPrefix)], wantRunPrefix) {
 		t.Fatalf("unexpected run args prefix: got %v want %v", calls[0], wantRunPrefix)
 	}
-	wantCP := []string{"-S", "hobby-pi", "--timeout", "15s", "--autostart=false", "cp", ":/tmp/fd-rpc-abc123.out"}
+	wantCP := []string{"-S", "hobby-pi", "--timeout", "15s", "--autostart=false", "cp", ":/tmp/bsq-rpc-abc123.out"}
 	if !slices.Equal(calls[1][:len(wantCP)], wantCP) {
 		t.Fatalf("unexpected cp args: got %v want %v", calls[1], wantCP)
 	}
 	cleanupScript := calls[2][len(calls[2])-1]
-	if !strings.Contains(cleanupScript, "rm -f /tmp/fd-rpc-abc123.out /tmp/fd-rpc-abc123.out.tmp /tmp/fd-rpc-abc123.err /tmp/fd-rpc-abc123.in") {
+	if !strings.Contains(cleanupScript, "rm -f /tmp/bsq-rpc-abc123.out /tmp/bsq-rpc-abc123.out.tmp /tmp/bsq-rpc-abc123.err /tmp/bsq-rpc-abc123.in") {
 		t.Fatalf("unexpected cleanup script: %s", cleanupScript)
 	}
 }
@@ -155,7 +155,7 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 		case slices.Contains(args, "cp"):
 			src := args[len(args)-2]
 			dst := args[len(args)-1]
-			if dst == ":/tmp/fd-rpc-inid.in" {
+			if dst == ":/tmp/bsq-rpc-inid.in" {
 				data, err := os.ReadFile(src)
 				if err != nil {
 					return nil, err
@@ -163,7 +163,7 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 				uploadedStdin = data
 				return nil, nil
 			}
-			if src == ":/tmp/fd-rpc-inid.out" {
+			if src == ":/tmp/bsq-rpc-inid.out" {
 				return nil, os.WriteFile(dst, []byte("ok"), 0o600)
 			}
 			t.Fatalf("unexpected cp args: %v", args)
@@ -175,7 +175,7 @@ func TestRexRemoteRunWithStdinAndFallbackSession(t *testing.T) {
 			if strings.HasPrefix(script, "rm -f ") {
 				return nil, nil
 			}
-			if !strings.Contains(script, "< /tmp/fd-rpc-inid.in") {
+			if !strings.Contains(script, "< /tmp/bsq-rpc-inid.in") {
 				t.Fatalf("expected stdin redirection in script: %s", script)
 			}
 			return []byte("blk_stdin_01\n"), nil
@@ -326,9 +326,9 @@ func TestRexRemoteRunNonZeroExitNoSpuriousRetry(t *testing.T) {
 			src := args[len(args)-2]
 			dst := args[len(args)-1]
 			switch src {
-			case ":/tmp/fd-rpc-failid.out":
+			case ":/tmp/bsq-rpc-failid.out":
 				return nil, os.WriteFile(dst, []byte("partial out"), 0o600)
-			case ":/tmp/fd-rpc-failid.err":
+			case ":/tmp/bsq-rpc-failid.err":
 				return nil, os.WriteFile(dst, []byte("boom on stderr\n"), 0o600)
 			}
 		case slices.Contains(args, "session.view"):

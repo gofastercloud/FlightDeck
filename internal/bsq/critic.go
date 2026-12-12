@@ -364,7 +364,7 @@ func WriteAcceptanceContract(workdir string, c AcceptanceContract) error {
 		c.ForbiddenPaths = []string{}
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	return writeJSONAtomic(ContractPath(workdir, c.TaskID), c, 0o644)
+	return WriteJSONAtomic(ContractPath(workdir, c.TaskID), c, 0o644)
 }
 
 // LoadAcceptanceContract reads and validates the AcceptanceContract for taskID.
@@ -398,7 +398,7 @@ func WriteCriticVerdict(workdir string, v CriticVerdict) error {
 		v.BlockingFindings = []BlockingFinding{}
 	}
 	_ = EnsureGitInfoExclude(workdir, ".bsq/")
-	return writeJSONAtomic(VerdictPath(workdir, v.TaskID, v.Attempt), v, 0o644)
+	return WriteJSONAtomic(VerdictPath(workdir, v.TaskID, v.Attempt), v, 0o644)
 }
 
 // LoadCriticVerdict reads and validates a single CriticVerdict attempt receipt.
@@ -474,47 +474,6 @@ func LoadLatestCriticVerdict(workdir, taskID string) (CriticVerdict, error) {
 		return CriticVerdict{}, fmt.Errorf("no critic verdicts for task %q: %w", taskID, os.ErrNotExist)
 	}
 	return verdicts[len(verdicts)-1], nil
-}
-
-func writeJSONAtomic(path string, v any, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create directory %s: %w", dir, err)
-	}
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal JSON for %s: %w", path, err)
-	}
-	data = append(data, '\n')
-
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp file in %s: %w", dir, err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temp file %s: %w", tmpPath, err)
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod temp file %s: %w", tmpPath, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp file %s: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename %s -> %s: %w", tmpPath, path, err)
-	}
-	cleanup = false
-	return nil
 }
 
 // CriticConfig holds resolved settings for the zero-context adversarial critic.
@@ -880,7 +839,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}
 	tmpWorktree := filepath.Join(
 		worktreeRoot,
-		fmt.Sprintf("flightdeck-critic-%s-attempt-%d-%d", sanitiseToken(contract.TaskID), attempt, time.Now().UnixNano()),
+		fmt.Sprintf("bsq-critic-%s-attempt-%d-%d", sanitiseToken(contract.TaskID), attempt, time.Now().UnixNano()),
 	)
 	if err := addDetachedWorktree(ctx, opts.Workdir, tmpWorktree, headSHA); err != nil {
 		return CriticRunResult{}, err
@@ -1034,7 +993,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		}
 	} else {
 		schemaJSON := CriticVerdictJSONSchema()
-		schemaFile, schemaErr := os.CreateTemp("", "flightdeck-critic-schema-*.json")
+		schemaFile, schemaErr := os.CreateTemp("", "bsq-critic-schema-*.json")
 		if schemaErr != nil {
 			return CriticRunResult{}, fmt.Errorf("create critic schema file: %w", schemaErr)
 		}
@@ -1193,7 +1152,7 @@ func BuildCriticPromptWithRubric(
 	evidenceJSON, _ := json.MarshalIndent(evidence, "", "  ")
 
 	var b strings.Builder
-	b.WriteString("You are the FlightDeck Zero-Context Adversarial Critic.\n")
+	b.WriteString("You are the BorderSquirrel Zero-Context Adversarial Critic.\n")
 	b.WriteString("Evaluate the implementation strictly against the AcceptanceContract, 6-Axis Rubric, and git diff below.\n")
 	b.WriteString("Verify positive and negative/error-path test coverage for every behavioural assertion, and flag mocked core invariants or swallowed errors (`_ = ...`).\n\n")
 

@@ -235,10 +235,10 @@ func (c *RexRemoteClient) Run(ctx context.Context, host string, req RemoteRunReq
 
 	start := c.now()
 	id := sanitiseRPCID(c.idGen())
-	outPath := fmt.Sprintf("/tmp/fd-rpc-%s.out", id)
-	outTmpPath := fmt.Sprintf("/tmp/fd-rpc-%s.out.tmp", id)
-	errPath := fmt.Sprintf("/tmp/fd-rpc-%s.err", id)
-	inPath := fmt.Sprintf("/tmp/fd-rpc-%s.in", id)
+	outPath := fmt.Sprintf("/tmp/bsq-rpc-%s.out", id)
+	outTmpPath := fmt.Sprintf("/tmp/bsq-rpc-%s.out.tmp", id)
+	errPath := fmt.Sprintf("/tmp/bsq-rpc-%s.err", id)
+	inPath := fmt.Sprintf("/tmp/bsq-rpc-%s.in", id)
 
 	touchedRemote := false
 	defer func() {
@@ -259,7 +259,7 @@ func (c *RexRemoteClient) Run(ctx context.Context, host string, req RemoteRunReq
 	}()
 
 	if len(req.Stdin) > 0 {
-		localIn, err := os.CreateTemp("", "fd-rpc-in-*")
+		localIn, err := os.CreateTemp("", "bsq-rpc-in-*")
 		if err != nil {
 			return RemoteRunResult{}, fmt.Errorf("create local stdin temp file: %w", err)
 		}
@@ -322,7 +322,7 @@ func (c *RexRemoteClient) Run(ctx context.Context, host string, req RemoteRunReq
 		return result, runErr
 	}
 
-	localOut, err := os.CreateTemp("", "fd-rpc-out-*")
+	localOut, err := os.CreateTemp("", "bsq-rpc-out-*")
 	if err != nil {
 		result.Duration = c.now().Sub(start)
 		return result, fmt.Errorf("create local stdout temp file: %w", err)
@@ -401,7 +401,7 @@ func (c *RexRemoteClient) CopyTo(ctx context.Context, host, localPath, remotePat
 }
 
 func (c *RexRemoteClient) fetchRemoteFileBestEffort(host, remotePath string) []byte {
-	localFile, err := os.CreateTemp("", "fd-rpc-fetch-*")
+	localFile, err := os.CreateTemp("", "bsq-rpc-fetch-*")
 	if err != nil {
 		return nil
 	}

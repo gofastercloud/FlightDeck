@@ -647,7 +647,7 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 				if strings.Contains(script, "flightdeck-retro-") {
 					sawLeakedTmp = true
 				}
-				if strings.Contains(script, "rm -f /tmp/fd-rpc-retro1.") {
+				if strings.Contains(script, "rm -f /tmp/bsq-rpc-retro1.") {
 					cleanupSeen = true
 					return nil, nil
 				}
@@ -679,7 +679,7 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 			t.Fatal("must not use legacy /tmp/flightdeck-retro-*.json temp files")
 		}
 		if !cleanupSeen {
-			t.Fatal("expected best-effort rm -f /tmp/fd-rpc-retro1.* cleanup")
+			t.Fatal("expected best-effort rm -f /tmp/bsq-rpc-retro1.* cleanup")
 		}
 		if len(got.Swarms) != 1 || got.Swarms[0].CoordConvID != "remote-conv-1" {
 			t.Fatalf("unexpected remote report: %+v", got)
@@ -699,7 +699,7 @@ func TestCollectRemoteRetro_JSONLAndFallbackAndCleanup(t *testing.T) {
 			switch {
 			case slices.Contains(args, "run"):
 				script := args[len(args)-1]
-				if strings.HasPrefix(script, "rm -f /tmp/fd-rpc-") {
+				if strings.HasPrefix(script, "rm -f /tmp/bsq-rpc-") {
 					return nil, nil
 				}
 				commands = append(commands, script)
@@ -774,7 +774,7 @@ func TestCollectFleetRetro_RemotePMRoleAdherenceViaRemoteClient(t *testing.T) {
 		switch {
 		case slices.Contains(args, "run"):
 			script := args[len(args)-1]
-			if strings.Contains(script, "rm -f /tmp/fd-rpc-") {
+			if strings.Contains(script, "rm -f /tmp/bsq-rpc-") {
 				return nil, nil
 			}
 			if !strings.Contains(script, "--all") {

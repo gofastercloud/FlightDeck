@@ -262,14 +262,14 @@ func TestDetectTestCommand(t *testing.T) {
 		t.Fatalf("Makefile detection failed: %q", got)
 	}
 
-	// scripts/flightdeck_test.sh beats Makefile
+	// scripts/test.sh beats Makefile
 	_ = os.MkdirAll(filepath.Join(dir, "scripts"), 0o755)
-	_ = os.WriteFile(filepath.Join(dir, "scripts", "flightdeck_test.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	if got := DetectTestCommand(dir, ""); got != "./scripts/flightdeck_test.sh" {
-		t.Fatalf("flightdeck_test.sh detection failed: %q", got)
+	_ = os.WriteFile(filepath.Join(dir, "scripts", "test.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	if got := DetectTestCommand(dir, ""); got != "./scripts/test.sh" {
+		t.Fatalf("scripts/test.sh detection failed: %q", got)
 	}
 
-	// .bsq.env beats scripts/flightdeck_test.sh
+	// .bsq.env beats scripts/test.sh
 	_ = os.WriteFile(filepath.Join(dir, ".bsq.env"), []byte("# comment\nexport BSQ_TEST_CMD=\"./scripts/dotbsq.sh\"\n"), 0o644)
 	if got := DetectTestCommand(dir, ""); got != "./scripts/dotbsq.sh" {
 		t.Fatalf(".bsq.env detection failed: %q", got)

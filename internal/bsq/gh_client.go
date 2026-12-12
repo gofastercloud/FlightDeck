@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -156,57 +155,6 @@ type GHIssueListOpts struct {
 	State  string
 	Labels []string
 	Limit  int
-}
-
-// ResolveGitHubRepo resolves the GitHub (owner, repo) pair from `git remote get-url origin` in workdir.
-func ResolveGitHubRepo(workdir string) (string, string, error) {
-	args := []string{"remote", "get-url", "origin"}
-	if wd := strings.TrimSpace(workdir); wd != "" {
-		args = append([]string{"-C", wd}, args...)
-	}
-	out, err := exec.Command("git", args...).CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", "", fmt.Errorf("git remote get-url origin: %s", msg)
-	}
-	return ParseGitHubRemoteURL(string(out))
-}
-
-// ParseGitHubRemoteURL extracts (owner, repo) from an HTTPS or SSH GitHub remote URL.
-func ParseGitHubRemoteURL(rawURL string) (string, string, error) {
-	s := strings.TrimSpace(rawURL)
-	if s == "" {
-		return "", "", errors.New("empty git remote URL")
-	}
-
-	var pathPart string
-	if strings.Contains(s, "://") {
-		u, err := url.Parse(s)
-		if err != nil {
-			return "", "", fmt.Errorf("parse git remote URL %q: %w", s, err)
-		}
-		pathPart = strings.TrimPrefix(u.Path, "/")
-	} else if idx := strings.IndexByte(s, ':'); idx > 0 && !strings.Contains(s[:idx], "/") {
-		// SCP-style SSH remote: git@github.com:owner/repo.git
-		pathPart = s[idx+1:]
-	} else {
-		return "", "", fmt.Errorf("unsupported git remote URL %q", s)
-	}
-
-	pathPart = strings.TrimSuffix(strings.Trim(pathPart, "/"), ".git")
-	parts := strings.Split(pathPart, "/")
-	if len(parts) < 2 {
-		return "", "", fmt.Errorf("cannot extract owner/repo from remote %q", s)
-	}
-	owner := strings.TrimSpace(parts[len(parts)-2])
-	repo := strings.TrimSpace(parts[len(parts)-1])
-	if owner == "" || repo == "" {
-		return "", "", fmt.Errorf("invalid owner/repo in remote %q", s)
-	}
-	return owner, repo, nil
 }
 
 // VerifyInstallation verifies that the configured token can access /installation/repositories?per_page=1.

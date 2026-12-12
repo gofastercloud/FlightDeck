@@ -1,21 +1,24 @@
 package bsq
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
 
 const (
-	// PrimaryEnvFileName is the canonical visible repository/project environment file name.
-	PrimaryEnvFileName = "bsq.env"
-
 	// EnvFleetAutoWake controls whether `bsq fleet send` automatically wakes
 	// idle or waiting target sessions when posting a `[dispatch]` message.
 	EnvFleetAutoWake = "BSQ_FLEET_AUTO_WAKE"
@@ -139,11 +142,6 @@ const (
 	DefaultBoardMaxRetries int64 = 3
 
 	// --- P0.2: Mechanical Role, File-Ownership & Identity Enforcement ---
-
-	// EnvHookBudget configures the latency budget for `bsq hook` invocations.
-	EnvHookBudget = "BSQ_HOOK_BUDGET"
-	// DefaultHookBudget is the default hook latency budget.
-	DefaultHookBudget = 15 * time.Millisecond
 
 	// EnvGrantKeyPath configures the path to the host-scoped HMAC worktree grant signing key.
 	EnvGrantKeyPath = "BSQ_GRANT_KEY_PATH"
@@ -310,8 +308,6 @@ const (
 
 	// --- PM Workspace UX: PRs & Issues Panes ---
 
-	// EnvPRsPoll configures the refresh polling interval for `bsq prs`.
-	EnvPRsPoll = "BSQ_PRS_POLL"
 	// DefaultPRsPoll is the default polling interval for `bsq prs`.
 	DefaultPRsPoll = 90 * time.Second
 
@@ -352,8 +348,6 @@ const (
 	EnvWebBasePath = "BSQ_WEB_BASE_PATH"
 	// DefaultWebBasePath is the default URL base path for `bsq web`.
 	DefaultWebBasePath = "/bsq"
-	// LegacyWebBasePath is the legacy URL base path retained for seamless compatibility.
-	LegacyWebBasePath = "/flightdeck"
 
 	// EnvWebPollInterval configures the fleet and approval polling cadence for `bsq web serve`.
 	EnvWebPollInterval = "BSQ_WEB_POLL_INTERVAL"
@@ -380,40 +374,6 @@ const (
 	EnvWebBiometric = "BSQ_WEB_BIOMETRIC"
 	// DefaultWebBiometric is the default biometric gate mode.
 	DefaultWebBiometric = "off"
-
-	// --- RFC-003: Runtime Seam ---
-
-	// EnvRuntime configures the execution runtime driver ("rex" or "headless").
-	EnvRuntime = "BSQ_RUNTIME"
-	// DefaultRuntime is the default execution runtime driver.
-	DefaultRuntime = "rex"
-
-	// --- RFC-003: ACP & Per-Role Model Router ---
-
-	// EnvModelCoS configures the Chief of Staff model.
-	EnvModelCoS = "BSQ_MODEL_COS"
-	// EnvModelCTO configures the CTO model.
-	EnvModelCTO = "BSQ_MODEL_CTO"
-	// EnvModelBuilder configures the builder worker model.
-	EnvModelBuilder = "BSQ_MODEL_BUILDER"
-	// EnvModelCritic configures the adversarial critic model.
-	EnvModelCritic = "BSQ_MODEL_CRITIC"
-	// EnvProviderEndpoint configures an optional custom ACP/LLM provider endpoint URL.
-	EnvProviderEndpoint = "BSQ_PROVIDER_ENDPOINT"
-	// EnvACPCommand configures the ACP v1 subprocess command (default "opencode acp").
-	EnvACPCommand = "BSQ_ACP_COMMAND"
-	// DefaultACPCommand is the default ACP v1 subprocess command.
-	DefaultACPCommand = "opencode acp"
-	// EnvACPTimeout configures the timeout for an ACP prompt/session invocation.
-	EnvACPTimeout = "BSQ_ACP_TIMEOUT"
-	// DefaultACPTimeout is the default ACP invocation timeout.
-	DefaultACPTimeout = 5 * time.Minute
-	// EnvACPAuthMethod configures the explicit ACP authentication method ID
-	// (e.g. "gemini-api-key") via BSQ_ACP_AUTH_METHOD.
-	EnvACPAuthMethod = "BSQ_ACP_AUTH_METHOD"
-	// EnvACPThoughtLevel configures the ACP thought level (low|medium|high|xhigh)
-	// via BSQ_ACP_THOUGHT_LEVEL.
-	EnvACPThoughtLevel = "BSQ_ACP_THOUGHT_LEVEL"
 
 	// --- Native GitHub App Integration ---
 
@@ -497,60 +457,6 @@ func StateWorktreesDir(getenv func(string) string) string {
 	return filepath.Join(StateRootDir(getenv), "worktrees")
 }
 
-func resolveGetenv(getenv func(string) string) func(string) string {
-	if getenv != nil {
-		return getenv
-	}
-	return os.Getenv
-}
-
-// LookupEnv reads key using getenv (or os.Getenv when nil) and trims whitespace.
-func LookupEnv(getenv func(string) string, key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	return strings.TrimSpace(resolveGetenv(getenv)(key))
-}
-
-func readEnvFileKey(envPath, key string) string {
-	if strings.TrimSpace(key) == "" {
-		return ""
-	}
-	data, err := os.ReadFile(envPath)
-	if err != nil {
-		return ""
-	}
-	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
-		}
-		eqIdx := strings.IndexByte(line, '=')
-		if eqIdx <= 0 {
-			continue
-		}
-		if strings.TrimSpace(line[:eqIdx]) != key {
-			continue
-		}
-		val := strings.TrimSpace(line[eqIdx+1:])
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		return strings.TrimSpace(val)
-	}
-	return ""
-}
-
-// RepoEnvFileNames returns the repository environment file names in precedence order:
-// bsq.env > .bsq.env.
-func RepoEnvFileNames() []string {
-	return []string{PrimaryEnvFileName, ".bsq.env"}
-}
-
 // ResolveProjectEnvPath resolves the per-project environment file path:
 // $XDG_CONFIG_HOME/bsq/projects/<project>.env when XDG_CONFIG_HOME is non-empty,
 // otherwise <homeDir>/.config/bsq/projects/<project>.env (falling back to $HOME
@@ -581,33 +487,6 @@ func ResolveProjectEnvPath(project, homeDir string, getenv func(string) string) 
 		return ""
 	}
 	return filepath.Join(home, ".config", "bsq", "projects", project+".env")
-}
-
-// ReadEnvFileKey reads an exact KEY=VALUE entry from an explicit env file path.
-// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
-func ReadEnvFileKey(path, key string) string {
-	path = strings.TrimSpace(path)
-	key = strings.TrimSpace(key)
-	if path == "" || key == "" {
-		return ""
-	}
-	return readEnvFileKey(path, key)
-}
-
-// ReadRepoEnvKey reads an exact KEY=VALUE entry from the highest-precedence
-// repository env file in workdir (bsq.env > .bsq.env).
-// It supports `#` comments, an optional `export ` prefix, and single/double quotes.
-// Returns "" if workdir is empty, no env file is present, or the key is absent.
-func ReadRepoEnvKey(workdir, key string) string {
-	if strings.TrimSpace(workdir) == "" || strings.TrimSpace(key) == "" {
-		return ""
-	}
-	for _, filename := range RepoEnvFileNames() {
-		if v := readEnvFileKey(filepath.Join(workdir, filename), key); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // UpsertRepoEnvKey writes or updates KEY=VALUE in <workdir>/bsq.env
@@ -677,15 +556,7 @@ func UpsertRepoEnvKey(workdir, key, value string) error {
 	}
 
 	body := strings.Join(outLines, "\n") + "\n"
-	tmp := envPath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, envPath); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("rename %s: %w", envPath, err)
-	}
-	return nil
+	return WriteFileAtomic(envPath, []byte(body), 0o644)
 }
 
 func resolveConfigCandidates(workdir, key string, getenv func(string) string, match func(string) bool) {
@@ -1007,49 +878,6 @@ func ResolveAcorn(explicit, workdir string, getenv func(string) string) string {
 	return ResolveStringConfig(explicit, workdir, EnvAcorn, "", getenv)
 }
 
-// ResolveRuntime resolves and validates the execution runtime ("rex" or "headless")
-// using standard precedence (explicit -> BSQ_RUNTIME -> bsq.env -> .bsq.env -> DefaultRuntime).
-func ResolveRuntime(explicit, workdir string, getenv func(string) string) (string, error) {
-	raw := strings.ToLower(strings.TrimSpace(ResolveStringConfig(explicit, workdir, EnvRuntime, DefaultRuntime, getenv)))
-	switch raw {
-	case "rex", "headless":
-		return raw, nil
-	default:
-		return "", fmt.Errorf("invalid %s %q: must be \"rex\" or \"headless\"", EnvRuntime, raw)
-	}
-}
-
-// RoleModelConfig holds resolved per-role model and ACP provider routing settings.
-type RoleModelConfig struct {
-	CoS              string
-	CTO              string
-	Builder          string
-	Critic           string
-	ProviderEndpoint string
-	ACPCommand       string
-	ACPTimeout       time.Duration
-}
-
-// ResolveRoleModelConfig resolves per-role model and ACP provider settings using
-// standard precedence (BSQ_* -> bsq.env -> .bsq.env -> backend defaults).
-func ResolveRoleModelConfig(workdir string, backend Backend, getenv func(string) string) RoleModelConfig {
-	defaultCoS, defaultCTO, defaultBuilder := DefaultModelsForBackend(backend)
-	cosFallback := ResolveStringConfig("", workdir, "BSQ_COS_MODEL", defaultCoS, getenv)
-	ctoFallback := ResolveStringConfig("", workdir, "BSQ_CTO_MODEL", defaultCTO, getenv)
-	builderFallback := ResolveStringConfig("", workdir, "BSQ_WORKER_MODEL", defaultBuilder, getenv)
-	criticFallback := ResolveStringConfig("", workdir, EnvCriticModel, ctoFallback, getenv)
-
-	return RoleModelConfig{
-		CoS:              ResolveStringConfig("", workdir, EnvModelCoS, cosFallback, getenv),
-		CTO:              ResolveStringConfig("", workdir, EnvModelCTO, ctoFallback, getenv),
-		Builder:          ResolveStringConfig("", workdir, EnvModelBuilder, builderFallback, getenv),
-		Critic:           ResolveStringConfig("", workdir, EnvModelCritic, criticFallback, getenv),
-		ProviderEndpoint: ResolveStringConfig("", workdir, EnvProviderEndpoint, "", getenv),
-		ACPCommand:       ResolveStringConfig("", workdir, EnvACPCommand, DefaultACPCommand, getenv),
-		ACPTimeout:       ResolveDurationConfig(nil, workdir, EnvACPTimeout, DefaultACPTimeout, false, getenv),
-	}
-}
-
 // --- Proactive Watcher & Maintenance Orders ---
 
 const (
@@ -1228,4 +1056,249 @@ func IsTrustedActor(actorLogin, actorType, authorAssociation, repoOwner string, 
 		}
 	}
 	return false
+}
+
+// MergePolicy controls CTO pull-request merge authority.
+type MergePolicy string
+
+const (
+	MergePolicyAuto          MergePolicy = "auto"
+	MergePolicyCIGreen       MergePolicy = "ci-green"
+	MergePolicyHumanApproval MergePolicy = "human-approval"
+)
+
+// ResolveMergePolicy resolves the merge policy from an explicit flag value,
+// falling back to BSQ_MERGE_POLICY and defaulting to MergePolicyAuto ("auto").
+func ResolveMergePolicy(explicit string) (MergePolicy, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = LookupEnv(nil, "BSQ_MERGE_POLICY")
+	}
+	if raw == "" {
+		return MergePolicyAuto, nil
+	}
+	switch strings.ToLower(raw) {
+	case string(MergePolicyAuto):
+		return MergePolicyAuto, nil
+	case string(MergePolicyCIGreen):
+		return MergePolicyCIGreen, nil
+	case string(MergePolicyHumanApproval):
+		return MergePolicyHumanApproval, nil
+	default:
+		return "", fmt.Errorf("invalid merge policy %q: must be %q, %q, or %q", raw, MergePolicyAuto, MergePolicyCIGreen, MergePolicyHumanApproval)
+	}
+}
+
+// ResolveSessionEnv returns the trimmed BSQ_SESSION value, falling back
+// to the deprecated BUILDER_SESSION variable when BSQ_SESSION is unset.
+func ResolveSessionEnv(getenv func(string) string) string {
+	if v := LookupEnv(getenv, "BSQ_SESSION"); v != "" {
+		return v
+	}
+	return strings.TrimSpace(resolveGetenv(getenv)("BUILDER_SESSION"))
+}
+
+// ResolveUpSessionEnv returns the default --session value for `bsq up`.
+// When invoked from inside an existing BorderSquirrel pane (BSQ_ROLE is set),
+// it returns "" so nested invocations do not inherit the caller's session.
+func ResolveUpSessionEnv(getenv func(string) string) string {
+	if LookupEnv(getenv, "BSQ_ROLE") != "" {
+		return ""
+	}
+	return ResolveSessionEnv(getenv)
+}
+
+// ResolveYOLOEnv reports whether BSQ_YOLO is set to a truthy value
+// ("1", "true", "yes", or "on", case-insensitive).
+func ResolveYOLOEnv(getenv func(string) string) bool {
+	switch strings.ToLower(LookupEnv(getenv, "BSQ_YOLO")) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateMergePolicyYOLO rejects combining YOLO mode with non-auto merge policies.
+func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
+	if !yolo {
+		return nil
+	}
+	if policy != "" && policy != MergePolicyAuto {
+		return fmt.Errorf("cannot combine --yolo (BSQ_YOLO=1) with --merge-policy=%s: YOLO mode merges verified PRs immediately with zero escalations (omit --merge-policy or use %q)", policy, MergePolicyAuto)
+	}
+	return nil
+}
+
+// ResolveGitHubRepo resolves the GitHub (owner, repo) pair from `git remote get-url origin` in workdir.
+func ResolveGitHubRepo(workdir string) (string, string, error) {
+	args := []string{"remote", "get-url", "origin"}
+	if wd := strings.TrimSpace(workdir); wd != "" {
+		args = append([]string{"-C", wd}, args...)
+	}
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", "", fmt.Errorf("git remote get-url origin: %s", msg)
+	}
+	return ParseGitHubRemoteURL(string(out))
+}
+
+// ParseGitHubRemoteURL extracts (owner, repo) from an HTTPS or SSH GitHub remote URL.
+func ParseGitHubRemoteURL(rawURL string) (string, string, error) {
+	s := strings.TrimSpace(rawURL)
+	if s == "" {
+		return "", "", errors.New("empty git remote URL")
+	}
+
+	var pathPart string
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return "", "", fmt.Errorf("parse git remote URL %q: %w", s, err)
+		}
+		pathPart = strings.TrimPrefix(u.Path, "/")
+	} else if idx := strings.IndexByte(s, ':'); idx > 0 && !strings.Contains(s[:idx], "/") {
+		// SCP-style SSH remote: git@github.com:owner/repo.git
+		pathPart = s[idx+1:]
+	} else {
+		return "", "", fmt.Errorf("unsupported git remote URL %q", s)
+	}
+
+	pathPart = strings.TrimSuffix(strings.Trim(pathPart, "/"), ".git")
+	parts := strings.Split(pathPart, "/")
+	if len(parts) < 2 {
+		return "", "", fmt.Errorf("cannot extract owner/repo from remote %q", s)
+	}
+	owner := strings.TrimSpace(parts[len(parts)-2])
+	repo := strings.TrimSpace(parts[len(parts)-1])
+	if owner == "" || repo == "" {
+		return "", "", fmt.Errorf("invalid owner/repo in remote %q", s)
+	}
+	return owner, repo, nil
+}
+
+// SplitOwnerRepo splits an "owner/repo" slug into (owner, repo).
+func SplitOwnerRepo(fullRepo string) (string, string, error) {
+	parts := strings.Split(strings.TrimSpace(fullRepo), "/")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", "", fmt.Errorf("invalid GitHub repository %q (expected owner/repo)", fullRepo)
+	}
+	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
+}
+
+func splitOwnerRepo(fullRepo string) (string, string, error) {
+	return SplitOwnerRepo(fullRepo)
+}
+
+// ShortRepoName strips any leading "owner/" prefix from a repository slug.
+func ShortRepoName(repo string) string {
+	repo = strings.TrimSpace(repo)
+	if idx := strings.LastIndex(repo, "/"); idx >= 0 && idx+1 < len(repo) {
+		return repo[idx+1:]
+	}
+	return repo
+}
+
+func shortRepoName(repo string) string {
+	return ShortRepoName(repo)
+}
+
+// ReadConfiguredRepos returns deduplicated repository slugs from BSQ_REPOS
+// (env or repo bsq.env/.bsq.env).
+func ReadConfiguredRepos(workdir string, getenv func(string) string) []string {
+	raw := cmp.Or(LookupEnv(getenv, "BSQ_REPOS"), ReadRepoEnvKey(workdir, "BSQ_REPOS"))
+	if raw == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, f := range strings.Fields(raw) {
+		if _, ok := seen[f]; !ok {
+			seen[f] = struct{}{}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func readConfiguredRepos(workdir string, getenv func(string) string) []string {
+	return ReadConfiguredRepos(workdir, getenv)
+}
+
+// IsCTOName reports whether name matches ^cto(-\d+)?$ (case-insensitive).
+func IsCTOName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "cto" {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(lower, "cto-")
+	if !ok || suffix == "" {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isCTOName(name string) bool {
+	return IsCTOName(name)
+}
+
+// FormatLSPAvailabilityHint returns a concise hint listing installed LSP servers
+// for workdir, or "" when none are detected.
+func FormatLSPAvailabilityHint(workdir string) string {
+	statuses := lsp.DetectAll(workdir)
+	var installed []string
+	for _, s := range statuses {
+		if s.Installed {
+			installed = append(installed, s.Name)
+		}
+	}
+	if len(installed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("LSP code navigation available (%s): prefer `bsq lsp def|refs|hover <file>:<line>:<col>` and `bsq lsp syms <query>` over broad grep loops.", strings.Join(installed, ", "))
+}
+
+func formatLSPAvailabilityHint(workdir string) string {
+	return FormatLSPAvailabilityHint(workdir)
+}
+
+// IsPermissionError reports whether err represents a local filesystem or
+// socket permission failure (EPERM/EACCES), either as a Go/syscall error or
+// inside a wrapped subprocess/Rex error message.
+func IsPermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, fs.ErrPermission) ||
+		errors.Is(err, syscall.EPERM) ||
+		errors.Is(err, syscall.EACCES) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "operation not permitted") ||
+		strings.Contains(lower, "permission denied")
+}
+
+// SanitiseTrailerValue strips CR, LF, and all ASCII control characters (< 0x20 and 0x7f).
+func SanitiseTrailerValue(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return strings.TrimSpace(b.String())
 }

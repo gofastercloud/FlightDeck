@@ -170,11 +170,7 @@ func WriteAgyGeminiSettings(isolatedHome string) (string, error) {
 		return "", err
 	}
 	encoded = append(encoded, '\n')
-	tmp := settingsPath + ".tmp"
-	if err := os.WriteFile(tmp, encoded, 0o600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, settingsPath); err != nil {
+	if err := WriteFileAtomic(settingsPath, encoded, 0o600); err != nil {
 		return "", err
 	}
 	return settingsPath, nil
@@ -319,7 +315,6 @@ func EnsureClaudeCosRules(home string) (string, error) {
 	if err := os.WriteFile(p, []byte(claudeCosRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
-	legacyCleanup(dir, "flightdeck-cos.md")
 	return p, nil
 }
 
@@ -369,7 +364,6 @@ func EnsureClaudePMRules(home string) (string, error) {
 	if err := os.WriteFile(p, []byte(claudePMRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
-	legacyCleanup(dir, "flightdeck-pm.md")
 	return p, nil
 }
 
@@ -558,11 +552,7 @@ func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 		return fmt.Errorf("write Claude CoS rules: %w", err)
 	}
 
-	tmp := settingsPath + ".tmp"
-	if err := os.WriteFile(tmp, merged, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, settingsPath); err != nil {
+	if err := WriteFileAtomic(settingsPath, merged, 0o644); err != nil {
 		return err
 	}
 

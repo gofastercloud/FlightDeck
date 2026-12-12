@@ -141,14 +141,6 @@ func mergeOpenAndMergedPRs(openPRs, mergedPRs []PRItem) []PRItem {
 	return openPRs
 }
 
-func splitOwnerRepo(fullRepo string) (string, string, error) {
-	parts := strings.Split(strings.TrimSpace(fullRepo), "/")
-	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-		return "", "", fmt.Errorf("invalid GitHub repository %q (expected owner/repo)", fullRepo)
-	}
-	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), nil
-}
-
 func fetchPRList(args ...string) ([]PRItem, error) {
 	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
@@ -187,7 +179,7 @@ func MergeApprovalLabel(pr PRItem) string {
 	return "Approved by Owner"
 }
 
-var flightDeckTaskTrailerRe = regexp.MustCompile(`(?m)^(?:BSQ|FlightDeck)-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
+var bsqTaskTrailerRe = regexp.MustCompile(`(?m)^BSQ-Task:\s*([a-zA-Z0-9._-]+)\s*$`)
 
 // EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
 // repo-local .bsq/verdicts/*.json and .bsq/mq/queue.json.
@@ -311,7 +303,7 @@ func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem)
 }
 
 func extractPRTaskTrailer(body string) string {
-	m := flightDeckTaskTrailerRe.FindStringSubmatch(body)
+	m := bsqTaskTrailerRe.FindStringSubmatch(body)
 	if len(m) == 2 {
 		return strings.TrimSpace(m[1])
 	}

@@ -1,7 +1,6 @@
 package bsq
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,11 +39,7 @@ const (
 // floating review layer.
 var DefaultReviewBounds = [4]float64{0.08, 0.08, 0.84, 0.82}
 
-// RexAPIRunner invokes a Rex server API method with a JSON payload and returns
-// the raw JSON response.
-type RexAPIRunner func(session, method string, payload []byte) ([]byte, error)
-
-// ReviewOptions configures `flightdeck review`.
+// ReviewOptions configures `bsq review`.
 type ReviewOptions struct {
 	Session   string
 	Workdir   string
@@ -60,76 +55,6 @@ type ReviewOptions struct {
 	Acorn     string
 	Runner    RexAPIRunner
 	LookPath  func(string) (string, error)
-}
-
-type rexViewResponse struct {
-	SessionID      string `json:"session_id"`
-	ActiveWindowID string `json:"active_window_id"`
-	Windows        []struct {
-		WindowID       string `json:"window_id"`
-		Label          string `json:"label"`
-		FocusedBlockID string `json:"focused_block_id"`
-		Layers         []struct {
-			LayerID string     `json:"layer_id"`
-			Kind    string     `json:"kind"`
-			State   string     `json:"state"`
-			Bounds  [4]float64 `json:"bounds"`
-			Blocks  []struct {
-				BlockID string `json:"block_id"`
-				Label   string `json:"label"`
-			} `json:"blocks"`
-		} `json:"layers"`
-	} `json:"windows"`
-}
-
-type rexReviewLayer struct {
-	LayerID string
-	State   string
-}
-
-type rexNewLayerRequest struct {
-	SessionID string        `json:"session_id,omitempty"`
-	WindowID  string        `json:"window_id"`
-	Bounds    [4]float64    `json:"bounds"`
-	Focus     bool          `json:"focus"`
-	Layout    RexLayoutNode `json:"layout"`
-}
-
-type rexNewLayerResponse struct {
-	LayerID  string   `json:"layer_id"`
-	BlockIDs []string `json:"block_ids"`
-	Revision int      `json:"revision"`
-}
-
-type rexSetLayerStateRequest struct {
-	SessionID string `json:"session_id,omitempty"`
-	LayerID   string `json:"layer_id"`
-	State     string `json:"state"`
-	Focus     *bool  `json:"focus,omitempty"`
-}
-
-type rexCloseLayerRequest struct {
-	SessionID string `json:"session_id,omitempty"`
-	LayerID   string `json:"layer_id"`
-}
-
-func defaultRexAPIRunner(session, method string, payload []byte) ([]byte, error) {
-	args := []string{"api", "call"}
-	if session != "" {
-		args = append(args, "-s", session)
-	}
-	args = append(args, method, "-")
-
-	cmd := exec.Command("rex", args...)
-	if len(payload) == 0 {
-		payload = []byte("{}")
-	}
-	cmd.Stdin = bytes.NewReader(payload)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("rex api call %s failed: %w: %s", method, err, strings.TrimSpace(string(out)))
-	}
-	return out, nil
 }
 
 // RunReview creates, toggles, minimises, restores, or closes a floating review
@@ -166,7 +91,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 
 	runner := opts.Runner
 	if runner == nil {
-		runner = defaultRexAPIRunner
+		runner = DefaultRexAPIRunner
 	}
 	lookPath := opts.LookPath
 	if lookPath == nil {
@@ -186,7 +111,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 	if sid == "" {
 		sid = session
 	}
-	windowID, existing := findReviewTarget(view)
+	windowID, existing := ResolveFloatingLayerTarget(view, "", "review")
 	if windowID == "" {
 		return "", errors.New("no active window found in Rex session")
 	}
@@ -196,7 +121,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 		if existing == nil {
 			return "No floating review layer open.", nil
 		}
-		if err := callCloseLayer(runner, session, sid, existing.LayerID); err != nil {
+		if err := CallCloseLayer(runner, session, sid, existing.LayerID); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Closed floating review layer %s.", existing.LayerID), nil
@@ -208,7 +133,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 		if existing.State == "minimized" {
 			return fmt.Sprintf("Floating review layer %s is already minimised.", existing.LayerID), nil
 		}
-		if err := callSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
+		if err := CallSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Minimised floating review layer %s.", existing.LayerID), nil
@@ -216,7 +141,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 	case ReviewShow:
 		if existing != nil && !opts.Replace {
 			focus := true
-			if err := callSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
+			if err := CallSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Restored floating review layer %s.", existing.LayerID), nil
@@ -226,12 +151,12 @@ func RunReview(opts ReviewOptions) (string, error) {
 		if existing != nil && !opts.Replace {
 			if existing.State == "minimized" {
 				focus := true
-				if err := callSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
+				if err := CallSetLayerState(runner, session, sid, existing.LayerID, "normal", &focus); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("Restored floating review layer %s.", existing.LayerID), nil
 			}
-			if err := callSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
+			if err := CallSetLayerState(runner, session, sid, existing.LayerID, "minimized", nil); err != nil {
 				return "", err
 			}
 			return fmt.Sprintf("Minimised floating review layer %s.", existing.LayerID), nil
@@ -245,19 +170,10 @@ func RunReview(opts ReviewOptions) (string, error) {
 		return "", err
 	}
 
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			workdir = cwd
-		} else {
-			workdir = "."
-		}
-	} else if abs, err := filepath.Abs(workdir); err == nil {
-		workdir = abs
-	}
+	workdir := resolveAbsWorkdir(opts.Workdir)
 
 	if existing != nil && opts.Replace {
-		if err := callCloseLayer(runner, session, sid, existing.LayerID); err != nil {
+		if err := CallCloseLayer(runner, session, sid, existing.LayerID); err != nil {
 			return "", err
 		}
 	}
@@ -284,35 +200,10 @@ func RunReview(opts ReviewOptions) (string, error) {
 		}
 	}
 
-	req := rexNewLayerRequest{
-		SessionID: sid,
-		WindowID:  windowID,
-		Bounds:    bounds,
-		Focus:     true,
-		Layout: RexLayoutNode{
-			Block: &RexBlockSpec{
-				Flavor: rexTerminalFlavor,
-				Label:  label,
-				Options: RexTerminalOptions{
-					Cwd:     workdir,
-					Command: command,
-					Env:     reviewEnv,
-					Exit:    &RexExitOptions{OnCompletion: false},
-				},
-			},
-		},
-	}
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return "", fmt.Errorf("marshal session.new_layer request: %w", err)
-	}
-	rawResp, err := runner(session, "session.new_layer", payload)
+	req := NewLayerRequest(sid, windowID, bounds, label, workdir, command, reviewEnv, false)
+	resp, err := CallNewLayer(runner, session, req)
 	if err != nil {
 		return "", err
-	}
-	var resp rexNewLayerResponse
-	if err := json.Unmarshal(rawResp, &resp); err != nil || resp.LayerID == "" {
-		return "", fmt.Errorf("parse session.new_layer response: %s", string(rawResp))
 	}
 	return fmt.Sprintf("Opened floating review layer %s (%s).", resp.LayerID, label), nil
 }
@@ -323,58 +214,6 @@ func validateReviewBounds(b [4]float64) error {
 		return fmt.Errorf("invalid review bounds %v: x,y >= 0, w,h > 0, and x+w, y+h <= 1.0", b)
 	}
 	return nil
-}
-
-func findReviewTarget(view rexViewResponse) (string, *rexReviewLayer) {
-	windowID := view.ActiveWindowID
-	if windowID == "" && len(view.Windows) > 0 {
-		windowID = view.Windows[0].WindowID
-	}
-	for _, w := range view.Windows {
-		if w.WindowID != windowID {
-			continue
-		}
-		for _, layer := range w.Layers {
-			if layer.Kind != "floating" {
-				continue
-			}
-			for _, blk := range layer.Blocks {
-				if blk.Label == "review" || strings.HasPrefix(blk.Label, "review:") {
-					return windowID, &rexReviewLayer{
-						LayerID: layer.LayerID,
-						State:   layer.State,
-					}
-				}
-			}
-		}
-	}
-	return windowID, nil
-}
-
-func callSetLayerState(runner RexAPIRunner, session, sid, layerID, state string, focus *bool) error {
-	payload, err := json.Marshal(rexSetLayerStateRequest{
-		SessionID: sid,
-		LayerID:   layerID,
-		State:     state,
-		Focus:     focus,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal session.set_layer_state request: %w", err)
-	}
-	_, err = runner(session, "session.set_layer_state", payload)
-	return err
-}
-
-func callCloseLayer(runner RexAPIRunner, session, sid, layerID string) error {
-	payload, err := json.Marshal(rexCloseLayerRequest{
-		SessionID: sid,
-		LayerID:   layerID,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal session.close_layer request: %w", err)
-	}
-	_, err = runner(session, "session.close_layer", payload)
-	return err
 }
 
 func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error)) (label string, command []string, err error) {
@@ -448,16 +287,6 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 	default:
 		return "", nil, fmt.Errorf("invalid review mode %q: must be pr, git, retro, builder, critic, mq, or custom", mode)
 	}
-}
-
-func resolveSelfBin(explicit string) string {
-	if strings.TrimSpace(explicit) != "" {
-		return explicit
-	}
-	if exe, err := os.Executable(); err == nil {
-		return exe
-	}
-	return "bsq"
 }
 
 func resolveReviewWorkdir(explicit string) string {

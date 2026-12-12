@@ -488,7 +488,7 @@ func TestFindReviewTarget_MatchesCriticAndMQ(t *testing.T) {
 				},
 			},
 		}
-		winID, target := findReviewTarget(view)
+		winID, target := ResolveFloatingLayerTarget(view, "", "review")
 		if winID != "win-1" || target == nil || target.LayerID != "layer-float" {
 			t.Fatalf("findReviewTarget(%s) failed: winID=%q target=%+v", lbl, winID, target)
 		}

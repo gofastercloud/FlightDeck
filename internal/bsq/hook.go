@@ -17,7 +17,6 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
-	"github.com/gofastercloud/bordersquirrel/internal/lsp"
 )
 
 type hookPayload struct {
@@ -442,34 +441,7 @@ func writeHookStateAtomic(path string, v any) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-hook-state-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return WriteJSONAtomic(path, v, 0o644)
 }
 
 func writePMReportHookState(path string, st pmReportHookState) error {
@@ -1673,20 +1645,6 @@ func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string)
 	_, _ = fmt.Fprintln(out, string(enc))
 }
 
-func formatLSPAvailabilityHint(workdir string) string {
-	statuses := lsp.DetectAll(workdir)
-	var installed []string
-	for _, s := range statuses {
-		if s.Installed {
-			installed = append(installed, s.Name)
-		}
-	}
-	if len(installed) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("LSP code navigation available (%s): prefer `bsq lsp def|refs|hover <file>:<line>:<col>` and `bsq lsp syms <query>` over broad grep loops.", strings.Join(installed, ", "))
-}
-
 func appendHookLedgerEventBestEffort(workdir string, evType ledger.EventType, session, taskID string, payload any) {
 	if strings.TrimSpace(workdir) == "" {
 		return
@@ -1896,21 +1854,7 @@ func runTeammateIdleHookWithDeps(p hookPayload, out io.Writer, ttyPath string, e
 	_, _ = fmt.Fprintln(out, "{}")
 }
 
-// SanitiseTrailerValue strips CR, LF, and all ASCII control characters (< 0x20 and 0x7f).
-func SanitiseTrailerValue(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c == 0x7f {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// RunPrepareCommitMsgHook injects deterministic FlightDeck trailers into commitMsgFile
+// RunPrepareCommitMsgHook injects deterministic BorderSquirrel trailers into commitMsgFile
 // from the active signed WorktreeGrant, skipping merge and squash commits.
 func RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, cwd string, env func(string) string) error {
 	if env == nil {

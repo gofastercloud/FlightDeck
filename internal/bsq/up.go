@@ -19,78 +19,6 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
-// MergePolicy controls CTO pull-request merge authority.
-type MergePolicy string
-
-const (
-	MergePolicyAuto          MergePolicy = "auto"
-	MergePolicyCIGreen       MergePolicy = "ci-green"
-	MergePolicyHumanApproval MergePolicy = "human-approval"
-)
-
-// ResolveMergePolicy resolves the merge policy from an explicit flag value,
-// falling back to BSQ_MERGE_POLICY and defaulting to MergePolicyAuto ("auto").
-func ResolveMergePolicy(explicit string) (MergePolicy, error) {
-	raw := strings.TrimSpace(explicit)
-	if raw == "" {
-		raw = LookupEnv(nil, "BSQ_MERGE_POLICY")
-	}
-	if raw == "" {
-		return MergePolicyAuto, nil
-	}
-	switch strings.ToLower(raw) {
-	case string(MergePolicyAuto):
-		return MergePolicyAuto, nil
-	case string(MergePolicyCIGreen):
-		return MergePolicyCIGreen, nil
-	case string(MergePolicyHumanApproval):
-		return MergePolicyHumanApproval, nil
-	default:
-		return "", fmt.Errorf("invalid merge policy %q: must be %q, %q, or %q", raw, MergePolicyAuto, MergePolicyCIGreen, MergePolicyHumanApproval)
-	}
-}
-
-// ResolveSessionEnv returns the trimmed BSQ_SESSION value, falling back
-// to the deprecated BUILDER_SESSION variable when BSQ_SESSION is unset.
-func ResolveSessionEnv(getenv func(string) string) string {
-	if v := LookupEnv(getenv, "BSQ_SESSION"); v != "" {
-		return v
-	}
-	return strings.TrimSpace(resolveGetenv(getenv)("BUILDER_SESSION"))
-}
-
-// ResolveUpSessionEnv returns the default --session value for `bsq up`.
-// When invoked from inside an existing BorderSquirrel pane (BSQ_ROLE is set),
-// it returns "" so nested invocations do not inherit the caller's session.
-func ResolveUpSessionEnv(getenv func(string) string) string {
-	if LookupEnv(getenv, "BSQ_ROLE") != "" {
-		return ""
-	}
-	return ResolveSessionEnv(getenv)
-}
-
-// ResolveYOLOEnv reports whether BSQ_YOLO is set to a truthy value
-// ("1", "true", "yes", or "on", case-insensitive).
-func ResolveYOLOEnv(getenv func(string) string) bool {
-	switch strings.ToLower(LookupEnv(getenv, "BSQ_YOLO")) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
-}
-
-// ValidateMergePolicyYOLO rejects combining YOLO mode with non-auto merge policies.
-func ValidateMergePolicyYOLO(policy MergePolicy, yolo bool) error {
-	if !yolo {
-		return nil
-	}
-	if policy != "" && policy != MergePolicyAuto {
-		return fmt.Errorf("cannot combine --yolo (BSQ_YOLO=1) with --merge-policy=%s: YOLO mode merges verified PRs immediately with zero escalations (omit --merge-policy or use %q)", policy, MergePolicyAuto)
-	}
-	return nil
-}
-
 // UpRunner abstracts Rex CLI operations for RunUp and RunPromote.
 type UpRunner interface {
 	ListSessions() ([]RexSessionInfo, error)
@@ -357,54 +285,6 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 	if err != nil || !strings.Contains(text, "bordersquirrel") {
 		fmt.Fprintln(w, RexInitLuaTip)
 	}
-}
-
-const (
-	// DefaultSessionPrefix is the canonical Rex session prefix for BorderSquirrel workspaces.
-	DefaultSessionPrefix = "BS-"
-	// DefaultPMSessionPrefix is the canonical Rex session prefix for BorderSquirrel Pure PM workspaces.
-	DefaultPMSessionPrefix = "BS-PM-"
-)
-
-// IsManagedSessionName reports whether name carries a BorderSquirrel (BS-*) Rex session prefix.
-func IsManagedSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultSessionPrefix)
-}
-
-// IsPMSessionName reports whether name carries a Pure PM session prefix (BS-PM-*).
-func IsPMSessionName(name string) bool {
-	return strings.HasPrefix(name, DefaultPMSessionPrefix)
-}
-
-// TrimManagedSessionPrefix strips a leading BS- prefix from name, if present.
-func TrimManagedSessionPrefix(name string) string {
-	if strings.HasPrefix(name, DefaultSessionPrefix) {
-		return strings.TrimPrefix(name, DefaultSessionPrefix)
-	}
-	return name
-}
-
-// TrimPMSessionPrefix strips a leading BS-PM- prefix from name and
-// reports whether a PM prefix was present.
-func TrimPMSessionPrefix(name string) (string, bool) {
-	if strings.HasPrefix(name, DefaultPMSessionPrefix) {
-		return strings.TrimPrefix(name, DefaultPMSessionPrefix), true
-	}
-	return "", false
-}
-
-// PMSessionName returns the canonical BS-PM-<project> session name.
-func PMSessionName(project string) string {
-	return DefaultPMSessionPrefix + project
-}
-
-// IsPMSessionForProject reports whether name matches BS-PM-<project> (case-insensitive).
-func IsPMSessionForProject(name, project string) bool {
-	p, ok := TrimPMSessionPrefix(strings.TrimSpace(name))
-	if !ok {
-		return false
-	}
-	return strings.EqualFold(p, strings.TrimSpace(project))
 }
 
 // ResolveLivePMSession returns the live PM session label for project from
@@ -2021,11 +1901,7 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 	if err != nil {
 		return err
 	}
-	tmp := hooksPath + ".tmp"
-	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, hooksPath); err != nil {
+	if err := WriteFileAtomic(hooksPath, append(encoded, '\n'), 0o644); err != nil {
 		return err
 	}
 
@@ -2133,10 +2009,6 @@ When ` + "`BSQ_YOLO=1`" + ` is active:
 - **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
-func legacyCleanup(dir, legacyName string) {
-	_ = os.Remove(filepath.Join(dir, legacyName))
-}
-
 // EnsureCosRules writes ~/.gemini/config/rules/bsq-cos.md so CoS rules load
 // globally without adding a non-git --add-dir that would block `workspace: "share"`.
 func EnsureCosRules(home string) (string, error) {
@@ -2151,7 +2023,6 @@ func EnsureCosRules(home string) (string, error) {
 	if err := os.WriteFile(p, []byte(cosRulesMarkdown), 0o644); err != nil {
 		return "", err
 	}
-	legacyCleanup(dir, "flightdeck-cos.md")
 	return p, nil
 }
 

@@ -28,15 +28,7 @@ func RexConfigDir(home, xdgConfigHome string) string {
 }
 
 func writeAtomicRexLuaFile(dst, content string) error {
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
-		return fmt.Errorf("write temp rex lua module %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("install rex lua module %s: %w", dst, err)
-	}
-	return nil
+	return WriteFileAtomic(dst, []byte(content), 0o644)
 }
 
 // InstallRexLuaModule atomically writes bordersquirrel.lua into the Rex config
