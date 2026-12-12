@@ -4,7 +4,7 @@
 
 A single, zero-dependency Go binary for running AI coding teams in a persistent [Rex](https://www.superlogical.com/rex/docs) workspace, with first-class support for Google Antigravity CLI (`agy`, default) and Claude Code Agent Teams (`--backend claude` / `BSQ_BACKEND=claude`).
 
-**Site:** [bordersquirrel.io](https://bordersquirrel.io/) · **Docs Hub:** [bordersquirrel.io/docs/](https://bordersquirrel.io/docs/) · **Constitution:** [CONSTITUTION.md](CONSTITUTION.md)
+**Site:** [bordersquirrel.io](https://bordersquirrel.io/) · **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Constitution:** [CONSTITUTION.md](CONSTITUTION.md)
 
 ---
 
@@ -113,8 +113,8 @@ Custom cartridges resolve in 3-tier precedence (`$BSQ_ORG_PACK_DIR/acorns/<name>
 
 `bsq web` runs a loopback-bound (`127.0.0.1:19501`) HTTP/SSE console mounted at `--base-path` / `BSQ_WEB_BASE_PATH` (default `/bsq`), with optional Face ID / Touch ID step-up verification (`--biometric off|approvals|destructive`) served over `tailscale serve` (never public Tailscale Funnel):
 
-- **Durable Mobile/Desktop Approvals:** File-backed `0600` IPC queue wired to `PreToolUse` hooks and ACP permissions, with 1:1 Web Push + Inbox sync and `approvals.snapshot` SSE resync.
-- **Fleet & Session Browse:** Live multi-repo fleet status, role badges, stall alerts, and document browsing (`security/**`, `architecture/**`) with a zero-Node CSP-safe Mermaid SVG viewer.
+- **Durable Mobile/Desktop Approvals:** File-backed `0600` IPC queue wired to `PreToolUse` hooks with intent-first approval summaries, 1:1 Web Push + Inbox sync, `approvals.snapshot` SSE resync, WebAuthn `residentKey` support, and persisted `--biometric` mode across daemon restarts.
+- **Centralised Kanban, Fleet & Session Browse:** Responsive 6-column project Kanban board alongside live multi-repo fleet status, role badges, stall alerts, and document browsing (`security/**`, `architecture/**`) with a zero-Node CSP-safe Mermaid SVG viewer.
 - **Governance & Stats Views:** Read-only **Governance** viewer (`/api/governance`, `/api/governance/doc`) across `FR`, `NFR`, `ADR`, and `SDR` documents, plus scoped **Stats** (`/api/stats`) and one-tap **Status Update** (`/api/summary`).
 
 ```bash
@@ -152,8 +152,10 @@ Upgrade in-place with `bsq upgrade` (or `bsq upgrade --check`), and enable the r
 
 ## Quick Command Reference
 
+BorderSquirrel exposes **14 visible top-level commands** (plus `bsq internal`, hidden pane/hook plumbing via `bsq help --all`, and full backwards-compatible aliases for all 39 legacy commands):
+
 ```bash
-# Workspaces, Projects & Shutdown
+# Workspace (5 visible commands)
 bsq up [WORKDIR] [OWNER/REPO...]          # default: BS-PM-<project> + always_on team tabs
 bsq up --standalone                       # standalone 4-pane BS-<repo> CoS session (or --pm=false)
 bsq up --member architect                 # summon an on_demand team specialist into BS-PM-<project>
@@ -161,42 +163,33 @@ bsq up --refresh                          # safely bounce non-agent TUI panes (n
 bsq up --merge-policy ci-green            # auto | ci-green | human-approval
 bsq up --yolo                             # auto-approve, fast PRs, zero escalations
 bsq down [--project myproj] [--session S] # cleanly shut down project fleet or single session
-bsq promote --project myproj              # move live BS-<repo> into BS-PM-myproj as a tab
-
-# Fleet, Panes & Diagnostics
-bsq ls [--project myproj]
-bsq fleet <status|dash|post|read|board|send|retro|rollout>
-bsq issues [--project myproj] [--all-repos] [--once]
-bsq prs [--project myproj] [--once]
-bsq tests [--once .]
-bsq dash [--once] [--json]
-bsq doctor [--remote <host>] [--backend agy|claude] [--acorn <name>]
-bsq summary [N] [--project myproj] [--repo owner/repo] [--json]
-bsq stats [--scope repo|project|user|team] [--project myproj] [--since 24h|7d|30d|all] [--json]
-bsq eval [--task ID] [--baseline PATH] [--save PATH] [--json]
-bsq retro [--last 2] [--json|--jsonl]
-
-# Code Intelligence, Specs & Hardened Controls
-bsq lsp <def|refs|hover|syms|status|stop>
-bsq repomap [dir] [--budget 2000] [--lang go,ts,py] [--prefix] [--json]
-bsq spec <init|check|show|verify-diff>
-bsq acorn <list|show|check|init|install|verify|remove>
-bsq backfill --acorn <name> [--workdir <dir>] [--org-pack <dir>] [--dry-run] [--json]
-bsq standards <init|analyze|show> [--mode code|publishing|auto]
-bsq grant <init-key|issue|verify|show>
-bsq verify-and-land <PR#> [--visual[=auto|on|off]] [--visual-cmd CMD] [--visual-url URL] [--dry-run]
-bsq mq <enqueue|status|run|eject|pause|resume>
-bsq ledger <tail|snapshot|compact|replay>
-bsq lint [--workdir .] [--org-pack DIR] [--changed-only] [--skip-builtin] [--json]
-bsq review --mode <pr|git|retro|builder|critic|mq>
-bsq clip <--set|--copy|--last-response|--drawer|--close>
+bsq ls [--project myproj]                 # list active BorderSquirrel Rex sessions
 bsq reset [orchestrator|agents|fleet|prs|issues|tests]
+bsq clip <--set|--copy|--last-response|--drawer|--close>
 
-# Always-On Daemon & GitHub App Helpers
-bsq watch [--repos owner/repo,...] [--interval 2m] [--label bsq:ready] [--once] [--dry-run] [--json]
+# Fleet & Web (2 visible commands)
+bsq fleet <status|dash|post|read|board|send|retro|rollout|promote|watch>
+bsq web <init|serve|status|daemon>
+
+# Quality, Review & Reporting (3 visible commands)
+bsq review --mode <pr|git|retro|builder|critic|mq>
+bsq review <land|mq|lint|spec>            # PR landing, bisecting merge queue, linters, spec gate
+bsq report <summary|stats|retro>          # executive summary, scoped stats, telemetry retro
+bsq acorn <list|show|check|init|install|verify|remove|standards|backfill>
+
+# Setup & Maintenance (4 visible commands)
+bsq install [--backend agy|claude]
+bsq upgrade [--check]
+bsq doctor [--remote <host>] [--backend agy|claude] [--acorn <name>]
+bsq version                               # also --version, -v
+
+# Internal Plumbing & Release / GitHub Helpers (bsq help --all)
+bsq internal <critic|eval|grant|ledger|repomap>
+bsq lsp <def|refs|hover|syms|status|stop>
 bsq gh setup [--org ORG] [--no-browser] [--verify]
 bsq gh <args...>
 bsq git-credential <get|store|erase>
+bsq release <next|check|cut>              # SemVer enforcement & release gate
 ```
 
 ## Configuration Precedence
@@ -209,7 +202,7 @@ All BorderSquirrel configuration resolves in one order:
 4. **Per-project `~/.config/bsq/projects/<project>.env`** (project-wide defaults and `BSQ_TEAM_<N>` roster)
 5. **Documented default** (defined in `internal/bsq/config.go`)
 
-Key environment variables include `BSQ_BACKEND` (`agy`), `BSQ_MERGE_POLICY` (`auto`), `BSQ_YOLO`, `BSQ_PROJECT`, `BSQ_COS_MODEL`, `BSQ_CTO_MODEL`, `BSQ_WORKER_MODEL`, `BSQ_CRITIC_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_CACHE_HIT_MIN_PCT` (`65`), `BSQ_STALL_TIMEOUT`, `BSQ_MAX_PARALLEL_BUILDERS` (`2`, or `6` when `BSQ_YOLO=1`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.bsq/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_ORDERS_FILE`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
+Key environment variables include `BSQ_BACKEND` (`agy`), `BSQ_MERGE_POLICY` (`auto`), `BSQ_YOLO`, `BSQ_PROJECT`, `BSQ_COS_MODEL`, `BSQ_CTO_MODEL`, `BSQ_WORKER_MODEL`, `BSQ_CRITIC_MODEL`, `BSQ_CTO_WARN_CTX` (`150000`), `BSQ_CTO_ROTATE_CTX` (`200000`), `BSQ_CACHE_HIT_MIN_PCT` (`65`), `BSQ_STALL_TIMEOUT`, `BSQ_MAX_PARALLEL_BUILDERS` (`2`, or `6` when `BSQ_YOLO=1`), `BSQ_TEST_CMD`, `BSQ_TEST_TIMEOUT` (`5m` on `linux/arm64`, `3m` elsewhere), `BSQ_CRITIC_ENABLED` (`true`), `BSQ_CRITIC_RUBRIC` (`.bsq/critic-rubric.md`), `BSQ_ORG_PACK_DIR`, `BSQ_GH_APP_CONFIG_DIR` (`~/.config/bsq`), `BSQ_WATCH_REPOS`, `BSQ_WATCH_INTERVAL`, `BSQ_WATCH_LABEL`, `BSQ_WATCH_MAX_CONCURRENT`, `BSQ_TRUSTED_ACTORS`, `BSQ_STRICT_POLICY` (`true`), `BSQ_WEB_LISTEN` (`127.0.0.1:19501`), `BSQ_WEB_BASE_PATH` (`/bsq`), and `BSQ_WEB_BIOMETRIC` (`off`).
 
 ## Contributing & Security
 

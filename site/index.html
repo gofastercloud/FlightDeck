@@ -44,7 +44,7 @@
         </button>
 
         <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="/docs/">Documentation</a></li>
+          <li><a href="https://github.com/gofastercloud/bordersquirrel/blob/main/README.md" rel="noopener">Documentation</a></li>
           <li><a href="#workspace">Architecture</a></li>
           <li><a href="#acorns">Acorns</a></li>
           <li><a href="#web-approvals">Governance PWA</a></li>
@@ -87,7 +87,7 @@
 
         <div class="hero-actions">
           <a class="btn-primary" href="#quickstart">Launch in 60 seconds</a>
-          <a class="btn-secondary" href="/docs/">Read the Documentation</a>
+          <a class="btn-secondary" href="https://github.com/gofastercloud/bordersquirrel/blob/main/README.md" rel="noopener">Read the Documentation</a>
         </div>
 
         <div class="hero-command" aria-label="Primary launch commands">
@@ -146,7 +146,7 @@
             <span class="pillar-num">03</span>
             <h3><code>bsq spec</code> contract gate &amp; Constitution</h3>
             <p>
-              Lock acceptance criteria and file-ownership boundaries before a single line of code is written with <code>bsq spec</code>, bound directly into signed worktree grants and measured against <a href="/docs/"><code>CONSTITUTION.md</code></a>.
+              Lock acceptance criteria and file-ownership boundaries before a single line of code is written with <code>bsq spec</code>, bound directly into signed worktree grants and measured against <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/CONSTITUTION.md" rel="noopener"><code>CONSTITUTION.md</code></a>.
             </p>
           </article>
 
@@ -207,7 +207,7 @@
               Because Rex manages sessions over SSH and Tailscale out of the box, your fleet can span a MacBook Pro, a Linux build box, and an ARM64 edge host with Blinkt! status LEDs—all controlled from one keyboard.
             </p>
             <div class="rex-actions">
-              <a class="btn-primary" href="/docs/">Explore Architecture Docs</a>
+              <a class="btn-primary" href="https://github.com/gofastercloud/bordersquirrel/tree/main/architecture" rel="noopener">Explore Architecture Docs</a>
               <a class="btn-secondary" href="https://www.superlogical.com/rex/docs" rel="noopener">Rex Docs</a>
             </div>
           </div>
@@ -453,7 +453,7 @@
             <span class="pillar-num">tiers 2–4 · press, studio &amp; custom</span>
             <h3>Publishing, decks &amp; third-party packs</h3>
             <p>
-              Includes Tier-3 <code>press</code> (monographs) and <code>studio</code> (executive decks), plus fail-closed third-party cartridges via <code>bsq acorn install &lt;git-url&gt;@&lt;tag&gt;</code>. See the <a href="/docs/">Documentation</a> for the live Acorns reference.
+              Includes Tier-3 <code>press</code> (monographs) and <code>studio</code> (executive decks), plus fail-closed third-party cartridges via <code>bsq acorn install &lt;git-url&gt;@&lt;tag&gt;</code>. See the <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/docs/acorns-authoring.md" rel="noopener">Acorns Authoring Guide</a> for custom cartridges.
             </p>
           </article>
         </div>
@@ -487,7 +487,7 @@
           <p class="section-kicker">Governance PWA</p>
           <h2 id="web-heading">Approve builds from your lock screen with Face ID</h2>
           <p class="section-intro">
-            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (<code>/bsq/</code>). Backed by a durable approval loop (ledger + <code>0600</code> IPC queue, SSE resync with zero ghost cards), it pairs desktop and mobile approvals, live fleet status, scoped token/cache <strong>Stats</strong>, and a <strong>Governance</strong> browser with Web Push alerts and WebAuthn Face ID / Touch ID sign-off.
+            <code>bsq web</code> serves a loopback-hardened PWA over Tailscale Serve (<code>/bsq/</code>). Backed by a durable approval loop (ledger + <code>0600</code> IPC queue, SSE resync with zero ghost cards, and intent-first approval summaries), it pairs a centralised 6-column Kanban project board, live fleet status, scoped token/cache <strong>Stats</strong>, and a <strong>Governance</strong> browser with Web Push alerts and WebAuthn <code>residentKey</code> Face ID / Touch ID sign-off.
           </p>
         </div>
 
@@ -638,7 +638,7 @@ bsq up --backend claude</code></pre>
           <p class="section-kicker">Reference</p>
           <h2 id="reference-heading">CLI commands and Rex keybindings</h2>
           <p class="section-intro">
-            Everything runs from one pure-Go <code>bsq</code> binary. Browse the full <a href="/docs/">Documentation</a> for architecture decisions (ADRs), security decisions (SDRs), requirements, and the live Acorns reference.
+            Everything runs from one pure-Go <code>bsq</code> binary with 14 visible commands (and full backwards-compatible aliases). Browse the <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/README.md" rel="noopener">README</a> and <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/CHANGELOG.md" rel="noopener">Changelog</a> for the full CLI reference.
           </p>
         </div>
 
@@ -647,13 +647,13 @@ bsq up --backend claude</code></pre>
             <summary>Core commands</summary>
             <div class="details-body">
               <ul>
-                <li><code>bsq up</code> &amp; <code>bsq down</code>: Launches or cleanly tears down Pure PM (<code>BS-PM-&lt;project&gt;</code>) and standalone (<code>--standalone</code>) sessions, with <code>bsq.team.yaml</code> and <code>bsq.layout.yaml</code> support.</li>
-                <li><code>bsq spec</code>, <code>bsq lsp</code> &amp; <code>bsq repomap</code>: Pre-build spec contract gate, pure-stdlib LSP navigation, and deterministic AST repository maps.</li>
-                <li><code>bsq acorn</code>: Lists, inspects, verifies, installs, and removes Tier 1–4 domain cartridges (<code>list|show|check|install|verify|remove</code>).</li>
-                <li><code>bsq summary [N]</code> &amp; <code>bsq stats</code>: Executive Shipped / In Flight / Up Next briefs and scoped rollups (<code>--scope repo|project|user|team</code>).</li>
-                <li><code>bsq verify-and-land</code> &amp; <code>bsq mq</code>: Bounded zero-context Critic bounce loop and bisecting merge queue across ready PRs.</li>
-                <li><code>bsq watch</code>, <code>bsq standards</code> &amp; <code>bsq lint</code>: Proactive GitHub loop, unified standards analyser, and 6-language linters (see <code>docs/guides/scheduled-automation.md</code> for OS timers).</li>
-                <li><code>bsq web serve</code>: Runs the Tailscale-ready Governance PWA with durable approvals, <strong>Stats</strong> switcher, Governance viewer, Web Push, and Face ID sign-off.</li>
+                <li><code>bsq up</code> &amp; <code>bsq down</code>: Launches or cleanly tears down Pure PM (<code>BS-PM-&lt;project&gt;</code>) and standalone (<code>--standalone</code>) sessions, with codified team rosters and <code>.bsq/layout.json</code> support.</li>
+                <li><code>bsq fleet</code>: Cross-host fleet status, dashboard, messaging, rolling upgrades (<code>rollout</code>), session promotion, and proactive <code>watch</code> loop.</li>
+                <li><code>bsq review</code> &amp; <code>bsq report</code>: Floating drawers, Critic/MQ PR landing (<code>land</code>, <code>mq</code>), 6-language <code>lint</code>, <code>spec</code> gates, executive <code>summary</code>, scoped <code>stats</code>, and <code>retro</code> telemetry.</li>
+                <li><code>bsq acorn</code>: Lists, inspects, verifies, installs, and removes Tier 1–4 domain cartridges, plus <code>standards</code> and <code>backfill</code>.</li>
+                <li><code>bsq web</code>: Runs the Tailscale-ready Governance PWA (<code>init|serve|status|daemon</code>) with Kanban, intent-first approvals, and persisted Face ID biometric mode.</li>
+                <li><code>bsq gh setup</code> &amp; <code>bsq release</code>: Guided GitHub App Manifest setup and mechanical SemVer release gating (<code>next|check|cut</code>).</li>
+                <li><code>bsq internal</code>: Plumbing subcommands (<code>critic</code>, <code>eval</code>, <code>grant</code>, <code>ledger</code>, <code>repomap</code>) alongside <code>bsq lsp</code>.</li>
               </ul>
             </div>
           </details>
@@ -695,7 +695,7 @@ rex -S build-host cp dist/bsq-linux-arm64 build-host:.local/bin/bsq</code></pre>
         <span>Open source under the MIT licence.</span>
       </div>
       <div class="footer-links">
-        <a href="/docs/">Documentation</a>
+        <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/README.md" rel="noopener">Documentation</a>
         <a href="cloud/">Cloud</a>
         <a href="https://github.com/gofastercloud/bordersquirrel" rel="noopener">GitHub</a>
         <a href="https://github.com/gofastercloud/bordersquirrel/blob/main/CONSTITUTION.md" rel="noopener">Constitution</a>
