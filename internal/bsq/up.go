@@ -398,6 +398,119 @@ func deriveRepoWindowName(session string) string {
 	return trimmed
 }
 
+func ensureBackendRules(home string, backend Backend, isPM bool) (string, error) {
+	if backend == BackendClaude {
+		if home == "" {
+			return "", errors.New("empty home directory")
+		}
+		if isPM {
+			p, err := EnsureClaudePMRules(home)
+			if err != nil {
+				return "", fmt.Errorf("write Claude PM rules: %w", err)
+			}
+			return p, nil
+		}
+		p, err := EnsureClaudeCosRules(home)
+		if err != nil {
+			return "", fmt.Errorf("write Claude CoS rules: %w", err)
+		}
+		return p, nil
+	}
+	if home != "" {
+		if isPM {
+			_, _ = EnsurePMRules(home)
+		} else {
+			_, _ = EnsureCosRules(home)
+		}
+	}
+	return "", nil
+}
+
+func loadAndSyncAcorn(acornName, orgPackDir, workdir, stateDir, explicitStateDir, home, xdgConfigHome string, getenv func(string) string) (string, *acorn.Acorn, error) {
+	acornName = ResolveAcorn(acornName, workdir, getenv)
+	if acornName == "" {
+		return "", nil, nil
+	}
+	ac, err := acorn.Load(acornName, acorn.LoadOptions{
+		OrgPackDir:    orgPackDir,
+		XDGConfigHome: xdgConfigHome,
+		HomeDir:       home,
+		Getenv:        getenv,
+	})
+	if err != nil {
+		return acornName, nil, fmt.Errorf("load acorn %q: %w", acornName, err)
+	}
+	cacheRoot := filepath.Join(stateDir, "acorns-cache")
+	if strings.TrimSpace(explicitStateDir) == "" {
+		cacheRoot = ResolveStateFile(getenv, "acorns-cache")
+	}
+	if _, err := acorn.SyncSkills(ac, workdir, cacheRoot); err != nil {
+		return acornName, nil, fmt.Errorf("sync acorn skills %q: %w", acornName, err)
+	}
+	return acornName, ac, nil
+}
+
+func reconcileLeaseForWorkdir(session, workdir, scratchRoot, stateDir string, getenv func(string) string) (*PortLease, string) {
+	recRes, recErr := ReconcileStartup(StartupReconcileOptions{
+		Session:     session,
+		Workdir:     workdir,
+		ScratchRoot: scratchRoot,
+		StateDir:    stateDir,
+		Getenv:      getenv,
+	})
+	if recErr != nil || !recRes.LeaseOK {
+		return nil, scratchRoot
+	}
+	leaseCopy := recRes.Lease
+	if recRes.ScratchRoot != "" {
+		scratchRoot = recRes.ScratchRoot
+	}
+	return &leaseCopy, scratchRoot
+}
+
+func focusRexWindow(runner UpRunner, session, sessionID, windowID string) {
+	payload, _ := json.Marshal(map[string]string{
+		"session_id": sessionID,
+		"window_id":  windowID,
+	})
+	_, _ = runner.APICall(session, "session.focus_window", payload)
+}
+
+func openNewWindowTab(runner UpRunner, pmSession, sessionID, windowLabel string, focus bool, layout RexLayoutNode) (string, error) {
+	payload, err := json.Marshal(RexNewWindowRequest{
+		SessionID:   sessionID,
+		WindowLabel: windowLabel,
+		Focus:       &focus,
+		Layout:      layout,
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshal session.new_window request: %w", err)
+	}
+	out, err := runner.APICall(pmSession, "session.new_window", payload)
+	if err != nil {
+		return "", fmt.Errorf("rex session.new_window failed: %w", err)
+	}
+	var resp struct {
+		WindowID string `json:"window_id"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil || resp.WindowID == "" {
+		return "", fmt.Errorf("failed to parse rex session.new_window output: %s", string(out))
+	}
+	return resp.WindowID, nil
+}
+
+func updateBinaryVersionMeta(stateDir, session, project, role, workdir, binVersion string, existing SessionMeta, hasMeta bool) {
+	if binVersion == "" {
+		return
+	}
+	if !hasMeta {
+		existing = SessionMeta{Session: session, Project: project, Role: role, Workspace: workdir}
+	}
+	existing.BinaryVersion = binVersion
+	existing.UpdatedAt = time.Now().UTC()
+	_ = writeSessionMetaToDir(stateDir, existing)
+}
+
 func hasRexSession(sessions []RexSessionInfo, label string) bool {
 	for _, s := range sessions {
 		if s.Label == label {
@@ -405,6 +518,86 @@ func hasRexSession(sessions []RexSessionInfo, label string) bool {
 		}
 	}
 	return false
+}
+
+func setNonEmpty(m map[string]string, key, val string) {
+	if val != "" {
+		m[key] = val
+	}
+}
+
+func appendRepoFlags(cmd, repos []string) []string {
+	for _, repo := range repos {
+		if repo != "" {
+			cmd = append(cmd, "--repo", repo)
+		}
+	}
+	return cmd
+}
+
+func buildOrchestratorCmd(backend Backend, isPM bool, model, rulesPath string, yolo bool) []string {
+	if backend == BackendClaude {
+		if isPM {
+			return BuildClaudePMLaunchArgs(model, rulesPath, yolo)
+		}
+		return BuildClaudeLaunchArgsWithYOLO(model, rulesPath, yolo)
+	}
+	cmd := []string{"agy", "--model", model}
+	if yolo {
+		cmd = append(cmd, "--dangerously-skip-permissions")
+	}
+	return cmd
+}
+
+func resolveLayoutSpec(explicit *LayoutNode, absDir, homeDir string, getenv func(string) string, fallback LayoutNode, pick func(ResolvedLayoutConfig) LayoutNode) LayoutNode {
+	if explicit != nil {
+		return *explicit
+	}
+	if cfg, err := LoadLayoutConfig(absDir, homeDir, getenv); err == nil {
+		return pick(cfg)
+	}
+	return fallback
+}
+
+func terminalBlock(label, cwd string, cmd []string, env map[string]string) RexBlockSpec {
+	return RexBlockSpec{
+		Flavor: rexTerminalFlavor,
+		Label:  label,
+		Options: RexTerminalOptions{
+			Cwd:     cwd,
+			Command: cmd,
+			Env:     env,
+		},
+	}
+}
+
+func buildRexSessionCreateRequest(session string, layoutSpec, fallbackSpec LayoutNode, blocks map[string]RexBlockSpec) RexSessionCreateRequest {
+	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
+	if err != nil {
+		rexLayout, _ = BuildRexLayout(fallbackSpec, blocks)
+	}
+	return RexSessionCreateRequest{
+		Label: session,
+		InitialWindows: []RexInitialWindow{{
+			WindowLabel: session,
+			Layout:      rexLayout,
+		}},
+	}
+}
+
+func ensureGeminiRuleFile(home, filename, content string) (string, error) {
+	if home == "" {
+		return "", errors.New("empty home directory")
+	}
+	dir := filepath.Join(home, ".gemini", "config", "rules")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, filename)
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return p, nil
 }
 
 // BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
@@ -430,34 +623,20 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 		"BSQ_CTO_MODEL":    ctoModel,
 		"BSQ_WORKER_MODEL": workerModel,
 	}
-	if opts.Project != "" {
-		orchEnv["BSQ_PROJECT"] = opts.Project
-	}
-	if opts.BlinktAddr != "" {
-		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
-	}
+	setNonEmpty(orchEnv, "BSQ_PROJECT", opts.Project)
+	setNonEmpty(orchEnv, "BLINKT_ADDR", opts.BlinktAddr)
 	if opts.YOLO {
 		orchEnv["BSQ_YOLO"] = "1"
 	}
 	if opts.MaxParallelBuilders > 0 {
 		orchEnv["BSQ_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
 	}
-	if opts.RunID != "" {
-		orchEnv["BSQ_RUN_ID"] = opts.RunID
-	}
-	if orgPackDir := strings.TrimSpace(opts.OrgPackDir); orgPackDir != "" {
-		orchEnv[EnvOrgPackDir] = orgPackDir
-	}
-	var orchCmd []string
+	setNonEmpty(orchEnv, "BSQ_RUN_ID", opts.RunID)
+	setNonEmpty(orchEnv, EnvOrgPackDir, strings.TrimSpace(opts.OrgPackDir))
 	if backend == BackendClaude {
 		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
-		orchCmd = BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, opts.YOLO)
-	} else {
-		orchCmd = []string{"agy", "--model", cosModel}
-		if opts.YOLO {
-			orchCmd = append(orchCmd, "--dangerously-skip-permissions")
-		}
 	}
+	orchCmd := buildOrchestratorCmd(backend, false, cosModel, cosRulesPath, opts.YOLO)
 
 	agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
 	if opts.Project != "" {
@@ -469,49 +648,34 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 	if opts.YOLO {
 		agentsCmd = append(agentsCmd, "--yolo")
 	}
-
-	prsCmd := []string{selfBin, "prs"}
-	for _, repo := range opts.Repos {
-		if repo != "" {
-			prsCmd = append(prsCmd, "--repo", repo)
-		}
-	}
-
+	prsCmd := appendRepoFlags([]string{selfBin, "prs"}, opts.Repos)
 	testsCmd := []string{selfBin, "tests", "--workdir", absDir}
+
 	var agentsEnv, prsEnv, testsEnv map[string]string
+	setEnv := func(dst *map[string]string, k, v string) {
+		if *dst == nil {
+			*dst = map[string]string{}
+		}
+		(*dst)[k] = v
+	}
 	if opts.TestCmd != "" {
 		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
-		testsEnv = map[string]string{"BSQ_TEST_CMD": opts.TestCmd}
+		setEnv(&testsEnv, "BSQ_TEST_CMD", opts.TestCmd)
 	}
 	if opts.Project != "" {
-		agentsEnv = map[string]string{"BSQ_PROJECT": opts.Project}
-		prsEnv = map[string]string{"BSQ_PROJECT": opts.Project}
-		if testsEnv == nil {
-			testsEnv = map[string]string{}
-		}
-		testsEnv["BSQ_PROJECT"] = opts.Project
+		setEnv(&agentsEnv, "BSQ_PROJECT", opts.Project)
+		setEnv(&prsEnv, "BSQ_PROJECT", opts.Project)
+		setEnv(&testsEnv, "BSQ_PROJECT", opts.Project)
 	}
 	if opts.YOLO {
-		if agentsEnv == nil {
-			agentsEnv = map[string]string{}
-		}
-		agentsEnv["BSQ_YOLO"] = "1"
-		if prsEnv == nil {
-			prsEnv = map[string]string{}
-		}
-		prsEnv["BSQ_YOLO"] = "1"
-		if testsEnv == nil {
-			testsEnv = map[string]string{}
-		}
-		testsEnv["BSQ_YOLO"] = "1"
+		setEnv(&agentsEnv, "BSQ_YOLO", "1")
+		setEnv(&prsEnv, "BSQ_YOLO", "1")
+		setEnv(&testsEnv, "BSQ_YOLO", "1")
 	}
 	if opts.PortLease != nil {
 		for k, v := range PortLeaseEnvMap(*opts.PortLease, opts.ScratchRoot) {
 			orchEnv[k] = v
-			if testsEnv == nil {
-				testsEnv = map[string]string{}
-			}
-			testsEnv[k] = v
+			setEnv(&testsEnv, k, v)
 		}
 	}
 	if acornName := ResolveAcorn(opts.Acorn, absDir, opts.Getenv); acornName != "" {
@@ -529,10 +693,7 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 			})
 		}
 		orchEnv[EnvAcorn] = acornName
-		if agentsEnv == nil {
-			agentsEnv = map[string]string{}
-		}
-		agentsEnv[EnvAcorn] = acornName
+		setEnv(&agentsEnv, EnvAcorn, acornName)
 		if ac != nil {
 			if criticModel := ResolveAcornRoleModels(AcornModelResolutionInput{
 				ExplicitCritic: opts.CriticModel,
@@ -547,86 +708,30 @@ func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMode
 			}
 			if len(ac.Manifest.Runtime.WatchdogActiveProcs) > 0 {
 				baseProcs := ResolveStringConfig("", absDir, EnvWatchdogActiveProcs, DefaultWatchdogActiveProcs, opts.Getenv)
-				mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs)
-				if mergedProcs != "" {
+				if mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs); mergedProcs != "" {
 					orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
 					orchEnv[EnvWatchdogActiveProcs] = mergedProcs
-					agentsEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
-					agentsEnv[EnvWatchdogActiveProcs] = mergedProcs
+					setEnv(&agentsEnv, "BSQ_WATCHDOG_ACTIVE_PROCS", mergedProcs)
+					setEnv(&agentsEnv, EnvWatchdogActiveProcs, mergedProcs)
 				}
 			}
 			if opts.PortLease != nil {
-				orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort + 0)
+				orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort)
 			}
 		}
 	}
-
 	if orchEnv[EnvCriticModel] == "" {
-		if criticModel := strings.TrimSpace(opts.CriticModel); criticModel != "" {
-			orchEnv[EnvCriticModel] = criticModel
-		}
+		setNonEmpty(orchEnv, EnvCriticModel, strings.TrimSpace(opts.CriticModel))
 	}
 
-	layoutSpec := DefaultCoSLayout()
-	if opts.Layout != nil {
-		layoutSpec = *opts.Layout
-	} else if cfg, err := LoadLayoutConfig(absDir, opts.HomeDir, opts.Getenv); err == nil {
-		layoutSpec = cfg.CoS
-	}
-
+	layoutSpec := resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, DefaultCoSLayout(), func(c ResolvedLayoutConfig) LayoutNode { return c.CoS })
 	blocks := map[string]RexBlockSpec{
-		"orchestrator": {
-			Flavor: rexTerminalFlavor,
-			Label:  "orchestrator",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: orchCmd,
-				Env:     orchEnv,
-			},
-		},
-		"agents": {
-			Flavor: rexTerminalFlavor,
-			Label:  "agents",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: agentsCmd,
-				Env:     agentsEnv,
-			},
-		},
-		"prs": {
-			Flavor: rexTerminalFlavor,
-			Label:  "prs",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: prsCmd,
-				Env:     prsEnv,
-			},
-		},
-		"tests": {
-			Flavor: rexTerminalFlavor,
-			Label:  "tests",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: testsCmd,
-				Env:     testsEnv,
-			},
-		},
+		"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
+		"agents":       terminalBlock("agents", absDir, agentsCmd, agentsEnv),
+		"prs":          terminalBlock("prs", absDir, prsCmd, prsEnv),
+		"tests":        terminalBlock("tests", absDir, testsCmd, testsEnv),
 	}
-
-	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
-	if err != nil {
-		rexLayout, _ = BuildRexLayout(DefaultCoSLayout(), blocks)
-	}
-
-	return RexSessionCreateRequest{
-		Label: session,
-		InitialWindows: []RexInitialWindow{
-			{
-				WindowLabel: session,
-				Layout:      rexLayout,
-			},
-		},
-	}
+	return buildRexSessionCreateRequest(session, layoutSpec, DefaultCoSLayout(), blocks)
 }
 
 // RunUp idempotently launches the 4-pane Chief of Staff Rex workspace using the
@@ -789,11 +894,7 @@ func RunUp(opts UpOptions) error {
 				windowName = deriveRepoWindowName(session)
 				for _, w := range view.Windows {
 					if w.Label == windowName {
-						focusPayload, _ := json.Marshal(map[string]string{
-							"session_id": view.SessionID,
-							"window_id":  w.WindowID,
-						})
-						_, _ = runner.APICall(pmSession, "session.focus_window", focusPayload)
+						focusRexWindow(runner, pmSession, view.SessionID, w.WindowID)
 						fmt.Printf("Tab %q (%s) already exists in PM session %q; focused.\n", windowName, w.WindowID, pmSession)
 						return nil
 					}
@@ -825,19 +926,7 @@ func RunUp(opts UpOptions) error {
 			if err != nil {
 				return err
 			}
-			if opts.BinaryVersion != "" {
-				if !hasMeta {
-					existingMeta = SessionMeta{
-						Session:   session,
-						Project:   opts.Project,
-						Role:      "orchestrator",
-						Workspace: absDir,
-					}
-				}
-				existingMeta.BinaryVersion = opts.BinaryVersion
-				existingMeta.UpdatedAt = time.Now().UTC()
-				_ = writeSessionMetaToDir(stateDir, existingMeta)
-			}
+			updateBinaryVersionMeta(stateDir, session, opts.Project, "orchestrator", absDir, opts.BinaryVersion, existingMeta, hasMeta)
 			_, _ = fmt.Fprintf(stdout, "Refreshed %d non-agent pane(s) in session %q.\n", refreshed, session)
 			return nil
 		}
@@ -866,25 +955,9 @@ func RunUp(opts UpOptions) error {
 	}
 	xdgConfigHome := getenv("XDG_CONFIG_HOME")
 
-	opts.Acorn = ResolveAcorn(opts.Acorn, absDir, getenv)
-	if opts.Acorn != "" {
-		ac, err := acorn.Load(opts.Acorn, acorn.LoadOptions{
-			OrgPackDir:    opts.OrgPackDir,
-			XDGConfigHome: xdgConfigHome,
-			HomeDir:       home,
-			Getenv:        getenv,
-		})
-		if err != nil {
-			return fmt.Errorf("load acorn %q: %w", opts.Acorn, err)
-		}
-		cacheRoot := filepath.Join(stateDir, "acorns-cache")
-		if strings.TrimSpace(opts.StateDir) == "" {
-			cacheRoot = ResolveStateFile(getenv, "acorns-cache")
-		}
-		if _, err := acorn.SyncSkills(ac, absDir, cacheRoot); err != nil {
-			return fmt.Errorf("sync acorn skills %q: %w", opts.Acorn, err)
-		}
-		opts.loadedAcorn = ac
+	opts.Acorn, opts.loadedAcorn, err = loadAndSyncAcorn(opts.Acorn, opts.OrgPackDir, absDir, stateDir, opts.StateDir, home, xdgConfigHome, getenv)
+	if err != nil {
+		return err
 	}
 
 	resolvedModels := ResolveAcornRoleModels(AcornModelResolutionInput{
@@ -904,19 +977,7 @@ func RunUp(opts UpOptions) error {
 	workerModel := resolvedModels.Worker
 
 	if !opts.PM {
-		if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
-			Session:     session,
-			Workdir:     absDir,
-			ScratchRoot: opts.ScratchRoot,
-			StateDir:    stateDir,
-			Getenv:      getenv,
-		}); recErr == nil && recRes.LeaseOK {
-			leaseCopy := recRes.Lease
-			opts.PortLease = &leaseCopy
-			if recRes.ScratchRoot != "" {
-				opts.ScratchRoot = recRes.ScratchRoot
-			}
-		}
+		opts.PortLease, opts.ScratchRoot = reconcileLeaseForWorkdir(session, absDir, opts.ScratchRoot, stateDir, getenv)
 	}
 
 	if NeedsBackendInstall(home, xdgConfigHome, backend, nil, nil) {
@@ -933,21 +994,13 @@ func RunUp(opts UpOptions) error {
 	CheckRexInitLuaTip(home, xdgConfigHome, nil, stdout)
 
 	// Atomically create the session (or tab) layout via Rex RPC.
+	rulesPath, err := ensureBackendRules(home, backend, opts.PM)
+	if err != nil {
+		return err
+	}
 	var req RexSessionCreateRequest
 	if opts.PM {
-		var pmRulesPath string
-		if backend == BackendClaude {
-			if home == "" {
-				return errors.New("empty home directory")
-			}
-			pmRulesPath, err = EnsureClaudePMRules(home)
-			if err != nil {
-				return fmt.Errorf("write Claude PM rules: %w", err)
-			}
-		} else if home != "" {
-			_, _ = EnsurePMRules(home)
-		}
-		req = BuildPMSessionCreateRequest(opts, session, absDir, selfBin, cosModel, pmRulesPath, backend)
+		req = BuildPMSessionCreateRequest(opts, session, absDir, selfBin, cosModel, rulesPath, backend)
 		pmRepos := DetectProjectRepos(opts.Project, append(append([]string(nil), opts.Repos...), readConfiguredRepos(absDir, nil)...), FleetOptions{StateDir: opts.StateDir})
 		if len(pmRepos) >= 2 {
 			fetcher := opts.RepoVisibilityFetcher
@@ -962,19 +1015,7 @@ func RunUp(opts UpOptions) error {
 			}
 		}
 	} else {
-		var cosRulesPath string
-		if backend == BackendClaude {
-			if home == "" {
-				return errors.New("empty home directory")
-			}
-			cosRulesPath, err = EnsureClaudeCosRules(home)
-			if err != nil {
-				return fmt.Errorf("write Claude CoS rules: %w", err)
-			}
-		} else if home != "" {
-			_, _ = EnsureCosRules(home)
-		}
-		req = BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
+		req = BuildSessionCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, rulesPath, backend, mergePolicy)
 	}
 
 	repos := opts.Repos
@@ -986,48 +1027,23 @@ func RunUp(opts UpOptions) error {
 		role = "orchestrator"
 	}
 
+	meta := SessionMeta{
+		Session: session, Project: opts.Project, Role: role, Workspace: absDir,
+		Repos: repos, Backend: string(backend), Yolo: opts.YOLO,
+		CosModel: cosModel, CtoModel: ctoModel, WorkerModel: workerModel,
+		MergePolicy: string(mergePolicy), MaxParallelBuilders: maxParallelBuilders,
+		BinaryVersion: opts.BinaryVersion, UpdatedAt: time.Now().UTC(),
+	}
 	if useNewTab {
-		focusTrue := true
-		newWinReq := RexNewWindowRequest{
-			SessionID:   pmView.SessionID,
-			WindowLabel: windowName,
-			Focus:       &focusTrue,
-			Layout:      req.InitialWindows[0].Layout,
-		}
-		payload, err := json.Marshal(newWinReq)
+		winID, err := openNewWindowTab(runner, pmSession, pmView.SessionID, windowName, true, req.InitialWindows[0].Layout)
 		if err != nil {
-			return fmt.Errorf("marshal session.new_window request: %w", err)
+			return err
 		}
-		out, err := runner.APICall(pmSession, "session.new_window", payload)
-		if err != nil {
-			return fmt.Errorf("rex session.new_window failed: %w", err)
-		}
-		var newWinResp struct {
-			WindowID string `json:"window_id"`
-		}
-		if err := json.Unmarshal(out, &newWinResp); err != nil || newWinResp.WindowID == "" {
-			return fmt.Errorf("failed to parse rex session.new_window output: %s", string(out))
-		}
-		_ = writeSessionMetaToDir(stateDir, SessionMeta{
-			Session:             session,
-			ParentSession:       pmSession,
-			WindowID:            newWinResp.WindowID,
-			WindowName:          windowName,
-			Project:             opts.Project,
-			Role:                role,
-			Workspace:           absDir,
-			Repos:               repos,
-			Backend:             string(backend),
-			Yolo:                opts.YOLO,
-			CosModel:            cosModel,
-			CtoModel:            ctoModel,
-			WorkerModel:         workerModel,
-			MergePolicy:         string(mergePolicy),
-			MaxParallelBuilders: maxParallelBuilders,
-			BinaryVersion:       opts.BinaryVersion,
-			UpdatedAt:           time.Now().UTC(),
-		})
-		fmt.Printf("Tab %q (%s) added to PM session %q (%s): [orchestrator | agents / prs / tests]\n", windowName, newWinResp.WindowID, pmSession, pmView.SessionID)
+		meta.ParentSession = pmSession
+		meta.WindowID = winID
+		meta.WindowName = windowName
+		_ = writeSessionMetaToDir(stateDir, meta)
+		fmt.Printf("Tab %q (%s) added to PM session %q (%s): [orchestrator | agents / prs / tests]\n", windowName, winID, pmSession, pmView.SessionID)
 		return nil
 	}
 
@@ -1035,7 +1051,6 @@ func RunUp(opts UpOptions) error {
 	if err != nil {
 		return fmt.Errorf("marshal session.create request: %w", err)
 	}
-
 	out, err := runner.APICall("", "session.create", payload)
 	if err != nil {
 		return fmt.Errorf("rex session.create failed: %w", err)
@@ -1047,23 +1062,7 @@ func RunUp(opts UpOptions) error {
 		return fmt.Errorf("failed to parse rex session.create output: %s", string(out))
 	}
 	sid := createResp.SessionID
-
-	_ = writeSessionMetaToDir(stateDir, SessionMeta{
-		Session:             session,
-		Project:             opts.Project,
-		Role:                role,
-		Workspace:           absDir,
-		Repos:               repos,
-		Backend:             string(backend),
-		Yolo:                opts.YOLO,
-		CosModel:            cosModel,
-		CtoModel:            ctoModel,
-		WorkerModel:         workerModel,
-		MergePolicy:         string(mergePolicy),
-		MaxParallelBuilders: maxParallelBuilders,
-		BinaryVersion:       opts.BinaryVersion,
-		UpdatedAt:           time.Now().UTC(),
-	})
+	_ = writeSessionMetaToDir(stateDir, meta)
 
 	if opts.PM {
 		fmt.Printf("PM session %q (%s) ready for project %q: [orchestrator (pm) | fleet / prs]\n", session, sid, opts.Project)
@@ -1092,69 +1091,48 @@ func RunUp(opts UpOptions) error {
 
 func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) string) UpOptions {
 	projectEnvPath := ResolveProjectEnvPath(opts.Project, opts.HomeDir, getenv)
-	fallback := func(explicit, envKey string) string {
-		if v := strings.TrimSpace(explicit); v != "" {
-			return v
-		}
-		if v := LookupEnv(getenv, envKey); v != "" {
-			return v
+	fallback := func(envKey string, includeProcessEnv bool) string {
+		if includeProcessEnv {
+			if v := LookupEnv(getenv, envKey); v != "" {
+				return v
+			}
 		}
 		if v := ReadRepoEnvKey(absDir, envKey); v != "" {
 			return v
 		}
 		if projectEnvPath != "" {
-			if v := ReadEnvFileKey(projectEnvPath, envKey); v != "" {
-				return v
-			}
+			return ReadEnvFileKey(projectEnvPath, envKey)
 		}
 		return ""
 	}
-
-	modelFallback := func(explicit, envKey string) string {
+	modelOr := func(explicit, envKey string) string {
 		if v := strings.TrimSpace(explicit); v != "" {
 			return v
 		}
-		if v := ReadRepoEnvKey(absDir, envKey); v != "" {
-			return v
-		}
-		if projectEnvPath != "" {
-			if v := ReadEnvFileKey(projectEnvPath, envKey); v != "" {
-				return v
-			}
-		}
-		return ""
+		return fallback(envKey, false)
 	}
 
-	opts.CosModel = modelFallback(opts.CosModel, "BSQ_COS_MODEL")
-	opts.CtoModel = modelFallback(opts.CtoModel, "BSQ_CTO_MODEL")
-	opts.WorkerModel = modelFallback(opts.WorkerModel, "BSQ_WORKER_MODEL")
+	opts.CosModel = modelOr(opts.CosModel, "BSQ_COS_MODEL")
+	opts.CtoModel = modelOr(opts.CtoModel, "BSQ_CTO_MODEL")
+	opts.WorkerModel = modelOr(opts.WorkerModel, "BSQ_WORKER_MODEL")
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir == "" && projectEnvPath != "" {
 		if v := ReadEnvFileKey(projectEnvPath, EnvOrgPackDir); v != "" {
-			home := resolveTeamHomeDir(opts.HomeDir)
-			opts.OrgPackDir = resolveTeamMemberDir(v, absDir, home)
+			opts.OrgPackDir = resolveTeamMemberDir(v, absDir, resolveTeamHomeDir(opts.HomeDir))
 		}
 	}
 	if opts.Backend == "" {
-		if v := fallback("", "BSQ_BACKEND"); v != "" {
-			if b, err := ResolveBackend(v); err == nil {
-				opts.Backend = b
-			}
+		if b, err := ResolveBackend(fallback("BSQ_BACKEND", true)); err == nil && fallback("BSQ_BACKEND", true) != "" {
+			opts.Backend = b
 		}
 	}
 	if opts.MergePolicy == "" {
-		if v := fallback("", "BSQ_MERGE_POLICY"); v != "" {
-			if mp, err := ResolveMergePolicy(v); err == nil {
-				opts.MergePolicy = mp
-			}
+		if mp, err := ResolveMergePolicy(fallback("BSQ_MERGE_POLICY", true)); err == nil && fallback("BSQ_MERGE_POLICY", true) != "" {
+			opts.MergePolicy = mp
 		}
 	}
 	if !opts.YOLO && LookupEnv(getenv, "BSQ_YOLO") == "" {
-		rawYOLO := ReadRepoEnvKey(absDir, "BSQ_YOLO")
-		if rawYOLO == "" && projectEnvPath != "" {
-			rawYOLO = ReadEnvFileKey(projectEnvPath, "BSQ_YOLO")
-		}
-		switch strings.ToLower(strings.TrimSpace(rawYOLO)) {
+		switch strings.ToLower(strings.TrimSpace(fallback("BSQ_YOLO", false))) {
 		case "1", "true", "yes", "on":
 			opts.YOLO = true
 		}
@@ -1194,11 +1172,7 @@ func reconcileLivePMSession(
 		if alreadyLive {
 			for _, w := range view.Windows {
 				if strings.EqualFold(strings.TrimSpace(w.Label), strings.TrimSpace(member.Name)) && w.WindowID != "" {
-					focusPayload, _ := json.Marshal(map[string]string{
-						"session_id": view.SessionID,
-						"window_id":  w.WindowID,
-					})
-					_, _ = runner.APICall(pmSession, "session.focus_window", focusPayload)
+					focusRexWindow(runner, pmSession, view.SessionID, w.WindowID)
 					break
 				}
 			}
@@ -1228,17 +1202,7 @@ func reconcileLivePMSession(
 	}
 
 	if opts.BinaryVersion != "" && (opts.Refresh || versionChanged || (hasMeta && existingMeta.BinaryVersion == "")) {
-		if !hasMeta {
-			existingMeta = SessionMeta{
-				Session:   pmSession,
-				Project:   opts.Project,
-				Role:      "pm",
-				Workspace: absDir,
-			}
-		}
-		existingMeta.BinaryVersion = opts.BinaryVersion
-		existingMeta.UpdatedAt = time.Now().UTC()
-		_ = writeSessionMetaToDir(stateDir, existingMeta)
+		updateBinaryVersionMeta(stateDir, pmSession, opts.Project, "pm", absDir, opts.BinaryVersion, existingMeta, hasMeta)
 	}
 	return nil
 }
@@ -1302,25 +1266,9 @@ func createTeamTab(
 			return err
 		}
 	}
-	tabOpts.Acorn = ResolveAcorn(tabOpts.Acorn, member.Dir, getenv)
-	if tabOpts.Acorn != "" {
-		ac, err := acorn.Load(tabOpts.Acorn, acorn.LoadOptions{
-			OrgPackDir:    tabOpts.OrgPackDir,
-			XDGConfigHome: xdgConfigHome,
-			HomeDir:       home,
-			Getenv:        getenv,
-		})
-		if err != nil {
-			return fmt.Errorf("team member %q: load acorn %q: %w", member.Name, tabOpts.Acorn, err)
-		}
-		cacheRoot := filepath.Join(stateDir, "acorns-cache")
-		if strings.TrimSpace(tabOpts.StateDir) == "" {
-			cacheRoot = ResolveStateFile(getenv, "acorns-cache")
-		}
-		if _, err := acorn.SyncSkills(ac, member.Dir, cacheRoot); err != nil {
-			return fmt.Errorf("team member %q: sync acorn skills %q: %w", member.Name, tabOpts.Acorn, err)
-		}
-		tabOpts.loadedAcorn = ac
+	tabOpts.Acorn, tabOpts.loadedAcorn, err = loadAndSyncAcorn(tabOpts.Acorn, tabOpts.OrgPackDir, member.Dir, stateDir, tabOpts.StateDir, home, xdgConfigHome, getenv)
+	if err != nil {
+		return fmt.Errorf("team member %q: %w", member.Name, err)
 	}
 
 	tabModels := ResolveAcornRoleModels(AcornModelResolutionInput{
@@ -1346,59 +1294,23 @@ func createTeamTab(
 	if !IsManagedSessionName(tabSession) {
 		tabSession = DefaultSessionPrefix + tabSession
 	}
-	if recRes, recErr := ReconcileStartup(StartupReconcileOptions{
-		Session:     tabSession,
-		Workdir:     member.Dir,
-		ScratchRoot: tabOpts.ScratchRoot,
-		StateDir:    stateDir,
-		Getenv:      getenv,
-	}); recErr == nil && recRes.LeaseOK {
-		leaseCopy := recRes.Lease
-		tabOpts.PortLease = &leaseCopy
-		if recRes.ScratchRoot != "" {
-			tabOpts.ScratchRoot = recRes.ScratchRoot
-		}
-	}
+	tabOpts.PortLease, tabOpts.ScratchRoot = reconcileLeaseForWorkdir(tabSession, member.Dir, tabOpts.ScratchRoot, stateDir, getenv)
 
-	var cosRulesPath string
-	if tabBackend == BackendClaude {
-		if home == "" {
-			return errors.New("empty home directory")
-		}
-		cosRulesPath, err = EnsureClaudeCosRules(home)
-		if err != nil {
-			return fmt.Errorf("write Claude CoS rules: %w", err)
-		}
-	} else if home != "" {
-		_, _ = EnsureCosRules(home)
+	cosRulesPath, err := ensureBackendRules(home, tabBackend, false)
+	if err != nil {
+		return err
 	}
 
 	req := BuildSessionCreateRequest(tabOpts, tabSession, member.Dir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, tabBackend, tabMergePolicy)
-	newWinReq := RexNewWindowRequest{
-		SessionID:   pmView.SessionID,
-		WindowLabel: member.Name,
-		Focus:       &focus,
-		Layout:      req.InitialWindows[0].Layout,
-	}
-	payload, err := json.Marshal(newWinReq)
+	winID, err := openNewWindowTab(runner, pmSession, pmView.SessionID, member.Name, focus, req.InitialWindows[0].Layout)
 	if err != nil {
-		return fmt.Errorf("marshal session.new_window request for %q: %w", member.Name, err)
-	}
-	out, err := runner.APICall(pmSession, "session.new_window", payload)
-	if err != nil {
-		return fmt.Errorf("rex session.new_window for %q failed: %w", member.Name, err)
-	}
-	var newWinResp struct {
-		WindowID string `json:"window_id"`
-	}
-	if err := json.Unmarshal(out, &newWinResp); err != nil || newWinResp.WindowID == "" {
-		return fmt.Errorf("failed to parse rex session.new_window output for %q: %s", member.Name, string(out))
+		return fmt.Errorf("team member %q: %w", member.Name, err)
 	}
 
 	_ = writeSessionMetaToDir(stateDir, SessionMeta{
 		Session:             tabSession,
 		ParentSession:       pmSession,
-		WindowID:            newWinResp.WindowID,
+		WindowID:            winID,
 		WindowName:          member.Name,
 		Project:             parentOpts.Project,
 		Role:                "orchestrator",
@@ -1756,22 +1668,13 @@ func RunListWithOptions(opts ListOptions) error {
 	if err := ValidateProjectName(opts.Project); err != nil {
 		return err
 	}
-	out, err := exec.Command("rex", "--autostart=false", "ls", "--json").Output()
+	sessions, err := (&rexUpRunner{}).ListSessions()
 	if err != nil {
 		return errors.New("could not query rex sessions (is rex server running?)")
 	}
-	var resp struct {
-		Sessions []struct {
-			SessionID string `json:"session_id"`
-			Label     string `json:"label"`
-		} `json:"sessions"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return err
-	}
 	metaBySession := ReadSessionMetaDir(SessionMetaDir())
 	found := 0
-	for _, s := range resp.Sessions {
+	for _, s := range sessions {
 		if !isBSQSessionLabel(s.Label) {
 			continue
 		}
@@ -1905,17 +1808,9 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 		return err
 	}
 
-	// Bridge Rex skill if present.
-	rexSkillSrc := filepath.Join(home, ".agents", "skills", "rex")
-	rexSkillDst := filepath.Join(geminiDir, "skills", "rex")
-	if _, err := os.Stat(filepath.Join(rexSkillSrc, "SKILL.md")); err != nil {
+	bridgeRexSkill(home, filepath.Join(geminiDir, "skills", "rex"), func() {
 		_ = exec.Command("rex", "skill", "setup").Run()
-	}
-	if info, err := os.Stat(rexSkillSrc); err == nil && info.IsDir() {
-		if _, err := os.Lstat(rexSkillDst); os.IsNotExist(err) {
-			_ = os.Symlink(rexSkillSrc, rexSkillDst)
-		}
-	}
+	})
 
 	luaPath, err := InstallRexLuaModule(home, xdgConfigHome)
 	if err != nil {
@@ -1928,24 +1823,11 @@ func runInstallBackendWithHome(selfBin string, backend Backend, home, xdgConfigH
 }
 
 func rexSessionExists(label string) (bool, error) {
-	out, err := exec.Command("rex", "--autostart=false", "ls", "--json").Output()
+	sessions, err := (&rexUpRunner{}).ListSessions()
 	if err != nil {
 		return false, err
 	}
-	var resp struct {
-		Sessions []struct {
-			Label string `json:"label"`
-		} `json:"sessions"`
-	}
-	if err := json.Unmarshal(out, &resp); err != nil {
-		return false, err
-	}
-	for _, s := range resp.Sessions {
-		if s.Label == label {
-			return true, nil
-		}
-	}
-	return false, nil
+	return hasRexSession(sessions, label), nil
 }
 
 const cosRulesMarkdown = `---
@@ -2012,18 +1894,7 @@ When ` + "`BSQ_YOLO=1`" + ` is active:
 // EnsureCosRules writes ~/.gemini/config/rules/bsq-cos.md so CoS rules load
 // globally without adding a non-git --add-dir that would block `workspace: "share"`.
 func EnsureCosRules(home string) (string, error) {
-	if home == "" {
-		return "", errors.New("empty home directory")
-	}
-	dir := filepath.Join(home, ".gemini", "config", "rules")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, "bsq-cos.md")
-	if err := os.WriteFile(p, []byte(cosRulesMarkdown), 0o644); err != nil {
-		return "", err
-	}
-	return p, nil
+	return ensureGeminiRuleFile(home, "bsq-cos.md", cosRulesMarkdown)
 }
 
 // mergeWatchdogActiveProcs merges baseCSV and extra process names, trimming

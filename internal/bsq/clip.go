@@ -190,28 +190,17 @@ func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, 
 	defer os.RemoveAll(tmpDir)
 
 	localPath := filepath.Join(tmpDir, "snippet.txt")
-	remoteSessionPath := path.Join(remoteDir, SanitiseSessionName(session)+".txt")
-	if err := client.CopyFrom(ctx, host, remoteSessionPath, localPath); err == nil {
-		data, readErr := os.ReadFile(localPath)
-		if readErr != nil {
-			return "", session, false, fmt.Errorf("read fetched snippet: %w", readErr)
+	for _, rel := range []string{SanitiseSessionName(session) + ".txt", "latest.txt"} {
+		if err := client.CopyFrom(ctx, host, path.Join(remoteDir, rel), localPath); err == nil {
+			data, readErr := os.ReadFile(localPath)
+			if readErr != nil {
+				return "", session, false, fmt.Errorf("read fetched snippet: %w", readErr)
+			}
+			return string(data), session, true, nil
+		} else if IsTransientTransportError(err) {
+			return "", session, false, fmt.Errorf("copy remote snippet from %s: %w", host, err)
 		}
-		return string(data), session, true, nil
-	} else if IsTransientTransportError(err) {
-		return "", session, false, fmt.Errorf("copy remote snippet from %s: %w", host, err)
 	}
-
-	remoteLatestPath := path.Join(remoteDir, "latest.txt")
-	if err := client.CopyFrom(ctx, host, remoteLatestPath, localPath); err == nil {
-		data, readErr := os.ReadFile(localPath)
-		if readErr != nil {
-			return "", session, false, fmt.Errorf("read fetched latest snippet: %w", readErr)
-		}
-		return string(data), session, true, nil
-	} else if IsTransientTransportError(err) {
-		return "", session, false, fmt.Errorf("copy remote latest snippet from %s: %w", host, err)
-	}
-
 	return "", session, false, nil
 }
 
@@ -233,11 +222,10 @@ func SaveSnippet(opts ClipOptions, content string) (path string, session string,
 		return "", "", fmt.Errorf("create snippet directory: %w", err)
 	}
 	sessionPath := ClipSnippetPath(dir, session)
-	if err := os.WriteFile(sessionPath, []byte(content), 0o644); err != nil {
-		return "", "", fmt.Errorf("write snippet: %w", err)
-	}
-	if err := os.WriteFile(ClipLatestPath(dir), []byte(content), 0o644); err != nil {
-		return "", "", fmt.Errorf("write latest snippet: %w", err)
+	for _, target := range []string{sessionPath, ClipLatestPath(dir)} {
+		if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+			return "", "", fmt.Errorf("write snippet %s: %w", filepath.Base(target), err)
+		}
 	}
 	return sessionPath, session, nil
 }
@@ -253,19 +241,14 @@ func LoadSnippet(opts ClipOptions) (content string, session string, found bool, 
 	if err != nil {
 		return "", session, false, err
 	}
-	data, err := os.ReadFile(ClipSnippetPath(dir, session))
-	if err == nil {
-		return string(data), session, true, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", session, false, fmt.Errorf("read snippet: %w", err)
-	}
-	data, err = os.ReadFile(ClipLatestPath(dir))
-	if err == nil {
-		return string(data), session, true, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", session, false, fmt.Errorf("read latest snippet: %w", err)
+	for _, p := range []string{ClipSnippetPath(dir, session), ClipLatestPath(dir)} {
+		data, readErr := os.ReadFile(p)
+		if readErr == nil {
+			return string(data), session, true, nil
+		}
+		if !os.IsNotExist(readErr) {
+			return "", session, false, fmt.Errorf("read snippet: %w", readErr)
+		}
 	}
 	return "", session, false, nil
 }
@@ -518,26 +501,7 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	if metaDir == "" {
 		metaDir = SessionMetaDir()
 	}
-	rexSession := session
-	targetWindow := strings.TrimSpace(opts.Window)
-	metaMap := ReadSessionMetaDir(metaDir)
-	if meta, ok := metaMap[session]; ok && strings.TrimSpace(meta.ParentSession) != "" {
-		rexSession = meta.ParentSession
-		if targetWindow == "" {
-			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
-				targetWindow = wid
-			} else {
-				targetWindow = strings.TrimSpace(meta.WindowName)
-			}
-		}
-	} else if targetWindow != "" {
-		for _, cand := range metaMap {
-			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
-				session = cand.Session
-				break
-			}
-		}
-	}
+	rexSession, targetWindow, session, _ := resolveSessionAndWindowTarget(metaDir, session, opts.Window)
 
 	selfBin := resolveSelfBin(opts.SelfBin)
 	label := "clip"

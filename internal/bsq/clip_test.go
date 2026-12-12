@@ -15,6 +15,7 @@ import (
 )
 
 func TestClipStateDirAndSanitise(t *testing.T) {
+	t.Parallel()
 	xdgDir, err := ClipStateDir(func(k string) string {
 		if k == "XDG_STATE_HOME" {
 			return "/tmp/xdg-state"
@@ -57,6 +58,7 @@ func TestClipStateDirAndSanitise(t *testing.T) {
 }
 
 func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
+	t.Parallel()
 	xdg := t.TempDir()
 	env := func(k string) string {
 		switch k {
@@ -114,6 +116,7 @@ func TestSaveAndLoadSnippetWithXDGAndLatestFallback(t *testing.T) {
 }
 
 func TestClipSetFromStdinAndEmptyError(t *testing.T) {
+	t.Parallel()
 	xdg := t.TempDir()
 	env := func(k string) string {
 		if k == "XDG_STATE_HOME" {
@@ -149,6 +152,7 @@ func TestClipSetFromStdinAndEmptyError(t *testing.T) {
 }
 
 func TestClipboardSelectionAndOSC52Fallback(t *testing.T) {
+	t.Parallel()
 	notFound := func(string) (string, error) { return "", errors.New("not found") }
 
 	if name, args, ok := SelectClipboardCommand("darwin", func(bin string) (string, error) {
@@ -238,6 +242,7 @@ func TestClipboardSelectionAndOSC52Fallback(t *testing.T) {
 }
 
 func TestRunClipViewInteractive(t *testing.T) {
+	t.Parallel()
 	xdg := t.TempDir()
 	env := func(k string) string {
 		if k == "XDG_STATE_HOME" {
@@ -290,6 +295,7 @@ func TestRunClipViewInteractive(t *testing.T) {
 }
 
 func TestRunClipDrawerOpenToggleClose(t *testing.T) {
+	t.Parallel()
 	var calls []string
 	var newLayerReq rexNewLayerRequest
 	var stateReq rexSetLayerStateRequest
@@ -382,6 +388,7 @@ func TestRunClipDrawerOpenToggleClose(t *testing.T) {
 }
 
 func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
+	t.Parallel()
 	brainDir := t.TempDir()
 	logsDir := filepath.Join(brainDir, "conv-clip-last", ".system_generated", "logs")
 	if err := os.MkdirAll(logsDir, 0o755); err != nil {
@@ -461,6 +468,7 @@ func TestRunClipLastResponse_ClipboardAndStdout(t *testing.T) {
 }
 
 func TestRunClipRemoteHostSetCopyAndLastResponse(t *testing.T) {
+	t.Parallel()
 	remoteSnippet := "git status && go test ./..."
 	remoteLastResp := "Remote assistant response line 1\nLine 2"
 

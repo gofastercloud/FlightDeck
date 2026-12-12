@@ -31,6 +31,7 @@ func baseAcornDoctorOpts(t *testing.T) DoctorOptions {
 }
 
 func TestRunDoctorAcornZeroPollution(t *testing.T) {
+	t.Parallel()
 	opts := baseAcornDoctorOpts(t)
 	results := RunDoctor(opts)
 	for _, r := range results {
@@ -41,6 +42,7 @@ func TestRunDoctorAcornZeroPollution(t *testing.T) {
 }
 
 func TestRunDoctorAcornUnknownCartridgeFails(t *testing.T) {
+	t.Parallel()
 	opts := baseAcornDoctorOpts(t)
 	opts.Acorn = "no-such-acorn"
 	opts.OrgPackDir = t.TempDir()
@@ -62,6 +64,7 @@ func TestRunDoctorAcornUnknownCartridgeFails(t *testing.T) {
 }
 
 func TestRunDoctorAcornChecksBinaries(t *testing.T) {
+	t.Parallel()
 	orgPackDir := t.TempDir()
 	writeUpDoctorTestAcorn(t, orgPackDir, "lean4", `{
 		"name": "lean4",
