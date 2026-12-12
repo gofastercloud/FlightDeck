@@ -34,7 +34,7 @@ evidence:
   - "internal/bsq/grant.go:408-478"
   - "internal/bsq/policy.go:244-260"
   - "internal/bsq/policy.go:888-945"
-  - "internal/bsq/hook.go:871-958"
+  - "internal/bsq/hook.go:966-1056"
 ---
 
 # SDR-0001: HMAC-SHA256 Signed Worktree Grants and PreToolUse Policy Enforcement
