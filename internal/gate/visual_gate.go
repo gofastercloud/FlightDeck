@@ -11,12 +11,9 @@ import (
 )
 
 var uiFileExtensions = map[string]bool{
-	".html": true, ".htm": true, ".css": true, ".scss": true,
-	".js": true, ".jsx": true, ".ts": true, ".tsx": true,
-	".astro": true, ".vue": true, ".svelte": true, ".tmpl": true,
+	".html": true, ".htm": true, ".css": true, ".scss": true, ".js": true, ".jsx": true,
+	".ts": true, ".tsx": true, ".astro": true, ".vue": true, ".svelte": true, ".tmpl": true,
 }
-
-var uiDirPrefixes = []string{"site/", "internal/web/", "templates/"}
 
 // VisualGateOptions configures the UI-PR visual-reviewer gate in verify-and-land.
 type VisualGateOptions struct {
@@ -59,7 +56,7 @@ func IsUIPath(p string) bool {
 		return false
 	}
 	lower := strings.ToLower(norm)
-	for _, prefix := range uiDirPrefixes {
+	for _, prefix := range []string{"site/", "internal/web/", "templates/"} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
 		}
@@ -78,8 +75,7 @@ func DetectUIFiles(paths []string) []string {
 	return matched
 }
 
-// DefaultRunVisualGate executes the declarative visual-reviewer verifier and
-// classifies findings into blocking vs advisory tiers for `bsq verify-and-land`.
+// DefaultRunVisualGate executes the declarative visual-reviewer verifier for `bsq verify-and-land`.
 func DefaultRunVisualGate(_ context.Context, opts VisualGateOptions) (VisualGateResult, error) {
 	outDir := strings.TrimSpace(opts.VisualOutDir)
 	if outDir == "" && strings.TrimSpace(opts.Workdir) != "" && opts.PRNumber > 0 {

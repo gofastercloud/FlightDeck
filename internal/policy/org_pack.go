@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,13 +225,6 @@ func discoverOrgPackSkills(packRoot string) ([]string, error) {
 		}
 		return nil, err
 	}
-	info, err := os.Stat(skillsRoot)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("org-pack skills path %q is not a directory", skillsRoot)
-	}
 	entries, err := os.ReadDir(skillsRoot)
 	if err != nil {
 		return nil, fmt.Errorf("read org-pack skills dir: %w", err)
@@ -278,13 +272,11 @@ func validateSkillTree(packRoot, dir string, visited map[string]bool) error {
 		return nil
 	}
 	visited[canonDir] = true
-
-	entries, err := os.ReadDir(canonDir)
-	if err != nil {
-		return fmt.Errorf("read org-pack skill dir %q: %w", canonDir, err)
-	}
-	for _, entry := range entries {
-		rel, err := filepath.Rel(packRoot, filepath.Join(canonDir, entry.Name()))
+	return filepath.WalkDir(canonDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || path == canonDir {
+			return walkErr
+		}
+		rel, err := filepath.Rel(packRoot, path)
 		if err != nil {
 			return err
 		}
@@ -292,15 +284,15 @@ func validateSkillTree(packRoot, dir string, visited map[string]bool) error {
 		if err != nil {
 			return err
 		}
-		if info, err := os.Stat(resolved); err != nil {
-			return err
-		} else if info.IsDir() {
-			if err := validateSkillTree(packRoot, resolved, visited); err != nil {
+		if d.Type()&fs.ModeSymlink != 0 {
+			if info, err := os.Stat(resolved); err != nil {
 				return err
+			} else if info.IsDir() {
+				return validateSkillTree(packRoot, resolved, visited)
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // MergeForbiddenGlobs returns the monotonic union of orgGlobs and repoGlobs.

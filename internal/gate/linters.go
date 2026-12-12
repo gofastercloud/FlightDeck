@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 const (
@@ -131,9 +131,7 @@ func loadMergedLinters(workdir, orgPackDir string, getenv func(string) string, e
 
 // RunLinters executes auto-detected built-in adapters (unless SkipBuiltin) and merged declarative linters.
 func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = ctxOrBg(ctx)
 	workdir := strings.TrimSpace(opts.Workdir)
 	if workdir == "" {
 		return LinterSuiteResult{}, errors.New("linter workdir must not be empty")
@@ -188,8 +186,56 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 			adapters = append(adapters, &CustomLinterAdapter{cfg: policy.OrgPackLinter{Name: s.name, Severity: string(sev), Format: s.format}, spec: s, workdir: workdir, lookPath: lookPath, runner: cmdRunner, timeout: timeout})
 		}
 	}
-	seen, deduped := map[string]struct{}{}, make([]LinterAdapter, 0, len(adapters)+len(opts.Extra))
-	for _, a := range append(adapters, opts.Extra...) {
+	deduped := dedupeAdapters(append(adapters, opts.Extra...))
+	files := collectLinterFiles(ctx, workdir, opts.Files, opts.ChangedOnly)
+	suite := LinterSuiteResult{Results: make([]LinterResult, 0, len(deduped)), BlockingFindings: []BlockingFinding{}, AdvisoryFindings: []AdvisoryFinding{}, Evidence: []EvidenceCommand{}}
+	for _, a := range deduped {
+		runSingleLinterAdapter(ctx, a, workdir, files, lookPath, &suite)
+	}
+	suite.Passed = len(suite.BlockingFindings) == 0
+	return suite, nil
+}
+
+func runSingleLinterAdapter(ctx context.Context, a LinterAdapter, workdir string, files []string, lookPath func(string) (string, error), suite *LinterSuiteResult) {
+	sev := SeverityAdvisory
+	if s, ok := a.(interface{ Severity() FindingSeverity }); ok {
+		sev = s.Severity()
+	}
+	if !a.Detect(workdir) {
+		suite.Results = append(suite.Results, LinterResult{Name: a.Name(), Severity: sev, Passed: true, Skipped: true, SkipReason: "language/project not detected"})
+		return
+	}
+	if !a.Available(lookPath) {
+		if c, ok := a.(*CustomLinterAdapter); ok && c.spec == nil && !c.cfg.Optional && !c.cfg.SkipIfMissing {
+			res := LinterResult{Name: a.Name(), Command: c.commandDisplay(), Severity: sev, ExitCode: 127, Summary: fmt.Sprintf("required linter binary %q not found on PATH", c.binName())}
+			suite.Results = append(suite.Results, res)
+			appendLinterFindings(suite, res)
+			return
+		}
+		suite.Results = append(suite.Results, LinterResult{Name: a.Name(), Severity: sev, Passed: true, Skipped: true, SkipReason: "tool not installed locally"})
+		return
+	}
+	res, runErr := a.Run(ctx, workdir, files)
+	res.Name = bsq.FirstNonEmpty(res.Name, a.Name())
+	if res.Severity == "" {
+		res.Severity = sev
+	}
+	if runErr != nil && res.Passed {
+		res.Passed, res.Summary = false, bsq.FirstNonEmpty(res.Summary, runErr.Error())
+	}
+	suite.Results = append(suite.Results, res)
+	if !res.Skipped {
+		summary := bsq.FirstNonEmpty(res.Summary, map[bool]string{true: "ok", false: fmt.Sprintf("exit %d", res.ExitCode)}[res.Passed])
+		suite.Evidence = append(suite.Evidence, EvidenceCommand{Command: bsq.FirstNonEmpty(res.Command, res.Name), ExitCode: res.ExitCode, DurationMs: res.DurationMs, Summary: truncateLinterSummary(summary, 240)})
+		if !res.Passed {
+			appendLinterFindings(suite, res)
+		}
+	}
+}
+
+func dedupeAdapters(all []LinterAdapter) []LinterAdapter {
+	seen, out := map[string]struct{}{}, make([]LinterAdapter, 0, len(all))
+	for _, a := range all {
 		if a == nil {
 			continue
 		}
@@ -199,62 +245,26 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 			}
 			seen[k] = struct{}{}
 		}
-		deduped = append(deduped, a)
+		out = append(out, a)
 	}
+	return out
+}
 
-	rawFiles := opts.Files
-	if len(rawFiles) == 0 && opts.ChangedOnly {
-		rawFiles, _ = gitChangedFiles(ctx, workdir)
+func collectLinterFiles(ctx context.Context, workdir string, explicit []string, changedOnly bool) []string {
+	raw := explicit
+	if len(raw) == 0 && changedOnly {
+		raw, _ = gitChangedFiles(ctx, workdir)
 	}
 	var files []string
-	for fSeen, i := map[string]struct{}{}, 0; i < len(rawFiles); i++ {
-		if n := normaliseDiagFile(workdir, rawFiles[i]); n != "" && fileExists(filepath.Join(workdir, n)) {
-			if _, ok := fSeen[n]; !ok {
-				fSeen[n] = struct{}{}
-				files = append(files, n)
+	seen := map[string]struct{}{}
+	for _, r := range raw {
+		if n := normaliseDiagFile(workdir, r); n != "" && fileExists(filepath.Join(workdir, n)) {
+			if _, ok := seen[n]; !ok {
+				seen[n], files = struct{}{}, append(files, n)
 			}
 		}
 	}
-
-	suite := LinterSuiteResult{Results: make([]LinterResult, 0, len(deduped)), BlockingFindings: []BlockingFinding{}, AdvisoryFindings: []AdvisoryFinding{}, Evidence: []EvidenceCommand{}}
-	for _, a := range deduped {
-		sev := SeverityAdvisory
-		if s, ok := a.(interface{ Severity() FindingSeverity }); ok {
-			sev = s.Severity()
-		}
-		if !a.Detect(workdir) {
-			suite.Results = append(suite.Results, LinterResult{Name: a.Name(), Severity: sev, Passed: true, Skipped: true, SkipReason: "language/project not detected"})
-			continue
-		}
-		if !a.Available(lookPath) {
-			if c, ok := a.(*CustomLinterAdapter); ok && c.spec == nil && !c.cfg.Optional && !c.cfg.SkipIfMissing {
-				res := LinterResult{Name: a.Name(), Command: c.commandDisplay(), Severity: sev, ExitCode: 127, Summary: fmt.Sprintf("required linter binary %q not found on PATH", c.binName())}
-				suite.Results = append(suite.Results, res)
-				appendLinterFindings(&suite, res)
-				continue
-			}
-			suite.Results = append(suite.Results, LinterResult{Name: a.Name(), Severity: sev, Passed: true, Skipped: true, SkipReason: "tool not installed locally"})
-			continue
-		}
-		res, runErr := a.Run(ctx, workdir, files)
-		res.Name = bsq.FirstNonEmpty(res.Name, a.Name())
-		if res.Severity == "" {
-			res.Severity = sev
-		}
-		if runErr != nil && res.Passed {
-			res.Passed, res.Summary = false, bsq.FirstNonEmpty(res.Summary, runErr.Error())
-		}
-		suite.Results = append(suite.Results, res)
-		if !res.Skipped {
-			summary := bsq.FirstNonEmpty(res.Summary, map[bool]string{true: "ok", false: fmt.Sprintf("exit %d", res.ExitCode)}[res.Passed])
-			suite.Evidence = append(suite.Evidence, EvidenceCommand{Command: bsq.FirstNonEmpty(res.Command, res.Name), ExitCode: res.ExitCode, DurationMs: res.DurationMs, Summary: truncateLinterSummary(summary, 240)})
-			if !res.Passed {
-				appendLinterFindings(&suite, res)
-			}
-		}
-	}
-	suite.Passed = len(suite.BlockingFindings) == 0
-	return suite, nil
+	return files
 }
 
 func appendLinterFindings(suite *LinterSuiteResult, res LinterResult) {
@@ -282,7 +292,7 @@ func appendLinterFindings(suite *LinterSuiteResult, res LinterResult) {
 		}
 		prefix := res.Name
 		if d.Code != "" {
-			prefix = res.Name + ":" + d.Code
+			prefix += ":" + d.Code
 		}
 		add(dSev, d.File, d.Line, fmt.Sprintf("[%s] %s", prefix, d.Message))
 	}
@@ -296,12 +306,9 @@ type limitedOutputBuffer struct {
 
 func (l *limitedOutputBuffer) Write(p []byte) (int, error) {
 	if rem := l.limit - l.buf.Len(); rem > 0 {
-		if len(p) > rem {
-			l.buf.Write(p[:rem])
-			l.truncated = true
-		} else {
-			l.buf.Write(p)
-		}
+		n := min(len(p), rem)
+		l.buf.Write(p[:n])
+		l.truncated = l.truncated || n < len(p)
 	} else if len(p) > 0 {
 		l.truncated = true
 	}
@@ -386,12 +393,14 @@ func (a *CustomLinterAdapter) Name() string {
 	}
 	return bsq.FirstNonEmpty(strings.TrimSpace(a.cfg.Name), a.binName())
 }
+
 func (a *CustomLinterAdapter) Severity() FindingSeverity {
 	if strings.EqualFold(strings.TrimSpace(a.cfg.Severity), "blocking") {
 		return SeverityBlocking
 	}
 	return SeverityAdvisory
 }
+
 func (a *CustomLinterAdapter) binAndArgs() (string, []string) {
 	if len(a.cfg.Args) > 0 {
 		return strings.TrimSpace(a.cfg.Command), append([]string(nil), a.cfg.Args...)
@@ -406,6 +415,7 @@ func (a *CustomLinterAdapter) binAndArgs() (string, []string) {
 	}
 	return "", nil
 }
+
 func (a *CustomLinterAdapter) binName() string { b, _ := a.binAndArgs(); return b }
 func (a *CustomLinterAdapter) commandDisplay() string {
 	b, args := a.binAndArgs()
@@ -414,16 +424,10 @@ func (a *CustomLinterAdapter) commandDisplay() string {
 
 func (a *CustomLinterAdapter) Detect(workdir string) bool {
 	if a.spec != nil {
-		switch a.spec.detectKey {
-		case "tsconfig.json", "Cargo.toml", "pom.xml":
-			return fileExists(filepath.Join(workdir, a.spec.detectKey))
-		case "gradle":
-			return fileExists(filepath.Join(workdir, "build.gradle")) || fileExists(filepath.Join(workdir, "build.gradle.kts"))
-		case "checkstyle":
+		if a.spec.detectKey == "checkstyle" {
 			return detectLanguage(workdir, "java") && checkstyleConfigPath(workdir) != ""
-		default:
-			return detectLanguage(workdir, a.spec.detectKey)
 		}
+		return detectLanguage(workdir, a.spec.detectKey)
 	}
 	if len(a.cfg.Languages) == 0 {
 		return true
@@ -441,50 +445,36 @@ func (a *CustomLinterAdapter) Available(lookPath func(string) (string, error)) b
 		lookPath = a.lookPath
 	}
 	if a.spec == nil {
-		bin := a.binName()
-		if bin == "" || lookPath == nil {
-			return false
-		}
-		if p, err := lookPath(bin); err == nil && strings.TrimSpace(p) != "" {
-			a.resolved = p
-			return true
-		}
-		return false
+		p, ok := resolveTool(a.workdir, a.binName(), false, lookPath)
+		a.resolved = p
+		return ok
 	}
 	for i, c := range a.spec.candidates {
 		if a.spec.requireCargo && i == 0 && !fileExists(filepath.Join(a.workdir, "Cargo.toml")) {
 			continue
 		}
-		if a.spec.hasWrapper && i == 0 {
-			if wp := filepath.Join(a.workdir, c); a.workdir != "" {
-				if info, err := os.Stat(wp); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-					a.tool, a.resolved = c, wp
-					return true
-				}
-			}
-			continue
-		}
-		if a.spec.nodeLocal {
-			if p, ok := resolveNodeOrPathTool(a.workdir, c, lookPath); ok {
-				a.tool, a.resolved = c, p
+		if a.spec.hasWrapper && i == 0 && a.workdir != "" {
+			if wp := filepath.Join(a.workdir, c); isExecutableFile(wp) {
+				a.tool, a.resolved = c, wp
 				return true
 			}
 			continue
 		}
-		if lookPath != nil {
-			if p, err := lookPath(c); err == nil && strings.TrimSpace(p) != "" {
-				a.tool, a.resolved = c, p
-				return true
-			}
+		if p, ok := resolveTool(a.workdir, c, a.spec.nodeLocal, lookPath); ok {
+			a.tool, a.resolved = c, p
+			return true
 		}
 	}
 	return false
 }
 
 func (a *CustomLinterAdapter) Run(ctx context.Context, workdir string, files []string) (LinterResult, error) {
+	skip := func(reason string) LinterResult {
+		return LinterResult{Name: a.Name(), Severity: a.Severity(), Passed: true, Skipped: true, SkipReason: reason}
+	}
 	if a.spec == nil {
 		if len(a.cfg.Patterns) > 0 && len(files) > 0 && !anyPatternMatch(files, a.cfg.Patterns) {
-			return LinterResult{Name: a.Name(), Severity: a.Severity(), Passed: true, Skipped: true, SkipReason: "no matching files"}, nil
+			return skip("no matching files"), nil
 		}
 		bin, args := a.binAndArgs()
 		if bin == "" {
@@ -495,7 +485,7 @@ func (a *CustomLinterAdapter) Run(ctx context.Context, workdir string, files []s
 	var matched []string
 	if len(a.spec.exts) > 0 && len(files) > 0 {
 		if matched = filterFilesByExt(files, a.spec.exts...); len(matched) == 0 {
-			return LinterResult{Name: a.Name(), Severity: a.Severity(), Passed: true, Skipped: true, SkipReason: a.spec.skipReason}, nil
+			return skip(a.spec.skipReason), nil
 		}
 	}
 	args, orDot := a.spec.args, func(f []string) []string {
@@ -517,7 +507,7 @@ func (a *CustomLinterAdapter) Run(ctx context.Context, workdir string, files []s
 			}
 		}
 		if len(filtered) == 0 {
-			return LinterResult{Name: a.Name(), Severity: a.Severity(), Passed: true, Skipped: true, SkipReason: a.spec.skipReason}, nil
+			return skip(a.spec.skipReason), nil
 		}
 		args = append([]string{"-l"}, filtered...)
 	case "ruff":
@@ -532,18 +522,16 @@ func (a *CustomLinterAdapter) Run(ctx context.Context, workdir string, files []s
 		if a.tool == "biome" {
 			args = append([]string{"check"}, args...)
 		}
-	case "rustfmt":
-		if a.tool == "cargo" {
+	case "rustfmt", "checkstyle":
+		if a.spec.mode == "rustfmt" && a.tool == "cargo" {
 			args = []string{"fmt", "--", "--check"}
 			break
 		}
-		fallthrough
-	case "checkstyle":
 		if len(matched) == 0 {
 			matched = discoverFilesByExt(workdir, a.spec.exts)
 		}
 		if len(matched) == 0 {
-			return LinterResult{Name: a.Name(), Severity: a.Severity(), Passed: true, Skipped: true, SkipReason: a.spec.skipReason}, nil
+			return skip(a.spec.skipReason), nil
 		}
 		if a.spec.mode == "rustfmt" {
 			args = append([]string{"--check"}, matched...)
@@ -682,8 +670,9 @@ func parseJSONDiagnostics(linter string, defaultSev FindingSeverity, workdir, ra
 var langMarkers = map[string][2][]string{
 	"go": {{"go.mod"}, nil}, "python": {{"pyproject.toml", "setup.py", "requirements.txt"}, {".py"}},
 	"javascript": {{"package.json"}, {".js", ".jsx", ".mjs", ".cjs"}}, "typescript": {{"tsconfig.json"}, {".ts", ".tsx"}},
-	"rust": {{"Cargo.toml"}, {".rs"}}, "java": {{"pom.xml", "build.gradle", "build.gradle.kts"}, {".java"}},
-	"swift": {{"Package.swift"}, {".swift"}}, "ruby": {{"Gemfile"}, {".rb"}},
+	"tsconfig.json": {{"tsconfig.json"}, nil}, "rust": {{"Cargo.toml"}, {".rs"}}, "cargo.toml": {{"Cargo.toml"}, nil},
+	"java": {{"pom.xml", "build.gradle", "build.gradle.kts"}, {".java"}}, "pom.xml": {{"pom.xml"}, nil},
+	"gradle": {{"build.gradle", "build.gradle.kts"}, nil}, "swift": {{"Package.swift"}, {".swift"}}, "ruby": {{"Gemfile"}, {".rb"}},
 }
 var langAliases = map[string]string{"golang": "go", "py": "python", "js": "javascript", "ts": "typescript", "rs": "rust", "rb": "ruby"}
 
@@ -733,14 +722,7 @@ func DetectLanguageLSPs(workdir string, lookPath func(string) (string, error)) [
 	for _, s := range specs {
 		st := LanguageLSPStatus{Language: s.lang, Detected: detectLanguage(workdir, s.lang), LSPBinary: s.candidates[0]}
 		for _, bin := range s.candidates {
-			var p string
-			var ok bool
-			if s.nodeLocal {
-				p, ok = resolveNodeOrPathTool(workdir, bin, lookPath)
-			} else if lp, err := lookPath(bin); err == nil && strings.TrimSpace(lp) != "" {
-				p, ok = lp, true
-			}
-			if ok {
+			if p, ok := resolveTool(workdir, bin, s.nodeLocal, lookPath); ok {
 				st.LSPBinary, st.Available, st.BinaryPath = bin, true, p
 				break
 			}
@@ -750,8 +732,11 @@ func DetectLanguageLSPs(workdir string, lookPath func(string) (string, error)) [
 	return out
 }
 
-func resolveNodeOrPathTool(workdir, bin string, lookPath func(string) (string, error)) (string, bool) {
-	if workdir != "" && fileExists(filepath.Join(workdir, "node_modules", ".bin", bin)) {
+func resolveTool(workdir, bin string, nodeLocal bool, lookPath func(string) (string, error)) (string, bool) {
+	if bin == "" {
+		return "", false
+	}
+	if nodeLocal && workdir != "" && fileExists(filepath.Join(workdir, "node_modules", ".bin", bin)) {
 		return filepath.Join(workdir, "node_modules", ".bin", bin), true
 	}
 	if lookPath != nil {
@@ -763,6 +748,10 @@ func resolveNodeOrPathTool(workdir, bin string, lookPath func(string) (string, e
 }
 
 func fileExists(path string) bool { info, err := os.Stat(path); return err == nil && !info.IsDir() }
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
 
 func extLookupSet(exts []string) map[string]struct{} {
 	extSet := make(map[string]struct{}, len(exts))
@@ -798,8 +787,7 @@ func discoverFilesByExt(workdir string, exts []string) []string {
 }
 
 func filterFilesByExt(files []string, exts ...string) []string {
-	extSet := extLookupSet(exts)
-	var out []string
+	extSet, out := extLookupSet(exts), []string(nil)
 	for _, f := range files {
 		if _, ok := extSet[strings.ToLower(filepath.Ext(f))]; ok {
 			out = append(out, f)
@@ -812,21 +800,8 @@ func anyPatternMatch(files, patterns []string) bool {
 	for _, f := range files {
 		s := filepath.ToSlash(f)
 		for _, p := range patterns {
-			pat := filepath.ToSlash(strings.TrimSpace(p))
-			if pat == "" {
-				continue
-			}
-			if strings.HasSuffix(pat, "/**") {
-				prefix := strings.TrimSuffix(pat, "/**")
-				if s == prefix || strings.HasPrefix(s, prefix+"/") {
-					return true
-				}
-			} else if ok, _ := filepath.Match(pat, s); ok {
+			if pat := filepath.ToSlash(strings.TrimSpace(p)); pat != "" && (policy.MatchGlob(pat, s) || (!strings.Contains(pat, "/") && policy.MatchGlob(pat, filepath.Base(s)))) {
 				return true
-			} else if !strings.Contains(pat, "/") {
-				if ok, _ := filepath.Match(pat, filepath.Base(s)); ok {
-					return true
-				}
 			}
 		}
 	}

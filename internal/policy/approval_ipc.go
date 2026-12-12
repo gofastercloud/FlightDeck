@@ -205,6 +205,28 @@ func (s *ApprovalIPCStore) withLock(how int, fn func() error) error {
 	return fn()
 }
 
+func (s *ApprovalIPCStore) findRecord(id string) (ApprovalIPCRecord, bool, bool, error) {
+	for _, isResolved := range []bool{true, false} {
+		rec, ok, err := readIPCRecord(s.recordPath(isResolved, id))
+		if err != nil {
+			return ApprovalIPCRecord{}, isResolved, false, err
+		}
+		if ok {
+			return rec, isResolved, true, nil
+		}
+	}
+	return ApprovalIPCRecord{}, false, false, nil
+}
+
+func (s *ApprovalIPCStore) writeResolvedRecord(pendingPath, resolvedPath string, rec ApprovalIPCRecord) error {
+	if err := bsq.WriteJSONAtomic(resolvedPath, rec, 0o600); err != nil {
+		return err
+	}
+	_ = os.Remove(pendingPath)
+	s.emitResolvedLedger(rec)
+	return nil
+}
+
 // OpenApproval idempotently writes a durable pending approval record and emits APPROVAL_OPENED.
 func (s *ApprovalIPCStore) OpenApproval(req ApprovalIPCRequest) (ApprovalIPCRecord, bool, error) {
 	dedupKey := BuildDedupKey(req)
@@ -212,11 +234,9 @@ func (s *ApprovalIPCStore) OpenApproval(req ApprovalIPCRequest) (ApprovalIPCReco
 	var rec ApprovalIPCRecord
 	var created bool
 	err := s.withLock(syscall.LOCK_EX, func() error {
-		for _, isResolved := range []bool{true, false} {
-			if existing, ok, err := readIPCRecord(s.recordPath(isResolved, id)); err == nil && ok {
-				rec = existing
-				return nil
-			}
+		if existing, _, ok, _ := s.findRecord(id); ok {
+			rec = existing
+			return nil
 		}
 		now := s.now().UTC()
 		var expiresAt *time.Time
@@ -286,9 +306,7 @@ func (s *ApprovalIPCStore) ListPending() ([]ApprovalIPCRecord, error) {
 			if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
 				rec.ResolvedAt, rec.Decision, rec.Approved = &now, "expired", false
 				rec.ResolvedVia, rec.Note = "ttl", "approval expired"
-				_ = bsq.WriteJSONAtomic(resolvedPath, rec, 0o600)
-				_ = os.Remove(pendingPath)
-				s.emitResolvedLedger(rec)
+				_ = s.writeResolvedRecord(pendingPath, resolvedPath, rec)
 				continue
 			}
 			out = append(out, rec)
@@ -306,19 +324,14 @@ func (s *ApprovalIPCStore) ListPending() ([]ApprovalIPCRecord, error) {
 
 // GetRecord returns a pending or resolved approval record by ID.
 func (s *ApprovalIPCStore) GetRecord(id string) (ApprovalIPCRecord, bool, error) {
-	id = sanitiseApprovalID(id)
-	if id == "" {
+	if id = sanitiseApprovalID(id); id == "" {
 		return ApprovalIPCRecord{}, false, nil
 	}
 	var out ApprovalIPCRecord
 	var found bool
 	err := s.withLock(syscall.LOCK_SH, func() error {
-		for _, isResolved := range []bool{true, false} {
-			if rec, ok, err := readIPCRecord(s.recordPath(isResolved, id)); err == nil && ok {
-				out, found = rec, true
-				return nil
-			}
-		}
+		rec, _, ok, _ := s.findRecord(id)
+		out, found = rec, ok
 		return nil
 	})
 	return out, found, err
@@ -331,8 +344,7 @@ func (s *ApprovalIPCStore) ResolveApproval(id, decision, actor, note string) (Ap
 
 // ResolveApprovalWithDetails atomically transitions a pending approval to resolved with optional details.
 func (s *ApprovalIPCStore) ResolveApprovalWithDetails(id, decision, actor, note string, details ResolveDetails) (ApprovalIPCResolution, error) {
-	id = sanitiseApprovalID(id)
-	if id == "" {
+	if id = sanitiseApprovalID(id); id == "" {
 		return ApprovalIPCResolution{Stale: true}, ErrApprovalIPCNotFound
 	}
 	var res ApprovalIPCResolution
@@ -360,11 +372,9 @@ func (s *ApprovalIPCStore) ResolveApprovalWithDetails(id, decision, actor, note 
 		rec.Choice, rec.Text = strings.TrimSpace(details.Choice), details.Text
 		rec.ResolvedVia = bsq.FirstNonEmpty(details.ResolvedVia, "ipc")
 		rec.BiometricVerified = details.BiometricVerified
-		if err := bsq.WriteJSONAtomic(resolvedPath, rec, 0o600); err != nil {
+		if err := s.writeResolvedRecord(pendingPath, resolvedPath, rec); err != nil {
 			return fmt.Errorf("approval ipc: write resolved %s: %w", id, err)
 		}
-		_ = os.Remove(pendingPath)
-		s.emitResolvedLedger(rec)
 		res = resolutionFromRecord(rec)
 		return nil
 	})

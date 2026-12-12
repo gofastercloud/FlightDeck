@@ -1,34 +1,28 @@
 package session
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // PromoteOptions configures `bsq promote`.
 type PromoteOptions struct {
-	Project  string
-	Session  string
-	Workdir  string
-	YOLO     bool
-	StateDir string
-	HomeDir  string
-	SelfBin  string
-	Runner   UpRunner
-	Getenv   func(string) string
+	Project, Session, Workdir, StateDir, HomeDir, SelfBin string
+	YOLO                                                  bool
+	Runner                                                UpRunner
+	Getenv                                                func(string) string
 }
 
 // RunPromote converts a live standalone BS-<repo> (or legacy FD-<repo>) Chief of Staff session into a
-// named tab inside BS-PM-<project> (falling back to a live legacy FD-PM-<project> session if present),
-// persisting BSQ_PROJECT=<project> in <repo>/bsq.env (or .bsq.env), launching BS-PM-<project> if needed
-// (inheriting YOLO), and transferring the live window via Rex `session.transfer_window` without
-// restarting running agents.
+// named tab inside BS-PM-<project>, persisting BSQ_PROJECT=<project> in <repo>/bsq.env,
+// launching BS-PM-<project> if needed (inheriting YOLO), and transferring the live window via Rex
+// `session.transfer_window` without restarting running agents.
 func RunPromote(opts PromoteOptions) (string, error) {
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
@@ -39,26 +33,12 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	}
 
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		stateDir = bsq.SessionMetaDir()
-	}
+	stateDir := resolveStateDir(opts.StateDir)
+	workdir := resolveWorkdir(opts.Workdir)
 
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		if wd, err := os.Getwd(); err == nil {
-			workdir = wd
-		}
-	}
-
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = bsq.ResolveSessionEnv(getenv)
-	}
-	derivedFromWorkdir := false
+	session := defaultStr(opts.Session, bsq.ResolveSessionEnv(getenv))
 	if session == "" && workdir != "" {
 		session = DeriveSessionName("", workdir, nil)
-		derivedFromWorkdir = true
 	}
 	if session == "" {
 		return "", errors.New("source session is required (--session, BSQ_SESSION, or current repo)")
@@ -76,11 +56,8 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		if strings.TrimSpace(meta.ParentSession) != "" {
 			return "", fmt.Errorf("session %q is already a tab in %q", session, meta.ParentSession)
 		}
-		if strings.TrimSpace(meta.Workspace) != "" {
-			workdir = meta.Workspace
-		}
+		workdir = defaultStr(meta.Workspace, workdir)
 	}
-
 	if workdir == "" {
 		return "", errors.New("working directory could not be determined for bsq.env")
 	}
@@ -96,13 +73,9 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	if runner == nil {
 		runner = &rexUpRunner{}
 	}
-
 	sessions, err := runner.ListSessions()
 	if err != nil {
 		return "", fmt.Errorf("list Rex sessions: %w", err)
-	}
-	if !hasRexSession(sessions, session) && derivedFromWorkdir {
-		_ = hasMeta
 	}
 	if !hasRexSession(sessions, session) {
 		return "", fmt.Errorf("source Rex session %q is not live", session)
@@ -137,7 +110,6 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	if err := bsq.UpsertRepoEnvKey(absDir, "BSQ_PROJECT", project); err != nil {
 		return "", fmt.Errorf("update bsq.env: %w", err)
 	}
-
 	yolo := (hasMeta && meta.Yolo) || opts.YOLO || bsq.ResolveYOLOEnv(getenv)
 	backend, err := bsq.ResolveBackend(meta.Backend)
 	if err != nil {
@@ -147,17 +119,9 @@ func RunPromote(opts PromoteOptions) (string, error) {
 	pmSession := ResolveActivePMSession(sessions, project)
 	if !hasRexSession(sessions, pmSession) {
 		if err := RunUp(UpOptions{
-			Project:  project,
-			PM:       true,
-			Force:    true,
-			Workdir:  absDir,
-			Backend:  backend,
-			YOLO:     yolo,
-			SelfBin:  opts.SelfBin,
-			StateDir: stateDir,
-			HomeDir:  opts.HomeDir,
-			Runner:   runner,
-			Getenv:   getenv,
+			Project: project, PM: true, Force: true, Workdir: absDir,
+			Backend: backend, YOLO: yolo, SelfBin: opts.SelfBin,
+			StateDir: stateDir, HomeDir: opts.HomeDir, Runner: runner, Getenv: getenv,
 		}); err != nil {
 			return "", fmt.Errorf("launch PM session %q: %w", pmSession, err)
 		}
@@ -171,56 +135,31 @@ func RunPromote(opts PromoteOptions) (string, error) {
 		return "", fmt.Errorf("PM session %q returned empty session_id", pmSession)
 	}
 
-	transferPayload, err := json.Marshal(map[string]any{
-		"session_id":    srcView.SessionID,
-		"window_id":     srcWin.WindowID,
-		"to_session_id": pmView.SessionID,
-		"focus":         true,
-	})
-	if err != nil {
-		return "", err
-	}
-	if _, err := runner.APICall(session, "session.transfer_window", transferPayload); err != nil {
+	if _, err := rexAPICallJSON(runner, session, "session.transfer_window", map[string]any{
+		"session_id": srcView.SessionID, "window_id": srcWin.WindowID,
+		"to_session_id": pmView.SessionID, "focus": true,
+	}); err != nil {
 		return "", fmt.Errorf("transfer window %s to %s: %w", srcWin.WindowID, pmSession, err)
 	}
 
 	windowName := deriveRepoWindowName(session)
-	labelPayload, err := json.Marshal(map[string]any{
-		"session_id": pmView.SessionID,
-		"window_id":  srcWin.WindowID,
-		"label":      windowName,
-	})
-	if err != nil {
-		return "", err
-	}
-	if _, err := runner.APICall(pmSession, "session.set_window_label", labelPayload); err != nil {
+	if _, err := rexAPICallJSON(runner, pmSession, "session.set_window_label", map[string]any{
+		"session_id": pmView.SessionID, "window_id": srcWin.WindowID, "label": windowName,
+	}); err != nil {
 		return "", fmt.Errorf("set window label %q on %s: %w", windowName, pmSession, err)
 	}
-
 	if err := runner.KillSession(session); err != nil {
 		return "", fmt.Errorf("clean up empty source session %q: %w", session, err)
 	}
 
 	if !hasMeta {
-		meta = bsq.SessionMeta{
-			Session:   session,
-			Role:      "orchestrator",
-			Workspace: absDir,
-			Backend:   string(backend),
-			Yolo:      yolo,
-		}
+		meta = bsq.SessionMeta{Session: session, Role: "orchestrator", Workspace: absDir, Backend: string(backend), Yolo: yolo}
 	}
-	meta.Project = project
-	meta.ParentSession = pmSession
-	meta.WindowID = srcWin.WindowID
-	meta.WindowName = windowName
-	if orchBlockID != "" {
-		meta.OrchestratorBlockID = orchBlockID
-	}
+	meta.Project, meta.ParentSession, meta.WindowID, meta.WindowName = project, pmSession, srcWin.WindowID, windowName
+	meta.OrchestratorBlockID = defaultStr(orchBlockID, meta.OrchestratorBlockID)
 	meta.UpdatedAt = time.Now().UTC()
 	if err := bsq.WriteSessionMetaToDir(stateDir, meta); err != nil {
 		return "", fmt.Errorf("update session metadata: %w", err)
 	}
-
 	return fmt.Sprintf("Promoted %q into PM session %q as tab %q (%s)", session, pmSession, windowName, srcWin.WindowID), nil
 }

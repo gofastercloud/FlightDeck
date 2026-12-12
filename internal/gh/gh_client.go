@@ -201,8 +201,7 @@ func (c *GHClient) ListPullRequests(ctx context.Context, owner, repo, state stri
 		prState := strings.ToUpper(strings.TrimSpace(r.State))
 		var mergedAt time.Time
 		if r.MergedAt != nil && !r.MergedAt.IsZero() {
-			mergedAt = *r.MergedAt
-			prState = "MERGED"
+			mergedAt, prState = *r.MergedAt, "MERGED"
 		}
 		item := PRItem{
 			Number: r.Number, Title: r.Title, URL: r.HTMLURL,
@@ -302,9 +301,8 @@ func (raw rawGHPullRequest) toGHPullRequest() GHPullRequest {
 		Number: raw.Number, Title: raw.Title, HTMLURL: raw.HTMLURL, State: raw.State, Draft: raw.Draft,
 		HeadRef: raw.Head.Ref, HeadSHA: raw.Head.SHA, BaseRef: raw.Base.Ref,
 		HeadRepoFullName: headRepo, BaseRepoFullName: baseRepo,
-		IsFork:            headRepo == "" || !strings.EqualFold(headRepo, baseRepo),
-		AuthorLogin:       strings.TrimSpace(raw.User.Login),
-		AuthorType:        strings.TrimSpace(raw.User.Type),
+		IsFork:      headRepo == "" || !strings.EqualFold(headRepo, baseRepo),
+		AuthorLogin: strings.TrimSpace(raw.User.Login), AuthorType: strings.TrimSpace(raw.User.Type),
 		AuthorAssociation: strings.TrimSpace(raw.AuthorAssociation),
 		Additions:         raw.Additions, Deletions: raw.Deletions, ChangedFiles: raw.ChangedFiles,
 		Mergeable: raw.Mergeable, MergeableState: raw.MergeableState,
@@ -545,15 +543,52 @@ func (c *GHClient) DoJSON(ctx context.Context, method, path string, reqBody, out
 	return c.doJSON(ctx, method, path, reqBody, out)
 }
 
-func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
+func (c *GHClient) doRaw(ctx context.Context, method, path string, reqBody any, extraHeaders map[string]string) (*http.Response, []byte, error) {
 	if c == nil {
-		return errors.New("GHClient is nil")
+		return nil, nil, errors.New("GHClient is nil")
 	}
 	if c.tokens == nil {
-		return errors.New("GHClient has no TokenProvider")
+		return nil, nil, errors.New("GHClient has no TokenProvider")
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	tok, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire GitHub token: %w", err)
+	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		encoded, err := json.Marshal(reqBody)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal GitHub request: %w", err)
+		}
+		bodyReader = bytes.NewReader(encoded)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build GitHub HTTP request: %w", err)
+	}
+	setGHHeaders(httpReq, tok, reqBody != nil)
+	httpReq.Header.Set("User-Agent", ghClientUserAgent)
+	for k, v := range extraHeaders {
+		httpReq.Header.Set(k, v)
+	}
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, nil, fmt.Errorf("GitHub API %s %s: %w", method, stripQuery(path), err)
+	}
+	defer resp.Body.Close()
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read GitHub API response (%s %s): %w", method, stripQuery(path), err)
+	}
+	return resp, respBytes, nil
+}
+
+func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
+	if c == nil {
+		return errors.New("GHClient is nil")
 	}
 	endpoint := c.baseURL + path
 	isGET := method == http.MethodGet
@@ -578,44 +613,19 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out
 		}
 	}
 
-	tok, err := c.tokens.Token(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire GitHub token: %w", err)
-	}
-	var bodyReader io.Reader
-	if reqBody != nil {
-		encoded, err := json.Marshal(reqBody)
-		if err != nil {
-			return fmt.Errorf("marshal GitHub request: %w", err)
-		}
-		bodyReader = bytes.NewReader(encoded)
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, bodyReader)
-	if err != nil {
-		return fmt.Errorf("build GitHub HTTP request: %w", err)
-	}
-	setGHHeaders(httpReq, tok, reqBody != nil)
-	httpReq.Header.Set("User-Agent", ghClientUserAgent)
+	var extraHeaders map[string]string
 	if isGET && hasCached && strings.TrimSpace(cachedEntry.ETag) != "" {
-		httpReq.Header.Set("If-None-Match", cachedEntry.ETag)
+		extraHeaders = map[string]string{"If-None-Match": cachedEntry.ETag}
 	}
-
-	resp, err := c.httpClient.Do(httpReq)
+	resp, respBytes, err := c.doRaw(ctx, method, path, reqBody, extraHeaders)
 	if err != nil {
-		return fmt.Errorf("GitHub API %s %s: %w", method, stripQuery(path), err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-	if err != nil {
-		return fmt.Errorf("read GitHub API response (%s %s): %w", method, stripQuery(path), err)
+		return err
 	}
 
 	var rlState GHRateLimitState
 	if cache != nil {
 		var isHTTPBlocked bool
-		rlState, isHTTPBlocked, _ = cache.UpdateRateLimitFromResponse(c.baseURL, resp, respBytes, now)
-		if isHTTPBlocked {
+		if rlState, isHTTPBlocked, _ = cache.UpdateRateLimitFromResponse(c.baseURL, resp, respBytes, now); isHTTPBlocked {
 			if isGET && hasCached {
 				return decodeGHJSON(method, path, cachedEntry.Body, out)
 			}
@@ -634,10 +644,7 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out
 		return decodeGHJSON(method, path, cachedEntry.Body, out)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if msg := extractGHAPIErrorMessage(respBytes); msg != "" {
-			return fmt.Errorf("GitHub API %s %s failed with HTTP %d: %s", method, stripQuery(path), resp.StatusCode, msg)
-		}
-		return fmt.Errorf("GitHub API %s %s failed with HTTP %d", method, stripQuery(path), resp.StatusCode)
+		return formatGHHTTPError(method, path, resp.StatusCode, respBytes)
 	}
 	if isGET && cache != nil {
 		_ = cache.PutEntry(endpoint, GHCacheEntry{
@@ -647,6 +654,13 @@ func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out
 		})
 	}
 	return decodeGHJSON(method, path, respBytes, out)
+}
+
+func formatGHHTTPError(method, path string, statusCode int, respBytes []byte) error {
+	if msg := extractGHAPIErrorMessage(respBytes); msg != "" {
+		return fmt.Errorf("GitHub API %s %s failed with HTTP %d: %s", method, stripQuery(path), statusCode, msg)
+	}
+	return fmt.Errorf("GitHub API %s %s failed with HTTP %d", method, stripQuery(path), statusCode)
 }
 
 func setGHHeaders(req *http.Request, bearer string, hasBody bool) {
@@ -672,9 +686,7 @@ func decodeGHJSON(method, path string, raw []byte, out any) error {
 }
 
 // ValidateOwnerRepo validates that owner and repo are non-empty GitHub slug segments.
-func ValidateOwnerRepo(owner, repo string) error {
-	return validateOwnerRepo(owner, repo)
-}
+func ValidateOwnerRepo(owner, repo string) error { return validateOwnerRepo(owner, repo) }
 
 func validateOwnerRepo(owner, repo string) error {
 	if strings.TrimSpace(owner) == "" || strings.TrimSpace(repo) == "" {
@@ -750,8 +762,7 @@ func BestLabelRank(labels []IssueLabel, ranks map[string]int, canonical map[stri
 	for _, l := range labels {
 		key := normalize(strings.TrimSpace(l.Name))
 		if r, ok := ranks[key]; ok && r < bestRank {
-			bestRank = r
-			bestLabel = canonical[key]
+			bestRank, bestLabel = r, canonical[key]
 			if r == 0 {
 				return 0, bestLabel
 			}

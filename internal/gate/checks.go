@@ -23,10 +23,10 @@ const DefaultCheckMaxOutputBytes = 64 * 1024
 // CheckRunOptions configures RunCheck and RunChecks.
 type CheckRunOptions struct {
 	Workdir        string
-	Timeout        time.Duration // per-command timeout; defaults to bsq.DefaultTestTimeout(Workdir)
-	Env            []string      // additional KEY=VAL env vars appended to os.Environ()
-	MaxOutputBytes int           // max captured output bytes (tail-preserved); default 64 KiB
-	FailFast       bool          // stop after first failing command in RunChecks
+	Timeout        time.Duration
+	Env            []string
+	MaxOutputBytes int
+	FailFast       bool
 	Runner         func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
 }
 
@@ -45,66 +45,69 @@ type CheckRunResult struct {
 	FailingPkgs string        `json:"failing_pkgs,omitempty"`
 }
 
-// RunCheck executes a single shell check command with timeout, process-group
-// cleanup, tail-preserving output truncation, and structured failure metadata.
-func RunCheck(ctx context.Context, cmdStr string, opts CheckRunOptions) CheckRunResult {
+func ctxOrBg(ctx context.Context) context.Context {
 	if ctx == nil {
-		ctx = context.Background()
+		return context.Background()
 	}
-	timeout := opts.Timeout
+	return ctx
+}
+
+func nowOrDefault(fn func() time.Time) func() time.Time {
+	if fn == nil {
+		return time.Now
+	}
+	return fn
+}
+
+func getenvOrDefault(fn func(string) string) func(string) string {
+	if fn == nil {
+		return os.Getenv
+	}
+	return fn
+}
+
+// RunCheck executes a single shell check command with timeout, process-group cleanup, and tail-preserving truncation.
+func RunCheck(ctx context.Context, cmdStr string, opts CheckRunOptions) CheckRunResult {
+	timeout, maxBytes := opts.Timeout, opts.MaxOutputBytes
 	if timeout <= 0 {
 		timeout = bsq.DefaultTestTimeout(opts.Workdir)
 	}
-	maxBytes := opts.MaxOutputBytes
 	if maxBytes <= 0 {
 		maxBytes = DefaultCheckMaxOutputBytes
 	}
-
 	var fullEnv []string
 	if len(opts.Env) > 0 {
 		fullEnv = append(os.Environ(), opts.Env...)
 	}
-
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	runCtx, cancel := context.WithTimeout(ctxOrBg(ctx), timeout)
 	defer cancel()
 
 	start := time.Now()
 	var raw []byte
 	var exitCode int
 	var runErr error
-
 	if opts.Runner != nil {
-		runnerEnv := fullEnv
-		if runnerEnv == nil {
-			runnerEnv = os.Environ()
+		env := fullEnv
+		if env == nil {
+			env = os.Environ()
 		}
-		raw, exitCode, runErr = opts.Runner(runCtx, opts.Workdir, cmdStr, runnerEnv)
+		raw, exitCode, runErr = opts.Runner(runCtx, opts.Workdir, cmdStr, env)
 	} else {
 		raw, exitCode, runErr = runCheckShell(runCtx, opts.Workdir, cmdStr, fullEnv)
 	}
 	d := time.Since(start)
-
 	timedOut := errors.Is(runCtx.Err(), context.DeadlineExceeded)
 	if timedOut {
 		exitCode = 124
 	} else if runErr != nil && exitCode == 0 {
 		exitCode = 1
 	}
-
 	outStr, truncated := truncateTailUTF8(raw, maxBytes)
 	passed := !timedOut && exitCode == 0 && runErr == nil
-
 	res := CheckRunResult{
-		Command:    cmdStr,
-		ExitCode:   exitCode,
-		Duration:   d,
-		DurationMs: d.Milliseconds(),
-		TimedOut:   timedOut,
-		Passed:     passed,
-		Output:     outStr,
-		Truncated:  truncated,
+		Command: cmdStr, ExitCode: exitCode, Duration: d, DurationMs: d.Milliseconds(),
+		TimedOut: timedOut, Passed: passed, Output: outStr, Truncated: truncated,
 	}
-
 	switch {
 	case passed:
 		res.Summary = fmt.Sprintf("PASS (%s)", d.Round(100*time.Millisecond))
@@ -113,11 +116,7 @@ func RunCheck(ctx context.Context, cmdStr string, opts CheckRunOptions) CheckRun
 	default:
 		res.BuildFailed = IsBuildFailureOutput(outStr)
 		res.FailingPkgs = bsq.SummariseFailingPackages(outStr)
-		if s := SummariseTestFailure(outStr); s != "" {
-			res.Summary = s
-		} else {
-			res.Summary = "FAIL"
-		}
+		res.Summary = bsq.FirstNonEmpty(SummariseTestFailure(outStr), "FAIL")
 	}
 	return res
 }
@@ -129,40 +128,29 @@ func runCheckShell(ctx context.Context, workdir, cmdStr string, env []string) ([
 		c.Env = env
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-
 	var buf bytes.Buffer
-	c.Stdout = &buf
-	c.Stderr = &buf
-
+	c.Stdout, c.Stderr = &buf, &buf
 	if err := c.Start(); err != nil {
 		return nil, 1, err
 	}
-
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-ctx.Done():
 			if c.Process != nil && c.Process.Pid > 0 {
-				// Kill the entire process group so timed-out subshells do not leak orphans.
 				_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
 			}
 		case <-done:
 		}
 	}()
-
 	err := c.Wait()
 	close(done)
-
 	if err == nil {
 		return buf.Bytes(), 0, nil
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		code := exitErr.ExitCode()
-		if code < 0 {
-			code = 1
-		}
-		return buf.Bytes(), code, err
+		return buf.Bytes(), max(exitErr.ExitCode(), 1), err
 	}
 	return buf.Bytes(), 1, err
 }
@@ -183,8 +171,7 @@ func RunChecks(ctx context.Context, commands []string, opts CheckRunOptions) ([]
 	if len(commands) == 0 {
 		return nil, true
 	}
-	results := make([]CheckRunResult, 0, len(commands))
-	allPassed := true
+	results, allPassed := make([]CheckRunResult, 0, len(commands)), true
 	for _, cmdStr := range commands {
 		res := RunCheck(ctx, cmdStr, opts)
 		results = append(results, res)
@@ -212,25 +199,14 @@ func DefaultMQChecks(workdir string) []string {
 	return nil
 }
 
-// IsBuildFailureOutput reports whether check output indicates a compile or setup
-// failure before test assertions could run.
+// IsBuildFailureOutput reports whether check output indicates a compile or setup failure.
 func IsBuildFailureOutput(output string) bool {
 	lower := strings.ToLower(output)
-	markers := []string{
-		"[build failed]",
-		"[setup failed]",
-		"cannot find package",
-		"no required module provides package",
-		"syntax error:",
-		"undefined:",
-		"compile error",
-		"build constraints exclude all go files",
-		"imported and not used:",
-		"declared and not used",
-		"does not implement ",
-		"has no field or method ",
-	}
-	for _, m := range markers {
+	for _, m := range []string{
+		"[build failed]", "[setup failed]", "cannot find package", "no required module provides package",
+		"syntax error:", "undefined:", "compile error", "build constraints exclude all go files",
+		"imported and not used:", "declared and not used", "does not implement ", "has no field or method ",
+	} {
 		if strings.Contains(lower, m) {
 			return true
 		}
@@ -240,27 +216,20 @@ func IsBuildFailureOutput(output string) bool {
 
 // SummariseTestFailure extracts a concise single-line failure summary from test output.
 func SummariseTestFailure(output string) string {
-	lines := strings.Split(output, "\n")
-	var firstFAIL string
-	var lastNonEmpty string
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		lastNonEmpty = line
-		if strings.HasPrefix(line, "--- FAIL:") {
-			return rexosc.SanitiseSingleLine(line, 512)
-		}
-		if firstFAIL == "" && strings.HasPrefix(line, "FAIL") {
-			firstFAIL = line
+	var firstFAIL, lastNonEmpty string
+	for _, raw := range strings.Split(output, "\n") {
+		if line := strings.TrimSpace(raw); line != "" {
+			lastNonEmpty = line
+			if strings.HasPrefix(line, "--- FAIL:") {
+				return rexosc.SanitiseSingleLine(line, 512)
+			}
+			if firstFAIL == "" && strings.HasPrefix(line, "FAIL") {
+				firstFAIL = line
+			}
 		}
 	}
-	if firstFAIL != "" {
-		return rexosc.SanitiseSingleLine(firstFAIL, 512)
-	}
-	if lastNonEmpty != "" {
-		return rexosc.SanitiseSingleLine(lastNonEmpty, 512)
+	if s := bsq.FirstNonEmpty(firstFAIL, lastNonEmpty); s != "" {
+		return rexosc.SanitiseSingleLine(s, 512)
 	}
 	return ""
 }
@@ -268,18 +237,14 @@ func SummariseTestFailure(output string) string {
 // HasGoSourceFiles reports whether workdir contains any .go source files (skipping .git and vendor).
 func HasGoSourceFiles(workdir string) bool {
 	found := false
-	_ = filepath.WalkDir(workdir, func(path string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(workdir, func(_ string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == ".git" || name == "vendor" {
-				return filepath.SkipDir
-			}
-			return nil
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "vendor") {
+			return filepath.SkipDir
 		}
-		if strings.HasSuffix(d.Name(), ".go") {
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".go") {
 			found = true
 			return filepath.SkipAll
 		}

@@ -5,19 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
-// Defer reason constants recorded in PostMergeCleanupResult and CLEANUP_DEFERRED ledger events.
 const (
 	CleanupDeferReasonDirtyWorktree     = "dirty_worktree"
 	CleanupDeferReasonActiveWorkdir     = "active_workdir"
@@ -88,8 +87,7 @@ func normalizeBranchName(branch string) string {
 // IsProtectedBranch reports whether branch is empty, HEAD, main, master, or defaultBranch.
 func IsProtectedBranch(branch, defaultBranch string) bool {
 	norm := strings.ToLower(normalizeBranchName(branch))
-	switch norm {
-	case "", "main", "master", "head":
+	if norm == "" || norm == "main" || norm == "master" || norm == "head" {
 		return true
 	}
 	normDefault := strings.ToLower(normalizeBranchName(defaultBranch))
@@ -142,8 +140,7 @@ func resolveOwnerRepo(owner, repo, workdir string) (string, string) {
 	owner, repo = strings.TrimSpace(owner), strings.TrimSpace(repo)
 	if (owner == "" || repo == "") && strings.TrimSpace(workdir) != "" {
 		if ro, rr, err := bsq.ResolveGitHubRepo(workdir); err == nil {
-			owner = bsq.FirstNonEmpty(owner, ro)
-			repo = bsq.FirstNonEmpty(repo, rr)
+			owner, repo = bsq.FirstNonEmpty(owner, ro), bsq.FirstNonEmpty(repo, rr)
 		}
 	}
 	return owner, repo
@@ -175,16 +172,16 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 		res.RemoteDeleted, res.RemoteAlreadyDeleted = remoteRes.Deleted, remoteRes.AlreadyDeleted
 	}
 
-	emitBranchDeleted := func() {
-		appendCleanupLedgerEventBestEffort(opts, ledger.EventBranchDeleted, CleanupLedgerPayload{
-			Branch: branch, WorktreePath: res.WorktreePath, PRNumber: opts.PRNumber,
+	emitEvent := func(evType ledger.EventType, wtPath, reason string) {
+		appendCleanupLedgerEventBestEffort(opts, evType, CleanupLedgerPayload{
+			Branch: branch, WorktreePath: wtPath, PRNumber: opts.PRNumber, Reason: reason,
 			Owner: owner, Repo: repo, RemoteDeleted: res.RemoteDeleted, AlreadyDeleted: res.RemoteAlreadyDeleted,
 		})
 	}
 	workdir := strings.TrimSpace(opts.Workdir)
 	if workdir == "" {
 		if res.RemoteDeleted {
-			emitBranchDeleted()
+			emitEvent(ledger.EventBranchDeleted, "", "")
 		}
 		return res, nil
 	}
@@ -193,22 +190,15 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 	if err != nil {
 		return res, err
 	}
-	callerWorkdir := strings.TrimSpace(opts.CallerWorkdir)
-	if callerWorkdir == "" {
-		callerWorkdir, _ = os.Getwd()
-	}
-	canonCaller := canonicalPath(callerWorkdir)
+	canonCaller := canonicalPath(resolveWorkdir(opts.CallerWorkdir))
 	reapFn := opts.ReapWorktreeLeaseFn
 	if reapFn == nil {
 		reapFn = func(wtPath string) error { return defaultReapWorktreeLease(wtPath, opts.Getenv) }
 	}
-
 	deferCleanup := func(wtPath, reason string) (PostMergeCleanupResult, error) {
 		res.Deferred, res.DeferReason = true, reason
 		if !opts.SkipDuplicateDeferEvent {
-			appendCleanupLedgerEventBestEffort(opts, ledger.EventCleanupDeferred, CleanupLedgerPayload{
-				Branch: branch, WorktreePath: wtPath, PRNumber: opts.PRNumber, Reason: reason, Owner: owner, Repo: repo,
-			})
+			emitEvent(ledger.EventCleanupDeferred, wtPath, reason)
 		}
 		return res, nil
 	}
@@ -240,10 +230,7 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 		if _, err := bsq.RunGitOutput(ctx, workdir, "worktree", "prune"); err != nil {
 			return res, fmt.Errorf("git worktree prune: %w", err)
 		}
-		appendCleanupLedgerEventBestEffort(opts, ledger.EventWorktreeCleaned, CleanupLedgerPayload{
-			Branch: branch, WorktreePath: wt.Path, PRNumber: opts.PRNumber,
-			Owner: owner, Repo: repo, RemoteDeleted: res.RemoteDeleted, AlreadyDeleted: res.RemoteAlreadyDeleted,
-		})
+		emitEvent(ledger.EventWorktreeCleaned, wt.Path, "")
 	}
 
 	exists, err := gitLocalBranchExists(ctx, workdir, branch)
@@ -255,9 +242,9 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 			return res, err
 		}
 		res.LocalBranchDeleted = true
-		emitBranchDeleted()
+		emitEvent(ledger.EventBranchDeleted, res.WorktreePath, "")
 	} else if res.RemoteDeleted && res.WorktreePath == "" {
-		emitBranchDeleted()
+		emitEvent(ledger.EventBranchDeleted, "", "")
 	}
 	return res, nil
 }
@@ -330,9 +317,7 @@ func SweepDeferredCleanups(ctx context.Context, opts PostMergeCleanupOptions) (S
 		}
 		sweepRes.Checked++
 		itemOpts := opts
-		itemOpts.Branch = p.Branch
-		itemOpts.Owner = bsq.FirstNonEmpty(itemOpts.Owner, p.Owner)
-		itemOpts.Repo = bsq.FirstNonEmpty(itemOpts.Repo, p.Repo)
+		itemOpts.Branch, itemOpts.Owner, itemOpts.Repo = p.Branch, bsq.FirstNonEmpty(opts.Owner, p.Owner), bsq.FirstNonEmpty(opts.Repo, p.Repo)
 		if itemOpts.PRNumber == 0 {
 			itemOpts.PRNumber = p.PRNumber
 		}
@@ -444,11 +429,9 @@ func resolveCleanupLedgerDir(opts PostMergeCleanupOptions) string {
 }
 
 func appendCleanupLedgerEventBestEffort(opts PostMergeCleanupOptions, evType ledger.EventType, payload any) {
-	ledgerDir := resolveCleanupLedgerDir(opts)
-	if ledgerDir == "" {
-		return
+	if ledgerDir := resolveCleanupLedgerDir(opts); ledgerDir != "" {
+		bsq.AppendGateLedgerEventBestEffort(opts.Workdir, ledgerDir, 0o750, false, opts.Getenv, opts.Now, evType, opts.Session, opts.Pane, opts.TaskID, payload)
 	}
-	bsq.AppendGateLedgerEventBestEffort(opts.Workdir, ledgerDir, 0o750, false, opts.Getenv, opts.Now, evType, opts.Session, opts.Pane, opts.TaskID, payload)
 }
 
 // WorktreeLease binds a worktree path, holder, session, and branch to an HMAC-SHA256 signature.
@@ -718,9 +701,7 @@ func listMergedLocalBranches(ctx context.Context, workdir, defaultBranch string)
 			}
 		}
 	}
-	if base == "" {
-		base = "HEAD"
-	}
+	base = defaultStr(base, "HEAD")
 	out, err := bsq.RunGitOutput(ctx, workdir, "branch", "--merged", base, "--format=%(refname:short)")
 	if err != nil {
 		return nil, fmt.Errorf("git branch --merged %s: %w", base, err)

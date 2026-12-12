@@ -2,13 +2,10 @@ package session
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"os"
 	"os/exec"
@@ -18,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
@@ -60,79 +59,42 @@ func (r *rexUpRunner) SessionView(session string) (bsq.RexViewResponse, error) {
 }
 
 func (r *rexUpRunner) APICall(session, method string, payload []byte) ([]byte, error) {
-	args := []string{"--autostart=false"}
-	if strings.TrimSpace(session) != "" {
-		args = append(args, "-s", session)
-	}
-	args = append(args, "api", "call", method, "-")
-	cmd := exec.Command("rex", args...)
-	cmd.Stdin = bytes.NewReader(payload)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return nil, bsq.FormatRexCmdErr(err, out)
-	}
-	return out, nil
+	return rexAutostartAPICall(session, method, payload)
 }
 
 func (r *rexUpRunner) KillSession(session string) error {
-	out, err := exec.Command("rex", "--autostart=false", "kill", session).CombinedOutput()
-	if err != nil {
-		return bsq.FormatRexCmdErr(err, out)
-	}
-	return nil
+	return rexRun(nil, "--autostart=false", "kill", session)
 }
 
 // UpOptions configures `flightdeck up`.
 type UpOptions struct {
-	Session               string
-	Project               string
-	Role                  string
-	PM                    bool
-	Standalone            bool
-	Force                 bool
-	Refresh               bool
-	Member                string
-	BinaryVersion         string
-	Workdir               string
-	Repos                 []string
-	Backend               bsq.Backend
-	MergePolicy           bsq.MergePolicy
-	YOLO                  bool
-	CosModel              string
-	CtoModel              string
-	WorkerModel           string
-	CriticModel           string
-	TestCmd               string
-	BlinktAddr            string
-	SelfBin               string
-	MaxParallelBuilders   int
-	OrgPackDir            string
-	Acorn                 string
-	RunID                 string
-	PortLease             *PortLease
-	ScratchRoot           string
-	StateDir              string
-	HomeDir               string
-	Layout                *LayoutNode
-	Runner                UpRunner
-	ResetRunner           ResetRunner
-	RepoVisibilityFetcher RepoVisibilityFetcher
-	Getenv                func(string) string
-	LookPath              func(string) (string, error)
-	IsTTY                 func() bool
-	Stdin                 io.Reader
-	Stdout                io.Writer
-	Stderr                io.Writer
-	InstallBackend        func(selfBin string, backend bsq.Backend) error
-	loadedAcorn           *acorn.Acorn
-	explicitCosModel      string
-	explicitCtoModel      string
-	explicitWorkerModel   string
-	explicitCriticModel   string
+	Session, Project, Role, Member, BinaryVersion, Workdir string
+	PM, Standalone, Force, Refresh, YOLO                   bool
+	Repos                                                  []string
+	Backend                                                bsq.Backend
+	MergePolicy                                            bsq.MergePolicy
+	CosModel, CtoModel, WorkerModel, CriticModel           string
+	TestCmd, BlinktAddr, SelfBin                           string
+	MaxParallelBuilders                                    int
+	OrgPackDir, Acorn, RunID, ScratchRoot, StateDir        string
+	HomeDir                                                string
+	PortLease                                              *PortLease
+	Layout                                                 *LayoutNode
+	Runner                                                 UpRunner
+	ResetRunner                                            ResetRunner
+	RepoVisibilityFetcher                                  RepoVisibilityFetcher
+	Getenv                                                 func(string) string
+	LookPath                                               func(string) (string, error)
+	IsTTY                                                  func() bool
+	Stdin                                                  io.Reader
+	Stdout, Stderr                                         io.Writer
+	InstallBackend                                         func(selfBin string, backend bsq.Backend) error
+	loadedAcorn                                            *acorn.Acorn
+	explicitCosModel, explicitCtoModel                     string
+	explicitWorkerModel, explicitCriticModel               string
 }
 
-// BackendDetectOptions configures ResolveUpBackend for testable backend
-// auto-detection during `flightdeck up`.
+// BackendDetectOptions configures ResolveUpBackend for testable backend auto-detection.
 type BackendDetectOptions struct {
 	Explicit string
 	Getenv   func(string) string
@@ -144,20 +106,10 @@ type BackendDetectOptions struct {
 
 func defaultIsStdinTTY() bool {
 	fi, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
+	return err == nil && (fi.Mode()&os.ModeCharDevice) != 0
 }
 
 // ResolveUpBackend resolves the agent backend for `flightdeck up`.
-// When both Explicit and FLIGHTDECK_BACKEND are empty, it probes PATH for `agy`
-// and `claude`:
-//   - only `agy` found -> BackendAgy
-//   - only `claude` found -> BackendClaude
-//   - both found + interactive TTY -> prompts once on Stderr
-//   - both found + non-interactive -> BackendAgy
-//   - neither found -> friendly 1-line install message + error
 func ResolveUpBackend(opts BackendDetectOptions) (bsq.Backend, error) {
 	getenv := bsq.ResolveGetenv(opts.Getenv)
 	if raw := strings.TrimSpace(opts.Explicit); raw != "" {
@@ -186,8 +138,7 @@ func ResolveUpBackend(opts BackendDetectOptions) (bsq.Backend, error) {
 
 	_, agyErr := lookPath("agy")
 	_, claudeErr := lookPath("claude")
-	hasAgy := agyErr == nil
-	hasClaude := claudeErr == nil
+	hasAgy, hasClaude := agyErr == nil, claudeErr == nil
 
 	switch {
 	case hasAgy && !hasClaude:
@@ -197,18 +148,15 @@ func ResolveUpBackend(opts BackendDetectOptions) (bsq.Backend, error) {
 	case !hasAgy && !hasClaude:
 		return "", errors.New("no supported agent CLI found in PATH: install Google Antigravity (agy) or Claude Code (claude) and re-run bsq up")
 	default:
-		// Both are installed.
 		if !isTTY() {
 			return bsq.BackendAgy, nil
 		}
 		fmt.Fprint(stderr, "Choose backend: [1] agy (default)  [2] claude: ")
-		reader := bufio.NewReader(stdin)
-		line, err := reader.ReadString('\n')
+		line, err := bufio.NewReader(stdin).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", fmt.Errorf("read backend selection: %w", err)
 		}
-		choice := strings.ToLower(strings.TrimSpace(line))
-		switch choice {
+		switch choice := strings.ToLower(strings.TrimSpace(line)); choice {
 		case "", "1", string(bsq.BackendAgy):
 			return bsq.BackendAgy, nil
 		case "2", string(bsq.BackendClaude):
@@ -220,7 +168,7 @@ func ResolveUpBackend(opts BackendDetectOptions) (bsq.Backend, error) {
 }
 
 // RexInitLuaTip is the single-line tip printed when ~/.config/rex/init.lua
-// is missing or does not require("bordersquirrel") (or legacy "flightdeck").
+// is missing or does not require("bordersquirrel").
 const RexInitLuaTip = `Tip: add require("bordersquirrel") to ~/.config/rex/init.lua and run rex config reload for ctrl+alt+d shortcuts`
 
 // NeedsBackendInstall reports whether FlightDeck hooks, CoS/PM rules, or the
@@ -235,47 +183,28 @@ func NeedsBackendInstall(home, xdgConfigHome string, backend bsq.Backend, stat f
 	if readFile == nil {
 		readFile = os.ReadFile
 	}
-
-	luaPath := filepath.Join(bsq.RexConfigDir(home, xdgConfigHome), bsq.RexLuaModuleFileName)
-	if _, err := stat(luaPath); err != nil {
+	if _, err := stat(filepath.Join(bsq.RexConfigDir(home, xdgConfigHome), bsq.RexLuaModuleFileName)); err != nil {
 		return true
 	}
-
+	var paths []string
+	var hookFile, needle string
 	if backend == bsq.BackendClaude {
-		cosPath := filepath.Join(home, ".claude", "bsq-cos.md")
-		pmPath := filepath.Join(home, ".claude", "bsq-pm.md")
-		settingsPath := filepath.Join(home, ".claude", "settings.json")
-		if _, err := stat(cosPath); err != nil {
+		paths = []string{filepath.Join(home, ".claude", "bsq-cos.md"), filepath.Join(home, ".claude", "bsq-pm.md")}
+		hookFile, needle = filepath.Join(home, ".claude", "settings.json"), "bsq hook"
+	} else {
+		paths = []string{filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md"), filepath.Join(home, ".gemini", "config", "rules", "bsq-pm.md")}
+		hookFile, needle = filepath.Join(home, ".gemini", "config", "hooks.json"), "rex-osc7501"
+	}
+	for _, p := range paths {
+		if _, err := stat(p); err != nil {
 			return true
 		}
-		if _, err := stat(pmPath); err != nil {
-			return true
-		}
-		data, err := readFile(settingsPath)
-		if err != nil || !strings.Contains(string(data), "bsq hook") {
-			return true
-		}
-		return false
 	}
-
-	cosPath := filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md")
-	pmPath := filepath.Join(home, ".gemini", "config", "rules", "bsq-pm.md")
-	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
-	if _, err := stat(cosPath); err != nil {
-		return true
-	}
-	if _, err := stat(pmPath); err != nil {
-		return true
-	}
-	data, err := readFile(hooksPath)
-	if err != nil || !strings.Contains(string(data), "rex-osc7501") {
-		return true
-	}
-	return false
+	data, err := readFile(hookFile)
+	return err != nil || !strings.Contains(string(data), needle)
 }
 
-// CheckRexInitLuaTip checks <RexConfigDir>/init.lua and writes RexInitLuaTip
-// to w if the file is missing or does not reference "flightdeck".
+// CheckRexInitLuaTip checks <RexConfigDir>/init.lua and writes RexInitLuaTip to w if needed.
 func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byte, error), w io.Writer) {
 	if strings.TrimSpace(home) == "" || w == nil {
 		return
@@ -283,16 +212,13 @@ func CheckRexInitLuaTip(home, xdgConfigHome string, readFile func(string) ([]byt
 	if readFile == nil {
 		readFile = os.ReadFile
 	}
-	initPath := filepath.Join(bsq.RexConfigDir(home, xdgConfigHome), "init.lua")
-	data, err := readFile(initPath)
-	text := string(data)
-	if err != nil || !strings.Contains(text, "bordersquirrel") {
+	data, err := readFile(filepath.Join(bsq.RexConfigDir(home, xdgConfigHome), "init.lua"))
+	if err != nil || !strings.Contains(string(data), "bordersquirrel") {
 		fmt.Fprintln(w, RexInitLuaTip)
 	}
 }
 
-// ResolveLivePMSession returns the live PM session label for project from
-// sessions, or "" if no BS-PM-<project> session is live.
+// ResolveLivePMSession returns the live PM session label for project from sessions, or "".
 func ResolveLivePMSession(sessions []bsq.RexSessionInfo, project string) string {
 	canonical := DerivePMSessionName("", project)
 	if hasRexSession(sessions, canonical) {
@@ -301,8 +227,7 @@ func ResolveLivePMSession(sessions []bsq.RexSessionInfo, project string) string 
 	return ""
 }
 
-// ResolveActivePMSession returns the live PM session label for project if
-// present, or BS-PM-<project> when no PM session is live yet.
+// ResolveActivePMSession returns the live PM session label for project if present, or BS-PM-<project>.
 func ResolveActivePMSession(sessions []bsq.RexSessionInfo, project string) string {
 	if live := ResolveLivePMSession(sessions, project); live != "" {
 		return live
@@ -312,28 +237,17 @@ func ResolveActivePMSession(sessions []bsq.RexSessionInfo, project string) strin
 
 // DeriveSessionName computes BS-<repo> when session is empty.
 func DeriveSessionName(explicit, workdir string, repos []string) string {
-	if strings.TrimSpace(explicit) != "" {
-		return strings.TrimSpace(explicit)
+	if s := strings.TrimSpace(explicit); s != "" {
+		return s
 	}
 	base := filepath.Base(workdir)
 	if len(repos) > 0 {
 		parts := strings.Split(repos[0], "/")
 		base = parts[len(parts)-1]
 	}
-	var b strings.Builder
-	for _, r := range base {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	name := b.String()
-	if name == "" {
-		name = "workspace"
-	}
-	return bsq.DefaultSessionPrefix + name
+	return bsq.DefaultSessionPrefix + sanitiseIdentifier(base, "workspace")
 }
 
-// bsq.RexTerminalFlavor is the Rex block flavor for terminal panes.
 // RexInitialWindow describes an initial window in a Rex session.create call.
 type RexInitialWindow struct {
 	WindowLabel string            `json:"window_label,omitempty"`
@@ -359,10 +273,7 @@ func deriveRepoWindowName(session string) string {
 	if rest := bsq.TrimManagedSessionPrefix(trimmed); rest != "" && rest != trimmed {
 		return rest
 	}
-	if trimmed == "" {
-		return "workspace"
-	}
-	return trimmed
+	return defaultStr(trimmed, "workspace")
 }
 
 func ensureBackendRules(home string, backend bsq.Backend, isPM bool) (string, error) {
@@ -399,10 +310,7 @@ func loadAndSyncAcorn(acornName, orgPackDir, workdir, stateDir, explicitStateDir
 		return "", nil, nil
 	}
 	ac, err := acorn.Load(acornName, acorn.LoadOptions{
-		OrgPackDir:    orgPackDir,
-		XDGConfigHome: xdgConfigHome,
-		HomeDir:       home,
-		Getenv:        getenv,
+		OrgPackDir: orgPackDir, XDGConfigHome: xdgConfigHome, HomeDir: home, Getenv: getenv,
 	})
 	if err != nil {
 		return acornName, nil, fmt.Errorf("load acorn %q: %w", acornName, err)
@@ -419,43 +327,25 @@ func loadAndSyncAcorn(acornName, orgPackDir, workdir, stateDir, explicitStateDir
 
 func reconcileLeaseForWorkdir(session, workdir, scratchRoot, stateDir string, getenv func(string) string) (*PortLease, string) {
 	recRes, recErr := ReconcileStartup(StartupReconcileOptions{
-		Session:     session,
-		Workdir:     workdir,
-		ScratchRoot: scratchRoot,
-		StateDir:    stateDir,
-		Getenv:      getenv,
+		Session: session, Workdir: workdir, ScratchRoot: scratchRoot, StateDir: stateDir, Getenv: getenv,
 	})
 	if recErr != nil || !recRes.LeaseOK {
 		return nil, scratchRoot
 	}
 	leaseCopy := recRes.Lease
-	if recRes.ScratchRoot != "" {
-		scratchRoot = recRes.ScratchRoot
-	}
-	return &leaseCopy, scratchRoot
+	return &leaseCopy, defaultStr(recRes.ScratchRoot, scratchRoot)
 }
 
 func focusRexWindow(runner UpRunner, session, sessionID, windowID string) {
-	payload, _ := json.Marshal(map[string]string{
-		"session_id": sessionID,
-		"window_id":  windowID,
-	})
-	_, _ = runner.APICall(session, "session.focus_window", payload)
+	_, _ = rexAPICallJSON(runner, session, "session.focus_window", map[string]string{"session_id": sessionID, "window_id": windowID})
 }
 
 func openNewWindowTab(runner UpRunner, pmSession, sessionID, windowLabel string, focus bool, layout bsq.RexLayoutNode) (string, error) {
-	payload, err := json.Marshal(RexNewWindowRequest{
-		SessionID:   sessionID,
-		WindowLabel: windowLabel,
-		Focus:       &focus,
-		Layout:      layout,
+	out, err := rexAPICallJSON(runner, pmSession, "session.new_window", RexNewWindowRequest{
+		SessionID: sessionID, WindowLabel: windowLabel, Focus: &focus, Layout: layout,
 	})
 	if err != nil {
-		return "", fmt.Errorf("marshal session.new_window request: %w", err)
-	}
-	out, err := runner.APICall(pmSession, "session.new_window", payload)
-	if err != nil {
-		return "", fmt.Errorf("rex session.new_window failed: %w", err)
+		return "", err
 	}
 	var resp struct {
 		WindowID string `json:"window_id"`
@@ -487,12 +377,6 @@ func hasRexSession(sessions []bsq.RexSessionInfo, label string) bool {
 	return false
 }
 
-func setNonEmpty(m map[string]string, key, val string) {
-	if val != "" {
-		m[key] = val
-	}
-}
-
 func appendRepoFlags(cmd, repos []string) []string {
 	for _, repo := range repos {
 		if repo != "" {
@@ -504,10 +388,7 @@ func appendRepoFlags(cmd, repos []string) []string {
 
 func buildOrchestratorCmd(backend bsq.Backend, isPM bool, model, rulesPath string, yolo bool) []string {
 	if backend == bsq.BackendClaude {
-		if isPM {
-			return BuildClaudePMLaunchArgs(model, rulesPath, yolo)
-		}
-		return BuildClaudeLaunchArgsWithYOLO(model, rulesPath, yolo)
+		return buildClaudeArgs(model, rulesPath, yolo, !isPM)
 	}
 	cmd := []string{"agy", "--model", model}
 	if yolo {
@@ -528,27 +409,9 @@ func resolveLayoutSpec(explicit *LayoutNode, absDir, homeDir string, getenv func
 
 func terminalBlock(label, cwd string, cmd []string, env map[string]string) bsq.RexBlockSpec {
 	return bsq.RexBlockSpec{
-		Flavor: bsq.RexTerminalFlavor,
-		Label:  label,
-		Options: bsq.RexTerminalOptions{
-			Cwd:     cwd,
-			Command: cmd,
-			Env:     env,
-		},
-	}
-}
-
-func buildRexSessionCreateRequest(session string, layoutSpec, fallbackSpec LayoutNode, blocks map[string]bsq.RexBlockSpec) RexSessionCreateRequest {
-	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
-	if err != nil {
-		rexLayout, _ = BuildRexLayout(fallbackSpec, blocks)
-	}
-	return RexSessionCreateRequest{
-		Label: session,
-		InitialWindows: []RexInitialWindow{{
-			WindowLabel: session,
-			Layout:      rexLayout,
-		}},
+		Flavor:  bsq.RexTerminalFlavor,
+		Label:   label,
+		Options: bsq.RexTerminalOptions{Cwd: cwd, Command: cmd, Env: env},
 	}
 }
 
@@ -556,153 +419,168 @@ func ensureGeminiRuleFile(home, filename, content string) (string, error) {
 	if home == "" {
 		return "", errors.New("empty home directory")
 	}
-	dir := filepath.Join(home, ".gemini", "config", "rules")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, filename)
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		return "", err
-	}
-	return p, nil
+	return writeRuleFile(filepath.Join(home, ".gemini", "config", "rules"), filename, content)
 }
 
-// BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
-// for the 4-pane FlightDeck workspace using the resolved CoS layout (default 30/70):
-//
-//	Left  (30%): orchestrator (Chief of Staff)
-//	Right (70%): agents (68% height) / bottom (32% height: prs | tests 50/50)
-func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath string, backend bsq.Backend, mergePolicy bsq.MergePolicy) RexSessionCreateRequest {
-	if strings.TrimSpace(string(mergePolicy)) == "" {
+func buildWorkspaceCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, rulesPath string, backend bsq.Backend, mergePolicy bsq.MergePolicy, isPM bool) RexSessionCreateRequest {
+	role := defaultStr(opts.Role, "orchestrator")
+	if isPM {
+		role = "pm"
+	} else if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = bsq.MergePolicyAuto
-	}
-	role := strings.TrimSpace(opts.Role)
-	if role == "" {
-		role = "orchestrator"
 	}
 
 	orchEnv := map[string]string{
-		"BSQ_BACKEND":      string(backend),
-		"BSQ_SESSION":      session,
-		"BSQ_ROLE":         role,
-		"BSQ_MERGE_POLICY": string(mergePolicy),
-		"BSQ_COS_MODEL":    cosModel,
-		"BSQ_CTO_MODEL":    ctoModel,
-		"BSQ_WORKER_MODEL": workerModel,
+		"BSQ_BACKEND":   string(backend),
+		"BSQ_SESSION":   session,
+		"BSQ_ROLE":      role,
+		"BSQ_COS_MODEL": cosModel,
 	}
 	setNonEmpty(orchEnv, "BSQ_PROJECT", opts.Project)
 	setNonEmpty(orchEnv, "BLINKT_ADDR", opts.BlinktAddr)
 	if opts.YOLO {
 		orchEnv["BSQ_YOLO"] = "1"
 	}
-	if opts.MaxParallelBuilders > 0 {
-		orchEnv["BSQ_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
-	}
-	setNonEmpty(orchEnv, "BSQ_RUN_ID", opts.RunID)
-	setNonEmpty(orchEnv, bsq.EnvOrgPackDir, strings.TrimSpace(opts.OrgPackDir))
-	if backend == bsq.BackendClaude {
-		orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
-	}
-	orchCmd := buildOrchestratorCmd(backend, false, cosModel, cosRulesPath, opts.YOLO)
+	orchCmd := buildOrchestratorCmd(backend, isPM, cosModel, rulesPath, opts.YOLO)
 
-	agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
-	if opts.Project != "" {
-		agentsCmd = append(agentsCmd, "--project", opts.Project)
-	}
-	if opts.BlinktAddr != "" {
-		agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
-	}
-	if opts.YOLO {
-		agentsCmd = append(agentsCmd, "--yolo")
-	}
-	prsCmd := appendRepoFlags([]string{selfBin, "prs"}, opts.Repos)
-	testsCmd := []string{selfBin, "tests", "--workdir", absDir}
+	var blocks map[string]bsq.RexBlockSpec
+	var fallbackLayout, layoutSpec LayoutNode
 
-	var agentsEnv, prsEnv, testsEnv map[string]string
-	setEnv := func(dst *map[string]string, k, v string) {
-		if *dst == nil {
-			*dst = map[string]string{}
-		}
-		(*dst)[k] = v
-	}
-	if opts.TestCmd != "" {
-		testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
-		setEnv(&testsEnv, "BSQ_TEST_CMD", opts.TestCmd)
-	}
-	if opts.Project != "" {
-		setEnv(&agentsEnv, "BSQ_PROJECT", opts.Project)
-		setEnv(&prsEnv, "BSQ_PROJECT", opts.Project)
-		setEnv(&testsEnv, "BSQ_PROJECT", opts.Project)
-	}
-	if opts.YOLO {
-		setEnv(&agentsEnv, "BSQ_YOLO", "1")
-		setEnv(&prsEnv, "BSQ_YOLO", "1")
-		setEnv(&testsEnv, "BSQ_YOLO", "1")
-	}
-	if opts.PortLease != nil {
-		for k, v := range PortLeaseEnvMap(*opts.PortLease, opts.ScratchRoot) {
-			orchEnv[k] = v
-			setEnv(&testsEnv, k, v)
-		}
-	}
-	if acornName := bsq.ResolveAcorn(opts.Acorn, absDir, opts.Getenv); acornName != "" {
-		ac := opts.loadedAcorn
-		if ac == nil {
-			var xdgConfigHome string
-			if opts.Getenv != nil {
-				xdgConfigHome = opts.Getenv("XDG_CONFIG_HOME")
+	if isPM {
+		paneEnv := func(extra ...string) map[string]string {
+			m := map[string]string{"BSQ_PROJECT": opts.Project, "BSQ_ROLE": "pm"}
+			if opts.YOLO {
+				m["BSQ_YOLO"] = "1"
 			}
-			ac, _ = acorn.Load(acornName, acorn.LoadOptions{
-				OrgPackDir:    opts.OrgPackDir,
-				XDGConfigHome: xdgConfigHome,
-				HomeDir:       opts.HomeDir,
-				Getenv:        opts.Getenv,
-			})
-		}
-		orchEnv[bsq.EnvAcorn] = acornName
-		setEnv(&agentsEnv, bsq.EnvAcorn, acornName)
-		if ac != nil {
-			if criticModel := ResolveAcornRoleModels(AcornModelResolutionInput{
-				ExplicitCritic: opts.CriticModel,
-				Workdir:        absDir,
-				Project:        opts.Project,
-				HomeDir:        opts.HomeDir,
-				Acorn:          ac,
-				Backend:        backend,
-				Getenv:         opts.Getenv,
-			}).Critic; criticModel != "" {
-				orchEnv[bsq.EnvCriticModel] = criticModel
+			for i := 0; i+1 < len(extra); i += 2 {
+				m[extra[i]] = extra[i+1]
 			}
-			if len(ac.Manifest.Runtime.WatchdogActiveProcs) > 0 {
-				baseProcs := bsq.ResolveStringConfig("", absDir, bsq.EnvWatchdogActiveProcs, bsq.DefaultWatchdogActiveProcs, opts.Getenv)
-				if mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs); mergedProcs != "" {
-					orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"] = mergedProcs
-					orchEnv[bsq.EnvWatchdogActiveProcs] = mergedProcs
-					setEnv(&agentsEnv, "BSQ_WATCHDOG_ACTIVE_PROCS", mergedProcs)
-					setEnv(&agentsEnv, bsq.EnvWatchdogActiveProcs, mergedProcs)
+			return m
+		}
+		fallbackLayout = DefaultPMLayout()
+		layoutSpec = resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, fallbackLayout, func(c ResolvedLayoutConfig) LayoutNode { return c.PM })
+		blocks = map[string]bsq.RexBlockSpec{
+			"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
+			"fleet":        terminalBlock("fleet", absDir, []string{selfBin, "fleet", "dash", "--project", opts.Project}, paneEnv("BSQ_BACKEND", string(backend))),
+			"prs":          terminalBlock("prs", absDir, appendRepoFlags([]string{selfBin, "prs", "--project", opts.Project}, opts.Repos), paneEnv()),
+			"issues":       terminalBlock("issues", absDir, appendRepoFlags([]string{selfBin, "issues", "--project", opts.Project, "--all-repos"}, opts.Repos), paneEnv()),
+		}
+	} else {
+		orchEnv["BSQ_MERGE_POLICY"] = string(mergePolicy)
+		orchEnv["BSQ_CTO_MODEL"] = ctoModel
+		orchEnv["BSQ_WORKER_MODEL"] = workerModel
+		if opts.MaxParallelBuilders > 0 {
+			orchEnv["BSQ_MAX_PARALLEL_BUILDERS"] = strconv.Itoa(opts.MaxParallelBuilders)
+		}
+		setNonEmpty(orchEnv, "BSQ_RUN_ID", opts.RunID)
+		setNonEmpty(orchEnv, bsq.EnvOrgPackDir, strings.TrimSpace(opts.OrgPackDir))
+		if backend == bsq.BackendClaude {
+			orchEnv["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
+		}
+
+		agentsCmd := []string{selfBin, "dash", "--session", session, "--backend", string(backend), "--since-now", "--blinkt"}
+		if opts.Project != "" {
+			agentsCmd = append(agentsCmd, "--project", opts.Project)
+		}
+		if opts.BlinktAddr != "" {
+			agentsCmd = append(agentsCmd, "--blinkt-addr", opts.BlinktAddr)
+		}
+		if opts.YOLO {
+			agentsCmd = append(agentsCmd, "--yolo")
+		}
+		testsCmd := []string{selfBin, "tests", "--workdir", absDir}
+
+		var agentsEnv, prsEnv, testsEnv map[string]string
+		setEnv := func(dst *map[string]string, k, v string) {
+			if *dst == nil {
+				*dst = map[string]string{}
+			}
+			(*dst)[k] = v
+		}
+		if opts.TestCmd != "" {
+			testsCmd = append(testsCmd, "--cmd", opts.TestCmd)
+			setEnv(&testsEnv, "BSQ_TEST_CMD", opts.TestCmd)
+		}
+		if opts.Project != "" {
+			setEnv(&agentsEnv, "BSQ_PROJECT", opts.Project)
+			setEnv(&prsEnv, "BSQ_PROJECT", opts.Project)
+			setEnv(&testsEnv, "BSQ_PROJECT", opts.Project)
+		}
+		if opts.YOLO {
+			setEnv(&agentsEnv, "BSQ_YOLO", "1")
+			setEnv(&prsEnv, "BSQ_YOLO", "1")
+			setEnv(&testsEnv, "BSQ_YOLO", "1")
+		}
+		if opts.PortLease != nil {
+			for k, v := range PortLeaseEnvMap(*opts.PortLease, opts.ScratchRoot) {
+				orchEnv[k] = v
+				setEnv(&testsEnv, k, v)
+			}
+		}
+		if acornName := bsq.ResolveAcorn(opts.Acorn, absDir, opts.Getenv); acornName != "" {
+			ac := opts.loadedAcorn
+			if ac == nil {
+				var xdgConfigHome string
+				if opts.Getenv != nil {
+					xdgConfigHome = opts.Getenv("XDG_CONFIG_HOME")
+				}
+				ac, _ = acorn.Load(acornName, acorn.LoadOptions{
+					OrgPackDir: opts.OrgPackDir, XDGConfigHome: xdgConfigHome, HomeDir: opts.HomeDir, Getenv: opts.Getenv,
+				})
+			}
+			orchEnv[bsq.EnvAcorn] = acornName
+			setEnv(&agentsEnv, bsq.EnvAcorn, acornName)
+			if ac != nil {
+				if criticModel := ResolveAcornRoleModels(AcornModelResolutionInput{
+					ExplicitCritic: opts.CriticModel, Workdir: absDir, Project: opts.Project,
+					HomeDir: opts.HomeDir, Acorn: ac, Backend: backend, Getenv: opts.Getenv,
+				}).Critic; criticModel != "" {
+					orchEnv[bsq.EnvCriticModel] = criticModel
+				}
+				if len(ac.Manifest.Runtime.WatchdogActiveProcs) > 0 {
+					baseProcs := bsq.ResolveStringConfig("", absDir, bsq.EnvWatchdogActiveProcs, bsq.DefaultWatchdogActiveProcs, opts.Getenv)
+					if mergedProcs := mergeWatchdogActiveProcs(baseProcs, ac.Manifest.Runtime.WatchdogActiveProcs); mergedProcs != "" {
+						orchEnv["BSQ_WATCHDOG_ACTIVE_PROCS"], orchEnv[bsq.EnvWatchdogActiveProcs] = mergedProcs, mergedProcs
+						setEnv(&agentsEnv, "BSQ_WATCHDOG_ACTIVE_PROCS", mergedProcs)
+						setEnv(&agentsEnv, bsq.EnvWatchdogActiveProcs, mergedProcs)
+					}
+				}
+				if opts.PortLease != nil {
+					orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort)
 				}
 			}
-			if opts.PortLease != nil {
-				orchEnv["BSQ_PORT_HTTP"] = strconv.Itoa(opts.PortLease.BasePort)
-			}
+		}
+		if orchEnv[bsq.EnvCriticModel] == "" {
+			setNonEmpty(orchEnv, bsq.EnvCriticModel, strings.TrimSpace(opts.CriticModel))
+		}
+
+		fallbackLayout = DefaultCoSLayout()
+		layoutSpec = resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, fallbackLayout, func(c ResolvedLayoutConfig) LayoutNode { return c.CoS })
+		blocks = map[string]bsq.RexBlockSpec{
+			"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
+			"agents":       terminalBlock("agents", absDir, agentsCmd, agentsEnv),
+			"prs":          terminalBlock("prs", absDir, appendRepoFlags([]string{selfBin, "prs"}, opts.Repos), prsEnv),
+			"tests":        terminalBlock("tests", absDir, testsCmd, testsEnv),
 		}
 	}
-	if orchEnv[bsq.EnvCriticModel] == "" {
-		setNonEmpty(orchEnv, bsq.EnvCriticModel, strings.TrimSpace(opts.CriticModel))
-	}
 
-	layoutSpec := resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, DefaultCoSLayout(), func(c ResolvedLayoutConfig) LayoutNode { return c.CoS })
-	blocks := map[string]bsq.RexBlockSpec{
-		"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
-		"agents":       terminalBlock("agents", absDir, agentsCmd, agentsEnv),
-		"prs":          terminalBlock("prs", absDir, prsCmd, prsEnv),
-		"tests":        terminalBlock("tests", absDir, testsCmd, testsEnv),
+	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
+	if err != nil {
+		rexLayout, _ = BuildRexLayout(fallbackLayout, blocks)
 	}
-	return buildRexSessionCreateRequest(session, layoutSpec, DefaultCoSLayout(), blocks)
+	return RexSessionCreateRequest{
+		Label:          session,
+		InitialWindows: []RexInitialWindow{{WindowLabel: session, Layout: rexLayout}},
+	}
 }
 
-// RunUp idempotently launches the 4-pane Chief of Staff Rex workspace using the
-// resolved CoS layout (default 30/70: orchestrator | agents / (prs | tests)).
+// BuildSessionCreateRequest constructs the atomic `session.create` JSON payload
+// for the 4-pane FlightDeck workspace using the resolved CoS layout.
+func BuildSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath string, backend bsq.Backend, mergePolicy bsq.MergePolicy) RexSessionCreateRequest {
+	return buildWorkspaceCreateRequest(opts, session, absDir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy, false)
+}
+
+// RunUp idempotently launches the 4-pane Chief of Staff Rex workspace.
 func RunUp(opts UpOptions) error {
 	getenv := bsq.ResolveGetenv(opts.Getenv)
 	stdout := opts.Stdout
@@ -718,7 +596,6 @@ func RunUp(opts UpOptions) error {
 	if err := bsq.ValidateProjectName(opts.Project); err != nil {
 		return err
 	}
-
 	absDir, err := filepath.Abs(opts.Workdir)
 	if err != nil {
 		return err
@@ -734,31 +611,20 @@ func RunUp(opts UpOptions) error {
 
 	if opts.PM {
 		if strings.TrimSpace(opts.Project) == "" {
-			resolvedProj, err := bsq.ResolveProject("", absDir, getenv)
-			if err != nil {
+			if opts.Project, err = bsq.ResolveProject("", absDir, getenv); err != nil {
 				return err
 			}
-			opts.Project = resolvedProj
 		}
-		if strings.TrimSpace(opts.Project) == "" {
-			opts.Project = DeriveDefaultProjectName(absDir)
-		}
+		opts.Project = defaultStr(opts.Project, DeriveDefaultProjectName(absDir))
 		opts.Role = "pm"
 	}
 
-	if opts.explicitCosModel == "" {
-		opts.explicitCosModel = strings.TrimSpace(opts.CosModel)
-	}
-	if opts.explicitCtoModel == "" {
-		opts.explicitCtoModel = strings.TrimSpace(opts.CtoModel)
-	}
-	if opts.explicitWorkerModel == "" {
-		opts.explicitWorkerModel = strings.TrimSpace(opts.WorkerModel)
-	}
-	if opts.explicitCriticModel == "" {
-		opts.explicitCriticModel = strings.TrimSpace(opts.CriticModel)
-	}
+	opts.explicitCosModel = defaultStr(opts.explicitCosModel, opts.CosModel)
+	opts.explicitCtoModel = defaultStr(opts.explicitCtoModel, opts.CtoModel)
+	opts.explicitWorkerModel = defaultStr(opts.explicitWorkerModel, opts.WorkerModel)
+	opts.explicitCriticModel = defaultStr(opts.explicitCriticModel, opts.CriticModel)
 	opts = applyProjectEnvDefaults(opts, absDir, getenv)
+
 	mergePolicy, err := bsq.ResolveMergePolicy(string(opts.MergePolicy))
 	if err != nil {
 		return err
@@ -772,30 +638,21 @@ func RunUp(opts UpOptions) error {
 	var summonedMember TeamMember
 	if opts.PM {
 		roster, err = LoadTeamRoster(TeamLoadOptions{
-			Project:    opts.Project,
-			Workdir:    absDir,
-			OrgPackDir: opts.OrgPackDir,
-			HomeDir:    opts.HomeDir,
-			Getenv:     getenv,
+			Project: opts.Project, Workdir: absDir, OrgPackDir: opts.OrgPackDir, HomeDir: opts.HomeDir, Getenv: getenv,
 		})
 		if err != nil {
 			return err
 		}
 		if strings.TrimSpace(opts.Member) != "" {
-			summonedMember, _, err = PlanMemberSummon(roster, opts.Member, nil)
-			if err != nil {
+			if summonedMember, _, err = PlanMemberSummon(roster, opts.Member, nil); err != nil {
 				return err
 			}
 		}
 	}
 
 	backend, err := ResolveUpBackend(BackendDetectOptions{
-		Explicit: string(opts.Backend),
-		Getenv:   getenv,
-		LookPath: opts.LookPath,
-		IsTTY:    opts.IsTTY,
-		Stdin:    opts.Stdin,
-		Stderr:   opts.Stderr,
+		Explicit: string(opts.Backend), Getenv: getenv, LookPath: opts.LookPath,
+		IsTTY: opts.IsTTY, Stdin: opts.Stdin, Stderr: opts.Stderr,
 	})
 	if err != nil {
 		return err
@@ -812,10 +669,8 @@ func RunUp(opts UpOptions) error {
 			} else if err := CheckClaudeAgentTeams(nil, nil); err != nil {
 				return err
 			}
-		} else {
-			if _, err := exec.LookPath("agy"); err != nil {
-				return fmt.Errorf("required binary %q not found in PATH", "agy")
-			}
+		} else if _, err := exec.LookPath("agy"); err != nil {
+			return fmt.Errorf("required binary %q not found in PATH", "agy")
 		}
 	}
 
@@ -823,41 +678,26 @@ func RunUp(opts UpOptions) error {
 	if runner == nil {
 		runner = &rexUpRunner{}
 	}
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		stateDir = bsq.SessionMetaDir()
-	}
-	selfBin := opts.SelfBin
-	if selfBin == "" {
-		if exe, err := os.Executable(); err == nil {
-			selfBin = exe
-		} else {
-			selfBin = "bsq"
-		}
-	}
+	stateDir := resolveStateDir(opts.StateDir)
+	selfBin := resolveSelfBin(opts.SelfBin)
 	opts.MaxParallelBuilders = int(bsq.ResolveMaxParallelBuilders(int64(opts.MaxParallelBuilders), absDir, opts.YOLO, getenv))
 
-	var session string
+	session := DeriveSessionName(opts.Session, absDir, opts.Repos)
 	if opts.PM {
 		session = DerivePMSessionName(opts.Session, opts.Project)
-	} else {
-		session = DeriveSessionName(opts.Session, absDir, opts.Repos)
 	}
 
 	sessions, _ := runner.ListSessions()
 	standalone := opts.Standalone || bsq.ResolveBoolConfig(nil, absDir, bsq.EnvUpStandalone, bsq.DefaultUpStandalone, getenv)
 
 	var (
-		pmSession  string
-		pmView     bsq.RexViewResponse
-		useNewTab  bool
-		windowName string
+		pmSession, windowName string
+		pmView                bsq.RexViewResponse
+		useNewTab             bool
 	)
 	if !opts.PM && !standalone && strings.TrimSpace(opts.Project) != "" {
-		pmSession = ResolveLivePMSession(sessions, opts.Project)
-		if pmSession != "" {
-			view, viewErr := runner.SessionView(pmSession)
-			if viewErr == nil && view.SessionID != "" {
+		if pmSession = ResolveLivePMSession(sessions, opts.Project); pmSession != "" {
+			if view, viewErr := runner.SessionView(pmSession); viewErr == nil && view.SessionID != "" {
 				windowName = deriveRepoWindowName(session)
 				for _, w := range view.Windows {
 					if w.Label == windowName {
@@ -870,8 +710,7 @@ func RunUp(opts UpOptions) error {
 					fmt.Printf("Rex session %q already exists (promote it into %q with: bsq promote --project %s --session %s).\n", session, pmSession, opts.Project, session)
 					return nil
 				}
-				pmView = view
-				useNewTab = true
+				pmView, useNewTab = view, true
 			}
 		}
 	}
@@ -879,7 +718,6 @@ func RunUp(opts UpOptions) error {
 	if opts.PM && hasRexSession(sessions, session) {
 		return reconcileLivePMSession(opts, session, absDir, selfBin, stateDir, backend, roster, summonedMember, runner, stdout, getenv)
 	}
-
 	if !useNewTab && hasRexSession(sessions, session) {
 		metaMap := bsq.ReadSessionMetaDir(stateDir)
 		existingMeta, hasMeta := metaMap[session]
@@ -907,8 +745,6 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	maxParallelBuilders := opts.MaxParallelBuilders
-
 	opts.OrgPackDir = bsq.ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir != "" {
 		if _, err := policy.SyncOrgPackSkills(opts.OrgPackDir, absDir); err != nil {
@@ -916,51 +752,38 @@ func RunUp(opts UpOptions) error {
 		}
 	}
 
-	home := strings.TrimSpace(opts.HomeDir)
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := resolveHomeDir(opts.HomeDir)
 	xdgConfigHome := getenv("XDG_CONFIG_HOME")
-
 	opts.Acorn, opts.loadedAcorn, err = loadAndSyncAcorn(opts.Acorn, opts.OrgPackDir, absDir, stateDir, opts.StateDir, home, xdgConfigHome, getenv)
 	if err != nil {
 		return err
 	}
 
 	resolvedModels := ResolveAcornRoleModels(AcornModelResolutionInput{
-		ExplicitCos:    opts.CosModel,
-		ExplicitCto:    opts.CtoModel,
-		ExplicitWorker: opts.WorkerModel,
-		ExplicitCritic: opts.CriticModel,
-		Workdir:        absDir,
-		Project:        opts.Project,
-		HomeDir:        home,
-		Acorn:          opts.loadedAcorn,
-		Backend:        backend,
-		Getenv:         getenv,
+		ExplicitCos: opts.CosModel, ExplicitCto: opts.CtoModel,
+		ExplicitWorker: opts.WorkerModel, ExplicitCritic: opts.CriticModel,
+		Workdir: absDir, Project: opts.Project, HomeDir: home,
+		Acorn: opts.loadedAcorn, Backend: backend, Getenv: getenv,
 	})
-	cosModel := resolvedModels.Cos
-	ctoModel := resolvedModels.Cto
-	workerModel := resolvedModels.Worker
+	cosModel, ctoModel, workerModel := resolvedModels.Cos, resolvedModels.Cto, resolvedModels.Worker
 
 	if !opts.PM {
 		opts.PortLease, opts.ScratchRoot = reconcileLeaseForWorkdir(session, absDir, opts.ScratchRoot, stateDir, getenv)
 	}
 
 	if NeedsBackendInstall(home, xdgConfigHome, backend, nil, nil) {
+		var installErr error
 		if opts.InstallBackend != nil {
-			if err := opts.InstallBackend(selfBin, backend); err != nil {
-				return fmt.Errorf("auto-install %s backend: %w", backend, err)
-			}
+			installErr = opts.InstallBackend(selfBin, backend)
 		} else {
-			if err := runInstallBackendWithHome(selfBin, backend, home, xdgConfigHome, stdout); err != nil {
-				return fmt.Errorf("auto-install %s backend: %w", backend, err)
-			}
+			installErr = runInstallBackendWithHome(selfBin, backend, home, xdgConfigHome, stdout)
+		}
+		if installErr != nil {
+			return fmt.Errorf("auto-install %s backend: %w", backend, installErr)
 		}
 	}
 	CheckRexInitLuaTip(home, xdgConfigHome, nil, stdout)
 
-	// Atomically create the session (or tab) layout via Rex RPC.
 	rulesPath, err := ensureBackendRules(home, backend, opts.PM)
 	if err != nil {
 		return err
@@ -989,16 +812,11 @@ func RunUp(opts UpOptions) error {
 	if len(repos) == 0 {
 		repos = gh.DetectRepos(nil)
 	}
-	role := strings.TrimSpace(opts.Role)
-	if role == "" {
-		role = "orchestrator"
-	}
-
 	meta := bsq.SessionMeta{
-		Session: session, Project: opts.Project, Role: role, Workspace: absDir,
-		Repos: repos, Backend: string(backend), Yolo: opts.YOLO,
+		Session: session, Project: opts.Project, Role: defaultStr(opts.Role, "orchestrator"),
+		Workspace: absDir, Repos: repos, Backend: string(backend), Yolo: opts.YOLO,
 		CosModel: cosModel, CtoModel: ctoModel, WorkerModel: workerModel,
-		MergePolicy: string(mergePolicy), MaxParallelBuilders: maxParallelBuilders,
+		MergePolicy: string(mergePolicy), MaxParallelBuilders: opts.MaxParallelBuilders,
 		BinaryVersion: opts.BinaryVersion, UpdatedAt: time.Now().UTC(),
 	}
 	if useNewTab {
@@ -1006,21 +824,15 @@ func RunUp(opts UpOptions) error {
 		if err != nil {
 			return err
 		}
-		meta.ParentSession = pmSession
-		meta.WindowID = winID
-		meta.WindowName = windowName
+		meta.ParentSession, meta.WindowID, meta.WindowName = pmSession, winID, windowName
 		_ = bsq.WriteSessionMetaToDir(stateDir, meta)
 		fmt.Printf("Tab %q (%s) added to PM session %q (%s): [orchestrator | agents / prs / tests]\n", windowName, winID, pmSession, pmView.SessionID)
 		return nil
 	}
 
-	payload, err := json.Marshal(req)
+	out, err := rexAPICallJSON(runner, "", "session.create", req)
 	if err != nil {
-		return fmt.Errorf("marshal session.create request: %w", err)
-	}
-	out, err := runner.APICall("", "session.create", payload)
-	if err != nil {
-		return fmt.Errorf("rex session.create failed: %w", err)
+		return err
 	}
 	var createResp struct {
 		SessionID string `json:"session_id"`
@@ -1031,27 +843,27 @@ func RunUp(opts UpOptions) error {
 	sid := createResp.SessionID
 	_ = bsq.WriteSessionMetaToDir(stateDir, meta)
 
-	if opts.PM {
-		fmt.Printf("PM session %q (%s) ready for project %q: [orchestrator (pm) | fleet / prs]\n", session, sid, opts.Project)
-		pmView := bsq.RexViewResponse{SessionID: sid}
-		if strings.TrimSpace(opts.Member) != "" {
-			if err := createTeamTab(summonedMember, opts, session, pmView, selfBin, stateDir, backend, runner, true, getenv); err != nil {
+	if !opts.PM {
+		fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
+		return nil
+	}
+	fmt.Printf("PM session %q (%s) ready for project %q: [orchestrator (pm) | fleet / prs]\n", session, sid, opts.Project)
+	pmView = bsq.RexViewResponse{SessionID: sid}
+	if strings.TrimSpace(opts.Member) != "" {
+		if err := createTeamTab(summonedMember, opts, session, pmView, selfBin, stateDir, backend, runner, true, getenv); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "Member tab %q added to PM session %q.\n", summonedMember.Name, session)
+	} else if len(roster.Members) > 0 {
+		plan := PlanTabReconciliation(roster, nil)
+		for _, m := range plan.ToCreate {
+			if err := createTeamTab(m, opts, session, pmView, selfBin, stateDir, backend, runner, false, getenv); err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(stdout, "Member tab %q added to PM session %q.\n", summonedMember.Name, session)
-		} else if len(roster.Members) > 0 {
-			plan := PlanTabReconciliation(roster, nil)
-			for _, m := range plan.ToCreate {
-				if err := createTeamTab(m, opts, session, pmView, selfBin, stateDir, backend, runner, false, getenv); err != nil {
-					return err
-				}
-			}
-			if len(plan.ToCreate) > 0 {
-				_, _ = fmt.Fprintf(stdout, "PM session %q started %d team tab(s).\n", session, len(plan.ToCreate))
-			}
 		}
-	} else {
-		fmt.Printf("Session %q (%s) ready: [orchestrator | agents / prs / tests]\n", session, sid)
+		if len(plan.ToCreate) > 0 {
+			_, _ = fmt.Fprintf(stdout, "PM session %q started %d team tab(s).\n", session, len(plan.ToCreate))
+		}
 	}
 	return nil
 }
@@ -1073,10 +885,7 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 		return ""
 	}
 	modelOr := func(explicit, envKey string) string {
-		if v := strings.TrimSpace(explicit); v != "" {
-			return v
-		}
-		return fallback(envKey, false)
+		return defaultStr(explicit, fallback(envKey, false))
 	}
 
 	opts.CosModel = modelOr(opts.CosModel, "BSQ_COS_MODEL")
@@ -1089,10 +898,8 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 		}
 	}
 	if opts.Backend == "" {
-		if v := fallback("BSQ_BACKEND", true); v != "" {
-			if b, err := bsq.ResolveBackend(v); err == nil {
-				opts.Backend = b
-			}
+		if b, err := bsq.ResolveBackend(fallback("BSQ_BACKEND", true)); err == nil && fallback("BSQ_BACKEND", true) != "" {
+			opts.Backend = b
 		}
 	}
 	if opts.MergePolicy == "" {
@@ -1111,16 +918,7 @@ func applyProjectEnvDefaults(opts UpOptions, absDir string, getenv func(string) 
 	return opts
 }
 
-func reconcileLivePMSession(
-	opts UpOptions,
-	pmSession, absDir, selfBin, stateDir string,
-	parentBackend bsq.Backend,
-	roster TeamRoster,
-	summonedMember TeamMember,
-	runner UpRunner,
-	stdout io.Writer,
-	getenv func(string) string,
-) error {
+func reconcileLivePMSession(opts UpOptions, pmSession, absDir, selfBin, stateDir string, parentBackend bsq.Backend, roster TeamRoster, summonedMember TeamMember, runner UpRunner, stdout io.Writer, getenv func(string) string) error {
 	view, viewErr := runner.SessionView(pmSession)
 	if viewErr != nil || view.SessionID == "" {
 		if strings.TrimSpace(opts.Member) != "" || opts.Refresh {
@@ -1171,39 +969,18 @@ func reconcileLivePMSession(
 		}
 		_, _ = fmt.Fprintf(stdout, "Refreshed %d non-agent pane(s) in PM session %q.\n", refreshed, pmSession)
 	}
-
 	if opts.BinaryVersion != "" && (opts.Refresh || versionChanged || (hasMeta && existingMeta.BinaryVersion == "")) {
 		updateBinaryVersionMeta(stateDir, pmSession, opts.Project, "pm", absDir, opts.BinaryVersion, existingMeta, hasMeta)
 	}
 	return nil
 }
 
-func createTeamTab(
-	member TeamMember,
-	parentOpts UpOptions,
-	pmSession string,
-	pmView bsq.RexViewResponse,
-	selfBin, stateDir string,
-	parentBackend bsq.Backend,
-	runner UpRunner,
-	focus bool,
-	getenv func(string) string,
-) error {
+func createTeamTab(member TeamMember, parentOpts UpOptions, pmSession string, pmView bsq.RexViewResponse, selfBin, stateDir string, parentBackend bsq.Backend, runner UpRunner, focus bool, getenv func(string) string) error {
 	tabOpts := parentOpts
-	tabOpts.PM = false
-	tabOpts.Role = "orchestrator"
-	tabOpts.Workdir = member.Dir
-	tabOpts.Acorn = member.Acorn
-	tabOpts.loadedAcorn = nil
-	if member.CosModel != "" {
-		tabOpts.CosModel = member.CosModel
-	}
-	if member.CtoModel != "" {
-		tabOpts.CtoModel = member.CtoModel
-	}
-	if member.WorkerModel != "" {
-		tabOpts.WorkerModel = member.WorkerModel
-	}
+	tabOpts.PM, tabOpts.Role, tabOpts.Workdir, tabOpts.Acorn, tabOpts.loadedAcorn = false, "orchestrator", member.Dir, member.Acorn, nil
+	tabOpts.CosModel = defaultStr(member.CosModel, tabOpts.CosModel)
+	tabOpts.CtoModel = defaultStr(member.CtoModel, tabOpts.CtoModel)
+	tabOpts.WorkerModel = defaultStr(member.WorkerModel, tabOpts.WorkerModel)
 	if member.Backend != "" {
 		tabOpts.Backend = member.Backend
 	}
@@ -1213,9 +990,7 @@ func createTeamTab(
 	if member.MergePolicy != "" {
 		tabOpts.MergePolicy = member.MergePolicy
 	}
-	if member.TestCmd != "" {
-		tabOpts.TestCmd = member.TestCmd
-	}
+	tabOpts.TestCmd = defaultStr(member.TestCmd, tabOpts.TestCmd)
 
 	tabMergePolicy, err := bsq.ResolveMergePolicy(string(tabOpts.MergePolicy))
 	if err != nil {
@@ -1224,12 +999,10 @@ func createTeamTab(
 	if err := bsq.ValidateMergePolicyYOLO(tabMergePolicy, tabOpts.YOLO); err != nil {
 		return fmt.Errorf("team member %q: %w", member.Name, err)
 	}
-
 	tabBackend := parentBackend
 	if tabOpts.Backend != "" {
 		tabBackend = tabOpts.Backend
 	}
-
 	home := resolveTeamHomeDir(tabOpts.HomeDir)
 	xdgConfigHome := getenv("XDG_CONFIG_HOME")
 	if tabOpts.OrgPackDir != "" {
@@ -1243,23 +1016,12 @@ func createTeamTab(
 	}
 
 	tabModels := ResolveAcornRoleModels(AcornModelResolutionInput{
-		ExplicitCos:    parentOpts.explicitCosModel,
-		ExplicitCto:    parentOpts.explicitCtoModel,
-		ExplicitWorker: parentOpts.explicitWorkerModel,
-		ExplicitCritic: parentOpts.explicitCriticModel,
-		RosterCos:      member.CosModel,
-		RosterCto:      member.CtoModel,
-		RosterWorker:   member.WorkerModel,
-		Workdir:        member.Dir,
-		Project:        parentOpts.Project,
-		HomeDir:        home,
-		Acorn:          tabOpts.loadedAcorn,
-		Backend:        tabBackend,
-		Getenv:         getenv,
+		ExplicitCos: parentOpts.explicitCosModel, ExplicitCto: parentOpts.explicitCtoModel,
+		ExplicitWorker: parentOpts.explicitWorkerModel, ExplicitCritic: parentOpts.explicitCriticModel,
+		RosterCos: member.CosModel, RosterCto: member.CtoModel, RosterWorker: member.WorkerModel,
+		Workdir: member.Dir, Project: parentOpts.Project, HomeDir: home,
+		Acorn: tabOpts.loadedAcorn, Backend: tabBackend, Getenv: getenv,
 	})
-	cosModel := tabModels.Cos
-	ctoModel := tabModels.Cto
-	workerModel := tabModels.Worker
 
 	tabSession := strings.TrimSpace(member.Name)
 	if !bsq.IsManagedSessionName(tabSession) {
@@ -1271,67 +1033,38 @@ func createTeamTab(
 	if err != nil {
 		return err
 	}
-
-	req := BuildSessionCreateRequest(tabOpts, tabSession, member.Dir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, tabBackend, tabMergePolicy)
+	req := BuildSessionCreateRequest(tabOpts, tabSession, member.Dir, selfBin, tabModels.Cos, tabModels.Cto, tabModels.Worker, cosRulesPath, tabBackend, tabMergePolicy)
 	winID, err := openNewWindowTab(runner, pmSession, pmView.SessionID, member.Name, focus, req.InitialWindows[0].Layout)
 	if err != nil {
 		return fmt.Errorf("team member %q: %w", member.Name, err)
 	}
 
 	_ = bsq.WriteSessionMetaToDir(stateDir, bsq.SessionMeta{
-		Session:             tabSession,
-		ParentSession:       pmSession,
-		WindowID:            winID,
-		WindowName:          member.Name,
-		Project:             parentOpts.Project,
-		Role:                "orchestrator",
-		Workspace:           member.Dir,
-		Repos:               tabOpts.Repos,
-		Backend:             string(tabBackend),
-		Yolo:                tabOpts.YOLO,
-		CosModel:            cosModel,
-		CtoModel:            ctoModel,
-		WorkerModel:         workerModel,
-		MergePolicy:         string(tabMergePolicy),
-		MaxParallelBuilders: tabOpts.MaxParallelBuilders,
-		BinaryVersion:       parentOpts.BinaryVersion,
-		UpdatedAt:           time.Now().UTC(),
+		Session: tabSession, ParentSession: pmSession, WindowID: winID, WindowName: member.Name,
+		Project: parentOpts.Project, Role: "orchestrator", Workspace: member.Dir, Repos: tabOpts.Repos,
+		Backend: string(tabBackend), Yolo: tabOpts.YOLO,
+		CosModel: tabModels.Cos, CtoModel: tabModels.Cto, WorkerModel: tabModels.Worker,
+		MergePolicy: string(tabMergePolicy), MaxParallelBuilders: tabOpts.MaxParallelBuilders,
+		BinaryVersion: parentOpts.BinaryVersion, UpdatedAt: time.Now().UTC(),
 	})
 	return nil
 }
 
-func refreshNonAgentPanes(
-	view bsq.RexViewResponse,
-	session, defaultWorkdir string,
-	roster TeamRoster,
-	metaMap map[string]bsq.SessionMeta,
-	opts UpOptions,
-	stateDir, selfBin string,
-	getenv func(string) string,
-) (int, error) {
-	targets := PlanNonAgentPaneRefresh(view)
+func refreshNonAgentPanes(view bsq.RexViewResponse, session, defaultWorkdir string, roster TeamRoster, metaMap map[string]bsq.SessionMeta, opts UpOptions, stateDir, selfBin string, getenv func(string) string) (int, error) {
 	resetRunner := opts.ResetRunner
 	if resetRunner == nil {
 		resetRunner = &rexResetRunner{}
 	}
 	refreshed := 0
-	for _, target := range targets {
+	for _, target := range PlanNonAgentPaneRefresh(view) {
 		if !IsRefreshablePane(target.PaneLabel) || strings.EqualFold(strings.TrimSpace(target.PaneLabel), "orchestrator") {
 			continue
 		}
-		winWorkdir := resolveTabWindowWorkdir(session, target, defaultWorkdir, roster, metaMap)
 		if err := RunReset(ResetOptions{
-			Session:      session,
-			Window:       target.WindowID,
-			Block:        target.PaneLabel,
-			StateDir:     stateDir,
-			HomeDir:      opts.HomeDir,
-			SelfBin:      selfBin,
-			Workdir:      winWorkdir,
-			Runner:       resetRunner,
-			SkipBriefing: true,
-			SkipReap:     true,
-			Getenv:       getenv,
+			Session: session, Window: target.WindowID, Block: target.PaneLabel,
+			StateDir: stateDir, HomeDir: opts.HomeDir, SelfBin: selfBin,
+			Workdir: resolveTabWindowWorkdir(session, target, defaultWorkdir, roster, metaMap),
+			Runner:  resetRunner, SkipBriefing: true, SkipReap: true, Getenv: getenv,
 		}); err != nil {
 			return refreshed, fmt.Errorf("refresh pane %q in window %q: %w", target.PaneLabel, target.WindowLabel, err)
 		}
@@ -1342,13 +1075,8 @@ func refreshNonAgentPanes(
 
 func resolveTabWindowWorkdir(session string, target PaneRefreshTarget, defaultWorkdir string, roster TeamRoster, metaMap map[string]bsq.SessionMeta) string {
 	for _, cand := range metaMap {
-		if cand.ParentSession != session {
-			continue
-		}
-		if (target.WindowID != "" && cand.WindowID == target.WindowID) || (target.WindowLabel != "" && cand.WindowName == target.WindowLabel) {
-			if strings.TrimSpace(cand.Workspace) != "" {
-				return cand.Workspace
-			}
+		if cand.ParentSession == session && ((target.WindowID != "" && cand.WindowID == target.WindowID) || (target.WindowLabel != "" && cand.WindowName == target.WindowLabel)) && strings.TrimSpace(cand.Workspace) != "" {
+			return cand.Workspace
 		}
 	}
 	if m, ok := roster.LookupMember(target.WindowLabel); ok && strings.TrimSpace(m.Dir) != "" {
@@ -1369,41 +1097,30 @@ func liveWindowLabelsFromView(view bsq.RexViewResponse) []string {
 
 // StartupReconcileOptions configures ReconcileStartup for RunUp and tests.
 type StartupReconcileOptions struct {
-	Session        string
-	Workdir        string
-	StateDir       string
-	ScratchRoot    string
-	ProtectedPGIDs []int
-	Getenv         func(string) string
-	Now            func() time.Time
-	ListRexPanes   func(session string) ([]string, error)
-	ListWorktrees  func(workdir string) ([]string, error)
-	ListOpenPRs    func(workdir string, timeout time.Duration) ([]int, error)
-	PortOptions    *PortLeaseOptions
+	Session, Workdir, StateDir, ScratchRoot string
+	ProtectedPGIDs                          []int
+	Getenv                                  func(string) string
+	Now                                     func() time.Time
+	ListRexPanes                            func(session string) ([]string, error)
+	ListWorktrees                           func(workdir string) ([]string, error)
+	ListOpenPRs                             func(workdir string, timeout time.Duration) ([]int, error)
+	PortOptions                             *PortLeaseOptions
 }
 
 // StartupReconcileResult summarises the ledger, runtime reconciliation, orphan
 // lease reaping, and fresh port-block allocation performed by ReconcileStartup.
 type StartupReconcileResult struct {
-	LedgerDir   string
-	State       ledger.SnapshotState
-	Report      ledger.ReconcileReport
-	ReapedSlots []int
-	Lease       PortLease
-	LeaseOK     bool
-	EnvFilePath string
-	ScratchRoot string
+	LedgerDir, EnvFilePath, ScratchRoot string
+	State                               ledger.SnapshotState
+	Report                              ledger.ReconcileReport
+	ReapedSlots                         []int
+	Lease                               PortLease
+	LeaseOK                             bool
 }
 
-// ReconcileStartup performs RFC-001 startup reconciliation for a workspace:
-//  1. Excludes `<workdir>/.flightdeck/` via `git rev-parse --git-path info/exclude`.
-//  2. Opens `internal/ledger` Store, replays snapshot+JSONL, and appends EventSessionStarted.
-//  3. Cross-checks live Rex panes, git worktrees, and open GitHub PRs via ledger.Reconcile.
-//  4. Reaps stale PortLeases (missing worktree or dead PGID, guarding protected PGIDs),
-//     acquires a fresh PortLease, and writes `<workdir>/.env.flightdeck`.
+// ReconcileStartup performs RFC-001 startup reconciliation for a workspace.
 func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, error) {
 	var res StartupReconcileResult
-
 	workdir := strings.TrimSpace(opts.Workdir)
 	if workdir == "" {
 		return res, errors.New("reconcile startup: workdir must not be empty")
@@ -1413,92 +1130,54 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 		return res, fmt.Errorf("reconcile startup: abs workdir: %w", err)
 	}
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-
-	// 1. Best-effort .bsq/ exclusion in Git info/exclude.
 	_ = bsq.EnsureGitInfoExclude(absDir, ".bsq/")
 
-	// 2. Open ledger Store, replay state, and record SESSION_STARTED.
 	ledgerDir := bsq.ResolveLedgerDir(absDir)
 	res.LedgerDir = ledgerDir
-	fsyncPolicy := ledger.ParseFsyncPolicy(bsq.ResolveStringConfig("", absDir, bsq.EnvLedgerFsync, bsq.DefaultLedgerFsync, getenv))
-	compactEvery := int(bsq.ResolveInt64Config(0, absDir, bsq.EnvLedgerCompactEvery, bsq.DefaultLedgerCompactEvery, getenv))
-
-	store, _, err := ledger.Open(ledger.Options{
+	if store, _, err := ledger.Open(ledger.Options{
 		Dir:          ledgerDir,
-		Fsync:        fsyncPolicy,
-		CompactEvery: compactEvery,
+		Fsync:        ledger.ParseFsyncPolicy(bsq.ResolveStringConfig("", absDir, bsq.EnvLedgerFsync, bsq.DefaultLedgerFsync, getenv)),
+		CompactEvery: int(bsq.ResolveInt64Config(0, absDir, bsq.EnvLedgerCompactEvery, bsq.DefaultLedgerCompactEvery, getenv)),
 		Now:          opts.Now,
-	})
-	if err == nil {
+	}); err == nil {
 		defer func() { _ = store.Close() }()
-		state, _, _, replayErr := store.Replay()
-		if replayErr == nil {
+		if state, _, _, replayErr := store.Replay(); replayErr == nil {
 			res.State = state
 		}
-		payload, _ := json.Marshal(map[string]string{
-			"session": opts.Session,
-			"workdir": absDir,
-		})
-		_, _ = store.Append(ledger.Envelope{
-			Type:    ledger.EventSessionStarted,
-			Session: opts.Session,
-			Payload: payload,
-		})
+		payload, _ := json.Marshal(map[string]string{"session": opts.Session, "workdir": absDir})
+		_, _ = store.Append(ledger.Envelope{Type: ledger.EventSessionStarted, Session: opts.Session, Payload: payload})
 	}
 
-	// 3. Cross-check live Rex panes, git worktrees, and open GitHub PRs.
 	listPanes := opts.ListRexPanes
 	if listPanes == nil {
 		listPanes = defaultListRexPanes
 	}
-	panes, _ := listPanes(opts.Session)
-
 	listWorktrees := opts.ListWorktrees
 	if listWorktrees == nil {
 		listWorktrees = defaultListGitWorktrees
 	}
-	worktrees, _ := listWorktrees(absDir)
-
-	ghTimeout := bsq.ResolveDurationConfig(nil, absDir, bsq.EnvReconcileGHTimeout, bsq.DefaultReconcileGHTimeout, false, getenv)
 	listOpenPRs := opts.ListOpenPRs
 	if listOpenPRs == nil {
 		listOpenPRs = defaultListOpenPRs
 	}
+	panes, _ := listPanes(opts.Session)
+	worktrees, _ := listWorktrees(absDir)
 	var openPRs []int
-	if prs, prErr := listOpenPRs(absDir, ghTimeout); prErr == nil {
+	if prs, prErr := listOpenPRs(absDir, bsq.ResolveDurationConfig(nil, absDir, bsq.EnvReconcileGHTimeout, bsq.DefaultReconcileGHTimeout, false, getenv)); prErr == nil {
 		openPRs = prs
 	}
+	res.Report = ledger.Reconcile(res.State, ledger.ObservedRuntime{LivePanes: panes, Worktrees: worktrees, OpenPRs: openPRs})
 
-	res.Report = ledger.Reconcile(res.State, ledger.ObservedRuntime{
-		LivePanes: panes,
-		Worktrees: worktrees,
-		OpenPRs:   openPRs,
-	})
-
-	// 4. Reap stale port leases (missing worktree or dead PGID) and acquire a fresh lease.
 	leaseOpts := PortLeaseOptions{
-		Session:        opts.Session,
-		WorktreePath:   absDir,
-		ProtectedPGIDs: opts.ProtectedPGIDs,
-		StateDir:       opts.StateDir,
-		ScratchRoot:    opts.ScratchRoot,
-		Getenv:         getenv,
-		Now:            opts.Now,
+		Session: opts.Session, WorktreePath: absDir, ProtectedPGIDs: opts.ProtectedPGIDs,
+		StateDir: opts.StateDir, ScratchRoot: opts.ScratchRoot, Getenv: getenv, Now: opts.Now,
 	}
 	if opts.PortOptions != nil {
 		leaseOpts = *opts.PortOptions
-		if leaseOpts.Session == "" {
-			leaseOpts.Session = opts.Session
-		}
-		if leaseOpts.WorktreePath == "" {
-			leaseOpts.WorktreePath = absDir
-		}
-		if leaseOpts.StateDir == "" {
-			leaseOpts.StateDir = opts.StateDir
-		}
-		if leaseOpts.ScratchRoot == "" {
-			leaseOpts.ScratchRoot = opts.ScratchRoot
-		}
+		leaseOpts.Session = defaultStr(leaseOpts.Session, opts.Session)
+		leaseOpts.WorktreePath = defaultStr(leaseOpts.WorktreePath, absDir)
+		leaseOpts.StateDir = defaultStr(leaseOpts.StateDir, opts.StateDir)
+		leaseOpts.ScratchRoot = defaultStr(leaseOpts.ScratchRoot, opts.ScratchRoot)
 		if len(leaseOpts.ProtectedPGIDs) == 0 {
 			leaseOpts.ProtectedPGIDs = opts.ProtectedPGIDs
 		}
@@ -1512,15 +1191,11 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 
 	scratchRoot := leaseOpts.scratchRoot()
 	res.ScratchRoot = scratchRoot
-
 	if existingLeases, listErr := ListPortLeases(leaseOpts); listErr == nil {
 		for _, l := range existingLeases {
 			staleWT := l.WorktreePath != "" && !leaseOpts.pathExists(l.WorktreePath)
 			stalePGID := l.PGID > 1 && !leaseOpts.pgidAlive(l.PGID)
-			if !staleWT && !stalePGID {
-				continue
-			}
-			if isProtectedPGID(l.PGID, leaseOpts.ProtectedPGIDs) {
+			if (!staleWT && !stalePGID) || isProtectedPGID(l.PGID, leaseOpts.ProtectedPGIDs) {
 				continue
 			}
 			if l.PGID > 1 {
@@ -1531,16 +1206,12 @@ func ReconcileStartup(opts StartupReconcileOptions) (StartupReconcileResult, err
 			res.ReapedSlots = append(res.ReapedSlots, l.Slot)
 		}
 	}
-
-	lease, err := AcquirePortLease(leaseOpts)
-	if err == nil {
-		res.Lease = lease
-		res.LeaseOK = true
+	if lease, err := AcquirePortLease(leaseOpts); err == nil {
+		res.Lease, res.LeaseOK = lease, true
 		if envPath, envErr := WriteWorktreeEnvFile(absDir, PortLeaseEnvMap(lease, scratchRoot)); envErr == nil {
 			res.EnvFilePath = envPath
 		}
 	}
-
 	return res, nil
 }
 
@@ -1584,11 +1255,8 @@ func defaultListGitWorktrees(workdir string) ([]string, error) {
 	}
 	var worktrees []string
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(line, "worktree ") {
-			wt := strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
-			if wt != "" {
-				worktrees = append(worktrees, wt)
-			}
+		if wt := strings.TrimSpace(strings.TrimPrefix(line, "worktree ")); strings.HasPrefix(line, "worktree ") && wt != "" {
+			worktrees = append(worktrees, wt)
 		}
 	}
 	return worktrees, nil
@@ -1600,11 +1268,7 @@ func defaultListOpenPRs(workdir string, timeout time.Duration) ([]int, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-
-	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{
-		Workdir: workdir,
-		Role:    bsq.LookupEnv(nil, "BSQ_ROLE"),
-	}, "pr", "list", "--state", "open", "--json", "number")
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: bsq.LookupEnv(nil, "BSQ_ROLE")}, "pr", "list", "--state", "open", "--json", "number")
 	if err != nil {
 		return nil, err
 	}
@@ -1629,12 +1293,9 @@ type ListOptions struct {
 }
 
 // RunList lists active BorderSquirrel (BS-* and legacy FD-*) Rex sessions.
-func RunList() error {
-	return RunListWithOptions(ListOptions{})
-}
+func RunList() error { return RunListWithOptions(ListOptions{}) }
 
-// RunListWithOptions lists active BorderSquirrel (BS-* and legacy FD-*) Rex sessions, optionally
-// filtered by project and annotated with persisted session metadata.
+// RunListWithOptions lists active BorderSquirrel Rex sessions, optionally filtered by project.
 func RunListWithOptions(opts ListOptions) error {
 	if err := bsq.ValidateProjectName(opts.Project); err != nil {
 		return err
@@ -1654,15 +1315,7 @@ func RunListWithOptions(opts ListOptions) error {
 			continue
 		}
 		if hasMeta && (meta.Project != "" || meta.Role != "") {
-			proj := meta.Project
-			if proj == "" {
-				proj = "-"
-			}
-			role := meta.Role
-			if role == "" {
-				role = "orchestrator"
-			}
-			fmt.Printf("%-20s %-44s [project=%s role=%s]\n", s.Label, s.SessionID, proj, role)
+			fmt.Printf("%-20s %-44s [project=%s role=%s]\n", s.Label, s.SessionID, defaultStr(meta.Project, "-"), defaultStr(meta.Role, "orchestrator"))
 		} else {
 			fmt.Printf("%-20s %s\n", s.Label, s.SessionID)
 		}
@@ -1678,14 +1331,10 @@ func RunListWithOptions(opts ListOptions) error {
 	return nil
 }
 
-// RunInstall non-destructively registers `flightdeck hook` in ~/.gemini/config/hooks.json
-// and bridges the Rex skill into ~/.gemini/config/skills/rex.
-func RunInstall(selfBin string) error {
-	return RunInstallBackend(selfBin, bsq.BackendAgy)
-}
+// RunInstall non-destructively registers `flightdeck hook` in ~/.gemini/config/hooks.json.
+func RunInstall(selfBin string) error { return RunInstallBackend(selfBin, bsq.BackendAgy) }
 
-// RunInstallBackend non-destructively registers FlightDeck hooks, CoS rules,
-// and the Rex skill for the specified backend.
+// RunInstallBackend non-destructively registers FlightDeck hooks, CoS rules, and the Rex skill.
 func RunInstallBackend(selfBin string, backend bsq.Backend) error {
 	return runInstallBackendWithHome(selfBin, backend, "", os.Getenv("XDG_CONFIG_HOME"), os.Stdout)
 }
@@ -1695,33 +1344,18 @@ func runInstallBackendWithHome(selfBin string, backend bsq.Backend, home, xdgCon
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(home) == "" {
-		var homeErr error
-		home, homeErr = os.UserHomeDir()
-		if homeErr != nil {
-			return homeErr
+	if home = strings.TrimSpace(home); home == "" {
+		if home, err = os.UserHomeDir(); err != nil {
+			return err
 		}
 	}
 	if stdout == nil {
 		stdout = os.Stdout
 	}
-	if selfBin == "" {
-		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
-			if resolvedExe, symErr := filepath.EvalSymlinks(exe); symErr == nil && resolvedExe != "" {
-				selfBin = resolvedExe
-			} else {
-				selfBin = exe
-			}
-		}
-		if selfBin == "" {
-			selfBin = filepath.Join(home, ".local", "bin", "bsq")
-		}
-	}
+	selfBin = resolveSelfBinEvalSymlinks(selfBin, home)
 
 	if resolved == bsq.BackendClaude {
-		if err := InstallClaude(home, selfBin, func() {
-			_ = exec.Command("rex", "skill", "setup").Run()
-		}); err != nil {
+		if err := InstallClaude(home, selfBin, func() { _ = exec.Command("rex", "skill", "setup").Run() }); err != nil {
 			return err
 		}
 		if _, err := EnsureClaudePMRules(home); err != nil {
@@ -1740,7 +1374,6 @@ func runInstallBackendWithHome(selfBin string, backend bsq.Backend, home, xdgCon
 	if err := os.MkdirAll(filepath.Join(geminiDir, "skills"), 0o755); err != nil {
 		return err
 	}
-
 	hooksPath := filepath.Join(geminiDir, "hooks.json")
 	hooks := map[string]any{}
 	if data, err := os.ReadFile(hooksPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
@@ -1748,29 +1381,18 @@ func runInstallBackendWithHome(selfBin string, backend bsq.Backend, home, xdgCon
 			return fmt.Errorf("existing %s is not valid JSON; refusing to overwrite: %w", hooksPath, err)
 		}
 	}
-
 	hooks["rex-osc7501"] = map[string]any{
-		"SessionStart": []map[string]any{
-			{"type": "command", "command": selfBin + " hook session-start", "timeout": 10},
-		},
-		"PreInvocation": []map[string]any{
-			{"type": "command", "command": selfBin + " hook working", "timeout": 10},
-		},
-		"PreToolUse": []map[string]any{
-			{"type": "command", "command": selfBin + " hook pre-tool-use", "timeout": 5},
-		},
-		"Stop": []map[string]any{
-			{"type": "command", "command": selfBin + " hook stop", "timeout": 10},
-		},
+		"SessionStart":  []map[string]any{{"type": "command", "command": selfBin + " hook session-start", "timeout": 10}},
+		"PreInvocation": []map[string]any{{"type": "command", "command": selfBin + " hook working", "timeout": 10}},
+		"PreToolUse":    []map[string]any{{"type": "command", "command": selfBin + " hook pre-tool-use", "timeout": 5}},
+		"Stop":          []map[string]any{{"type": "command", "command": selfBin + " hook stop", "timeout": 10}},
 	}
-
 	if _, err := EnsureCosRules(home); err != nil {
 		return fmt.Errorf("write CoS rules: %w", err)
 	}
 	if _, err := EnsurePMRules(home); err != nil {
 		return fmt.Errorf("write PM rules: %w", err)
 	}
-
 	encoded, err := json.MarshalIndent(hooks, "", "  ")
 	if err != nil {
 		return err
@@ -1778,16 +1400,11 @@ func runInstallBackendWithHome(selfBin string, backend bsq.Backend, home, xdgCon
 	if err := bsq.WriteFileAtomic(hooksPath, append(encoded, '\n'), 0o644); err != nil {
 		return err
 	}
-
-	bridgeRexSkill(home, filepath.Join(geminiDir, "skills", "rex"), func() {
-		_ = exec.Command("rex", "skill", "setup").Run()
-	})
-
+	bridgeRexSkill(home, filepath.Join(geminiDir, "skills", "rex"), func() { _ = exec.Command("rex", "skill", "setup").Run() })
 	luaPath, err := bsq.InstallRexLuaModule(home, xdgConfigHome)
 	if err != nil {
 		return err
 	}
-
 	fmt.Fprintf(stdout, "BorderSquirrel hooks registered in %s (binary: %s)\n", hooksPath, selfBin)
 	fmt.Fprintf(stdout, "Optional Rex Lua module installed at %s (add require(\"bordersquirrel\") to ~/.config/rex/init.lua and run rex config reload)\n", luaPath)
 	return nil
@@ -1845,7 +1462,7 @@ When the user asks to design, build, fix, or refactor anything in a BorderSquirr
      next: <next concrete step>
      risks: [<blocker/drift or none>]
      ` + "```" + `
-3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute in the background.
+3. End your turn promptly after briefing ` + "`cto`" + ` so the user can keep talking to you while ` + "`cto`" + ` and the builders execute.
 
 ## Project PM Reporting (` + "`BSQ_PROJECT`" + `)
 Whenever ` + "`BSQ_PROJECT`" + ` is set on a member Chief of Staff, you MUST report back to the project's Pure PM (` + "`BS-PM-$BSQ_PROJECT`" + `) via ` + "`bsq fleet send --project $BSQ_PROJECT BS-PM-$BSQ_PROJECT \"<message>\"`" + ` (posts to the hidden project Fleet Board for zero-clobber hook delivery; check ` + "`bsq fleet read --unread --mark-read`" + `, and the human can inspect the PM <-> CoS board anytime via ` + "`bsq fleet board`" + ` or leader ` + "`b`" + `):
@@ -1862,28 +1479,22 @@ When ` + "`BSQ_YOLO=1`" + ` is active:
 - **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
-// EnsureCosRules writes ~/.gemini/config/rules/bsq-cos.md so CoS rules load
-// globally without adding a non-git --add-dir that would block `workspace: "share"`.
+// EnsureCosRules writes ~/.gemini/config/rules/bsq-cos.md so CoS rules load globally.
 func EnsureCosRules(home string) (string, error) {
 	return ensureGeminiRuleFile(home, "bsq-cos.md", cosRulesMarkdown)
 }
 
-// mergeWatchdogActiveProcs merges baseCSV and extra process names, trimming
-// whitespace and deduplicating case-insensitively while preserving order.
 func mergeWatchdogActiveProcs(baseCSV string, extra []string) string {
 	seen := make(map[string]struct{})
 	out := make([]string, 0, 16)
 	appendUnique := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			key := strings.ToLower(trimmed)
+			if _, ok := seen[key]; !ok {
+				seen[key] = struct{}{}
+				out = append(out, trimmed)
+			}
 		}
-		key := strings.ToLower(trimmed)
-		if _, ok := seen[key]; ok {
-			return
-		}
-		seen[key] = struct{}{}
-		out = append(out, trimmed)
 	}
 	for _, part := range strings.Split(baseCSV, ",") {
 		appendUnique(part)

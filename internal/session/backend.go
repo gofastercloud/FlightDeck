@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // BuildAgyACPLaunchArgs returns the hardened command and arguments to spawn
@@ -20,12 +21,7 @@ func BuildAgyACPLaunchArgs() []string {
 
 // HasAgentFlag reports whether args contains a `--agent` or `--agent=<value>` flag.
 func HasAgentFlag(args []string) bool {
-	for _, a := range args {
-		if a == "--agent" || strings.HasPrefix(a, "--agent=") {
-			return true
-		}
-	}
-	return false
+	return hasFlag(args, "--agent")
 }
 
 // SanitizeACPLaunchArgs strips any `--agent <value>` or `--agent=<value>` flags
@@ -36,23 +32,16 @@ func SanitizeACPLaunchArgs(args []string) []string {
 	}
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--agent" {
-			if i+1 < len(args) {
-				i++
-			}
+		if args[i] == "--agent" {
+			i++
 			continue
 		}
-		if strings.HasPrefix(a, "--agent=") {
+		if strings.HasPrefix(args[i], "--agent=") {
 			continue
 		}
-		out = append(out, a)
+		out = append(out, args[i])
 	}
 	return out
-}
-
-func isAgyACPCommand(args []string) bool {
-	return len(args) >= 2 && filepath.Base(args[0]) == "agy" && args[1] == "acp"
 }
 
 func hasFlag(args []string, flagName string) bool {
@@ -65,10 +54,7 @@ func hasFlag(args []string, flagName string) bool {
 }
 
 // BuildACPLaunchArgs returns the command and arguments to spawn an ACP v1
-// agent subprocess for the given working directory. When customCmd is empty,
-// it defaults to `opencode acp --cwd <workdir>`. Any `--agent` flags are
-// stripped, and `agy acp` launches always include `--sandbox --disable-telemetry`
-// without appending `--cwd`.
+// agent subprocess for the given working directory.
 func BuildACPLaunchArgs(workdir, customCmd string) []string {
 	var args []string
 	if fields := strings.Fields(strings.TrimSpace(customCmd)); len(fields) > 0 {
@@ -77,29 +63,22 @@ func BuildACPLaunchArgs(workdir, customCmd string) []string {
 	if len(args) == 0 {
 		args = []string{"opencode", "acp"}
 	}
-	if isAgyACPCommand(args) {
-		if !hasFlag(args, "--sandbox") {
-			args = append(args, "--sandbox")
-		}
-		if !hasFlag(args, "--disable-telemetry") {
-			args = append(args, "--disable-telemetry")
+	if len(args) >= 2 && filepath.Base(args[0]) == "agy" && args[1] == "acp" {
+		for _, f := range []string{"--sandbox", "--disable-telemetry"} {
+			if !hasFlag(args, f) {
+				args = append(args, f)
+			}
 		}
 		return args
 	}
-	wd := strings.TrimSpace(workdir)
-	if wd == "" {
-		return args
-	}
-	if !hasFlag(args, "--cwd") {
+	if wd := strings.TrimSpace(workdir); wd != "" && !hasFlag(args, "--cwd") {
 		args = append(args, "--cwd", wd)
 	}
 	return args
 }
 
 // WriteAgyGeminiSettings writes `"modelProvider": "gemini"` into an isolated
-// `<isolatedHome>/.gemini/settings.json` (0600) for headless `agy -p` Critic
-// calls in API-key credential mode without mutating the user's personal OAuth
-// `~/.gemini/settings.json`.
+// `<isolatedHome>/.gemini/settings.json` (0600) for headless `agy -p` Critic calls.
 func WriteAgyGeminiSettings(isolatedHome string) (string, error) {
 	home := strings.TrimSpace(isolatedHome)
 	if home == "" {
@@ -126,33 +105,27 @@ func WriteAgyGeminiSettings(isolatedHome string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	encoded = append(encoded, '\n')
-	if err := bsq.WriteFileAtomic(settingsPath, encoded, 0o600); err != nil {
+	if err := bsq.WriteFileAtomic(settingsPath, append(encoded, '\n'), 0o600); err != nil {
 		return "", err
 	}
 	return settingsPath, nil
 }
 
 // CheckClaudeAgentTeams verifies that the claude CLI is installed and supports
-// Agent Teams (--teammate-mode). It fails fast with an explicit upgrade/enable
-// error and never falls back to standard subagents.
+// Agent Teams (--teammate-mode).
 func CheckClaudeAgentTeams(lookPath func(string) (string, error), runCmd func(name string, args ...string) ([]byte, error)) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
 	if runCmd == nil {
-		runCmd = func(name string, args ...string) ([]byte, error) {
-			return exec.Command(name, args...).CombinedOutput()
-		}
+		runCmd = func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).CombinedOutput() }
 	}
-
 	if _, err := lookPath("claude"); err != nil {
 		return fmt.Errorf("claude CLI not found in PATH: Claude Code with Agent Teams (--teammate-mode and CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required; zero fallback to standard subagents: %w", err)
 	}
-
 	out, err := runCmd("claude", "--help")
 	if err != nil {
-		return fmt.Errorf("failed to probe claude --help: Claude Code Agent Teams (--teammate-mode + CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required with zero fallback to standard subagents; please install or upgrade Claude Code: %w (%s)", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("failed to probe claude --help: Claude Code Agent Teams (--teammate-mode + CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required with zero fallback to standard subagents: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	if !strings.Contains(string(out), "--teammate-mode") {
 		return errors.New("installed claude CLI does not support --teammate-mode: Claude Code Agent Teams (--teammate-mode + CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1) is required with zero fallback to standard subagents; please upgrade Claude Code")
@@ -160,42 +133,34 @@ func CheckClaudeAgentTeams(lookPath func(string) (string, error), runCmd func(na
 	return nil
 }
 
+func buildClaudeArgs(model, rulesPath string, yolo, agentTeams bool) []string {
+	args := []string{"claude", "--model", model}
+	if agentTeams {
+		args = append(args, "--teammate-mode", "in-process")
+	}
+	args = append(args, "--disallowedTools", "Edit,Write,NotebookEdit", "--append-system-prompt-file", rulesPath)
+	if yolo {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
+}
+
 // BuildClaudeLaunchArgs returns the command and flags to launch the Claude Code
-// Chief of Staff orchestrator pane with Agent Teams enabled and file-edit tools
-// disallowed.
+// Chief of Staff orchestrator pane with Agent Teams enabled and file-edit tools disallowed.
 func BuildClaudeLaunchArgs(cosModel, cosRulesPath string) []string {
-	return BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, false)
+	return buildClaudeArgs(cosModel, cosRulesPath, false, true)
 }
 
 // BuildClaudeLaunchArgsWithYOLO returns the Claude Code Chief of Staff launch
 // command and flags, appending --dangerously-skip-permissions when yolo is true.
 func BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath string, yolo bool) []string {
-	args := []string{
-		"claude",
-		"--model", cosModel,
-		"--teammate-mode", "in-process",
-		"--disallowedTools", "Edit,Write,NotebookEdit",
-		"--append-system-prompt-file", cosRulesPath,
-	}
-	if yolo {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	return args
+	return buildClaudeArgs(cosModel, cosRulesPath, yolo, true)
 }
 
 // BuildClaudePMLaunchArgs returns the Claude Code Pure PM launch command and
 // flags with file-edit tools disallowed and zero Agent Teams flags.
 func BuildClaudePMLaunchArgs(cosModel, pmRulesPath string, yolo bool) []string {
-	args := []string{
-		"claude",
-		"--model", cosModel,
-		"--disallowedTools", "Edit,Write,NotebookEdit",
-		"--append-system-prompt-file", pmRulesPath,
-	}
-	if yolo {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	return args
+	return buildClaudeArgs(cosModel, pmRulesPath, yolo, false)
 }
 
 const claudeCosRulesMarkdown = `# BorderSquirrel Chief of Staff (CoS) Operating Rules (Claude Code Agent Teams)
@@ -262,15 +227,7 @@ func ensureClaudeRuleFile(home, filename, content string) (string, error) {
 	if home == "" {
 		return "", errors.New("empty home directory")
 	}
-	dir := filepath.Join(home, ".claude")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, filename)
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		return "", err
-	}
-	return p, nil
+	return writeRuleFile(filepath.Join(home, ".claude"), filename, content)
 }
 
 // EnsureClaudeCosRules writes <home>/.claude/bsq-cos.md with the Claude
@@ -311,23 +268,19 @@ Every repository owns its own GitHub Issues and Milestones (surviving PM restart
 - **Normal mode vs ` + "`--yolo`" + ` (` + "`BSQ_YOLO=1`" + `):** In normal mode, ask the human before dispatching the next Milestone or wave (distinct from GitHub issue tracking, which is always autonomous). When ` + "`BSQ_YOLO=1`" + ` is active, automatically chain unblocked dependency waves within the approved roadmap (respecting any explicitly parked issues or milestones).
 `
 
-// EnsureClaudePMRules writes <home>/.claude/bsq-pm.md with the Claude
-// Code Pure PM operating rules.
+// EnsureClaudePMRules writes <home>/.claude/bsq-pm.md with the Claude Code Pure PM operating rules.
 func EnsureClaudePMRules(home string) (string, error) {
 	return ensureClaudeRuleFile(home, "bsq-pm.md", claudePMRulesMarkdown)
 }
 
 // MergeClaudeSettings non-destructively merges FlightDeck's Agent Teams env
-// var and default RFC-001 lifecycle hooks into an existing Claude Code
-// settings.json payload (omitting WorktreeCreate/WorktreeRemove by default).
+// var and default RFC-001 lifecycle hooks into an existing Claude Code settings.json payload.
 func MergeClaudeSettings(existing []byte, selfBin string) ([]byte, error) {
 	return MergeClaudeSettingsWithWorktreeHooks(existing, selfBin, false)
 }
 
 // MergeClaudeSettingsWithWorktreeHooks non-destructively merges FlightDeck's
-// Agent Teams env var and Claude Code hooks into an existing settings.json
-// payload. When manageWorktrees is true, opt-in WorktreeCreate and
-// WorktreeRemove hooks are also registered.
+// Agent Teams env var and Claude Code hooks into an existing settings.json payload.
 func MergeClaudeSettingsWithWorktreeHooks(existing []byte, selfBin string, manageWorktrees bool) ([]byte, error) {
 	root := map[string]any{}
 	if len(strings.TrimSpace(string(existing))) > 0 {
@@ -351,27 +304,29 @@ func MergeClaudeSettingsWithWorktreeHooks(existing []byte, selfBin string, manag
 		return nil, err
 	}
 
-	type hookSpec struct {
-		eventName   string
-		hookSub     string
-		withMatcher bool
-	}
-	specs := []hookSpec{
-		// Matcher-supporting events:
-		{eventName: "SessionStart", hookSub: "session-start", withMatcher: true},
-		{eventName: "PreToolUse", hookSub: "pre-tool-use", withMatcher: true},
-		{eventName: "StopFailure", hookSub: "stop-failure", withMatcher: true},
-		{eventName: "SubagentStart", hookSub: "subagent-start", withMatcher: true},
-		// Events without matcher support:
-		{eventName: "UserPromptSubmit", hookSub: "working", withMatcher: false},
-		{eventName: "Stop", hookSub: "stop", withMatcher: false},
-		{eventName: "TeammateIdle", hookSub: "teammate-idle", withMatcher: false},
-		{eventName: "CwdChanged", hookSub: "env-sync", withMatcher: false},
+	specs := []struct {
+		eventName, hookSub string
+		withMatcher        bool
+	}{
+		{"SessionStart", "session-start", true},
+		{"PreToolUse", "pre-tool-use", true},
+		{"StopFailure", "stop-failure", true},
+		{"SubagentStart", "subagent-start", true},
+		{"UserPromptSubmit", "working", false},
+		{"Stop", "stop", false},
+		{"TeammateIdle", "teammate-idle", false},
+		{"CwdChanged", "env-sync", false},
 	}
 	if manageWorktrees {
 		specs = append(specs,
-			hookSpec{eventName: "WorktreeCreate", hookSub: "worktree-create", withMatcher: false},
-			hookSpec{eventName: "WorktreeRemove", hookSub: "worktree-remove", withMatcher: false},
+			struct {
+				eventName, hookSub string
+				withMatcher        bool
+			}{"WorktreeCreate", "worktree-create", false},
+			struct {
+				eventName, hookSub string
+				withMatcher        bool
+			}{"WorktreeRemove", "worktree-remove", false},
 		)
 	}
 	for _, s := range specs {
@@ -402,17 +357,11 @@ func ensureStringKeyMap(parent map[string]any, key string) (map[string]any, erro
 
 func upsertClaudeHook(hooksMap map[string]any, eventName, hookSub, command string, withMatcher bool) error {
 	desired := map[string]any{
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": command,
-			},
-		},
+		"hooks": []any{map[string]any{"type": "command", "command": command}},
 	}
 	if withMatcher {
 		desired["matcher"] = ""
 	}
-
 	var entries []any
 	if raw, exists := hooksMap[eventName]; exists && raw != nil {
 		slice, ok := raw.([]any)
@@ -421,30 +370,20 @@ func upsertClaudeHook(hooksMap map[string]any, eventName, hookSub, command strin
 		}
 		entries = slice
 	}
-
 	suffix := " hook " + hookSub
 	for i, item := range entries {
-		entryMap, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if entryHasFlightDeckHook(entryMap, suffix) {
+		if entryMap, ok := item.(map[string]any); ok && entryHasFlightDeckHook(entryMap, suffix) {
 			entries[i] = desired
 			hooksMap[eventName] = entries
 			return nil
 		}
 	}
-
-	entries = append(entries, desired)
-	hooksMap[eventName] = entries
+	hooksMap[eventName] = append(entries, desired)
 	return nil
 }
 
 func entryHasFlightDeckHook(entry map[string]any, suffix string) bool {
-	rawHooks, ok := entry["hooks"].([]any)
-	if !ok {
-		return false
-	}
+	rawHooks, _ := entry["hooks"].([]any)
 	for _, h := range rawHooks {
 		hm, ok := h.(map[string]any)
 		if !ok {
@@ -460,52 +399,31 @@ func entryHasFlightDeckHook(entry map[string]any, suffix string) bool {
 }
 
 // InstallClaude non-destructively configures <home>/.claude/settings.json,
-// writes <home>/.claude/bsq-cos.md, and bridges the Rex skill into
-// <home>/.claude/skills/rex.
+// writes <home>/.claude/bsq-cos.md, and bridges the Rex skill into <home>/.claude/skills/rex.
 func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 	if home == "" {
 		return errors.New("empty home directory")
 	}
-	if selfBin == "" {
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-				selfBin = resolved
-			} else {
-				selfBin = exe
-			}
-		} else {
-			selfBin = filepath.Join(home, ".local", "bin", "bsq")
-		}
-	} else if resolved, err := filepath.EvalSymlinks(selfBin); err == nil {
-		selfBin = resolved
-	}
-
+	selfBin = resolveSelfBinEvalSymlinks(selfBin, home)
 	claudeDir := filepath.Join(home, ".claude")
 	if err := os.MkdirAll(filepath.Join(claudeDir, "skills"), 0o755); err != nil {
 		return err
 	}
-
 	settingsPath := filepath.Join(claudeDir, "settings.json")
-	var existing []byte
-	if data, err := os.ReadFile(settingsPath); err == nil {
-		existing = data
-	} else if !os.IsNotExist(err) {
+	existing, err := os.ReadFile(settingsPath)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-
 	merged, err := MergeClaudeSettings(existing, selfBin)
 	if err != nil {
 		return err
 	}
-
 	if _, err := EnsureClaudeCosRules(home); err != nil {
 		return fmt.Errorf("write Claude CoS rules: %w", err)
 	}
-
 	if err := bsq.WriteFileAtomic(settingsPath, merged, 0o644); err != nil {
 		return err
 	}
-
 	bridgeRexSkill(home, filepath.Join(claudeDir, "skills", "rex"), setupRexSkill)
 	return nil
 }
@@ -525,28 +443,21 @@ func bridgeRexSkill(home, dst string, setupRexSkill func()) {
 // BuildUpOrchestratorArgs builds the `rex new ...` argument slice for launching
 // the Chief of Staff orchestrator pane under the chosen backend.
 func BuildUpOrchestratorArgs(session, absDir string, backend bsq.Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy bsq.MergePolicy) []string {
-	return BuildUpOrchestratorArgsWithYOLO(session, absDir, backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath, mergePolicy, false)
+	return BuildUpOrchestratorArgsWithEnv(session, absDir, backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath, mergePolicy, false, nil)
 }
 
-// BuildUpOrchestratorArgsWithYOLO builds the `rex new ...` argument slice for
-// launching the Chief of Staff orchestrator pane, adding YOLO env propagation
-// and auto-approve flags when yolo is true.
+// BuildUpOrchestratorArgsWithYOLO builds the `rex new ...` argument slice with YOLO support.
 func BuildUpOrchestratorArgsWithYOLO(session, absDir string, backend bsq.Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy bsq.MergePolicy, yolo bool) []string {
 	return BuildUpOrchestratorArgsWithEnv(session, absDir, backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath, mergePolicy, yolo, nil)
 }
 
-// BuildUpOrchestratorArgsWithEnv builds the `rex new ...` argument slice for
-// launching the Chief of Staff orchestrator pane with optional extra non-secret
-// environment variables (sorted deterministically by key).
+// BuildUpOrchestratorArgsWithEnv builds the `rex new ...` argument slice with optional extra non-secret env vars.
 func BuildUpOrchestratorArgsWithEnv(session, absDir string, backend bsq.Backend, cosModel, ctoModel, workerModel, blinktAddr, cosRulesPath string, mergePolicy bsq.MergePolicy, yolo bool, extraEnv map[string]string) []string {
 	if strings.TrimSpace(string(mergePolicy)) == "" {
 		mergePolicy = bsq.MergePolicyAuto
 	}
 	args := []string{
-		"new", session,
-		"--window", session,
-		"--cwd", absDir,
-		"--json",
+		"new", session, "--window", session, "--cwd", absDir, "--json",
 		"--env", "BSQ_BACKEND=" + string(backend),
 		"--env", "BSQ_SESSION=" + session,
 		"--env", "BSQ_ROLE=orchestrator",

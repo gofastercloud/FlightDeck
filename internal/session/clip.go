@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"os"
 	"os/exec"
@@ -15,11 +13,12 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 )
 
-// DefaultClipBounds is the default normalised [x, y, w, h] geometry for the
-// full-width floating command snippet drawer.
+// DefaultClipBounds is the default normalised [x, y, w, h] geometry for the clip drawer.
 var DefaultClipBounds = [4]float64{0.02, 0.15, 0.96, 0.70}
 
 // ClipAction specifies the lifecycle operation for `flightdeck clip`.
@@ -36,42 +35,23 @@ const (
 
 // ClipOptions configures `flightdeck clip` operations.
 type ClipOptions struct {
-	Session      string
-	Window       string
-	Host         string
-	Action       ClipAction
-	SetValue     string
-	Workdir      string
-	Backend      string
-	BrainDir     string
-	ClaudeDir    string
-	Stdout       bool
-	View         bool
-	SelfBin      string
-	StateDir     string
-	MetaDir      string
-	Bounds       [4]float64
-	Getenv       func(string) string
-	GOOS         string
-	LookPath     func(string) (string, error)
-	RunClipboard func(name string, args []string, content string) error
-	Runner       bsq.RexAPIRunner
-	RemoteClient *fleet.RexRemoteClient
-	FleetRunner  fleet.FleetRunner
-	In           io.Reader
-	Out          io.Writer
+	Session, Window, Host, SetValue, Workdir, Backend, BrainDir, ClaudeDir, SelfBin, StateDir, MetaDir, GOOS string
+	Action                                                                                                   ClipAction
+	Stdout, View                                                                                             bool
+	Bounds                                                                                                   [4]float64
+	Getenv                                                                                                   func(string) string
+	LookPath                                                                                                 func(string) (string, error)
+	RunClipboard                                                                                             func(name string, args []string, content string) error
+	Runner                                                                                                   bsq.RexAPIRunner
+	RemoteClient                                                                                             *fleet.RexRemoteClient
+	FleetRunner                                                                                              fleet.FleetRunner
+	In                                                                                                       io.Reader
+	Out                                                                                                      io.Writer
 }
 
-// ResolveClipSession resolves the snippet session name from an explicit flag,
-// BSQ_SESSION, or "default".
+// ResolveClipSession resolves the snippet session name from an explicit flag, BSQ_SESSION, or "default".
 func ResolveClipSession(session string, getenv func(string) string) string {
-	if s := strings.TrimSpace(session); s != "" {
-		return s
-	}
-	if s := bsq.ResolveSessionEnv(getenv); s != "" {
-		return s
-	}
-	return "default"
+	return defaultStr(session, defaultStr(bsq.ResolveSessionEnv(getenv), "default"))
 }
 
 // ClipStateDir returns the directory where BorderSquirrel command snippets are stored.
@@ -85,31 +65,24 @@ func ClipSnippetPath(stateDir, session string) string {
 }
 
 // ClipLatestPath returns the file path for the most recently saved snippet.
-func ClipLatestPath(stateDir string) string {
-	return filepath.Join(stateDir, "latest.txt")
-}
+func ClipLatestPath(stateDir string) string { return filepath.Join(stateDir, "latest.txt") }
 
 func resolveClipDir(opts ClipOptions) (string, error) {
-	if strings.TrimSpace(opts.StateDir) != "" {
-		return opts.StateDir, nil
+	if s := strings.TrimSpace(opts.StateDir); s != "" {
+		return s, nil
 	}
 	return ClipStateDir(opts.Getenv)
 }
 
 func resolveClipRemoteHost(opts ClipOptions, session string) string {
-	h := strings.TrimSpace(opts.Host)
-	if h != "" {
+	if h := strings.TrimSpace(opts.Host); h != "" {
 		if strings.EqualFold(h, "local") {
 			return ""
 		}
 		return h
 	}
 	if opts.FleetRunner != nil && session != "" && session != "default" {
-		fleetReport := fleet.DiscoverFleet(fleet.FleetOptions{
-			Runner:   opts.FleetRunner,
-			StateDir: opts.StateDir,
-		})
-		for _, fs := range fleetReport.Sessions {
+		for _, fs := range fleet.DiscoverFleet(fleet.FleetOptions{Runner: opts.FleetRunner, StateDir: opts.StateDir}).Sessions {
 			if fs.Session == session && fs.Host != "" && !strings.EqualFold(fs.Host, "local") {
 				return fs.Host
 			}
@@ -147,33 +120,21 @@ func resolveRemoteClipDir(ctx context.Context, client *fleet.RexRemoteClient, ho
 
 func saveRemoteSnippet(opts ClipOptions, host, session, content string) (string, string, error) {
 	client := resolveClipRemoteClient(opts)
-	ctx := context.Background()
 	sanitised := bsq.SanitiseSessionName(session)
-
-	var dirExpr string
+	dirExpr := `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; printf '%s/bsq/snippets' "$base")"`
 	if s := strings.TrimSpace(opts.StateDir); s != "" {
 		dirExpr = bsq.ShellQuotePosix(s)
-	} else {
-		dirExpr = `"$(base="${XDG_STATE_HOME:-$HOME/.local/state}"; printf '%s/bsq/snippets' "$base")"`
 	}
 	sessionFile := sanitised + ".txt"
-	cmd := fmt.Sprintf(
-		`dir=%s && mkdir -p "$dir" && cat > "$dir/%s" && cp "$dir/%s" "$dir/latest.txt" && printf '%%s' "$dir/%s"`,
-		dirExpr, sessionFile, sessionFile, sessionFile,
-	)
-	res, err := client.Run(ctx, host, fleet.RemoteRunRequest{
+	res, err := client.Run(context.Background(), host, fleet.RemoteRunRequest{
 		Session: session,
-		Command: cmd,
+		Command: fmt.Sprintf(`dir=%s && mkdir -p "$dir" && cat > "$dir/%s" && cp "$dir/%s" "$dir/latest.txt" && printf '%%s' "$dir/%s"`, dirExpr, sessionFile, sessionFile, sessionFile),
 		Stdin:   []byte(content),
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("save remote snippet on %s: %w", host, err)
 	}
-	remotePath := strings.TrimSpace(string(res.Stdout))
-	if remotePath == "" {
-		remotePath = path.Join(sanitised + ".txt")
-	}
-	return remotePath, session, nil
+	return defaultStr(string(res.Stdout), path.Join(sessionFile)), session, nil
 }
 
 func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, bool, error) {
@@ -183,7 +144,6 @@ func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, 
 	if err != nil {
 		return "", session, false, err
 	}
-
 	tmpDir, err := os.MkdirTemp("", "bsq-clip-pull-*")
 	if err != nil {
 		return "", session, false, fmt.Errorf("create temp dir for remote snippet: %w", err)
@@ -205,13 +165,12 @@ func loadRemoteSnippet(opts ClipOptions, host, session string) (string, string, 
 	return "", session, false, nil
 }
 
-// SaveSnippet writes the exact unwrapped command(s) to both the session
-// snippet file and latest.txt.
-func SaveSnippet(opts ClipOptions, content string) (path string, session string, err error) {
+// SaveSnippet writes the exact unwrapped command(s) to both the session snippet file and latest.txt.
+func SaveSnippet(opts ClipOptions, content string) (string, string, error) {
 	if content == "" {
 		return "", "", errors.New("snippet content cannot be empty")
 	}
-	session = ResolveClipSession(opts.Session, opts.Getenv)
+	session := ResolveClipSession(opts.Session, opts.Getenv)
 	if host := resolveClipRemoteHost(opts, session); host != "" {
 		return saveRemoteSnippet(opts, host, session, content)
 	}
@@ -231,10 +190,9 @@ func SaveSnippet(opts ClipOptions, content string) (path string, session string,
 	return sessionPath, session, nil
 }
 
-// LoadSnippet reads the saved snippet for the resolved session, falling back
-// to latest.txt when the session file does not exist.
-func LoadSnippet(opts ClipOptions) (content string, session string, found bool, err error) {
-	session = ResolveClipSession(opts.Session, opts.Getenv)
+// LoadSnippet reads the saved snippet for the resolved session, falling back to latest.txt.
+func LoadSnippet(opts ClipOptions) (string, string, bool, error) {
+	session := ResolveClipSession(opts.Session, opts.Getenv)
 	if host := resolveClipRemoteHost(opts, session); host != "" {
 		return loadRemoteSnippet(opts, host, session)
 	}
@@ -243,12 +201,10 @@ func LoadSnippet(opts ClipOptions) (content string, session string, found bool, 
 		return "", session, false, err
 	}
 	for _, p := range []string{ClipSnippetPath(dir, session), ClipLatestPath(dir)} {
-		data, readErr := os.ReadFile(p)
-		if readErr == nil {
+		if data, err := os.ReadFile(p); err == nil {
 			return string(data), session, true, nil
-		}
-		if !os.IsNotExist(readErr) {
-			return "", session, false, fmt.Errorf("read snippet: %w", readErr)
+		} else if !os.IsNotExist(err) {
+			return "", session, false, fmt.Errorf("read snippet: %w", err)
 		}
 	}
 	return "", session, false, nil
@@ -259,17 +215,19 @@ func SelectClipboardCommand(goos string, lookPath func(string) (string, error)) 
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	switch goos {
-	case "darwin":
-		if _, err := lookPath("pbcopy"); err == nil {
-			return "pbcopy", nil, true
-		}
-	case "linux":
-		if _, err := lookPath("wl-copy"); err == nil {
-			return "wl-copy", nil, true
-		}
-		if _, err := lookPath("xclip"); err == nil {
-			return "xclip", []string{"-selection", "clipboard"}, true
+	type cand struct {
+		goos, bin string
+		args      []string
+	}
+	for _, c := range []cand{
+		{"darwin", "pbcopy", nil},
+		{"linux", "wl-copy", nil},
+		{"linux", "xclip", []string{"-selection", "clipboard"}},
+	} {
+		if goos == c.goos {
+			if _, err := lookPath(c.bin); err == nil {
+				return c.bin, c.args, true
+			}
 		}
 	}
 	return "", nil, false
@@ -289,13 +247,9 @@ func defaultRunClipboard(name string, args []string, content string) error {
 	return nil
 }
 
-// CopyToClipboard copies content to the system clipboard using the platform
-// clipboard command, falling back to an OSC 52 escape sequence on opts.Out.
+// CopyToClipboard copies content to the system clipboard, falling back to OSC 52.
 func CopyToClipboard(opts ClipOptions, content string) (string, error) {
-	goos := opts.GOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
+	goos := defaultStr(opts.GOOS, runtime.GOOS)
 	if name, args, ok := SelectClipboardCommand(goos, opts.LookPath); ok {
 		run := opts.RunClipboard
 		if run == nil {
@@ -328,12 +282,7 @@ func ReadSnippetInput(setVal string, stdin io.Reader) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read snippet from stdin: %w", err)
 	}
-	text := string(data)
-	// Trim only a single trailing newline added by echo/heredoc so multi-line
-	// commands keep their structure without executing immediately on paste.
-	text = strings.TrimSuffix(text, "\n")
-	text = strings.TrimSuffix(text, "\r")
-	return text, nil
+	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
 }
 
 // RunClip executes the requested `flightdeck clip` action.
@@ -346,7 +295,6 @@ func RunClip(opts ClipOptions) (string, error) {
 	if action == "" {
 		action = ClipDrawer
 	}
-
 	switch action {
 	case ClipSet:
 		text, err := ReadSnippetInput(opts.SetValue, opts.In)
@@ -358,7 +306,6 @@ func RunClip(opts ClipOptions) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Saved snippet for %s (%d bytes) to %s.", session, len(text), path), nil
-
 	case ClipCopy:
 		content, session, found, err := LoadSnippet(opts)
 		if err != nil {
@@ -372,77 +319,49 @@ func RunClip(opts ClipOptions) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Copied snippet for %s to clipboard via %s (%d bytes).", session, method, len(content)), nil
-
 	case ClipView:
 		return "", RunClipView(opts)
-
 	case ClipLastResponse:
 		return runClipLastResponse(opts, out)
-
 	case ClipDrawer, ClipClose:
 		return RunClipDrawer(opts)
-
 	default:
 		return "", fmt.Errorf("invalid clip action %q", action)
 	}
 }
 
 func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = bsq.ResolveSessionEnv(getenv)
-	}
+	getenv := bsq.ResolveGetenv(opts.Getenv)
+	session := defaultStr(opts.Session, bsq.ResolveSessionEnv(getenv))
 
-	var responseText string
-	var sourceBackend string
+	var responseText, sourceBackend string
 	host := resolveClipRemoteHost(opts, session)
 	if host != "" {
-		client := resolveClipRemoteClient(opts)
 		cmdParts := []string{"bsq", "clip", "--last-response", "--stdout"}
-		if session != "" {
-			cmdParts = append(cmdParts, "--session", bsq.ShellQuotePosix(session))
+		for _, flag := range []struct{ k, v string }{{"--session", session}, {"--workdir", opts.Workdir}, {"--backend", opts.Backend}} {
+			if v := strings.TrimSpace(flag.v); v != "" {
+				cmdParts = append(cmdParts, flag.k, bsq.ShellQuotePosix(v))
+			}
 		}
-		if wd := strings.TrimSpace(opts.Workdir); wd != "" {
-			cmdParts = append(cmdParts, "--workdir", bsq.ShellQuotePosix(wd))
-		}
-		if be := strings.TrimSpace(opts.Backend); be != "" {
-			cmdParts = append(cmdParts, "--backend", bsq.ShellQuotePosix(be))
-		}
-		res, err := client.Run(context.Background(), host, fleet.RemoteRunRequest{
-			Session: session,
-			Command: strings.Join(cmdParts, " "),
+		res, err := resolveClipRemoteClient(opts).Run(context.Background(), host, fleet.RemoteRunRequest{
+			Session: session, Command: strings.Join(cmdParts, " "),
 		})
 		if err != nil {
 			return "", fmt.Errorf("remote clip last-response on %s: %w", host, err)
 		}
-		responseText = string(res.Stdout)
-		sourceBackend = opts.Backend
+		responseText, sourceBackend = string(res.Stdout), opts.Backend
 	} else {
-		workdir := strings.TrimSpace(opts.Workdir)
-		if workdir == "" {
-			if cwd, err := os.Getwd(); err == nil {
-				workdir = cwd
-			}
-		} else if abs, err := filepath.Abs(workdir); err == nil {
+		workdir := resolveWorkdir(opts.Workdir)
+		if abs, err := filepath.Abs(workdir); err == nil && strings.TrimSpace(opts.Workdir) != "" {
 			workdir = abs
 		}
-
 		res, err := dash.ExtractLastAssistantResponse(dash.LastResponseOptions{
-			Session:   session,
-			Workdir:   workdir,
-			Backend:   opts.Backend,
-			BrainDir:  opts.BrainDir,
-			ClaudeDir: opts.ClaudeDir,
+			Session: session, Workdir: workdir, Backend: opts.Backend, BrainDir: opts.BrainDir, ClaudeDir: opts.ClaudeDir,
 		})
 		if err != nil {
 			return "", err
 		}
-		responseText = res.Text
-		sourceBackend = res.Backend
+		responseText, sourceBackend = res.Text, res.Backend
 	}
 
 	if opts.Stdout {
@@ -451,45 +370,29 @@ func runClipLastResponse(opts ClipOptions, out io.Writer) (string, error) {
 		}
 		return "", nil
 	}
-
 	if opts.View {
 		if _, _, err := SaveSnippet(opts, responseText); err != nil {
 			return "", err
 		}
 		return "", RunClipView(opts)
 	}
-
 	if _, err := CopyToClipboard(opts, responseText); err != nil {
 		return "", err
 	}
-	sourceLabel := session
-	if sourceLabel == "" {
-		sourceLabel = sourceBackend
-	}
+	sourceLabel := defaultStr(session, sourceBackend)
 	if host != "" {
 		return fmt.Sprintf("Copied last response (%d chars) from %s@%s to clipboard", len(responseText), sourceLabel, host), nil
 	}
 	return fmt.Sprintf("Copied last response (%d chars) from %s to clipboard", len(responseText), sourceLabel), nil
 }
 
-// RunClipDrawer opens, toggles, or closes the full-width floating Rex clip
-// drawer without disturbing the tiled FlightDeck layout.
+// RunClipDrawer opens, toggles, or closes the full-width floating Rex clip drawer.
 func RunClipDrawer(opts ClipOptions) (string, error) {
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = bsq.ResolveSessionEnv(getenv)
-	}
-	if session == "" {
-		session = strings.TrimSpace(getenv("REX_BLOCK"))
-	}
+	getenv := bsq.ResolveGetenv(opts.Getenv)
+	session := defaultStr(opts.Session, defaultStr(bsq.ResolveSessionEnv(getenv), strings.TrimSpace(getenv("REX_BLOCK"))))
 	if session == "" {
 		return "", errors.New("no Rex session specified: pass --session, set BSQ_SESSION, or run inside a Rex pane")
 	}
-
 	bounds := opts.Bounds
 	if bounds == [4]float64{} {
 		bounds = DefaultClipBounds
@@ -497,40 +400,22 @@ func RunClipDrawer(opts ClipOptions) (string, error) {
 	if err := bsq.ValidateReviewBounds(bounds); err != nil {
 		return "", err
 	}
-
-	metaDir := strings.TrimSpace(opts.MetaDir)
-	if metaDir == "" {
-		metaDir = bsq.SessionMetaDir()
-	}
-	rexSession, targetWindow, session, _ := resolveSessionAndWindowTarget(metaDir, session, opts.Window)
-
-	selfBin := bsq.ResolveSelfBin(opts.SelfBin)
+	rexSession, targetWindow, session, _ := resolveSessionAndWindowTarget(resolveStateDir(opts.MetaDir), session, opts.Window)
 	label := "clip"
 	if s := bsq.SanitiseSessionName(session); s != "" && s != "default" {
 		label = "clip:" + s
 	}
-
 	return bsq.ToggleOrOpenFloatingDrawer(opts.Runner, bsq.FloatingDrawerOptions{
-		RexSession:       rexSession,
-		TargetWindow:     targetWindow,
-		LabelPrefix:      "clip",
-		NewLabel:         label,
-		DrawerDesc:       "clip drawer",
-		Close:            opts.Action == ClipClose,
-		Bounds:           bounds,
-		Workdir:          opts.Workdir,
-		Command:          []string{selfBin, "clip", "--view", "--session", session},
-		ExitOnCompletion: true,
+		RexSession: rexSession, TargetWindow: targetWindow, LabelPrefix: "clip", NewLabel: label,
+		DrawerDesc: "clip drawer", Close: opts.Action == ClipClose, Bounds: bounds, Workdir: opts.Workdir,
+		Command: []string{bsq.ResolveSelfBin(opts.SelfBin), "clip", "--view", "--session", session}, ExitOnCompletion: true,
 	})
 }
 
 // RenderClipView formats the interactive snippet viewer screen.
 func RenderClipView(session, content string, found bool, status string) string {
 	var b strings.Builder
-	b.WriteString("\x1b[2J\x1b[H")
-	b.WriteString("\x1b[1;36mCOMMAND SNIPPET — ")
-	b.WriteString(session)
-	b.WriteString("\x1b[0m\n")
+	b.WriteString("\x1b[2J\x1b[H\x1b[1;36mCOMMAND SNIPPET — " + session + "\x1b[0m\n")
 	b.WriteString("\x1b[2m────────────────────────────────────────────────────────────────────────────────\x1b[0m\n\n")
 	if !found {
 		b.WriteString("\x1b[2m(no snippet saved yet — run: bsq clip --set \"<cmd>\")\x1b[0m\n")
@@ -543,16 +428,13 @@ func RenderClipView(session, content string, found bool, status string) string {
 	b.WriteString("\n\x1b[2m────────────────────────────────────────────────────────────────────────────────\x1b[0m\n")
 	b.WriteString("[c] copy to clipboard  •  [q] close")
 	if status != "" {
-		b.WriteString("   \x1b[1;32m")
-		b.WriteString(status)
-		b.WriteString("\x1b[0m")
+		b.WriteString("   \x1b[1;32m" + status + "\x1b[0m")
 	}
 	b.WriteByte('\n')
 	return b.String()
 }
 
-// RunClipView renders the interactive full-width snippet viewer and handles
-// single-keypress copy ('c') and close ('q', Esc, Ctrl-C) commands.
+// RunClipView renders the interactive full-width snippet viewer.
 func RunClipView(opts ClipOptions) error {
 	content, session, found, err := LoadSnippet(opts)
 	if err != nil {
@@ -562,15 +444,12 @@ func RunClipView(opts ClipOptions) error {
 	if out == nil {
 		out = os.Stdout
 	}
-
 	in := opts.In
 	var restore func()
 	if in == nil {
-		tty, ttyErr := os.Open("/dev/tty")
-		if ttyErr == nil {
+		if tty, ttyErr := os.Open("/dev/tty"); ttyErr == nil {
 			defer tty.Close()
-			in = tty
-			restore = bsq.EnterRawStty(tty)
+			in, restore = tty, bsq.EnterRawStty(tty)
 		} else {
 			in = os.Stdin
 			if f, ok := in.(*os.File); ok {
@@ -581,14 +460,9 @@ func RunClipView(opts ClipOptions) error {
 	if restore != nil {
 		defer restore()
 	}
-
 	_, _ = io.WriteString(out, "\x1b[?25l")
-	defer func() {
-		_, _ = io.WriteString(out, "\x1b[?25h")
-	}()
-
-	status := ""
-	_, _ = io.WriteString(out, RenderClipView(session, content, found, status))
+	defer func() { _, _ = io.WriteString(out, "\x1b[?25h") }()
+	_, _ = io.WriteString(out, RenderClipView(session, content, found, ""))
 
 	buf := make([]byte, 1)
 	for {
@@ -596,12 +470,11 @@ func RunClipView(opts ClipOptions) error {
 		if n > 0 {
 			switch buf[0] {
 			case 'c', 'C':
+				status := "Copied to clipboard!"
 				if !found {
 					status = "No snippet to copy."
 				} else if _, copyErr := CopyToClipboard(opts, content); copyErr != nil {
 					status = fmt.Sprintf("Copy failed: %v", copyErr)
-				} else {
-					status = "Copied to clipboard!"
 				}
 				_, _ = io.WriteString(out, RenderClipView(session, content, found, status))
 			case 'q', 'Q', 0x1b, 0x03:

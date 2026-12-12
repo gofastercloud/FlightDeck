@@ -15,14 +15,11 @@ import (
 )
 
 var (
-	// assertEqualRe matches assert.Equal(t, a, b) to detect tautological self-comparisons.
 	assertEqualRe  = regexp.MustCompile(`assert\.Equal\s*\(\s*[^,]+,\s*([^,]+?)\s*,\s*([^)]+?)\s*\)`)
 	exportedFuncRe = regexp.MustCompile(`^func\s+(?:\([^)]+\)\s+)?[A-Z][A-Za-z0-9_]*\s*\(`)
 )
 
-// CheckPathOwnership verifies that every changed file matches at least one
-// owned_paths glob, matches no forbidden_paths glob, and does not touch
-// protected critic contract or verdict directories.
+// CheckPathOwnership verifies that changed files match owned_paths and avoid forbidden/protected paths.
 func CheckPathOwnership(changedFiles []string, contract AcceptanceContract) []BlockingFinding {
 	var findings []BlockingFinding
 	protectedGlobs := []string{".bsq/contracts/**", ".bsq/verdicts/**"}
@@ -55,57 +52,51 @@ func matchesAnyGlob(patterns []string, relPath string) bool {
 	return false
 }
 
-// ScanDiffAntiFalsification parses a unified diff (typically `git diff -U0`)
-// and flags skipped tests, tautological assertions, net-negative assertion
-// counts in modified test files, and stubbed exported Go handlers.
+// ScanDiffAntiFalsification parses a unified diff and flags skipped tests, tautologies,
+// net-negative assertion counts in modified test files, and stubbed exported Go handlers.
 func ScanDiffAntiFalsification(diffText string) []BlockingFinding {
 	var findings []BlockingFinding
+	addTautology := func(file string, line int, msg, rem string) {
+		findings = append(findings, BlockingFinding{Code: FindingTautologyTest, File: file, Line: line, Message: msg, Remediation: rem})
+	}
 	type testCounts struct {
 		added, removed int
 		hasDiff        bool
 	}
-	testStats := make(map[string]*testCounts)
-	var testFileOrder []string
-	var currentFile string
-	newLine, isDeletedFile := 0, false
-	inExportedFunc, exportedFuncLine, exportedFuncBodyLines := false, 0, 0
-	exportedFuncHasReturnNil, exportedFuncHasTODO := false, false
-
-	flushExportedFunc := func() {
-		if inExportedFunc && currentFile != "" && !isTestFile(currentFile) && (exportedFuncHasTODO || (exportedFuncHasReturnNil && exportedFuncBodyLines <= 2)) {
-			findings = append(findings, BlockingFinding{
-				Code: FindingTautologyTest, File: currentFile, Line: exportedFuncLine,
-				Message:     "stubbed exported function or handler detected in diff",
-				Remediation: "implement the exported function body instead of leaving a stub or TODO",
-			})
-		}
-		inExportedFunc = false
-	}
+	testStats, testFileOrder := make(map[string]*testCounts), []string(nil)
 	ensureTestStat := func(file string) *testCounts {
 		st, ok := testStats[file]
 		if !ok {
 			st = &testCounts{}
-			testStats[file] = st
-			testFileOrder = append(testFileOrder, file)
+			testStats[file], testFileOrder = st, append(testFileOrder, file)
 		}
 		return st
+	}
+
+	var currentFile string
+	newLine, isDeletedFile := 0, false
+	inExp, expLine, expBodyLines, expRetNil, expTODO := false, 0, 0, false, false
+	flushExp := func() {
+		if inExp && currentFile != "" && !isTestFile(currentFile) && (expTODO || (expRetNil && expBodyLines <= 2)) {
+			addTautology(currentFile, expLine, "stubbed exported function or handler detected in diff", "implement the exported function body instead of leaving a stub or TODO")
+		}
+		inExp = false
 	}
 
 	for _, rawLine := range strings.Split(diffText, "\n") {
 		switch {
 		case strings.HasPrefix(rawLine, "diff --git "):
-			flushExportedFunc()
+			flushExp()
 			currentFile, isDeletedFile, newLine = parseDiffGitTarget(rawLine), false, 0
 		case strings.HasPrefix(rawLine, "+++ "):
-			target := strings.TrimSpace(strings.TrimPrefix(rawLine, "+++ "))
-			if target == "/dev/null" {
+			if target := strings.TrimSpace(strings.TrimPrefix(rawLine, "+++ ")); target == "/dev/null" {
 				isDeletedFile = true
 			} else {
 				currentFile, isDeletedFile = strings.TrimPrefix(target, "b/"), false
 			}
 		case strings.HasPrefix(rawLine, "--- "):
 		case strings.HasPrefix(rawLine, "@@ "):
-			flushExportedFunc()
+			flushExp()
 			if parsed, ok := parseHunkNewStart(rawLine); ok {
 				newLine = parsed
 			}
@@ -113,9 +104,8 @@ func ScanDiffAntiFalsification(diffText string) []BlockingFinding {
 			if isDeletedFile || currentFile == "" {
 				continue
 			}
-			added := rawLine[1:]
+			added, lineNum := rawLine[1:], max(newLine, 1)
 			trimmed := strings.TrimSpace(added)
-			lineNum := max(newLine, 1)
 			newLine++
 			if isTestFile(currentFile) {
 				st := ensureTestStat(currentFile)
@@ -125,41 +115,33 @@ func ScanDiffAntiFalsification(diffText string) []BlockingFinding {
 				}
 			}
 			if isSkippedTestLine(added) {
-				findings = append(findings, BlockingFinding{
-					Code: FindingTautologyTest, File: currentFile, Line: lineNum,
-					Message:     fmt.Sprintf("skipped test detected: %s", trimmed),
-					Remediation: "remove test skip and ensure the test executes and asserts behaviour",
-				})
+				addTautology(currentFile, lineNum, "skipped test detected: "+trimmed, "remove test skip and ensure the test executes and asserts behaviour")
 			}
 			if isTautologyLine(added) {
-				findings = append(findings, BlockingFinding{
-					Code: FindingTautologyTest, File: currentFile, Line: lineNum,
-					Message:     fmt.Sprintf("tautological assertion detected: %s", trimmed),
-					Remediation: "replace tautology with a meaningful behavioural assertion",
-				})
+				addTautology(currentFile, lineNum, "tautological assertion detected: "+trimmed, "replace tautology with a meaningful behavioural assertion")
 			}
 			if strings.HasSuffix(currentFile, ".go") && !isTestFile(currentFile) {
 				if exportedFuncRe.MatchString(trimmed) {
-					flushExportedFunc()
-					inExportedFunc, exportedFuncLine, exportedFuncBodyLines = true, lineNum, 0
-					exportedFuncHasReturnNil = strings.Contains(trimmed, "return nil")
-					if exportedFuncHasReturnNil {
-						exportedFuncBodyLines++
+					flushExp()
+					inExp, expLine, expBodyLines = true, lineNum, 0
+					expRetNil = strings.Contains(trimmed, "return nil")
+					if expRetNil {
+						expBodyLines++
 					}
-					exportedFuncHasTODO = containsTODOComment(trimmed)
+					expTODO = containsTODOComment(trimmed)
 					if strings.Contains(trimmed, "{") && strings.Contains(trimmed, "}") {
-						flushExportedFunc()
+						flushExp()
 					}
-				} else if inExportedFunc {
+				} else if inExp {
 					if trimmed == "}" {
-						flushExportedFunc()
+						flushExp()
 					} else if trimmed != "" {
-						exportedFuncBodyLines++
+						expBodyLines++
 						if trimmed == "return nil" || strings.HasPrefix(trimmed, "return nil ") || strings.HasPrefix(trimmed, "return nil//") {
-							exportedFuncHasReturnNil = true
+							expRetNil = true
 						}
 						if containsTODOComment(trimmed) {
-							exportedFuncHasTODO = true
+							expTODO = true
 						}
 					}
 				}
@@ -176,24 +158,20 @@ func ScanDiffAntiFalsification(diffText string) []BlockingFinding {
 			}
 		}
 	}
-	flushExportedFunc()
-
+	flushExp()
 	for _, file := range testFileOrder {
 		if st := testStats[file]; st.hasDiff && st.removed > 0 && st.added < st.removed {
-			findings = append(findings, BlockingFinding{
-				Code: FindingTautologyTest, File: file,
-				Message:     fmt.Sprintf("net-negative assertion count in %s (added %d, removed %d)", file, st.added, st.removed),
-				Remediation: "restore or strengthen test assertions so coverage is not weakened",
-			})
+			addTautology(file, 0, fmt.Sprintf("net-negative assertion count in %s (added %d, removed %d)", file, st.added, st.removed), "restore or strengthen test assertions so coverage is not weakened")
 		}
 	}
 	return findings
 }
 
 func parseDiffGitTarget(line string) string {
-	rest := strings.TrimPrefix(line, "diff --git ")
-	if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
-		return rest[idx+3:]
+	if rest := strings.TrimPrefix(line, "diff --git "); true {
+		if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+			return rest[idx+3:]
+		}
 	}
 	return ""
 }
@@ -212,17 +190,13 @@ func parseHunkNewStart(line string) (int, bool) {
 	return n, err == nil
 }
 
-func containsAny(s string, markers []string) bool {
-	for _, m := range markers {
-		if strings.Contains(s, m) {
+func isSkippedTestLine(line string) bool {
+	for _, m := range []string{"t.Skip(", "t.SkipNow(", "t.Skipf(", "xit(", "it.skip(", "@pytest.mark.skip"} {
+		if strings.Contains(line, m) {
 			return true
 		}
 	}
 	return false
-}
-
-func isSkippedTestLine(line string) bool {
-	return containsAny(line, []string{"t.Skip(", "t.SkipNow(", "t.Skipf(", "xit(", "it.skip(", "@pytest.mark.skip"})
 }
 
 func isTautologyLine(line string) bool {
@@ -241,9 +215,8 @@ func containsTODOComment(line string) bool {
 }
 
 func countAssertions(line string) int {
-	markers := []string{"t.Error(", "t.Errorf(", "t.Fatal(", "t.Fatalf(", "t.Fail(", "t.FailNow(", "assert.", "require.", "expect(", "assert "}
 	count := 0
-	for _, m := range markers {
+	for _, m := range []string{"t.Error(", "t.Errorf(", "t.Fatal(", "t.Fatalf(", "t.Fail(", "t.FailNow(", "assert.", "require.", "expect(", "assert "} {
 		if strings.Contains(line, m) {
 			count++
 		}
@@ -262,10 +235,7 @@ func isTestFile(relPath string) bool {
 	return (strings.HasPrefix(base, "test_") && strings.HasSuffix(p, ".py")) || strings.HasPrefix(p, "tests/") || strings.Contains(p, "/tests/")
 }
 
-// RunRevertCheck executes the Amendment 1.5 deterministic anti-falsification
-// revert check inside the detached critic worktree. When both production and
-// test files changed, production files are temporarily reverted to baseSHA while
-// keeping the builder's tests intact, and required_checks are executed.
+// RunRevertCheck executes the Amendment 1.5 deterministic anti-falsification revert check.
 func RunRevertCheck(
 	ctx context.Context,
 	worktreeDir, baseSHA, headSHA string,
@@ -310,7 +280,6 @@ func RunRevertCheck(
 	}
 	summary.RevertCheckRan = true
 	if buildFailed {
-		// Amendment 1.5: compile/build failure on reverted tree indicates newly added symbols.
 		summary.RevertCheckOutcome = RevertOutcomeInconclusiveAPIAddition
 		return summary, nil, evidence, nil
 	}

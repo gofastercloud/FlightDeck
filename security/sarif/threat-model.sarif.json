@@ -122,7 +122,7 @@
           "ruleId": "TM-ACP-001",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Untrusted repo content ingested via RunCritic can attempt indirect prompt injection (ASI01). Mitigated by PreToolUse EvaluatePolicy and read-only Critic plan mode." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 1121 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gate/critic.go" }, "region": { "startLine": 526 } } }]
         },
         {
           "ruleId": "TM-ACP-004",
@@ -140,7 +140,7 @@
           "ruleId": "TM-ACP-006",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Session/project path traversal in bsq down / fleet_wake and silent EPERM/EACCES sandbox masking (ASI02, ASI05). Mitigated by validateDownSessionName, fleetWakeDebouncePath, and IsPermissionError/LocalError fail-closed surfacing." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/down.go" }, "region": { "startLine": 410 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/session/down.go" }, "region": { "startLine": 310 } } }]
         },
         {
           "ruleId": "TM-GOV-001",
@@ -236,7 +236,7 @@
           "ruleId": "TM-HCP-002",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Ephemeral 0600 tmpfs secret mount symlink race or child exfiltration (ASI03). Mitigated by Lstat + O_NOFOLLOW + SameFile + 0600 mode check in LoadSecretEnv." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/secrets.go" }, "region": { "startLine": 201 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/secrets.go" }, "region": { "startLine": 163 } } }]
         },
         {
           "ruleId": "TM-HCP-003",

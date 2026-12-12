@@ -2,9 +2,7 @@ package gh
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -126,41 +124,13 @@ func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, bran
 	if isProtectedBranch(normBranch, defaultBranch) {
 		return RemoteBranchDeleteResult{}, fmt.Errorf("refusing to delete protected branch %q", branch)
 	}
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	path, err := ghRepoPath(owner, repo, "/git/refs/heads/%s", escapeBranchRefPath(normBranch))
+	if err != nil {
 		return RemoteBranchDeleteResult{}, err
 	}
-	if client == nil {
-		return RemoteBranchDeleteResult{}, errors.New("GHClient is nil")
-	}
-	if client.tokens == nil {
-		return RemoteBranchDeleteResult{}, errors.New("GHClient has no TokenProvider")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	tok, err := client.tokens.Token(ctx)
+	resp, respBytes, err := client.doRaw(ctx, http.MethodDelete, path, nil, nil)
 	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("acquire GitHub token: %w", err)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s",
-		url.PathEscape(strings.TrimSpace(owner)), url.PathEscape(strings.TrimSpace(repo)), escapeBranchRefPath(normBranch))
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, client.baseURL+path, nil)
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("build GitHub HTTP request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Accept", ghClientAcceptHeader)
-	req.Header.Set("X-GitHub-Api-Version", ghClientAPIVersion)
-	req.Header.Set("User-Agent", ghClientUserAgent)
-
-	resp, err := client.httpClient.Do(req)
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("read GitHub API response (DELETE %s): %w", path, err)
+		return RemoteBranchDeleteResult{}, err
 	}
 	res := RemoteBranchDeleteResult{Owner: strings.TrimSpace(owner), Repo: strings.TrimSpace(repo), Branch: normBranch}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -172,8 +142,5 @@ func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, bran
 		res.AlreadyDeleted = true
 		return res, nil
 	}
-	if msg == "" {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d", path, resp.StatusCode)
-	}
-	return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d: %s", path, resp.StatusCode, msg)
+	return RemoteBranchDeleteResult{}, formatGHHTTPError(http.MethodDelete, path, resp.StatusCode, respBytes)
 }

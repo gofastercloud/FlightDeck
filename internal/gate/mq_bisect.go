@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"fmt"
+
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
@@ -37,19 +38,14 @@ type BisectResult struct {
 
 // BisectBatch implements RFC-001 Section 3.4 flaky-guarded binary-bisect isolation.
 func BisectBatch(ctx context.Context, baseOID string, batch []MQItem, opts BisectOptions) (BisectResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	res := BisectResult{BaseOID: baseOID}
+	ctx, res := ctxOrBg(ctx), BisectResult{BaseOID: baseOID}
 	if len(batch) == 0 {
 		return res, nil
 	}
 	if opts.Verify == nil || opts.Land == nil || opts.Eject == nil || opts.Requeue == nil {
 		return res, fmt.Errorf("bisect: verify, land, eject, and requeue callbacks are required")
 	}
-	if opts.FlakyRetries < 0 {
-		opts.FlakyRetries = 0
-	}
+	opts.FlakyRetries = max(opts.FlakyRetries, 0)
 	return res, bisectVerifyAndResolve(ctx, batch, opts, &res)
 }
 
@@ -104,7 +100,6 @@ func bisectFailed(ctx context.Context, batch []MQItem, failureSummary string, op
 			return err
 		}
 	}
-
 	mid := len(batch) / 2
 	left, right, splitBase := batch[:mid], batch[mid:], res.BaseOID
 	leftPass, leftSummary, leftFlaky, err := verifyWithFlakyGuard(ctx, splitBase, left, opts)
@@ -129,17 +124,14 @@ func bisectFailed(ctx context.Context, batch []MQItem, failureSummary string, op
 		return nil
 	}
 	if leftPass {
-		// Either right failed, or both passed independently (pairwise semantic conflict): land left first.
 		if err := bisectLand(ctx, left, opts, res); err != nil {
 			return err
 		}
 		if rightPass {
 			return bisectVerifyAndResolve(ctx, right, opts, res)
 		}
-	} else {
-		if err := bisectFailed(ctx, left, leftSummary, opts, res); err != nil {
-			return err
-		}
+	} else if err := bisectFailed(ctx, left, leftSummary, opts, res); err != nil {
+		return err
 	}
 	if res.BaseOID != splitBase {
 		return bisectVerifyAndResolve(ctx, right, opts, res)

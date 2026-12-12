@@ -14,12 +14,12 @@ import (
 var RexLuaModule string
 
 // RexLuaModuleFileName is the canonical file name installed into the Rex config directory.
-const RexLuaModuleFileName = "bordersquirrel.lua"
+const (
+	RexLuaModuleFileName     = "bordersquirrel.lua"
+	legacyRexLuaShimFileName = "flightdeck.lua"
+)
 
-const legacyRexLuaShimFileName = "flightdeck.lua"
-
-// RexConfigDir returns the Rex configuration directory (<xdgConfigHome>/rex
-// when xdgConfigHome is non-empty, otherwise <home>/.config/rex).
+// RexConfigDir returns the Rex configuration directory (<xdgConfigHome>/rex or <home>/.config/rex).
 func RexConfigDir(home, xdgConfigHome string) string {
 	if trimmed := strings.TrimSpace(xdgConfigHome); trimmed != "" {
 		return filepath.Join(trimmed, "rex")
@@ -27,21 +27,15 @@ func RexConfigDir(home, xdgConfigHome string) string {
 	return filepath.Join(home, ".config", "rex")
 }
 
-func writeAtomicRexLuaFile(dst, content string) error {
-	return WriteFileAtomic(dst, []byte(content), 0o644)
-}
-
-// InstallRexLuaModule atomically writes bordersquirrel.lua into the Rex config
-// directory and removes any stale legacy flightdeck.lua shim so users can
-// opt in with require("bordersquirrel") in init.lua. It never creates or
-// modifies init.lua.
+// InstallRexLuaModule atomically writes bordersquirrel.lua into the Rex config directory
+// and removes any stale legacy flightdeck.lua shim.
 func InstallRexLuaModule(home, xdgConfigHome string) (string, error) {
 	dir := RexConfigDir(home, xdgConfigHome)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("create rex config dir %s: %w", dir, err)
 	}
 	dst := filepath.Join(dir, RexLuaModuleFileName)
-	if err := writeAtomicRexLuaFile(dst, RexLuaModule); err != nil {
+	if err := WriteFileAtomic(dst, []byte(RexLuaModule), 0o644); err != nil {
 		return "", err
 	}
 	legacyDst := filepath.Join(dir, legacyRexLuaShimFileName)

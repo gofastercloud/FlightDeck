@@ -18,10 +18,10 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/gate/critic.go:1121-1142
-      - internal/gate/critic.go:618-658
+      - internal/gate/critic.go:526-676
+      - internal/gate/critic.go:428-458
     description: >
-      Agents and RunCritic (internal/gate/critic.go:1121-1142) ingest untrusted
+      Agents and RunCritic (internal/gate/critic.go:526-676) ingest untrusted
       repository files, PR diffs, and issue comments. Adversarial instructions
       embedded in diffs or comments can attempt to hijack the agent's objective
       or trick it into issuing out-of-scope tool calls.
@@ -30,7 +30,7 @@ threats:
       (internal/policy/policy.go:34-60) in-process via PreToolUse hooks and
       auto-deny out-of-scope actions without forwarding to a human. Run Critics
       in read-only plan mode with disallowed write tools
-      (internal/gate/critic.go:618-658).
+      (internal/gate/critic.go:428-458).
     residual_risk: Medium
 
   - id: TM-ACP-004
@@ -114,9 +114,9 @@ threats:
       - AML.T0051.000
     anchors:
       - internal/session/down.go:135-155
-      - internal/session/down.go:410-442
+      - internal/session/down.go:310-335
       - internal/fleet/fleet_wake.go:64-85
-      - internal/bsq/config.go:1277-1290
+      - internal/bsq/config.go:835-845
       - internal/fleet/fleet.go:630-645
     description: >
       Session shutdown (bsq down) and event-driven fleet wake debounce derive
@@ -125,10 +125,10 @@ threats:
       silently swallowing local EPERM/EACCES sandbox failures as offline or empty
       could bypass active-worker shutdown guards.
     mitigation: >
-      validateDownSessionName (internal/session/down.go:410-419) and
+      validateDownSessionName (internal/session/down.go:310-318) and
       fleetWakeDebouncePath (internal/fleet/fleet_wake.go:64-85) reject path
       separators and dot-segments before resolving state files. IsPermissionError
-      (internal/bsq/config.go:1277-1290), FleetReport.LocalError
+      (internal/bsq/config.go:835-845), FleetReport.LocalError
       (internal/fleet/fleet.go:630-645), and RunDown (internal/session/down.go:135-155)
       surface local EPERM/EACCES failures explicitly (fail-closed) rather than
       reporting an offline or empty fleet.

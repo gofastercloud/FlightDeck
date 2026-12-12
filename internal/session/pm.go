@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"io"
 	"os"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // DerivePMSessionName computes BS-PM-<project> when explicit is empty.
@@ -20,17 +21,7 @@ func DerivePMSessionName(explicit, project string) string {
 	if s := strings.TrimSpace(explicit); s != "" {
 		return s
 	}
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(project) {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
-			b.WriteRune(r)
-		}
-	}
-	name := b.String()
-	if name == "" {
-		name = "workspace"
-	}
-	return bsq.PMSessionName(name)
+	return bsq.PMSessionName(sanitiseIdentifier(strings.TrimSpace(project), "workspace"))
 }
 
 // CheckSinglePMGuardrail ensures at most one active PM session exists for
@@ -50,65 +41,22 @@ func CheckSinglePMGuardrail(project string, force bool, opts fleet.FleetOptions,
 			return fmt.Errorf("project %q already has an active PM session %q on host %q", project, s.Session, s.Host)
 		}
 	}
-
 	if len(report.UnreachableHosts) > 0 {
 		_, _ = fmt.Fprintf(warn, "WARNING: could not verify single-PM uniqueness for project %q on unreachable host(s):\n", project)
 		for _, u := range report.UnreachableHosts {
 			_, _ = fmt.Fprintf(warn, "  - %s: %s\n", u.Host, u.Error)
 		}
 		if !force {
-			return fmt.Errorf(
-				"cannot verify single-PM uniqueness for project %q: %d host(s) unreachable (pass --force to override)",
-				project, len(report.UnreachableHosts),
-			)
+			return fmt.Errorf("cannot verify single-PM uniqueness for project %q: %d host(s) unreachable (pass --force to override)", project, len(report.UnreachableHosts))
 		}
 	}
-
 	return nil
 }
 
 // BuildPMSessionCreateRequest constructs the atomic `session.create` JSON
-// payload for the 4-pane Pure PM workspace:
-//
-//	Left  (45%): orchestrator (PM agent, BSQ_ROLE=pm, zero coding agents)
-//	Right (55%): fleet (55%, bsq fleet dash --project <X>) / bottom-right (45%) split 50/50 horizontally into prs | issues
+// payload for the 4-pane Pure PM workspace.
 func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosModel, pmRulesPath string, backend bsq.Backend) RexSessionCreateRequest {
-	orchEnv := map[string]string{
-		"BSQ_BACKEND":   string(backend),
-		"BSQ_SESSION":   session,
-		"BSQ_ROLE":      "pm",
-		"BSQ_COS_MODEL": cosModel,
-	}
-	setNonEmpty(orchEnv, "BSQ_PROJECT", opts.Project)
-	setNonEmpty(orchEnv, "BLINKT_ADDR", opts.BlinktAddr)
-	if opts.YOLO {
-		orchEnv["BSQ_YOLO"] = "1"
-	}
-
-	orchCmd := buildOrchestratorCmd(backend, true, cosModel, pmRulesPath, opts.YOLO)
-	fleetCmd := []string{selfBin, "fleet", "dash", "--project", opts.Project}
-	prsCmd := appendRepoFlags([]string{selfBin, "prs", "--project", opts.Project}, opts.Repos)
-	issuesCmd := appendRepoFlags([]string{selfBin, "issues", "--project", opts.Project, "--all-repos"}, opts.Repos)
-
-	paneEnv := func(extra ...string) map[string]string {
-		m := map[string]string{"BSQ_PROJECT": opts.Project, "BSQ_ROLE": "pm"}
-		if opts.YOLO {
-			m["BSQ_YOLO"] = "1"
-		}
-		for i := 0; i+1 < len(extra); i += 2 {
-			m[extra[i]] = extra[i+1]
-		}
-		return m
-	}
-
-	layoutSpec := resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, DefaultPMLayout(), func(c ResolvedLayoutConfig) LayoutNode { return c.PM })
-	blocks := map[string]bsq.RexBlockSpec{
-		"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
-		"fleet":        terminalBlock("fleet", absDir, fleetCmd, paneEnv("BSQ_BACKEND", string(backend))),
-		"prs":          terminalBlock("prs", absDir, prsCmd, paneEnv()),
-		"issues":       terminalBlock("issues", absDir, issuesCmd, paneEnv()),
-	}
-	return buildRexSessionCreateRequest(session, layoutSpec, DefaultPMLayout(), blocks)
+	return buildWorkspaceCreateRequest(opts, session, absDir, selfBin, cosModel, "", "", pmRulesPath, backend, "", true)
 }
 
 const pmRulesMarkdown = `---
@@ -176,23 +124,17 @@ func DefaultRepoVisibilityFetcher(workdir string) RepoVisibilityFetcher {
 			ctx = context.Background()
 		}
 		if cfg, ok, err := gh.ResolveGHAppConfig(workdir, nil); err == nil && ok {
-			owner, name, splitErr := bsq.SplitOwnerRepo(repo)
-			if splitErr == nil {
-				ts := gh.NewGHAppTokenSource(cfg)
-				client := gh.NewGHClient(cfg.APIBaseURL, ts.For("pm", name), cfg.HTTPClient)
+			if owner, name, splitErr := bsq.SplitOwnerRepo(repo); splitErr == nil {
+				client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("pm", name), cfg.HTTPClient)
 				var meta struct {
 					Private bool `json:"private"`
 				}
-				if apiErr := client.DoJSON(ctx, "GET", fmt.Sprintf("/repos/%s/%s", owner, name), nil, &meta); apiErr == nil {
+				if client.DoJSON(ctx, "GET", fmt.Sprintf("/repos/%s/%s", owner, name), nil, &meta) == nil {
 					return meta.Private, nil
 				}
 			}
 		}
-		out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{
-			Workdir: workdir,
-			Role:    "pm",
-			Repos:   []string{repo},
-		}, "repo", "view", repo, "--json", "isPrivate")
+		out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "pm", Repos: []string{repo}}, "repo", "view", repo, "--json", "isPrivate")
 		if err != nil {
 			return false, err
 		}
@@ -207,8 +149,7 @@ func DefaultRepoVisibilityFetcher(workdir string) RepoVisibilityFetcher {
 }
 
 // CheckMixedRepoVisibility checks each repository's visibility and detects whether
-// a project mixes public and private repositories. Errors for individual repos
-// are recorded in UnknownRepos so offline/unauthenticated environments degrade gracefully.
+// a project mixes public and private repositories.
 func CheckMixedRepoVisibility(ctx context.Context, repos []string, fetcher RepoVisibilityFetcher) MixedVisibilityReport {
 	if ctx == nil {
 		var cancel context.CancelFunc
@@ -226,9 +167,7 @@ func CheckMixedRepoVisibility(ctx context.Context, repos []string, fetcher RepoV
 		isPrivate, err := fetcher(ctx, repo)
 		if err != nil {
 			report.UnknownRepos = append(report.UnknownRepos, repo)
-			continue
-		}
-		if isPrivate {
+		} else if isPrivate {
 			report.PrivateRepos = append(report.PrivateRepos, repo)
 		} else {
 			report.PublicRepos = append(report.PublicRepos, repo)
@@ -249,11 +188,8 @@ func FormatMixedVisibilityWarning(project string, report MixedVisibilityReport) 
 		scope = fmt.Sprintf("project %q", p)
 	}
 	return fmt.Sprintf(
-		"PRIVACY GUARDRAIL (%s mixes public and private repositories): "+
-			"public=[%s], private=[%s]. "+
+		"PRIVACY GUARDRAIL (%s mixes public and private repositories): public=[%s], private=[%s]. "+
 			"Per-Repo Issue Sovereignty: NEVER store private-repo roadmap items, private architecture details, or personal hostnames/paths in a public repository's issues or milestones; always file each repo's issues in its own owning repository (`gh issue ... -R <owner>/<repo>`).",
-		scope,
-		strings.Join(report.PublicRepos, ", "),
-		strings.Join(report.PrivateRepos, ", "),
+		scope, strings.Join(report.PublicRepos, ", "), strings.Join(report.PrivateRepos, ", "),
 	)
 }

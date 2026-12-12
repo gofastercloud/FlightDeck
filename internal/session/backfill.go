@@ -4,31 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 )
 
 // BackfillOptions configures declarative Acorn governance document backfilling.
 type BackfillOptions struct {
-	Acorn       string
-	Workdir     string
-	Project     string
-	OrgPackDir  string
-	HomeDir     string
-	WorkerModel string
-	CriticModel string
-	Session     string
-	DryRun      bool
-	JSON        bool
-	Getenv      func(string) string
-	DispatchFn  func(session, workdir, instruction string) error
+	Acorn, Workdir, Project, OrgPackDir, HomeDir string
+	WorkerModel, CriticModel, Session            string
+	DryRun, JSON                                 bool
+	Getenv                                       func(string) string
+	DispatchFn                                   func(session, workdir, instruction string) error
 }
 
 // BackfillPlan holds the resolved declarative backfill specification and rendered instruction.
@@ -49,18 +41,11 @@ type BackfillPlan struct {
 
 // BuildBackfillPlan resolves the active Acorn cartridge and renders a Markdown backfill instruction.
 func BuildBackfillPlan(opts BackfillOptions) (BackfillPlan, error) {
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
-	absDir, err := filepath.Abs(workdir)
+	absDir, err := filepath.Abs(defaultStr(opts.Workdir, "."))
 	if err != nil {
 		return BackfillPlan{}, fmt.Errorf("resolve workdir: %w", err)
 	}
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
+	getenv := bsq.ResolveGetenv(opts.Getenv)
 	acornName := strings.TrimSpace(bsq.ResolveAcorn(strings.TrimSpace(opts.Acorn), absDir, getenv))
 	if acornName == "" {
 		return BackfillPlan{}, errors.New("bsq backfill requires an active acorn (--acorn <name> or BSQ_ACORN)")
@@ -75,17 +60,17 @@ func BuildBackfillPlan(opts BackfillOptions) (BackfillPlan, error) {
 		return BackfillPlan{}, err
 	}
 	if ac.Manifest.Backfill == nil {
+		var supported []string
 		if summaries, listErr := acorn.List(loadOpts); listErr == nil {
-			var supported []string
 			for _, s := range summaries {
 				if loaded, err := acorn.Load(s.Name, loadOpts); err == nil && loaded != nil && loaded.Manifest.Backfill != nil {
 					supported = append(supported, s.Name)
 				}
 			}
-			if len(supported) > 0 {
-				sort.Strings(supported)
-				return BackfillPlan{}, fmt.Errorf("acorn %q does not define a declarative backfill spec (supported acorns: %s)", ac.Manifest.Name, strings.Join(supported, ", "))
-			}
+		}
+		if len(supported) > 0 {
+			sort.Strings(supported)
+			return BackfillPlan{}, fmt.Errorf("acorn %q does not define a declarative backfill spec (supported acorns: %s)", ac.Manifest.Name, strings.Join(supported, ", "))
 		}
 		return BackfillPlan{}, fmt.Errorf("acorn %q does not define a declarative backfill spec", ac.Manifest.Name)
 	}
@@ -96,16 +81,11 @@ func BuildBackfillPlan(opts BackfillOptions) (BackfillPlan, error) {
 		Workdir: absDir, Project: opts.Project, HomeDir: opts.HomeDir, Acorn: ac, Getenv: getenv,
 	})
 	plan := BackfillPlan{
-		Acorn:       ac.Manifest.Name,
-		Workdir:     absDir,
-		Description: strings.TrimSpace(spec.Description),
-		WorkerModel: models.Worker,
-		CriticModel: models.Critic,
-		Artifacts:   append([]string(nil), spec.Artifacts...),
-		Inputs:      append([]string(nil), spec.Inputs...),
-		Provenance:  append([]string(nil), spec.Provenance...),
-		Guardrails:  append([]string(nil), spec.Guardrails...),
-		Prompt:      strings.TrimSpace(spec.Prompt),
+		Acorn: ac.Manifest.Name, Workdir: absDir, Description: strings.TrimSpace(spec.Description),
+		WorkerModel: models.Worker, CriticModel: models.Critic,
+		Artifacts: append([]string(nil), spec.Artifacts...), Inputs: append([]string(nil), spec.Inputs...),
+		Provenance: append([]string(nil), spec.Provenance...), Guardrails: append([]string(nil), spec.Guardrails...),
+		Prompt: strings.TrimSpace(spec.Prompt),
 	}
 	plan.Instruction = renderBackfillInstruction(plan)
 	return plan, nil
@@ -164,11 +144,8 @@ func renderBackfillInstruction(plan BackfillPlan) string {
 		heading string
 		items   []string
 	}{
-		{"Target Models", modelLines},
-		{"Target Artefacts", plan.Artifacts},
-		{"Inputs", plan.Inputs},
-		{"Mandatory Provenance", plan.Provenance},
-		{"Guardrails", plan.Guardrails},
+		{"Target Models", modelLines}, {"Target Artefacts", plan.Artifacts},
+		{"Inputs", plan.Inputs}, {"Mandatory Provenance", plan.Provenance}, {"Guardrails", plan.Guardrails},
 	} {
 		if len(sec.items) == 0 {
 			continue

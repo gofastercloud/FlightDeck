@@ -2,18 +2,20 @@ package report
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
@@ -54,11 +56,7 @@ func collectRemoteRetroWithClient(client *fleet.RexRemoteClient, host, session, 
 }
 
 func buildRemoteRetroCommand(workdir, backend string, last int, jsonl bool) string {
-	formatFlag := "--json"
-	if jsonl {
-		formatFlag = "--jsonl"
-	}
-	parts := []string{"bsq", "retro", "--last", strconv.Itoa(last), formatFlag}
+	parts := []string{"bsq", "retro", "--last", strconv.Itoa(last), cmp.Or(whenStr(jsonl, "--jsonl"), "--json")}
 	if strings.TrimSpace(workdir) != "" {
 		parts = append(parts, "--cwd", bsq.ShellQuotePosix(workdir))
 	} else {
@@ -76,8 +74,9 @@ func isUnsupportedJSONLFlagError(err error) bool {
 		return false
 	}
 	lower := strings.ToLower(string(cmdErr.Stderr))
-	return strings.Contains(lower, "jsonl") || strings.Contains(lower, "unknown flag") ||
-		strings.Contains(lower, "not defined") || strings.Contains(lower, "unrecognized")
+	return slices.ContainsFunc([]string{"jsonl", "unknown flag", "not defined", "unrecognized"}, func(s string) bool {
+		return strings.Contains(lower, s)
+	})
 }
 
 type retroStreamRecord struct {
@@ -88,17 +87,14 @@ type retroStreamRecord struct {
 	Swarm       *RetroSwarm `json:"swarm,omitempty"`
 }
 
-// FormatRetroJSONL encodes report as streaming JSON Lines (one summary record
-// followed by one record per swarm).
+// FormatRetroJSONL encodes report as streaming JSON Lines.
 func FormatRetroJSONL(report RetroReport, w io.Writer) error {
 	if w == nil {
 		return errors.New("output writer is required")
 	}
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(retroStreamRecord{
-		Type: "summary", GeneratedAt: report.GeneratedAt, Backend: report.Backend, Workdir: report.Workdir,
-	}); err != nil {
+	if err := enc.Encode(retroStreamRecord{Type: "summary", GeneratedAt: report.GeneratedAt, Backend: report.Backend, Workdir: report.Workdir}); err != nil {
 		return fmt.Errorf("encode retro summary line: %w", err)
 	}
 	for i := range report.Swarms {
@@ -110,8 +106,7 @@ func FormatRetroJSONL(report RetroReport, w io.Writer) error {
 	return nil
 }
 
-// ParseRetroStream parses either a streaming JSONL retro payload or a
-// backwards-compatible single-JSON RetroReport payload.
+// ParseRetroStream parses either a streaming JSONL retro payload or a single-JSON RetroReport payload.
 func ParseRetroStream(r io.Reader) (RetroReport, error) {
 	if r == nil {
 		return RetroReport{}, errors.New("input reader is required")
@@ -125,7 +120,7 @@ func ParseRetroStream(r io.Reader) (RetroReport, error) {
 		return RetroReport{}, errors.New("empty retro stream")
 	}
 	var lines []string
-	for _, l := range strings.Split(string(trimmed), "\n") {
+	for l := range strings.SplitSeq(string(trimmed), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			lines = append(lines, l)
 		}
@@ -147,15 +142,9 @@ func ParseRetroStream(r io.Reader) (RetroReport, error) {
 		}
 		switch rec.Type {
 		case "summary":
-			if !rec.GeneratedAt.IsZero() {
-				report.GeneratedAt = rec.GeneratedAt
-			}
-			if rec.Backend != "" {
-				report.Backend = rec.Backend
-			}
-			if rec.Workdir != "" {
-				report.Workdir = rec.Workdir
-			}
+			report.GeneratedAt = firstNonZeroTime(rec.GeneratedAt, report.GeneratedAt)
+			report.Backend = cmp.Or(rec.Backend, report.Backend)
+			report.Workdir = cmp.Or(rec.Workdir, report.Workdir)
 		case "swarm":
 			if rec.Swarm != nil {
 				report.Swarms = append(report.Swarms, *rec.Swarm)
@@ -180,15 +169,12 @@ func ParseRetroStream(r io.Reader) (RetroReport, error) {
 
 // FleetRetroOptions configures CollectFleetRetro.
 type FleetRetroOptions struct {
-	Project      string
-	Last         int
-	LocalOnly    bool
-	Runner       fleet.FleetRunner
-	RetroRunner  FleetRetroRunner
-	RemoteClient *fleet.RexRemoteClient
-	StateDir     string
-	BrainDir     string
-	ClaudeDir    string
+	Project, StateDir, BrainDir, ClaudeDir string
+	Last                                   int
+	LocalOnly                              bool
+	Runner                                 fleet.FleetRunner
+	RetroRunner                            FleetRetroRunner
+	RemoteClient                           *fleet.RexRemoteClient
 }
 
 // FleetRetroSession captures aggregated retro telemetry for one project session.
@@ -243,10 +229,7 @@ type FleetRetroReport struct {
 	UnreachableHosts []fleet.UnreachableHost `json:"unreachable_hosts,omitempty"`
 }
 
-// CollectFleetRetro discovers all sessions in opts.Project across local and
-// reachable remote Rex hosts, collects workspace-scoped retro telemetry for
-// each CoS session (keeping Pure PM rows isolated), aggregates Fleet Board
-// communication counts, and computes cross-project rollups.
+// CollectFleetRetro discovers all sessions in opts.Project and computes cross-project rollups.
 func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	project := strings.TrimSpace(opts.Project)
 	if project == "" {
@@ -259,12 +242,11 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	if last <= 0 {
 		last = int(bsq.ResolveInt64Config(0, "", bsq.EnvRetroLast, bsq.DefaultRetroLast, nil))
 	}
-	runner := opts.Runner
 	retroRunner := opts.RetroRunner
 	if retroRunner == nil {
 		if opts.RemoteClient != nil {
 			retroRunner = &remoteRetroRunner{client: opts.RemoteClient}
-		} else if rr, ok := runner.(FleetRetroRunner); ok {
+		} else if rr, ok := opts.Runner.(FleetRetroRunner); ok {
 			retroRunner = rr
 		} else {
 			retroRunner = &remoteRetroRunner{}
@@ -273,7 +255,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	brainDir := bsq.FirstNonEmpty(opts.BrainDir, telemetry.DefaultBrainDir())
 	claudeDir := bsq.FirstNonEmpty(opts.ClaudeDir, telemetry.DefaultClaudeDir())
 	fleetReport := fleet.DiscoverFleet(fleet.FleetOptions{
-		Project: project, LocalOnly: opts.LocalOnly, Runner: runner,
+		Project: project, LocalOnly: opts.LocalOnly, Runner: opts.Runner,
 		StateDir: opts.StateDir, BrainDir: brainDir, ClaudeDir: claudeDir,
 	})
 	report := FleetRetroReport{
@@ -283,47 +265,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	var totalIn, totalCache int64
 	rollupFlags := make(map[string]struct{})
 	for _, fs := range fleetReport.Sessions {
-		entry := FleetRetroSession{
-			Host: fs.Host, Session: fs.Session, Role: fs.Role, Backend: fs.Backend,
-			Workspace: fs.Workspace, Swarms: []RetroSwarm{},
-		}
-		if strings.EqualFold(fs.Role, "pm") {
-			entry.Flags = collectPMRoleFlags(fs, brainDir, last, retroRunner)
-		} else if swarms, err := collectSessionSwarms(fs, brainDir, claudeDir, last, retroRunner); err != nil {
-			entry.Error = err.Error()
-		} else if len(swarms) > 0 {
-			entry.Swarms = swarms
-		}
-		var sessIn, sessCache int64
-		sessFlags, roInherit := make(map[string]struct{}), make(map[string]struct{})
-		for _, fl := range entry.Flags {
-			sessFlags[fl] = struct{}{}
-		}
-		for _, sw := range entry.Swarms {
-			for _, ag := range sw.Agents {
-				entry.Tools += ag.Tools
-				entry.Errors += ag.Errors
-				entry.Compactions += ag.Compactions
-				sessIn += ag.InputTokens
-				sessCache += ag.CacheReadTokens
-				if (strings.EqualFold(ag.Role, "cto") || bsq.IsCTOName(ag.Name)) && ag.PeakContext > entry.PeakCTOCtx {
-					entry.PeakCTOCtx = ag.PeakContext
-				}
-				for _, fl := range ag.Flags {
-					sessFlags[fl] = struct{}{}
-				}
-				if isReadOnlyInheritAgent(ag) && ag.Name != "" {
-					roInherit[ag.Name] = struct{}{}
-				}
-			}
-		}
-		entry.SwarmCount = len(entry.Swarms)
-		entry.CachePct = int(telemetry.CacheHitPct(sessIn, sessCache))
-		entry.Flags = sortedSetKeys(sessFlags)
-		for _, fl := range entry.Flags {
-			rollupFlags[fl] = struct{}{}
-		}
-		entry.ReadOnlyInherit = sortedSetKeys(roInherit)
+		entry, sessIn, sessCache := collectFleetRetroSession(fs, brainDir, claudeDir, last, retroRunner, rollupFlags)
 		totalIn += sessIn
 		totalCache += sessCache
 		report.Rollup.TotalSwarms += entry.SwarmCount
@@ -335,9 +277,61 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	}
 	report.Rollup.TotalSessions = len(report.Sessions)
 	report.Rollup.CachePct = int(telemetry.CacheHitPct(totalIn, totalCache))
-	report.Rollup.Flags = sortedSetKeys(rollupFlags)
+	if len(rollupFlags) > 0 {
+		report.Rollup.Flags = slices.Sorted(maps.Keys(rollupFlags))
+	}
 	report.Board = collectFleetBoardTelemetry(project)
 	return report, nil
+}
+
+func collectFleetRetroSession(
+	fs fleet.FleetSession, brainDir, claudeDir string, last int, retroRunner FleetRetroRunner, rollupFlags map[string]struct{},
+) (FleetRetroSession, int64, int64) {
+	entry := FleetRetroSession{
+		Host: fs.Host, Session: fs.Session, Role: fs.Role, Backend: fs.Backend,
+		Workspace: fs.Workspace, Swarms: []RetroSwarm{},
+	}
+	if strings.EqualFold(fs.Role, "pm") {
+		entry.Flags = collectPMRoleFlags(fs, brainDir, last, retroRunner)
+	} else if swarms, err := collectSessionSwarms(fs, brainDir, claudeDir, last, retroRunner); err != nil {
+		entry.Error = err.Error()
+	} else if len(swarms) > 0 {
+		entry.Swarms = swarms
+	}
+	var sessIn, sessCache int64
+	sessFlags, roInherit := make(map[string]struct{}), make(map[string]struct{})
+	for _, fl := range entry.Flags {
+		sessFlags[fl] = struct{}{}
+	}
+	for _, sw := range entry.Swarms {
+		for _, ag := range sw.Agents {
+			entry.Tools += ag.Tools
+			entry.Errors += ag.Errors
+			entry.Compactions += ag.Compactions
+			sessIn += ag.InputTokens
+			sessCache += ag.CacheReadTokens
+			if (strings.EqualFold(ag.Role, "cto") || bsq.IsCTOName(ag.Name)) && ag.PeakContext > entry.PeakCTOCtx {
+				entry.PeakCTOCtx = ag.PeakContext
+			}
+			for _, fl := range ag.Flags {
+				sessFlags[fl] = struct{}{}
+			}
+			if ((ag.Role == "worker" && strings.EqualFold(ag.WorkspaceMode, "inherit") && ag.RepoEdits == 0) ||
+				slices.Contains(ag.InfoFlags, "inherit(ro)")) && ag.Name != "" {
+				roInherit[ag.Name] = struct{}{}
+			}
+		}
+	}
+	entry.SwarmCount = len(entry.Swarms)
+	entry.CachePct = int(telemetry.CacheHitPct(sessIn, sessCache))
+	if len(sessFlags) > 0 {
+		entry.Flags = slices.Sorted(maps.Keys(sessFlags))
+		maps.Copy(rollupFlags, sessFlags)
+	}
+	if len(roInherit) > 0 {
+		entry.ReadOnlyInherit = slices.Sorted(maps.Keys(roInherit))
+	}
+	return entry, sessIn, sessCache
 }
 
 func collectPMRoleFlags(fs fleet.FleetSession, brainDir string, last int, retroRunner FleetRetroRunner) []string {
@@ -350,15 +344,15 @@ func collectPMRoleFlags(fs fleet.FleetSession, brainDir string, last int, retroR
 	var swarms []RetroSwarm
 	var err error
 	if fs.Host == "local" {
-		swarms, err = CollectRetroWithOptions(brainDir, RetroOptions{
-			Last: last, All: true, Session: fs.Session, Role: "pm", StrictSession: true,
-		})
+		swarms, err = CollectRetroWithOptions(brainDir, RetroOptions{Last: last, All: true, Session: fs.Session, Role: "pm", StrictSession: true})
 	} else {
 		var remote RetroReport
 		remote, err = retroRunner.CollectRemoteRetro(fs.Host, fs.Session, "", fs.Backend, last)
 		swarms = remote.Swarms
 	}
-	if err == nil && hasPMWorkers(swarms) {
+	if err == nil && slices.ContainsFunc(swarms, func(sw RetroSwarm) bool {
+		return slices.ContainsFunc(sw.Agents, func(ag RetroAgent) bool { return ag.Role != "chief" })
+	}) {
 		return []string{"pm-spawned-workers"}
 	}
 	return nil
@@ -377,18 +371,6 @@ func collectSessionSwarms(fs fleet.FleetSession, brainDir, claudeDir string, las
 		return CollectRetroClaudeWithOptions(claudeDir, retroOpts)
 	}
 	return CollectRetroWithOptions(brainDir, retroOpts)
-}
-
-func sortedSetKeys(m map[string]struct{}) []string {
-	if len(m) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func collectFleetBoardTelemetry(project string) FleetBoardTelemetry {
@@ -425,12 +407,6 @@ func RenderFleetRetro(report FleetRetroReport) string {
 	return RenderFleetRetroWithOptions(report, FleetRetroRenderOptions{})
 }
 
-func appendFleetSection(b *strings.Builder, heading string, lines []string) {
-	if len(lines) > 0 {
-		fmt.Fprintf(b, "\n### %s\n\n%s\n", heading, strings.Join(lines, "\n"))
-	}
-}
-
 // RenderFleetRetroWithOptions formats a FleetRetroReport as a concise Markdown executive summary.
 func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderOptions) string {
 	var b strings.Builder
@@ -443,21 +419,20 @@ func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderO
 	if len(report.Sessions) == 0 {
 		b.WriteString("_No sessions discovered for this project._\n\n")
 	} else {
-		b.WriteString("| Session | Host | Role | Swarms | Tools | Errors | Cache % | Peak CTO ctx | Compactions | Flags |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
+		rows := make([]string, 0, len(report.Sessions))
 		for _, s := range report.Sessions {
 			flags := append([]string(nil), s.Flags...)
 			if s.Error != "" {
 				flags = append(flags, "error")
 			}
-			flagsStr := "-"
-			if len(flags) > 0 {
-				flagsStr = strings.Join(flags, ", ")
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %d | %d | %d | %d%% | %s | %d | %s |\n",
+			rows = append(rows, fmt.Sprintf("| %s | %s | %s | %d | %d | %d | %d%% | %s | %d | %s |",
 				s.Session, s.Host, s.Role, s.SwarmCount, s.Tools, s.Errors, s.CachePct,
-				formatRetroTokens(s.PeakCTOCtx), s.Compactions, flagsStr)
+				formatRetroTokens(s.PeakCTOCtx), s.Compactions, cmp.Or(strings.Join(flags, ", "), "-")))
 		}
-		b.WriteString("\n")
+		writeMarkdownTable(&b, "",
+			"| Session | Host | Role | Swarms | Tools | Errors | Cache % | Peak CTO ctx | Compactions | Flags |\n| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+			rows)
+		b.WriteByte('\n')
 	}
 
 	fmt.Fprintf(&b, "### Fleet Board Telemetry\n\nTotal: %d msgs | PM dispatches: %d | [done]: %d | [status]: %d | [blocked]/[escalate]: %d | Unread (PM): %d\n",
@@ -479,31 +454,17 @@ func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderO
 	for _, h := range report.UnreachableHosts {
 		unreachable = append(unreachable, fmt.Sprintf("- `%s`: %s", h.Host, h.Error))
 	}
-	appendFleetSection(&b, "Notable Anomalies & Role-Adherence Flags", anomalies)
-	appendFleetSection(&b, "Read-Only Inherited Workers (Informational)", roLines)
-	appendFleetSection(&b, "Unreachable Hosts", unreachable)
+	for _, sec := range []struct {
+		heading string
+		lines   []string
+	}{
+		{"Notable Anomalies & Role-Adherence Flags", anomalies},
+		{"Read-Only Inherited Workers (Informational)", roLines},
+		{"Unreachable Hosts", unreachable},
+	} {
+		if len(sec.lines) > 0 {
+			fmt.Fprintf(&b, "\n### %s\n\n%s\n", sec.heading, strings.Join(sec.lines, "\n"))
+		}
+	}
 	return b.String()
-}
-
-func isReadOnlyInheritAgent(ag RetroAgent) bool {
-	if ag.Role == "worker" && strings.EqualFold(ag.WorkspaceMode, "inherit") && ag.RepoEdits == 0 {
-		return true
-	}
-	for _, fl := range ag.InfoFlags {
-		if fl == "inherit(ro)" {
-			return true
-		}
-	}
-	return false
-}
-
-func hasPMWorkers(swarms []RetroSwarm) bool {
-	for _, sw := range swarms {
-		for _, ag := range sw.Agents {
-			if ag.Role != "chief" {
-				return true
-			}
-		}
-	}
-	return false
 }

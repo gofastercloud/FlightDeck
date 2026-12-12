@@ -2,33 +2,27 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
-// RexAPIRunner invokes a Rex server API method with a JSON payload and returns
-// the raw JSON response.
+// RexAPIRunner invokes a Rex server API method with a JSON payload and returns the raw JSON response.
 type RexAPIRunner func(session, method string, payload []byte) ([]byte, error)
 
-const (
-	// RexTerminalFlavor is the Rex block flavor for terminal panes.
-	RexTerminalFlavor = "com.superlogical.terminal.shell"
-	rexTerminalFlavor = RexTerminalFlavor
-)
+// RexTerminalFlavor is the Rex block flavor for terminal panes.
+const RexTerminalFlavor = "com.superlogical.terminal.shell"
 
 // RexExitOptions configures pane exit behaviour for a Rex terminal block.
 type RexExitOptions struct {
 	OnCompletion bool `json:"on_completion"`
 }
 
-// RexTerminalOptions configures working directory, environment, command, and
-// exit behaviour for a Rex terminal block.
+// RexTerminalOptions configures working directory, environment, command, and exit behaviour.
 type RexTerminalOptions struct {
 	Cwd     string            `json:"cwd,omitempty"`
 	Command []string          `json:"command,omitempty"`
@@ -120,16 +114,6 @@ type RexCloseLayerRequest struct {
 	LayerID   string `json:"layer_id"`
 }
 
-// Unexported type aliases kept for internal callers and tests.
-type (
-	rexViewResponse         = RexViewResponse
-	rexReviewLayer          = RexReviewLayer
-	rexNewLayerRequest      = RexNewLayerRequest
-	rexNewLayerResponse     = RexNewLayerResponse
-	rexSetLayerStateRequest = RexSetLayerStateRequest
-	rexCloseLayerRequest    = RexCloseLayerRequest
-)
-
 // DefaultRexAPIRunner executes `rex api call` against the local Rex server.
 func DefaultRexAPIRunner(session, method string, payload []byte) ([]byte, error) {
 	args := []string{"api", "call"}
@@ -137,7 +121,6 @@ func DefaultRexAPIRunner(session, method string, payload []byte) ([]byte, error)
 		args = append(args, "-s", session)
 	}
 	args = append(args, method, "-")
-
 	cmd := exec.Command("rex", args...)
 	if len(payload) == 0 {
 		payload = []byte("{}")
@@ -158,35 +141,27 @@ func FormatRexCmdErr(err error, out []byte) error {
 	return err
 }
 
-func formatRexCmdErr(err error, out []byte) error {
-	return FormatRexCmdErr(err, out)
+func callRexAPI(runner RexAPIRunner, session, method string, req any) ([]byte, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal %s request: %w", method, err)
+	}
+	return runner(session, method, payload)
 }
 
 // CallSetLayerState invokes `session.set_layer_state` on runner.
 func CallSetLayerState(runner RexAPIRunner, session, sid, layerID, state string, focus *bool) error {
-	payload, err := json.Marshal(RexSetLayerStateRequest{
-		SessionID: sid,
-		LayerID:   layerID,
-		State:     state,
-		Focus:     focus,
+	_, err := callRexAPI(runner, session, "session.set_layer_state", RexSetLayerStateRequest{
+		SessionID: sid, LayerID: layerID, State: state, Focus: focus,
 	})
-	if err != nil {
-		return fmt.Errorf("marshal session.set_layer_state request: %w", err)
-	}
-	_, err = runner(session, "session.set_layer_state", payload)
 	return err
 }
 
 // CallCloseLayer invokes `session.close_layer` on runner.
 func CallCloseLayer(runner RexAPIRunner, session, sid, layerID string) error {
-	payload, err := json.Marshal(RexCloseLayerRequest{
-		SessionID: sid,
-		LayerID:   layerID,
+	_, err := callRexAPI(runner, session, "session.close_layer", RexCloseLayerRequest{
+		SessionID: sid, LayerID: layerID,
 	})
-	if err != nil {
-		return fmt.Errorf("marshal session.close_layer request: %w", err)
-	}
-	_, err = runner(session, "session.close_layer", payload)
 	return err
 }
 
@@ -199,13 +174,11 @@ func NewLayerRequest(sid, windowID string, bounds [4]float64, label, workdir str
 		Focus:     true,
 		Layout: RexLayoutNode{
 			Block: &RexBlockSpec{
-				Flavor: rexTerminalFlavor,
+				Flavor: RexTerminalFlavor,
 				Label:  label,
 				Options: RexTerminalOptions{
-					Cwd:     workdir,
-					Command: command,
-					Env:     env,
-					Exit:    &RexExitOptions{OnCompletion: exitOnCompletion},
+					Cwd: workdir, Command: command, Env: env,
+					Exit: &RexExitOptions{OnCompletion: exitOnCompletion},
 				},
 			},
 		},
@@ -214,11 +187,7 @@ func NewLayerRequest(sid, windowID string, bounds [4]float64, label, workdir str
 
 // CallNewLayer invokes `session.new_layer` on runner and parses the response.
 func CallNewLayer(runner RexAPIRunner, session string, req RexNewLayerRequest) (RexNewLayerResponse, error) {
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return RexNewLayerResponse{}, fmt.Errorf("marshal session.new_layer request: %w", err)
-	}
-	rawResp, err := runner(session, "session.new_layer", payload)
+	rawResp, err := callRexAPI(runner, session, "session.new_layer", req)
 	if err != nil {
 		return RexNewLayerResponse{}, err
 	}
@@ -229,10 +198,9 @@ func CallNewLayer(runner RexAPIRunner, session string, req RexNewLayerRequest) (
 	return resp, nil
 }
 
-// ResolveFloatingLayerTarget locates the target window ID and any existing
-// floating layer whose block label equals labelPrefix or starts with labelPrefix+":".
+// ResolveFloatingLayerTarget locates the target window ID and any existing floating layer matching labelPrefix.
 func ResolveFloatingLayerTarget(view RexViewResponse, targetWindow, labelPrefix string) (string, *RexReviewLayer) {
-	windowID := ""
+	var windowID string
 	if targetWindow != "" {
 		for _, w := range view.Windows {
 			if w.WindowID == targetWindow || (w.Label != "" && w.Label == targetWindow) {
@@ -241,9 +209,7 @@ func ResolveFloatingLayerTarget(view RexViewResponse, targetWindow, labelPrefix 
 			}
 		}
 	}
-	if windowID == "" {
-		windowID = view.ActiveWindowID
-	}
+	windowID = cmp.Or(windowID, view.ActiveWindowID)
 	if windowID == "" && len(view.Windows) > 0 {
 		windowID = view.Windows[0].WindowID
 	}
@@ -257,10 +223,7 @@ func ResolveFloatingLayerTarget(view RexViewResponse, targetWindow, labelPrefix 
 			}
 			for _, blk := range layer.Blocks {
 				if blk.Label == labelPrefix || strings.HasPrefix(blk.Label, labelPrefix+":") {
-					return windowID, &RexReviewLayer{
-						LayerID: layer.LayerID,
-						State:   layer.State,
-					}
+					return windowID, &RexReviewLayer{LayerID: layer.LayerID, State: layer.State}
 				}
 			}
 		}
@@ -283,8 +246,7 @@ type FloatingDrawerOptions struct {
 	ExitOnCompletion bool
 }
 
-// ToggleOrOpenFloatingDrawer closes, toggles (minimise/restore), or opens a
-// floating Rex terminal drawer via runner.
+// ToggleOrOpenFloatingDrawer closes, toggles (minimise/restore), or opens a floating Rex terminal drawer.
 func ToggleOrOpenFloatingDrawer(runner RexAPIRunner, opts FloatingDrawerOptions) (string, error) {
 	if runner == nil {
 		runner = DefaultRexAPIRunner
@@ -297,15 +259,11 @@ func ToggleOrOpenFloatingDrawer(runner RexAPIRunner, opts FloatingDrawerOptions)
 	if err := json.Unmarshal(viewRaw, &view); err != nil {
 		return "", fmt.Errorf("parse session.view response: %w", err)
 	}
-	sid := view.SessionID
-	if sid == "" {
-		sid = opts.RexSession
-	}
+	sid := cmp.Or(view.SessionID, opts.RexSession)
 	windowID, existing := ResolveFloatingLayerTarget(view, opts.TargetWindow, opts.LabelPrefix)
 	if windowID == "" {
 		return "", errors.New("no active window found in Rex session")
 	}
-
 	if opts.Close {
 		if existing == nil {
 			return fmt.Sprintf("No floating %s open.", opts.DrawerDesc), nil
@@ -315,22 +273,18 @@ func ToggleOrOpenFloatingDrawer(runner RexAPIRunner, opts FloatingDrawerOptions)
 		}
 		return fmt.Sprintf("Closed floating %s %s.", opts.DrawerDesc, existing.LayerID), nil
 	}
-
 	if existing != nil {
+		state, action, focus := "minimized", "Minimised", (*bool)(nil)
 		if existing.State == "minimized" {
-			focus := true
-			if err := CallSetLayerState(runner, opts.RexSession, sid, existing.LayerID, "normal", &focus); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Restored floating %s %s.", opts.DrawerDesc, existing.LayerID), nil
+			f := true
+			state, action, focus = "normal", "Restored", &f
 		}
-		if err := CallSetLayerState(runner, opts.RexSession, sid, existing.LayerID, "minimized", nil); err != nil {
+		if err := CallSetLayerState(runner, opts.RexSession, sid, existing.LayerID, state, focus); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Minimised floating %s %s.", opts.DrawerDesc, existing.LayerID), nil
+		return fmt.Sprintf("%s floating %s %s.", action, opts.DrawerDesc, existing.LayerID), nil
 	}
-
-	req := NewLayerRequest(sid, windowID, opts.Bounds, opts.NewLabel, resolveAbsWorkdir(opts.Workdir), opts.Command, opts.Env, opts.ExitOnCompletion)
+	req := NewLayerRequest(sid, windowID, opts.Bounds, opts.NewLabel, ResolveAbsWorkdir(opts.Workdir), opts.Command, opts.Env, opts.ExitOnCompletion)
 	resp, err := CallNewLayer(runner, opts.RexSession, req)
 	if err != nil {
 		return "", err
@@ -338,42 +292,8 @@ func ToggleOrOpenFloatingDrawer(runner RexAPIRunner, opts FloatingDrawerOptions)
 	return fmt.Sprintf("Opened floating %s %s (%s).", opts.DrawerDesc, resp.LayerID, opts.NewLabel), nil
 }
 
-func resolveSelfBin(explicit string) string {
-	if selfBin := strings.TrimSpace(explicit); selfBin != "" {
-		return selfBin
-	}
-	if exe, err := os.Executable(); err == nil {
-		return exe
-	}
-	return "bsq"
-}
-
-func resolveAbsWorkdir(explicit string) string {
-	workdir := strings.TrimSpace(explicit)
-	if workdir == "" {
-		if cwd, err := os.Getwd(); err == nil {
-			return cwd
-		}
-		return "."
-	}
-	if abs, err := filepath.Abs(workdir); err == nil {
-		return abs
-	}
-	return workdir
-}
-
 // BuildDashResumeArgv constructs the OSC 7577 resume argv for `bsq dash`.
-func BuildDashResumeArgv(
-	bin, session string,
-	backend Backend,
-	brainDir, claudeDir, workdir string,
-	lookback time.Duration,
-	sinceNow bool,
-	interval time.Duration,
-	blinktOn bool,
-	blinktAddr string,
-	quotaInterval time.Duration,
-) []string {
+func BuildDashResumeArgv(bin, session string, backend Backend, brainDir, claudeDir, workdir string, lookback time.Duration, sinceNow bool, interval time.Duration, blinktOn bool, blinktAddr string, quotaInterval time.Duration) []string {
 	return []string{"bsq", "dash"}
 }
 

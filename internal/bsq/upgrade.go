@@ -3,6 +3,7 @@ package bsq
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,14 +24,13 @@ import (
 const (
 	// DefaultReleaseAPIURL is the canonical GitHub Releases API endpoint for BorderSquirrel.
 	DefaultReleaseAPIURL = "https://api.github.com/repos/gofastercloud/bordersquirrel/releases/latest"
-
-	// EnvReleaseAPIURL overrides DefaultReleaseAPIURL (useful for mirrors and offline tests).
+	// EnvReleaseAPIURL overrides DefaultReleaseAPIURL.
 	EnvReleaseAPIURL = "BSQ_RELEASE_API_URL"
 
-	maxReleaseJSONBytes = 4 << 20   // 4 MiB
-	maxChecksumsBytes   = 1 << 20   // 1 MiB
-	maxArchiveBytes     = 128 << 20 // 128 MiB
-	maxBinaryBytes      = 100 << 20 // 100 MiB
+	maxReleaseJSONBytes = 4 << 20
+	maxChecksumsBytes   = 1 << 20
+	maxArchiveBytes     = 128 << 20
+	maxBinaryBytes      = 100 << 20
 )
 
 // UpgradeOptions configures RunUpgrade.
@@ -69,48 +69,38 @@ type Semver struct {
 	PreRelease string
 }
 
-// ParseSemver parses a vMAJOR.MINOR.PATCH version string, tolerating an
-// optional leading "v", pre-release suffix ("-rc.1"), and build metadata ("+meta").
+// ParseSemver parses a vMAJOR.MINOR.PATCH version string.
 func ParseSemver(raw string) (Semver, error) {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "v")
-	s = strings.TrimPrefix(s, "V")
+	s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "v"), "V")
 	if s == "" {
 		return Semver{}, errors.New("empty version string")
 	}
-	if idx := strings.IndexByte(s, '+'); idx >= 0 {
-		s = s[:idx]
+	if s, _, _ = strings.Cut(s, "+"); s == "" {
+		return Semver{}, errors.New("empty version string")
 	}
 	var pre string
-	if idx := strings.IndexByte(s, '-'); idx >= 0 {
-		pre = s[idx+1:]
-		if pre == "" {
+	if base, rest, hasPre := strings.Cut(s, "-"); hasPre {
+		if rest == "" {
 			return Semver{}, fmt.Errorf("invalid version %q: empty pre-release suffix", raw)
 		}
-		s = s[:idx]
+		s, pre = base, rest
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
 		return Semver{}, fmt.Errorf("invalid semver %q: expected MAJOR.MINOR.PATCH", raw)
 	}
-	major, err := parseNonNegInt(parts[0])
-	if err != nil {
-		return Semver{}, fmt.Errorf("invalid major version in %q: %w", raw, err)
+	var v Semver
+	v.PreRelease = pre
+	labels := [3]string{"major", "minor", "patch"}
+	targets := [3]*int{&v.Major, &v.Minor, &v.Patch}
+	for i, p := range parts {
+		n, err := parseNonNegInt(p)
+		if err != nil {
+			return Semver{}, fmt.Errorf("invalid %s version in %q: %w", labels[i], raw, err)
+		}
+		*targets[i] = n
 	}
-	minor, err := parseNonNegInt(parts[1])
-	if err != nil {
-		return Semver{}, fmt.Errorf("invalid minor version in %q: %w", raw, err)
-	}
-	patch, err := parseNonNegInt(parts[2])
-	if err != nil {
-		return Semver{}, fmt.Errorf("invalid patch version in %q: %w", raw, err)
-	}
-	return Semver{
-		Major:      major,
-		Minor:      minor,
-		Patch:      patch,
-		PreRelease: pre,
-	}, nil
+	return v, nil
 }
 
 func parseNonNegInt(s string) (int, error) {
@@ -124,26 +114,16 @@ func parseNonNegInt(s string) (int, error) {
 	return n, nil
 }
 
-// CompareSemver compares two parsed Semver values, returning -1 if a < b,
-// 0 if a == b, and +1 if a > b.
+// CompareSemver compares two parsed Semver values (-1, 0, +1).
 func CompareSemver(a, b Semver) int {
-	if a.Major != b.Major {
-		if a.Major < b.Major {
-			return -1
-		}
-		return 1
+	if c := cmp.Compare(a.Major, b.Major); c != 0 {
+		return c
 	}
-	if a.Minor != b.Minor {
-		if a.Minor < b.Minor {
-			return -1
-		}
-		return 1
+	if c := cmp.Compare(a.Minor, b.Minor); c != 0 {
+		return c
 	}
-	if a.Patch != b.Patch {
-		if a.Patch < b.Patch {
-			return -1
-		}
-		return 1
+	if c := cmp.Compare(a.Patch, b.Patch); c != 0 {
+		return c
 	}
 	if a.PreRelease == b.PreRelease {
 		return 0
@@ -154,17 +134,8 @@ func CompareSemver(a, b Semver) int {
 	if b.PreRelease == "" {
 		return -1
 	}
-	return comparePreRelease(a.PreRelease, b.PreRelease)
-}
-
-func comparePreRelease(a, b string) int {
-	ap := strings.Split(a, ".")
-	bp := strings.Split(b, ".")
-	n := len(ap)
-	if len(bp) < n {
-		n = len(bp)
-	}
-	for i := 0; i < n; i++ {
+	ap, bp := strings.Split(a.PreRelease, "."), strings.Split(b.PreRelease, ".")
+	for i := 0; i < len(ap) && i < len(bp); i++ {
 		if ap[i] == bp[i] {
 			continue
 		}
@@ -172,33 +143,19 @@ func comparePreRelease(a, b string) int {
 		bi, bErr := parseNonNegInt(bp[i])
 		switch {
 		case aErr == nil && bErr == nil:
-			if ai < bi {
-				return -1
-			}
-			return 1
-		case aErr == nil && bErr != nil:
-			// Numeric identifiers always have lower precedence than non-numeric.
+			return cmp.Compare(ai, bi)
+		case aErr == nil:
 			return -1
-		case aErr != nil && bErr == nil:
+		case bErr == nil:
 			return 1
 		default:
-			if ap[i] < bp[i] {
-				return -1
-			}
-			return 1
+			return cmp.Compare(ap[i], bp[i])
 		}
 	}
-	if len(ap) < len(bp) {
-		return -1
-	}
-	if len(ap) > len(bp) {
-		return 1
-	}
-	return 0
+	return cmp.Compare(len(ap), len(bp))
 }
 
 // IsUpdateAvailable reports whether latestTag is newer than currentVersion.
-// A currentVersion of "" or "dev" always treats any valid semver release as newer.
 func IsUpdateAvailable(currentVersion, latestTag string) (bool, error) {
 	latestVer, err := ParseSemver(latestTag)
 	if err != nil {
@@ -215,34 +172,22 @@ func IsUpdateAvailable(currentVersion, latestTag string) (bool, error) {
 	return CompareSemver(curVer, latestVer) < 0, nil
 }
 
-// ReleaseArchiveName returns the canonical GoReleaser archive filename for
-// the given release tag and target OS/architecture.
+// ReleaseArchiveName returns the canonical GoReleaser archive filename.
 func ReleaseArchiveName(tagName, goos, goarch string) (string, error) {
-	return releaseArchiveNameWithPrefix("bsq", tagName, goos, goarch)
-}
-
-func releaseArchiveNameWithPrefix(prefix, tagName, goos, goarch string) (string, error) {
-	switch goos {
-	case "darwin", "linux":
-	default:
+	if goos != "darwin" && goos != "linux" {
 		return "", fmt.Errorf("unsupported operating system %q: only darwin and linux are supported", goos)
 	}
-	switch goarch {
-	case "amd64", "arm64":
-	default:
+	if goarch != "amd64" && goarch != "arm64" {
 		return "", fmt.Errorf("unsupported architecture %q: only amd64 and arm64 are supported", goarch)
 	}
-	ver := strings.TrimSpace(tagName)
-	ver = strings.TrimPrefix(ver, "v")
-	ver = strings.TrimPrefix(ver, "V")
+	ver := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(tagName), "v"), "V")
 	if ver == "" {
 		return "", errors.New("empty release tag")
 	}
-	return fmt.Sprintf("%s_%s_%s_%s.tar.gz", prefix, ver, goos, goarch), nil
+	return fmt.Sprintf("bsq_%s_%s_%s.tar.gz", ver, goos, goarch), nil
 }
 
-// ParseChecksums parses a GoReleaser checksums.txt payload (<64-hex>  <filename>)
-// into a map of filename -> lowercase hex SHA-256 digest.
+// ParseChecksums parses a GoReleaser checksums.txt payload into filename -> lowercase hex SHA-256.
 func ParseChecksums(data []byte) (map[string]string, error) {
 	out := make(map[string]string)
 	for _, rawLine := range strings.Split(string(data), "\n") {
@@ -251,18 +196,14 @@ func ParseChecksums(data []byte) (map[string]string, error) {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		if len(fields) < 2 || len(fields[0]) != 64 {
 			continue
 		}
 		sum := strings.ToLower(fields[0])
-		if len(sum) != 64 {
-			continue
-		}
 		if _, err := hex.DecodeString(sum); err != nil {
 			continue
 		}
-		name := strings.TrimPrefix(fields[1], "*")
-		out[name] = sum
+		out[strings.TrimPrefix(fields[1], "*")] = sum
 	}
 	if len(out) == 0 {
 		return nil, errors.New("checksums.txt contained no valid SHA-256 entries")
@@ -270,40 +211,20 @@ func ParseChecksums(data []byte) (map[string]string, error) {
 	return out, nil
 }
 
-// RunUpgrade checks for a newer FlightDeck release on GitHub and, unless
-// CheckOnly is true, atomically downloads, verifies, and installs it.
+// RunUpgrade checks for a newer release on GitHub and atomically installs it unless CheckOnly is true.
 func RunUpgrade(opts UpgradeOptions) error {
-	getenv := resolveGetenv(opts.Getenv)
+	getenv := ResolveGetenv(opts.Getenv)
 	stdout := opts.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
 	}
-	curVersion := strings.TrimSpace(opts.CurrentVersion)
-	if curVersion == "" {
-		curVersion = "dev"
-	}
-	goos := strings.TrimSpace(opts.GOOS)
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	goarch := strings.TrimSpace(opts.GOARCH)
-	if goarch == "" {
-		goarch = runtime.GOARCH
-	}
-	archiveName, err := ReleaseArchiveName("v0.0.0", goos, goarch)
-	if err != nil {
+	curVersion := cmp.Or(strings.TrimSpace(opts.CurrentVersion), "dev")
+	goos := cmp.Or(strings.TrimSpace(opts.GOOS), runtime.GOOS)
+	goarch := cmp.Or(strings.TrimSpace(opts.GOARCH), runtime.GOARCH)
+	if _, err := ReleaseArchiveName("v0.0.0", goos, goarch); err != nil {
 		return err
 	}
-	_ = archiveName
-
-	apiURL := strings.TrimSpace(opts.ReleaseAPIURL)
-	if apiURL == "" {
-		apiURL = LookupEnv(getenv, EnvReleaseAPIURL)
-	}
-	if apiURL == "" {
-		apiURL = DefaultReleaseAPIURL
-	}
-
+	apiURL := cmp.Or(strings.TrimSpace(opts.ReleaseAPIURL), LookupEnv(getenv, EnvReleaseAPIURL), DefaultReleaseAPIURL)
 	client := opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
@@ -321,7 +242,6 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if strings.TrimSpace(release.TagName) == "" {
 		return errors.New("latest release metadata missing tag_name")
 	}
-
 	updateAvail, err := IsUpdateAvailable(curVersion, release.TagName)
 	if err != nil {
 		return err
@@ -335,7 +255,7 @@ func RunUpgrade(opts UpgradeOptions) error {
 		return nil
 	}
 
-	archiveName, err = ReleaseArchiveName(release.TagName, goos, goarch)
+	archiveName, err := ReleaseArchiveName(release.TagName, goos, goarch)
 	if err != nil {
 		return err
 	}
@@ -348,8 +268,6 @@ func RunUpgrade(opts UpgradeOptions) error {
 			checksumsURL = a.BrowserDownloadURL
 		}
 	}
-	selectedArchive := archiveName
-	selectedBinary := "bsq"
 	if archiveURL == "" {
 		return fmt.Errorf("release %s does not contain asset %q", release.TagName, archiveName)
 	}
@@ -365,58 +283,48 @@ func RunUpgrade(opts UpgradeOptions) error {
 	if err != nil {
 		return fmt.Errorf("parse checksums.txt: %w", err)
 	}
-	expectedSum, ok := checksums[selectedArchive]
+	expectedSum, ok := checksums[archiveName]
 	if !ok {
-		return fmt.Errorf("checksums.txt has no entry for %q", selectedArchive)
+		return fmt.Errorf("checksums.txt has no entry for %q", archiveName)
 	}
 
 	archiveData, err := httpGetBounded(client, archiveURL, userAgent, "", maxArchiveBytes)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", selectedArchive, err)
+		return fmt.Errorf("download %s: %w", archiveName, err)
 	}
-	actualDigest := sha256.Sum256(archiveData)
-	actualSum := hex.EncodeToString(actualDigest[:])
-	if !strings.EqualFold(actualSum, expectedSum) {
-		return fmt.Errorf("SHA-256 mismatch for %s: got %s, want %s", selectedArchive, actualSum, expectedSum)
+	digest := sha256.Sum256(archiveData)
+	if actualSum := hex.EncodeToString(digest[:]); !strings.EqualFold(actualSum, expectedSum) {
+		return fmt.Errorf("SHA-256 mismatch for %s: got %s, want %s", archiveName, actualSum, expectedSum)
 	}
-
-	binBytes, err := extractBinaryFromTarGz(archiveData, selectedBinary, maxBinaryBytes)
+	binBytes, err := extractBinaryFromTarGz(archiveData, "bsq", maxBinaryBytes)
 	if err != nil {
-		return fmt.Errorf("extract %s from %s: %w", selectedBinary, selectedArchive, err)
+		return fmt.Errorf("extract bsq from %s: %w", archiveName, err)
 	}
 
 	exePath := strings.TrimSpace(opts.ExecutablePath)
 	if exePath == "" {
-		exe, exeErr := os.Executable()
-		if exeErr != nil {
-			return fmt.Errorf("resolve current executable path: %w", exeErr)
+		if exePath, err = os.Executable(); err != nil {
+			return fmt.Errorf("resolve current executable path: %w", err)
 		}
-		exePath = exe
 	}
-	if resolved, symErr := filepath.EvalSymlinks(exePath); symErr == nil && resolved != "" {
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
 		exePath = resolved
 	}
-	targetBinPath := exePath
-	if err := atomicWriteExecutable(targetBinPath, binBytes); err != nil {
-		return fmt.Errorf("install upgraded binary to %s: %w", targetBinPath, err)
+	if err := WriteFileAtomic(exePath, binBytes, 0o755); err != nil {
+		return fmt.Errorf("install upgraded binary to %s: %w", exePath, err)
 	}
-
 	if opts.InstallBackend != nil {
 		backend := resolveUpgradeBackend(opts.Backend, getenv, opts.LookPath)
-		if err := opts.InstallBackend(targetBinPath, backend); err != nil {
+		if err := opts.InstallBackend(exePath, backend); err != nil {
 			return fmt.Errorf("binary upgraded to %s, but post-upgrade install failed: %w", release.TagName, err)
 		}
 	}
-
 	reloadRex := opts.ReloadRex
 	if reloadRex == nil {
-		reloadRex = func() error {
-			return exec.Command("rex", "config", "reload").Run()
-		}
+		reloadRex = func() error { return exec.Command("rex", "config", "reload").Run() }
 	}
 	_ = reloadRex()
-
-	fmt.Fprintf(stdout, "Upgraded bsq from %s to %s (%s)\n", curVersion, release.TagName, targetBinPath)
+	fmt.Fprintf(stdout, "Upgraded bsq from %s to %s (%s)\n", curVersion, release.TagName, exePath)
 	return nil
 }
 
@@ -436,22 +344,18 @@ func EnsureSiblingSymlink(dir, linkName, target string) error {
 }
 
 func resolveUpgradeBackend(explicit Backend, getenv func(string) string, lookPath func(string) (string, error)) Backend {
-	if explicit != "" {
-		if b, err := ResolveBackend(string(explicit)); err == nil {
-			return b
-		}
-	}
-	if envB := LookupEnv(getenv, "BSQ_BACKEND"); envB != "" {
-		if b, err := ResolveBackend(envB); err == nil {
-			return b
+	for _, cand := range []string{string(explicit), LookupEnv(getenv, "BSQ_BACKEND")} {
+		if cand != "" {
+			if b, err := ResolveBackend(cand); err == nil {
+				return b
+			}
 		}
 	}
 	if lookPath != nil {
-		if _, err := lookPath("agy"); err == nil {
-			return BackendAgy
-		}
-		if _, err := lookPath("claude"); err == nil {
-			return BackendClaude
+		for _, b := range []Backend{BackendAgy, BackendClaude} {
+			if _, err := lookPath(string(b)); err == nil {
+				return b
+			}
 		}
 	}
 	return BackendAgy
@@ -473,7 +377,6 @@ func httpGetBounded(client *http.Client, url, userAgent, accept string, limit in
 		return nil, err
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("HTTP %d from %s: %s", resp.StatusCode, url, strings.TrimSpace(string(snippet)))
@@ -494,7 +397,6 @@ func extractBinaryFromTarGz(archiveData []byte, targetName string, maxBytes int6
 		return nil, err
 	}
 	defer gz.Close()
-
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -504,10 +406,7 @@ func extractBinaryFromTarGz(archiveData []byte, targetName string, maxBytes int6
 		if err != nil {
 			return nil, err
 		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
-			continue
-		}
-		if filepath.Base(hdr.Name) != targetName {
+		if (hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA) || filepath.Base(hdr.Name) != targetName {
 			continue
 		}
 		if hdr.Size > maxBytes {
@@ -523,8 +422,4 @@ func extractBinaryFromTarGz(archiveData []byte, targetName string, maxBytes int6
 		return data, nil
 	}
 	return nil, fmt.Errorf("binary %q not found in archive", targetName)
-}
-
-func atomicWriteExecutable(targetPath string, data []byte) error {
-	return WriteFileAtomic(targetPath, data, 0o755)
 }

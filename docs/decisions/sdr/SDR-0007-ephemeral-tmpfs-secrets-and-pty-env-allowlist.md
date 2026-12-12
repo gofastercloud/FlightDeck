@@ -28,8 +28,8 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/secrets.go:140-153"
-  - "internal/bsq/secrets.go:201-240"
+  - "internal/bsq/secrets.go:123-134"
+  - "internal/bsq/secrets.go:163-210"
   - "PR #183"
   - "PR #289 (headless PTY runtime removed in Wave 1)"
 ---
@@ -44,8 +44,8 @@ Headless Linux PTY blocks spawn child agent processes from the control-plane hos
 
 Harden ephemeral tmpfs secret loading against symlink races and accidental serialisation (the headless Linux PTY runtime and its environment allowlist were subsequently retired in Wave 1 `#289`):
 
-1. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:201-240`) verifies the target with `os.Lstat` (rejecting symlinks and non-regular files), opens with `syscall.O_NOFOLLOW`, re-checks `os.SameFile` against `fstat`, and rejects any file granting group or other permissions (`perm&0o077 != 0`).
-2. **Redacted secret serialisation:** `SecretBundle` (`internal/bsq/secrets.go:140-153`) redacts all secret values on JSON marshalling so diagnostic snapshots cannot leak raw tokens.
+1. **Symlink-safe `0o600` secret loading:** `LoadSecretEnv` (`internal/bsq/secrets.go:163-210`) verifies the target with `os.Lstat` (rejecting symlinks and non-regular files), opens with `syscall.O_NOFOLLOW`, re-checks `os.SameFile` against `fstat`, and rejects any file granting group or other permissions (`perm&0o077 != 0`).
+2. **Redacted secret serialisation:** `SecretBundle` (`internal/bsq/secrets.go:123-134`) redacts all secret values on JSON marshalling so diagnostic snapshots cannot leak raw tokens.
 
 ## Consequences
 

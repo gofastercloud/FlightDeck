@@ -164,8 +164,8 @@ threats:
     anchors:
       - internal/fleet/watch.go:513-561
       - internal/fleet/watch.go:574-587
-      - internal/session/pm.go:209-256
-      - internal/session/doctor.go:945-945
+      - internal/session/pm.go:153-195
+      - internal/session/doctor.go:873-873
     description: >
       Untrusted external contributors, fork PRs, or bots could attempt to
       trigger autonomous builders or test runs via issue labels or crafted PRs.
@@ -177,6 +177,6 @@ threats:
       the GitHub Timeline API confirms a trusted human actor applied the trigger
       label, and EvaluatePRTrustGate (internal/fleet/watch.go:574-587) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
-      FormatMixedVisibilityWarning (internal/session/pm.go:209-256, surfaced in
-      internal/session/doctor.go:945-945) enforce Per-Repo Issue Sovereignty.
+      FormatMixedVisibilityWarning (internal/session/pm.go:153-195, surfaced in
+      internal/session/doctor.go:873-873) enforce Per-Repo Issue Sovereignty.
     residual_risk: Low
