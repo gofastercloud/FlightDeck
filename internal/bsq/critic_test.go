@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func sampleAcceptanceContract() AcceptanceContract {
@@ -1258,10 +1259,10 @@ func TestRunCritic_OrgPackMonotonicMerge(t *testing.T) {
 	if len(seenContract.ForbiddenPaths) == 0 || seenContract.ForbiddenPaths[0] != "infra/**" {
 		t.Fatalf("expected org forbidden glob merged into contract, got %v", seenContract.ForbiddenPaths)
 	}
-	orgIdx := strings.Index(seenPrompt, OrgRubricHeading)
-	repoIdx := strings.Index(seenPrompt, RepoRubricHeading)
+	orgIdx := strings.Index(seenPrompt, policy.OrgRubricHeading)
+	repoIdx := strings.Index(seenPrompt, policy.RepoRubricHeading)
 	if orgIdx < 0 || repoIdx < 0 || orgIdx >= repoIdx {
-		t.Fatalf("expected OrgRubricHeading before RepoRubricHeading in prompt (org=%d, repo=%d)", orgIdx, repoIdx)
+		t.Fatalf("expected policy.OrgRubricHeading before policy.RepoRubricHeading in prompt (org=%d, repo=%d)", orgIdx, repoIdx)
 	}
 }
 

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // MQSchemaVersion is the current persisted merge-queue schema version.
@@ -549,7 +551,7 @@ func intersectingPaths(candidatePaths, blockedPaths []string) []string {
 	var out []string
 	for _, cp := range candidatePaths {
 		for _, bp := range blockedPaths {
-			if cp == bp || matchGlob(bp, cp) || matchGlob(cp, bp) {
+			if cp == bp || policy.MatchGlob(bp, cp) || policy.MatchGlob(cp, bp) {
 				if _, ok := seen[cp]; !ok {
 					seen[cp] = struct{}{}
 					out = append(out, cp)
@@ -655,14 +657,14 @@ func wrapErr(op string, err error) error {
 type DefaultMQGHRunner struct{}
 
 func (DefaultMQGHRunner) CommentPR(ctx context.Context, workdir string, prNumber int, body string) error {
-	if _, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "comment", strconv.Itoa(prNumber), "--body", body); err != nil {
+	if _, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "comment", strconv.Itoa(prNumber), "--body", body); err != nil {
 		return fmt.Errorf("gh pr comment #%d: %w", prNumber, err)
 	}
 	return nil
 }
 
 func (DefaultMQGHRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
-	cmd, err := NewGHCommand(ctx, GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "checks", strconv.Itoa(prNumber))
+	cmd, err := gh.NewGHCommand(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "checks", strconv.Itoa(prNumber))
 	if err != nil {
 		return MQGHChecksFailed, err.Error(), nil
 	}
@@ -715,30 +717,30 @@ func BuildGHMergeArgs(opts MQGHMergeOptions) []string {
 }
 
 func (DefaultMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
-	if _, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir, Role: "mq"}, BuildGHMergeArgs(opts)...); err != nil {
+	if _, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, BuildGHMergeArgs(opts)...); err != nil {
 		return fmt.Errorf("gh pr merge #%d: %w", opts.PRNumber, err)
 	}
 	return nil
 }
 
 // GHAppMQRunner implements MQGHRunner using the pure-stdlib GHClient and a GitHub App token source.
-type GHAppMQRunner struct{ Client *GHClient }
+type GHAppMQRunner struct{ Client *gh.GHClient }
 
 // NewGHAppMQRunner constructs a GHAppMQRunner scoped to the "mq" role permissions.
-func NewGHAppMQRunner(cfg GHAppConfig, repoName string) *GHAppMQRunner {
-	ts := NewGHAppTokenSource(cfg)
-	var provider TokenProvider
+func NewGHAppMQRunner(cfg gh.GHAppConfig, repoName string) *GHAppMQRunner {
+	ts := gh.NewGHAppTokenSource(cfg)
+	var provider gh.TokenProvider
 	if strings.TrimSpace(repoName) != "" {
 		provider = ts.For("mq", repoName)
 	} else {
 		provider = ts.For("mq")
 	}
-	return &GHAppMQRunner{Client: NewGHClient(cfg.APIBaseURL, provider, cfg.HTTPClient)}
+	return &GHAppMQRunner{Client: gh.NewGHClient(cfg.APIBaseURL, provider, cfg.HTTPClient)}
 }
 
 // ResolveMQGHRunner returns a GHAppMQRunner when a GitHub App is configured, or DefaultMQGHRunner.
 func ResolveMQGHRunner(workdir string, getenv func(string) string) (MQGHRunner, error) {
-	cfg, ok, err := ResolveGHAppConfig(workdir, getenv)
+	cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -762,7 +764,7 @@ func (r *GHAppMQRunner) CheckPR(ctx context.Context, workdir string, prNumber in
 	if err != nil {
 		return MQGHChecksFailed, "", err
 	}
-	checkCtx := WithGHForceRefresh(ctx)
+	checkCtx := gh.WithGHForceRefresh(ctx)
 	pr, err := r.Client.GetPullRequest(checkCtx, owner, repo, prNumber)
 	if err != nil {
 		return MQGHChecksFailed, "", err
@@ -774,7 +776,7 @@ func (r *GHAppMQRunner) CheckPR(ctx context.Context, workdir string, prNumber in
 	return aggregateGHCheckRuns(runs), fmt.Sprintf("%d check run(s) inspected", len(runs)), nil
 }
 
-func aggregateGHCheckRuns(runs []GHCheckRun) MQGHChecksStatus {
+func aggregateGHCheckRuns(runs []gh.GHCheckRun) MQGHChecksStatus {
 	hasPending := false
 	for _, run := range runs {
 		if !strings.EqualFold(strings.TrimSpace(run.Status), "completed") {
@@ -801,7 +803,7 @@ func (r *GHAppMQRunner) MergePR(ctx context.Context, workdir string, opts MQGHMe
 	if trailer := FormatApprovedByTrailer(opts.ApprovedBy); trailer != "" {
 		body = appendTrailerToBody(body, trailer)
 	}
-	return r.Client.MergePullRequest(ctx, owner, repo, opts.PRNumber, GHMergeRequest{
+	return r.Client.MergePullRequest(ctx, owner, repo, opts.PRNumber, gh.GHMergeRequest{
 		MergeMethod: normalizeMergeMethod(opts.Method), SHA: opts.HeadSHA, CommitMessage: body,
 	})
 }

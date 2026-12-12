@@ -1,4 +1,4 @@
-package bsq
+package gh
 
 import (
 	"bytes"
@@ -19,7 +19,8 @@ import (
 const (
 	ghClientUserAgent        = "bordersquirrel-bsq"
 	ghClientAPIVersion       = "2022-11-28"
-	ghClientAcceptHeader     = "application/vnd.github+json"
+	GHClientAcceptHeader     = "application/vnd.github+json"
+	ghClientAcceptHeader     = GHClientAcceptHeader
 	ghClientMaxRespBytes     = 4 << 20
 	ghClientMaxErrMsgBytes   = 256
 	ghClientMaxTimelinePages = 5
@@ -246,6 +247,9 @@ func (c *GHClient) ListPullRequestsWithProvenance(ctx context.Context, owner, re
 	return out, nil
 }
 
+// RawGHPullRequest is the raw GitHub REST API pull request payload.
+type RawGHPullRequest = rawGHPullRequest
+
 type rawGHPullRequest struct {
 	Number            int        `json:"number"`
 	Title             string     `json:"title"`
@@ -280,6 +284,9 @@ type rawGHPullRequest struct {
 		} `json:"repo"`
 	} `json:"base"`
 }
+
+// ToGHPullRequest converts raw into a normalized GHPullRequest.
+func (raw rawGHPullRequest) ToGHPullRequest() GHPullRequest { return raw.toGHPullRequest() }
 
 func (raw rawGHPullRequest) toGHPullRequest() GHPullRequest {
 	var headRepo, baseRepo string
@@ -531,6 +538,11 @@ func (c *GHClient) ListIssues(ctx context.Context, owner, repo string, opts GHIs
 	return items, nil
 }
 
+// DoJSON executes a GitHub REST JSON request using c.
+func (c *GHClient) DoJSON(ctx context.Context, method, path string, reqBody, out any) error {
+	return c.doJSON(ctx, method, path, reqBody, out)
+}
+
 func (c *GHClient) doJSON(ctx context.Context, method, path string, reqBody, out any) error {
 	if c == nil {
 		return errors.New("GHClient is nil")
@@ -655,6 +667,11 @@ func decodeGHJSON(method, path string, raw []byte, out any) error {
 		}
 	}
 	return nil
+}
+
+// ValidateOwnerRepo validates that owner and repo are non-empty GitHub slug segments.
+func ValidateOwnerRepo(owner, repo string) error {
+	return validateOwnerRepo(owner, repo)
 }
 
 func validateOwnerRepo(owner, repo string) error {

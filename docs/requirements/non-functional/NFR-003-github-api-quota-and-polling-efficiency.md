@@ -19,8 +19,8 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/gh_cache.go:20-78"
-  - "internal/bsq/gh_client.go:18-50"
+  - "internal/gh/gh_cache.go:20-78"
+  - "internal/gh/gh_client.go:18-50"
   - "PR #246"
 ---
 
@@ -34,13 +34,13 @@ BorderSquirrel MUST conserve GitHub REST API quota across concurrent panes and p
 
 | Metric | Target | Enforcement / Verification |
 | :--- | :--- | :--- |
-| Cache freshness window | `60s` default TTL (`DefaultGHCacheTTL`) before revalidation | `internal/bsq/gh_cache.go:22` |
-| Conditional revalidation | `If-None-Match` ETag header sent on stale reads (`304 Not Modified` consumes 0 quota) | `internal/bsq/gh_cache.go:33-35` |
-| Proactive low-quota floor | Engage backoff when remaining quota drops below `50` (`DefaultGHLowQuotaThreshold`) | `internal/bsq/gh_cache.go:25` |
-| Fallback rate-limit backoff | `60s` minimum backoff when `403`/`429` omits reset headers | `internal/bsq/gh_cache.go:28` |
-| HTTP client bounds | `15s` request timeout; `4 MiB` max response body (`ghClientMaxRespBytes`) | `internal/bsq/gh_client.go:22-43` |
+| Cache freshness window | `60s` default TTL (`DefaultGHCacheTTL`) before revalidation | `internal/gh/gh_cache.go:22` |
+| Conditional revalidation | `If-None-Match` ETag header sent on stale reads (`304 Not Modified` consumes 0 quota) | `internal/gh/gh_cache.go:33-35` |
+| Proactive low-quota floor | Engage backoff when remaining quota drops below `50` (`DefaultGHLowQuotaThreshold`) | `internal/gh/gh_cache.go:25` |
+| Fallback rate-limit backoff | `60s` minimum backoff when `403`/`429` omits reset headers | `internal/gh/gh_cache.go:28` |
+| HTTP client bounds | `15s` request timeout; `4 MiB` max response body (`ghClientMaxRespBytes`) | `internal/gh/gh_client.go:22-43` |
 
 ## Failure Boundary & Trade-Offs
 
-- When rate-limited, `GHClient` returns a typed `*GHRateLimitError` formatted as `rate-limited — resets HH:MM` (`internal/bsq/gh_cache.go:52-78`) so TUI and web surfaces display a clear status banner without hammering GitHub.
+- When rate-limited, `GHClient` returns a typed `*GHRateLimitError` formatted as `rate-limited — resets HH:MM` (`internal/gh/gh_cache.go:52-78`) so TUI and web surfaces display a clear status banner without hammering GitHub.
 - Explicit operator refreshes (`WithGHForceRefresh`) bypass the `60s` TTL while still sending `If-None-Match` ETags and respecting active rate-limit backoff.

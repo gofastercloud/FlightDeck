@@ -26,7 +26,7 @@ evidence:
   - "internal/acorn/governance_check.go:323-436"
   - "internal/web/browse.go:20-50"
   - "internal/bsq/secrets.go:17-45"
-  - "internal/bsq/gh_client.go:22-25"
+  - "internal/gh/gh_client.go:22-25"
 ---
 
 # NFR-006: Bounded I/O Reads and Canonical Path Containment Across All File Surfaces
@@ -43,7 +43,7 @@ BorderSquirrel MUST bound every file, subprocess, and HTTP read with explicit si
 | Acorn embedded skills & check files | `512 KiB` max | `filepath.EvalSymlinks` + `pathWithinRoot` | `internal/acorn/loader.go:19`, `internal/acorn/verifier.go:226-250` |
 | Web doc & governance browser | `MaxDocBytes = 512 KiB` | Canonical root check (`ErrDocForbidden`) | `internal/web/browse.go:20-50` |
 | Ephemeral secret bundles | `maxSecretEnvBytes = 1 MiB` | `0600` file check + `Scrub` zeroing | `internal/bsq/secrets.go:17-45` |
-| GitHub REST responses | `ghClientMaxRespBytes = 4 MiB` | Bounded `io.LimitReader` | `internal/bsq/gh_client.go:22` |
+| GitHub REST responses | `ghClientMaxRespBytes = 4 MiB` | Bounded `io.LimitReader` | `internal/gh/gh_client.go:22` |
 
 ## Failure Boundary & Trade-Offs
 

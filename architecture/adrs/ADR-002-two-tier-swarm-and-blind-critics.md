@@ -7,7 +7,7 @@
 Long-running autonomous coding sessions suffer from context window saturation, self-grading bias (an agent approving its own broken diff), and merge conflicts when multiple builders edit overlapping files. Conversely, adding deep multi-layer management hierarchies introduces coordination latency and token overhead without improving code correctness.
 
 ## Decision
-BorderSquirrel enforces a strict **two-tier management hierarchy** (`internal/bsq/grant.go:27-37`) paired with ephemeral **zero-context Blind Critics** (`internal/bsq/critic.go:23-60`) and a **serialised bisecting Merge Queue** (`internal/bsq/mq.go:24-60`):
+BorderSquirrel enforces a strict **two-tier management hierarchy** (`internal/policy/grant.go:27-37`) paired with ephemeral **zero-context Blind Critics** (`internal/bsq/critic.go:23-60`) and a **serialised bisecting Merge Queue** (`internal/bsq/mq.go:24-60`):
 - **CoS (`RoleCoS`):** Interactive orchestrator that clarifies user intent, constraints, and acceptance criteria, never editing repo files directly.
 - **CTO (`RoleCTO`):** Persistent tech lead that decomposes epics into non-overlapping `workspace: "share"` worktrees for ephemeral Builders (`RoleBuilder`) and owns final merge authority.
 - **Blind Critic (`RoleCritic`):** Zero-context reviewer invoked via `bsq review --mode critic` or `bsq verify-and-land` (`internal/bsq/verify_land.go:35-57`), classifying findings as `BLOCKING` or `ADVISORY` (`internal/bsq/critic.go:38-44`) without inheriting builder conversation history.

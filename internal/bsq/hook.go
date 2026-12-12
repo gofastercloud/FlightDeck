@@ -17,6 +17,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 type hookPayload struct {
@@ -59,7 +60,7 @@ type hookDeps struct {
 	boardsDir             string
 	hooksDir              string
 	now                   func() time.Time
-	approvalIPC           *ApprovalIPCStore
+	approvalIPC           *policy.ApprovalIPCStore
 	approvalTimeout       time.Duration
 	detectProjectRepos    func(project string, explicit []string, opts FleetOptions) []string
 	repoVisibilityFetcher RepoVisibilityFetcher
@@ -835,15 +836,15 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 	}
 
 	strict := ResolveBoolConfig(nil, workdir, EnvStrictPolicy, DefaultStrictPolicy, env)
-	var res RoleResolution
-	dec := allowDecision()
+	var res policy.RoleResolution
+	dec := policy.AllowDecision()
 	if strict {
-		keyPath := ResolveGrantKeyPath("", workdir, env)
+		keyPath := policy.ResolveGrantKeyPath("", workdir, env)
 		key, _ := os.ReadFile(keyPath) // Never create key during hook evaluation.
-		res = ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, deps.clock())
+		res = policy.ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, deps.clock())
 		var orgForbiddenGlobs []string
 		if orgPackDir := ResolveOrgPackDir("", workdir, env); orgPackDir != "" {
-			pack, orgErr := LoadOrgPack(orgPackDir)
+			pack, orgErr := policy.LoadOrgPack(orgPackDir)
 			if orgErr != nil {
 				res.FailClosed = true
 				res.DenyReason = fmt.Sprintf("org-pack load failed: %v", orgErr)
@@ -862,7 +863,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 				}
 			}
 		}
-		req := PolicyRequest{
+		req := policy.PolicyRequest{
 			Role:              res.Role,
 			Grant:             res.Grant,
 			FailClosed:        res.FailClosed,
@@ -870,7 +871,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			Cwd:               workdir,
 			ToolName:          toolName,
 			Args:              args,
-			MergePolicy:       MergePolicy(strings.ToLower(LookupEnv(env, "BSQ_MERGE_POLICY"))),
+			MergePolicy:       string(MergePolicy(strings.ToLower(LookupEnv(env, "BSQ_MERGE_POLICY")))),
 			AllowWildcardBind: ResolveBoolConfig(nil, workdir, EnvAllowWildcardBind, DefaultAllowWildcardBind, env),
 			ScratchDir:        LookupEnv(env, "BSQ_SCRATCH_DIR"),
 			ArtifactDir:       firstNonEmpty(p.ArtifactDirectoryPath, p.ArtifactDirectorySnake),
@@ -880,7 +881,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			OrgForbiddenGlobs: orgForbiddenGlobs,
 		}
 		ApplyAcornGrantDefaults(&req, activeAcorn)
-		dec = EvaluatePolicy(req)
+		dec = policy.EvaluatePolicy(req)
 	}
 
 	if !dec.Allowed {
@@ -888,10 +889,10 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			goto allowed
 		}
 		if adapter == string(BackendClaude) {
-			_, _ = out.Write(FormatClaudePreToolUseOutput(dec, ""))
+			_, _ = out.Write(policy.FormatClaudePreToolUseOutput(dec, ""))
 			return
 		}
-		_, _ = out.Write(FormatAgyPreToolUseOutput(dec))
+		_, _ = out.Write(policy.FormatAgyPreToolUseOutput(dec))
 		return
 	}
 
@@ -904,10 +905,10 @@ allowed:
 		return
 	}
 
-	_, _ = out.Write(FormatAgyPreToolUseOutput(dec))
+	_, _ = out.Write(policy.FormatAgyPreToolUseOutput(dec))
 }
 
-func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, dec *PolicyDecision, env func(string) string, deps hookDeps) bool {
+func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, dec *policy.PolicyDecision, env func(string) string, deps hookDeps) bool {
 	if dec == nil || dec.Allowed {
 		return true
 	}
@@ -925,9 +926,9 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 				defer func() { _ = ls.Close() }()
 			}
 		}
-		approvalsDir := ResolveApprovalsDir(workdir, env)
+		approvalsDir := policy.ResolveApprovalsDir(workdir, env)
 		var err error
-		store, err = NewApprovalIPCStore(approvalsDir, ledgerStore)
+		store, err = policy.NewApprovalIPCStore(approvalsDir, ledgerStore)
 		if err != nil {
 			return false
 		}
@@ -942,7 +943,7 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 	pane := LookupEnv(env, "BSQ_BLOCK")
 	reqID := firstNonEmpty(p.ToolUseID, fmt.Sprintf("%s:%s", toolName, dec.Reason))
 
-	rec, _, err := store.OpenApproval(ApprovalIPCRequest{
+	rec, _, err := store.OpenApproval(policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Host:      host,
 		Session:   session,
@@ -978,11 +979,11 @@ func maybeAwaitPreToolUseApprovalIPC(p hookPayload, workdir, toolName string, de
 		return false
 	}
 
-	*dec = allowDecision()
+	*dec = policy.AllowDecision()
 	return true
 }
 
-func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, grant *WorktreeGrant, workdir string, env func(string) string) string {
+func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, grant *policy.WorktreeGrant, workdir string, env func(string) string) string {
 	if toolName != "Bash" || toolInput == nil {
 		return ""
 	}
@@ -1002,7 +1003,7 @@ func maybeInjectWorktreeEnvCommand(toolName string, toolInput map[string]any, gr
 
 func formatClaudePreToolUseUpdatedInput(toolInput map[string]any, updatedCommand string) []byte {
 	if len(toolInput) <= 1 {
-		return FormatClaudePreToolUseOutput(allowDecision(), updatedCommand)
+		return policy.FormatClaudePreToolUseOutput(policy.AllowDecision(), updatedCommand)
 	}
 	cloned := make(map[string]any, len(toolInput))
 	for k, v := range toolInput {
@@ -1018,12 +1019,12 @@ func formatClaudePreToolUseUpdatedInput(toolInput map[string]any, updatedCommand
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return FormatClaudePreToolUseOutput(allowDecision(), updatedCommand)
+		return policy.FormatClaudePreToolUseOutput(policy.AllowDecision(), updatedCommand)
 	}
 	return append(b, '\n')
 }
 
-func findWorktreeEnvFile(grant *WorktreeGrant, workdir string) string {
+func findWorktreeEnvFile(grant *policy.WorktreeGrant, workdir string) string {
 	if grant != nil && strings.TrimSpace(grant.WorktreeRoot) != "" {
 		candidate := filepath.Join(grant.WorktreeRoot, envBSQFile)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
@@ -1177,7 +1178,7 @@ func isIdlePromptPayload(event string, p hookPayload) bool {
 
 func isOrchestratorLikeRole(role string) bool {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "orchestrator", RoleCoS, "chief", RolePM:
+	case "orchestrator", policy.RoleCoS, "chief", policy.RolePM:
 		return true
 	default:
 		return false
@@ -1192,15 +1193,15 @@ func detectSwarmWorkerRole(p hookPayload, workdir string, env func(string) strin
 		return agentRole, true
 	}
 
-	keyPath := ResolveGrantKeyPath("", workdir, env)
+	keyPath := policy.ResolveGrantKeyPath("", workdir, env)
 	key, _ := os.ReadFile(keyPath)
-	res := ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
+	res := policy.ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
 	if res.Grant != nil {
 		if gr := strings.ToLower(strings.TrimSpace(res.Grant.Role)); gr != "" && !isOrchestratorLikeRole(gr) {
 			return gr, true
 		}
-	} else if grantPath, ok := FindWorktreeGrant(workdir); ok {
-		if g, ok := readHookJSON[WorktreeGrant](grantPath); ok {
+	} else if grantPath, ok := policy.FindWorktreeGrant(workdir); ok {
+		if g, ok := readHookJSON[policy.WorktreeGrant](grantPath); ok {
 			if gr := strings.ToLower(strings.TrimSpace(g.Role)); gr != "" && !isOrchestratorLikeRole(gr) {
 				return gr, true
 			}
@@ -1211,13 +1212,13 @@ func detectSwarmWorkerRole(p hookPayload, workdir string, env func(string) strin
 		if at := strings.ToLower(strings.TrimSpace(p.AgentType)); at != "" && !isOrchestratorLikeRole(at) {
 			return at, true
 		}
-		return RoleBuilder, true
+		return policy.RoleBuilder, true
 	}
 
 	if trPath := firstNonEmpty(p.TranscriptPath, p.TranscriptPathSnake); trPath != "" {
 		slashed := filepath.ToSlash(trPath)
 		if strings.Contains(slashed, "/subagents/") || strings.Contains(slashed, "/swarm-") {
-			return RoleBuilder, true
+			return policy.RoleBuilder, true
 		}
 		if f, err := os.Open(trPath); err == nil {
 			buf := make([]byte, 8192)
@@ -1225,7 +1226,7 @@ func detectSwarmWorkerRole(p hookPayload, workdir string, env func(string) strin
 			_ = f.Close()
 			head := string(buf[:n])
 			if strings.Contains(head, "<swarm_worker>") || strings.Contains(head, "You are a /swarm worker") {
-				return RoleBuilder, true
+				return policy.RoleBuilder, true
 			}
 		}
 	}
@@ -1237,7 +1238,7 @@ func detectSwarmWorkerRole(p hookPayload, workdir string, env func(string) strin
 	if explicitCwd != "" {
 		slashed := filepath.ToSlash(explicitCwd)
 		if strings.Contains(slashed, "/.claude/worktrees/") || strings.Contains(slashed, "/swarm-") {
-			return RoleBuilder, true
+			return policy.RoleBuilder, true
 		}
 	}
 
@@ -1395,9 +1396,9 @@ func runSubagentStartHookWithDeps(p hookPayload, out io.Writer, env func(string)
 	if ad := formatPortAdvertisement(vars); ad != "" {
 		parts = append(parts, ad)
 	}
-	keyPath := ResolveGrantKeyPath("", workdir, env)
+	keyPath := policy.ResolveGrantKeyPath("", workdir, env)
 	key, _ := os.ReadFile(keyPath)
-	res := ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, deps.clock())
+	res := policy.ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, deps.clock())
 	if res.Grant != nil {
 		grantCtx := fmt.Sprintf("Active worktree grant: role=%s task=%s root=%s", res.Grant.Role, res.Grant.TaskID, res.Grant.WorktreeRoot)
 		if len(res.Grant.AllowedGlobs) > 0 {
@@ -1507,13 +1508,13 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 	}
 	_, _ = WriteWorktreeEnvFile(canonicalWt, envMap)
 
-	if key, err := os.ReadFile(ResolveGrantKeyPath("", workdir, env)); err == nil && len(key) > 0 {
+	if key, err := os.ReadFile(policy.ResolveGrantKeyPath("", workdir, env)); err == nil && len(key) > 0 {
 		now := deps.clock().UTC()
-		_, _ = WriteWorktreeGrant(canonicalWt, WorktreeGrant{
-			Version:      WorktreeGrantVersion,
+		_, _ = policy.WriteWorktreeGrant(canonicalWt, policy.WorktreeGrant{
+			Version:      policy.WorktreeGrantVersion,
 			RunID:        firstNonEmpty(envMap["BSQ_RUN_ID"], wtName),
 			Session:      firstNonEmpty(session, "bsq"),
-			Role:         RoleBuilder,
+			Role:         policy.RoleBuilder,
 			TaskID:       wtName,
 			AgentID:      firstNonEmpty(p.AgentID, wtName),
 			WorktreeRoot: canonicalWt,
@@ -1627,12 +1628,12 @@ func RunPrepareCommitMsgHook(commitMsgFile, commitSource, sha, cwd string, env f
 		workdir, _ = os.Getwd()
 	}
 
-	keyPath := ResolveGrantKeyPath("", workdir, env)
+	keyPath := policy.ResolveGrantKeyPath("", workdir, env)
 	key, err := os.ReadFile(keyPath)
 	if err != nil || len(key) == 0 {
 		return nil
 	}
-	res := ResolveEffectiveRole(workdir, nil, env, key, time.Now())
+	res := policy.ResolveEffectiveRole(workdir, nil, env, key, time.Now())
 	if res.Grant == nil {
 		return nil
 	}
@@ -1706,7 +1707,7 @@ func InstallPrepareCommitMsgHook(repoRoot, selfBin string) error {
 		binCmd = selfBin
 	}
 	script := fmt.Sprintf(`#!/bin/sh
-# BorderSquirrel prepare-commit-msg hook: injects signed WorktreeGrant trailers
+# BorderSquirrel prepare-commit-msg hook: injects signed policy.WorktreeGrant trailers
 # and chains to any pre-existing prepare-commit-msg hook without clobbering.
 
 case "$2" in

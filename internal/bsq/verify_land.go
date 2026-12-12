@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // PRChangedFile represents a file entry returned by `gh pr view --json files`.
@@ -106,7 +107,7 @@ type VerifyAndLandReceipt struct {
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
 func DefaultViewPRMetadata(ctx context.Context, workdir string, prNumber int) (PRMetadata, error) {
-	out, err := RunGHOutput(ctx, GHExecOptions{Workdir: workdir},
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir},
 		"pr", "view", strconv.Itoa(prNumber),
 		"--json", "number,title,headRefName,headRefOid,baseRefName,state,url,files",
 	)

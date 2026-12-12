@@ -13,6 +13,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 const defaultGrantTTL = 4 * time.Hour
@@ -52,8 +53,8 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 
-		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), strings.TrimSpace(*workdirFlag), os.Getenv)
-		if _, err := bsq.LoadOrCreateGrantKey(keyPath); err != nil {
+		keyPath := policy.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), strings.TrimSpace(*workdirFlag), os.Getenv)
+		if _, err := policy.LoadOrCreateGrantKey(keyPath); err != nil {
 			fmt.Fprintf(stderr, "bsq grant init-key: %v\n", err)
 			return 1
 		}
@@ -111,7 +112,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		switch role {
-		case bsq.RoleBuilder, bsq.RoleCritic, bsq.RoleCTO:
+		case policy.RoleBuilder, policy.RoleCritic, policy.RoleCTO:
 		default:
 			fmt.Fprintf(stderr, "bsq grant issue: invalid role %q (want builder, critic, or cto)\n", role)
 			return 2
@@ -134,14 +135,14 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			session = "default"
 		}
 
-		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktree, os.Getenv)
-		key, err := bsq.LoadOrCreateGrantKey(keyPath)
+		keyPath := policy.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktree, os.Getenv)
+		key, err := policy.LoadOrCreateGrantKey(keyPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq grant issue: %v\n", err)
 			return 1
 		}
 
-		grant := bsq.WorktreeGrant{
+		grant := policy.WorktreeGrant{
 			Version:      1,
 			RunID:        runID,
 			Session:      session,
@@ -155,7 +156,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			IssuedAt:     now.Format(time.RFC3339),
 			ExpiresAt:    now.Add(*ttlFlag).Format(time.RFC3339),
 		}
-		grantPath, err := bsq.WriteWorktreeGrant(worktree, grant, key)
+		grantPath, err := policy.WriteWorktreeGrant(worktree, grant, key)
 		if err != nil {
 			fmt.Fprintf(stderr, "bsq grant issue: %v\n", err)
 			return 1
@@ -182,9 +183,9 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			searchDir = "."
 		}
 
-		grantPath, ok := bsq.FindWorktreeGrant(searchDir)
+		grantPath, ok := policy.FindWorktreeGrant(searchDir)
 		if !ok {
-			return emitGrantVerifyResult(stdout, stderr, *jsonOut, "", nil, fmt.Errorf("no %s found from %q", bsq.WorktreeGrantRelPath, searchDir))
+			return emitGrantVerifyResult(stdout, stderr, *jsonOut, "", nil, fmt.Errorf("no %s found from %q", policy.WorktreeGrantRelPath, searchDir))
 		}
 
 		grant, err := readGrantFile(grantPath)
@@ -193,7 +194,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		}
 
 		worktreeDir := filepath.Dir(filepath.Dir(grantPath))
-		keyPath := bsq.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktreeDir, os.Getenv)
+		keyPath := policy.ResolveGrantKeyPath(strings.TrimSpace(*keyFlag), worktreeDir, os.Getenv)
 		key, err := os.ReadFile(keyPath)
 		if err != nil {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, fmt.Errorf("read grant key %s: %w", keyPath, err))
@@ -204,7 +205,7 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, fmt.Errorf("canonicalise cwd %q: %w", searchDir, err))
 		}
 
-		if err := bsq.VerifyWorktreeGrant(grant, canonicalCwd, key, time.Now().UTC()); err != nil {
+		if err := policy.VerifyWorktreeGrant(grant, canonicalCwd, key, time.Now().UTC()); err != nil {
 			return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, err)
 		}
 		return emitGrantVerifyResult(stdout, stderr, *jsonOut, grantPath, &grant, nil)
@@ -222,9 +223,9 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		if searchDir == "" {
 			searchDir = "."
 		}
-		grantPath, ok := bsq.FindWorktreeGrant(searchDir)
+		grantPath, ok := policy.FindWorktreeGrant(searchDir)
 		if !ok {
-			fmt.Fprintf(stderr, "bsq grant show: no %s found from %q\n", bsq.WorktreeGrantRelPath, searchDir)
+			fmt.Fprintf(stderr, "bsq grant show: no %s found from %q\n", policy.WorktreeGrantRelPath, searchDir)
 			return 1
 		}
 		grant, err := readGrantFile(grantPath)
@@ -277,14 +278,14 @@ func mergeUniqueGlobs(base, extra []string) []string {
 	return out
 }
 
-func readGrantFile(path string) (bsq.WorktreeGrant, error) {
+func readGrantFile(path string) (policy.WorktreeGrant, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return bsq.WorktreeGrant{}, fmt.Errorf("read grant %s: %w", path, err)
+		return policy.WorktreeGrant{}, fmt.Errorf("read grant %s: %w", path, err)
 	}
-	var grant bsq.WorktreeGrant
+	var grant policy.WorktreeGrant
 	if err := json.Unmarshal(raw, &grant); err != nil {
-		return bsq.WorktreeGrant{}, fmt.Errorf("parse grant %s: %w", path, err)
+		return policy.WorktreeGrant{}, fmt.Errorf("parse grant %s: %w", path, err)
 	}
 	return grant, nil
 }
@@ -301,12 +302,12 @@ func canonicaliseGrantCwd(dir string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *bsq.WorktreeGrant, verifyErr error) int {
+func emitGrantVerifyResult(stdout, stderr io.Writer, jsonOut bool, grantPath string, grant *policy.WorktreeGrant, verifyErr error) int {
 	if jsonOut {
 		payload := struct {
 			Valid     bool               `json:"valid"`
 			GrantPath string             `json:"grant_path,omitempty"`
-			Grant     *bsq.WorktreeGrant `json:"grant,omitempty"`
+			Grant     *policy.WorktreeGrant `json:"grant,omitempty"`
 			Error     string             `json:"error,omitempty"`
 		}{
 			Valid:     verifyErr == nil,

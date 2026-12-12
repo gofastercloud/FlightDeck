@@ -16,6 +16,8 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // CheckStatus represents the outcome of a single doctor diagnostic check.
@@ -507,22 +509,22 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 		}
 		return ""
 	}
-	cfg, ok, err := ResolveGHAppConfig("", docGetenv)
+	cfg, ok, err := gh.ResolveGHAppConfig("", docGetenv)
 	if err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
 	}
 	if !ok {
 		return CheckResult{Name: "github-app", Status: CheckPass, Detail: "GitHub App not configured; using local gh CLI fallback"}
 	}
-	pemBytes, err := loadGHAppPrivateKeyPEM(cfg)
+	pemBytes, err := gh.LoadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
 	}
-	if _, err := ParseRSAPrivateKeyPEM(pemBytes); err != nil {
+	if _, err := gh.ParseRSAPrivateKeyPEM(pemBytes); err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: fmt.Sprintf("invalid GitHub App RSA private key %s: %v", cfg.PrivateKeyPath, err)}
 	}
 	if strings.TrimSpace(docGetenv("BSQ_GH_APP_OFFLINE")) != "1" {
-		client := NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos"), cfg.HTTPClient)
+		client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos"), cfg.HTTPClient)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := client.VerifyInstallation(ctx); err != nil {
@@ -699,7 +701,7 @@ func checkPreToolUseDryRun(binPath string, backend Backend, runDryRun func(strin
 }
 
 func checkGrantKey(workdir string, getenv func(string) string) CheckResult {
-	keyPath := ResolveGrantKeyPath("", workdir, getenv)
+	keyPath := policy.ResolveGrantKeyPath("", workdir, getenv)
 	info, err := os.Stat(keyPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

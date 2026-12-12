@@ -146,13 +146,13 @@
           "ruleId": "TM-GOV-001",
           "level": "error",
           "message": { "text": "Critical (Residual: Low) — WorktreeGrant HMAC key exposure or role spoofing (ASI03). Mitigated by 0600 grant.key, fail-closed ResolveEffectiveRole, and isDeniedCredentialPath." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/grant.go" }, "region": { "startLine": 218 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/grant.go" }, "region": { "startLine": 218 } } }]
         },
         {
           "ruleId": "TM-GOV-002",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Shell lexer bypass or opaque command execution in PreToolUse hooks (ASI05). Mitigated by LexShell HasOpaque denial and mutator target path inspection." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/policy.go" }, "region": { "startLine": 244 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/policy.go" }, "region": { "startLine": 244 } } }]
         },
         {
           "ruleId": "TM-GOV-003",
@@ -200,13 +200,13 @@
           "ruleId": "TM-EXT-001",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Supply chain compromise via malicious Org Policy Pack skills or symlinks (ASI04). Mitigated by resolveSafePackSubpath, validateSkillTree, pathWithinRoot, and non-weakening policy merges." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/org_pack.go" }, "region": { "startLine": 53 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/policy/org_pack.go" }, "region": { "startLine": 53 } } }]
         },
         {
           "ruleId": "TM-EXT-002",
           "level": "error",
           "message": { "text": "High (Residual: Low) — GitHub App private key exposure or over-scoped installation tokens (ASI03). Mitigated by verifyStrict0600File and role/repo-scoped GHAppTokenSource." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/gh_app.go" }, "region": { "startLine": 417 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_app.go" }, "region": { "startLine": 417 } } }]
         },
         {
           "ruleId": "TM-EXT-003",
@@ -218,7 +218,7 @@
           "ruleId": "TM-EXT-004",
           "level": "warning",
           "message": { "text": "Medium (Residual: Low) — GitHub REST ETag cache permission leakage and cross-process rate-limit exhaustion (ASI03, ASI08). Mitigated by 0o700/0o600 atomic cache writes, zero token persistence, and shared backoff." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/bsq/gh_cache.go" }, "region": { "startLine": 205 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/gh/gh_cache.go" }, "region": { "startLine": 205 } } }]
         },
         {
           "ruleId": "TM-EXT-005",

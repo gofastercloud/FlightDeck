@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/standards"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func writeTestAcornCartridge(t *testing.T, baseDir, name, manifestJSON string, personas map[string]string, rubric string) string {
@@ -79,9 +80,9 @@ func TestLoadActiveAcorn_UnsetAndOrgTierAndMissing(t *testing.T) {
 }
 
 func TestApplyAcornGrantDefaults_PreservesOrgAndGrant(t *testing.T) {
-	req := PolicyRequest{
+	req := policy.PolicyRequest{
 		OrgForbiddenGlobs: []string{".github/**"},
-		Grant: &WorktreeGrant{
+		Grant: &policy.WorktreeGrant{
 			DeniedGlobs: []string{"secrets/**"},
 		},
 	}
@@ -120,14 +121,14 @@ func TestApplyAcornGrantDefaults_PreservesOrgAndGrant(t *testing.T) {
 
 func TestMapRoleToAcornPersonaAndFormatOverlay(t *testing.T) {
 	cases := map[string]string{
-		RoleCoS:        "cos",
-		"orchestrator": "cos",
-		"ORCHESTRATOR": "cos",
-		RoleCTO:        "cto",
-		RoleBuilder:    "builder",
-		RoleCritic:     "critic",
-		RolePM:         "",
-		"unknown":      "",
+		policy.RoleCoS:     "cos",
+		"orchestrator":     "cos",
+		"ORCHESTRATOR":     "cos",
+		policy.RoleCTO:     "cto",
+		policy.RoleBuilder: "builder",
+		policy.RoleCritic:  "critic",
+		policy.RolePM:      "",
+		"unknown":          "",
 	}
 	for role, want := range cases {
 		if got := MapRoleToAcornPersona(role); got != want {
@@ -144,13 +145,13 @@ func TestMapRoleToAcornPersonaAndFormatOverlay(t *testing.T) {
 			"cos": "Act as lead auditor.",
 		},
 	}
-	if got := FormatAcornPersonaOverlay(nil, RoleCoS); got != "" {
+	if got := FormatAcornPersonaOverlay(nil, policy.RoleCoS); got != "" {
 		t.Fatalf("expected empty overlay for nil acorn, got %q", got)
 	}
-	if got := FormatAcornPersonaOverlay(a, RolePM); got != "" {
-		t.Fatalf("expected empty overlay for unmapped RolePM, got %q", got)
+	if got := FormatAcornPersonaOverlay(a, policy.RolePM); got != "" {
+		t.Fatalf("expected empty overlay for unmapped policy.RolePM, got %q", got)
 	}
-	if got := FormatAcornPersonaOverlay(a, RoleBuilder); got != "" {
+	if got := FormatAcornPersonaOverlay(a, policy.RoleBuilder); got != "" {
 		t.Fatalf("expected empty overlay for missing builder persona, got %q", got)
 	}
 	got := FormatAcornPersonaOverlay(a, "orchestrator")
@@ -190,14 +191,14 @@ func TestAcornLayer1LintersAndMergeRubric(t *testing.T) {
 	}
 
 	// Empty acorn rubric must match MergeCriticRubric identically.
-	if got, want := MergeAcornCriticRubric("Org rule", "", "Repo rule"), MergeCriticRubric("Org rule", "Repo rule"); got != want {
+	if got, want := MergeAcornCriticRubric("Org rule", "", "Repo rule"), policy.MergeCriticRubric("Org rule", "Repo rule"); got != want {
 		t.Fatalf("empty acorn rubric mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 
 	merged := MergeAcornCriticRubric("Org rule", "Acorn rule", "Repo rule")
-	orgIdx := strings.Index(merged, OrgRubricHeading)
+	orgIdx := strings.Index(merged, policy.OrgRubricHeading)
 	acornIdx := strings.Index(merged, AcornRubricHeading)
-	repoIdx := strings.Index(merged, RepoRubricHeading)
+	repoIdx := strings.Index(merged, policy.RepoRubricHeading)
 	if orgIdx == -1 || acornIdx == -1 || repoIdx == -1 || !(orgIdx < acornIdx && acornIdx < repoIdx) {
 		t.Fatalf("expected strict org > acorn > repo order, got:\n%s", merged)
 	}
@@ -349,8 +350,8 @@ func TestWebAgencyAcornStandardsAndCredentialDenylist(t *testing.T) {
 		filepath.Join(homeDir, ".aws", "credentials"),
 		filepath.Join(repoDir, ".env"),
 	} {
-		req := PolicyRequest{
-			Role:     RoleBuilder,
+		req := policy.PolicyRequest{
+			Role:     policy.RoleBuilder,
 			Cwd:      repoDir,
 			HomeDir:  homeDir,
 			ToolName: "read_file",
@@ -360,7 +361,7 @@ func TestWebAgencyAcornStandardsAndCredentialDenylist(t *testing.T) {
 		if !req.AcornAllowWebResearch {
 			t.Fatalf("expected AcornAllowWebResearch=true")
 		}
-		dec := EvaluatePolicy(req)
+		dec := policy.EvaluatePolicy(req)
 		if dec.Allowed {
 			t.Fatalf("expected credential path %q to be denied even with allow_web_research=true", credPath)
 		}

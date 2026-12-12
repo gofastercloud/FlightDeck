@@ -13,20 +13,21 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func TestSortIssues_DeterministicPriorityLifecycleNumber(t *testing.T) {
-	items := []IssueItem{
-		{Number: 90, Title: "Unlabelled other", Labels: []IssueLabel{{Name: "roadmap"}}},
-		{Number: 50, Title: "P2 ready", Labels: []IssueLabel{{Name: "p2"}, {Name: "ready"}}},
-		{Number: 40, Title: "P1 dispatched", Labels: []IssueLabel{{Name: "P1"}, {Name: "DISPATCHED"}}},
-		{Number: 30, Title: "P1 blocked", Labels: []IssueLabel{{Name: "p1"}, {Name: "Blocked"}}},
-		{Number: 20, Title: "P0 ready", Labels: []IssueLabel{{Name: "P0"}, {Name: "ready"}}},
-		{Number: 15, Title: "P0 blocked high", Labels: []IssueLabel{{Name: "P0"}, {Name: "blocked"}}},
-		{Number: 10, Title: "P0 blocked low", Labels: []IssueLabel{{Name: "p0"}, {Name: "blocked"}}},
-		{Number: 60, Title: "Unlabelled blocked", Labels: []IssueLabel{{Name: "blocked"}}},
-		{Number: 45, Title: "P1 other", Labels: []IssueLabel{{Name: "P1"}}},
-		{Number: 25, Title: "P0 dispatched", Labels: []IssueLabel{{Name: "P0"}, {Name: "dispatched"}}},
+	items := []gh.IssueItem{
+		{Number: 90, Title: "Unlabelled other", Labels: []gh.IssueLabel{{Name: "roadmap"}}},
+		{Number: 50, Title: "P2 ready", Labels: []gh.IssueLabel{{Name: "p2"}, {Name: "ready"}}},
+		{Number: 40, Title: "P1 dispatched", Labels: []gh.IssueLabel{{Name: "P1"}, {Name: "DISPATCHED"}}},
+		{Number: 30, Title: "P1 blocked", Labels: []gh.IssueLabel{{Name: "p1"}, {Name: "Blocked"}}},
+		{Number: 20, Title: "P0 ready", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "ready"}}},
+		{Number: 15, Title: "P0 blocked high", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "blocked"}}},
+		{Number: 10, Title: "P0 blocked low", Labels: []gh.IssueLabel{{Name: "p0"}, {Name: "blocked"}}},
+		{Number: 60, Title: "Unlabelled blocked", Labels: []gh.IssueLabel{{Name: "blocked"}}},
+		{Number: 45, Title: "P1 other", Labels: []gh.IssueLabel{{Name: "P1"}}},
+		{Number: 25, Title: "P0 dispatched", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "dispatched"}}},
 	}
 
 	SortIssues(items)
@@ -62,7 +63,7 @@ func TestIssueLabelParsingAndJSON(t *testing.T) {
 			"updatedAt": "2026-12-10T04:00:00Z"
 		}
 	]`
-	var items []IssueItem
+	var items []gh.IssueItem
 	if err := json.Unmarshal([]byte(raw), &items); err != nil {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
@@ -91,26 +92,26 @@ func TestRenderIssuesBoardWithWidth_ANSIClippingAndOSC8(t *testing.T) {
 	results := []RepoIssues{
 		{
 			Repo: "gofastercloud/bordersquirrel-VeryLongRepositoryName-ForTestingWidthConstraints",
-			Issues: []IssueItem{
+			Issues: []gh.IssueItem{
 				{
 					Number:    101,
 					Title:     "Very long P0 blocked issue title that must truncate cleanly without wrapping across terminal columns",
 					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/101",
-					Labels:    []IssueLabel{{Name: "P0"}, {Name: "blocked"}},
+					Labels:    []gh.IssueLabel{{Name: "P0"}, {Name: "blocked"}},
 					UpdatedAt: now.Add(-5 * time.Minute),
 				},
 				{
 					Number:    102,
 					Title:     "P1 dispatched issue with moderate title",
 					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/102",
-					Labels:    []IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
+					Labels:    []gh.IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
 					UpdatedAt: now.Add(-2 * time.Hour),
 				},
 				{
 					Number:    103,
 					Title:     "P2 ready issue",
 					URL:       "https://github.com/gofastercloud/bordersquirrel/issues/103",
-					Labels:    []IssueLabel{{Name: "P2"}, {Name: "ready"}},
+					Labels:    []gh.IssueLabel{{Name: "P2"}, {Name: "ready"}},
 					UpdatedAt: now.Add(-48 * time.Hour),
 				},
 				{
@@ -171,13 +172,13 @@ func TestRunIssuesBoard_OnceAndGreenfieldReprobe(t *testing.T) {
 			time.Second,
 			true,
 			&buf,
-			func(repo string) ([]IssueItem, error) {
-				return []IssueItem{
+			func(repo string) ([]gh.IssueItem, error) {
+				return []gh.IssueItem{
 					{
 						Number:    7,
 						Title:     "Single pass issue",
 						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/7",
-						Labels:    []IssueLabel{{Name: "P0"}, {Name: "ready"}},
+						Labels:    []gh.IssueLabel{{Name: "P0"}, {Name: "ready"}},
 						UpdatedAt: now,
 					},
 				}, nil
@@ -204,7 +205,7 @@ func TestRunIssuesBoard_OnceAndGreenfieldReprobe(t *testing.T) {
 			time.Second,
 			true,
 			&buf,
-			func(repo string) ([]IssueItem, error) {
+			func(repo string) ([]gh.IssueItem, error) {
 				return nil, errors.New("should not be called when no repo detected")
 			},
 		)
@@ -328,31 +329,31 @@ func TestRenderIssuesBoardWithWidth_MultiRepoAndDeduplication(t *testing.T) {
 		results := []RepoIssues{
 			{
 				Repo: "gofastercloud/bordersquirrel",
-				Issues: []IssueItem{
+				Issues: []gh.IssueItem{
 					{
 						Number:    187,
 						Title:     "Per-repo issue sovereignty",
 						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/187",
-						Labels:    []IssueLabel{{Name: "P0"}, {Name: "ready"}},
+						Labels:    []gh.IssueLabel{{Name: "P0"}, {Name: "ready"}},
 						UpdatedAt: now.Add(-5 * time.Minute),
 					},
 					{
 						Number:    187,
 						Title:     "Duplicate should be deduplicated",
 						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/187",
-						Labels:    []IssueLabel{{Name: "P0"}},
+						Labels:    []gh.IssueLabel{{Name: "P0"}},
 						UpdatedAt: now.Add(-5 * time.Minute),
 					},
 				},
 			},
 			{
 				Repo: "org/api",
-				Issues: []IssueItem{
+				Issues: []gh.IssueItem{
 					{
 						Number:    42,
 						Title:     "Private API task",
 						URL:       "https://github.com/org/api/issues/42",
-						Labels:    []IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
+						Labels:    []gh.IssueLabel{{Name: "P1"}, {Name: "dispatched"}},
 						UpdatedAt: now.Add(-1 * time.Hour),
 					},
 				},
@@ -390,9 +391,9 @@ func TestRenderIssuesBoardWithWidth_MultiRepoAndDeduplication(t *testing.T) {
 			time.Second,
 			true,
 			&buf,
-			func(repo string) ([]IssueItem, error) {
+			func(repo string) ([]gh.IssueItem, error) {
 				fetched = append(fetched, repo)
-				return []IssueItem{{Number: 1, Title: "Task in " + repo, UpdatedAt: now}}, nil
+				return []gh.IssueItem{{Number: 1, Title: "Task in " + repo, UpdatedAt: now}}, nil
 			},
 		)
 		if !slices.Equal(fetched, []string{"org/api", "org/web"}) {
@@ -410,12 +411,12 @@ func TestRenderIssuesBoardWithWidth_MultiRepoAndDeduplication(t *testing.T) {
 			{
 				Repo:             "gofastercloud/bordersquirrel",
 				RateLimitResetAt: resetAt,
-				Issues: []IssueItem{
+				Issues: []gh.IssueItem{
 					{
 						Number:    239,
 						Title:     "Reduce GitHub REST polling pressure",
 						URL:       "https://github.com/gofastercloud/bordersquirrel/issues/239",
-						Labels:    []IssueLabel{{Name: "P0"}, {Name: "dispatched"}},
+						Labels:    []gh.IssueLabel{{Name: "P0"}, {Name: "dispatched"}},
 						UpdatedAt: now.Add(-5 * time.Minute),
 					},
 				},

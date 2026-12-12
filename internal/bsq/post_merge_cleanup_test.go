@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func TestIsProtectedBranch(t *testing.T) {
@@ -95,12 +96,12 @@ func TestDeleteRemoteBranch_HTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := NewGHClient(srv.URL, StaticTokenProvider{Bearer: "secret-tok"}, srv.Client())
+	client := gh.NewGHClient(srv.URL, gh.StaticTokenProvider{Bearer: "secret-tok"}, srv.Client())
 	ctx := context.Background()
 
 	// 1. Protected branches must be rejected without any HTTP call.
 	for _, protected := range []string{"main", "master", "HEAD", "", "refs/heads/main", "custom-default"} {
-		_, err := DeleteRemoteBranch(ctx, client, "o", "r", protected, "custom-default")
+		_, err := gh.DeleteRemoteBranch(ctx, client, "o", "r", protected, "custom-default")
 		if err == nil {
 			t.Fatalf("expected protected branch %q to be rejected", protected)
 		}
@@ -112,7 +113,7 @@ func TestDeleteRemoteBranch_HTTP(t *testing.T) {
 	// 2. 204 No Content with slash branch.
 	statusToReturn = http.StatusNoContent
 	bodyToReturn = ""
-	res, err := DeleteRemoteBranch(ctx, client, "owner", "repo", "feat/my-branch", "main")
+	res, err := gh.DeleteRemoteBranch(ctx, client, "owner", "repo", "feat/my-branch", "main")
 	if err != nil {
 		t.Fatalf("DeleteRemoteBranch 204 error: %v", err)
 	}
@@ -275,9 +276,9 @@ func TestCleanupMergedBranch_CleanWorktreeAndPortLease(t *testing.T) {
 		Session:       "BS-test",
 		LedgerDir:     ledgerDir,
 		Getenv:        getenv,
-		DeleteRemoteBranchFn: func(_ context.Context, owner, repo, b string) (RemoteBranchDeleteResult, error) {
+		DeleteRemoteBranchFn: func(_ context.Context, owner, repo, b string) (gh.RemoteBranchDeleteResult, error) {
 			remoteCalled = true
-			return RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: b, Deleted: true}, nil
+			return gh.RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: b, Deleted: true}, nil
 		},
 	})
 	if err != nil {

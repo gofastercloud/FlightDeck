@@ -18,10 +18,10 @@ threats:
     mitre_atlas:
       - AML.T0010
     anchors:
-      - internal/bsq/org_pack.go:53-100
-      - internal/bsq/org_pack.go:146-166
-      - internal/bsq/org_pack.go:278-314
-      - internal/bsq/org_pack.go:316-324
+      - internal/policy/org_pack.go:53-100
+      - internal/policy/org_pack.go:146-166
+      - internal/policy/org_pack.go:278-314
+      - internal/policy/org_pack.go:316-324
     description: >
       An Org Policy Pack (--org-pack) supplies forbidden globs, required checks,
       custom Critic rubrics, linters, and skill directories. Symlink escapes,
@@ -30,13 +30,13 @@ threats:
     mitigation: >
       LoadOrgPack canonicalises the pack root and validates every subpath with
       resolveSafePackSubpath and standards.ResolveSafeSubpath to block symlink escapes
-      (internal/bsq/org_pack.go:53-100). validateSkillTree recursively verifies
+      (internal/policy/org_pack.go:53-100). validateSkillTree recursively verifies
       every file, subdirectory, and symlink inside discovered skill directories
-      stays within packRoot (internal/bsq/org_pack.go:278-314).
+      stays within packRoot (internal/policy/org_pack.go:278-314).
       readBoundedRubricFile / loadOrgPackRubric caps rubrics, isValidSkillName sanitises skill
       directory names, and MergeForbiddenGlobs / MergeRequiredChecks union org
       and repo rules so repos cannot weaken org policy
-      (internal/bsq/org_pack.go:146, 221, 316-324).
+      (internal/policy/org_pack.go:146, 221, 316-324).
     residual_risk: Medium
 
   - id: TM-EXT-002
@@ -56,11 +56,11 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/gh_app.go:137-240
-      - internal/bsq/gh_app.go:282-327
-      - internal/bsq/gh_app.go:417-440
-      - internal/bsq/gh_exec.go:89-131
-      - internal/bsq/gh_exec.go:221-283
+      - internal/gh/gh_app.go:137-240
+      - internal/gh/gh_app.go:282-327
+      - internal/gh/gh_app.go:417-440
+      - internal/gh/gh_exec.go:89-131
+      - internal/gh/gh_exec.go:221-283
     description: >
       A long-lived GitHub App RSA private key with permissive file permissions
       or overly broad installation tokens shared with builder worktrees could
@@ -68,11 +68,11 @@ threats:
     mitigation: >
       ResolveGHAppConfig and loadSecureGHAppEnvFile enforce strict 0600 file
       permissions on both github-app.env and the .pem private key
-      (internal/bsq/gh_app.go:417-455). GHAppTokenSource mints short-lived
+      (internal/gh/gh_app.go:417-455). GHAppTokenSource mints short-lived
       repository- and role-scoped installation tokens via RolePermissions
-      (internal/bsq/gh_app.go:282-327, 368-415), injected via bsq gh
-      (internal/bsq/gh_exec.go:89-131) and bsq git-credential
-      (internal/bsq/gh_exec.go:221-283, restricted to https://github.com with
+      (internal/gh/gh_app.go:282-327, 368-415), injected via bsq gh
+      (internal/gh/gh_exec.go:89-131) and bsq git-credential
+      (internal/gh/gh_exec.go:221-283, restricted to https://github.com with
       CR/LF rejection and no-op store/erase), keeping the .pem key strictly out
       of agent worktrees and env exports.
     residual_risk: Low
@@ -128,20 +128,20 @@ threats:
     mitre_atlas:
       - AML.T0029
     anchors:
-      - internal/bsq/gh_cache.go:205-215
-      - internal/bsq/gh_cache.go:249-310
-      - internal/bsq/gh_cache.go:300-310
+      - internal/gh/gh_cache.go:205-215
+      - internal/gh/gh_cache.go:249-310
+      - internal/gh/gh_cache.go:300-310
     description: >
       Multi-pane fleet polling shares a local GitHub REST ETag and rate-limit
       cache on disk. World-readable cache files or persisted bearer tokens could
       expose private repository metadata or credentials to other local users,
       while uncoordinated polling could exhaust GitHub API rate limits.
     mitigation: >
-      GHCache.PutEntry (internal/bsq/gh_cache.go:205-215) and
-      UpdateRateLimitFromResponse (internal/bsq/gh_cache.go:249-310) enforce
+      GHCache.PutEntry (internal/gh/gh_cache.go:205-215) and
+      UpdateRateLimitFromResponse (internal/gh/gh_cache.go:249-310) enforce
       0o700 directories and atomic 0o600 files, persist zero authorisation
       headers or tokens, coordinate cross-process rate-limit backoff, and spread
-      polling via JitteredInterval (internal/bsq/gh_cache.go:300-310).
+      polling via JitteredInterval (internal/gh/gh_cache.go:300-310).
     residual_risk: Low
 
   - id: TM-EXT-005

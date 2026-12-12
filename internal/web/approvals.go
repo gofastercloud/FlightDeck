@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // Channel constants for PendingApproval.
@@ -149,7 +149,7 @@ type ApprovalEngineConfig struct {
 	CaptureLines  int
 	Now           func() time.Time
 	OnResolved    func(ctx context.Context, approval PendingApproval, req ResolveRequest)
-	IPCStore      *bsq.ApprovalIPCStore
+	IPCStore      *policy.ApprovalIPCStore
 	LedgerStore   *ledger.Store
 }
 
@@ -249,7 +249,7 @@ func (e *ApprovalEngine) sortedListLocked() []PendingApproval {
 // OpenDirect idempotently opens a durable approval via IPCStore (if configured)
 // and immediately ingests it into the engine, incrementing Revision and
 // broadcasting approval.opened.
-func (e *ApprovalEngine) OpenDirect(ctx context.Context, req bsq.ApprovalIPCRequest) (PendingApproval, bool, error) {
+func (e *ApprovalEngine) OpenDirect(ctx context.Context, req policy.ApprovalIPCRequest) (PendingApproval, bool, error) {
 	now := e.cfg.Now()
 	var ap *PendingApproval
 	if e.cfg.IPCStore != nil {
@@ -268,10 +268,10 @@ func (e *ApprovalEngine) OpenDirect(ctx context.Context, req bsq.ApprovalIPCRequ
 		}
 		ap = pendingFromIPCRecordPtr(rec, e.cfg.CaptureLines)
 	} else {
-		dk := bsq.BuildDedupKey(req)
+		dk := policy.BuildDedupKey(req)
 		id := strings.TrimSpace(req.ID)
 		if id == "" {
-			id = bsq.DeterministicApprovalID(dk)
+			id = policy.DeterministicApprovalID(dk)
 		}
 		ap = &PendingApproval{
 			ID:         id,
@@ -647,14 +647,14 @@ func (e *ApprovalEngine) Resolve(ctx context.Context, id string, req ResolveRequ
 			if actor == "" {
 				actor = "web"
 			}
-			ipcRes, err := e.cfg.IPCStore.ResolveApprovalWithDetails(id, req.Action, actor, req.Text, bsq.ResolveDetails{
+			ipcRes, err := e.cfg.IPCStore.ResolveApprovalWithDetails(id, req.Action, actor, req.Text, policy.ResolveDetails{
 				Choice:            req.Choice,
 				Text:              req.Text,
 				ResolvedVia:       ResolvedViaWeb,
 				BiometricVerified: req.BiometricVerified,
 			})
 			if err != nil {
-				if errors.Is(err, bsq.ErrApprovalIPCNotFound) {
+				if errors.Is(err, policy.ErrApprovalIPCNotFound) {
 					e.dismissStaleApproval(ctx, id, "cleared")
 					return PendingApproval{}, fmt.Errorf("%w: approval %s is no longer pending", ErrConflict, id)
 				}
@@ -1050,11 +1050,11 @@ func normaliseApprovalKind(kind string) string {
 	}
 }
 
-func pendingFromIPCRecord(rec bsq.ApprovalIPCRecord, captureLines int) PendingApproval {
+func pendingFromIPCRecord(rec policy.ApprovalIPCRecord, captureLines int) PendingApproval {
 	return *pendingFromIPCRecordPtr(rec, captureLines)
 }
 
-func pendingFromIPCRecordPtr(rec bsq.ApprovalIPCRecord, captureLines int) *PendingApproval {
+func pendingFromIPCRecordPtr(rec policy.ApprovalIPCRecord, captureLines int) *PendingApproval {
 	return &PendingApproval{
 		ID:          rec.ID,
 		DedupKey:    rec.DedupKey,

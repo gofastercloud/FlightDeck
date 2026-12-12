@@ -23,7 +23,7 @@ evidence:
   - "cmd/bsq/main.go:1-16"
   - "internal/acorn/embed.go:1-18"
   - "internal/acorn/governance_check.go:62-104"
-  - "internal/bsq/gh_app.go:53-60"
+  - "internal/gh/gh_app.go:53-60"
 ---
 
 # ADR-0001: Pure Go 1.24 Standard Library and Zero External Dependencies
@@ -34,7 +34,7 @@ BorderSquirrel (`bsq`) runs directly on developer macOS (`darwin/arm64`) worksta
 
 ## Decision
 
-Keep `go.mod` strictly dependency-free (`go.mod:1-3`), implementing all CLI commands, HTTP/SSE serving, WebAuthn ES256 verification, RFC 8030 Web Push encryption, GitHub App RS256 JWT signing (`internal/bsq/gh_app.go:53-60`), YAML governance frontmatter parsing (`internal/acorn/governance_check.go:62-104`), and embedded PWA/Acorn assets (`internal/acorn/embed.go:1-18`) using only the Go 1.24 standard library.
+Keep `go.mod` strictly dependency-free (`go.mod:1-3`), implementing all CLI commands, HTTP/SSE serving, WebAuthn ES256 verification, RFC 8030 Web Push encryption, GitHub App RS256 JWT signing (`internal/gh/gh_app.go:53-60`), YAML governance frontmatter parsing (`internal/acorn/governance_check.go:62-104`), and embedded PWA/Acorn assets (`internal/acorn/embed.go:1-18`) using only the Go 1.24 standard library.
 
 ## Consequences
 

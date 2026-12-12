@@ -1,4 +1,4 @@
-package bsq
+package gh
 
 import (
 	"context"
@@ -158,8 +158,8 @@ func TestGHClient_ListPullRequestsAndVerify(t *testing.T) {
 	if len(mergedPRs) != 1 || mergedPRs[0].Number != 11 || mergedPRs[0].State != "MERGED" {
 		t.Fatalf("unexpected mergedPRs: %+v", mergedPRs)
 	}
-	if MergeApprovalLabel(mergedPRs[0]) != "Approved by CTO" {
-		t.Fatalf("MergeApprovalLabel = %q, want Approved by CTO", MergeApprovalLabel(mergedPRs[0]))
+	if len(mergedPRs[0].Comments) == 0 || mergedPRs[0].Comments[0].Body != "Approved by CTO" {
+		t.Fatalf("expected Approved by CTO comment, got %+v", mergedPRs[0].Comments)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // FleetRunner abstracts Rex CLI calls for cross-host fleet discovery and send.
@@ -1249,7 +1250,7 @@ func RenderFleetStatusWithOptions(report FleetReport, opts FleetStatusRenderOpti
 	writeUnreachablePlain(&b, report.UnreachableHosts)
 	writeWarningsPlain(&b, report.Warnings)
 	if !opts.RateLimitResetAt.IsZero() {
-		fmt.Fprintf(&b, "GitHub: %s\n", FormatRateLimitStatus(opts.RateLimitResetAt))
+		fmt.Fprintf(&b, "GitHub: %s\n", gh.FormatRateLimitStatus(opts.RateLimitResetAt))
 	}
 	return b.String()
 }
@@ -1441,7 +1442,7 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 		b.WriteString(dash.ClipVisible("\033[33m"+truncateFleetCol("Warning: "+w, width)+"\033[0m", width) + "\n")
 	}
 	if !opts.RateLimitResetAt.IsZero() {
-		b.WriteString(dash.ClipVisible("\033[33m"+truncateFleetCol("GitHub: "+FormatRateLimitStatus(opts.RateLimitResetAt), width)+"\033[0m", width) + "\n")
+		b.WriteString(dash.ClipVisible("\033[33m"+truncateFleetCol("GitHub: "+gh.FormatRateLimitStatus(opts.RateLimitResetAt), width)+"\033[0m", width) + "\n")
 	}
 	return b.String()
 }
@@ -1883,7 +1884,7 @@ func RunFleetDash(ctx context.Context, opts FleetDashOptions) error {
 	if pollInterval <= 0 {
 		pollInterval = DefaultFleetDashInterval
 	}
-	pollInterval = JitteredInterval(pollInterval, 0.15)
+	pollInterval = gh.JitteredInterval(pollInterval, 0.15)
 	reconcile := opts.ReconcileInterval
 	if reconcile <= 0 {
 		reconcile = dash.DefaultReconcileInterval

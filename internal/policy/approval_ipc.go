@@ -1,4 +1,4 @@
-package bsq
+package policy
 
 import (
 	"bytes"
@@ -476,6 +476,11 @@ func normaliseIPCDecision(raw string) string {
 	default:
 		return d
 	}
+}
+
+// IsApprovedDecision reports whether decision represents an approval.
+func IsApprovedDecision(decision string) bool {
+	return isApprovedDecision(decision)
 }
 
 func isApprovedDecision(decision string) bool {

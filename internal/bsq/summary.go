@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 const (
@@ -112,8 +113,8 @@ type SummaryIssue struct {
 	Number    int             `json:"number"`
 	Title     string          `json:"title"`
 	URL       string          `json:"url"`
-	Labels    []IssueLabel    `json:"labels"`
-	Milestone *IssueMilestone `json:"milestone"`
+	Labels    []gh.IssueLabel    `json:"labels"`
+	Milestone *gh.IssueMilestone `json:"milestone"`
 	State     string          `json:"state"`
 	UpdatedAt time.Time       `json:"updatedAt"`
 	ClosedAt  time.Time       `json:"closedAt"`
@@ -132,8 +133,8 @@ type SummaryRelease struct {
 
 // SummaryDeps injects external GitHub, fleet, and environment dependencies for testing.
 type SummaryDeps struct {
-	FetchOpenPRs      func(ctx context.Context, repo string) ([]PRItem, error)
-	FetchMergedPRs    func(ctx context.Context, repo string, limit int) ([]PRItem, error)
+	FetchOpenPRs      func(ctx context.Context, repo string) ([]gh.PRItem, error)
+	FetchMergedPRs    func(ctx context.Context, repo string, limit int) ([]gh.PRItem, error)
 	FetchOpenIssues   func(ctx context.Context, repo string) ([]SummaryIssue, error)
 	FetchClosedIssues func(ctx context.Context, repo string, limit int) ([]SummaryIssue, error)
 	FetchReleases     func(ctx context.Context, repo string, limit int) ([]SummaryRelease, error)
@@ -278,7 +279,7 @@ func collectRepoSummary(
 				})
 				continue
 			}
-			_, prio := issuePriorityRank(IssueItem{Labels: issue.Labels})
+			_, prio := issuePriorityRank(gh.IssueItem{Labels: issue.Labels})
 			item := SummaryUpNextItem{
 				Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.URL,
 				Priority: prio, Milestone: msTitle, MilestoneNumber: msNum,
@@ -419,40 +420,40 @@ func summaryFetch[T any](
 	workdir string,
 	getenv func(string) string,
 	fullRepo string,
-	rest func(*GHClient, string, string) ([]T, error),
+	rest func(*gh.GHClient, string, string) ([]T, error),
 	cliArgs ...string,
 ) ([]T, error) {
-	if cfg, ok, err := ResolveGHAppConfig(workdir, getenv); err != nil {
+	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv); err != nil {
 		return nil, err
 	} else if ok {
 		owner, repo, err := splitOwnerRepo(fullRepo)
 		if err != nil {
 			return nil, err
 		}
-		client := NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
+		client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
 		return rest(client, owner, repo)
 	}
 	return fetchSummaryGHJSON[T](cliArgs...)
 }
 
 func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string) string) SummaryDeps {
-	prFetcher := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]PRItem, error) {
-		return summaryFetch(workdir, getenv, fullRepo, func(c *GHClient, o, r string) ([]PRItem, error) {
-			return c.listSummaryPullRequests(ctx, o, r, state, limit)
+	prFetcher := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]gh.PRItem, error) {
+		return summaryFetch(workdir, getenv, fullRepo, func(c *gh.GHClient, o, r string) ([]gh.PRItem, error) {
+			return listSummaryPullRequests(ctx, c, o, r, state, limit)
 		}, "pr", "list", "-R", fullRepo, "--state", state, "--limit", strconv.Itoa(limit), "--json", fields)
 	}
 	issueFetcher := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]SummaryIssue, error) {
-		return summaryFetch(workdir, getenv, fullRepo, func(c *GHClient, o, r string) ([]SummaryIssue, error) {
-			return c.listSummaryIssues(ctx, o, r, state, limit)
+		return summaryFetch(workdir, getenv, fullRepo, func(c *gh.GHClient, o, r string) ([]SummaryIssue, error) {
+			return listSummaryIssues(ctx, c, o, r, state, limit)
 		}, "issue", "list", "-R", fullRepo, "--state", state, "--limit", strconv.Itoa(limit), "--json", fields)
 	}
 	if deps.FetchOpenPRs == nil {
-		deps.FetchOpenPRs = func(ctx context.Context, fullRepo string) ([]PRItem, error) {
+		deps.FetchOpenPRs = func(ctx context.Context, fullRepo string) ([]gh.PRItem, error) {
 			return prFetcher(ctx, fullRepo, "open", 50, "number,title,url,headRefName,isDraft,state,updatedAt")
 		}
 	}
 	if deps.FetchMergedPRs == nil {
-		deps.FetchMergedPRs = func(ctx context.Context, fullRepo string, limit int) ([]PRItem, error) {
+		deps.FetchMergedPRs = func(ctx context.Context, fullRepo string, limit int) ([]gh.PRItem, error) {
 			return prFetcher(ctx, fullRepo, "merged", limit, "number,title,url,headRefName,isDraft,state,updatedAt,mergedAt")
 		}
 	}
@@ -468,8 +469,8 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 	}
 	if deps.FetchReleases == nil {
 		deps.FetchReleases = func(ctx context.Context, fullRepo string, limit int) ([]SummaryRelease, error) {
-			return summaryFetch(workdir, getenv, fullRepo, func(c *GHClient, o, r string) ([]SummaryRelease, error) {
-				return c.listSummaryReleases(ctx, o, r, limit)
+			return summaryFetch(workdir, getenv, fullRepo, func(c *gh.GHClient, o, r string) ([]SummaryRelease, error) {
+				return listSummaryReleases(ctx, c, o, r, limit)
 			}, "release", "list", "-R", fullRepo, "--limit", strconv.Itoa(limit), "--json", "tagName,name,publishedAt,createdAt,isDraft,isPrerelease")
 		}
 	}
@@ -478,13 +479,13 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 
 func fetchSummaryREST[Raw any, Out any](
 	ctx context.Context,
-	c *GHClient,
+	c *gh.GHClient,
 	owner, repo, resource string,
 	q url.Values,
 	limit, defaultLimit int,
 	convert func(Raw) (Out, bool),
 ) ([]Out, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
+	if err := gh.ValidateOwnerRepo(owner, repo); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 100 {
@@ -493,7 +494,7 @@ func fetchSummaryREST[Raw any, Out any](
 	q.Set("per_page", strconv.Itoa(limit))
 	path := fmt.Sprintf("/repos/%s/%s/%s?%s", url.PathEscape(owner), url.PathEscape(repo), resource, q.Encode())
 	var raw []Raw
-	if err := c.doJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
+	if err := c.DoJSON(ctx, http.MethodGet, path, nil, &raw); err != nil {
 		return nil, err
 	}
 	items := make([]Out, 0, len(raw))
@@ -512,7 +513,7 @@ func derefTime(t *time.Time) time.Time {
 	return *t
 }
 
-func (c *GHClient) listSummaryPullRequests(ctx context.Context, owner, repo, state string, limit int) ([]PRItem, error) {
+func listSummaryPullRequests(ctx context.Context, c *gh.GHClient, owner, repo, state string, limit int) ([]gh.PRItem, error) {
 	wantMerged := strings.EqualFold(strings.TrimSpace(state), "merged")
 	apiState := "open"
 	if wantMerged {
@@ -533,22 +534,22 @@ func (c *GHClient) listSummaryPullRequests(ctx context.Context, owner, repo, sta
 			Ref string `json:"ref"`
 		} `json:"head"`
 	}
-	return fetchSummaryREST(ctx, c, owner, repo, "pulls", q, limit, 30, func(r rawPR) (PRItem, bool) {
+	return fetchSummaryREST(ctx, c, owner, repo, "pulls", q, limit, 30, func(r rawPR) (gh.PRItem, bool) {
 		if wantMerged && r.MergedAt == nil {
-			return PRItem{}, false
+			return gh.PRItem{}, false
 		}
 		prState := strings.ToUpper(strings.TrimSpace(r.State))
 		if r.MergedAt != nil {
 			prState = "MERGED"
 		}
-		return PRItem{
+		return gh.PRItem{
 			Number: r.Number, Title: r.Title, URL: r.HTMLURL, HeadRefName: r.Head.Ref,
 			IsDraft: r.Draft, State: prState, UpdatedAt: r.UpdatedAt, MergedAt: derefTime(r.MergedAt),
 		}, true
 	})
 }
 
-func (c *GHClient) listSummaryIssues(ctx context.Context, owner, repo, state string, limit int) ([]SummaryIssue, error) {
+func listSummaryIssues(ctx context.Context, c *gh.GHClient, owner, repo, state string, limit int) ([]SummaryIssue, error) {
 	if state = strings.ToLower(strings.TrimSpace(state)); state == "" {
 		state = "open"
 	}
@@ -557,8 +558,8 @@ func (c *GHClient) listSummaryIssues(ctx context.Context, owner, repo, state str
 		Number      int             `json:"number"`
 		Title       string          `json:"title"`
 		HTMLURL     string          `json:"html_url"`
-		Labels      []IssueLabel    `json:"labels"`
-		Milestone   *IssueMilestone `json:"milestone"`
+		Labels      []gh.IssueLabel    `json:"labels"`
+		Milestone   *gh.IssueMilestone `json:"milestone"`
 		State       string          `json:"state"`
 		UpdatedAt   time.Time       `json:"updated_at"`
 		ClosedAt    *time.Time      `json:"closed_at"`
@@ -575,7 +576,7 @@ func (c *GHClient) listSummaryIssues(ctx context.Context, owner, repo, state str
 	})
 }
 
-func (c *GHClient) listSummaryReleases(ctx context.Context, owner, repo string, limit int) ([]SummaryRelease, error) {
+func listSummaryReleases(ctx context.Context, c *gh.GHClient, owner, repo string, limit int) ([]SummaryRelease, error) {
 	type rawRelease struct {
 		TagName     string     `json:"tag_name"`
 		Name        string     `json:"name"`
@@ -595,7 +596,7 @@ func (c *GHClient) listSummaryReleases(ctx context.Context, owner, repo string, 
 }
 
 func fetchSummaryGHJSON[T any](args ...string) ([]T, error) {
-	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
+	out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, args...)
 	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
 		return nil, err
 	}
@@ -603,7 +604,7 @@ func fetchSummaryGHJSON[T any](args ...string) ([]T, error) {
 	return items, json.Unmarshal(out, &items)
 }
 
-func extractSummaryLabelNames(labels []IssueLabel) []string {
+func extractSummaryLabelNames(labels []gh.IssueLabel) []string {
 	if len(labels) == 0 {
 		return nil
 	}

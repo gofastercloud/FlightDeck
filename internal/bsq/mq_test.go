@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func runGitTestCmd(t *testing.T, dir string, args ...string) string {
@@ -1156,7 +1157,7 @@ func TestResolveMQGHRunner_AndGHAppMQRunner(t *testing.T) {
 	runGitTestCmd(t, repoDir, "remote", "add", "origin", "git@github.com:org/repo.git")
 
 	var gotComment string
-	var gotMerge GHMergeRequest
+	var gotMerge gh.GHMergeRequest
 	checkConclusion := "success"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1192,7 +1193,7 @@ func TestResolveMQGHRunner_AndGHAppMQRunner(t *testing.T) {
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	mqRunner := &GHAppMQRunner{
-		Client: NewGHClient(srv.URL, StaticTokenProvider{Bearer: "tok"}, srv.Client()),
+		Client: gh.NewGHClient(srv.URL, gh.StaticTokenProvider{Bearer: "tok"}, srv.Client()),
 	}
 	ctx := context.Background()
 	if err := mqRunner.CommentPR(ctx, repoDir, 15, "Approved by CTO"); err != nil {

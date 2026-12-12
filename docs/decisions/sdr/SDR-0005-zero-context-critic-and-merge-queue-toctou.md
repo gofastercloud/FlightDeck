@@ -30,7 +30,7 @@ confidence: high
 evidence:
   - "internal/bsq/critic.go:595-667"
   - "internal/bsq/critic.go:705-715"
-  - "internal/bsq/policy.go:185-203"
+  - "internal/policy/policy.go:185-203"
   - "internal/bsq/mq.go:866-896"
   - "internal/bsq/verify_land.go:115-200"
 ---
@@ -45,7 +45,7 @@ When autonomous builders author both implementation code and tests, a builder co
 
 Separate authorship from review and bind merge execution to exact verified commit SHAs:
 
-1. **Zero-context read-only Critic isolation:** `BuildAgyCriticCommand` and `BuildClaudeCriticCommand` (`internal/bsq/critic.go:595-667`) invoke ephemeral Critics in read-only mode with bounded turns (`--max-turns 12`), while `EvaluatePolicy` (`internal/bsq/policy.go:185-203`) denies repository write tools for Critic, CTO, CoS, and PM roles.
+1. **Zero-context read-only Critic isolation:** `BuildAgyCriticCommand` and `BuildClaudeCriticCommand` (`internal/bsq/critic.go:595-667`) invoke ephemeral Critics in read-only mode with bounded turns (`--max-turns 12`), while `EvaluatePolicy` (`internal/policy/policy.go:185-203`) denies repository write tools for Critic, CTO, CoS, and PM roles.
 2. **Verdict freshness anti-falsification:** `VerifyVerdictFreshness` (`internal/bsq/critic.go:705-715`) binds every recorded `CriticVerdict` to the exact `DiffSHA` of the reviewed base/head range, invalidating stale verdicts automatically if new commits are pushed.
 3. **TOCTOU-safe PR landing:** `BuildGHMergeArgs` (`internal/bsq/mq.go:866-896`) enforces `--match-head-commit <HeadSHA>` on every merge and omits `--delete-branch` so shared builder worktrees remain intact, orchestrated end-to-end by `RunVerifyAndLand` (`internal/bsq/verify_land.go:115-200`).
 

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
@@ -120,7 +120,7 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 		t.Fatalf("grant issue --spec exit=%d, err=%s", code, errBuf.String())
 	}
 
-	grantFile := filepath.Join(worktree, bsq.WorktreeGrantRelPath)
+	grantFile := filepath.Join(worktree, policy.WorktreeGrantRelPath)
 	g, err := readGrantFile(grantFile)
 	if err != nil {
 		t.Fatalf("readGrantFile: %v", err)

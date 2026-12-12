@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 type countingPushSender struct {
@@ -99,7 +99,7 @@ func (r *ipcTestRexSource) CurrentHeadSHA(context.Context, string, string) (stri
 
 func TestApprovalEngine_IPC_ConcurrentMultiSession_IdempotentPush(t *testing.T) {
 	tmp := t.TempDir()
-	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestApprovalEngine_IPC_ConcurrentMultiSession_IdempotentPush(t *testing.T) 
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			req := bsq.ApprovalIPCRequest{
+			req := policy.ApprovalIPCRequest{
 				Source:    "hook",
 				Host:      "mac",
 				Session:   fmt.Sprintf("BS-sess-%d", idx%4),
@@ -169,7 +169,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 	}
 	defer func() { _ = ledgerStore.Close() }()
 
-	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), ledgerStore)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), ledgerStore)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 	})
 
 	// Simulate hook/ACP opening a durable IPC request and waiting on resolution.
-	rec, created, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
+	rec, created, err := ipcStore.OpenApproval(policy.ApprovalIPCRequest{
 		Source:    "acp",
 		Host:      "local",
 		Session:   "BS-ipc",
@@ -215,7 +215,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 	}
 
 	var waitWG sync.WaitGroup
-	var ipcRes bsq.ApprovalIPCResolution
+	var ipcRes policy.ApprovalIPCResolution
 	var waitErr error
 	waitWG.Add(1)
 	go func() {
@@ -273,7 +273,7 @@ func TestApprovalEngine_IPC_FullLifecycle_NoRexPTY_And_StaleIdempotency(t *testi
 
 func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testing.T) {
 	tmp := t.TempDir()
-	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testi
 		Now:      func() time.Time { return now },
 	}, nil, nil, nil, push, sse)
 
-	rec1, _, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
+	rec1, _, err := ipcStore.OpenApproval(policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Session:   "BS-cli",
 		RequestID: "r1",
@@ -306,7 +306,7 @@ func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testi
 	if err != nil {
 		t.Fatalf("OpenApproval 1: %v", err)
 	}
-	rec2, _, err := ipcStore.OpenApproval(bsq.ApprovalIPCRequest{
+	rec2, _, err := ipcStore.OpenApproval(policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Session:   "BS-ttl",
 		RequestID: "r2",
@@ -361,7 +361,7 @@ func TestApprovalEngine_IPC_OutOfBandCLIResolve_And_Timeout_ClearsInbox(t *testi
 
 func TestSSE_OnConnect_ApprovalsSnapshot_And_Revision(t *testing.T) {
 	tmp := t.TempDir()
-	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestSSE_OnConnect_ApprovalsSnapshot_And_Revision(t *testing.T) {
 		SSE:       sse,
 	})
 
-	if _, _, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
+	if _, _, err := eng.OpenDirect(context.Background(), policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Session:   "BS-snap",
 		RequestID: "snap-1",
@@ -435,7 +435,7 @@ func TestSSE_OnConnect_ApprovalsSnapshot_And_Revision(t *testing.T) {
 
 func TestApprovalEngine_IPC_WebAuthnStepUp_Enforced(t *testing.T) {
 	tmp := t.TempDir()
-	ipcStore, err := bsq.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestApprovalEngine_IPC_WebAuthnStepUp_Enforced(t *testing.T) {
 	srv, eng, _, gate, credID := newTestApprovalServer(t, "approvals", nil)
 	eng.cfg.IPCStore = ipcStore
 
-	ap, created, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
+	ap, created, err := eng.OpenDirect(context.Background(), policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Host:      "localhost",
 		Session:   "BS-bio",
@@ -488,7 +488,7 @@ func TestApprovalEngine_IPC_WebAuthnStepUp_Enforced(t *testing.T) {
 	}
 
 	// Resolve with invalid/mismatched IPC state check: ensure errors.Is works on ErrApprovalIPCNotFound.
-	if _, err := ipcStore.ResolveApproval("missing-id", "approve", "op", ""); !errors.Is(err, bsq.ErrApprovalIPCNotFound) {
+	if _, err := ipcStore.ResolveApproval("missing-id", "approve", "op", ""); !errors.Is(err, policy.ErrApprovalIPCNotFound) {
 		t.Fatalf("expected ErrApprovalIPCNotFound, got %v", err)
 	}
 }

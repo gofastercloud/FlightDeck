@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 const (
@@ -84,7 +85,7 @@ type LanguageLSPStatus struct {
 }
 
 // LoadRepoLinters loads declarative linters from .bsq/linters.json. Returns nil, nil when absent.
-func LoadRepoLinters(workdir string) ([]OrgPackLinter, error) {
+func LoadRepoLinters(workdir string) ([]policy.OrgPackLinter, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return nil, nil
 	}
@@ -96,7 +97,7 @@ func LoadRepoLinters(workdir string) ([]OrgPackLinter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read repo linters.json (%s): %w", path, err)
 	}
-	linters, err := parseLintersJSON(raw)
+	linters, err := policy.ParseLintersJSON(raw)
 	if err != nil {
 		return nil, fmt.Errorf("parse repo linters.json (%s): %w", path, err)
 	}
@@ -104,14 +105,14 @@ func LoadRepoLinters(workdir string) ([]OrgPackLinter, error) {
 }
 
 // LoadMergedLinters loads org-pack and repo linters and merges them monotonically.
-func LoadMergedLinters(workdir, orgPackDir string, getenv func(string) string) ([]OrgPackLinter, error) {
+func LoadMergedLinters(workdir, orgPackDir string, getenv func(string) string) ([]policy.OrgPackLinter, error) {
 	return loadMergedLinters(workdir, orgPackDir, getenv, nil)
 }
 
-func loadMergedLinters(workdir, orgPackDir string, getenv func(string) string, extra []OrgPackLinter) ([]OrgPackLinter, error) {
-	var orgLinters []OrgPackLinter
+func loadMergedLinters(workdir, orgPackDir string, getenv func(string) string, extra []policy.OrgPackLinter) ([]policy.OrgPackLinter, error) {
+	var orgLinters []policy.OrgPackLinter
 	if resolved := ResolveOrgPackDir(orgPackDir, workdir, getenv); resolved != "" {
-		pack, err := LoadOrgPack(resolved)
+		pack, err := policy.LoadOrgPack(resolved)
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +124,7 @@ func loadMergedLinters(workdir, orgPackDir string, getenv func(string) string, e
 	if err != nil {
 		return nil, err
 	}
-	return MergeOrgAndRepoLinters(orgLinters, append(append([]OrgPackLinter(nil), extra...), repoLinters...)), nil
+	return policy.MergeOrgAndRepoLinters(orgLinters, append(append([]policy.OrgPackLinter(nil), extra...), repoLinters...)), nil
 }
 
 // RunLinters executes auto-detected built-in adapters (unless SkipBuiltin) and merged declarative linters.
@@ -154,7 +155,7 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 	if err != nil {
 		return LinterSuiteResult{}, err
 	}
-	var acornLinters []OrgPackLinter
+	var acornLinters []policy.OrgPackLinter
 	if activeAcorn != nil {
 		acornLinters = AcornLayer1Linters(activeAcorn)
 	}
@@ -182,7 +183,7 @@ func RunLinters(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, 
 			if overrides[strings.ToLower(s.name)] == SeverityBlocking {
 				sev = SeverityBlocking
 			}
-			adapters = append(adapters, &CustomLinterAdapter{cfg: OrgPackLinter{Name: s.name, Severity: string(sev), Format: s.format}, spec: s, workdir: workdir, lookPath: lookPath, runner: cmdRunner, timeout: timeout})
+			adapters = append(adapters, &CustomLinterAdapter{cfg: policy.OrgPackLinter{Name: s.name, Severity: string(sev), Format: s.format}, spec: s, workdir: workdir, lookPath: lookPath, runner: cmdRunner, timeout: timeout})
 		}
 	}
 	seen, deduped := map[string]struct{}{}, make([]LinterAdapter, 0, len(adapters)+len(opts.Extra))
@@ -352,7 +353,7 @@ var builtinLinterSpecs = []builtinLinterSpec{
 
 // CustomLinterAdapter wraps a declarative OrgPackLinter or built-in linter spec.
 type CustomLinterAdapter struct {
-	cfg            OrgPackLinter
+	cfg            policy.OrgPackLinter
 	spec           *builtinLinterSpec
 	workdir        string
 	lookPath       func(string) (string, error)
@@ -362,7 +363,7 @@ type CustomLinterAdapter struct {
 }
 
 // NewCustomLinterAdapter constructs a LinterAdapter from an OrgPackLinter config.
-func NewCustomLinterAdapter(cfg OrgPackLinter, lookPath func(string) (string, error), runner LinterCommandRunner, timeout time.Duration) *CustomLinterAdapter {
+func NewCustomLinterAdapter(cfg policy.OrgPackLinter, lookPath func(string) (string, error), runner LinterCommandRunner, timeout time.Duration) *CustomLinterAdapter {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
@@ -393,7 +394,7 @@ func (a *CustomLinterAdapter) binAndArgs() (string, []string) {
 	if len(a.cfg.Args) > 0 {
 		return strings.TrimSpace(a.cfg.Command), append([]string(nil), a.cfg.Args...)
 	}
-	if prog, err := LexShell(a.cfg.Command); err == nil {
+	if prog, err := policy.LexShell(a.cfg.Command); err == nil {
 		if cmds := prog.AllCommands(); len(cmds) > 0 && len(cmds[0].Args) > 0 {
 			return cmds[0].Args[0], cmds[0].Args[1:]
 		}

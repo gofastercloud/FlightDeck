@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // WatchEventKind identifies the three proactive GitHub event classes watched by `bsq watch`.
@@ -46,11 +48,11 @@ type WatchEvent struct {
 
 // WatchGitHubSource abstracts GitHub reads for `bsq watch`.
 type WatchGitHubSource interface {
-	ListOpenPRs(ctx context.Context, owner, repo string) ([]PRItem, error)
-	ListRecentFailedCheckRuns(ctx context.Context, owner, repo string) ([]GHCheckRun, error)
-	ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]GHCheckSuite, error)
-	ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]GHReviewComment, error)
-	ListIssues(ctx context.Context, owner, repo string, opts GHIssueListOpts) ([]IssueItem, error)
+	ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.PRItem, error)
+	ListRecentFailedCheckRuns(ctx context.Context, owner, repo string) ([]gh.GHCheckRun, error)
+	ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]gh.GHCheckSuite, error)
+	ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]gh.GHReviewComment, error)
+	ListIssues(ctx context.Context, owner, repo string, opts gh.GHIssueListOpts) ([]gh.IssueItem, error)
 }
 
 // WatchProvenanceSource is an optional extension of WatchGitHubSource that
@@ -58,7 +60,7 @@ type WatchGitHubSource interface {
 // trusted-actor gating.
 type WatchProvenanceSource interface {
 	TimelineLister
-	GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error)
+	GetPullRequest(ctx context.Context, owner, repo string, number int) (gh.GHPullRequest, error)
 }
 
 // WatchDispatchRequest describes an isolated worker invocation for a WatchEvent.
@@ -206,7 +208,7 @@ func NewWatcher(opts WatchOptions) (*Watcher, error) {
 		if strings.TrimSpace(opts.LedgerDir) != "" {
 			approvalsDir = filepath.Join(ledgerDir, "approvals")
 		} else {
-			approvalsDir = ResolveApprovalsDir(workdir, getenv)
+			approvalsDir = policy.ResolveApprovalsDir(workdir, getenv)
 		}
 	}
 
@@ -435,8 +437,8 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 	if err != nil {
 		return nil, fmt.Errorf("list open PRs: %w", err)
 	}
-	trustedPRs := make([]PRItem, 0, len(prs))
-	prBySHA := make(map[string]PRItem, len(prs))
+	trustedPRs := make([]gh.PRItem, 0, len(prs))
+	prBySHA := make(map[string]gh.PRItem, len(prs))
 	for _, pr := range prs {
 		if !w.allowPR(ctx, owner, repo, pr) {
 			continue
@@ -493,7 +495,7 @@ func (w *Watcher) pollRepo(ctx context.Context, owner, repo string) ([]WatchEven
 		}
 	}
 
-	issues, err := w.source.ListIssues(ctx, owner, repo, GHIssueListOpts{State: "open", Labels: []string{w.cfg.Label}, Limit: 50})
+	issues, err := w.source.ListIssues(ctx, owner, repo, gh.GHIssueListOpts{State: "open", Labels: []string{w.cfg.Label}, Limit: 50})
 	if err != nil {
 		return nil, fmt.Errorf("list ready issues: %w", err)
 	}
@@ -529,7 +531,7 @@ const (
 
 // TimelineLister retrieves issue or PR timeline events for label-actor verification.
 type TimelineLister interface {
-	ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error)
+	ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]gh.TimelineEvent, error)
 }
 
 // LabelGateResult captures the fail-closed outcome of VerifyLabelActorGate.
@@ -573,7 +575,7 @@ func VerifyLabelActorGate(ctx context.Context, client TimelineLister, repo strin
 	}
 
 	var found bool
-	var latest TimelineEvent
+	var latest gh.TimelineEvent
 	for _, ev := range events {
 		evKind := strings.ToLower(strings.TrimSpace(ev.Event))
 		if (evKind != "labeled" && evKind != "unlabeled") || ev.Label == nil || !strings.EqualFold(strings.TrimSpace(ev.Label.Name), wantLabel) {
@@ -606,7 +608,7 @@ type PRTrustDecision struct {
 
 // EvaluatePRTrustGate blocks autonomous builder or test execution on untrusted
 // fork PRs and Dependabot/bot PRs until explicitly approved by a trusted maintainer.
-func EvaluatePRTrustGate(pr GHPullRequest, trustedActors []string) PRTrustDecision {
+func EvaluatePRTrustGate(pr gh.GHPullRequest, trustedActors []string) PRTrustDecision {
 	if isBotActor(pr.AuthorLogin, pr.AuthorType) {
 		return PRTrustDecision{Blocked: true, RequiresTriage: true, Kind: TriageKindDependabotPR, Reason: fmt.Sprintf("bot PR author %q (type=%q) requires explicit owner approval", pr.AuthorLogin, pr.AuthorType)}
 	}
@@ -636,20 +638,20 @@ func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
 	if strings.TrimSpace(w.approvalsDir) == "" || strings.TrimSpace(dedupKey) == "" {
 		return false
 	}
-	store, err := NewApprovalIPCStore(w.approvalsDir, nil)
+	store, err := policy.NewApprovalIPCStore(w.approvalsDir, nil)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = store.Close() }()
-	rec, ok, err := store.GetRecord(DeterministicApprovalID(dedupKey))
-	return err == nil && ok && rec.ResolvedAt != nil && rec.Approved && isApprovedDecision(rec.Decision)
+	rec, ok, err := store.GetRecord(policy.DeterministicApprovalID(dedupKey))
+	return err == nil && ok && rec.ResolvedAt != nil && rec.Approved && policy.IsApprovedDecision(rec.Decision)
 }
 
 func (w *Watcher) emitReadOnlyTriage(kind TriageKind, repo string, number int, dedupKey, headSHA, summary string) {
 	if w.opts.DryRun || strings.TrimSpace(w.approvalsDir) == "" {
 		return
 	}
-	store, err := NewApprovalIPCStore(w.approvalsDir, nil)
+	store, err := policy.NewApprovalIPCStore(w.approvalsDir, nil)
 	if err != nil {
 		return
 	}
@@ -657,7 +659,7 @@ func (w *Watcher) emitReadOnlyTriage(kind TriageKind, repo string, number int, d
 	if w.now != nil {
 		store.SetNow(w.now)
 	}
-	_, _, _ = store.OpenApproval(ApprovalIPCRequest{
+	_, _, _ = store.OpenApproval(policy.ApprovalIPCRequest{
 		DedupKey:  dedupKey,
 		RequestID: fmt.Sprintf("%s#%d", repo, number),
 		Source:    "triage",
@@ -670,7 +672,7 @@ func (w *Watcher) emitReadOnlyTriage(kind TriageKind, repo string, number int, d
 	})
 }
 
-func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr PRItem) bool {
+func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr gh.PRItem) bool {
 	fullRepo := owner + "/" + repo
 	prov, ok := w.source.(WatchProvenanceSource)
 	if !ok {
@@ -700,7 +702,7 @@ func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr PRItem) bo
 	return false
 }
 
-func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss IssueItem) bool {
+func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss gh.IssueItem) bool {
 	fullRepo := owner + "/" + repo
 	tl, _ := w.source.(TimelineLister)
 	gate := VerifyLabelActorGate(ctx, tl, fullRepo, iss.Number, w.cfg.Label, w.cfg.TrustedActors)
@@ -724,12 +726,12 @@ func (w *Watcher) handleEvent(ctx context.Context, ev WatchEvent) WatchOutcome {
 
 	// Defence-in-depth trust gate before any autonomous worker dispatch.
 	if ev.Kind == WatchKindIssueReady {
-		if !w.allowIssue(ctx, ev.Owner, ev.RepoName, IssueItem{Number: ev.Number, Title: ev.Title, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
+		if !w.allowIssue(ctx, ev.Owner, ev.RepoName, gh.IssueItem{Number: ev.Number, Title: ev.Title, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
 			outcome.Status = "blocked_untrusted"
 			return outcome
 		}
 	} else if ev.Kind == WatchKindCheckSuiteFailed || ev.Kind == WatchKindPRReviewComment {
-		if !w.allowPR(ctx, ev.Owner, ev.RepoName, PRItem{Number: ev.Number, Title: ev.Title, HeadRefOid: ev.HeadSHA, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
+		if !w.allowPR(ctx, ev.Owner, ev.RepoName, gh.PRItem{Number: ev.Number, Title: ev.Title, HeadRefOid: ev.HeadSHA, URL: ev.URL, UpdatedAt: ev.UpdatedAt}) {
 			outcome.Status = "blocked_untrusted"
 			return outcome
 		}
@@ -847,44 +849,44 @@ func buildWatchPrompt(ev WatchEvent) string {
 }
 
 func defaultWatchGitHubSource(workdir string, getenv func(string) string, repos []string) WatchGitHubSource {
-	if cfg, ok, err := ResolveGHAppConfig(workdir, getenv); ok && err == nil {
-		src := NewGHAppTokenSource(cfg)
-		return &ghClientWatchSource{GHClient: NewGHClient(cfg.APIBaseURL, src.For("watch", repos...), nil)}
+	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv); ok && err == nil {
+		src := gh.NewGHAppTokenSource(cfg)
+		return &ghClientWatchSource{GHClient: gh.NewGHClient(cfg.APIBaseURL, src.For("watch", repos...), nil)}
 	}
 	return &ghCLIWatchSource{workdir: workdir}
 }
 
-type ghClientWatchSource struct{ *GHClient }
+type ghClientWatchSource struct{ *gh.GHClient }
 
-func (s *ghClientWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]PRItem, error) {
+func (s *ghClientWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.PRItem, error) {
 	return s.GHClient.ListPullRequests(ctx, owner, repo, "open", 50)
 }
 
 type ghCLIWatchSource struct{ workdir string }
 
 func (s *ghCLIWatchSource) runGHJSON(ctx context.Context, dst any, args ...string) error {
-	out, err := RunGHOutput(ctx, GHExecOptions{Workdir: s.workdir}, args...)
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: s.workdir}, args...)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(out, dst)
 }
 
-func (s *ghCLIWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]PRItem, error) {
-	var prs []PRItem
+func (s *ghCLIWatchSource) ListOpenPRs(ctx context.Context, owner, repo string) ([]gh.PRItem, error) {
+	var prs []gh.PRItem
 	err := s.runGHJSON(ctx, &prs, "pr", "list", "--repo", owner+"/"+repo, "--state", "open", "--limit", "50",
 		"--json", "number,title,url,headRefName,headRefOid,baseRefName,state,updatedAt")
 	return prs, err
 }
 
-func (s *ghCLIWatchSource) ListRecentFailedCheckRuns(ctx context.Context, owner, repo string) ([]GHCheckRun, error) {
+func (s *ghCLIWatchSource) ListRecentFailedCheckRuns(ctx context.Context, owner, repo string) ([]gh.GHCheckRun, error) {
 	var payload struct {
-		CheckRuns []GHCheckRun `json:"check_runs"`
+		CheckRuns []gh.GHCheckRun `json:"check_runs"`
 	}
 	if err := s.runGHJSON(ctx, &payload, "api", fmt.Sprintf("repos/%s/%s/commits/HEAD/check-runs?per_page=100", owner, repo)); err != nil {
 		return nil, err
 	}
-	var failed []GHCheckRun
+	var failed []gh.GHCheckRun
 	for _, r := range payload.CheckRuns {
 		if isFailedCheckConclusion(r.Conclusion) {
 			failed = append(failed, r)
@@ -893,15 +895,15 @@ func (s *ghCLIWatchSource) ListRecentFailedCheckRuns(ctx context.Context, owner,
 	return failed, nil
 }
 
-func (s *ghCLIWatchSource) ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]GHCheckSuite, error) {
+func (s *ghCLIWatchSource) ListCheckSuites(ctx context.Context, owner, repo, ref string) ([]gh.GHCheckSuite, error) {
 	var payload struct {
-		CheckSuites []GHCheckSuite `json:"check_suites"`
+		CheckSuites []gh.GHCheckSuite `json:"check_suites"`
 	}
 	err := s.runGHJSON(ctx, &payload, "api", fmt.Sprintf("repos/%s/%s/commits/%s/check-suites?per_page=100", owner, repo, ref))
 	return payload.CheckSuites, err
 }
 
-func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]GHReviewComment, error) {
+func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo string, number int) ([]gh.GHReviewComment, error) {
 	var raw []struct {
 		ID        int64     `json:"id"`
 		Path      string    `json:"path"`
@@ -917,9 +919,9 @@ func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo
 	if err := s.runGHJSON(ctx, &raw, "api", fmt.Sprintf("repos/%s/%s/pulls/%d/comments?per_page=100", owner, repo, number)); err != nil {
 		return nil, err
 	}
-	outComments := make([]GHReviewComment, 0, len(raw))
+	outComments := make([]gh.GHReviewComment, 0, len(raw))
 	for _, r := range raw {
-		outComments = append(outComments, GHReviewComment{
+		outComments = append(outComments, gh.GHReviewComment{
 			ID: r.ID, Path: r.Path, Line: r.Line, Body: r.Body, HTMLURL: r.HTMLURL,
 			UserLogin: r.User.Login, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		})
@@ -927,35 +929,35 @@ func (s *ghCLIWatchSource) ListPRReviewComments(ctx context.Context, owner, repo
 	return outComments, nil
 }
 
-func (s *ghCLIWatchSource) ListIssues(ctx context.Context, owner, repo string, opts GHIssueListOpts) ([]IssueItem, error) {
+func (s *ghCLIWatchSource) ListIssues(ctx context.Context, owner, repo string, opts gh.GHIssueListOpts) ([]gh.IssueItem, error) {
 	args := []string{"issue", "list", "--repo", owner + "/" + repo, "--state", "open", "--limit", "50", "--json", "number,title,url,labels,state,updatedAt"}
 	for _, lbl := range opts.Labels {
 		if trimmed := strings.TrimSpace(lbl); trimmed != "" {
 			args = append(args, "--label", trimmed)
 		}
 	}
-	var issues []IssueItem
+	var issues []gh.IssueItem
 	err := s.runGHJSON(ctx, &issues, args...)
 	return issues, err
 }
 
-func (s *ghCLIWatchSource) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error) {
-	return ListIssueTimelineViaGHCLI(ctx, s.workdir, owner, repo, number)
+func (s *ghCLIWatchSource) ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]gh.TimelineEvent, error) {
+	return gh.ListIssueTimelineViaGHCLI(ctx, s.workdir, owner, repo, number)
 }
 
-func (s *ghCLIWatchSource) GetPullRequest(ctx context.Context, owner, repo string, number int) (GHPullRequest, error) {
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return GHPullRequest{}, err
+func (s *ghCLIWatchSource) GetPullRequest(ctx context.Context, owner, repo string, number int) (gh.GHPullRequest, error) {
+	if err := gh.ValidateOwnerRepo(owner, repo); err != nil {
+		return gh.GHPullRequest{}, err
 	}
 	if number <= 0 {
-		return GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
+		return gh.GHPullRequest{}, fmt.Errorf("invalid pull request number %d", number)
 	}
-	var raw rawGHPullRequest
-	if err := s.runGHJSON(ctx, &raw, "api", "-H", "Accept: "+ghClientAcceptHeader,
+	var raw gh.RawGHPullRequest
+	if err := s.runGHJSON(ctx, &raw, "api", "-H", "Accept: "+gh.GHClientAcceptHeader,
 		fmt.Sprintf("repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number)); err != nil {
-		return GHPullRequest{}, err
+		return gh.GHPullRequest{}, err
 	}
-	return raw.toGHPullRequest(), nil
+	return raw.ToGHPullRequest(), nil
 }
 
 type defaultWatchDispatcher struct {

@@ -2,22 +2,18 @@ package bsq
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // Defer reason constants recorded in PostMergeCleanupResult and CLEANUP_DEFERRED ledger events.
@@ -34,14 +30,6 @@ const (
 	EnvCleanupThreshold     = "BSQ_CLEANUP_THRESHOLD"
 	DefaultCleanupThreshold = 20
 )
-
-type RemoteBranchDeleteResult struct {
-	Owner          string `json:"owner"`
-	Repo           string `json:"repo"`
-	Branch         string `json:"branch"`
-	Deleted        bool   `json:"deleted"`
-	AlreadyDeleted bool   `json:"already_deleted"`
-}
 
 type GitWorktreeInfo struct {
 	Path, Head, Branch, RawBranch             string
@@ -62,8 +50,8 @@ type CleanupLedgerPayload struct {
 type PostMergeCleanupOptions struct {
 	Workdir, CallerWorkdir, Branch, DefaultBranch, Owner, Repo, Session, Pane, TaskID, LedgerDir, GrantKeyPath string
 	PRNumber                                                                                                   int
-	GHClient                                                                                                   *GHClient
-	DeleteRemoteBranchFn                                                                                       func(ctx context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error)
+	GHClient                                                                                                   *gh.GHClient
+	DeleteRemoteBranchFn                                                                                       func(ctx context.Context, owner, repo, branch string) (gh.RemoteBranchDeleteResult, error)
 	ReapWorktreeLeaseFn                                                                                        func(worktreePath string) error
 	Getenv                                                                                                     func(string) string
 	Now                                                                                                        func() time.Time
@@ -105,76 +93,6 @@ func IsProtectedBranch(branch, defaultBranch string) bool {
 	}
 	normDefault := strings.ToLower(normalizeBranchName(defaultBranch))
 	return normDefault != "" && norm == normDefault
-}
-
-func escapeBranchRefPath(branch string) string {
-	parts := strings.Split(branch, "/")
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
-	}
-	return strings.Join(parts, "/")
-}
-
-func (c *GHClient) DeleteRemoteBranch(ctx context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error) {
-	return DeleteRemoteBranch(ctx, c, owner, repo, branch, "")
-}
-
-// DeleteRemoteBranch deletes refs/heads/<branch> via client, enforcing IsProtectedBranch.
-func DeleteRemoteBranch(ctx context.Context, client *GHClient, owner, repo, branch, defaultBranch string) (RemoteBranchDeleteResult, error) {
-	normBranch := normalizeBranchName(branch)
-	if IsProtectedBranch(normBranch, defaultBranch) {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("refusing to delete protected branch %q", branch)
-	}
-	if err := validateOwnerRepo(owner, repo); err != nil {
-		return RemoteBranchDeleteResult{}, err
-	}
-	if client == nil {
-		return RemoteBranchDeleteResult{}, errors.New("GHClient is nil")
-	}
-	if client.tokens == nil {
-		return RemoteBranchDeleteResult{}, errors.New("GHClient has no TokenProvider")
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	tok, err := client.tokens.Token(ctx)
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("acquire GitHub token: %w", err)
-	}
-	path := fmt.Sprintf("/repos/%s/%s/git/refs/heads/%s",
-		url.PathEscape(strings.TrimSpace(owner)), url.PathEscape(strings.TrimSpace(repo)), escapeBranchRefPath(normBranch))
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, client.baseURL+path, nil)
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("build GitHub HTTP request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Accept", ghClientAcceptHeader)
-	req.Header.Set("X-GitHub-Api-Version", ghClientAPIVersion)
-	req.Header.Set("User-Agent", ghClientUserAgent)
-
-	resp, err := client.httpClient.Do(req)
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-	if err != nil {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("read GitHub API response (DELETE %s): %w", path, err)
-	}
-	res := RemoteBranchDeleteResult{Owner: strings.TrimSpace(owner), Repo: strings.TrimSpace(repo), Branch: normBranch}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		res.Deleted = true
-		return res, nil
-	}
-	msg := extractGHAPIErrorMessage(respBytes)
-	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode == http.StatusUnprocessableEntity && strings.Contains(strings.ToLower(msg), "reference does not exist")) {
-		res.AlreadyDeleted = true
-		return res, nil
-	}
-	if msg == "" {
-		return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d", path, resp.StatusCode)
-	}
-	return RemoteBranchDeleteResult{}, fmt.Errorf("GitHub API DELETE %s failed with HTTP %d: %s", path, resp.StatusCode, msg)
 }
 
 // ParseGitWorktreePorcelain parses `git worktree list --porcelain` output.
@@ -243,12 +161,12 @@ func CleanupMergedBranch(ctx context.Context, opts PostMergeCleanupOptions) (Pos
 	owner, repo := resolveOwnerRepo(opts.Owner, opts.Repo, opts.Workdir)
 
 	if !opts.SkipRemote {
-		var remoteRes RemoteBranchDeleteResult
+		var remoteRes gh.RemoteBranchDeleteResult
 		var err error
 		if opts.DeleteRemoteBranchFn != nil {
 			remoteRes, err = opts.DeleteRemoteBranchFn(ctx, owner, repo, branch)
 		} else if opts.GHClient != nil && owner != "" && repo != "" {
-			remoteRes, err = DeleteRemoteBranch(ctx, opts.GHClient, owner, repo, branch, opts.DefaultBranch)
+			remoteRes, err = gh.DeleteRemoteBranch(ctx, opts.GHClient, owner, repo, branch, opts.DefaultBranch)
 		}
 		if err != nil {
 			return res, err
@@ -562,17 +480,6 @@ func (o WorktreeLeaseOptions) now() time.Time {
 	return time.Now().UTC()
 }
 
-func computeWorktreeLeaseMAC(key []byte, lease WorktreeLease) (string, error) {
-	lease.Signature = ""
-	payload, err := json.Marshal(lease)
-	if err != nil {
-		return "", fmt.Errorf("marshal worktree lease payload: %w", err)
-	}
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(payload)
-	return hex.EncodeToString(mac.Sum(nil)), nil
-}
-
 // IssueWorktreeLease creates and persists an HMAC-SHA256 signed WorktreeLease.
 func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (WorktreeLease, error) {
 	canonWT := canonicalPath(req.WorktreePath)
@@ -587,8 +494,8 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 	if ttl <= 0 {
 		ttl = DefaultWorktreeLeaseTTL
 	}
-	keyPath := ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
-	key, err := LoadOrCreateGrantKey(keyPath)
+	keyPath := policy.ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
+	key, err := policy.LoadOrCreateGrantKey(keyPath)
 	if err != nil {
 		return WorktreeLease{}, fmt.Errorf("load grant key for worktree lease: %w", err)
 	}
@@ -598,9 +505,9 @@ func IssueWorktreeLease(opts WorktreeLeaseOptions, req WorktreeLeaseRequest) (Wo
 		Session: strings.TrimSpace(req.Session), Branch: normalizeBranchName(req.Branch),
 		IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(ttl).Format(time.RFC3339),
 	}
-	sig, err := computeWorktreeLeaseMAC(key, lease)
+	sig, err := policy.SignHMACJSON(key, lease)
 	if err != nil {
-		return WorktreeLease{}, err
+		return WorktreeLease{}, fmt.Errorf("sign worktree lease: %w", err)
 	}
 	lease.Signature = sig
 
@@ -644,25 +551,15 @@ func VerifyWorktreeLease(opts WorktreeLeaseOptions, lease WorktreeLease, now tim
 	if len(lease.Signature) != 64 {
 		return errors.New("worktree lease signature has invalid length")
 	}
-	gotSig, err := hex.DecodeString(lease.Signature)
-	if err != nil {
-		return fmt.Errorf("decode worktree lease signature: %w", err)
-	}
-	keyPath := ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
+	keyPath := policy.ResolveGrantKeyPath(opts.GrantKeyPath, opts.Workdir, opts.Getenv)
 	key, err := os.ReadFile(keyPath)
 	if err != nil {
 		return fmt.Errorf("read grant key %q: %w", keyPath, err)
 	}
-	expectedHex, err := computeWorktreeLeaseMAC(key, lease)
-	if err != nil {
-		return err
-	}
-	expectedSig, err := hex.DecodeString(expectedHex)
-	if err != nil {
-		return err
-	}
-	if !hmac.Equal(gotSig, expectedSig) {
-		return errors.New("worktree lease signature mismatch")
+	unsigned := lease
+	unsigned.Signature = ""
+	if err := policy.VerifyHMACJSON(key, unsigned, lease.Signature); err != nil {
+		return fmt.Errorf("worktree lease signature verification failed: %w", err)
 	}
 	return nil
 }

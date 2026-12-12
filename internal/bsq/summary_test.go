@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
@@ -50,36 +51,36 @@ func TestCollectSummary_SingleRepo_SortingAndLimits(t *testing.T) {
 				},
 			}
 		},
-		FetchOpenPRs: func(context.Context, string) ([]PRItem, error) {
-			return []PRItem{
+		FetchOpenPRs: func(context.Context, string) ([]gh.PRItem, error) {
+			return []gh.PRItem{
 				{Number: 150, Title: "WIP feature", URL: "https://example/pr/150", HeadRefName: "feat/wip", IsDraft: true, State: "OPEN"},
 				{Number: 149, Title: "Ready PR", URL: "https://example/pr/149", HeadRefName: "feat/ready", State: "OPEN"},
 			}, nil
 		},
-		FetchMergedPRs: func(context.Context, string, int) ([]PRItem, error) {
-			return []PRItem{
+		FetchMergedPRs: func(context.Context, string, int) ([]gh.PRItem, error) {
+			return []gh.PRItem{
 				{Number: 145, Title: "Cut over URLs", State: "MERGED", MergedAt: now.Add(-1 * time.Hour)},
 				{Number: 140, Title: "Older PR", State: "MERGED", MergedAt: now.Add(-10 * time.Hour)},
 			}, nil
 		},
 		FetchOpenIssues: func(context.Context, string) ([]SummaryIssue, error) {
 			return []SummaryIssue{
-				{Number: 20, Title: "Dispatched task", Labels: []IssueLabel{{Name: "dispatched"}, {Name: "P0"}}, Milestone: &IssueMilestone{Title: "v0.10", Number: 2}},
-				{Number: 30, Title: "Blocked task", Labels: []IssueLabel{{Name: "P0"}, {Name: "blocked"}}},
-				{Number: 31, Title: "Parked task", Labels: []IssueLabel{{Name: "P1"}, {Name: "parked"}}},
-				{Number: 32, Title: "On hold task", Labels: []IssueLabel{{Name: "on-hold"}}},
-				{Number: 33, Title: "Wontfix task", Labels: []IssueLabel{{Name: "wontfix"}}},
-				{Number: 10, Title: "P1 M2 unready", Labels: []IssueLabel{{Name: "P1"}}, Milestone: &IssueMilestone{Title: "v0.10", Number: 2}},
-				{Number: 11, Title: "P1 M1 ready", Labels: []IssueLabel{{Name: "P1"}, {Name: "ready"}}, Milestone: &IssueMilestone{Title: "v0.9.2", Number: 1}},
-				{Number: 12, Title: "P0 no milestone", Labels: []IssueLabel{{Name: "P0"}}},
-				{Number: 13, Title: "P0 M1 not ready", Labels: []IssueLabel{{Name: "P0"}}, Milestone: &IssueMilestone{Title: "v0.9.2", Number: 1}},
-				{Number: 14, Title: "P0 M1 ready", Labels: []IssueLabel{{Name: "P0"}, {Name: "ready"}}, Milestone: &IssueMilestone{Title: "v0.9.2", Number: 1}},
+				{Number: 20, Title: "Dispatched task", Labels: []gh.IssueLabel{{Name: "dispatched"}, {Name: "P0"}}, Milestone: &gh.IssueMilestone{Title: "v0.10", Number: 2}},
+				{Number: 30, Title: "Blocked task", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "blocked"}}},
+				{Number: 31, Title: "Parked task", Labels: []gh.IssueLabel{{Name: "P1"}, {Name: "parked"}}},
+				{Number: 32, Title: "On hold task", Labels: []gh.IssueLabel{{Name: "on-hold"}}},
+				{Number: 33, Title: "Wontfix task", Labels: []gh.IssueLabel{{Name: "wontfix"}}},
+				{Number: 10, Title: "P1 M2 unready", Labels: []gh.IssueLabel{{Name: "P1"}}, Milestone: &gh.IssueMilestone{Title: "v0.10", Number: 2}},
+				{Number: 11, Title: "P1 M1 ready", Labels: []gh.IssueLabel{{Name: "P1"}, {Name: "ready"}}, Milestone: &gh.IssueMilestone{Title: "v0.9.2", Number: 1}},
+				{Number: 12, Title: "P0 no milestone", Labels: []gh.IssueLabel{{Name: "P0"}}},
+				{Number: 13, Title: "P0 M1 not ready", Labels: []gh.IssueLabel{{Name: "P0"}}, Milestone: &gh.IssueMilestone{Title: "v0.9.2", Number: 1}},
+				{Number: 14, Title: "P0 M1 ready", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "ready"}}, Milestone: &gh.IssueMilestone{Title: "v0.9.2", Number: 1}},
 			}, nil
 		},
 		FetchClosedIssues: func(context.Context, string, int) ([]SummaryIssue, error) {
 			return []SummaryIssue{
 				{Number: 100, Title: "Closed roadmap issue", State: "CLOSED", ClosedAt: now.Add(-2 * time.Hour)},
-				{Number: 99, Title: "Closed wontfix", State: "CLOSED", Labels: []IssueLabel{{Name: "wontfix"}}, ClosedAt: now.Add(-30 * time.Minute)},
+				{Number: 99, Title: "Closed wontfix", State: "CLOSED", Labels: []gh.IssueLabel{{Name: "wontfix"}}, ClosedAt: now.Add(-30 * time.Minute)},
 			}, nil
 		},
 		FetchReleases: func(context.Context, string, int) ([]SummaryRelease, error) {
@@ -197,19 +198,19 @@ func TestCollectSummary_ProjectMode_EnvAndPartialWarnings(t *testing.T) {
 				},
 			}
 		},
-		FetchOpenPRs: func(_ context.Context, repo string) ([]PRItem, error) {
+		FetchOpenPRs: func(_ context.Context, repo string) ([]gh.PRItem, error) {
 			fetchedRepos = append(fetchedRepos, repo)
 			if repo == "org/service-a" {
 				return nil, errors.New("rate limited")
 			}
-			return []PRItem{{Number: 7, Title: "Master PR", State: "OPEN"}}, nil
+			return []gh.PRItem{{Number: 7, Title: "Master PR", State: "OPEN"}}, nil
 		},
-		FetchMergedPRs: func(context.Context, string, int) ([]PRItem, error) { return nil, nil },
+		FetchMergedPRs: func(context.Context, string, int) ([]gh.PRItem, error) { return nil, nil },
 		FetchOpenIssues: func(_ context.Context, repo string) ([]SummaryIssue, error) {
 			if repo == "org/service-a" {
-				return []SummaryIssue{{Number: 5, Title: "Service A P0", Labels: []IssueLabel{{Name: "P0"}}}}, nil
+				return []SummaryIssue{{Number: 5, Title: "Service A P0", Labels: []gh.IssueLabel{{Name: "P0"}}}}, nil
 			}
-			return []SummaryIssue{{Number: 2, Title: "Master P1", Labels: []IssueLabel{{Name: "P1"}}}}, nil
+			return []SummaryIssue{{Number: 2, Title: "Master P1", Labels: []gh.IssueLabel{{Name: "P1"}}}}, nil
 		},
 		FetchClosedIssues: func(context.Context, string, int) ([]SummaryIssue, error) { return nil, nil },
 		FetchReleases:     func(context.Context, string, int) ([]SummaryRelease, error) { return nil, nil },
@@ -437,27 +438,27 @@ func TestCollectSummary_MultiRepoIssueSovereigntyFormatting(t *testing.T) {
 				},
 			}
 		},
-		FetchOpenPRs: func(_ context.Context, repo string) ([]PRItem, error) {
+		FetchOpenPRs: func(_ context.Context, repo string) ([]gh.PRItem, error) {
 			if repo == "org/api" {
-				return []PRItem{{Number: 15, Title: "API auth PR", State: "OPEN", HeadRefName: "feat/auth"}}, nil
+				return []gh.PRItem{{Number: 15, Title: "API auth PR", State: "OPEN", HeadRefName: "feat/auth"}}, nil
 			}
 			return nil, nil
 		},
-		FetchMergedPRs: func(_ context.Context, repo string, _ int) ([]PRItem, error) {
+		FetchMergedPRs: func(_ context.Context, repo string, _ int) ([]gh.PRItem, error) {
 			if repo == "org/web" {
-				return []PRItem{{Number: 21, Title: "Web UI PR", State: "MERGED", MergedAt: now.Add(-1 * time.Hour)}}, nil
+				return []gh.PRItem{{Number: 21, Title: "Web UI PR", State: "MERGED", MergedAt: now.Add(-1 * time.Hour)}}, nil
 			}
 			return nil, nil
 		},
 		FetchOpenIssues: func(_ context.Context, repo string) ([]SummaryIssue, error) {
 			if repo == "org/api" {
 				return []SummaryIssue{
-					{Number: 11, Title: "API dispatched", Labels: []IssueLabel{{Name: "dispatched"}}},
-					{Number: 12, Title: "API next", Labels: []IssueLabel{{Name: "P0"}, {Name: "ready"}}},
+					{Number: 11, Title: "API dispatched", Labels: []gh.IssueLabel{{Name: "dispatched"}}},
+					{Number: 12, Title: "API next", Labels: []gh.IssueLabel{{Name: "P0"}, {Name: "ready"}}},
 				}, nil
 			}
 			return []SummaryIssue{
-				{Number: 22, Title: "Web blocked", Labels: []IssueLabel{{Name: "P1"}, {Name: "blocked"}}},
+				{Number: 22, Title: "Web blocked", Labels: []gh.IssueLabel{{Name: "P1"}, {Name: "blocked"}}},
 			}, nil
 		},
 		FetchClosedIssues: func(_ context.Context, repo string, _ int) ([]SummaryIssue, error) {

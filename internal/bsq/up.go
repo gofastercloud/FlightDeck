@@ -17,6 +17,8 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // UpRunner abstracts Rex CLI operations for RunUp and RunPromote.
@@ -944,7 +946,7 @@ func RunUp(opts UpOptions) error {
 
 	opts.OrgPackDir = ResolveOrgPackDir(opts.OrgPackDir, absDir, getenv)
 	if opts.OrgPackDir != "" {
-		if _, err := SyncOrgPackSkills(opts.OrgPackDir, absDir); err != nil {
+		if _, err := policy.SyncOrgPackSkills(opts.OrgPackDir, absDir); err != nil {
 			return err
 		}
 	}
@@ -1266,7 +1268,7 @@ func createTeamTab(
 	home := resolveTeamHomeDir(tabOpts.HomeDir)
 	xdgConfigHome := getenv("XDG_CONFIG_HOME")
 	if tabOpts.OrgPackDir != "" {
-		if _, err := SyncOrgPackSkills(tabOpts.OrgPackDir, member.Dir); err != nil {
+		if _, err := policy.SyncOrgPackSkills(tabOpts.OrgPackDir, member.Dir); err != nil {
 			return err
 		}
 	}
@@ -1634,7 +1636,7 @@ func defaultListOpenPRs(workdir string, timeout time.Duration) ([]int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	out, err := RunGHOutput(ctx, GHExecOptions{
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{
 		Workdir: workdir,
 		Role:    LookupEnv(nil, "BSQ_ROLE"),
 	}, "pr", "list", "--state", "open", "--json", "number")

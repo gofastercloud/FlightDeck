@@ -17,10 +17,10 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/org_pack.go:53-100"
-  - "internal/bsq/org_pack.go:146-166"
-  - "internal/bsq/org_pack.go:278-314"
-  - "internal/bsq/org_pack.go:316-324"
+  - "internal/policy/org_pack.go:53-100"
+  - "internal/policy/org_pack.go:146-166"
+  - "internal/policy/org_pack.go:278-314"
+  - "internal/policy/org_pack.go:316-324"
 ---
 
 # NFR-108: Org Policy Pack and Acorn Supply-Chain Containment and Monotonic Policy Union
@@ -29,9 +29,9 @@ evidence:
 
 External Org Policy Packs and Acorn cartridges MUST be contained within their canonical directory roots and MUST enforce non-weakening policy composition:
 
-1. **Canonical symlink containment:** Every file, skill tree, and symlink loaded from an Org Policy Pack MUST stay within the canonical pack root (`internal/bsq/org_pack.go:53-100`, `internal/bsq/org_pack.go:278-314`).
-2. **Bounded inputs:** Rubric files MUST be read with strict byte limits (`internal/bsq/org_pack.go:146-166`), and skill directory names MUST pass strict validation.
-3. **Monotonic policy union:** Organisation-level forbidden globs and required checks MUST be unioned monotonically with repository settings (`internal/bsq/org_pack.go:316-324`) so repositories cannot weaken organisation controls.
+1. **Canonical symlink containment:** Every file, skill tree, and symlink loaded from an Org Policy Pack MUST stay within the canonical pack root (`internal/policy/org_pack.go:53-100`, `internal/policy/org_pack.go:278-314`).
+2. **Bounded inputs:** Rubric files MUST be read with strict byte limits (`internal/policy/org_pack.go:146-166`), and skill directory names MUST pass strict validation.
+3. **Monotonic policy union:** Organisation-level forbidden globs and required checks MUST be unioned monotonically with repository settings (`internal/policy/org_pack.go:316-324`) so repositories cannot weaken organisation controls.
 
 ## Verification Criteria
 
