@@ -20,6 +20,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/sandbox"
 )
 
 // CheckStatus represents the outcome of a single doctor diagnostic check.
@@ -172,6 +173,7 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 		checkGrantKey(workdir, getenv),
 		checkGitHooks(workdir, runCmd),
 		checkPortLeases(opts.StateDir, getenv),
+		checkSandbox(),
 		checkBlinkt(blinktAddr, probeHTTP),
 		CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd),
 	)
@@ -679,6 +681,18 @@ func checkGrantKey(workdir string, getenv func(string) string) CheckResult {
 	return passOr("grant-key", mode&0o077 == 0, CheckFail,
 		fmt.Sprintf("%s (%04o)", keyPath, mode),
 		fmt.Sprintf("%s has permissive mode %04o (expected 0600)", keyPath, mode))
+}
+
+func checkSandbox() CheckResult {
+	caps := sandbox.Capabilities()
+	if !caps.Available {
+		detail := caps.Detail
+		if len(caps.Warnings) > 0 {
+			detail = strings.Join(caps.Warnings, "; ")
+		}
+		return CheckResult{Name: "sandbox", Status: CheckWarn, Detail: detail}
+	}
+	return CheckResult{Name: "sandbox", Status: CheckPass, Detail: caps.Detail}
 }
 
 func checkGitHooks(workdir string, runCmd func(string, ...string) ([]byte, error)) CheckResult {

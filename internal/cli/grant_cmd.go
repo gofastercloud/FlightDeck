@@ -64,6 +64,15 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		specFlag := fs.String("spec", "", "path to .bsq/spec.json contract to bind into the grant")
 		ttlFlag := fs.Duration("ttl", defaultGrantTTL, "grant validity duration")
 		keyFlag := fs.String("key", "", "override grant signing key path")
+		versionFlag := fs.Int("version", 0, "grant schema version (1 or 2; defaults to 2 when v2 flags are set)")
+		subFlag := fs.String("sub", "", "v2 human principal (RFC 8693 sub)")
+		audFlag := fs.String("aud", "", "v2 comma-separated target audience/resources (RFC 8707 aud)")
+		allowedToolsFlag := fs.String("allowed-tools", "", "v2 comma-separated allowed tool names/globs")
+		allowedMCPToolsFlag := fs.String("allowed-mcp-tools", "", "v2 comma-separated allowed MCP tool names/globs")
+		allowedBinariesFlag := fs.String("allowed-binaries", "", "v2 comma-separated allowed shell binaries")
+		networkPolicyFlag := fs.String("network-policy", "", "v2 network policy: none, loopback, or allowlist")
+		egressAllowlistFlag := fs.String("egress-allowlist", "", "v2 comma-separated host:port egress allowlist")
+		syscallProfileFlag := fs.String("syscall-profile", "", "v2 syscall profile: strict, builder, or network")
 		if err := fs.Parse(rest); err != nil {
 			return 2
 		}
@@ -121,12 +130,36 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return errExit(stderr, "bsq grant issue", err)
 		}
-		grantPath, err := policy.WriteWorktreeGrant(worktree, policy.WorktreeGrant{
-			Version: 1, RunID: runID, Session: session, Role: role, TaskID: taskID, AgentID: agentID,
+		audList := splitCSVList(*audFlag)
+		allowedTools := splitCSVList(*allowedToolsFlag)
+		allowedMCPTools := splitCSVList(*allowedMCPToolsFlag)
+		allowedBinaries := splitCSVList(*allowedBinariesFlag)
+		egressAllowlist := splitCSVList(*egressAllowlistFlag)
+		subVal := strings.TrimSpace(*subFlag)
+		netPol := strings.TrimSpace(*networkPolicyFlag)
+		sysProf := strings.TrimSpace(*syscallProfileFlag)
+		ver := *versionFlag
+		if ver == 0 {
+			if subVal != "" || len(audList) > 0 || len(allowedTools) > 0 || len(allowedMCPTools) > 0 ||
+				len(allowedBinaries) > 0 || netPol != "" || len(egressAllowlist) > 0 || sysProf != "" {
+				ver = policy.WorktreeGrantVersion2
+			} else {
+				ver = policy.WorktreeGrantVersion
+			}
+		}
+		g := policy.WorktreeGrant{
+			Version: ver, RunID: runID, Session: session, Role: role, TaskID: taskID, AgentID: agentID,
 			CriticID: strings.TrimSpace(*criticFlag), SpecDigest: specDigest,
 			AllowedGlobs: nonNilSlice(allowedGlobs), DeniedGlobs: nonNilSlice(deniedGlobs),
 			IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(*ttlFlag).Format(time.RFC3339),
-		}, key)
+			Sub: subVal, Aud: audList, AllowedTools: allowedTools, AllowedMCPTools: allowedMCPTools,
+			AllowedBinaries: allowedBinaries, NetworkPolicy: netPol, EgressAllowlist: egressAllowlist,
+			SyscallProfile: sysProf,
+		}
+		if ver == policy.WorktreeGrantVersion2 {
+			g = policy.NormaliseGrantV2Defaults(g)
+		}
+		grantPath, err := policy.WriteWorktreeGrant(worktree, g, key)
 		if err != nil {
 			return errExit(stderr, "bsq grant issue", err)
 		}
@@ -191,9 +224,12 @@ func runGrantCmd(args []string, stdout, stderr io.Writer) int {
 		if *jsonOut {
 			return writeJSON(stdout, stderr, "bsq grant show", grant)
 		}
-		fmt.Fprintf(stdout, "Grant: %s\nRole: %s\nTask: %s\nAgent: %s\nSession: %s\nRun: %s\nWorktree: %s\nAllowed: %s\nDenied: %s\nExpires: %s\n",
-			grantPath, grant.Role, grant.TaskID, grant.AgentID, grant.Session, grant.RunID,
+		fmt.Fprintf(stdout, "Grant: %s\nVersion: %d\nRole: %s\nTask: %s\nAgent: %s\nSession: %s\nRun: %s\nWorktree: %s\nAllowed: %s\nDenied: %s\nExpires: %s\n",
+			grantPath, grant.Version, grant.Role, grant.TaskID, grant.AgentID, grant.Session, grant.RunID,
 			grant.WorktreeRoot, strings.Join(grant.AllowedGlobs, ","), strings.Join(grant.DeniedGlobs, ","), grant.ExpiresAt)
+		if grant.Version >= policy.WorktreeGrantVersion2 {
+			fmt.Fprintf(stdout, "NetworkPolicy: %s\nSyscallProfile: %s\n", grant.NetworkPolicy, grant.SyscallProfile)
+		}
 		return 0
 
 	case "-h", "--help", "help":

@@ -179,3 +179,68 @@ func TestInvalidSpecFailsClosedInCheckAndGrant(t *testing.T) {
 		t.Fatalf("expected grant issue --spec with invalid spec to fail closed (exit 1), got %d", code)
 	}
 }
+
+func TestSpecInitAutoIssuesSignedGrantV2AndGrantV2Flags(t *testing.T) {
+	tmp := t.TempDir()
+	specPath := filepath.Join(tmp, ".bsq", "spec.json")
+	keyPath := filepath.Join(tmp, "grant.key")
+
+	var out, errBuf bytes.Buffer
+	code := runSpecCmd([]string{
+		"init",
+		"--out", specPath,
+		"--grant-key", keyPath,
+		"--task", "spec-auto-330",
+		"--goal", "Auto issue v2 grant on spec init",
+		"--own", "internal/policy/**",
+		"--non-goal", "Do not touch web",
+		"--verify", "go test ./internal/policy/...",
+		"--interface", "Evaluate:func Evaluate()",
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("spec init exit=%d, err=%s", code, errBuf.String())
+	}
+
+	grantFile := filepath.Join(tmp, policy.WorktreeGrantRelPath)
+	g, err := readGrantFile(grantFile)
+	if err != nil {
+		t.Fatalf("expected auto-issued grant at %s: %v", grantFile, err)
+	}
+	if g.Version != policy.WorktreeGrantVersion2 || g.TaskID != "spec-auto-330" {
+		t.Fatalf("unexpected auto-issued grant: %+v", g)
+	}
+
+	// Verify grant issue v2 flags.
+	wt2 := filepath.Join(tmp, "wt2")
+	if err := os.MkdirAll(wt2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = runGrantCmd([]string{
+		"issue",
+		"--worktree", wt2,
+		"--role", "builder",
+		"--task", "task-v2",
+		"--agent", "builder-v2",
+		"--allow", "pkg/**",
+		"--sub", "human:dev@example.com",
+		"--aud", "bsq://worktree/2",
+		"--allowed-tools", "edit_file,run_command",
+		"--allowed-mcp-tools", "mcp__github__get_*",
+		"--allowed-binaries", "go,git",
+		"--network-policy", "loopback",
+		"--syscall-profile", "strict",
+		"--key", keyPath,
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("grant issue v2 exit=%d, err=%s", code, errBuf.String())
+	}
+	g2, err := readGrantFile(filepath.Join(wt2, policy.WorktreeGrantRelPath))
+	if err != nil {
+		t.Fatalf("readGrantFile v2: %v", err)
+	}
+	if g2.Version != policy.WorktreeGrantVersion2 || g2.Sub != "human:dev@example.com" || len(g2.AllowedBinaries) != 2 {
+		t.Fatalf("unexpected v2 grant: %+v", g2)
+	}
+}
