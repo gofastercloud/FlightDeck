@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // ReviewAction specifies the lifecycle operation for a floating review layer.
@@ -37,8 +38,7 @@ const (
 	ReviewModeCustom  ReviewMode = "custom"
 )
 
-// DefaultReviewBounds is the default normalised [x, y, w, h] geometry for a
-// floating review layer.
+// DefaultReviewBounds is the default normalised [x, y, w, h] geometry for a floating review layer.
 var DefaultReviewBounds = [4]float64{0.08, 0.08, 0.84, 0.82}
 
 // ReviewOptions configures `bsq review`.
@@ -55,8 +55,7 @@ type ReviewOptions struct {
 	LookPath                                  func(string) (string, error)
 }
 
-// RunReview creates, toggles, minimises, restores, or closes a floating review
-// layer in the target Rex session without disturbing the 4-pane tiled layout.
+// RunReview creates, toggles, minimises, restores, or closes a floating review layer.
 func RunReview(opts ReviewOptions) (string, error) {
 	session := bsq.FirstNonEmpty(strings.TrimSpace(opts.Session), bsq.ResolveSessionEnv(os.Getenv), strings.TrimSpace(os.Getenv("REX_BLOCK")))
 	if session == "" {
@@ -75,14 +74,13 @@ func RunReview(opts ReviewOptions) (string, error) {
 	if bounds == [4]float64{} {
 		bounds = DefaultReviewBounds
 	}
-	if err := validateReviewBounds(bounds); err != nil {
-		return "", err
+	if bounds[0] < 0 || bounds[1] < 0 || bounds[2] <= 0 || bounds[3] <= 0 || bounds[0]+bounds[2] > 1.0+1e-9 || bounds[1]+bounds[3] > 1.0+1e-9 {
+		return "", fmt.Errorf("invalid review bounds %v: x,y >= 0, w,h > 0, and x+w, y+h <= 1.0", bounds)
 	}
-	runner := opts.Runner
+	runner, lookPath := opts.Runner, opts.LookPath
 	if runner == nil {
 		runner = bsq.DefaultRexAPIRunner
 	}
-	lookPath := opts.LookPath
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
@@ -107,7 +105,8 @@ func RunReview(opts ReviewOptions) (string, error) {
 		}
 		return fmt.Sprintf("%s floating review layer %s.", verb, existing.LayerID), nil
 	}
-	if action == ReviewClose {
+	switch action {
+	case ReviewClose:
 		if existing == nil {
 			return "No floating review layer open.", nil
 		}
@@ -115,8 +114,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 			return "", err
 		}
 		return fmt.Sprintf("Closed floating review layer %s.", existing.LayerID), nil
-	}
-	if action == ReviewMinimize {
+	case ReviewMinimize:
 		if existing == nil {
 			return "", errors.New("no floating review layer found to minimise")
 		}
@@ -130,12 +128,9 @@ func RunReview(opts ReviewOptions) (string, error) {
 			focus := true
 			return setState("normal", &focus, "Restored")
 		}
-		if action == ReviewToggle {
-			return setState("minimized", nil, "Minimised")
-		}
+		return setState("minimized", nil, "Minimised")
 	}
 
-	// Build command before closing any existing layer when Replace is set.
 	label, command, err := buildReviewCommand(opts, lookPath)
 	if err != nil {
 		return "", err
@@ -168,20 +163,11 @@ func RunReview(opts ReviewOptions) (string, error) {
 			}
 		}
 	}
-
 	resp, err := bsq.CallNewLayer(runner, session, bsq.NewLayerRequest(sid, windowID, bounds, label, workdir, command, reviewEnv, false))
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Opened floating review layer %s (%s).", resp.LayerID, label), nil
-}
-
-func validateReviewBounds(b [4]float64) error {
-	x, y, w, h := b[0], b[1], b[2], b[3]
-	if x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 1.0+1e-9 || y+h > 1.0+1e-9 {
-		return fmt.Errorf("invalid review bounds %v: x,y >= 0, w,h > 0, and x+w, y+h <= 1.0", b)
-	}
-	return nil
 }
 
 func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error)) (string, []string, error) {
@@ -244,8 +230,7 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 	}
 }
 
-// FindLatestCriticVerdictFile locates and loads the most recent CriticVerdict
-// JSON file under <workdir>/.bsq/verdicts/.
+// FindLatestCriticVerdictFile locates and loads the most recent CriticVerdict JSON file under .bsq/verdicts/.
 func FindLatestCriticVerdictFile(workdir string) (string, CriticVerdict, error) {
 	if strings.TrimSpace(workdir) == "" {
 		return "", CriticVerdict{}, os.ErrNotExist
@@ -291,8 +276,7 @@ func isNewerVerdictReceipt(cand CriticVerdict, candPath string, curr CriticVerdi
 	return candPath > currPath
 }
 
-// FormatCriticVerdictReceipt renders a human-readable summary of a CriticVerdict
-// suitable for display inside a floating review pane.
+// FormatCriticVerdictReceipt renders a human-readable summary of a CriticVerdict.
 func FormatCriticVerdictReceipt(v CriticVerdict) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CRITIC VERDICT: %s (task=%s attempt=%d)\n", v.Verdict, v.TaskID, v.Attempt)

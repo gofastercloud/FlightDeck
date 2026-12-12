@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
-	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 )
 
 // PRChangedFile represents a file entry returned by `gh pr view --json files`.
@@ -34,12 +34,11 @@ type PRMetadata struct {
 
 // EffectiveChangedFiles returns all changed file paths recorded on the PR metadata.
 func (m PRMetadata) EffectiveChangedFiles() []string {
-	seen := make(map[string]bool, len(m.ChangedFiles)+len(m.Files))
-	var out []string
+	seen, out := make(map[string]bool, len(m.ChangedFiles)+len(m.Files)), []string(nil)
 	add := func(raw string) {
-		if trimmed := strings.TrimSpace(raw); trimmed != "" && !seen[trimmed] {
-			seen[trimmed] = true
-			out = append(out, trimmed)
+		if t := strings.TrimSpace(raw); t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
 		}
 	}
 	for _, p := range m.ChangedFiles {
@@ -80,7 +79,7 @@ type VerifyAndLandOptions struct {
 	RunVisualGate                                                                                    func(ctx context.Context, opts VisualGateOptions) (VisualGateResult, error)
 }
 
-// VerifyAndLandReceipt is the concise, deterministic outcome emitted by `bsq verify-and-land`.
+// VerifyAndLandReceipt is the deterministic outcome emitted by `bsq verify-and-land`.
 type VerifyAndLandReceipt struct {
 	PR               int                             `json:"pr" yaml:"pr"`
 	HeadSHA          string                          `json:"head_sha" yaml:"head_sha"`
@@ -109,10 +108,7 @@ type VerifyAndLandReceipt struct {
 
 // DefaultViewPRMetadata inspects a GitHub pull request via `gh pr view`.
 func DefaultViewPRMetadata(ctx context.Context, workdir string, prNumber int) (PRMetadata, error) {
-	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir},
-		"pr", "view", strconv.Itoa(prNumber),
-		"--json", "number,title,headRefName,headRefOid,baseRefName,state,url,files",
-	)
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir}, "pr", "view", strconv.Itoa(prNumber), "--json", "number,title,headRefName,headRefOid,baseRefName,state,url,files")
 	if err != nil {
 		return PRMetadata{}, fmt.Errorf("gh pr view #%d: %w", prNumber, err)
 	}
@@ -131,14 +127,9 @@ func (d dryRunGHRunner) CheckPR(ctx context.Context, workdir string, prNumber in
 }
 func (dryRunGHRunner) MergePR(context.Context, string, MQGHMergeOptions) error { return nil }
 
-// RunVerifyAndLand executes the bounded Critic bounce loop, enqueues passing PRs
-// into the bisecting Merge Queue, verifies GitHub CI checks, and either lands
-// with `--match-head-commit` (omitting `--delete-branch`) or emits a 4-line
-// Escalation Card under `human-approval`.
+// RunVerifyAndLand executes Critic bounce loop, visual gate, MQ, CI check, and landing.
 func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAndLandReceipt, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = ctxOrBg(ctx)
 	receipt := VerifyAndLandReceipt{PR: opts.PRNumber, Status: "failed", Stage: "preflight"}
 	fail := func(msg string) (VerifyAndLandReceipt, error) {
 		receipt.Error = msg
@@ -148,53 +139,38 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		return fail(fmt.Sprintf("invalid PR number %d: must be > 0", opts.PRNumber))
 	}
 
-	workdir := bsq.FirstNonEmpty(strings.TrimSpace(opts.Workdir), ".")
-	getenv := opts.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
+	workdir, getenv, nowFn := bsq.FirstNonEmpty(strings.TrimSpace(opts.Workdir), "."), getenvOrDefault(opts.Getenv), nowOrDefault(opts.Now)
 	maxBounces := int(bsq.ResolveVerifyLandMaxBounces(int64(opts.MaxBounces), workdir, getenv))
 	if maxBounces <= 0 {
 		maxBounces = int(bsq.DefaultVerifyLandMaxBounces)
 	}
-
 	mergePolicy, err := resolveMergePolicyFromValue(bsq.FirstNonEmpty(strings.TrimSpace(string(opts.MergePolicy)), bsq.LookupEnv(getenv, "BSQ_MERGE_POLICY")))
 	if err != nil {
-		receipt.Error = err.Error()
-		return receipt, err
+		return fail(err.Error())
 	}
 	visualMode, err := ResolveVisualMode(opts.VisualMode)
 	if err != nil {
-		receipt.Error = err.Error()
-		return receipt, err
+		return fail(err.Error())
 	}
 	yolo := opts.YOLO || bsq.ResolveYOLOEnv(getenv)
 	if yolo {
-		// Suppress non-safety-floor human-approval escalations in YOLO mode.
 		mergePolicy = bsq.MergePolicyAuto
 	}
 
-	viewPR := opts.ViewPR
+	viewPR, runCritic, ghRunner := opts.ViewPR, opts.RunCritic, opts.GH
 	if viewPR == nil {
 		viewPR = DefaultViewPRMetadata
 	}
-	runCritic := opts.RunCritic
 	if runCritic == nil {
 		runCritic = RunCritic
 	}
-	ghRunner := opts.GH
 	if ghRunner == nil {
 		ghRunner = DefaultMQGHRunner{}
 	}
 
 	meta, err := viewPR(ctx, workdir, opts.PRNumber)
 	if err != nil {
-		receipt.Error = err.Error()
-		return receipt, err
+		return fail(err.Error())
 	}
 	headSHA := strings.TrimSpace(meta.HeadRefOid)
 	if headSHA == "" {
@@ -209,9 +185,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 	baseRef := bsq.FirstNonEmpty(strings.TrimSpace(meta.BaseRefName), "main")
 	taskID := bsq.FirstNonEmpty(strings.TrimSpace(opts.TaskID), fmt.Sprintf("pr-%d", opts.PRNumber))
 
-	// Stage 1: Bounded zero-context Critic bounce loop.
 	receipt.Stage = "critic"
-	criticPassed := false
 	for round := 1; round <= maxBounces; round++ {
 		contract := opts.Contract
 		if contract == nil {
@@ -233,9 +207,7 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 			return fail(fmt.Sprintf("critic round %d failed: %v", round, criticErr))
 		}
 		if criticRes.Verdict.Verdict == VerdictPass {
-			receipt.CriticVerdict = string(VerdictPass)
-			receipt.Advisories = len(criticRes.Verdict.AdvisoryFindings)
-			criticPassed = true
+			receipt.CriticVerdict, receipt.Advisories = string(VerdictPass), len(criticRes.Verdict.AdvisoryFindings)
 			break
 		}
 		attempt := BounceAttempt{
@@ -260,14 +232,9 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		if nextSHA == "" || nextSHA == headSHA {
 			return fail(fmt.Sprintf("critic bounce %d produced no new head SHA (still %s)", round, headSHA))
 		}
-		headSHA = nextSHA
-		receipt.HeadSHA = headSHA
-	}
-	if !criticPassed {
-		return fail(fmt.Sprintf("critic failed after %d bounce(s)", maxBounces))
+		headSHA, receipt.HeadSHA = nextSHA, nextSHA
 	}
 
-	// Stage 1.5: Visual-Reviewer UI-PR gate (auto-triggered on UI globs or --visual=on).
 	changedFiles := meta.EffectiveChangedFiles()
 	if visualMode == "on" || (visualMode == "auto" && len(DetectUIFiles(changedFiles)) > 0) {
 		receipt.Stage = "visual"
@@ -283,10 +250,8 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 			receipt.VisualStatus = "failed"
 			return fail(fmt.Sprintf("visual-reviewer gate error: %v", vErr))
 		}
-		receipt.VisualStatus = vRes.Status
+		receipt.VisualStatus, receipt.VisualSkipped, receipt.VisualSkipReason = vRes.Status, vRes.Skipped, vRes.SkipReason
 		receipt.VisualArtifacts = append(receipt.VisualArtifacts, vRes.Artifacts...)
-		receipt.VisualSkipped = vRes.Skipped
-		receipt.VisualSkipReason = vRes.SkipReason
 		for _, f := range vRes.Advisories {
 			receipt.VisualAdvisories = append(receipt.VisualAdvisories, fmt.Sprintf("%s:%d: [%s] %s", f.File, f.Line, f.Rule, f.Message))
 		}
@@ -299,7 +264,6 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		}
 	}
 
-	// Stage 2: Enqueue into bisecting Merge Queue.
 	receipt.Stage = "mq"
 	if _, err := EnqueueMQ(ctx, MQEnqueueOptions{
 		Workdir: workdir, PRNumber: opts.PRNumber, TaskID: taskID, Branch: branch, HeadSHA: headSHA,
@@ -310,7 +274,6 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		return fail(fmt.Sprintf("mq enqueue failed: %v", err))
 	}
 
-	// Stage 3: Verify GitHub CI checks are green before landing.
 	receipt.Stage = "ci"
 	ciStatus, ciSummary, ciErr := ghRunner.CheckPR(ctx, workdir, opts.PRNumber)
 	if ciErr != nil {
@@ -326,10 +289,14 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		return fail(msg)
 	}
 
-	// Stage 4: Respect bsq.MergePolicy.
 	if mergePolicy == bsq.MergePolicyHumanApproval {
 		receipt.Stage, receipt.Status, receipt.MQStatus = "merge", "awaiting_human_approval", "parked_human_approval"
-		receipt.EscalationCard = formatVerifyLandEscalationCard(opts.PRNumber, branch, baseRef, headSHA, receipt.Advisories)
+		receipt.EscalationCard = fmt.Sprintf(
+			"1. Why this needs your approval: merge-policy: human-approval\n"+
+				"2. Blast radius: PR #%d (%s -> %s, head %s)\n"+
+				"3. Verification status: Critic PASS (%d advisories), MQ PASS, CI PASSED\n"+
+				"4. Decision needed & CTO recommendation: Approve merge of PR #%d (CTO recommends merge)",
+			opts.PRNumber, branch, baseRef, headSHA[:min(len(headSHA), 7)], receipt.Advisories, opts.PRNumber)
 		return receipt, nil
 	}
 
@@ -358,79 +325,59 @@ func RunVerifyAndLand(ctx context.Context, opts VerifyAndLandOptions) (VerifyAnd
 		receipt.Status, receipt.MQStatus = "dry_run", "verified"
 		return receipt, nil
 	}
-
 	receipt.Status, receipt.MQStatus, receipt.Merged = "merged", "merged", true
 	runPostMergeCleanupAfterLand(ctx, opts, workdir, branch, baseRef, taskID, getenv, nowFn, &receipt)
 	return receipt, nil
 }
 
 func runPostMergeCleanupAfterLand(ctx context.Context, opts VerifyAndLandOptions, workdir, branch, baseRef, taskID string, getenv func(string) string, nowFn func() time.Time, receipt *VerifyAndLandReceipt) {
-	var cleanupOpts session.PostMergeCleanupOptions
+	var co session.PostMergeCleanupOptions
 	if opts.CleanupOptions != nil {
-		cleanupOpts = *opts.CleanupOptions
+		co = *opts.CleanupOptions
 	}
-	cleanupOpts.Workdir = bsq.FirstNonEmpty(strings.TrimSpace(cleanupOpts.Workdir), workdir)
-	cleanupOpts.Branch = bsq.FirstNonEmpty(strings.TrimSpace(cleanupOpts.Branch), branch)
-	cleanupOpts.DefaultBranch = bsq.FirstNonEmpty(strings.TrimSpace(cleanupOpts.DefaultBranch), baseRef)
-	if cleanupOpts.PRNumber == 0 {
-		cleanupOpts.PRNumber = opts.PRNumber
+	co.Workdir = bsq.FirstNonEmpty(strings.TrimSpace(co.Workdir), workdir)
+	co.Branch = bsq.FirstNonEmpty(strings.TrimSpace(co.Branch), branch)
+	co.DefaultBranch = bsq.FirstNonEmpty(strings.TrimSpace(co.DefaultBranch), baseRef)
+	if co.PRNumber == 0 {
+		co.PRNumber = opts.PRNumber
 	}
-	cleanupOpts.TaskID = bsq.FirstNonEmpty(strings.TrimSpace(cleanupOpts.TaskID), taskID)
-	cleanupOpts.Session = bsq.FirstNonEmpty(strings.TrimSpace(cleanupOpts.Session), opts.Session)
-	if cleanupOpts.Getenv == nil {
-		cleanupOpts.Getenv = getenv
+	co.TaskID = bsq.FirstNonEmpty(strings.TrimSpace(co.TaskID), taskID)
+	co.Session = bsq.FirstNonEmpty(strings.TrimSpace(co.Session), opts.Session)
+	if co.Getenv == nil {
+		co.Getenv = getenv
 	}
-	if cleanupOpts.Now == nil {
-		cleanupOpts.Now = nowFn
+	if co.Now == nil {
+		co.Now = nowFn
 	}
-
-	cleanupRes, cleanupErr := session.CleanupMergedBranch(ctx, cleanupOpts)
-	if cleanupErr != nil {
-		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("post-merge cleanup: %v", cleanupErr))
-	}
-	if cleanupErr == nil || cleanupRes.Branch != "" {
-		receipt.Cleanup = &cleanupRes
-	}
-	if sweepRes, sweepErr := session.SweepDeferredCleanups(ctx, cleanupOpts); sweepErr != nil {
-		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("deferred cleanup sweep: %v", sweepErr))
+	if res, err := session.CleanupMergedBranch(ctx, co); err != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("post-merge cleanup: %v", err))
+		if res.Branch != "" {
+			receipt.Cleanup = &res
+		}
 	} else {
-		receipt.Sweep = &sweepRes
+		receipt.Cleanup = &res
 	}
-	if threshRes, threshErr := session.EvaluateAndSweepThreshold(ctx, cleanupOpts); threshErr != nil {
-		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("threshold cleanup sweep: %v", threshErr))
+	if sweep, err := session.SweepDeferredCleanups(ctx, co); err != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("deferred cleanup sweep: %v", err))
 	} else {
-		receipt.ThresholdSweep = &threshRes
+		receipt.Sweep = &sweep
+	}
+	if thresh, err := session.EvaluateAndSweepThreshold(ctx, co); err != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("threshold cleanup sweep: %v", err))
+	} else {
+		receipt.ThresholdSweep = &thresh
 	}
 }
 
 func resolveMergePolicyFromValue(raw string) (bsq.MergePolicy, error) {
-	if strings.TrimSpace(raw) == "" {
+	switch p := bsq.MergePolicy(strings.ToLower(strings.TrimSpace(raw))); p {
+	case "", bsq.MergePolicyAuto:
 		return bsq.MergePolicyAuto, nil
-	}
-	switch bsq.MergePolicy(strings.ToLower(strings.TrimSpace(raw))) {
-	case bsq.MergePolicyAuto:
-		return bsq.MergePolicyAuto, nil
-	case bsq.MergePolicyCIGreen:
-		return bsq.MergePolicyCIGreen, nil
-	case bsq.MergePolicyHumanApproval:
-		return bsq.MergePolicyHumanApproval, nil
+	case bsq.MergePolicyCIGreen, bsq.MergePolicyHumanApproval:
+		return p, nil
 	default:
 		return "", fmt.Errorf("invalid merge policy %q (must be %q, %q, or %q)", raw, bsq.MergePolicyAuto, bsq.MergePolicyCIGreen, bsq.MergePolicyHumanApproval)
 	}
-}
-
-func formatVerifyLandEscalationCard(prNumber int, branch, baseRef, headSHA string, advisories int) string {
-	shortSHA := headSHA
-	if len(shortSHA) > 7 {
-		shortSHA = shortSHA[:7]
-	}
-	return fmt.Sprintf(
-		"1. Why this needs your approval: merge-policy: human-approval\n"+
-			"2. Blast radius: PR #%d (%s -> %s, head %s)\n"+
-			"3. Verification status: Critic PASS (%d advisories), MQ PASS, CI PASSED\n"+
-			"4. Decision needed & CTO recommendation: Approve merge of PR #%d (CTO recommends merge)",
-		prNumber, branch, baseRef, shortSHA, advisories, prNumber,
-	)
 }
 
 // FormatVerifyAndLandReceipt formats a VerifyAndLandReceipt as YAML (default) or JSON.
@@ -444,12 +391,11 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 			}
 		}
 		writeList := func(k string, items []string) {
-			if len(items) == 0 {
-				return
-			}
-			b.WriteString(k + ":\n")
-			for _, it := range items {
-				fmt.Fprintf(&b, "  - %s\n", yamlScalar(it))
+			if len(items) > 0 {
+				b.WriteString(k + ":\n")
+				for _, it := range items {
+					fmt.Fprintf(&b, "  - %s\n", yamlScalar(it))
+				}
 			}
 		}
 		fmt.Fprintf(&b, "pr: %d\nhead_sha: %s\nstatus: %s\nstage: %s\n", r.PR, yamlScalar(r.HeadSHA), yamlScalar(r.Status), yamlScalar(r.Stage))
@@ -481,9 +427,12 @@ func FormatVerifyAndLandReceipt(r VerifyAndLandReceipt, format string) (string, 
 			fmt.Fprintf(&b, "visual_skipped: %t\n", r.VisualSkipped)
 		}
 		writeStr("visual_skip_reason", r.VisualSkipReason)
-		writeList("visual_blocking", r.VisualBlocking)
-		writeList("visual_advisories", r.VisualAdvisories)
-		writeList("visual_artifacts", r.VisualArtifacts)
+		for _, pair := range []struct {
+			k string
+			v []string
+		}{{"visual_blocking", r.VisualBlocking}, {"visual_advisories", r.VisualAdvisories}, {"visual_artifacts", r.VisualArtifacts}} {
+			writeList(pair.k, pair.v)
+		}
 		return b.String(), nil
 	case "json":
 		raw, err := json.MarshalIndent(r, "", "  ")

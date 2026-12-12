@@ -104,32 +104,18 @@ func normalizeMergeMethod(raw string) string {
 
 // ResolveMQConfig resolves merge-queue configuration using 4-tier precedence.
 func ResolveMQConfig(workdir string, explicit MQConfig, getenv func(string) string) MQConfig {
-	var explicitTimeout, explicitInterval *time.Duration
-	if explicit.VerifyTimeout > 0 {
-		d := explicit.VerifyTimeout
-		explicitTimeout = &d
-	}
-	if explicit.CheckInterval > 0 {
-		d := explicit.CheckInterval
-		explicitInterval = &d
-	}
-	var explicitRetries *int64
-	if explicit.FlakyRetries > 0 {
-		r := int64(explicit.FlakyRetries)
-		explicitRetries = &r
-	}
 	rawPolicy := strings.ToLower(strings.TrimSpace(bsq.ResolveStringConfig(string(explicit.MergePolicy), workdir, "BSQ_MERGE_POLICY", string(bsq.MergePolicyAuto), getenv)))
-	policy, err := resolveMergePolicyFromValue(rawPolicy)
+	mp, err := resolveMergePolicyFromValue(rawPolicy)
 	if err != nil {
-		policy = bsq.MergePolicyAuto
+		mp = bsq.MergePolicyAuto
 	}
 	return MQConfig{
 		BatchSize:     int(bsq.ResolveInt64Config(int64(explicit.BatchSize), workdir, bsq.EnvMQBatchSize, bsq.DefaultMQBatchSize, getenv)),
-		VerifyTimeout: bsq.ResolveDurationConfig(explicitTimeout, workdir, bsq.EnvMQVerifyTimeout, bsq.DefaultMQVerifyTimeout, false, getenv),
-		FlakyRetries:  int(bsq.ResolveNonNegativeInt64Config(explicitRetries, workdir, bsq.EnvMQFlakyRetries, bsq.DefaultMQFlakyRetries, getenv)),
+		VerifyTimeout: bsq.ResolveDurationConfig(optDurationPtr(explicit.VerifyTimeout), workdir, bsq.EnvMQVerifyTimeout, bsq.DefaultMQVerifyTimeout, false, getenv),
+		FlakyRetries:  int(bsq.ResolveNonNegativeInt64Config(optInt64Ptr(int64(explicit.FlakyRetries)), workdir, bsq.EnvMQFlakyRetries, bsq.DefaultMQFlakyRetries, getenv)),
 		MergeMethod:   normalizeMergeMethod(bsq.ResolveStringConfig(explicit.MergeMethod, workdir, bsq.EnvMQMergeMethod, bsq.DefaultMQMergeMethod, getenv)),
-		CheckInterval: bsq.ResolveDurationConfig(explicitInterval, workdir, bsq.EnvMQCheckInterval, bsq.DefaultMQCheckInterval, false, getenv),
-		MergePolicy:   policy,
+		CheckInterval: bsq.ResolveDurationConfig(optDurationPtr(explicit.CheckInterval), workdir, bsq.EnvMQCheckInterval, bsq.DefaultMQCheckInterval, false, getenv),
+		MergePolicy:   mp,
 		BaseBranch:    bsq.FirstNonEmpty(strings.TrimSpace(explicit.BaseBranch), "main"),
 	}
 }
@@ -159,12 +145,8 @@ func withMQLock(workdir string, exclusive bool, fn func() error) error {
 }
 
 func normalizeMQStore(s *MQStore) {
-	if s.SchemaVersion == "" {
-		s.SchemaVersion = MQSchemaVersion
-	}
-	if s.BaseBranch == "" {
-		s.BaseBranch = "main"
-	}
+	s.SchemaVersion = bsq.FirstNonEmpty(s.SchemaVersion, MQSchemaVersion)
+	s.BaseBranch = bsq.FirstNonEmpty(s.BaseBranch, "main")
 	if s.Items == nil {
 		s.Items = []MQItem{}
 	}
@@ -206,11 +188,7 @@ func updateMQStore(workdir string, nowFn func() time.Time, fn func(*MQStore) err
 		if err := fn(&store); err != nil {
 			return err
 		}
-		if nowFn != nil {
-			store.UpdatedAt = nowFn().UTC()
-		} else {
-			store.UpdatedAt = time.Now().UTC()
-		}
+		store.UpdatedAt = nowOrDefault(nowFn)().UTC()
 		return saveMQStoreUnlocked(workdir, store)
 	})
 	return store, err
@@ -222,12 +200,11 @@ func LoadMQStore(workdir string) (MQStore, error) {
 		return MQStore{SchemaVersion: MQSchemaVersion, BaseBranch: "main", Items: []MQItem{}}, nil
 	}
 	var store MQStore
-	err := withMQLock(workdir, false, func() error {
+	return store, withMQLock(workdir, false, func() error {
 		var err error
 		store, err = loadMQStoreUnlocked(workdir)
 		return err
 	})
-	return store, err
 }
 
 // SaveMQStore atomically writes the merge-queue store under an exclusive Flock.
@@ -245,34 +222,18 @@ type MQEnqueueOptions struct {
 	Getenv                                                                   func(string) string
 }
 
-// EnqueueMQ validates Critic verdict freshness (unless SkipCriticCheck is true),
-// persists the item to queue.json, and appends EventMQEnqueued to the run ledger.
+// EnqueueMQ validates Critic verdict freshness (unless SkipCriticCheck is true) and persists the item.
 func EnqueueMQ(ctx context.Context, opts MQEnqueueOptions) (MQItem, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	ctx, nowFn := ctxOrBg(ctx), nowOrDefault(opts.Now)
+	if strings.TrimSpace(opts.Workdir) == "" || opts.PRNumber <= 0 || strings.TrimSpace(opts.Branch) == "" {
+		return MQItem{}, fmt.Errorf("mq enqueue: valid workdir, pr_number (>0), and branch are required")
 	}
-	if strings.TrimSpace(opts.Workdir) == "" {
-		return MQItem{}, errors.New("mq enqueue: workdir is required")
-	}
-	if opts.PRNumber <= 0 {
-		return MQItem{}, fmt.Errorf("mq enqueue: invalid pr_number %d", opts.PRNumber)
-	}
-	if strings.TrimSpace(opts.Branch) == "" {
-		return MQItem{}, errors.New("mq enqueue: branch is required")
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	now := nowFn().UTC()
-
-	headSHA := strings.TrimSpace(opts.HeadSHA)
+	now, headSHA := nowFn().UTC(), strings.TrimSpace(opts.HeadSHA)
 	if headSHA == "" {
-		resolved, err := gitRevParse(ctx, opts.Workdir, opts.Branch)
-		if err != nil {
+		var err error
+		if headSHA, err = gitRevParse(ctx, opts.Workdir, opts.Branch); err != nil {
 			return MQItem{}, fmt.Errorf("mq enqueue: resolve head sha for %s: %w", opts.Branch, err)
 		}
-		headSHA = resolved
 	}
 	baseRef := strings.TrimSpace(opts.BaseRef)
 	if baseRef == "" {
@@ -298,9 +259,7 @@ func EnqueueMQ(ctx context.Context, opts MQEnqueueOptions) (MQItem, error) {
 		if err := VerifyVerdictFreshness(ctx, opts.Workdir, verdict, baseRef, headSHA); err != nil {
 			return MQItem{}, fmt.Errorf("mq enqueue: %w", err)
 		}
-		if diffSHA == "" {
-			diffSHA = verdict.DiffSHA
-		}
+		diffSHA = bsq.FirstNonEmpty(diffSHA, verdict.DiffSHA)
 	}
 
 	ownedPaths := append([]string(nil), opts.OwnedPaths...)
@@ -329,14 +288,13 @@ func EnqueueMQ(ctx context.Context, opts MQEnqueueOptions) (MQItem, error) {
 	}
 	if _, err := updateMQStore(opts.Workdir, nowFn, func(store *MQStore) error {
 		for i := range store.Items {
-			if store.Items[i].PRNumber != opts.PRNumber {
-				continue
+			if store.Items[i].PRNumber == opts.PRNumber {
+				if store.Items[i].State != MQStateEjected && store.Items[i].State != MQStateMerged {
+					return fmt.Errorf("mq enqueue: PR #%d already in queue (state %s)", opts.PRNumber, store.Items[i].State)
+				}
+				store.Items[i] = item
+				return nil
 			}
-			if store.Items[i].State != MQStateEjected && store.Items[i].State != MQStateMerged {
-				return fmt.Errorf("mq enqueue: PR #%d already in queue (state %s)", opts.PRNumber, store.Items[i].State)
-			}
-			store.Items[i] = item
-			return nil
 		}
 		store.Items = append(store.Items, item)
 		return nil
@@ -356,11 +314,9 @@ func EjectMQ(workdir string, prNumber int, reason string, conflictFiles []string
 	_, err := updateMQStore(workdir, nil, func(store *MQStore) error {
 		for i := range store.Items {
 			if store.Items[i].PRNumber == prNumber {
-				now := time.Now().UTC()
-				store.Items[i].State = MQStateEjected
-				store.Items[i].EjectReason = reason
+				store.Items[i].State, store.Items[i].EjectReason = MQStateEjected, reason
 				store.Items[i].ConflictFiles = append([]string(nil), conflictFiles...)
-				store.Items[i].UpdatedAt = now
+				store.Items[i].UpdatedAt = time.Now().UTC()
 				updated = store.Items[i]
 				return nil
 			}
@@ -377,10 +333,7 @@ func PauseMQ(workdir string) (MQStore, error) { return setMQPaused(workdir, true
 func ResumeMQ(workdir string) (MQStore, error) { return setMQPaused(workdir, false) }
 
 func setMQPaused(workdir string, paused bool) (MQStore, error) {
-	return updateMQStore(workdir, nil, func(store *MQStore) error {
-		store.Paused = paused
-		return nil
-	})
+	return updateMQStore(workdir, nil, func(store *MQStore) error { store.Paused = paused; return nil })
 }
 
 // SummariseMQStore computes per-state counts and active queue metadata.
@@ -454,8 +407,7 @@ func ParseMergeTreeOutput(stdout []byte, exitCode int) (MergeTreeResult, error) 
 	if exitCode == 0 {
 		return MergeTreeResult{Clean: true, TreeOID: treeOID}, nil
 	}
-	seen := make(map[string]struct{}, len(tokens)-1)
-	conflicts := make([]string, 0, len(tokens)-1)
+	seen, conflicts := make(map[string]struct{}, len(tokens)-1), make([]string, 0, len(tokens)-1)
 	for _, path := range tokens[1:] {
 		if _, ok := seen[path]; !ok {
 			seen[path] = struct{}{}
@@ -467,10 +419,7 @@ func ParseMergeTreeOutput(stdout []byte, exitCode int) (MergeTreeResult, error) 
 
 // MergeTreeCheck runs zero-worktree `git merge-tree --write-tree --no-messages --name-only -z`.
 func MergeTreeCheck(ctx context.Context, workdir, baseOID, branchOID string) (MergeTreeResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cmd := exec.CommandContext(ctx, "git", "-C", workdir, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", baseOID, branchOID)
+	cmd := exec.CommandContext(ctxOrBg(ctx), "git", "-C", workdir, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", baseOID, branchOID)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -548,8 +497,7 @@ func intersectingPaths(candidatePaths, blockedPaths []string) []string {
 	if len(candidatePaths) == 0 || len(blockedPaths) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{})
-	var out []string
+	seen, out := make(map[string]struct{}), []string(nil)
 	for _, cp := range candidatePaths {
 		for _, bp := range blockedPaths {
 			if cp == bp || policy.MatchGlob(bp, cp) || policy.MatchGlob(cp, bp) {
@@ -658,10 +606,8 @@ func wrapErr(op string, err error) error {
 type DefaultMQGHRunner struct{}
 
 func (DefaultMQGHRunner) CommentPR(ctx context.Context, workdir string, prNumber int, body string) error {
-	if _, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "comment", strconv.Itoa(prNumber), "--body", body); err != nil {
-		return fmt.Errorf("gh pr comment #%d: %w", prNumber, err)
-	}
-	return nil
+	_, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, "pr", "comment", strconv.Itoa(prNumber), "--body", body)
+	return wrapErr(fmt.Sprintf("gh pr comment #%d", prNumber), err)
 }
 
 func (DefaultMQGHRunner) CheckPR(ctx context.Context, workdir string, prNumber int) (MQGHChecksStatus, string, error) {
@@ -689,11 +635,12 @@ func FormatApprovedByTrailer(approvedBy string) string {
 	return ""
 }
 
-func appendTrailerToBody(body, trailer string) string {
+func mergeBodyWithTrailer(opts MQGHMergeOptions) string {
+	trailer := FormatApprovedByTrailer(opts.ApprovedBy)
 	if strings.TrimSpace(trailer) == "" {
-		return body
+		return opts.Body
 	}
-	trimmed := strings.TrimRight(body, "\r\n")
+	trimmed := strings.TrimRight(opts.Body, "\r\n")
 	if trimmed == "" {
 		return trailer
 	}
@@ -707,21 +654,15 @@ func appendTrailerToBody(body, trailer string) string {
 func BuildGHMergeArgs(opts MQGHMergeOptions) []string {
 	method := normalizeMergeMethod(opts.Method)
 	args := []string{"pr", "merge", strconv.Itoa(opts.PRNumber), "--" + method, "--match-head-commit", opts.HeadSHA}
-	body := opts.Body
-	if trailer := FormatApprovedByTrailer(opts.ApprovedBy); trailer != "" {
-		body = appendTrailerToBody(body, trailer)
-	}
-	if (method == "squash" || method == "merge") && strings.TrimSpace(body) != "" {
+	if body := mergeBodyWithTrailer(opts); (method == "squash" || method == "merge") && strings.TrimSpace(body) != "" {
 		args = append(args, "--body", body)
 	}
 	return args
 }
 
 func (DefaultMQGHRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
-	if _, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, BuildGHMergeArgs(opts)...); err != nil {
-		return fmt.Errorf("gh pr merge #%d: %w", opts.PRNumber, err)
-	}
-	return nil
+	_, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Workdir: workdir, Role: "mq"}, BuildGHMergeArgs(opts)...)
+	return wrapErr(fmt.Sprintf("gh pr merge #%d", opts.PRNumber), err)
 }
 
 // GHAppMQRunner implements MQGHRunner using the pure-stdlib GHClient and a GitHub App token source.
@@ -730,11 +671,9 @@ type GHAppMQRunner struct{ Client *gh.GHClient }
 // NewGHAppMQRunner constructs a GHAppMQRunner scoped to the "mq" role permissions.
 func NewGHAppMQRunner(cfg gh.GHAppConfig, repoName string) *GHAppMQRunner {
 	ts := gh.NewGHAppTokenSource(cfg)
-	var provider gh.TokenProvider
+	provider := ts.For("mq")
 	if strings.TrimSpace(repoName) != "" {
 		provider = ts.For("mq", repoName)
-	} else {
-		provider = ts.For("mq")
 	}
 	return &GHAppMQRunner{Client: gh.NewGHClient(cfg.APIBaseURL, provider, cfg.HTTPClient)}
 }
@@ -742,11 +681,8 @@ func NewGHAppMQRunner(cfg gh.GHAppConfig, repoName string) *GHAppMQRunner {
 // ResolveMQGHRunner returns a GHAppMQRunner when a GitHub App is configured, or DefaultMQGHRunner.
 func ResolveMQGHRunner(workdir string, getenv func(string) string) (MQGHRunner, error) {
 	cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return DefaultMQGHRunner{}, nil
+	if err != nil || !ok {
+		return DefaultMQGHRunner{}, err
 	}
 	_, repo, _ := bsq.ResolveGitHubRepo(workdir)
 	return NewGHAppMQRunner(cfg, repo), nil
@@ -774,11 +710,7 @@ func (r *GHAppMQRunner) CheckPR(ctx context.Context, workdir string, prNumber in
 	if err != nil {
 		return MQGHChecksFailed, "", err
 	}
-	return aggregateGHCheckRuns(runs), fmt.Sprintf("%d check run(s) inspected", len(runs)), nil
-}
-
-func aggregateGHCheckRuns(runs []gh.GHCheckRun) MQGHChecksStatus {
-	hasPending := false
+	hasPending, summary := false, fmt.Sprintf("%d check run(s) inspected", len(runs))
 	for _, run := range runs {
 		if !strings.EqualFold(strings.TrimSpace(run.Status), "completed") {
 			hasPending = true
@@ -786,13 +718,13 @@ func aggregateGHCheckRuns(runs []gh.GHCheckRun) MQGHChecksStatus {
 		}
 		switch strings.ToLower(strings.TrimSpace(run.Conclusion)) {
 		case "failure", "timed_out", "cancelled", "action_required", "startup_failure":
-			return MQGHChecksFailed
+			return MQGHChecksFailed, summary, nil
 		}
 	}
 	if hasPending {
-		return MQGHChecksPending
+		return MQGHChecksPending, summary, nil
 	}
-	return MQGHChecksPassed
+	return MQGHChecksPassed, summary, nil
 }
 
 func (r *GHAppMQRunner) MergePR(ctx context.Context, workdir string, opts MQGHMergeOptions) error {
@@ -800,12 +732,8 @@ func (r *GHAppMQRunner) MergePR(ctx context.Context, workdir string, opts MQGHMe
 	if err != nil {
 		return err
 	}
-	body := opts.Body
-	if trailer := FormatApprovedByTrailer(opts.ApprovedBy); trailer != "" {
-		body = appendTrailerToBody(body, trailer)
-	}
 	return r.Client.MergePullRequest(ctx, owner, repo, opts.PRNumber, gh.GHMergeRequest{
-		MergeMethod: normalizeMergeMethod(opts.Method), SHA: opts.HeadSHA, CommitMessage: body,
+		MergeMethod: normalizeMergeMethod(opts.Method), SHA: opts.HeadSHA, CommitMessage: mergeBodyWithTrailer(opts),
 	})
 }
 
@@ -843,17 +771,14 @@ func ExtractCommitTrailers(logText string, item MQItem) string {
 	for _, rawLine := range strings.Split(logText, "\n") {
 		line := strings.TrimSpace(rawLine)
 		for _, suffix := range suffixes {
-			canonicalKey := "BSQ-" + suffix
-			if strings.HasPrefix(line, canonicalKey+":") {
-				if val := bsq.SanitiseTrailerValue(strings.TrimPrefix(line, canonicalKey+":")); val != "" {
-					found[canonicalKey] = val
+			key := "BSQ-" + suffix
+			if strings.HasPrefix(line, key+":") {
+				if val := bsq.SanitiseTrailerValue(strings.TrimPrefix(line, key+":")); val != "" {
+					found[key] = val
 				}
-				continue
-			}
-			legacyKey := "FlightDeck-" + suffix
-			if found[canonicalKey] == "" && strings.HasPrefix(line, legacyKey+":") {
-				if val := bsq.SanitiseTrailerValue(strings.TrimPrefix(line, legacyKey+":")); val != "" {
-					found[canonicalKey] = val
+			} else if legacy := "FlightDeck-" + suffix; found[key] == "" && strings.HasPrefix(line, legacy+":") {
+				if val := bsq.SanitiseTrailerValue(strings.TrimPrefix(line, legacy+":")); val != "" {
+					found[key] = val
 				}
 			}
 		}
@@ -866,12 +791,10 @@ func ExtractCommitTrailers(logText string, item MQItem) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Merged PR #%d (%s)", item.PRNumber, item.Branch)
-	hasTrailer := false
-	for _, suffix := range suffixes {
+	for i, suffix := range suffixes {
 		if v := found["BSQ-"+suffix]; v != "" {
-			if !hasTrailer {
+			if i == 0 || !strings.Contains(b.String(), "\n\n") {
 				b.WriteString("\n\n")
-				hasTrailer = true
 			} else {
 				b.WriteByte('\n')
 			}
@@ -890,18 +813,14 @@ func FormatMQEjectionMessage(item MQItem, builderAlive bool, failureSummary stri
 	}
 	reason := bsq.FirstNonEmpty(strings.TrimSpace(item.EjectReason), "merge queue verification failed")
 	if builderAlive && strings.TrimSpace(item.BuilderName) != "" {
-		var b strings.Builder
-		fmt.Fprintf(&b, "@%s [mq:ejected] PR #%d (%s) ejected: %s", item.BuilderName, item.PRNumber, item.Branch, reason)
+		msg := fmt.Sprintf("@%s [mq:ejected] PR #%d (%s) ejected: %s", item.BuilderName, item.PRNumber, item.Branch, reason)
 		if len(item.ConflictFiles) > 0 {
-			fmt.Fprintf(&b, "\nConflict files: %s", conflicts)
+			msg += "\nConflict files: " + conflicts
 		}
 		if summary != "" {
-			fmt.Fprintf(&b, "\nFailure summary: %s", summary)
+			msg += "\nFailure summary: " + summary
 		}
-		return b.String()
-	}
-	if summary == "" {
-		summary = reason
+		return msg
 	}
 	return fmt.Sprintf(
 		"@cto [escalate] MQ ejected PR #%d (%s)\n"+
@@ -910,7 +829,7 @@ func FormatMQEjectionMessage(item MQItem, builderAlive bool, failureSummary stri
 			"3. **Verification status:** %s\n"+
 			"4. **Decision needed & CTO recommendation:** Re-assign a builder to rebase/fix PR #%d and re-enqueue.",
 		item.PRNumber, item.Branch, bsq.FirstNonEmpty(item.BuilderName, "unknown"), reason,
-		item.PRNumber, item.TaskID, item.Branch, conflicts, summary, item.PRNumber,
+		item.PRNumber, item.TaskID, item.Branch, conflicts, bsq.FirstNonEmpty(summary, reason), item.PRNumber,
 	)
 }
 
@@ -939,9 +858,7 @@ type MQRunResult struct {
 
 // RunMQ processes the merge queue according to RFC-001 Section 3.4.
 func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx, nowFn := ctxOrBg(ctx), nowOrDefault(opts.Now)
 	if strings.TrimSpace(opts.Workdir) == "" {
 		return MQRunResult{}, errors.New("mq run: workdir is required")
 	}
@@ -950,21 +867,15 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 	if yolo {
 		cfg.MergePolicy = bsq.MergePolicyAuto
 	}
-	gitRunner := opts.Git
+	gitRunner, ghRunner, checkRunner := opts.Git, opts.GH, opts.CheckRunner
 	if gitRunner == nil {
 		gitRunner = DefaultMQGitRunner{}
 	}
-	ghRunner := opts.GH
 	if ghRunner == nil {
 		ghRunner = lazyMQGHRunner{workdir: opts.Workdir, getenv: opts.Getenv}
 	}
-	checkRunner := opts.CheckRunner
 	if checkRunner == nil {
 		checkRunner = RunChecks
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
 	}
 
 	var result MQRunResult
@@ -1041,19 +952,13 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 			Land: func(lCtx context.Context, curBase string, sub []MQItem) (string, error) {
 				return landBatch(lCtx, opts, cfg, gitRunner, ghRunner, curBase, sub, &result, nowFn)
 			},
-			Eject: func(eCtx context.Context, item MQItem, reason string) error {
-				ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, reason, item.ConflictFiles)
-				if eErr != nil {
-					return eErr
-				}
-				result.Ejected = append(result.Ejected, ejected)
-				notifyEjection(opts, ejected, reason)
-				return nil
+			Eject: func(_ context.Context, item MQItem, reason string) error {
+				return recordMQEjection(opts, item, reason, item.ConflictFiles, &result)
 			},
-			Requeue: func(rCtx context.Context, items []MQItem) error {
+			Requeue: func(_ context.Context, items []MQItem) error {
 				return setBatchState(opts.Workdir, items, MQStateQueued, "", nowFn)
 			},
-			OnBisect: func(bCtx context.Context, sub []MQItem) error {
+			OnBisect: func(_ context.Context, sub []MQItem) error {
 				return setBatchState(opts.Workdir, sub, MQStateBisecting, batchID, nowFn)
 			},
 		})
@@ -1070,9 +975,24 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 	}
 }
 
+func recordMQEjection(opts MQRunOptions, item MQItem, reason string, conflicts []string, result *MQRunResult) error {
+	ejected, err := EjectMQ(opts.Workdir, item.PRNumber, reason, conflicts)
+	if err != nil {
+		return err
+	}
+	if result != nil {
+		result.Ejected = append(result.Ejected, ejected)
+	}
+	if opts.Notify != nil {
+		alive := opts.IsBuilderAlive != nil && item.BuilderName != "" && opts.IsBuilderAlive(item.BuilderName)
+		opts.Notify(FormatMQEjectionMessage(ejected, alive, reason))
+	}
+	return nil
+}
+
 func assembleSpeculativeBatch(ctx context.Context, opts MQRunOptions, cfg MQConfig, gitRunner MQGitRunner, baseOID string, candidates []MQItem, result *MQRunResult, nowFn func() time.Time) ([]MQItem, string, error) {
-	batch := make([]MQItem, 0, cfg.BatchSize)
-	curOID := baseOID
+	batch, curOID := make([]MQItem, 0, cfg.BatchSize), baseOID
+	revert := func(it MQItem) error { return setBatchState(opts.Workdir, []MQItem{it}, MQStateQueued, "", nowFn) }
 	for _, item := range candidates {
 		if len(batch) >= cfg.BatchSize {
 			break
@@ -1082,28 +1002,25 @@ func assembleSpeculativeBatch(ctx context.Context, opts MQRunOptions, cfg MQConf
 		}
 		baseCheck, err := gitRunner.MergeTree(ctx, opts.Workdir, baseOID, item.HeadSHA)
 		if err != nil {
-			_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
+			_ = revert(item)
 			return nil, baseOID, err
 		}
 		if !baseCheck.Clean {
-			ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, "merge conflict with base branch", baseCheck.ConflictFiles)
-			if eErr != nil {
+			if eErr := recordMQEjection(opts, item, "merge conflict with base branch", baseCheck.ConflictFiles, result); eErr != nil {
 				return nil, baseOID, eErr
 			}
-			result.Ejected = append(result.Ejected, ejected)
-			notifyEjection(opts, ejected, "merge conflict with base branch")
 			continue
 		}
 		stepTreeOID, parents := baseCheck.TreeOID, []string{baseOID, item.HeadSHA}
 		if curOID != baseOID {
 			batchCheck, err := gitRunner.MergeTree(ctx, opts.Workdir, curOID, item.HeadSHA)
 			if err != nil {
-				_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
+				_ = revert(item)
 				return nil, baseOID, err
 			}
 			if !batchCheck.Clean {
-				if err := setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn); err != nil {
-					return nil, baseOID, err
+				if rErr := revert(item); rErr != nil {
+					return nil, baseOID, rErr
 				}
 				continue
 			}
@@ -1111,11 +1028,10 @@ func assembleSpeculativeBatch(ctx context.Context, opts MQRunOptions, cfg MQConf
 		}
 		commitOID, err := gitRunner.CommitTree(ctx, opts.Workdir, stepTreeOID, parents, fmt.Sprintf("bsq mq speculative fold PR #%d", item.PRNumber))
 		if err != nil {
-			_ = setBatchState(opts.Workdir, []MQItem{item}, MQStateQueued, "", nowFn)
+			_ = revert(item)
 			return nil, baseOID, err
 		}
-		curOID = commitOID
-		batch = append(batch, item)
+		curOID, batch = commitOID, append(batch, item)
 	}
 	return batch, baseOID, nil
 }
@@ -1134,7 +1050,7 @@ func verifyBatchCandidate(ctx context.Context, opts MQRunOptions, cfg MQConfig, 
 			return false, "", err
 		}
 	}
-	sanitised := sanitiseToken(fmt.Sprintf("%d", nowFn().UTC().UnixNano()))
+	sanitised := bsq.SanitiseToken(fmt.Sprintf("%d", nowFn().UTC().UnixNano()))
 	batchRef := "refs/bsq/mq/batch-" + sanitised
 	if err := gitRunner.UpdateRef(ctx, opts.Workdir, batchRef, curOID); err != nil {
 		return false, "", err
@@ -1163,18 +1079,6 @@ func verifyBatchCandidate(ctx context.Context, opts MQRunOptions, cfg MQConfig, 
 	return false, "verification failed", nil
 }
 
-func ejectLandingFailure(ctx context.Context, opts MQRunOptions, item MQItem, result *MQRunResult, err error) {
-	if ctx.Err() != nil {
-		return
-	}
-	if ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, err.Error(), item.ConflictFiles); eErr == nil {
-		if result != nil {
-			result.Ejected = append(result.Ejected, ejected)
-		}
-		notifyEjection(opts, ejected, err.Error())
-	}
-}
-
 func verifyCriticForLanding(ctx context.Context, workdir, baseOID string, item MQItem, gitRunner MQGitRunner) error {
 	verdict, err := LoadLatestCriticVerdict(workdir, item.TaskID)
 	if err != nil {
@@ -1189,8 +1093,7 @@ func verifyCriticForLanding(ctx context.Context, workdir, baseOID string, item M
 	if item.DiffSHA != "" && item.DiffSHA != verdict.DiffSHA {
 		return fmt.Errorf("%s: PR #%d diff_sha %s != verdict %s", FindingStaleVerdict, item.PRNumber, item.DiffSHA, verdict.DiffSHA)
 	}
-	diffBase := bsq.FirstNonEmpty(verdict.BaseSHA, baseOID)
-	currentDiff, err := gitRunner.DiffSHA(ctx, workdir, diffBase, item.HeadSHA)
+	currentDiff, err := gitRunner.DiffSHA(ctx, workdir, bsq.FirstNonEmpty(verdict.BaseSHA, baseOID), item.HeadSHA)
 	if err != nil {
 		return fmt.Errorf("mq land PR #%d: compute diff_sha: %w", item.PRNumber, err)
 	}
@@ -1203,7 +1106,9 @@ func verifyCriticForLanding(ctx context.Context, workdir, baseOID string, item M
 func landBatch(ctx context.Context, opts MQRunOptions, cfg MQConfig, gitRunner MQGitRunner, ghRunner MQGHRunner, baseOID string, batch []MQItem, result *MQRunResult, nowFn func() time.Time) (string, error) {
 	curBase := baseOID
 	fail := func(item MQItem, err error) (string, error) {
-		ejectLandingFailure(ctx, opts, item, result, err)
+		if ctx.Err() == nil {
+			_ = recordMQEjection(opts, item, err.Error(), item.ConflictFiles, result)
+		}
 		return curBase, err
 	}
 	for _, item := range batch {
@@ -1298,17 +1203,6 @@ func setBatchState(workdir string, items []MQItem, state MQState, batchID string
 }
 
 func clearActiveBatchID(workdir string, nowFn func() time.Time) error {
-	_, err := updateMQStore(workdir, nowFn, func(store *MQStore) error {
-		store.ActiveBatchID = ""
-		return nil
-	})
+	_, err := updateMQStore(workdir, nowFn, func(store *MQStore) error { store.ActiveBatchID = ""; return nil })
 	return err
-}
-
-func notifyEjection(opts MQRunOptions, item MQItem, failureSummary string) {
-	if opts.Notify == nil {
-		return
-	}
-	alive := opts.IsBuilderAlive != nil && item.BuilderName != "" && opts.IsBuilderAlive(item.BuilderName)
-	opts.Notify(FormatMQEjectionMessage(item, alive, failureSummary))
 }
