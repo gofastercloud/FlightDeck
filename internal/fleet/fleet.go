@@ -354,6 +354,8 @@ type FleetSession struct {
 	UnreadMessages      int        `json:"unread_messages,omitempty"`
 	WorktreeCount       int        `json:"worktree_count,omitempty"`
 	LocalBranchCount    int        `json:"local_branch_count,omitempty"`
+	CoSContextTokens    int64      `json:"cos_context_tokens,omitempty"`
+	CoSWarnCtx          int64      `json:"cos_warn_ctx,omitempty"`
 }
 
 // RexSession returns the Rex session label hosting this fleet member.
@@ -738,6 +740,10 @@ func enrichLocalSession(fs *FleetSession, backend, brainDir, claudeDir string) {
 	fs.ActiveWorkers, fs.WaitingWorkers, fs.TotalWorkers = snap.ActiveWorkers, snap.WaitingWorkers, snap.TotalWorkers
 	fs.LatestStatus = strings.TrimSpace(snap.LatestStatus)
 	fs.State = deriveFleetSessionState(snap)
+	if !strings.EqualFold(strings.TrimSpace(fs.Role), "pm") {
+		fs.CoSWarnCtx = bsq.ResolveCoSWarnCtx(0, fs.Workspace, nil)
+		fs.CoSContextTokens = extractCoSContextTokens(snap)
+	}
 	if strings.TrimSpace(fs.Workspace) != "" {
 		if wtCount, brCount, err := bsq.CountWorktreesAndBranches(fs.Workspace); err == nil {
 			fs.WorktreeCount, fs.LocalBranchCount = wtCount, brCount
@@ -1305,6 +1311,8 @@ func RenderFleetDashWithOptions(report FleetReport, opts FleetDashRenderOptions)
 				detail = "\033[33m" + detail + "\033[0m"
 			} else if s.UnreadMessages > 0 {
 				detail = "\033[36m" + detail + "\033[0m"
+			} else if cosContextExceeded(s) {
+				detail = "\033[33m" + detail + "\033[0m"
 			}
 			roleBadge := roles.Classify(s.Session, s.Role, s.Acorn)
 			b.WriteString(dash.ClipVisible(fmt.Sprintf(dataFmt,
@@ -1418,11 +1426,58 @@ func formatStatusOrAlert(s FleetSession) string {
 	if s.UnreadMessages > 0 {
 		badge := fmt.Sprintf("inbox: %d unread", s.UnreadMessages)
 		if base == "" {
-			return badge
+			base = badge
+		} else {
+			base = badge + " · " + base
 		}
-		return badge + " · " + base
+	}
+	if ctxBadge := formatCoSContextBadge(s); ctxBadge != "" {
+		if base == "" {
+			base = ctxBadge
+		} else {
+			base = base + " · " + ctxBadge
+		}
 	}
 	return cmp.Or(base, "-")
+}
+
+func extractCoSContextTokens(snap dash.Snapshot) int64 {
+	var best int64
+	for _, a := range snap.Agents {
+		if a.State == dash.StateKilled {
+			continue
+		}
+		if strings.EqualFold(a.Role, "chief") || strings.EqualFold(a.Role, "orchestrator") || strings.EqualFold(a.Name, "coordinator") {
+			toks := a.LastContextTokens
+			if toks <= 0 {
+				toks = a.MaxContextTokens
+			}
+			if toks > best {
+				best = toks
+			}
+		}
+	}
+	return best
+}
+
+func cosContextExceeded(s FleetSession) bool {
+	if s.CoSContextTokens <= 0 || strings.EqualFold(strings.TrimSpace(s.Role), "pm") {
+		return false
+	}
+	warn := cmp.Or(s.CoSWarnCtx, bsq.DefaultCoSWarnCtx)
+	return s.CoSContextTokens >= warn
+}
+
+func formatCoSContextBadge(s FleetSession) string {
+	if s.CoSContextTokens <= 0 || strings.EqualFold(strings.TrimSpace(s.Role), "pm") {
+		return ""
+	}
+	warn := cmp.Or(s.CoSWarnCtx, bsq.DefaultCoSWarnCtx)
+	badge := fmt.Sprintf("ctx:%dk/%dk", s.CoSContextTokens/1000, warn/1000)
+	if s.CoSContextTokens >= warn {
+		return "▲ " + badge
+	}
+	return badge
 }
 
 func formatANSIState(state string, width int) string {
