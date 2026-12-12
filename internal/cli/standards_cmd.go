@@ -7,17 +7,26 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
 
+type standardsInitPlan struct {
+	Workdir      string `json:"workdir"`
+	Mode         string `json:"mode"`
+	Force        bool   `json:"force"`
+	DispatchedTo string `json:"dispatched_to,omitempty"`
+	Instruction  string `json:"instruction"`
+}
+
 func standardsUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: bsq standards <subcommand> [flags]
 
 Subcommands:
-  init     Generate tailored .bsq/standards.md and/or .bsq/publishing-standards.md
-  analyze  Inspect codebase and editorial styleguide signals (--mode, --workdir, --json)
+  init     Render or dispatch declarative standards-init instructions (--mode, --workdir, --force, --session, --dry-run, --json)
+  analyze  Dry-run/prompt alias for standards init (--mode, --workdir, --session, --dry-run, --json)
   show     Display monotonically merged standards across org, repo, user, and built-in tiers`)
 }
 
@@ -36,9 +45,9 @@ func runStandardsCmd(args []string, stdout, stderr io.Writer) int {
 	rest := args[1:]
 	switch sub {
 	case "init":
-		return runStandardsInitCmd(rest, stdout, stderr)
+		return runStandardsInstructionCmd("init", false, rest, stdout, stderr, defaultStandardsDispatch)
 	case "analyze", "analyse":
-		return runStandardsAnalyzeCmd(rest, stdout, stderr)
+		return runStandardsInstructionCmd("analyze", true, rest, stdout, stderr, defaultStandardsDispatch)
 	case "show":
 		return runStandardsShowCmd(rest, stdout, stderr)
 	case "-h", "--help", "help":
@@ -51,17 +60,25 @@ func runStandardsCmd(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func runStandardsInitCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("standards init", flag.ContinueOnError)
+func runStandardsInstructionCmd(
+	sub string,
+	defaultDryRun bool,
+	args []string,
+	stdout, stderr io.Writer,
+	dispatch func(session, instruction string) error,
+) int {
+	fs := flag.NewFlagSet("standards "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	modeFlag := fs.String("mode", string(standards.ModeAuto), "standards mode: auto, code, or publishing")
 	workdirFlag := fs.String("workdir", ".", "repository working directory")
-	dryRunFlag := fs.Bool("dry-run", false, "compute planned files without writing")
-	stdoutFlag := fs.Bool("stdout", false, "print generated content to stdout without writing")
-	forceFlag := fs.Bool("force", false, "overwrite existing generated files")
-	withLintersFlag := fs.Bool("with-linters", false, "also generate .bsq/linters.json for code mode")
-	withValeFlag := fs.Bool("with-vale", false, "also generate .vale.ini for publishing mode")
-	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
+	sessionFlag := fs.String("session", "", "optional live Rex session to dispatch instruction into")
+	dryRunFlag := fs.Bool("dry-run", defaultDryRun, "print rendered declarative instruction without dispatching")
+	jsonFlag := fs.Bool("json", false, "emit structured JSON payload")
+	var forceFlag *bool
+	if sub == "init" {
+		forceFlag = fs.Bool("force", false, "allow overwriting existing standards files")
+	}
+
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -69,117 +86,67 @@ func runStandardsInitCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "bsq standards init: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, "bsq standards %s: unexpected argument %q\n", sub, fs.Arg(0))
 		return 2
 	}
 
-	res, err := standards.Init(standards.InitOptions{
-		Workdir:     strings.TrimSpace(*workdirFlag),
-		Mode:        standards.Mode(strings.TrimSpace(*modeFlag)),
-		DryRun:      *dryRunFlag,
-		Stdout:      *stdoutFlag,
-		Force:       *forceFlag,
-		WithLinters: *withLintersFlag,
-		WithVale:    *withValeFlag,
-	})
+	mode, err := standards.NormaliseMode(standards.Mode(strings.TrimSpace(*modeFlag)))
 	if err != nil {
-		fmt.Fprintf(stderr, "bsq standards init: %v\n", err)
-		return 1
+		fmt.Fprintf(stderr, "bsq standards %s: %v\n", sub, err)
+		return 2
+	}
+
+	workdir := strings.TrimSpace(*workdirFlag)
+	if workdir == "" {
+		workdir = "."
+	}
+	force := forceFlag != nil && *forceFlag
+	instruction := standards.BuildInitInstruction(workdir, string(mode), force)
+
+	plan := standardsInitPlan{
+		Workdir:     workdir,
+		Mode:        string(mode),
+		Force:       force,
+		Instruction: instruction,
+	}
+
+	session := strings.TrimSpace(*sessionFlag)
+	if session != "" && !*dryRunFlag {
+		if dispatch == nil {
+			dispatch = defaultStandardsDispatch
+		}
+		if err := dispatch(session, instruction); err != nil {
+			fmt.Fprintf(stderr, "bsq standards %s: dispatch to session %q: %v\n", sub, session, err)
+			return 1
+		}
+		plan.DispatchedTo = session
 	}
 
 	if *jsonFlag {
-		return writeStandardsJSON(stdout, stderr, "bsq standards init", res)
+		return writeStandardsJSON(stdout, stderr, "bsq standards "+sub, plan)
 	}
 
-	if *stdoutFlag {
-		for i, f := range res.Files {
-			if i > 0 {
-				fmt.Fprintln(stdout)
-			}
-			fmt.Fprintf(stdout, "=== %s ===\n%s", f.Path, f.Content)
-			if !strings.HasSuffix(f.Content, "\n") {
-				fmt.Fprintln(stdout)
-			}
-		}
-		return 0
-	}
-
-	for _, f := range res.Files {
-		fmt.Fprintf(stdout, "[%s] %s\n", f.Action, f.Path)
+	fmt.Fprint(stdout, instruction)
+	if !strings.HasSuffix(instruction, "\n") {
+		fmt.Fprintln(stdout)
 	}
 	return 0
 }
 
-func runStandardsAnalyzeCmd(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("standards analyze", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	modeFlag := fs.String("mode", string(standards.ModeAuto), "standards mode: auto, code, or publishing")
-	workdirFlag := fs.String("workdir", ".", "repository working directory")
-	jsonFlag := fs.Bool("json", false, "emit structured JSON output")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
+func defaultStandardsDispatch(session, instruction string) error {
+	if out, err := exec.Command("rex", "send", "-s", session, "-b", "orchestrator", "--", instruction).CombinedOutput(); err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s", msg)
 		}
-		return 2
+		return err
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "bsq standards analyze: unexpected argument %q\n", fs.Arg(0))
-		return 2
-	}
-
-	rep, err := standards.Analyze(strings.TrimSpace(*workdirFlag), standards.Mode(strings.TrimSpace(*modeFlag)))
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq standards analyze: %v\n", err)
-		return 1
-	}
-
-	if *jsonFlag {
-		return writeStandardsJSON(stdout, stderr, "bsq standards analyze", rep)
-	}
-
-	fmt.Fprintf(stdout, "Workdir: %s\n", rep.Workdir)
-	fmt.Fprintf(stdout, "Effective modes: %s\n", joinModes(rep.EffectiveModes))
-	if len(rep.Languages) > 0 {
-		fmt.Fprintf(stdout, "Languages: %s\n", strings.Join(rep.Languages, ", "))
-	}
-	if len(rep.Frameworks) > 0 {
-		fmt.Fprintf(stdout, "Frameworks: %s\n", strings.Join(rep.Frameworks, ", "))
-	}
-	if len(rep.LinterConfigs) > 0 {
-		fmt.Fprintf(stdout, "Linter configs: %s\n", strings.Join(rep.LinterConfigs, ", "))
-	}
-	if len(rep.TestRunners) > 0 {
-		fmt.Fprintf(stdout, "Test runners: %s\n", strings.Join(rep.TestRunners, ", "))
-	}
-	if len(rep.CIWorkflows) > 0 {
-		fmt.Fprintf(stdout, "CI workflows: %s\n", strings.Join(rep.CIWorkflows, ", "))
-	}
-	if len(rep.RecommendedSkills) > 0 {
-		fmt.Fprintf(stdout, "Recommended skills: %s\n", strings.Join(rep.RecommendedSkills, ", "))
-	}
-	if rep.Publishing != nil {
-		fmt.Fprintf(stdout, "Publishing:\n")
-		if len(rep.Publishing.SiteGenerators) > 0 {
-			fmt.Fprintf(stdout, "  Site generators: %s\n", strings.Join(rep.Publishing.SiteGenerators, ", "))
+	if out, err := exec.Command("rex", "send-key", "-s", session, "-b", "orchestrator", "enter").CombinedOutput(); err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s", msg)
 		}
-		if len(rep.Publishing.ContentDirs) > 0 {
-			fmt.Fprintf(stdout, "  Content dirs: %s\n", strings.Join(rep.Publishing.ContentDirs, ", "))
-		}
-		if rep.Publishing.FrontmatterFormat != "" {
-			fmt.Fprintf(stdout, "  Frontmatter: %s\n", rep.Publishing.FrontmatterFormat)
-		}
-		if rep.Publishing.SpellingLocale != "" {
-			fmt.Fprintf(stdout, "  Spelling locale: %s\n", rep.Publishing.SpellingLocale)
-		}
-		if rep.Publishing.HeadingStyle != "" {
-			fmt.Fprintf(stdout, "  Heading style: %s\n", rep.Publishing.HeadingStyle)
-		}
-		if rep.Publishing.CitationStyle != "" {
-			fmt.Fprintf(stdout, "  Citation style: %s\n", rep.Publishing.CitationStyle)
-		}
-		fmt.Fprintf(stdout, "  Sampled files: %d\n", rep.Publishing.SampledFiles)
+		return err
 	}
-	return 0
+	return nil
 }
 
 func runStandardsShowCmd(args []string, stdout, stderr io.Writer) int {
@@ -246,12 +213,4 @@ func writeStandardsJSON(stdout, stderr io.Writer, prefix string, v any) int {
 		return 1
 	}
 	return 0
-}
-
-func joinModes(modes []standards.Mode) string {
-	parts := make([]string, len(modes))
-	for i, m := range modes {
-		parts[i] = string(m)
-	}
-	return strings.Join(parts, ", ")
 }

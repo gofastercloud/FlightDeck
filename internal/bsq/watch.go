@@ -126,9 +126,6 @@ type WatchOptions struct {
 	Notifier           WatchNotifier
 	LedgerDir          string
 	ApprovalsDir       string
-	RunScheduledOrders bool
-	OrdersFile         string
-	OrdersRunAcorn     func(ctx context.Context, req AcornOrderRunRequest) (status, summary string, err error)
 	FleetWakeSweep     bool
 	FleetWakeProject   string
 	FleetWakeLocalOnly bool
@@ -153,20 +150,18 @@ type WatchOutcome struct {
 
 // WatchPassSummary summarises one RunWatchOnce poll cycle.
 type WatchPassSummary struct {
-	StartedAt    time.Time        `json:"started_at"`
-	FinishedAt   time.Time        `json:"finished_at"`
-	Repos        []string         `json:"repos"`
-	Observed     int              `json:"observed"`
-	SkippedDup   int              `json:"skipped_dup"`
-	Dispatched   int              `json:"dispatched"`
-	Buzzed       int              `json:"buzzed"`
-	Errors       int              `json:"errors"`
-	DryRun       bool             `json:"dry_run,omitempty"`
-	Outcomes     []WatchOutcome   `json:"outcomes,omitempty"`
-	OrdersRan    int              `json:"orders_ran,omitempty"`
-	OrderResults []OrderRunResult `json:"order_results,omitempty"`
-	FleetWoken   int              `json:"fleet_woken,omitempty"`
-	FleetErrors  []string         `json:"fleet_errors,omitempty"`
+	StartedAt   time.Time      `json:"started_at"`
+	FinishedAt  time.Time      `json:"finished_at"`
+	Repos       []string       `json:"repos"`
+	Observed    int            `json:"observed"`
+	SkippedDup  int            `json:"skipped_dup"`
+	Dispatched  int            `json:"dispatched"`
+	Buzzed      int            `json:"buzzed"`
+	Errors      int            `json:"errors"`
+	DryRun      bool           `json:"dry_run,omitempty"`
+	Outcomes    []WatchOutcome `json:"outcomes,omitempty"`
+	FleetWoken  int            `json:"fleet_woken,omitempty"`
+	FleetErrors []string       `json:"fleet_errors,omitempty"`
 }
 
 // Watcher runs the proactive always-on GitHub monitoring and dispatch loop.
@@ -358,7 +353,7 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 		Repos:     append([]string(nil), w.cfg.Repos...),
 		DryRun:    w.opts.DryRun,
 	}
-	if len(w.cfg.Repos) == 0 && !w.opts.RunScheduledOrders && !w.opts.FleetWakeSweep {
+	if len(w.cfg.Repos) == 0 && !w.opts.FleetWakeSweep {
 		summary.FinishedAt = w.now()
 		return summary, errors.New("no repositories configured (set BSQ_WATCH_REPOS, --repos, or run inside a GitHub repo)")
 	}
@@ -426,15 +421,12 @@ func (w *Watcher) RunWatchOnce(ctx context.Context) (WatchPassSummary, error) {
 	}
 	wg.Wait()
 
-	if w.opts.RunScheduledOrders {
-		w.runScheduledOrdersTick(ctx, &summary)
-	}
 	if w.opts.FleetWakeSweep {
 		w.runFleetWakeSweepTick(&summary)
 	}
 
 	summary.FinishedAt = w.now()
-	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.OrdersRan == 0 && summary.FleetWoken == 0 {
+	if len(collectErrs) > 0 && len(allEvents) == 0 && summary.FleetWoken == 0 {
 		return summary, errors.New(strings.Join(collectErrs, "; "))
 	}
 	return summary, nil
@@ -462,41 +454,6 @@ func (w *Watcher) runFleetWakeSweepTick(summary *WatchPassSummary) {
 	if len(res.Errors) > 0 {
 		summary.Errors += len(res.Errors)
 		summary.FleetErrors = append(summary.FleetErrors, res.Errors...)
-	}
-}
-
-func (w *Watcher) runScheduledOrdersTick(ctx context.Context, summary *WatchPassSummary) {
-	workdir := strings.TrimSpace(w.opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
-	ordersPath := ResolveOrdersFile(w.opts.OrdersFile, workdir, w.getenv)
-	if strings.TrimSpace(w.opts.OrdersFile) == "" {
-		if _, err := os.Stat(ordersPath); err != nil {
-			return
-		}
-	}
-	res, err := RunOrders(ctx, OrdersRunOptions{
-		Workdir:   workdir,
-		File:      w.opts.OrdersFile,
-		DueOnly:   true,
-		DryRun:    w.opts.DryRun,
-		Session:   w.opts.Session,
-		LedgerDir: w.ledgerDir,
-		Getenv:    w.getenv,
-		Now:       w.now,
-		RunAcorn:  w.opts.OrdersRunAcorn,
-	})
-	if err != nil {
-		summary.Errors++
-		return
-	}
-	summary.OrderResults = res
-	summary.OrdersRan = len(res)
-	for _, r := range res {
-		if r.Status == "error" {
-			summary.Errors++
-		}
 	}
 }
 

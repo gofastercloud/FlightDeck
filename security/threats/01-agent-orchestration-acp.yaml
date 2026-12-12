@@ -51,18 +51,16 @@ threats:
     anchors:
       - internal/ledger/store.go:113-189
       - internal/ledger/store.go:389-465
-      - internal/bsq/orders.go:263-378
     description: >
-      Unbounded agent retries, standing orders fan-out, or crashed writes could
-      exhaust host CPU/quota or leave truncated JSONL lines in
-      .bsq/ledger.jsonl, impairing auditability and recovery briefings.
+      Unbounded agent retries or crashed writes could exhaust host CPU/quota or
+      leave truncated JSONL lines in .bsq/ledger.jsonl, impairing auditability
+      and recovery briefings.
     mitigation: >
-      Enforce per-order intervals and timeouts in RunOrders
-      (internal/bsq/orders.go:55-75, 263), bound Critic turns with
-      --max-turns 12 and --print-timeout (internal/bsq/critic.go:622, 659),
-      and protect ledger writes with advisory flock plus per-envelope CRC32C
-      verification and crash-safe tail repair in Store.Append and
-      scanAndRepairLocked (internal/ledger/store.go:113, 389).
+      Bound Critic turns with --max-turns 12 and --print-timeout
+      (internal/bsq/critic.go:622, 659), and protect ledger writes with
+      advisory flock plus per-envelope CRC32C verification and crash-safe tail
+      repair in Store.Append and scanAndRepairLocked
+      (internal/ledger/store.go:113, 389).
     residual_risk: Low
 
   - id: TM-ACP-005

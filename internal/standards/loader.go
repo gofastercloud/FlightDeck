@@ -22,6 +22,23 @@ const (
 	ModePublishing Mode = "publishing"
 )
 
+// NormaliseMode validates and normalises a standards Mode string.
+func NormaliseMode(mode Mode) (Mode, error) {
+	switch Mode(strings.ToLower(strings.TrimSpace(string(mode)))) {
+	case "", ModeAuto:
+		return ModeAuto, nil
+	case ModeCode:
+		return ModeCode, nil
+	case ModePublishing:
+		return ModePublishing, nil
+	default:
+		return "", fmt.Errorf("invalid standards mode %q (expected auto, code, or publishing)", mode)
+	}
+}
+
+// ErrPathEscape indicates that a symlink or relative path resolved outside its canonical root.
+var ErrPathEscape = errors.New("path escapes root via symlink")
+
 // Tier identifies a monotonic precedence tier in the standards loader.
 type Tier string
 
@@ -193,20 +210,15 @@ func readContainedLayer(tier Tier, rootDir string, relCandidates []string) (Laye
 	}
 
 	for _, rel := range relCandidates {
-		candidate := filepath.Join(absRoot, rel)
-		if _, err := os.Lstat(candidate); err != nil {
+		canonCandidate, err := ResolveSafeSubpath(canonRoot, rel)
+		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			return Layer{}, false, fmt.Errorf("stat %s standards %q: %w", tier, candidate, err)
-		}
-
-		canonCandidate, err := filepath.EvalSymlinks(candidate)
-		if err != nil {
-			return Layer{}, false, fmt.Errorf("resolve %s standards symlink %q: %w", tier, candidate, err)
-		}
-		if !isPathWithinRoot(canonRoot, canonCandidate) {
-			return Layer{}, false, fmt.Errorf("%s standards path %q escapes root %q via symlink", tier, candidate, canonRoot)
+			if errors.Is(err, ErrPathEscape) {
+				return Layer{}, false, fmt.Errorf("%s standards path %q escapes root %q via symlink", tier, filepath.Join(absRoot, rel), canonRoot)
+			}
+			return Layer{}, false, fmt.Errorf("resolve %s standards %q: %w", tier, filepath.Join(absRoot, rel), err)
 		}
 
 		info, err := os.Stat(canonCandidate)
@@ -217,7 +229,7 @@ func readContainedLayer(tier Tier, rootDir string, relCandidates []string) (Laye
 			return Layer{}, false, fmt.Errorf("%s standards path %q is a directory", tier, canonCandidate)
 		}
 
-		content, err := readBoundedUTF8(canonCandidate)
+		content, err := ReadBoundedUTF8(canonCandidate, MaxLayerBytes)
 		if err != nil {
 			return Layer{}, false, fmt.Errorf("%s standards %q: %w", tier, canonCandidate, err)
 		}
@@ -232,7 +244,8 @@ func readContainedLayer(tier Tier, rootDir string, relCandidates []string) (Laye
 	return Layer{}, false, nil
 }
 
-func isPathWithinRoot(canonRoot, canonTarget string) bool {
+// IsPathWithinRoot reports whether canonTarget is equal to or nested inside canonRoot.
+func IsPathWithinRoot(canonRoot, canonTarget string) bool {
 	rel, err := filepath.Rel(canonRoot, canonTarget)
 	if err != nil {
 		return false
@@ -246,25 +259,73 @@ func isPathWithinRoot(canonRoot, canonTarget string) bool {
 	return true
 }
 
-func readBoundedUTF8(path string) (string, error) {
+// ResolveSafeSubpath resolves rel under canonRoot and rejects symlinks escaping canonRoot.
+func ResolveSafeSubpath(canonRoot, rel string) (string, error) {
+	joined := filepath.Join(canonRoot, rel)
+	if _, err := os.Lstat(joined); err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		return "", err
+	}
+	if !IsPathWithinRoot(canonRoot, resolved) {
+		return "", fmt.Errorf("%w: %q escapes %q", ErrPathEscape, rel, canonRoot)
+	}
+	return resolved, nil
+}
+
+// ReadBoundedUTF8 reads a file up to maxBytes and validates UTF-8 encoding.
+func ReadBoundedUTF8(path string, maxBytes int) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(f, MaxLayerBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > MaxLayerBytes {
-		return "", fmt.Errorf("exceeds maximum layer size of %d bytes", MaxLayerBytes)
+	if len(raw) > maxBytes {
+		return "", fmt.Errorf("exceeds maximum layer size of %d bytes", maxBytes)
 	}
 	s := string(raw)
 	if err := validateLayerContent(path, s); err != nil {
 		return "", err
 	}
 	return s, nil
+}
+
+// ReadTruncatedUTF8 reads up to maxBytes of a file, truncating on a valid UTF-8
+// boundary and appending suffix when the file exceeds maxBytes.
+func ReadTruncatedUTF8(path string, maxBytes int, suffix string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	return ReadTruncatedReader(f, maxBytes, suffix)
+}
+
+// ReadTruncatedReader reads up to maxBytes from r, truncating on a valid UTF-8
+// boundary and appending suffix when input exceeds maxBytes.
+func ReadTruncatedReader(r io.Reader, maxBytes int, suffix string) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, int64(maxBytes)+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxBytes {
+		limit := maxBytes - len(suffix)
+		if limit < 0 {
+			limit = 0
+		}
+		for limit > 0 && !utf8.Valid(data[:limit]) {
+			limit--
+		}
+		return strings.TrimSpace(string(data[:limit])) + suffix, nil
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
 func validateLayerContent(source, content string) error {
@@ -306,4 +367,93 @@ func renderMergedLayers(layers []Layer) string {
 		b.WriteString(strings.TrimSpace(layer.Content))
 	}
 	return b.String()
+}
+
+// MergeMonotonicStrings returns the deduplicated union of primary and secondary
+// strings, preserving primary order so lower tiers cannot remove higher-tier items.
+func MergeMonotonicStrings(primary, secondary []string) []string {
+	seen := make(map[string]struct{}, len(primary)+len(secondary))
+	out := make([]string, 0, len(primary)+len(secondary))
+	appendUnique := func(items []string) {
+		for _, item := range items {
+			trimmed := strings.TrimSpace(item)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	appendUnique(primary)
+	appendUnique(secondary)
+	return out
+}
+
+// MergeRubricSections prepends primaryBody under primaryHeading ahead of
+// secondaryBody under secondaryHeading so lower tiers add rules without erasing higher tiers.
+func MergeRubricSections(primaryHeading, primaryBody, secondaryHeading, secondaryBody string) string {
+	p := strings.TrimSpace(primaryBody)
+	s := strings.TrimSpace(secondaryBody)
+	switch {
+	case p == "" && s == "":
+		return ""
+	case p == "":
+		return s
+	case s == "":
+		return primaryHeading + "\n" + p
+	default:
+		return primaryHeading + "\n" + p + "\n\n" + secondaryHeading + "\n" + s
+	}
+}
+
+// MergeLinters monotonically merges primary (org) and secondary (repo) linters.
+// Primary linters cannot be removed or downgraded from blocking to advisory;
+// secondary entries may add new linters or upgrade an advisory primary linter to blocking.
+func MergeLinters[T any](
+	primary, secondary []T,
+	normalise func(T) (T, bool),
+	keyFn func(T) string,
+	isAdvisory func(T) bool,
+	isBlocking func(T) bool,
+	upgradeToBlocking func(T) T,
+) []T {
+	out := make([]T, 0, len(primary)+len(secondary))
+	idxByKey := make(map[string]int, len(primary)+len(secondary))
+
+	for _, raw := range primary {
+		item, ok := normalise(raw)
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(keyFn(item)))
+		if key != "" {
+			if _, exists := idxByKey[key]; exists {
+				continue
+			}
+			idxByKey[key] = len(out)
+		}
+		out = append(out, item)
+	}
+
+	for _, raw := range secondary {
+		item, ok := normalise(raw)
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(keyFn(item)))
+		if key != "" {
+			if idx, exists := idxByKey[key]; exists {
+				if isAdvisory(out[idx]) && isBlocking(item) {
+					out[idx] = upgradeToBlocking(out[idx])
+				}
+				continue
+			}
+			idxByKey[key] = len(out)
+		}
+		out = append(out, item)
+	}
+	return out
 }

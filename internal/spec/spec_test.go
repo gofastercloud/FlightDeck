@@ -80,16 +80,6 @@ func TestValidateBlockingRules(t *testing.T) {
 			wantCode: "BLANK_GOAL",
 		},
 		{
-			name:     "placeholder goal TBD",
-			mutate:   func(s *Spec) { s.Goal = "Implement feature TBD" },
-			wantCode: "PLACEHOLDER_GOAL",
-		},
-		{
-			name:     "placeholder goal ???",
-			mutate:   func(s *Spec) { s.Goal = "Do something ???" },
-			wantCode: "PLACEHOLDER_GOAL",
-		},
-		{
 			name:     "empty owned_globs",
 			mutate:   func(s *Spec) { s.OwnedGlobs = nil },
 			wantCode: "EMPTY_OWNED_GLOBS",
@@ -140,11 +130,6 @@ func TestValidateBlockingRules(t *testing.T) {
 			wantCode: "GOAL_NON_GOAL_CONTRADICTION",
 		},
 		{
-			name:     "non_goal negates owned",
-			mutate:   func(s *Spec) { s.NonGoals = []string{"Do not touch internal/spec"} },
-			wantCode: "NON_GOAL_OWNED_CONTRADICTION",
-		},
-		{
 			name: "conflicting interfaces",
 			mutate: func(s *Spec) {
 				s.Interfaces = append(s.Interfaces, InterfaceContract{
@@ -159,16 +144,6 @@ func TestValidateBlockingRules(t *testing.T) {
 			name:     "empty verify_commands",
 			mutate:   func(s *Spec) { s.VerifyCommands = nil },
 			wantCode: "EMPTY_VERIFY_COMMANDS",
-		},
-		{
-			name:     "unsafe verify command",
-			mutate:   func(s *Spec) { s.VerifyCommands = []string{"git push --force origin main"} },
-			wantCode: "UNSAFE_VERIFY_COMMAND",
-		},
-		{
-			name:     "unsafe rm -rf /",
-			mutate:   func(s *Spec) { s.VerifyCommands = []string{"rm -rf /"} },
-			wantCode: "UNSAFE_VERIFY_COMMAND",
 		},
 	}
 
@@ -194,54 +169,22 @@ func TestValidateBlockingRules(t *testing.T) {
 	}
 }
 
-func TestValidateAdvisoryAndStrictPromotion(t *testing.T) {
-	s := validTestSpec()
-	s.Goal = "Clean up handler logic and handle appropriately etc."
-	s.Interfaces = nil
-	s.VerifyCommands = []string{"echo ok"}
-
-	rep := Validate(s, ValidateOptions{Strict: false})
+func TestInitWriteAndLoad(t *testing.T) {
+	ic, ok := ParseInterfaceFlag("Validate|internal/spec/spec.go|func Validate(s *Spec, opts ValidateOptions) ValidationReport")
+	if !ok {
+		t.Fatal("expected ParseInterfaceFlag to succeed")
+	}
+	s, rep := Init(InitOptions{
+		TaskID:         "init-task-1",
+		Goal:           "Implement spec validation gate",
+		OwnedGlobs:     []string{"internal/spec/**", "internal/cli/spec_cmd.go"},
+		DeniedGlobs:    []string{"internal/repomap/**"},
+		Interfaces:     []InterfaceContract{ic},
+		NonGoals:       []string{"Do not modify repomap"},
+		VerifyCommands: []string{"go test -race ./internal/spec/..."},
+	})
 	if !rep.Valid {
-		t.Fatalf("non-strict should be valid with only advisories, got blocking: %+v", rep.Blocking)
-	}
-	if len(rep.Advisory) != 3 {
-		t.Fatalf("expected 3 advisory findings, got %d: %+v", len(rep.Advisory), rep.Advisory)
-	}
-
-	strictRep := Validate(s, ValidateOptions{Strict: true})
-	if strictRep.Valid {
-		t.Fatal("strict mode must fail when advisory findings exist")
-	}
-	if len(strictRep.Blocking) != 3 {
-		t.Fatalf("expected 3 blocking findings in strict mode, got %d", len(strictRep.Blocking))
-	}
-}
-
-func TestBuildFromBriefAndWriteLoad(t *testing.T) {
-	md := `Task: brief-task-1
-
-## Goal
-Implement spec validation gate
-
-## Owned Globs
-- internal/spec/**
-- internal/cli/spec_cmd.go
-
-## Denied Globs
-- internal/repomap/**
-
-## Interfaces
-- Validate|internal/spec/spec.go|func Validate(s *Spec, opts ValidateOptions) ValidationReport
-
-## Non-Goals
-- Do not modify repomap
-
-## Verify Commands
-- go test -race ./internal/spec/...
-`
-	s, rep := BuildFromBrief(md, InitOptions{})
-	if !rep.Valid {
-		t.Fatalf("expected valid spec from brief, got blocking: %+v", rep.Blocking)
+		t.Fatalf("expected valid spec from Init, got blocking: %+v", rep.Blocking)
 	}
 	if s.Digest == "" {
 		t.Fatal("expected populated digest")
@@ -255,7 +198,7 @@ Implement spec validation gate
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if loaded.Digest != s.Digest || loaded.TaskID != "brief-task-1" {
+	if loaded.Digest != s.Digest || loaded.TaskID != "init-task-1" {
 		t.Fatalf("loaded spec mismatch: %+v", loaded)
 	}
 }

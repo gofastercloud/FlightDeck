@@ -85,7 +85,6 @@ Subcommands:
   spec     Manage pre-build spec contracts (init, check, show, verify-diff)
   web      Run or manage the loopback Tailscale web console and daemon (serve, status, init, daemon)
   watch    Proactively monitor GitHub PRs/checks/issues and dispatch isolated workers (daemon print|install|uninstall)
-  orders   List or run declarative recurring maintenance orders (list, run, daemon, history)
   acorn    Manage and verify Acorn domain cartridges (list, show, check, install, remove, verify)
   standards  Analyse, initialise, and inspect coding and publishing standards (init, analyze, show)
   backfill   Plan or run Acorn-guided governance document backfill (--acorn, --workdir, --org-pack, --session, --dry-run, --json)
@@ -658,7 +657,10 @@ func Main(argv []string, version string) int {
 		return runWatchCmd(args, os.Stdout, os.Stderr)
 
 	case "orders":
-		return runOrdersCmd(args, os.Stdout, os.Stderr)
+		fmt.Fprintln(os.Stderr, "bsq orders has been removed from core BorderSquirrel.")
+		fmt.Fprintln(os.Stderr, "Schedule recurring automation with OS timers (systemd --user or launchd) calling bsq CLI directly, or use an optional bsq-orders addon.")
+		fmt.Fprintln(os.Stderr, "See docs/guides/scheduled-automation.md for examples.")
+		return 2
 
 	case "acorn":
 		return runAcornCmd(args, os.Stdout, os.Stderr)

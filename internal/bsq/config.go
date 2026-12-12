@@ -1075,11 +1075,6 @@ const (
 	// EnvTrustedActors configures a comma-separated allowlist of trusted GitHub
 	// usernames authorised to trigger autonomous execution via labels or approvals.
 	EnvTrustedActors = "BSQ_TRUSTED_ACTORS"
-
-	// EnvOrdersFile configures the path to the declarative maintenance orders JSON file.
-	EnvOrdersFile = "BSQ_ORDERS_FILE"
-	// DefaultOrdersFile is the default repo-relative path for declarative maintenance orders.
-	DefaultOrdersFile = ".bsq/orders.json"
 )
 
 // WatchConfig holds the resolved configuration for `bsq watch`.
@@ -1233,17 +1228,4 @@ func IsTrustedActor(actorLogin, actorType, authorAssociation, repoOwner string, 
 		}
 	}
 	return false
-}
-
-// ResolveOrdersFile resolves the declarative maintenance orders path using standard
-// precedence, defaulting to `.bsq/orders.json` via ResolveRepoStatePath.
-func ResolveOrdersFile(explicit, workdir string, getenv func(string) string) string {
-	resolved := ResolveStringConfig(explicit, workdir, EnvOrdersFile, "", getenv)
-	if resolved != "" {
-		if !filepath.IsAbs(resolved) && strings.TrimSpace(workdir) != "" {
-			return filepath.Join(workdir, resolved)
-		}
-		return resolved
-	}
-	return ResolveRepoStatePath(workdir, "orders.json")
 }
