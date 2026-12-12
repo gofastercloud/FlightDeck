@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func setupRepomapFixtureRepo(t *testing.T) string {
@@ -237,5 +240,164 @@ func TestSubagentStartRepomapPrefix_PrecedesVolatileContext(t *testing.T) {
 	}
 	if !strings.Contains(ctx, "Navigation (bsq lsp-first):") {
 		t.Fatalf("expected lsp-first guidance in SubagentStart additionalContext, got:\n%s", ctx)
+	}
+}
+
+func runGitCmd(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+	}
+}
+
+func setupGitRepomapFixtureRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo := setupRepomapFixtureRepo(t)
+	runGitCmd(t, repo, "init")
+	runGitCmd(t, repo, "config", "user.email", "test@example.com")
+	runGitCmd(t, repo, "config", "user.name", "Test User")
+	runGitCmd(t, repo, "config", "commit.gpgsign", "false")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "initial commit")
+	return repo
+}
+
+func TestRepomapDiskCache_WarmHitSpeedAndInvalidation(t *testing.T) {
+	repo := setupGitRepomapFixtureRepo(t)
+	env := testEnvLookup(nil)
+
+	// Cold call populates .bsq/repomap-prefix-1500.json.
+	first := buildSessionStartRepomapPrefix(repo, env)
+	if !strings.Contains(first, "Greeter") {
+		t.Fatalf("expected Greeter in initial prefix:\n%s", first)
+	}
+	cacheFile := filepath.Join(repo, ".bsq", "repomap-prefix-1500.json")
+	if _, err := os.Stat(cacheFile); err != nil {
+		t.Fatalf("expected cache file %s to exist: %v", cacheFile, err)
+	}
+
+	// Warm cache hit must be <2ms and byte-identical.
+	start := time.Now()
+	warm := buildSessionStartRepomapPrefix(repo, env)
+	elapsed := time.Since(start)
+	if warm != first {
+		t.Fatalf("warm cache mismatch:\n--- first ---\n%s\n--- warm ---\n%s", first, warm)
+	}
+	if elapsed >= 2*time.Millisecond {
+		t.Fatalf("warm cache hit took %v, expected <2ms", elapsed)
+	}
+
+	// 1. Untracked .go file added -> cache invalidates.
+	untrackedPath := filepath.Join(repo, "pkg", "gamma", "gamma.go")
+	if err := os.MkdirAll(filepath.Dir(untrackedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(untrackedPath, []byte("package gamma\n\nfunc GammaInit() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterUntracked := buildSessionStartRepomapPrefix(repo, env)
+	if !strings.Contains(afterUntracked, "GammaInit") {
+		t.Fatalf("expected untracked GammaInit after cache invalidation:\n%s", afterUntracked)
+	}
+
+	// 2. Untracked .go file modified -> cache invalidates again.
+	time.Sleep(2 * time.Millisecond)
+	if err := os.WriteFile(untrackedPath, []byte("package gamma\n\nfunc GammaUpdated() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterUntrackedEdit := buildSessionStartRepomapPrefix(repo, env)
+	if !strings.Contains(afterUntrackedEdit, "GammaUpdated") || strings.Contains(afterUntrackedEdit, "GammaInit") {
+		t.Fatalf("expected GammaUpdated after untracked file modification:\n%s", afterUntrackedEdit)
+	}
+
+	// 3. Commit changes HEAD -> cache invalidates cleanly.
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "add gamma")
+	afterCommit := buildSessionStartRepomapPrefix(repo, env)
+	if afterCommit != afterUntrackedEdit {
+		t.Fatalf("expected identical rendered content after committing gamma")
+	}
+
+	// 4. Modify tracked file in working tree -> cache invalidates.
+	time.Sleep(2 * time.Millisecond)
+	betaPath := filepath.Join(repo, "pkg", "beta", "beta.go")
+	if err := os.WriteFile(betaPath, []byte("package beta\n\nfunc Sum(a, b int) int { return a + b }\nfunc Multiply(a, b int) int { return a * b }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	afterTrackedEdit := buildSessionStartRepomapPrefix(repo, env)
+	if !strings.Contains(afterTrackedEdit, "Multiply") {
+		t.Fatalf("expected Multiply after tracked file modification:\n%s", afterTrackedEdit)
+	}
+}
+
+func TestRepomapDiskCache_CorruptAndReadOnlyDegradation(t *testing.T) {
+	repo := setupGitRepomapFixtureRepo(t)
+	env := testEnvLookup(nil)
+
+	// Corrupt cache JSON must degrade gracefully and self-heal.
+	bsqDir := filepath.Join(repo, ".bsq")
+	if err := os.MkdirAll(bsqDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cacheFile := filepath.Join(bsqDir, "repomap-prefix-1500.json")
+	if err := os.WriteFile(cacheFile, []byte("{corrupt json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := buildSessionStartRepomapPrefix(repo, env)
+	if !strings.Contains(got, "Greeter") {
+		t.Fatalf("expected valid repomap despite corrupt cache:\n%s", got)
+	}
+	var healed repomapPrefixCache
+	raw, err := os.ReadFile(cacheFile)
+	if err != nil {
+		t.Fatalf("read healed cache: %v", err)
+	}
+	if err := json.Unmarshal(raw, &healed); err != nil {
+		t.Fatalf("expected healed valid JSON cache, got %v", err)
+	}
+
+	// Unwritable .bsq path (file blocking directory creation) must still return fresh prefix.
+	repo2 := setupGitRepomapFixtureRepo(t)
+	if err := os.WriteFile(filepath.Join(repo2, ".bsq"), []byte("blocker"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got2 := buildSessionStartRepomapPrefix(repo2, env)
+	if !strings.Contains(got2, "Greeter") {
+		t.Fatalf("expected fresh repomap when .bsq is unwritable:\n%s", got2)
+	}
+}
+
+func TestRepomapDiskCache_ConcurrentBuilderSpawns(t *testing.T) {
+	repo := setupGitRepomapFixtureRepo(t)
+	env := testEnvLookup(nil)
+
+	const workers = 12
+	results := make([]string, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = buildSessionStartRepomapPrefix(repo, env)
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 1; i < workers; i++ {
+		if results[i] == "" || results[i] != results[0] {
+			t.Fatalf("worker %d mismatch:\n--- 0 ---\n%s\n--- %d ---\n%s", i, results[0], i, results[i])
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(repo, ".bsq", "repomap-prefix-1500.json"))
+	if err != nil {
+		t.Fatalf("read concurrent cache: %v", err)
+	}
+	var cached repomapPrefixCache
+	if err := json.Unmarshal(raw, &cached); err != nil {
+		t.Fatalf("expected atomic valid JSON after concurrent spawns: %v", err)
 	}
 }
