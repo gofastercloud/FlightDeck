@@ -39,7 +39,7 @@ const (
 )
 
 var (
-	homePathLeakRe     = regexp.MustCompile(`/(?:Users|home)/[A-Za-z0-9._-]+`)
+	homePathLeakRe      = regexp.MustCompile(`/(?:Users|home)/[A-Za-z0-9._-]+`)
 	localHostnameLeakRe = regexp.MustCompile(`\b[a-zA-Z0-9][a-zA-Z0-9-]*\.(?:local|lan|tail[a-z0-9]*\.ts\.net)\b`)
 
 	ghIssueMutations = []string{"create", "edit", "comment", "close", "reopen", "develop", "lock", "unlock", "pin", "unpin"}

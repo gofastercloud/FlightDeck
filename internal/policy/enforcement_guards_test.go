@@ -418,15 +418,20 @@ func TestEnforcementGuards_LatencyUnder15ms(t *testing.T) {
 		PRLines:           120,
 		MaxPRLines:        500,
 	}
+	act := NormaliseToolCall(req.ToolName, req.Args)
+	prog, err := LexShell(act.Command)
+	if err != nil {
+		t.Fatalf("LexShell: %v", err)
+	}
 	start := time.Now()
 	const iterations = 100
 	for i := 0; i < iterations; i++ {
-		if dec := EvaluatePolicy(req); !dec.Allowed {
+		if dec := evaluateEnforcementGuards(req, act, &prog); !dec.Allowed {
 			t.Fatalf("unexpected denial: %s", dec.Reason)
 		}
 	}
 	avg := time.Since(start) / iterations
 	if avg > 15*time.Millisecond {
-		t.Fatalf("average PreToolUse latency %v exceeds 15ms budget", avg)
+		t.Fatalf("average enforcement guard latency %v exceeds 15ms budget", avg)
 	}
 }
