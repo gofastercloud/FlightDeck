@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -160,94 +159,18 @@ func ScanClaude(opts ClaudeScanOptions) Snapshot {
 	}
 
 	applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
-	sortClaudeSnapshotAgents(snap.Agents)
-	snap.RecentEvents = finaliseClaudeEvents(allEvents, snap.Agents, maxEvents)
+	sortSnapshotAgents(snap.Agents)
+	snap.RecentEvents = finaliseSnapshotEvents(allEvents, snap.Agents, maxEvents)
 
 	return snap
 }
 
-func sortClaudeSnapshotAgents(agents []AgentSummary) {
-	sort.Slice(agents, func(i, j int) bool {
-		if agents[i].Role != agents[j].Role {
-			return roleRank(agents[i].Role) < roleRank(agents[j].Role)
-		}
-		if agents[i].State != agents[j].State {
-			return stateRank(agents[i].State) < stateRank(agents[j].State)
-		}
-		if !agents[i].LastActivity.Equal(agents[j].LastActivity) {
-			return agents[i].LastActivity.After(agents[j].LastActivity)
-		}
-		return agents[i].Name < agents[j].Name
-	})
-}
-
-func finaliseClaudeEvents(allEvents []EventEntry, agents []AgentSummary, maxEvents int) []EventEntry {
-	idToName := make(map[string]string, len(agents))
-	for _, a := range agents {
-		idToName[a.ID] = a.Name
-	}
-	for i := range allEvents {
-		if n, ok := idToName[allEvents[i].Agent]; ok {
-			allEvents[i].Agent = n
-		}
-	}
-	sort.Slice(allEvents, func(i, j int) bool {
-		return allEvents[i].Time.After(allEvents[j].Time)
-	})
-	if len(allEvents) > maxEvents {
-		allEvents = allEvents[:maxEvents]
-	}
-	return allEvents
-}
-
 func discoverClaudeTranscripts(claudeDir, workdir string, since time.Time) []string {
-	projectsRoot := filepath.Join(claudeDir, "projects")
-	var dirs []string
-	if strings.TrimSpace(workdir) != "" {
-		encoded := EncodeClaudeProjectPath(workdir)
-		if encoded == "" {
-			return nil
-		}
-		dirs = []string{filepath.Join(projectsRoot, encoded)}
-	} else {
-		entries, err := os.ReadDir(projectsRoot)
-		if err != nil {
-			return nil
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				dirs = append(dirs, filepath.Join(projectsRoot, e.Name()))
-			}
-		}
+	var sincePtr *time.Time
+	if !since.IsZero() && !since.After(time.Now()) {
+		sincePtr = &since
 	}
-
-	var paths []string
-	for _, dir := range dirs {
-		paths = append(paths, listClaudeTranscriptFiles(dir, since)...)
-	}
-	return paths
-}
-
-func listClaudeTranscriptFiles(dir string, since time.Time) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var paths []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		if !since.IsZero() && !since.After(time.Now()) && info.ModTime().Before(since) {
-			continue
-		}
-		paths = append(paths, filepath.Join(dir, e.Name()))
-	}
-	return paths
+	return telemetry.DiscoverClaudeTranscripts(claudeDir, workdir, sincePtr)
 }
 
 func assignClaudeFallbackRoles(sessions []claudeParsedSession) {
@@ -376,7 +299,7 @@ func parseClaudeTranscriptWithCache(
 	if err != nil || info.IsDir() {
 		return claudeParsedSession{}, false
 	}
-	inode := fileInode(info)
+	inode := telemetry.FileInode(info)
 	size := info.Size()
 	mtime := info.ModTime()
 	fallbackID := strings.TrimSuffix(filepath.Base(path), ".jsonl")
@@ -478,7 +401,7 @@ func parseClaudeTranscriptWithCache(
 				turn.usage = mergeClaudeUsage(turn.usage, *msg.Usage)
 			}
 
-			for _, block := range extractClaudeContentBlocks(msg.Content) {
+			for _, block := range telemetry.ExtractClaudeBlocks(msg.Content) {
 				if block.Type != "tool_use" {
 					continue
 				}
@@ -509,22 +432,7 @@ func parseClaudeTranscriptWithCache(
 		}
 	}
 
-	lastGrowthAt := entry.cursor.LastGrowthAt
-	if newOffset > startOffset {
-		if hadPrevious {
-			lastGrowthAt = now
-		} else if !mtime.IsZero() {
-			lastGrowthAt = mtime
-		} else {
-			lastGrowthAt = now
-		}
-	} else if lastGrowthAt.IsZero() {
-		if !mtime.IsZero() {
-			lastGrowthAt = mtime
-		} else {
-			lastGrowthAt = now
-		}
-	}
+	lastGrowthAt := computeLastGrowthAt(entry.cursor.LastGrowthAt, newOffset > startOffset, hadPrevious, mtime, now)
 
 	entry.cursor = TailCursor{
 		Path:         path,
@@ -690,7 +598,7 @@ func extractClaudeUserText(raw json.RawMessage) string {
 		}
 		return ""
 	}
-	for _, b := range extractClaudeContentBlocks(raw) {
+	for _, b := range telemetry.ExtractClaudeBlocks(raw) {
 		if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
 			return b.Text
 		}
@@ -698,17 +606,8 @@ func extractClaudeUserText(raw json.RawMessage) string {
 	return ""
 }
 
-func extractClaudeContentBlocks(raw json.RawMessage) []claudeContentBlock {
-	return telemetry.ExtractClaudeBlocks(raw)
-}
-
 func isClaudeEditTool(name string) bool {
-	switch name {
-	case "Edit", "Write", "MultiEdit", "NotebookEdit":
-		return true
-	default:
-		return false
-	}
+	return name == "Edit" || name == "Write" || name == "MultiEdit" || name == "NotebookEdit"
 }
 
 func isClaudeRepoEditPath(targetPath, claudeDir, workdir string) bool {
@@ -722,13 +621,7 @@ func isClaudeRepoEditPath(targetPath, claudeDir, workdir string) bool {
 			return false
 		}
 	}
-	if isMetadataEditPath(clean) {
-		return false
-	}
-	if strings.TrimSpace(workdir) != "" {
-		return isPathWithinDir(clean, workdir)
-	}
-	return !isScratchTempPath(clean)
+	return telemetry.IsRepoEditPathInWorkdir(clean, "", "", workdir)
 }
 
 func extractClaudeToolPath(raw json.RawMessage) string {

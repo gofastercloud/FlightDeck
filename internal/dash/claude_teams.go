@@ -422,14 +422,13 @@ func discoverClaudeMemberTranscripts(
 	}
 
 	var extraPaths []string
-	projectsRoot := filepath.Join(claudeDir, "projects")
 	for _, m := range team.Config.Members {
 		enc := EncodeClaudeProjectPath(m.Cwd)
 		if enc == "" || seenDirs[enc] {
 			continue
 		}
 		seenDirs[enc] = true
-		for _, p := range listClaudeTranscriptFiles(filepath.Join(projectsRoot, enc), since) {
+		for _, p := range discoverClaudeTranscripts(claudeDir, m.Cwd, since) {
 			cleanP := filepath.Clean(p)
 			if seenPaths[cleanP] {
 				continue
@@ -558,8 +557,8 @@ func populateClaudeTeamSnapshot(
 		}
 	}
 
-	sortClaudeSnapshotAgents(snap.Agents)
-	snap.RecentEvents = finaliseClaudeEvents(allEvents, snap.Agents, maxEvents)
+	sortSnapshotAgents(snap.Agents)
+	snap.RecentEvents = finaliseSnapshotEvents(allEvents, snap.Agents, maxEvents)
 }
 
 func matchClaudeTeamMembers(team claudeTeamMeta, sessions []claudeParsedSession) []int {

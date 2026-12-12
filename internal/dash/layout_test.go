@@ -258,9 +258,9 @@ func TestANSIHelpers(t *testing.T) {
 		t.Fatalf("visibleWidth(%q) = %d, want 9", colored, got)
 	}
 
-	clipped := clipVisible(colored, 5)
+	clipped := ClipVisible(colored, 5)
 	if got := visibleWidth(clipped); got != 5 {
-		t.Fatalf("clipVisible width = %d, want 5 (%q)", got, clipped)
+		t.Fatalf("ClipVisible width = %d, want 5 (%q)", got, clipped)
 	}
 	if !strings.HasSuffix(clipped, "…"+ansiReset) {
 		t.Fatalf("expected clipped string to end with ellipsis+reset, got %q", clipped)
@@ -271,13 +271,13 @@ func TestANSIHelpers(t *testing.T) {
 
 	// Unclosed CSI sequence should still get ansiReset when not truncated
 	unclosed := ansiCyan + "abc"
-	if got := clipVisible(unclosed, 10); !strings.HasSuffix(got, ansiReset) {
+	if got := ClipVisible(unclosed, 10); !strings.HasSuffix(got, ansiReset) {
 		t.Fatalf("expected ansiReset appended to unclosed CSI string, got %q", got)
 	}
 
-	padded := padVisible(ansiGreen+"● ok"+ansiReset, 8)
+	padded := PadVisible(ansiGreen+"● ok"+ansiReset, 8)
 	if got := visibleWidth(padded); got != 8 {
-		t.Fatalf("padVisible width = %d, want 8", got)
+		t.Fatalf("PadVisible width = %d, want 8", got)
 	}
 	if stripANSI(padded) != "● ok    " {
 		t.Fatalf("stripANSI(padded) = %q, want %q", stripANSI(padded), "● ok    ")

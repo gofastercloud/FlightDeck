@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -616,19 +617,31 @@ func TestParseBoardEventTag_CriticAndMQ(t *testing.T) {
 	cases := []struct {
 		summary string
 		wantTag string
-		wantOK  bool
 	}{
-		{"@cto [critic:pass] all checks green", "critic:pass", true},
-		{"@b1 [critic:fail] assertion failed", "critic:fail", true},
-		{"[mq:batch] batch-1 running", "mq:batch", true},
-		{"@b2 [mq:ejected] merge conflict in foo.go", "mq:ejected", true},
-		{"@coordinator [escalate] breaking change", "", false},
-		{"@coordinator [done] finished", "", false},
+		{"@cto [critic:pass] all checks green", "critic:pass"},
+		{"@b1 [critic:fail] assertion failed", "critic:fail"},
+		{"[mq:batch] batch-1 running", "mq:batch"},
+		{"@b2 [mq:ejected] merge conflict in foo.go", "mq:ejected"},
+		{"@coordinator [escalate] breaking change", ""},
+		{"@coordinator [done] finished", ""},
 	}
-	for _, tc := range cases {
-		tag, _, ok := parseBoardEventTag(tc.summary)
-		if ok != tc.wantOK || tag != tc.wantTag {
-			t.Errorf("parseBoardEventTag(%q) = (%q, %v), want (%q, %v)", tc.summary, tag, ok, tc.wantTag, tc.wantOK)
+	dir := t.TempDir()
+	boardPath := filepath.Join(dir, "board.jsonl")
+	var lines []string
+	for i, tc := range cases {
+		lines = append(lines, fmt.Sprintf(`{"seq":%d,"agent":"b1","text":%q,"time":"2026-12-10 10:00:00"}`, i+1, tc.summary))
+	}
+	if err := os.WriteFile(boardPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, gotPosts, _, _, _ := loadSwarmBoard(boardPath, 10)
+	if len(gotPosts) != len(cases) {
+		t.Fatalf("got %d posts, want %d", len(gotPosts), len(cases))
+	}
+	for _, p := range gotPosts {
+		want := cases[p.Seq-1].wantTag
+		if p.EventTag != want {
+			t.Errorf("seq %d (%q): EventTag = %q, want %q", p.Seq, cases[p.Seq-1].summary, p.EventTag, want)
 		}
 	}
 

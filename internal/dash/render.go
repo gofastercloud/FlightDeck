@@ -98,7 +98,7 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 		title = "BorderSquirrel"
 	}
 	if opts.YOLO && maxW < 45 {
-		title = truncate(title, maxInt(4, maxW-18))
+		title = truncate(title, max(4, maxW-18))
 	}
 	blinktBadge := formatBlinktBadge(opts.BlinktActive)
 
@@ -118,7 +118,7 @@ func renderHeaderLine(s Snapshot, opts RenderOptions, maxW int) string {
 	if wtCount > 0 || brCount > 0 {
 		fmt.Fprintf(&b, "  •  %swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset)
 	}
-	return clipVisible(b.String(), maxW)
+	return ClipVisible(b.String(), maxW)
 }
 
 func computeStats(s Snapshot) (totalTok int64, cachePct int, extStr string) {
@@ -161,11 +161,11 @@ func classifyAgentBadge(a AgentSummary, session string) roles.Badge {
 
 func renderAgentNameCell(a AgentSummary, b roles.Badge, hasCTO bool, width int) string {
 	displayName := truncate(agentDisplayName(a, hasCTO), width)
-	return padVisible(roles.FormatNameANSI(b, displayName), width)
+	return PadVisible(roles.FormatNameANSI(b, displayName), width)
 }
 
 func renderAgentRoleCell(b roles.Badge, width int) string {
-	return padVisible(roles.FormatBadgeANSI(b), width)
+	return PadVisible(roles.FormatBadgeANSI(b), width)
 }
 
 func countStalledAgents(s Snapshot) int {
@@ -211,7 +211,7 @@ func selectVisibleAgents(agents []AgentSummary, maxKilled int) (visible []AgentS
 		}
 	}
 
-	visible = make([]AgentSummary, 0, len(live)+minInt(len(killed), maxKilled))
+	visible = make([]AgentSummary, 0, len(live)+min(len(killed), maxKilled))
 	visible = append(visible, live...)
 
 	if len(killed) <= maxKilled {
@@ -313,7 +313,7 @@ func renderAgentActionAt(a AgentSummary, width int, now time.Time) string {
 	if len(badges) > 0 {
 		text = strings.Join(badges, " ") + " " + text
 	}
-	return padVisible(text, width)
+	return PadVisible(text, width)
 }
 
 func agentActionText(a AgentSummary) string {
@@ -382,7 +382,7 @@ func renderAgentSparkCell(a AgentSummary, width int) string {
 	if spark == "" {
 		return fmt.Sprintf("%s%*s%s", ansiDim, width, "—", ansiReset)
 	}
-	return padVisible(ansiCyan+spark+ansiReset, width)
+	return PadVisible(ansiCyan+spark+ansiReset, width)
 }
 
 func renderHeaderColumn(s Snapshot, opts RenderOptions, maxW int) []string {
@@ -404,25 +404,25 @@ func renderHeaderColumn(s Snapshot, opts RenderOptions, maxW int) []string {
 		badgeVis += 1 + len(tag)
 	}
 	if maxTitle := maxW - 8 - badgeVis; maxTitle > 0 && utf8.RuneCountInString(title) > maxTitle {
-		title = truncate(title, maxInt(4, maxTitle))
+		title = truncate(title, max(4, maxTitle))
 	}
 
 	line1 := fmt.Sprintf("%s%sAGENTS%s  %s%s%s%s", ansiBold, ansiCyan, ansiReset, ansiBold, title, ansiReset, badges)
 	meta := fmt.Sprintf("%s  •  %s", blinktBadge, s.GeneratedAt.Format("15:04:05"))
 
 	lines := []string{
-		clipVisible(line1, maxW),
-		clipVisible(meta, maxW),
+		ClipVisible(line1, maxW),
+		ClipVisible(meta, maxW),
 	}
 	wtCount, brCount := resolveWorktreeBranchCounts(s, opts)
 	if wtCount > 0 || brCount > 0 {
-		lines = append(lines, clipVisible(fmt.Sprintf("%swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset), maxW))
+		lines = append(lines, ClipVisible(fmt.Sprintf("%swt:%d br:%d%s", ansiDim, wtCount, brCount, ansiReset), maxW))
 	}
 	if s.SwarmTitle != "" {
-		lines = append(lines, clipVisible(fmt.Sprintf("%s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, maxInt(8, maxW-2)), ansiReset), maxW))
+		lines = append(lines, ClipVisible(fmt.Sprintf("%s[%s]%s", ansiMagenta, truncate(s.SwarmTitle, max(8, maxW-2)), ansiReset), maxW))
 	}
 	if s.SwarmGoal != "" {
-		lines = append(lines, clipVisible(fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(8, maxW-6)), ansiReset), maxW))
+		lines = append(lines, ClipVisible(fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, max(8, maxW-6)), ansiReset), maxW))
 	}
 	return lines
 }
@@ -444,10 +444,10 @@ func renderAgentSummaryLines(s Snapshot, maxW int) []string {
 		ansiDim, ansiReset, ansiCyan, spark, ansiReset)
 
 	lines := []string{
-		clipVisible(workersLine, maxW),
-		clipVisible(toolsLine, maxW),
-		clipVisible(cacheLine, maxW),
-		clipVisible(actLine, maxW),
+		ClipVisible(workersLine, maxW),
+		ClipVisible(toolsLine, maxW),
+		ClipVisible(cacheLine, maxW),
+		ClipVisible(actLine, maxW),
 	}
 	if s.CriticStats != nil && s.CriticStats.Total > 0 {
 		lines = append(lines, renderCriticIndicator(s.CriticStats, maxW))
@@ -468,7 +468,7 @@ func renderCacheRegressionLine(a *CacheRegressionAlert, maxW int) string {
 	}
 	line := fmt.Sprintf("%s%sCache Alert:%s    %s%s: %s%s",
 		ansiRed, ansiBold, ansiReset, ansiYellow, agent, a.Reason, ansiReset)
-	return clipVisible(line, maxW)
+	return ClipVisible(line, maxW)
 }
 
 type rosterLayout struct {
@@ -486,19 +486,19 @@ type rosterLayout struct {
 func resolveRosterLayout(w int) rosterLayout {
 	switch {
 	case w >= 116:
-		return rosterLayout{nameW: 16, roleW: 12, tokW: 6, ageW: 4, actionW: maxInt(12, w-89), showModel: true, showTools: true, showCtx: true, showSpark: true}
+		return rosterLayout{nameW: 16, roleW: 12, tokW: 6, ageW: 4, actionW: max(12, w-89), showModel: true, showTools: true, showCtx: true, showSpark: true}
 	case w >= 100:
-		return rosterLayout{nameW: 15, roleW: 12, tokW: 6, ageW: 4, actionW: maxInt(12, w-71), showModel: true, showCtx: true}
+		return rosterLayout{nameW: 15, roleW: 12, tokW: 6, ageW: 4, actionW: max(12, w-71), showModel: true, showCtx: true}
 	case w >= 84:
-		return rosterLayout{nameW: 15, roleW: 12, tokW: 7, ageW: 5, actionW: maxInt(12, w-73), showModel: true, showTools: true}
+		return rosterLayout{nameW: 15, roleW: 12, tokW: 7, ageW: 5, actionW: max(12, w-73), showModel: true, showTools: true}
 	default:
-		return rosterLayout{nameW: 12, roleW: 8, tokW: 6, ageW: 4, actionW: maxInt(16, w-46)}
+		return rosterLayout{nameW: 12, roleW: 8, tokW: 6, ageW: 4, actionW: max(16, w-46)}
 	}
 }
 
 func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
 	if len(s.Agents) == 0 {
-		return []string{clipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w)}
+		return []string{ClipVisible(ansiDim+"  Waiting for Chief of Staff / local /swarm activity..."+ansiReset, w)}
 	}
 	hasCTO := hasCTOAgent(s.Agents)
 	visibleAgents, hiddenKilled := selectVisibleAgents(s.Agents, maxKilledAgentRows)
@@ -527,7 +527,7 @@ func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
 		fmt.Sprintf("%*s", cfg.ageW, "AGE"),
 	)
 
-	lines := []string{clipVisible(ansiDim+strings.Join(hdrCols, " ")+ansiReset, w)}
+	lines := []string{ClipVisible(ansiDim+strings.Join(hdrCols, " ")+ansiReset, w)}
 	for _, a := range visibleAgents {
 		b := classifyAgentBadge(a, opts.Session)
 		cols := []string{
@@ -552,17 +552,17 @@ func renderAgentRoster(s Snapshot, opts RenderOptions, w int) []string {
 			renderAgentActionAt(a, cfg.actionW, s.GeneratedAt),
 			fmt.Sprintf("%*s", cfg.ageW, formatAge(s.GeneratedAt, a.LastActivity)),
 		)
-		lines = append(lines, clipVisible(strings.Join(cols, " "), w))
+		lines = append(lines, ClipVisible(strings.Join(cols, " "), w))
 	}
 
 	if hiddenKilled > 0 {
-		lines = append(lines, clipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), w))
+		lines = append(lines, ClipVisible(fmt.Sprintf("  %s+%d more killed%s", ansiDim, hiddenKilled, ansiReset), w))
 	}
 	return lines
 }
 
 func renderThreeColumns(col1, col2, col3 []string, w1, w2, w3 int) string {
-	rows := maxInt(len(col1), maxInt(len(col2), len(col3)))
+	rows := max(len(col1), max(len(col2), len(col3)))
 	var b strings.Builder
 	for i := 0; i < rows; i++ {
 		var c1, c2, c3 string
@@ -575,13 +575,13 @@ func renderThreeColumns(col1, col2, col3 []string, w1, w2, w3 int) string {
 		if i < len(col3) {
 			c3 = col3[i]
 		}
-		b.WriteString(padVisible(c1, w1) + ansiGrey + " │ " + ansiReset + padVisible(c2, w2) + ansiGrey + " │ " + ansiReset + clipVisible(c3, w3) + "\n")
+		b.WriteString(PadVisible(c1, w1) + ansiGrey + " │ " + ansiReset + PadVisible(c2, w2) + ansiGrey + " │ " + ansiReset + ClipVisible(c3, w3) + "\n")
 	}
 	return b.String()
 }
 
 func renderTwoColumns(left, right []string, leftW, rightW int) string {
-	rows := maxInt(len(left), len(right))
+	rows := max(len(left), len(right))
 	var b strings.Builder
 	for i := 0; i < rows; i++ {
 		var l, r string
@@ -592,12 +592,73 @@ func renderTwoColumns(left, right []string, leftW, rightW int) string {
 			r = right[i]
 		}
 		if r == "" {
-			b.WriteString(padVisible(l, leftW) + ansiGrey + " │" + ansiReset + "\n")
+			b.WriteString(PadVisible(l, leftW) + ansiGrey + " │" + ansiReset + "\n")
 		} else {
-			b.WriteString(padVisible(l, leftW) + ansiGrey + " │ " + ansiReset + clipVisible(r, rightW) + "\n")
+			b.WriteString(PadVisible(l, leftW) + ansiGrey + " │ " + ansiReset + ClipVisible(r, rightW) + "\n")
 		}
 	}
 	return b.String()
+}
+
+func renderRecentEventsLines(events []EventEntry, maxEvents, agentW, summaryMax, maxW int, gap string, includeEmpty bool) []string {
+	if len(events) == 0 {
+		if !includeEmpty {
+			return nil
+		}
+		return []string{
+			ClipVisible(ansiDim+"RECENT EVENTS"+ansiReset, maxW),
+			ClipVisible(ansiDim+"  (none)"+ansiReset, maxW),
+		}
+	}
+	if maxEvents > 0 && len(events) > maxEvents {
+		events = events[:maxEvents]
+	}
+	lines := []string{ClipVisible(ansiDim+"RECENT EVENTS"+ansiReset, maxW)}
+	for _, ev := range events {
+		line := fmt.Sprintf("  %s%s%s%s%s%-*s%s%s%s",
+			ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset, gap,
+			ansiCyan, agentW, truncate(ev.Agent, agentW), ansiReset, gap,
+			truncate(ev.Summary, summaryMax),
+		)
+		lines = append(lines, ClipVisible(line, maxW))
+	}
+	return lines
+}
+
+func renderSwarmBoardLines(s Snapshot, esc *EscalationAlert, maxPosts, agentW, summaryBaseW, maxW int, gap string, includeEmpty bool) []string {
+	var lines []string
+	if esc != nil {
+		lines = append(lines, renderEscalationBanner(esc, maxW))
+	}
+	if len(s.BoardPosts) == 0 {
+		if esc == nil && includeEmpty {
+			lines = append(lines, ClipVisible(ansiDim+"SWARM BOARD"+ansiReset, maxW))
+			lines = append(lines, ClipVisible(ansiDim+"  (no posts)"+ansiReset, maxW))
+		}
+		return lines
+	}
+	lines = append(lines, ClipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), maxW))
+	posts := s.BoardPosts
+	if maxPosts > 0 && len(posts) > maxPosts {
+		posts = posts[:maxPosts]
+	}
+	for _, p := range posts {
+		seqStr := fmt.Sprintf("%d", p.Seq)
+		hhmm := "--:--"
+		if !p.Time.IsZero() {
+			hhmm = p.Time.Format("15:04")
+		}
+		prefixLen := 2 + 1 + len(seqStr) + len(gap) + 5 + len(gap) + agentW + len(gap)
+		summaryMax := max(8, summaryBaseW-prefixLen)
+		line := fmt.Sprintf("  %s#%s%s%s%s%s%s%s%s%-*s%s%s%s",
+			ansiMagenta, seqStr, ansiReset, gap,
+			ansiGrey, hhmm, ansiReset, gap,
+			ansiCyan, agentW, truncate(p.Agent, agentW), ansiReset, gap,
+			truncate(p.Summary, summaryMax),
+		)
+		lines = append(lines, ClipVisible(line, maxW))
+	}
+	return lines
 }
 
 func renderWide(s Snapshot, opts RenderOptions, w int) string {
@@ -607,21 +668,21 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 	var topRows int
 	if s.Quota != nil {
 		avail := w - 6
-		col1W := minInt(34, maxInt(24, avail*28/100))
-		col3W := minInt(44, maxInt(28, avail*36/100))
+		col1W := min(34, max(24, avail*28/100))
+		col3W := min(44, max(28, avail*36/100))
 		col2W := avail - col1W - col3W
 
 		headerCol := renderHeaderColumn(s, opts, col1W)
 		summaryCol := renderAgentSummaryLines(s, col2W)
-		quotaCol := renderQuotaLinesCompact(s.Quota, col3W)
-		topRows = maxInt(len(headerCol), maxInt(len(summaryCol), len(quotaCol)))
+		quotaCol := RenderQuotaLinesCompact(s.Quota, col3W)
+		topRows = max(len(headerCol), max(len(summaryCol), len(quotaCol)))
 		b.WriteString(renderThreeColumns(headerCol, summaryCol, quotaCol, col1W, col2W, col3W))
 	} else {
-		col1W := minInt(42, maxInt(28, (w-3)*38/100))
+		col1W := min(42, max(28, (w-3)*38/100))
 		col2W := w - 3 - col1W
 		headerCol := renderHeaderColumn(s, opts, col1W)
 		summaryCol := renderAgentSummaryLines(s, col2W)
-		topRows = maxInt(len(headerCol), len(summaryCol))
+		topRows = max(len(headerCol), len(summaryCol))
 		b.WriteString(renderTwoColumns(headerCol, summaryCol, col1W, col2W))
 	}
 	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
@@ -634,9 +695,7 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 
 	// Bottom 2-column strip: Recent Events | Swarm / Fleet Board
 	esc := activeEscalation(s)
-	hasEvents := len(s.RecentEvents) > 0
-	hasBoard := esc != nil || len(s.BoardPosts) > 0
-	if !hasEvents && !hasBoard {
+	if len(s.RecentEvents) == 0 && esc == nil && len(s.BoardPosts) == 0 {
 		return b.String()
 	}
 
@@ -644,68 +703,16 @@ func renderWide(s Snapshot, opts RenderOptions, w int) string {
 	leftBotW := (w - 3) / 2
 	rightBotW := w - 3 - leftBotW
 
-	var eventsCol []string
-	if hasEvents {
-		maxEvents := 6
-		if opts.Height > 0 {
-			used := topRows + 1 + len(rosterLines) + 2
-			availH := opts.Height - used
-			if availH < 2 {
-				availH = 2
-			}
-			if availH < maxEvents {
-				maxEvents = availH
-			}
+	maxEvents := 6
+	if opts.Height > 0 {
+		used := topRows + 1 + len(rosterLines) + 2
+		availH := max(2, opts.Height-used)
+		if availH < maxEvents {
+			maxEvents = availH
 		}
-		events := s.RecentEvents
-		if len(events) > maxEvents {
-			events = events[:maxEvents]
-		}
-		eventsCol = append(eventsCol, clipVisible(ansiDim+"RECENT EVENTS"+ansiReset, leftBotW))
-		for _, ev := range events {
-			summaryMax := maxInt(10, leftBotW-25)
-			line := fmt.Sprintf("  %s%s%s  %s%-12s%s  %s",
-				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
-				ansiCyan, truncate(ev.Agent, 12), ansiReset,
-				truncate(ev.Summary, summaryMax),
-			)
-			eventsCol = append(eventsCol, clipVisible(line, leftBotW))
-		}
-	} else {
-		eventsCol = append(eventsCol, clipVisible(ansiDim+"RECENT EVENTS"+ansiReset, leftBotW))
-		eventsCol = append(eventsCol, clipVisible(ansiDim+"  (none)"+ansiReset, leftBotW))
 	}
-
-	var boardCol []string
-	if esc != nil {
-		boardCol = append(boardCol, renderEscalationBanner(esc, rightBotW))
-	}
-	if len(s.BoardPosts) > 0 {
-		boardCol = append(boardCol, clipVisible(fmt.Sprintf("%sSWARM BOARD (#%d)%s", ansiDim, s.BoardHead, ansiReset), rightBotW))
-		posts := s.BoardPosts
-		if len(posts) > 5 {
-			posts = posts[:5]
-		}
-		for _, p := range posts {
-			seqStr := fmt.Sprintf("%d", p.Seq)
-			hhmm := "--:--"
-			if !p.Time.IsZero() {
-				hhmm = p.Time.Format("15:04")
-			}
-			prefixLen := 2 + 1 + len(seqStr) + 1 + 5 + 1 + 10 + 1
-			summaryMax := maxInt(8, rightBotW-prefixLen)
-			line := fmt.Sprintf("  %s#%s%s %s%s%s %s%-10s%s %s",
-				ansiMagenta, seqStr, ansiReset,
-				ansiGrey, hhmm, ansiReset,
-				ansiCyan, truncate(p.Agent, 10), ansiReset,
-				truncate(p.Summary, summaryMax),
-			)
-			boardCol = append(boardCol, clipVisible(line, rightBotW))
-		}
-	} else if esc == nil {
-		boardCol = append(boardCol, clipVisible(ansiDim+"SWARM BOARD"+ansiReset, rightBotW))
-		boardCol = append(boardCol, clipVisible(ansiDim+"  (no posts)"+ansiReset, rightBotW))
-	}
+	eventsCol := renderRecentEventsLines(s.RecentEvents, maxEvents, 12, max(10, leftBotW-25), leftBotW, "  ", true)
+	boardCol := renderSwarmBoardLines(s, esc, 5, 10, rightBotW, rightBotW, " ", true)
 
 	b.WriteString(renderTwoColumns(eventsCol, boardCol, leftBotW, rightBotW))
 	return b.String()
@@ -747,19 +754,19 @@ func formatMediumKPILine(active, waiting, stalled, total, tools int, totalTok in
 
 func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 	var b strings.Builder
-	divW := minInt(w, 96)
+	divW := min(w, 96)
 
 	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
 	if s.SwarmGoal != "" {
 		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, divW-6), ansiReset)
-		b.WriteString(clipVisible(goal, w) + "\n")
+		b.WriteString(ClipVisible(goal, w) + "\n")
 	}
 	b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
 
 	// KPI summary row
 	totalTok, cachePct, extStr := computeStats(s)
 	kpiLine := formatMediumKPILine(s.ActiveWorkers, s.WaitingWorkers, countStalledAgents(s), s.TotalWorkers, s.TotalToolCalls, totalTok, cachePct, extStr, w)
-	b.WriteString(clipVisible(kpiLine, w) + "\n")
+	b.WriteString(ClipVisible(kpiLine, w) + "\n")
 
 	// Activity sparkline + cache bar
 	spark := renderSparkline(s.ActivityBuckets)
@@ -768,7 +775,7 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 		ansiDim, ansiReset, ansiCyan, spark, ansiReset,
 		ansiDim, ansiReset, cacheBar, cachePct,
 	)
-	b.WriteString(clipVisible(actLine, w) + "\n")
+	b.WriteString(ClipVisible(actLine, w) + "\n")
 	if s.CacheRegressionAlert != nil {
 		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
 	}
@@ -794,45 +801,20 @@ func renderMedium(s Snapshot, opts RenderOptions, w int) string {
 	esc := activeEscalation(s)
 	if esc != nil || len(s.BoardPosts) > 0 {
 		b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
-		if esc != nil {
-			b.WriteString(renderEscalationBanner(esc, w) + "\n")
-		}
-	}
-	if len(s.BoardPosts) > 0 {
-		fmt.Fprintf(&b, "%sSWARM BOARD (#%d)%s\n", ansiDim, s.BoardHead, ansiReset)
-		for _, p := range s.BoardPosts {
-			seqStr := fmt.Sprintf("%d", p.Seq)
-			hhmm := "--:--"
-			if !p.Time.IsZero() {
-				hhmm = p.Time.Format("15:04")
-			}
-			prefixLen := 3 + len(seqStr) + 2 + 5 + 2 + 14 + 2
-			summaryMax := maxInt(10, divW-prefixLen)
-			line := fmt.Sprintf("  %s#%s%s  %s%s%s  %s%-14s%s  %s",
-				ansiMagenta, seqStr, ansiReset,
-				ansiGrey, hhmm, ansiReset,
-				ansiCyan, truncate(p.Agent, 14), ansiReset,
-				truncate(p.Summary, summaryMax),
-			)
-			b.WriteString(clipVisible(line, w) + "\n")
+		for _, line := range renderSwarmBoardLines(s, esc, 0, 14, divW, w, "  ", false) {
+			b.WriteString(line + "\n")
 		}
 	}
 
 	// Recent events feed
 	if len(s.RecentEvents) > 0 {
-		events := s.RecentEvents
-		if len(s.BoardPosts) > 0 && len(events) > 4 {
-			events = events[:4]
+		maxEv := 0
+		if len(s.BoardPosts) > 0 {
+			maxEv = 4
 		}
 		b.WriteString(ansiGrey + strings.Repeat("─", divW) + ansiReset + "\n")
-		b.WriteString(ansiDim + "RECENT EVENTS" + ansiReset + "\n")
-		for _, ev := range events {
-			line := fmt.Sprintf("  %s%s%s  %s%-14s%s  %s",
-				ansiGrey, ev.Time.Local().Format("15:04:05"), ansiReset,
-				ansiCyan, truncate(ev.Agent, 14), ansiReset,
-				truncate(ev.Summary, maxInt(20, w-28)),
-			)
-			b.WriteString(clipVisible(line, w) + "\n")
+		for _, line := range renderRecentEventsLines(s.RecentEvents, maxEv, 14, max(20, w-28), w, "  ", false) {
+			b.WriteString(line + "\n")
 		}
 	}
 
@@ -844,8 +826,8 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 
 	b.WriteString(renderHeaderLine(s, opts, w) + "\n")
 	if s.SwarmGoal != "" {
-		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, maxInt(10, w-6)), ansiReset)
-		b.WriteString(clipVisible(goal, w) + "\n")
+		goal := fmt.Sprintf("%sGoal: %s%s", ansiDim, truncate(s.SwarmGoal, max(10, w-6)), ansiReset)
+		b.WriteString(ClipVisible(goal, w) + "\n")
 	}
 	b.WriteString(ansiGrey + strings.Repeat("─", w) + ansiReset + "\n")
 
@@ -862,16 +844,16 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 	actLine := fmt.Sprintf("%sActivity:%s %s%s%s", ansiDim, ansiReset, ansiCyan, spark, ansiReset)
 	cacheLine := fmt.Sprintf("%sCache:%s %s %d%%", ansiDim, ansiReset, renderBar(cachePct, 10), cachePct)
 
-	b.WriteString(clipVisible(workersLine, w) + "\n")
-	b.WriteString(clipVisible(toolsLine, w) + "\n")
-	b.WriteString(clipVisible(cacheLine, w) + "\n")
+	b.WriteString(ClipVisible(workersLine, w) + "\n")
+	b.WriteString(ClipVisible(toolsLine, w) + "\n")
+	b.WriteString(ClipVisible(cacheLine, w) + "\n")
 	if s.CacheRegressionAlert != nil {
 		b.WriteString(renderCacheRegressionLine(s.CacheRegressionAlert, w) + "\n")
 	}
-	b.WriteString(clipVisible(actLine, w) + "\n")
+	b.WriteString(ClipVisible(actLine, w) + "\n")
 
 	if s.Quota != nil {
-		for _, line := range renderQuotaLinesCompact(s.Quota, w) {
+		for _, line := range RenderQuotaLinesCompact(s.Quota, w) {
 			b.WriteString(line + "\n")
 		}
 	}
@@ -882,7 +864,7 @@ func renderNarrow(s Snapshot, opts RenderOptions, w int) string {
 
 	if len(s.Agents) > 0 || len(s.RecentEvents) > 0 {
 		hint := ansiDim + "(narrow: widen >=76 for agents & events)" + ansiReset
-		b.WriteString(clipVisible(hint, w) + "\n")
+		b.WriteString(ClipVisible(hint, w) + "\n")
 	}
 
 	return b.String()
@@ -912,7 +894,7 @@ func renderEscalationBanner(esc *EscalationAlert, maxW int) string {
 			line += ansiDim + fmt.Sprintf(" (#%d)", esc.Seq) + ansiReset
 		}
 	}
-	return clipVisible(line, maxW)
+	return ClipVisible(line, maxW)
 }
 
 var stateBadgeTable = map[AgentState]string{
@@ -952,7 +934,7 @@ func renderCriticIndicator(cs *CriticStats, maxW int) string {
 		ansiRed, cs.Failed, ansiReset,
 		latest,
 	)
-	return clipVisible(line, maxW)
+	return ClipVisible(line, maxW)
 }
 
 func renderMergeQueueStrip(mq *MergeQueueSummary, maxW int) []string {
@@ -979,7 +961,7 @@ func renderMergeQueueStrip(mq *MergeQueueSummary, maxW int) []string {
 		parts = append(parts, fmt.Sprintf("#%d(%s)", it.PRNumber, strings.ToLower(it.State)))
 	}
 	line2 := "  " + ansiDim + strings.Join(parts, " ") + ansiReset
-	return []string{clipVisible(line1, maxW), clipVisible(line2, maxW)}
+	return []string{ClipVisible(line1, maxW), ClipVisible(line2, maxW)}
 }
 
 func renderSparkline(buckets []int) string {
@@ -1095,20 +1077,6 @@ func formatAge(now, then time.Time) string {
 	}
 }
 
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // visibleWidth returns the number of visible terminal columns in s, skipping ANSI CSI sequences.
 func visibleWidth(s string) int {
 	n := 0
@@ -1131,13 +1099,8 @@ func visibleWidth(s string) int {
 }
 
 // ClipVisible truncates s to at most maxW visible columns while preserving ANSI CSI codes.
-func ClipVisible(s string, maxW int) string {
-	return clipVisible(s, maxW)
-}
-
-// clipVisible truncates s to at most maxW visible columns while preserving ANSI CSI codes.
 // If truncated or if a CSI sequence was opened, it appends ansiReset so colors never bleed.
-func clipVisible(s string, maxW int) string {
+func ClipVisible(s string, maxW int) string {
 	if maxW <= 0 {
 		return ""
 	}
@@ -1181,15 +1144,10 @@ func clipVisible(s string, maxW int) string {
 
 // PadVisible clips s to width visible columns and pads trailing spaces to exact width.
 func PadVisible(s string, width int) string {
-	return padVisible(s, width)
-}
-
-// padVisible clips s to width visible columns and pads trailing spaces to exact width.
-func padVisible(s string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	clipped := clipVisible(s, width)
+	clipped := ClipVisible(s, width)
 	vw := visibleWidth(clipped)
 	if vw < width {
 		return clipped + strings.Repeat(" ", width-vw)
@@ -1199,7 +1157,37 @@ func padVisible(s string, width int) string {
 
 // RenderQuotaLinesCompact renders compact quota and burn-rate lines clipped to maxW visible columns.
 func RenderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
-	return renderQuotaLinesCompact(q, maxW)
+	if q == nil {
+		return nil
+	}
+	rowMax := min(maxW, 46)
+	if q.Err != "" && len(q.Groups) == 0 {
+		msg := truncate(q.Err, max(10, rowMax-20))
+		return []string{ClipVisible(fmt.Sprintf("%sQuota: unavailable (%s)%s", ansiDim, msg, ansiReset), rowMax)}
+	}
+
+	var lines []string
+	firstGroup := true
+	for _, g := range q.Groups {
+		if !shouldRenderQuotaGroup(g) {
+			continue
+		}
+		staleTag := ""
+		if firstGroup && q.Stale {
+			staleTag = ansiDim + " (stale)" + ansiReset
+		}
+		header := fmt.Sprintf("%sQuota (%s)%s%s", ansiDim, quotaGroupLabel(g.Name), ansiReset, staleTag)
+		lines = append(lines, ClipVisible(header, rowMax))
+
+		for _, bk := range orderedQuotaBuckets(g.Buckets) {
+			winLabel, bar, pctStr, rateStr, projStr, rstStr := formatQuotaBucketParts(bk, 8, true)
+			row := fmt.Sprintf("%s%s:%s %s %s%s%s%s",
+				ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr)
+			lines = append(lines, ClipVisible(row, rowMax))
+		}
+		firstGroup = false
+	}
+	return lines
 }
 
 func formatQuotaBucketParts(bk QuotaBucket, barW int, compact bool) (winLabel, bar, pctStr, rateStr, projStr, rstStr string) {
@@ -1272,40 +1260,6 @@ func formatQuotaBucketParts(bk QuotaBucket, barW int, compact bool) (winLabel, b
 	return winLabel, bar, pctStr, rateStr, projStr, rstStr
 }
 
-func renderQuotaLinesCompact(q *QuotaSnapshot, maxW int) []string {
-	if q == nil {
-		return nil
-	}
-	rowMax := minInt(maxW, 46)
-	if q.Err != "" && len(q.Groups) == 0 {
-		msg := truncate(q.Err, maxInt(10, rowMax-20))
-		return []string{clipVisible(fmt.Sprintf("%sQuota: unavailable (%s)%s", ansiDim, msg, ansiReset), rowMax)}
-	}
-
-	var lines []string
-	firstGroup := true
-	for _, g := range q.Groups {
-		if !shouldRenderQuotaGroup(g) {
-			continue
-		}
-		staleTag := ""
-		if firstGroup && q.Stale {
-			staleTag = ansiDim + " (stale)" + ansiReset
-		}
-		header := fmt.Sprintf("%sQuota (%s)%s%s", ansiDim, quotaGroupLabel(g.Name), ansiReset, staleTag)
-		lines = append(lines, clipVisible(header, rowMax))
-
-		for _, bk := range orderedQuotaBuckets(g.Buckets) {
-			winLabel, bar, pctStr, rateStr, projStr, rstStr := formatQuotaBucketParts(bk, 8, true)
-			row := fmt.Sprintf("%s%s:%s %s %s%s%s%s",
-				ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr)
-			lines = append(lines, clipVisible(row, rowMax))
-		}
-		firstGroup = false
-	}
-	return lines
-}
-
 func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot, w int) {
 	if q == nil {
 		return
@@ -1313,7 +1267,7 @@ func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot, w int) {
 	if q.Err != "" && len(q.Groups) == 0 {
 		msg := truncate(q.Err, 58)
 		line := fmt.Sprintf("%sQuota: unavailable (%s)%s", ansiDim, msg, ansiReset)
-		b.WriteString(clipVisible(line, w) + "\n")
+		b.WriteString(ClipVisible(line, w) + "\n")
 		return
 	}
 
@@ -1344,7 +1298,7 @@ func renderQuotaBlock(b *strings.Builder, q *QuotaSnapshot, w int) {
 			}
 			line := fmt.Sprintf("%s%s%s:%s %s%s%s  %s%s%s",
 				lead, ansiDim, winLabel, ansiReset, bar, pctStr, rateStr, projStr, rstStr, lineStale)
-			b.WriteString(clipVisible(line, w) + "\n")
+			b.WriteString(ClipVisible(line, w) + "\n")
 		}
 		firstGroup = false
 	}

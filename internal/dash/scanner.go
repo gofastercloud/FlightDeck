@@ -117,14 +117,7 @@ type CriticStats struct {
 }
 
 // MergeQueueItem summarises a single PR entry in .bsq/mq/queue.json.
-type MergeQueueItem struct {
-	PRNumber    int    `json:"pr_number"`
-	TaskID      string `json:"task_id,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	State       string `json:"state"`
-	BatchID     string `json:"batch_id,omitempty"`
-	EjectReason string `json:"eject_reason,omitempty"`
-}
+type MergeQueueItem = telemetry.MQQueueItem
 
 // MergeQueueSummary summarises repo-local .bsq/mq/queue.json telemetry.
 type MergeQueueSummary struct {
@@ -321,21 +314,31 @@ func ScanBrain(opts ScanOptions) Snapshot {
 		allEvents = populateFallbackSnapshot(&snap, parsedByID, parsedOrder, subagentByConvID, foreignConvIDs, opts)
 	}
 
-	// Sort: Chief of Staff first, then CTO, then workers by state and recency.
 	applySessionAcorn(snap.Agents, resolveDashAcorn(opts.Acorn, opts.Workdir, opts.Getenv))
-	sort.Slice(snap.Agents, func(i, j int) bool {
-		if snap.Agents[i].Role != snap.Agents[j].Role {
-			return roleRank(snap.Agents[i].Role) < roleRank(snap.Agents[j].Role)
-		}
-		if snap.Agents[i].State != snap.Agents[j].State {
-			return stateRank(snap.Agents[i].State) < stateRank(snap.Agents[j].State)
-		}
-		return snap.Agents[i].LastActivity.After(snap.Agents[j].LastActivity)
-	})
+	sortSnapshotAgents(snap.Agents)
+	snap.RecentEvents = finaliseSnapshotEvents(allEvents, snap.Agents, maxEvents)
 
-	// Map event agent IDs to friendly names.
-	idToName := make(map[string]string, len(snap.Agents))
-	for _, a := range snap.Agents {
+	return snap
+}
+
+func sortSnapshotAgents(agents []AgentSummary) {
+	sort.Slice(agents, func(i, j int) bool {
+		if agents[i].Role != agents[j].Role {
+			return roleRank(agents[i].Role) < roleRank(agents[j].Role)
+		}
+		if agents[i].State != agents[j].State {
+			return stateRank(agents[i].State) < stateRank(agents[j].State)
+		}
+		if !agents[i].LastActivity.Equal(agents[j].LastActivity) {
+			return agents[i].LastActivity.After(agents[j].LastActivity)
+		}
+		return agents[i].Name < agents[j].Name
+	})
+}
+
+func finaliseSnapshotEvents(allEvents []EventEntry, agents []AgentSummary, maxEvents int) []EventEntry {
+	idToName := make(map[string]string, len(agents))
+	for _, a := range agents {
 		idToName[a.ID] = a.Name
 	}
 	for i := range allEvents {
@@ -349,9 +352,7 @@ func ScanBrain(opts ScanOptions) Snapshot {
 	if len(allEvents) > maxEvents {
 		allEvents = allEvents[:maxEvents]
 	}
-	snap.RecentEvents = allEvents
-
-	return snap
+	return allEvents
 }
 
 type sessionInfo struct {
@@ -910,21 +911,6 @@ func IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir string) bool 
 	return telemetry.IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir)
 }
 
-func isMetadataEditPath(clean string) bool {
-	return telemetry.IsMetadataEditPath(clean)
-}
-
-func isScratchTempPath(clean string) bool {
-	return telemetry.IsScratchTempPath(clean)
-}
-
-func isPathWithinDir(targetPath, dir string) bool {
-	if strings.TrimSpace(dir) == "" || strings.TrimSpace(targetPath) == "" {
-		return false
-	}
-	return telemetry.PathTouchesAnyWorkdir(targetPath, []string{telemetry.NormaliseScopePath(dir)})
-}
-
 type bgTask struct {
 	id    string
 	desc  string
@@ -952,7 +938,7 @@ func parseTranscriptWithCache(
 	if err != nil || info.IsDir() {
 		return parsedResult{}, "", nil, nil, nil, false
 	}
-	inode := fileInode(info)
+	inode := telemetry.FileInode(info)
 	size := info.Size()
 	mtime := info.ModTime()
 
@@ -1145,22 +1131,7 @@ func parseTranscriptWithCache(
 	}
 	entry.processedTurns = len(agySess.Turns)
 
-	lastGrowthAt := entry.cursor.LastGrowthAt
-	if newOffset > startOffset {
-		if hadPrevious {
-			lastGrowthAt = now
-		} else if !mtime.IsZero() {
-			lastGrowthAt = mtime
-		} else {
-			lastGrowthAt = now
-		}
-	} else if lastGrowthAt.IsZero() {
-		if !mtime.IsZero() {
-			lastGrowthAt = mtime
-		} else {
-			lastGrowthAt = now
-		}
-	}
+	lastGrowthAt := computeLastGrowthAt(entry.cursor.LastGrowthAt, newOffset > startOffset, hadPrevious, mtime, now)
 
 	entry.cursor = TailCursor{
 		Path:         path,
@@ -1673,56 +1644,58 @@ func (c *TailCache) touchCursorMtime(path string, mtime time.Time) {
 	}
 }
 
-func (c *TailCache) lookupBrain(path string, inode uint64, size int64) (*brainTailEntry, int64, bool) {
+func lookupTailEntry[T any](c *TailCache, m map[string]*T, cursor func(*T) TailCursor, path string, inode uint64, size int64) (*T, int64, bool) {
 	key := filepath.Clean(path)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.brains[key]
+	entry, ok := m[key]
 	if !ok {
 		return nil, 0, false
 	}
-	if entry.cursor.Inode != inode || size < entry.cursor.ByteOffset {
-		delete(c.brains, key)
+	cur := cursor(entry)
+	if cur.Inode != inode || size < cur.ByteOffset {
+		delete(m, key)
 		delete(c.cursors, key)
 		return nil, 0, true
 	}
-	return entry, entry.cursor.ByteOffset, true
+	return entry, cur.ByteOffset, true
+}
+
+func storeTailEntry[T any](c *TailCache, m map[string]*T, path string, entry *T, cur TailCursor) {
+	key := filepath.Clean(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m[key] = entry
+	c.cursors[key] = cur
+}
+
+func (c *TailCache) lookupBrain(path string, inode uint64, size int64) (*brainTailEntry, int64, bool) {
+	return lookupTailEntry(c, c.brains, func(e *brainTailEntry) TailCursor { return e.cursor }, path, inode, size)
 }
 
 func (c *TailCache) storeBrain(path string, entry *brainTailEntry) {
-	key := filepath.Clean(path)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.brains[key] = entry
-	c.cursors[key] = entry.cursor
+	storeTailEntry(c, c.brains, path, entry, entry.cursor)
 }
 
 func (c *TailCache) lookupClaude(path string, inode uint64, size int64) (*claudeTailEntry, int64, bool) {
-	key := filepath.Clean(path)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.claude[key]
-	if !ok {
-		return nil, 0, false
-	}
-	if entry.cursor.Inode != inode || size < entry.cursor.ByteOffset {
-		delete(c.claude, key)
-		delete(c.cursors, key)
-		return nil, 0, true
-	}
-	return entry, entry.cursor.ByteOffset, true
+	return lookupTailEntry(c, c.claude, func(e *claudeTailEntry) TailCursor { return e.cursor }, path, inode, size)
 }
 
 func (c *TailCache) storeClaude(path string, entry *claudeTailEntry) {
-	key := filepath.Clean(path)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.claude[key] = entry
-	c.cursors[key] = entry.cursor
+	storeTailEntry(c, c.claude, path, entry, entry.cursor)
 }
 
-func fileInode(info os.FileInfo) uint64 {
-	return telemetry.FileInode(info)
+func computeLastGrowthAt(prev time.Time, grew, hadPrevious bool, mtime, now time.Time) time.Time {
+	if grew && hadPrevious {
+		return now
+	}
+	if grew || prev.IsZero() {
+		if !mtime.IsZero() {
+			return mtime
+		}
+		return now
+	}
+	return prev
 }
 
 // ProcessInfo describes a single OS process discovered by the child-tree inspector.
@@ -1946,23 +1919,14 @@ func loadMergeQueueSummary(workdir string) *MergeQueueSummary {
 	if err != nil || store == nil {
 		return nil
 	}
-	items := make([]MergeQueueItem, len(store.Items))
 	summary := &MergeQueueSummary{
 		BaseBranch:    store.BaseBranch,
 		Paused:        store.Paused,
 		ActiveBatchID: store.ActiveBatchID,
 		Total:         len(store.Items),
-		Items:         items,
+		Items:         store.Items,
 	}
-	for i, it := range store.Items {
-		items[i] = MergeQueueItem{
-			PRNumber:    it.PRNumber,
-			TaskID:      it.TaskID,
-			Branch:      it.Branch,
-			State:       it.State,
-			BatchID:     it.BatchID,
-			EjectReason: it.EjectReason,
-		}
+	for _, it := range store.Items {
 		switch strings.ToUpper(strings.TrimSpace(it.State)) {
 		case "QUEUED", "PRECHECK":
 			summary.Queued++
@@ -1993,39 +1957,13 @@ func resolveDashAcorn(explicit, workdir string, getenv func(string) string) stri
 	if v := strings.TrimSpace(explicit); v != "" {
 		return v
 	}
-	if getenv != nil {
-		if v := strings.TrimSpace(getenv("BSQ_ACORN")); v != "" {
-			return v
+	var out string
+	resolveDashDualCandidates(workdir, "BSQ_ACORN", getenv, func(raw string) bool {
+		if v := strings.TrimSpace(raw); v != "" {
+			out = v
+			return true
 		}
-	}
-	if strings.TrimSpace(workdir) != "" {
-		return readDashRepoEnvAcorn(workdir)
-	}
-	return ""
-}
-
-func readDashRepoEnvAcorn(workdir string) string {
-	for _, name := range []string{"bsq.env", ".bsq.env"} {
-		data, err := os.ReadFile(filepath.Join(workdir, name))
-		if err != nil {
-			continue
-		}
-		for _, rawLine := range strings.Split(string(data), "\n") {
-			line := strings.TrimSpace(rawLine)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			line = strings.TrimPrefix(line, "export ")
-			k, v, ok := strings.Cut(line, "=")
-			if !ok || strings.TrimSpace(k) != "BSQ_ACORN" {
-				continue
-			}
-			v = strings.TrimSpace(v)
-			v = strings.Trim(v, `"'`)
-			if v != "" {
-				return v
-			}
-		}
-	}
-	return ""
+		return false
+	})
+	return out
 }
