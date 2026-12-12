@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const defaultGHAPIBaseURL = "https://api.github.com"
@@ -230,7 +232,7 @@ func decodeGHInstallationToken(data []byte) (GHInstallationToken, error) {
 			}
 			if json.Unmarshal(raw.Repositories, &objs) == nil {
 				for _, o := range objs {
-					if n := firstNonEmpty(o.Name, o.FullName); n != "" {
+					if n := bsq.FirstNonEmpty(o.Name, o.FullName); n != "" {
 						tok.Repositories = append(tok.Repositories, n)
 					}
 				}
@@ -356,8 +358,8 @@ func normaliseRepoList(repositories []string) []string {
 // ResolveGHAppConfigDir returns the host-scoped directory containing github-app.env
 // and github-app.pem: BSQ_GH_APP_CONFIG_DIR > $XDG_CONFIG_HOME/bsq > ~/.config/bsq.
 func ResolveGHAppConfigDir(getenv func(string) string) string {
-	get := resolveGetenv(getenv)
-	if dir := strings.TrimSpace(LookupEnv(get, EnvGHAppConfigDir)); dir != "" {
+	get := bsq.ResolveGetenv(getenv)
+	if dir := strings.TrimSpace(bsq.LookupEnv(get, bsq.EnvGHAppConfigDir)); dir != "" {
 		return expandHomePrefix(dir, get)
 	}
 	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
@@ -375,7 +377,7 @@ func ResolveGHAppConfigDir(getenv func(string) string) string {
 // ResolveGHAppConfig resolves host-scoped GitHub App configuration from environment
 // variables and <configDir>/github-app.env + <configDir>/github-app.pem.
 func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool, error) {
-	get := resolveGetenv(getenv)
+	get := bsq.ResolveGetenv(getenv)
 	configDir := ResolveGHAppConfigDir(get)
 	envMap, err := loadSecureGHAppEnvFile(filepath.Join(configDir, "github-app.env"))
 	if err != nil {
@@ -383,12 +385,12 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	}
 
 	resolveField := func(primary, k2, k3 string) string {
-		return firstNonEmpty(LookupEnv(get, primary), envMap[primary], envMap[k2], envMap[k3])
+		return bsq.FirstNonEmpty(bsq.LookupEnv(get, primary), envMap[primary], envMap[k2], envMap[k3])
 	}
-	appID := resolveField(EnvGHAppID, "GITHUB_APP_ID", "APP_ID")
-	instID := resolveField(EnvGHAppInstallationID, "GITHUB_APP_INSTALLATION_ID", "INSTALLATION_ID")
-	explicitKey := resolveField(EnvGHAppPrivateKeyPath, "GITHUB_APP_PRIVATE_KEY_PATH", "PRIVATE_KEY_PATH")
-	baseURL := cmp.Or(resolveField(EnvGHAppAPIBaseURL, "GITHUB_APP_API_BASE_URL", "API_BASE_URL"), defaultGHAPIBaseURL)
+	appID := resolveField(bsq.EnvGHAppID, "GITHUB_APP_ID", "APP_ID")
+	instID := resolveField(bsq.EnvGHAppInstallationID, "GITHUB_APP_INSTALLATION_ID", "INSTALLATION_ID")
+	explicitKey := resolveField(bsq.EnvGHAppPrivateKeyPath, "GITHUB_APP_PRIVATE_KEY_PATH", "PRIVATE_KEY_PATH")
+	baseURL := cmp.Or(resolveField(bsq.EnvGHAppAPIBaseURL, "GITHUB_APP_API_BASE_URL", "API_BASE_URL"), defaultGHAPIBaseURL)
 
 	if appID == "" && instID == "" && explicitKey == "" {
 		return GHAppConfig{}, false, nil
@@ -413,7 +415,7 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	}
 
 	if keyPath == "" {
-		return GHAppConfig{}, false, fmt.Errorf("GitHub App partially configured: missing private key (set %s or place 0600 github-app.pem in %s)", EnvGHAppPrivateKeyPath, configDir)
+		return GHAppConfig{}, false, fmt.Errorf("GitHub App partially configured: missing private key (set %s or place 0600 github-app.pem in %s)", bsq.EnvGHAppPrivateKeyPath, configDir)
 	}
 	if err := verifyStrict0600File(keyPath, "private key"); err != nil {
 		return GHAppConfig{}, false, err
@@ -493,11 +495,7 @@ func expandHomePrefix(path string, get func(string) string) string {
 	return filepath.Join(home, path[2:])
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }

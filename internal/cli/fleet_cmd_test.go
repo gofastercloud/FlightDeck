@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"strings"
 	"syscall"
 	"testing"
@@ -18,12 +19,12 @@ func TestRunFleetCmd_StatusPermissionError(t *testing.T) {
 		localSessionErr: permErr,
 	}
 	deps := fleetCmdDeps{
-		discover: func(opts bsq.FleetOptions) bsq.FleetReport {
+		discover: func(opts fleet.FleetOptions) fleet.FleetReport {
 			opts.Runner = runner
 			opts.StateDir = t.TempDir()
 			opts.BrainDir = t.TempDir()
 			opts.ClaudeDir = t.TempDir()
-			return bsq.DiscoverFleet(opts)
+			return fleet.DiscoverFleet(opts)
 		},
 		getenv: func(string) string { return "" },
 	}
@@ -54,12 +55,12 @@ func TestRunFleetCmd_StatusRemoteOfflineExitsZero(t *testing.T) {
 		},
 	}
 	deps := fleetCmdDeps{
-		discover: func(opts bsq.FleetOptions) bsq.FleetReport {
+		discover: func(opts fleet.FleetOptions) fleet.FleetReport {
 			opts.Runner = runner
 			opts.StateDir = t.TempDir()
 			opts.BrainDir = t.TempDir()
 			opts.ClaudeDir = t.TempDir()
-			return bsq.DiscoverFleet(opts)
+			return fleet.DiscoverFleet(opts)
 		},
 		getenv: func(string) string { return "" },
 	}
@@ -130,10 +131,10 @@ func TestRunFleetCmd_ReadPermissionErrorVsEmpty(t *testing.T) {
 func TestRunFleetCmd_BoardAndSendPermissionError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	deps := fleetCmdDeps{
-		runBoard: func(bsq.FleetBoardOptions) error {
+		runBoard: func(fleet.FleetBoardOptions) error {
 			return fmt.Errorf("open fleet board: %w", syscall.EPERM)
 		},
-		fleetSend: func(bsq.FleetSendOptions) error {
+		fleetSend: func(fleet.FleetSendOptions) error {
 			return fmt.Errorf("dial local rex socket: %w", syscall.EPERM)
 		},
 		getenv: func(string) string { return "" },
@@ -208,7 +209,7 @@ func TestRunFleetCmd_UnreadMarkReadAfterHookDelivery(t *testing.T) {
 }
 
 type cliFakeFleetRunner struct {
-	bsq.FleetRunner
+	fleet.FleetRunner
 	hosts            []string
 	localSessionErr  error
 	remoteSessionErr map[string]error

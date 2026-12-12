@@ -2,6 +2,7 @@ package hook
 
 import (
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,8 +160,8 @@ func TestFleetWake_UnreadCursorSurvivesHookDelivery(t *testing.T) {
 		},
 	}
 
-	// 1. High-signal bsq.FleetSend persists #1 and injects wake prompt.
-	if err := bsq.FleetSend(bsq.FleetSendOptions{
+	// 1. High-signal fleet.FleetSend persists #1 and injects wake prompt.
+	if err := fleet.FleetSend(fleet.FleetSendOptions{
 		Project:  "Alpha",
 		Session:  "BS-PM-Alpha",
 		From:     "BS-Core",
@@ -221,11 +222,11 @@ func TestFleetWake_UnreadCursorSurvivesHookDelivery(t *testing.T) {
 		t.Fatalf("expected 0 unread after --mark-read, got %+v", unread2)
 	}
 
-	res, err := bsq.SweepUnreadHighSignalWakes(bsq.FleetWakeSweepOptions{
+	res, err := fleet.SweepUnreadHighSignalWakes(fleet.FleetWakeSweepOptions{
 		Project: "Alpha",
-		Report: &bsq.FleetReport{
+		Report: &fleet.FleetReport{
 			Project: "Alpha",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{Project: "Alpha", Session: "BS-PM-Alpha", Host: "proxmox", State: "idle", OrchestratorBlockID: "blk:orch"},
 			},
 		},
@@ -234,8 +235,8 @@ func TestFleetWake_UnreadCursorSurvivesHookDelivery(t *testing.T) {
 		BoardDir:       boardDir,
 		Getenv:         os.Getenv,
 		Now:            func() time.Time { return time.Now().UTC().Add(10 * time.Minute) },
-		DebounceWindow: bsq.DefaultFleetWakeDebounce,
-		RewakeCooldown: bsq.DefaultFleetRewakeCooldown,
+		DebounceWindow: fleet.DefaultFleetWakeDebounce,
+		RewakeCooldown: fleet.DefaultFleetRewakeCooldown,
 	})
 	if err != nil {
 		t.Fatalf("SweepUnreadHighSignalWakes: %v", err)
@@ -275,8 +276,8 @@ func TestFleetWake_DeferredWakeZeroMessageLossEndToEnd(t *testing.T) {
 		},
 	}
 
-	// 1. High-signal bsq.FleetSend persists #1, sees dirty prompt, defers wake.
-	if err := bsq.FleetSend(bsq.FleetSendOptions{
+	// 1. High-signal fleet.FleetSend persists #1, sees dirty prompt, defers wake.
+	if err := fleet.FleetSend(fleet.FleetSendOptions{
 		Project:  "Alpha",
 		Session:  "BS-PM-Alpha",
 		From:     "BS-Core",

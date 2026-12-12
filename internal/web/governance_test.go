@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,15 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type stubFleetProvider struct {
-	report bsq.FleetReport
+	report fleet.FleetReport
 }
 
-func (s stubFleetProvider) Discover(_ context.Context, _ string) bsq.FleetReport {
+func (s stubFleetProvider) Discover(_ context.Context, _ string) fleet.FleetReport {
 	return s.report
 }
 
@@ -95,9 +94,9 @@ Keep response under 100ms.
 `)
 
 	fleet := stubFleetProvider{
-		report: bsq.FleetReport{
+		report: fleet.FleetReport{
 			Project: "test-proj",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{Host: "local", Session: "BS-alpha", Workspace: repoA, Repos: []string{"alpha"}},
 				{Host: "local", Session: "BS-beta", Workspace: repoB, Repos: []string{"beta"}},
 				{Host: "remote-pi", Session: "BS-remote", Workspace: "/srv/remote", Repos: []string{"remote"}},
@@ -303,9 +302,9 @@ date: 2026-12-01
 `)
 
 	fleet := stubFleetProvider{
-		report: bsq.FleetReport{
+		report: fleet.FleetReport{
 			Project: "test-proj",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{Host: "local", Session: "BS-PM-test", Workspace: fleetWS, Repos: []string{"pm-parent"}},
 			},
 		},

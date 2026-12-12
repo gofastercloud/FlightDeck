@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"maps"
 	"net/http"
 	"net/url"
@@ -224,7 +225,7 @@ type StatsDeps struct {
 	Now               func() time.Time
 	Getenv            func(string) string
 	ResolveRepo       func(workdir string) (string, string, error)
-	DiscoverFleet     func(opts bsq.FleetOptions) bsq.FleetReport
+	DiscoverFleet     func(opts fleet.FleetOptions) fleet.FleetReport
 	FetchPRs          func(ctx context.Context, repo string, since *time.Time) ([]StatsPR, error)
 	GHAppConfig       *gh.GHAppConfig
 	BrainDir          string
@@ -467,7 +468,7 @@ func CollectStats(ctx context.Context, opts StatsOptions, deps *StatsDeps) (Stat
 	}
 	discoverFleet := deps.DiscoverFleet
 	if discoverFleet == nil {
-		discoverFleet = bsq.DiscoverFleet
+		discoverFleet = fleet.DiscoverFleet
 	}
 
 	scope, err := ParseStatsScope(string(opts.Scope))
@@ -785,7 +786,7 @@ func resolveTeamKey(ap ledger.ApprovalResolvedPayload) string {
 
 func resolveStatsTargets(
 	scope StatsScope, explicitRepo, workdir, project string,
-	resolveRepo func(string) (string, string, error), discoverFleet func(bsq.FleetOptions) bsq.FleetReport,
+	resolveRepo func(string) (string, string, error), discoverFleet func(fleet.FleetOptions) fleet.FleetReport,
 ) ([]statsTarget, []string, error) {
 	resolveWDRepo := func(wd string) string {
 		if owner, name, err := resolveRepo(wd); err == nil {
@@ -799,7 +800,7 @@ func resolveStatsTargets(
 	if project == "" {
 		return nil, nil, errors.New("--scope project requires a project (--project, BSQ_PROJECT, or .bsq.env)")
 	}
-	fleet := discoverFleet(bsq.FleetOptions{Project: project})
+	fleet := discoverFleet(fleet.FleetOptions{Project: project})
 	var warnings []string
 	for _, uh := range fleet.UnreachableHosts {
 		warnings = append(warnings, fmt.Sprintf("fleet host %s unreachable: %s", uh.Host, uh.Error))
@@ -935,7 +936,7 @@ func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
 }
 
 func fetchStatsPRsViaGHApp(ctx context.Context, cfg gh.GHAppConfig, owner, repo string, since *time.Time) ([]StatsPR, error) {
-	base := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), gh.DefaultGHAPIBaseURL)
+	base := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), bsq.DefaultGHAPIBaseURL)
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}

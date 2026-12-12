@@ -3,12 +3,11 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestDefaultAgentScannerUsesDefaultBrainDir(t *testing.T) {
@@ -54,7 +53,7 @@ func TestDefaultAgentScannerUsesDefaultBrainDir(t *testing.T) {
 		`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"` + ts + `","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":` + string(argPath) + `}}]}`,
 	})
 
-	agents := DefaultAgentScanner{}.ScanAgents(context.Background(), bsq.FleetSession{
+	agents := DefaultAgentScanner{}.ScanAgents(context.Background(), fleet.FleetSession{
 		Host:      "local",
 		Session:   "BS-test",
 		Workspace: ws,

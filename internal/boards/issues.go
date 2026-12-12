@@ -3,6 +3,7 @@ package boards
 import (
 	"context"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"os"
 	"sort"
@@ -70,18 +71,18 @@ func DefaultIssueFetcher(repo string) ([]gh.IssueItem, error) {
 //   - when --all-repos is set with a project (flag or BSQ_PROJECT), all project repos are aggregated
 //   - in PM mode (--project <X> without --all-repos), uses the current repo (or BSQ_REPOS)
 //     and falls back to project repos if no current repo is detected
-//   - otherwise uses bsq.DetectRepos(explicit)
-func ResolveIssuesRepos(project string, explicit []string, allRepos bool, fleetOpts bsq.FleetOptions) []string {
-	return resolveIssuesReposWith(project, explicit, allRepos, fleetOpts, bsq.DetectRepos, bsq.DetectProjectRepos)
+//   - otherwise uses gh.DetectRepos(explicit)
+func ResolveIssuesRepos(project string, explicit []string, allRepos bool, fleetOpts fleet.FleetOptions) []string {
+	return resolveIssuesReposWith(project, explicit, allRepos, fleetOpts, gh.DetectRepos, fleet.DetectProjectRepos)
 }
 
 func resolveIssuesReposWith(
 	project string,
 	explicit []string,
 	allRepos bool,
-	fleetOpts bsq.FleetOptions,
+	fleetOpts fleet.FleetOptions,
 	detectCurrent func([]string) []string,
-	detectProject func(string, []string, bsq.FleetOptions) []string,
+	detectProject func(string, []string, fleet.FleetOptions) []string,
 ) []string {
 	p := strings.TrimSpace(project)
 	if allRepos {
@@ -111,12 +112,12 @@ var (
 )
 
 func issueLifecycleRank(item gh.IssueItem) (int, string) {
-	return bsq.BestLabelRank(item.Labels, lifecycleRanks, lifecycleCanon, strings.ToLower)
+	return gh.BestLabelRank(item.Labels, lifecycleRanks, lifecycleCanon, strings.ToLower)
 }
 
 // IssuePriorityLabel returns the canonical priority label ("P0", "P1", "P2") or "" if unlabelled.
 func IssuePriorityLabel(item gh.IssueItem) string {
-	_, label := bsq.IssuePriorityRank(item)
+	_, label := gh.IssuePriorityRank(item)
 	return label
 }
 
@@ -132,8 +133,8 @@ func IssueLifecycleLabel(item gh.IssueItem) string {
 //  3. Issue number ascending
 func SortIssues(items []gh.IssueItem) {
 	sort.SliceStable(items, func(i, j int) bool {
-		pi, _ := bsq.IssuePriorityRank(items[i])
-		pj, _ := bsq.IssuePriorityRank(items[j])
+		pi, _ := gh.IssuePriorityRank(items[i])
+		pj, _ := gh.IssuePriorityRank(items[j])
 		if pi != pj {
 			return pi < pj
 		}

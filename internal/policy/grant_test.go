@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
@@ -29,7 +31,7 @@ func TestGrantKeyResolutionAndLoadOrCreate(t *testing.T) {
 		return ""
 	}
 	getenvEnv := func(k string) string {
-		if k == EnvGrantKeyPath {
+		if k == bsq.EnvGrantKeyPath {
 			return "/from/env/grant.key"
 		}
 		return ""

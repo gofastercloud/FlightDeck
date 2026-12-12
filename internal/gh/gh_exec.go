@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // GHAppRoleTokenSource mints or retrieves a cached GitHub App installation token
@@ -104,7 +106,7 @@ func GHCommandEnv(ctx context.Context, opts GHExecOptions) ([]string, bool, erro
 
 	repos := normaliseGHRepoNames(opts.Repos)
 	if len(repos) == 0 {
-		if _, repo, err := ResolveGitHubRepo(opts.Workdir); err == nil && repo != "" {
+		if _, repo, err := bsq.ResolveGitHubRepo(opts.Workdir); err == nil && repo != "" {
 			repos = []string{repo}
 		}
 	}

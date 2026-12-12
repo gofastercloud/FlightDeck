@@ -723,9 +723,6 @@ func TestResolveLedgerDirAndRepoPaths(t *testing.T) {
 	if got, want := ResolveLedgerDir(repo), filepath.Join(repo, ".bsq"); got != want {
 		t.Fatalf("fresh ResolveLedgerDir = %q, want %q", got, want)
 	}
-	if got, want := BriefingPath(repo, "agents"), filepath.Join(repo, ".bsq", "reset-briefing-agents.md"); got != want {
-		t.Fatalf("fresh BriefingPath = %q, want %q", got, want)
-	}
 
 	// Legacy .flightdeck/ledger.jsonl is ignored; ResolveLedgerDir always returns .bsq.
 	if err := os.MkdirAll(filepath.Join(repo, ".flightdeck"), 0o755); err != nil {

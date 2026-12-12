@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
@@ -295,10 +295,10 @@ func TestStatsEndpointsBasePathAuthMethodAndError(t *testing.T) {
 }
 
 type stubFleetForStats struct {
-	report bsq.FleetReport
+	report fleet.FleetReport
 }
 
-func (f stubFleetForStats) Discover(_ context.Context, _ string) bsq.FleetReport {
+func (f stubFleetForStats) Discover(_ context.Context, _ string) fleet.FleetReport {
 	return f.report
 }
 
@@ -307,8 +307,8 @@ func TestStatsWindowAliasAndFleetProjectAutoDetect(t *testing.T) {
 
 	stub := &stubStatsProvider{report: sampleStatsReport()}
 	fleet := stubFleetForStats{
-		report: bsq.FleetReport{
-			Sessions: []bsq.FleetSession{
+		report: fleet.FleetReport{
+			Sessions: []fleet.FleetSession{
 				{Host: "local", Session: "BS-Idle", Project: "idle-proj", State: "idle"},
 				{Host: "local", Session: "BS-Active", Project: "bordersquirrel", State: "working"},
 			},
@@ -340,8 +340,8 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 		t.Parallel()
 		stub := &stubStatsProvider{report: sampleStatsReport()}
 		fleet := stubFleetForStats{
-			report: bsq.FleetReport{
-				UnreachableHosts: []bsq.UnreachableHost{
+			report: fleet.FleetReport{
+				UnreachableHosts: []fleet.UnreachableHost{
 					{Host: "hobby-pi", Error: "dial tcp: connection refused"},
 				},
 			},
@@ -400,13 +400,13 @@ func TestStatsDegraded403MissingAuthOfflineAndEmptyProject(t *testing.T) {
 				ResolveRepo: func(string) (string, string, error) {
 					return "gofastercloud", "bordersquirrel", nil
 				},
-				DiscoverFleet: func(bsq.FleetOptions) bsq.FleetReport {
-					return bsq.FleetReport{
+				DiscoverFleet: func(fleet.FleetOptions) fleet.FleetReport {
+					return fleet.FleetReport{
 						Project: "bordersquirrel",
-						Sessions: []bsq.FleetSession{
+						Sessions: []fleet.FleetSession{
 							{Host: "local", Session: "BS-bordersquirrel", Workspace: ws, Repos: []string{"gofastercloud/bordersquirrel"}},
 						},
-						UnreachableHosts: []bsq.UnreachableHost{
+						UnreachableHosts: []fleet.UnreachableHost{
 							{Host: "remote-pi", Error: "offline"},
 						},
 					}

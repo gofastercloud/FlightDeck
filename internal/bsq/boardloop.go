@@ -260,6 +260,9 @@ var (
 	fleetMsgIDFallback atomic.Uint64
 )
 
+// GenerateFleetMsgID generates a unique fleet board message ID.
+func GenerateFleetMsgID() string { return generateFleetMsgID() }
+
 func generateFleetMsgID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err == nil {
@@ -347,10 +350,20 @@ func withLockedBoardFile(boardPath string, flags int, lockMode int, fn func(f *o
 	return fn(f)
 }
 
+// NewBoardScanner returns a bufio.Scanner sized for JSONL board lines.
+func NewBoardScanner(r io.Reader) *bufio.Scanner {
+	return newBoardScanner(r)
+}
+
 func newBoardScanner(r io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	return scanner
+}
+
+// IngestFleetMessageRecordInDir appends msg to the project board in boardsDir idempotently and returns the stored message and ack.
+func IngestFleetMessageRecordInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
+	return ingestFleetMessageInDir(boardsDir, msg)
 }
 
 func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoardMessage, FleetBoardAck, error) {
@@ -460,6 +473,11 @@ func ingestFleetMessageInDir(boardsDir string, msg FleetBoardMessage) (FleetBoar
 		return FleetBoardMessage{}, FleetBoardAck{}, err
 	}
 	return persisted, ack, nil
+}
+
+// MarkFleetMessageAckedInDir records ackedAt for msgID in boardsDir.
+func MarkFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error {
+	return markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt)
 }
 
 func markFleetMessageAckedInDir(boardsDir, project, msgID, ackedAt string) error {

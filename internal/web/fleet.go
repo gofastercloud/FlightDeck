@@ -2,11 +2,11 @@ package web
 
 import (
 	"context"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
 	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
@@ -15,14 +15,14 @@ import (
 // AgentScanner discovers active/waiting/stalled agents (CTO and /swarm builders)
 // for a fleet session.
 type AgentScanner interface {
-	ScanAgents(ctx context.Context, sess bsq.FleetSession) []FleetAgentNode
+	ScanAgents(ctx context.Context, sess fleet.FleetSession) []FleetAgentNode
 }
 
 // DefaultAgentScanner uses dash.ScanBrain to inspect local session workspaces.
 type DefaultAgentScanner struct{}
 
 // ScanAgents implements AgentScanner.
-func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) []FleetAgentNode {
+func (DefaultAgentScanner) ScanAgents(_ context.Context, sess fleet.FleetSession) []FleetAgentNode {
 	host := strings.TrimSpace(sess.Host)
 	if host != "" && !strings.EqualFold(host, "local") {
 		return stalledFallbackAgents(sess, nil)
@@ -95,7 +95,7 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) 
 	return agents
 }
 
-func stalledFallbackAgents(sess bsq.FleetSession, seen map[string]bool) []FleetAgentNode {
+func stalledFallbackAgents(sess fleet.FleetSession, seen map[string]bool) []FleetAgentNode {
 	if len(sess.StalledWorkers) == 0 {
 		return nil
 	}
@@ -175,7 +175,7 @@ type FleetAgentNode struct {
 
 // FleetSessionNode represents a BorderSquirrel session with nested agents.
 type FleetSessionNode struct {
-	bsq.FleetSession
+	fleet.FleetSession
 	RoleBadge *roles.Badge     `json:"role_badge,omitempty"`
 	Agents    []FleetAgentNode `json:"agents,omitempty"`
 }
@@ -192,14 +192,14 @@ type FleetProjectNode struct {
 	Sessions       []FleetSessionNode `json:"sessions"`
 }
 
-// FleetAPIResponse extends bsq.FleetReport with a top-down Project -> Session -> Agent
+// FleetAPIResponse extends fleet.FleetReport with a top-down Project -> Session -> Agent
 // hierarchy while preserving all top-level FleetReport fields.
 type FleetAPIResponse struct {
-	bsq.FleetReport
+	fleet.FleetReport
 	Projects []FleetProjectNode `json:"projects"`
 }
 
-func buildFleetAPIResponse(ctx context.Context, report bsq.FleetReport, scanner AgentScanner) FleetAPIResponse {
+func buildFleetAPIResponse(ctx context.Context, report fleet.FleetReport, scanner AgentScanner) FleetAPIResponse {
 	if scanner == nil {
 		scanner = DefaultAgentScanner{}
 	}
@@ -296,7 +296,7 @@ func buildFleetAPIResponse(ctx context.Context, report bsq.FleetReport, scanner 
 	}
 }
 
-func isPMSession(s bsq.FleetSession) bool {
+func isPMSession(s fleet.FleetSession) bool {
 	return strings.EqualFold(strings.TrimSpace(s.Role), "pm") || strings.HasPrefix(s.Session, "BS-PM-")
 }
 

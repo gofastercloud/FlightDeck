@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestPolicyNormaliseToolCallDualAdapter(t *testing.T) {
@@ -334,13 +336,13 @@ func TestPolicyRoleMatrixPMCoSCriticCTO(t *testing.T) {
 	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, ToolName: "swarm", Args: map[string]any{"action": "add", "name": "wave1-policy-builder"}}); !dec.Allowed {
 		t.Fatalf("cto spawn *-builder denied: %s", dec.Reason)
 	}
-	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: MergePolicyAuto, ToolName: "run_command", Args: map[string]any{"CommandLine": "gh pr merge 42 --squash"}}); !dec.Allowed {
+	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: string(bsq.MergePolicyAuto), ToolName: "run_command", Args: map[string]any{"CommandLine": "gh pr merge 42 --squash"}}); !dec.Allowed {
 		t.Fatalf("cto gh pr merge under auto denied: %s", dec.Reason)
 	}
-	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: MergePolicyHumanApproval, ToolName: "run_command", Args: map[string]any{"CommandLine": "gh pr merge 42 --squash"}}); dec.Allowed {
+	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: string(bsq.MergePolicyHumanApproval), ToolName: "run_command", Args: map[string]any{"CommandLine": "gh pr merge 42 --squash"}}); dec.Allowed {
 		t.Fatal("cto gh pr merge under human-approval must be denied")
 	}
-	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: MergePolicyHumanApproval, ToolName: "run_command", Args: map[string]any{"CommandLine": "bsq gh pr merge 42 --squash"}}); dec.Allowed {
+	if dec := EvaluatePolicy(PolicyRequest{Role: RoleCTO, Cwd: wt, MergePolicy: string(bsq.MergePolicyHumanApproval), ToolName: "run_command", Args: map[string]any{"CommandLine": "bsq gh pr merge 42 --squash"}}); dec.Allowed {
 		t.Fatal("cto bsq gh pr merge under human-approval must be denied")
 	}
 

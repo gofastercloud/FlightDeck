@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestLoadOrgPack_EmptyReturnsNil(t *testing.T) {
@@ -176,7 +178,7 @@ func TestLoadOrgPack_RejectsSymlinkEscape(t *testing.T) {
 func TestLoadOrgPack_RubricCappedAt16KB(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	oversized := strings.Repeat("a", MaxCriticRubricBytes+2048)
+	oversized := strings.Repeat("a", bsq.MaxCriticRubricBytes+2048)
 	if err := os.WriteFile(filepath.Join(dir, "critic-rubric.md"), []byte(oversized), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +186,8 @@ func TestLoadOrgPack_RubricCappedAt16KB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrgPack error: %v", err)
 	}
-	if len(pack.CriticRubric) > MaxCriticRubricBytes {
-		t.Fatalf("expected rubric <= %d bytes, got %d", MaxCriticRubricBytes, len(pack.CriticRubric))
+	if len(pack.CriticRubric) > bsq.MaxCriticRubricBytes {
+		t.Fatalf("expected rubric <= %d bytes, got %d", bsq.MaxCriticRubricBytes, len(pack.CriticRubric))
 	}
 	if !strings.HasSuffix(pack.CriticRubric, rubricTruncatedSuffix) {
 		t.Fatalf("expected truncation suffix, got tail %q", pack.CriticRubric[len(pack.CriticRubric)-40:])

@@ -19,7 +19,7 @@ This document defines the immutable engineering principles governing `gofastercl
 - **Rationale:** When a grant is missing, expired, tampered with, or outside owned globs, `PreToolUse` evaluation fails closed.
 
 ## 5. Crash-Durable Append-Only State and Deterministic Teardown
-- **Principle:** Run state is persisted to an append-only, `flock`-serialised JSONL Run Ledger (`internal/ledger/store.go:18-35`) with torn-line repair and materialised snapshots. Ephemeral worktree processes receive contiguous TCP port leases (`internal/bsq/ports.go:27-37`) and are reaped deterministically by process group (`PGID`) on teardown (`internal/bsq/reaper_unix.go:28-45`).
+- **Principle:** Run state is persisted to an append-only, `flock`-serialised JSONL Run Ledger (`internal/ledger/store.go:18-35`) with torn-line repair and materialised snapshots. Ephemeral worktree processes receive contiguous TCP port leases (`internal/session/ports.go:27-37`) and are reaped deterministically by process group (`PGID`) on teardown (`internal/session/reaper_unix.go:28-45`).
 - **Rationale:** Agent crashes or host restarts must never leave orphaned listeners, corrupt state, or lost approval decisions.
 
 ## 6. Zero-Node Vanilla PWA and Loopback-Hardened Control Plane

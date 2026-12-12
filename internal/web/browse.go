@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"io/fs"
 	"net/http"
@@ -13,8 +14,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // Typed browse errors mapped to HTTP status codes.
@@ -369,9 +368,9 @@ type RemoteCopier interface {
 	RunRemote(ctx context.Context, host, session, command string) ([]byte, error)
 }
 
-// RexRemoteAdapter adapts *bsq.RexRemoteClient to RemoteCopier.
+// RexRemoteAdapter adapts *fleet.RexRemoteClient to RemoteCopier.
 type RexRemoteAdapter struct {
-	Client *bsq.RexRemoteClient
+	Client *fleet.RexRemoteClient
 }
 
 // CopyFrom delegates to RexRemoteClient.CopyFrom.
@@ -381,7 +380,7 @@ func (a RexRemoteAdapter) CopyFrom(ctx context.Context, host, remotePath, localP
 
 // RunRemote executes a POSIX command on host via RexRemoteClient.Run.
 func (a RexRemoteAdapter) RunRemote(ctx context.Context, host, session, command string) ([]byte, error) {
-	res, err := a.Client.Run(ctx, host, bsq.RemoteRunRequest{
+	res, err := a.Client.Run(ctx, host, fleet.RemoteRunRequest{
 		Session: session,
 		Command: command,
 	})

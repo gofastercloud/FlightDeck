@@ -391,6 +391,9 @@ const (
 
 	// EnvGHAppAPIBaseURL configures the GitHub REST API base URL (default https://api.github.com).
 	EnvGHAppAPIBaseURL = "BSQ_GH_APP_API_BASE_URL"
+
+	// DefaultGHAPIBaseURL is the default GitHub REST API base URL.
+	DefaultGHAPIBaseURL = "https://api.github.com"
 )
 
 func stateRootForApp(getenv func(string) string, app string) string {
@@ -1021,6 +1024,11 @@ func ResolveTrustedActors(explicit []string, workdir string, getenv func(string)
 	return ParseTrustedActors(raw)
 }
 
+// IsBotActor reports whether actorLogin or actorType identifies a bot account.
+func IsBotActor(actorLogin, actorType string) bool {
+	return isBotActor(actorLogin, actorType)
+}
+
 func isBotActor(actorLogin, actorType string) bool {
 	if strings.EqualFold(strings.TrimSpace(actorType), "Bot") {
 		return true
@@ -1249,6 +1257,50 @@ func IsCTOName(name string) bool {
 
 func isCTOName(name string) bool {
 	return IsCTOName(name)
+}
+
+// Backend identifies the agent runtime driving FlightDeck.
+type Backend string
+
+const (
+	BackendAgy    Backend = "agy"
+	BackendClaude Backend = "claude"
+	BackendACP    Backend = "acp"
+)
+
+// ResolveBackend resolves the configured backend from an explicit flag value,
+// falling back to BSQ_BACKEND and defaulting to BackendAgy ("agy").
+func ResolveBackend(explicit string) (Backend, error) {
+	raw := strings.TrimSpace(explicit)
+	if raw == "" {
+		raw = LookupEnv(nil, "BSQ_BACKEND")
+	}
+	if raw == "" {
+		return BackendAgy, nil
+	}
+	switch strings.ToLower(raw) {
+	case string(BackendAgy):
+		return BackendAgy, nil
+	case string(BackendClaude):
+		return BackendClaude, nil
+	case string(BackendACP):
+		return BackendACP, nil
+	default:
+		return "", fmt.Errorf("invalid backend %q: must be %q, %q, or %q", raw, BackendAgy, BackendClaude, BackendACP)
+	}
+}
+
+// DefaultModelsForBackend returns the default (cos, cto, worker) model names
+// for the given backend.
+func DefaultModelsForBackend(b Backend) (cos, cto, worker string) {
+	switch b {
+	case BackendClaude:
+		return "sonnet", "opus", "sonnet"
+	case BackendACP:
+		return "google/gemini-2.5-flash", "google/gemini-2.5-pro", "google/gemini-2.5-flash"
+	default:
+		return "Gemini 4 Neon (Medium)", "gemini-4-neon-high", "gemini-4-hydrogen-medium"
+	}
 }
 
 // FormatLSPAvailabilityHint returns a concise hint listing installed LSP servers

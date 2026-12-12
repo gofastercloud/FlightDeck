@@ -2,13 +2,13 @@ package web
 
 import (
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/report"
 )
 
@@ -33,10 +33,10 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fleet := stubFleetProvider{
-		report: bsq.FleetReport{
+	fleetStub := stubFleetProvider{
+		report: fleet.FleetReport{
 			Project: "bordersquirrel",
-			Sessions: []bsq.FleetSession{
+			Sessions: []fleet.FleetSession{
 				{
 					Session:   "BS-bordersquirrel",
 					Host:      "local",
@@ -52,7 +52,7 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 	summaryStub := &stubSummaryProvider{report: sampleSummaryReport()}
 
 	srv := NewServer(Config{}, ServerDependencies{
-		Fleet:   fleet,
+		Fleet:   fleetStub,
 		Stats:   statsStub,
 		Summary: summaryStub,
 	})
@@ -63,7 +63,7 @@ func TestWebEndpointsDiscoverReposFromFleetWhenCwdNotGit(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/fleet status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var fleetResp bsq.FleetReport
+	var fleetResp fleet.FleetReport
 	if err := json.Unmarshal(rec.Body.Bytes(), &fleetResp); err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -102,14 +103,14 @@ type ResolveDetails struct {
 // ResolveApprovalsDir returns the durable approval IPC directory for a workdir or host state directory.
 func ResolveApprovalsDir(workdir string, getenv func(string) string) string {
 	if getenv != nil {
-		if envDir := strings.TrimSpace(LookupEnv(getenv, "BSQ_APPROVALS_DIR")); envDir != "" {
+		if envDir := strings.TrimSpace(bsq.LookupEnv(getenv, "BSQ_APPROVALS_DIR")); envDir != "" {
 			return envDir
 		}
 	}
 	if strings.TrimSpace(workdir) != "" {
-		return filepath.Join(ResolveLedgerDir(workdir), "approvals")
+		return filepath.Join(bsq.ResolveLedgerDir(workdir), "approvals")
 	}
-	return ResolveStateFile(getenv, "approvals")
+	return bsq.ResolveStateFile(getenv, "approvals")
 }
 
 // ApprovalIPCStore manages a durable, atomic file-backed approval IPC queue.
@@ -179,7 +180,7 @@ func BuildDedupKey(req ApprovalIPCRequest) string {
 	}
 	return strings.Join([]string{
 		strings.TrimSpace(req.Host), strings.TrimSpace(req.Session), strings.TrimSpace(req.Pane),
-		strings.TrimSpace(req.Source), strings.TrimSpace(req.Kind), firstNonEmpty(req.RequestID, req.ID),
+		strings.TrimSpace(req.Source), strings.TrimSpace(req.Kind), bsq.FirstNonEmpty(req.RequestID, req.ID),
 		strings.TrimSpace(req.Title), strings.TrimSpace(req.Summary),
 	}, "\x00")
 }
@@ -231,12 +232,12 @@ func (s *ApprovalIPCStore) OpenApproval(req ApprovalIPCRequest) (ApprovalIPCReco
 			ID: id, DedupKey: dedupKey, RequestID: strings.TrimSpace(req.RequestID),
 			Source: strings.TrimSpace(req.Source), Host: strings.TrimSpace(req.Host),
 			Session: strings.TrimSpace(req.Session), Pane: strings.TrimSpace(req.Pane),
-			Kind: firstNonEmpty(req.Kind, "permission"), Title: strings.TrimSpace(req.Title),
+			Kind: bsq.FirstNonEmpty(req.Kind, "permission"), Title: strings.TrimSpace(req.Title),
 			Summary: strings.TrimSpace(req.Summary), Excerpt: req.Excerpt,
 			HeadSHA: strings.TrimSpace(req.HeadSHA), Project: strings.TrimSpace(req.Project),
 			OpenedAt: now, ExpiresAt: expiresAt,
 		}
-		if err := WriteJSONAtomic(s.recordPath(false, id), rec, 0o600); err != nil {
+		if err := bsq.WriteJSONAtomic(s.recordPath(false, id), rec, 0o600); err != nil {
 			return fmt.Errorf("approval ipc: write pending %s: %w", id, err)
 		}
 		s.emitLedger(ledger.EventApprovalOpened, rec, ledger.ApprovalInfo{
@@ -285,7 +286,7 @@ func (s *ApprovalIPCStore) ListPending() ([]ApprovalIPCRecord, error) {
 			if rec.ExpiresAt != nil && !now.Before(*rec.ExpiresAt) {
 				rec.ResolvedAt, rec.Decision, rec.Approved = &now, "expired", false
 				rec.ResolvedVia, rec.Note = "ttl", "approval expired"
-				_ = WriteJSONAtomic(resolvedPath, rec, 0o600)
+				_ = bsq.WriteJSONAtomic(resolvedPath, rec, 0o600)
 				_ = os.Remove(pendingPath)
 				s.emitResolvedLedger(rec)
 				continue
@@ -357,9 +358,9 @@ func (s *ApprovalIPCStore) ResolveApprovalWithDetails(id, decision, actor, note 
 		rec.Approved = isApprovedDecision(normDecision)
 		rec.Actor, rec.Note = strings.TrimSpace(actor), strings.TrimSpace(note)
 		rec.Choice, rec.Text = strings.TrimSpace(details.Choice), details.Text
-		rec.ResolvedVia = firstNonEmpty(details.ResolvedVia, "ipc")
+		rec.ResolvedVia = bsq.FirstNonEmpty(details.ResolvedVia, "ipc")
 		rec.BiometricVerified = details.BiometricVerified
-		if err := WriteJSONAtomic(resolvedPath, rec, 0o600); err != nil {
+		if err := bsq.WriteJSONAtomic(resolvedPath, rec, 0o600); err != nil {
 			return fmt.Errorf("approval ipc: write resolved %s: %w", id, err)
 		}
 		_ = os.Remove(pendingPath)

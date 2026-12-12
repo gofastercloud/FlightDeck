@@ -8,12 +8,12 @@ This technology radar records the approved, trialled, and prohibited technologie
 | :--- | :--- | :--- |
 | **Go 1.24 Stdlib (`CGO_ENABLED=0`)** | Entire `bsq` binary | Zero external dependencies, static cross-compilation for `darwin/arm64` and `linux/arm64` (`go.mod:1-3`). |
 | **Embedded `embed.FS` Assets** | Acorn cartridges & PWA static UI | Single-binary distribution with zero runtime asset drift (`internal/acorn/embed.go:8-18`, `internal/web/static/`). |
-| **Append-Only JSONL + `flock(2)`** | Run Ledger & Fleet Board | Crash-durable persistence with torn-line repair and snapshot compaction (`internal/ledger/store.go:18-35`, `internal/bsq/fleet_board.go:27-37`). |
+| **Append-Only JSONL + `flock(2)`** | Run Ledger & Fleet Board | Crash-durable persistence with torn-line repair and snapshot compaction (`internal/ledger/store.go:18-35`, `internal/fleet/fleet_board.go:27-37`). |
 | **HMAC-SHA256 `WorktreeGrant`** | `PreToolUse` mechanical enforcement | In-process cryptographic role and glob verification across `agy` and `claude` (`internal/policy/grant.go:41-55`). |
 | **WebAuthn (ES256 P-256) + HMAC Session** | PWA step-up approvals | Pure-stdlib P-256 signature verification for Touch ID / Face ID approvals (`internal/web/webauthn.go:4-44`). |
 | **RFC 8030 / 8291 Declarative Web Push** | Mobile approval alerts | Zero-dep VAPID + AES-128-GCM push delivery for Safari 18.4+ and Chromium (`internal/webpush/sender.go:20-50`). |
 | **Tailscale Serve Identity Headers** | Remote mobile access | Zero-port-forwarding private tailnet auth via `Tailscale-User-Login` (`internal/web/middleware.go:26-47`). |
-| **Rex Terminal Multiplexer** | Session runtime | Local and remote Rex terminal orchestration (`internal/bsq/rex_remote.go`, `internal/bsq/up.go`). |
+| **Rex Terminal Multiplexer** | Session runtime | Local and remote Rex terminal orchestration (`internal/fleet/rex_remote.go`, `internal/session/up.go`). |
 
 ## Trial (Selective / Evolving)
 

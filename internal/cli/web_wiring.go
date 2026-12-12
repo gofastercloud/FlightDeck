@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"net/url"
 	"os"
@@ -246,8 +247,8 @@ func writeWebErrorJSON(w http.ResponseWriter, status int, msg string) {
 	writeWebJSON(w, status, map[string]string{"error": msg})
 }
 
-// FleetDiscoverFunc abstracts bsq.DiscoverFleet for testing.
-type FleetDiscoverFunc func(opts bsq.FleetOptions) bsq.FleetReport
+// FleetDiscoverFunc abstracts fleet.DiscoverFleet for testing.
+type FleetDiscoverFunc func(opts fleet.FleetOptions) fleet.FleetReport
 
 // RexSourceAdapter implements web.RexSource using DiscoverFleet and rex CLI calls.
 type RexSourceAdapter struct {
@@ -260,12 +261,12 @@ type RexSourceAdapter struct {
 	workspaces map[string]string // host\x00session -> workspace
 }
 
-func (a *RexSourceAdapter) discover() bsq.FleetReport {
+func (a *RexSourceAdapter) discover() fleet.FleetReport {
 	fn := a.Discover
 	if fn == nil {
-		fn = bsq.DiscoverFleet
+		fn = fleet.DiscoverFleet
 	}
-	return fn(bsq.FleetOptions{Project: a.Project})
+	return fn(fleet.FleetOptions{Project: a.Project})
 }
 
 func (a *RexSourceAdapter) runner() WebCommandRunner {
@@ -451,7 +452,7 @@ type EscalationSourceAdapter struct {
 func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.EscalationItem, error) {
 	discover := a.Discover
 	if discover == nil {
-		discover = bsq.DiscoverFleet
+		discover = fleet.DiscoverFleet
 	}
 	runner := a.Runner
 	if runner == nil {
@@ -463,7 +464,7 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 	}
 	now := nowFn()
 
-	report := discover(bsq.FleetOptions{Project: a.Project})
+	report := discover(fleet.FleetOptions{Project: a.Project})
 	var out []web.EscalationItem
 	for _, fs := range report.Sessions {
 		host := fs.Host
@@ -524,11 +525,11 @@ func (a *EscalationSourceAdapter) ListEscalations(ctx context.Context) ([]web.Es
 }
 
 // ActionDispatcherAdapter implements web.ActionDispatcher using `rex send` /
-// `rex send-key` and `bsq.FleetSend`.
+// `rex send-key` and `fleet.FleetSend`.
 type ActionDispatcherAdapter struct {
 	Runner  WebCommandRunner
 	Timeout time.Duration
-	SendFn  func(opts bsq.FleetSendOptions) error
+	SendFn  func(opts fleet.FleetSendOptions) error
 }
 
 func (a *ActionDispatcherAdapter) runner() WebCommandRunner {
@@ -622,9 +623,9 @@ func (a *ActionDispatcherAdapter) SendEscalationReply(ctx context.Context, appro
 	if strings.TrimSpace(approval.Project) != "" {
 		sendFn := a.SendFn
 		if sendFn == nil {
-			sendFn = bsq.FleetSend
+			sendFn = fleet.FleetSend
 		}
-		if err := sendFn(bsq.FleetSendOptions{
+		if err := sendFn(fleet.FleetSendOptions{
 			Project: approval.Project,
 			Host:    approval.Host,
 			Session: approval.Session,
@@ -667,9 +668,9 @@ func (r *FleetWorkspaceResolver) ResolveWorkspace(_ context.Context, host, sessi
 
 	discover := r.Discover
 	if discover == nil {
-		discover = bsq.DiscoverFleet
+		discover = fleet.DiscoverFleet
 	}
-	report := discover(bsq.FleetOptions{Project: r.Project})
+	report := discover(fleet.FleetOptions{Project: r.Project})
 	for _, s := range report.Sessions {
 		sHost := strings.TrimSpace(s.Host)
 		if sHost == "" {
@@ -808,9 +809,9 @@ type WebRexEventHubOptions struct {
 	Hosts      []string // optional explicit hosts; when empty, discovers local + configured remote hosts
 	Runner     WebCommandRunner
 	Discover   FleetDiscoverFunc
-	Opener     bsq.RexEventStreamOpener
+	Opener     fleet.RexEventStreamOpener
 	RexBin     string
-	ClientOpts bsq.RexEventClientOptions
+	ClientOpts fleet.RexEventClientOptions
 }
 
 // ResolveWebRexEventHosts returns "local" plus any configured or discovered
@@ -848,7 +849,7 @@ func ResolveWebRexEventHosts(ctx context.Context, opts WebRexEventHubOptions) []
 			}
 		}
 		if opts.Discover != nil {
-			report := opts.Discover(bsq.FleetOptions{Project: opts.Project})
+			report := opts.Discover(fleet.FleetOptions{Project: opts.Project})
 			for _, s := range report.Sessions {
 				addRemote(s.Host)
 			}
@@ -895,11 +896,11 @@ func parseWebRexHostsList(data []byte) []string {
 	return out
 }
 
-// StartWebRexEventHub creates and runs a multi-host bsq.RexEventHub covering
+// StartWebRexEventHub creates and runs a multi-host fleet.RexEventHub covering
 // local and configured remote Rex hosts. The returned stop function cancels the
 // hub, waits for all host goroutines and child processes to exit, and
 // unsubscribes the returned event channel.
-func StartWebRexEventHub(parentCtx context.Context, opts WebRexEventHubOptions) (<-chan bsq.RexEvent, func(), *bsq.RexEventHub) {
+func StartWebRexEventHub(parentCtx context.Context, opts WebRexEventHubOptions) (<-chan fleet.RexEvent, func(), *fleet.RexEventHub) {
 	bsq.EnsureRuntimePATH()
 	hosts := ResolveWebRexEventHosts(parentCtx, opts)
 
@@ -912,7 +913,7 @@ func StartWebRexEventHub(parentCtx context.Context, opts WebRexEventHubOptions) 
 		baseOpts.RexBin = opts.RexBin
 	}
 
-	hub := bsq.NewRexEventHub(baseOpts)
+	hub := fleet.NewRexEventHub(baseOpts)
 	for _, h := range hosts {
 		hub.AddHost(h)
 	}

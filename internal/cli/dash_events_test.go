@@ -3,12 +3,12 @@ package cli
 import (
 	"context"
 	"errors"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 )
 
@@ -16,7 +16,7 @@ func TestDashRexEventClientWakesRefreshLoop(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	client := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+	client := fleet.NewRexEventClient(fleet.RexEventClientOptions{
 		Session:           "BS-demo",
 		ReconcileInterval: -1,
 		InitialBackoff:    10 * time.Millisecond,
@@ -49,7 +49,7 @@ func TestDashRexEventClientWakesRefreshLoop(t *testing.T) {
 				if !ok {
 					return
 				}
-				if ev.Kind != bsq.RexEventStreamError {
+				if ev.Kind != fleet.RexEventStreamError {
 					dash.NotifyTrigger(eventTrigger)
 				}
 			}
@@ -112,7 +112,7 @@ func TestDashRexEventClientWakesRefreshLoop(t *testing.T) {
 }
 
 func TestDashRexEventClientFallbackOnStreamError(t *testing.T) {
-	client := bsq.NewRexEventClient(bsq.RexEventClientOptions{
+	client := fleet.NewRexEventClient(fleet.RexEventClientOptions{
 		Session:           "BS-demo",
 		ReconcileInterval: -1,
 		InitialBackoff:    10 * time.Millisecond,
@@ -146,7 +146,7 @@ func TestDashRexEventClientFallbackOnStreamError(t *testing.T) {
 				if !ok {
 					return
 				}
-				if ev.Kind == bsq.RexEventStreamError {
+				if ev.Kind == fleet.RexEventStreamError {
 					streamHealthy = false
 				} else {
 					streamHealthy = true
@@ -200,7 +200,7 @@ func TestFleetDashHubResolvesLocalAndRemote(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	hub := bsq.NewRexEventHub(bsq.RexEventClientOptions{
+	hub := fleet.NewRexEventHub(fleet.RexEventClientOptions{
 		All:               true,
 		ReconcileInterval: -1,
 		InitialBackoff:    10 * time.Millisecond,
@@ -223,7 +223,7 @@ func TestFleetDashHubResolvesLocalAndRemote(t *testing.T) {
 	var count atomic.Int32
 	done := make(chan error, 1)
 	go func() {
-		done <- bsq.RunFleetDash(ctx, bsq.FleetDashOptions{
+		done <- fleet.RunFleetDash(ctx, fleet.FleetDashOptions{
 			Interval:          10 * time.Second,
 			ReconcileInterval: 30 * time.Second,
 			Debounce:          5 * time.Millisecond,

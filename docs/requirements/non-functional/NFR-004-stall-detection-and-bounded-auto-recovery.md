@@ -19,7 +19,7 @@ inferred: true
 confidence: high
 evidence:
   - "internal/dash/watchdog.go:11-50"
-  - "internal/bsq/reaper_unix.go:17-45"
+  - "internal/session/reaper_unix.go:17-45"
   - "PR #232"
   - "PR #233"
   - "PR #236"
@@ -36,7 +36,7 @@ BorderSquirrel MUST detect stalled agent workers and wedged sessions via multi-s
 | Metric | Target | Enforcement / Verification |
 | :--- | :--- | :--- |
 | Watchdog state machine | `15s` tick (`DefaultWatchdogInterval`), `30s` base backoff (up to `4x`), `MaxResets = 3` before `WatchdogBlockedEscalated` | `internal/dash/watchdog.go:11-50` |
-| Orphan process & port reaping | `50ms` reap poll, `500ms` port grace, `2s` port lookup timeout; `SIGTERM` then `SIGKILL` to non-protected `PGID` | `internal/bsq/reaper_unix.go:17-45` |
+| Orphan process & port reaping | `50ms` reap poll, `500ms` port grace, `2s` port lookup timeout; `SIGTERM` then `SIGKILL` to non-protected `PGID` | `internal/session/reaper_unix.go:17-45` |
 
 ## Failure Boundary & Trade-Offs
 

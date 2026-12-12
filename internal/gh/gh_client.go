@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -408,7 +410,7 @@ func (c *GHClient) MergePullRequest(ctx context.Context, owner, repo string, num
 	}
 	method := strings.ToLower(strings.TrimSpace(req.MergeMethod))
 	if !slices.Contains([]string{"squash", "merge", "rebase"}, method) {
-		method = DefaultMQMergeMethod
+		method = bsq.DefaultMQMergeMethod
 	}
 	req.MergeMethod = method
 	return c.doJSON(ctx, http.MethodPut, path, req, nil)
@@ -719,4 +721,51 @@ func extractGHAPIErrorMessage(body []byte) string {
 		return truncateGHMsg(errObj.Message)
 	}
 	return truncateGHMsg(string(body))
+}
+
+// DetectRepos resolves repos from args -> BSQ_REPOS (fallback AGY_REPOS) -> `gh repo view`.
+func DetectRepos(args []string) []string {
+	if len(args) > 0 {
+		return args
+	}
+	for _, key := range []string{"BSQ_REPOS", "AGY_REPOS"} {
+		if env := bsq.LookupEnv(nil, key); env != "" {
+			return strings.Fields(env)
+		}
+	}
+	if out, err := RunGHOutput(context.Background(), GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
+		if r := strings.TrimSpace(string(out)); r != "" {
+			return []string{r}
+		}
+	}
+	if owner, repo, err := bsq.ResolveGitHubRepo(""); err == nil {
+		return []string{owner + "/" + repo}
+	}
+	return nil
+}
+
+// BestLabelRank finds the lowest-rank matching label in labels using ranks and canonical maps.
+func BestLabelRank(labels []IssueLabel, ranks map[string]int, canonical map[string]string, normalize func(string) string) (int, string) {
+	bestRank, bestLabel := len(ranks), ""
+	for _, l := range labels {
+		key := normalize(strings.TrimSpace(l.Name))
+		if r, ok := ranks[key]; ok && r < bestRank {
+			bestRank = r
+			bestLabel = canonical[key]
+			if r == 0 {
+				return 0, bestLabel
+			}
+		}
+	}
+	return bestRank, bestLabel
+}
+
+var (
+	priorityRanks = map[string]int{"P0": 0, "P1": 1, "P2": 2}
+	priorityCanon = map[string]string{"P0": "P0", "P1": "P1", "P2": "P2"}
+)
+
+// IssuePriorityRank returns the priority sort rank (0=P0, 1=P1, 2=P2, 3=unlabelled) and canonical label.
+func IssuePriorityRank(item IssueItem) (int, string) {
+	return BestLabelRank(item.Labels, priorityRanks, priorityCanon, strings.ToUpper)
 }

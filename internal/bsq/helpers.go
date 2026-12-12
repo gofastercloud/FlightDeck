@@ -4,97 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
-
-// WatchVerifyRequest carries the PR verification inputs passed from Watch to a
-// WatchVerifier (typically backed by gate.RunVerifyAndLand) without creating a
-// bsq -> gate import cycle.
-type WatchVerifyRequest struct {
-	Workdir     string
-	PRNumber    int
-	TaskID      string
-	MergePolicy MergePolicy
-	DryRun      bool
-	Session     string
-	Getenv      func(string) string
-	Now         func() time.Time
-}
-
-// WatchVerifyReceipt carries the PR verification outcome back to Watch.
-type WatchVerifyReceipt struct {
-	PR             int
-	HeadSHA        string
-	Status         string
-	CriticVerdict  string
-	CIStatus       string
-	Bounces        int
-	Merged         bool
-	EscalationCard string
-}
-
-// DetectRepos resolves repos from args -> BSQ_REPOS (fallback AGY_REPOS) -> `gh repo view`.
-func DetectRepos(args []string) []string {
-	if len(args) > 0 {
-		return args
-	}
-	for _, key := range []string{"BSQ_REPOS", "AGY_REPOS"} {
-		if env := LookupEnv(nil, key); env != "" {
-			return strings.Fields(env)
-		}
-	}
-	if out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
-		if r := strings.TrimSpace(string(out)); r != "" {
-			return []string{r}
-		}
-	}
-	if owner, repo, err := ResolveGitHubRepo(""); err == nil {
-		return []string{owner + "/" + repo}
-	}
-	return nil
-}
-
-// DetectProjectRepos discovers repositories across all tagged FlightDeck
-// sessions in project via DiscoverFleet, merges them with any explicit repos,
-// deduplicates, and returns them sorted.
-func DetectProjectRepos(project string, explicit []string, opts FleetOptions) []string {
-	seen := make(map[string]struct{})
-	add := func(r string) {
-		if r = strings.TrimSpace(r); r != "" {
-			seen[r] = struct{}{}
-		}
-	}
-	for _, r := range explicit {
-		add(r)
-	}
-	if p := strings.TrimSpace(project); p != "" {
-		opts.Project = p
-		for _, s := range DiscoverFleet(opts).Sessions {
-			for _, r := range s.Repos {
-				add(r)
-			}
-		}
-	}
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(seen))
-	for r := range seen {
-		out = append(out, r)
-	}
-	sort.Strings(out)
-	return out
-}
 
 // DeduplicateRepoList trims and deduplicates a list of repository names while preserving order.
 func DeduplicateRepoList(repos []string) []string {
@@ -111,30 +31,33 @@ func DeduplicateRepoList(repos []string) []string {
 	return out
 }
 
-// BestLabelRank finds the lowest-rank matching label in labels using ranks and canonical maps.
-func BestLabelRank(labels []gh.IssueLabel, ranks map[string]int, canonical map[string]string, normalize func(string) string) (int, string) {
-	bestRank, bestLabel := len(ranks), ""
-	for _, l := range labels {
-		key := normalize(strings.TrimSpace(l.Name))
-		if r, ok := ranks[key]; ok && r < bestRank {
-			bestRank = r
-			bestLabel = canonical[key]
-			if r == 0 {
-				return 0, bestLabel
-			}
+// CountWorktreesAndBranches returns the current number of git worktrees and local branches in repoDir.
+func CountWorktreesAndBranches(repoDir string) (int, int, error) {
+	dir := strings.TrimSpace(repoDir)
+	if dir == "" {
+		return 0, 0, errors.New("repoDir is required")
+	}
+	wtOut, err := RunGitOutput(context.Background(), dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return 0, 0, fmt.Errorf("git worktree list --porcelain: %w", err)
+	}
+	wtCount := 0
+	for _, line := range strings.Split(wtOut, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "worktree ") {
+			wtCount++
 		}
 	}
-	return bestRank, bestLabel
-}
-
-var (
-	priorityRanks = map[string]int{"P0": 0, "P1": 1, "P2": 2}
-	priorityCanon = map[string]string{"P0": "P0", "P1": "P1", "P2": "P2"}
-)
-
-// IssuePriorityRank returns the priority sort rank (0=P0, 1=P1, 2=P2, 3=unlabelled) and canonical label.
-func IssuePriorityRank(item gh.IssueItem) (int, string) {
-	return BestLabelRank(item.Labels, priorityRanks, priorityCanon, strings.ToUpper)
+	out, err := RunGitOutput(context.Background(), dir, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	if err != nil {
+		return 0, 0, fmt.Errorf("git for-each-ref refs/heads: %w", err)
+	}
+	branchCount := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) != "" {
+			branchCount++
+		}
+	}
+	return wtCount, branchCount, nil
 }
 
 // ValidateReviewBounds checks normalised floating-layer bounds [x, y, w, h] within [0, 1].
@@ -329,7 +252,7 @@ func ResolveSelfBin(explicit string) string { return resolveSelfBin(explicit) }
 func ResolveAbsWorkdir(explicit string) string { return resolveAbsWorkdir(explicit) }
 
 // ShellSingleQuote single-quotes val safely for POSIX shells.
-func ShellSingleQuote(val string) string { return shellSingleQuote(val) }
+func ShellSingleQuote(val string) string { return "'" + strings.ReplaceAll(val, "'", `'\''`) + "'" }
 
 // SanitiseToken replaces non-alphanumeric characters (except '-' and '_') with '-'.
 func SanitiseToken(s string) string {
@@ -356,7 +279,7 @@ func WriteSessionMetaToDir(dir string, meta SessionMeta) error {
 }
 
 // EnvBSQFile is the worktree-local port-lease environment file name.
-const EnvBSQFile = envBSQFile
+const EnvBSQFile = ".env.bsq"
 
 // ReadFleetMessagesInDir reads fleet board messages for project in boardsDir.
 func ReadFleetMessagesInDir(boardsDir, project string, sinceSeq int64, toFilter string) ([]FleetBoardMessage, error) {
@@ -376,4 +299,48 @@ func WriteFleetCursor(cursorPath string, seq int64) error {
 // AppendFleetMessageInDir appends a fleet board message in boardsDir.
 func AppendFleetMessageInDir(boardsDir, project, from, to, text string) (FleetBoardMessage, error) {
 	return appendFleetMessageInDir(boardsDir, project, from, to, text)
+}
+
+// CheckStatus represents the outcome of a single diagnostic check.
+type CheckStatus string
+
+const (
+	CheckPass CheckStatus = "PASS"
+	CheckWarn CheckStatus = "WARN"
+	CheckFail CheckStatus = "FAIL"
+)
+
+// CheckResult holds the result of one diagnostic check.
+type CheckResult struct {
+	Name   string
+	Status CheckStatus
+	Detail string
+}
+
+// EnterRawStty puts f into raw terminal mode via stty and returns a restore func (or nil).
+func EnterRawStty(f *os.File) func() {
+	if f == nil {
+		return nil
+	}
+	saveCmd := exec.Command("stty", "-g")
+	saveCmd.Stdin = f
+	var saved bytes.Buffer
+	saveCmd.Stdout = &saved
+	if err := saveCmd.Run(); err != nil {
+		return nil
+	}
+	state := strings.TrimSpace(saved.String())
+	if state == "" {
+		return nil
+	}
+	rawCmd := exec.Command("stty", "-icanon", "-echo", "-isig", "min", "1", "time", "0")
+	rawCmd.Stdin = f
+	if err := rawCmd.Run(); err != nil {
+		return nil
+	}
+	return func() {
+		restCmd := exec.Command("stty", state)
+		restCmd.Stdin = f
+		_ = restCmd.Run()
+	}
 }

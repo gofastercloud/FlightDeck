@@ -18,8 +18,8 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/up.go:1-80"
-  - "internal/bsq/team.go:20-60"
+  - "internal/session/up.go:1-80"
+  - "internal/session/team.go:20-60"
   - "PR #206"
   - "PR #213"
   - "PR #215"
@@ -36,7 +36,7 @@ BorderSquirrel (`bsq`) MUST coordinate multi-agent engineering through a strict 
 1. **Two-Tier Management Hierarchy:**
    - The interactive Chief of Staff (`orchestrator` pane) translates operator intent, constraints, and deliberate exclusions into briefs without editing repository code or running test loops.
    - The persistent `cto` worker owns technical architecture, decomposes work into parallel `workspace: "share"` builders on feature branches, and delegates verification to zero-context Critics.
-2. **Codified Project Team Rosters (`internal/bsq/team.go:20-60`):**
+2. **Codified Project Team Rosters (`internal/session/team.go:20-60`):**
    - Repositories and projects declare ordered `TeamMember` entries via `BSQ_TEAM_*` configuration, specifying working directory, optional Acorn cartridge, launch mode (`always_on` or `on_demand`), model overrides, backend (`agy` or `claude`), YOLO mode, and merge policy.
    - `bsq up` defaults to launching the Pure PM host session (`BS-PM-<project>`) with `always_on` member tabs, supports idempotent restore of existing sessions, and summons individual on-demand members via `bsq up --member <name>`.
 

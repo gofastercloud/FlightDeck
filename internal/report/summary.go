@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"maps"
 	"net/http"
@@ -139,7 +140,7 @@ type SummaryDeps struct {
 	FetchOpenIssues   func(ctx context.Context, repo string) ([]SummaryIssue, error)
 	FetchClosedIssues func(ctx context.Context, repo string, limit int) ([]SummaryIssue, error)
 	FetchReleases     func(ctx context.Context, repo string, limit int) ([]SummaryRelease, error)
-	DiscoverFleet     func(opts bsq.FleetOptions) bsq.FleetReport
+	DiscoverFleet     func(opts fleet.FleetOptions) fleet.FleetReport
 	ResolveRepo       func(workdir string) (string, error)
 	Getenv            func(string) string
 	Now               func() time.Time
@@ -168,7 +169,7 @@ func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) 
 	}
 	discoverFleet := deps.DiscoverFleet
 	if discoverFleet == nil {
-		discoverFleet = bsq.DiscoverFleet
+		discoverFleet = fleet.DiscoverFleet
 	}
 	resolveRepo := deps.ResolveRepo
 	if resolveRepo == nil {
@@ -192,10 +193,10 @@ func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) 
 		InFlight: SummaryInFlight{Issues: []SummaryInFlightIssue{}, PRs: []SummaryInFlightPR{}, Sessions: []SummarySession{}},
 	}
 
-	fleetOpts := bsq.FleetOptions{LocalOnly: true}
+	fleetOpts := fleet.FleetOptions{LocalOnly: true}
 	if project != "" {
 		report.Mode = summaryModeProject
-		fleetOpts = bsq.FleetOptions{Project: project}
+		fleetOpts = fleet.FleetOptions{Project: project}
 	}
 	fleetReport := discoverFleet(fleetOpts)
 	appendFleetWarnings(&report, fleetReport)
@@ -280,7 +281,7 @@ func collectRepoSummary(
 				})
 				continue
 			}
-			_, prio := bsq.IssuePriorityRank(gh.IssueItem{Labels: issue.Labels})
+			_, prio := gh.IssuePriorityRank(gh.IssueItem{Labels: issue.Labels})
 			item := SummaryUpNextItem{
 				Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.URL,
 				Priority: prio, Milestone: msTitle, MilestoneNumber: msNum,
@@ -337,7 +338,7 @@ func resolveSummaryRepos(
 	opts SummaryOptions,
 	project, workdir string,
 	getenv func(string) string,
-	fleetReport bsq.FleetReport,
+	fleetReport fleet.FleetReport,
 	resolveRepo func(string) (string, error),
 ) ([]string, error) {
 	explicitRepo := strings.TrimSpace(opts.Repo)
@@ -382,14 +383,14 @@ func resolveSummaryRepos(
 	return []string{strings.TrimSpace(cur)}, nil
 }
 
-func appendFleetWarnings(report *SummaryReport, fleetReport bsq.FleetReport) {
+func appendFleetWarnings(report *SummaryReport, fleetReport fleet.FleetReport) {
 	for _, uh := range fleetReport.UnreachableHosts {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("rex (%s): %s", uh.Host, cmp.Or(strings.TrimSpace(uh.Error), "unreachable")))
 	}
 	report.Warnings = append(report.Warnings, fleetReport.Warnings...)
 }
 
-func collectSummarySessions(project string, repos []string, fleetReport bsq.FleetReport) []SummarySession {
+func collectSummarySessions(project string, repos []string, fleetReport fleet.FleetReport) []SummarySession {
 	repoSet := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
 		repoSet[strings.ToLower(strings.TrimSpace(r))] = struct{}{}

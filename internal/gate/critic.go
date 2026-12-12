@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -431,7 +432,7 @@ func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt stri
 	env := withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
 	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
 		isolatedHome := filepath.Join(bsq.StateRootDir(os.Getenv), "agy-critic-home")
-		if _, err := bsq.WriteAgyGeminiSettings(isolatedHome); err == nil {
+		if _, err := session.WriteAgyGeminiSettings(isolatedHome); err == nil {
 			env = withEnvOverride(env, "GEMINI_CLI_HOME", isolatedHome)
 		}
 	}
@@ -563,7 +564,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 			orgRubric = pack.CriticRubric
 		}
 	}
-	activeAcorn, err := bsq.LoadActiveAcorn(opts.Acorn, opts.Workdir, opts.OrgPackDir, opts.Getenv)
+	activeAcorn, err := session.LoadActiveAcorn(opts.Acorn, opts.Workdir, opts.OrgPackDir, opts.Getenv)
 	if err != nil {
 		return CriticRunResult{}, err
 	}
@@ -631,9 +632,9 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}
 	var acornRubric, acornPersona string
 	if activeAcorn != nil {
-		acornRubric, acornPersona = activeAcorn.CriticRubric, bsq.FormatAcornPersonaOverlay(activeAcorn, policy.RoleCritic)
+		acornRubric, acornPersona = activeAcorn.CriticRubric, session.FormatAcornPersonaOverlay(activeAcorn, policy.RoleCritic)
 	}
-	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, bsq.MergeAcornCriticRubric(orgRubric, acornRubric, customRubric))
+	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, session.MergeAcornCriticRubric(orgRubric, acornRubric, customRubric))
 	if activeSpec != nil {
 		specSection := spec.FormatCriticContract(activeSpec) + "\n"
 		if strings.Contains(prompt, "## Git Diff\n") {
@@ -823,7 +824,7 @@ func BuildCriticPromptWithRubric(contract AcceptanceContract, diffText string, a
 		b.WriteString(lspHint + "\n\n")
 	}
 	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
-		if !strings.HasPrefix(trimmedRubric, policy.OrgRubricHeading) && !strings.HasPrefix(trimmedRubric, bsq.AcornRubricHeading) {
+		if !strings.HasPrefix(trimmedRubric, policy.OrgRubricHeading) && !strings.HasPrefix(trimmedRubric, session.AcornRubricHeading) {
 			b.WriteString(policy.RepoRubricHeading + "\n")
 		}
 		b.WriteString(trimmedRubric + "\n\n")

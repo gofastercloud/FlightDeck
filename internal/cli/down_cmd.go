@@ -4,11 +4,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func downUsage(w io.Writer) {
@@ -22,13 +21,13 @@ Flags:
 }
 
 func runDownCmd(args []string, stdout, stderr io.Writer) int {
-	return runDownCmdWithRunner(args, stdout, stderr, bsq.RunDown)
+	return runDownCmdWithRunner(args, stdout, stderr, session.RunDown)
 }
 
 func runDownCmdWithRunner(
 	args []string,
 	stdout, stderr io.Writer,
-	runner func(bsq.DownOptions) (bsq.DownResult, error),
+	runner func(session.DownOptions) (session.DownResult, error),
 ) int {
 	if stdout == nil {
 		stdout = os.Stdout
@@ -37,7 +36,7 @@ func runDownCmdWithRunner(
 		stderr = os.Stderr
 	}
 	if runner == nil {
-		runner = bsq.RunDown
+		runner = session.RunDown
 	}
 
 	fs := flag.NewFlagSet("down", flag.ContinueOnError)
@@ -61,15 +60,15 @@ func runDownCmdWithRunner(
 	}
 
 	project := strings.TrimSpace(*projectFlag)
-	session := strings.TrimSpace(*sessionFlag)
-	if project != "" && session != "" {
+	sessionName := strings.TrimSpace(*sessionFlag)
+	if project != "" && sessionName != "" {
 		fmt.Fprintln(stderr, "bsq down: --project and --session are mutually exclusive")
 		return 2
 	}
 
-	res, err := runner(bsq.DownOptions{
+	res, err := runner(session.DownOptions{
 		Project: project,
-		Session: session,
+		Session: sessionName,
 		DryRun:  *dryRunFlag,
 		Force:   *forceFlag,
 		Getenv:  os.Getenv,
@@ -78,6 +77,6 @@ func runDownCmdWithRunner(
 		fmt.Fprintf(stderr, "bsq down: %v\n", err)
 		return 1
 	}
-	fmt.Fprint(stdout, bsq.RenderDownSummary(res))
+	fmt.Fprint(stdout, session.RenderDownSummary(res))
 	return 0
 }

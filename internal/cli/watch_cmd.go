@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"os"
 	"os/signal"
@@ -20,13 +21,13 @@ import (
 
 type gateWatchVerifier struct{}
 
-func (gateWatchVerifier) VerifyPR(ctx context.Context, req bsq.WatchVerifyRequest) (bsq.WatchVerifyReceipt, error) {
+func (gateWatchVerifier) VerifyPR(ctx context.Context, req fleet.WatchVerifyRequest) (fleet.WatchVerifyReceipt, error) {
 	receipt, err := gate.RunVerifyAndLand(ctx, gate.VerifyAndLandOptions{
 		Workdir: req.Workdir, PRNumber: req.PRNumber, TaskID: req.TaskID,
 		MergePolicy: req.MergePolicy, DryRun: req.DryRun, Session: req.Session,
 		Getenv: req.Getenv, Now: req.Now,
 	})
-	return bsq.WatchVerifyReceipt{
+	return fleet.WatchVerifyReceipt{
 		PR: receipt.PR, HeadSHA: receipt.HeadSHA, Status: receipt.Status, CriticVerdict: receipt.CriticVerdict,
 		CIStatus: receipt.CIStatus, Bounces: receipt.Bounces, Merged: receipt.Merged,
 		EscalationCard: receipt.EscalationCard,
@@ -92,7 +93,7 @@ func runWatchCmd(args []string, stdout, stderr io.Writer) int {
 		repos = bsq.ParseRepoList(*reposFlag)
 	}
 
-	watcher, err := bsq.NewWatcher(bsq.WatchOptions{
+	watcher, err := fleet.NewWatcher(fleet.WatchOptions{
 		Workdir:        strings.TrimSpace(*workdirFlag),
 		Repos:          repos,
 		Interval:       *intervalFlag,

@@ -23,6 +23,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func generateTestRSAKeyPair(t *testing.T) (*rsa.PrivateKey, []byte, []byte) {
@@ -385,7 +387,7 @@ func TestResolveGHAppConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		getenv := func(k string) string {
-			if k == EnvGHAppConfigDir {
+			if k == bsq.EnvGHAppConfigDir {
 				return cfgDir
 			}
 			return ""
@@ -411,9 +413,9 @@ func TestResolveGHAppConfig(t *testing.T) {
 		cfgDir := t.TempDir()
 		_, _, err := ResolveGHAppConfig("", func(k string) string {
 			switch k {
-			case EnvGHAppConfigDir:
+			case bsq.EnvGHAppConfigDir:
 				return cfgDir
-			case EnvGHAppID:
+			case bsq.EnvGHAppID:
 				return "123"
 			default:
 				return ""

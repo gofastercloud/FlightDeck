@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"sort"
 	"strconv"
@@ -21,24 +22,24 @@ type FleetRetroRunner interface {
 	CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error)
 }
 
-type remoteRetroRunner struct{ client *bsq.RexRemoteClient }
+type remoteRetroRunner struct{ client *fleet.RexRemoteClient }
 
 func (r *remoteRetroRunner) CollectRemoteRetro(host, session, workdir, backend string, last int) (RetroReport, error) {
 	return collectRemoteRetroWithClient(r.client, host, session, workdir, backend, last)
 }
 
-func collectRemoteRetroWithClient(client *bsq.RexRemoteClient, host, session, workdir, backend string, last int) (RetroReport, error) {
+func collectRemoteRetroWithClient(client *fleet.RexRemoteClient, host, session, workdir, backend string, last int) (RetroReport, error) {
 	if last <= 0 {
 		last = int(bsq.ResolveInt64Config(0, workdir, bsq.EnvRetroLast, bsq.DefaultRetroLast, nil))
 	}
 	if client == nil {
-		client = bsq.NewRexRemoteClient(bsq.RexRemoteOptions{Config: bsq.ResolveRexRemoteConfig(workdir, bsq.RexRemoteConfig{}, nil)})
+		client = fleet.NewRexRemoteClient(fleet.RexRemoteOptions{Config: fleet.ResolveRexRemoteConfig(workdir, fleet.RexRemoteConfig{}, nil)})
 	}
-	res, err := client.Run(context.Background(), host, bsq.RemoteRunRequest{
+	res, err := client.Run(context.Background(), host, fleet.RemoteRunRequest{
 		Session: session, Command: buildRemoteRetroCommand(workdir, backend, last, true),
 	})
 	if err != nil && isUnsupportedJSONLFlagError(err) {
-		res, err = client.Run(context.Background(), host, bsq.RemoteRunRequest{
+		res, err = client.Run(context.Background(), host, fleet.RemoteRunRequest{
 			Session: session, Command: buildRemoteRetroCommand(workdir, backend, last, false),
 		})
 	}
@@ -70,7 +71,7 @@ func buildRemoteRetroCommand(workdir, backend string, last int, jsonl bool) stri
 }
 
 func isUnsupportedJSONLFlagError(err error) bool {
-	var cmdErr *bsq.RemoteCommandError
+	var cmdErr *fleet.RemoteCommandError
 	if !errors.As(err, &cmdErr) {
 		return false
 	}
@@ -182,9 +183,9 @@ type FleetRetroOptions struct {
 	Project      string
 	Last         int
 	LocalOnly    bool
-	Runner       bsq.FleetRunner
+	Runner       fleet.FleetRunner
 	RetroRunner  FleetRetroRunner
-	RemoteClient *bsq.RexRemoteClient
+	RemoteClient *fleet.RexRemoteClient
 	StateDir     string
 	BrainDir     string
 	ClaudeDir    string
@@ -233,13 +234,13 @@ type FleetRetroRollup struct {
 
 // FleetRetroReport is the cross-project retro payload for `flightdeck fleet retro`.
 type FleetRetroReport struct {
-	Project          string                `json:"project"`
-	GeneratedAt      time.Time             `json:"generated_at"`
-	Last             int                   `json:"last"`
-	Sessions         []FleetRetroSession   `json:"sessions"`
-	Board            FleetBoardTelemetry   `json:"board"`
-	Rollup           FleetRetroRollup      `json:"rollup"`
-	UnreachableHosts []bsq.UnreachableHost `json:"unreachable_hosts,omitempty"`
+	Project          string                  `json:"project"`
+	GeneratedAt      time.Time               `json:"generated_at"`
+	Last             int                     `json:"last"`
+	Sessions         []FleetRetroSession     `json:"sessions"`
+	Board            FleetBoardTelemetry     `json:"board"`
+	Rollup           FleetRetroRollup        `json:"rollup"`
+	UnreachableHosts []fleet.UnreachableHost `json:"unreachable_hosts,omitempty"`
 }
 
 // CollectFleetRetro discovers all sessions in opts.Project across local and
@@ -271,7 +272,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	}
 	brainDir := bsq.FirstNonEmpty(opts.BrainDir, telemetry.DefaultBrainDir())
 	claudeDir := bsq.FirstNonEmpty(opts.ClaudeDir, telemetry.DefaultClaudeDir())
-	fleetReport := bsq.DiscoverFleet(bsq.FleetOptions{
+	fleetReport := fleet.DiscoverFleet(fleet.FleetOptions{
 		Project: project, LocalOnly: opts.LocalOnly, Runner: runner,
 		StateDir: opts.StateDir, BrainDir: brainDir, ClaudeDir: claudeDir,
 	})
@@ -339,7 +340,7 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 	return report, nil
 }
 
-func collectPMRoleFlags(fs bsq.FleetSession, brainDir string, last int, retroRunner FleetRetroRunner) []string {
+func collectPMRoleFlags(fs fleet.FleetSession, brainDir string, last int, retroRunner FleetRetroRunner) []string {
 	if fs.TotalWorkers > 0 || fs.ActiveWorkers > 0 {
 		return []string{"pm-spawned-workers"}
 	}
@@ -363,7 +364,7 @@ func collectPMRoleFlags(fs bsq.FleetSession, brainDir string, last int, retroRun
 	return nil
 }
 
-func collectSessionSwarms(fs bsq.FleetSession, brainDir, claudeDir string, last int, retroRunner FleetRetroRunner) ([]RetroSwarm, error) {
+func collectSessionSwarms(fs fleet.FleetSession, brainDir, claudeDir string, last int, retroRunner FleetRetroRunner) ([]RetroSwarm, error) {
 	if fs.Host != "local" {
 		remote, err := retroRunner.CollectRemoteRetro(fs.Host, fs.Session, fs.Workspace, fs.Backend, last)
 		return remote.Swarms, err

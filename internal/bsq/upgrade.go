@@ -401,13 +401,11 @@ func RunUpgrade(opts UpgradeOptions) error {
 		return fmt.Errorf("install upgraded binary to %s: %w", targetBinPath, err)
 	}
 
-	backend := resolveUpgradeBackend(opts.Backend, getenv, opts.LookPath)
-	installFn := opts.InstallBackend
-	if installFn == nil {
-		installFn = RunInstallBackend
-	}
-	if err := installFn(targetBinPath, backend); err != nil {
-		return fmt.Errorf("binary upgraded to %s, but post-upgrade install failed: %w", release.TagName, err)
+	if opts.InstallBackend != nil {
+		backend := resolveUpgradeBackend(opts.Backend, getenv, opts.LookPath)
+		if err := opts.InstallBackend(targetBinPath, backend); err != nil {
+			return fmt.Errorf("binary upgraded to %s, but post-upgrade install failed: %w", release.TagName, err)
+		}
 	}
 
 	reloadRex := opts.ReloadRex
@@ -422,7 +420,8 @@ func RunUpgrade(opts UpgradeOptions) error {
 	return nil
 }
 
-func ensureSiblingSymlink(dir, linkName, target string) error {
+// EnsureSiblingSymlink ensures linkName in dir points to target.
+func EnsureSiblingSymlink(dir, linkName, target string) error {
 	linkPath := filepath.Join(dir, linkName)
 	tmpLink := filepath.Join(dir, fmt.Sprintf(".%s-symlink-%d", linkName, os.Getpid()))
 	_ = os.Remove(tmpLink)
@@ -447,13 +446,13 @@ func resolveUpgradeBackend(explicit Backend, getenv func(string) string, lookPat
 			return b
 		}
 	}
-	b, err := ResolveUpBackend(BackendDetectOptions{
-		Getenv:   getenv,
-		LookPath: lookPath,
-		IsTTY:    func() bool { return false },
-	})
-	if err == nil {
-		return b
+	if lookPath != nil {
+		if _, err := lookPath("agy"); err == nil {
+			return BackendAgy
+		}
+		if _, err := lookPath("claude"); err == nil {
+			return BackendClaude
+		}
 	}
 	return BackendAgy
 }

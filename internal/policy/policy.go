@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 // ActionKind classifies a normalised tool invocation across agy and claude backends.
@@ -121,7 +123,7 @@ func firstStringArg(args map[string]any, keys ...string) string {
 // and loopback-only rules strictly in-process with zero child processes.
 func EvaluatePolicy(req PolicyRequest) PolicyDecision {
 	if req.FailClosed {
-		return denyDecision(firstNonEmpty(req.DenyReason, "worktree grant verification failed (fail closed)"))
+		return denyDecision(bsq.FirstNonEmpty(req.DenyReason, "worktree grant verification failed (fail closed)"))
 	}
 	if strings.TrimSpace(req.Role) == "" {
 		return allowDecision()
@@ -201,7 +203,7 @@ func evalSwarmSpawn(req PolicyRequest, act ToolAction) PolicyDecision {
 	case RolePM, RoleCritic, RoleBuilder:
 		return denyDecision(fmt.Sprintf("role %q is not permitted to spawn swarm workers", req.Role))
 	case RoleCoS:
-		if isCTOName(name) {
+		if bsq.IsCTOName(name) {
 			return allowDecision()
 		}
 		return denyDecision(fmt.Sprintf("role %q may only spawn cto or cto-<n> (got %q)", req.Role, name))
@@ -433,7 +435,7 @@ func checkCTOShell(cmd ShellCommand, mergePolicy string) error {
 			}
 		}
 	}
-	if isGHPRMerge(cmd.Args) && mergePolicy == MergePolicyHumanApproval {
+	if isGHPRMerge(cmd.Args) && mergePolicy == string(bsq.MergePolicyHumanApproval) {
 		return fmt.Errorf("cto cannot run gh pr merge when BSQ_MERGE_POLICY=human-approval")
 	}
 	return nil

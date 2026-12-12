@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 type fleetRolloutDeps struct {
-	runRollout func(context.Context, bsq.FleetRolloutOptions) (bsq.FleetRolloutResult, error)
+	runRollout func(context.Context, fleet.FleetRolloutOptions) (fleet.FleetRolloutResult, error)
 	isTTY      func(io.Reader) bool
 	getenv     func(string) string
 }
@@ -30,7 +31,7 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		stderr = os.Stderr
 	}
 	if deps.runRollout == nil {
-		deps.runRollout = bsq.RunFleetRollout
+		deps.runRollout = fleet.RunFleetRollout
 	}
 	if deps.isTTY == nil {
 		deps.isTTY = defaultIsTTY
@@ -44,7 +45,7 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 	targetFlag := fs.String("target", "latest", "target bsq version/tag (e.g. latest, v1.3.0, or local)")
 	projectsFlag := fs.String("projects", "", "comma-separated project filter or 'all' (default: all active)")
 	remoteFlag := fs.String("remote", "", "comma-separated remote Rex host(s)")
-	timeoutFlag := fs.Duration("timeout", bsq.DefaultRolloutTimeout, "straight-edge wait timeout for active builders")
+	timeoutFlag := fs.Duration("timeout", fleet.DefaultRolloutTimeout, "straight-edge wait timeout for active builders")
 	dryRun := fs.Bool("dry-run", false, "print deterministic rollout plan without mutating sessions or binaries")
 	yes := fs.Bool("yes", false, "confirm rollout without interactive prompt")
 	jsonOut := fs.Bool("json", false, "output FleetRolloutResult as JSON")
@@ -72,10 +73,10 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 	}
 
-	opts := bsq.FleetRolloutOptions{
+	opts := fleet.FleetRolloutOptions{
 		Target:   strings.TrimSpace(*targetFlag),
-		Projects: bsq.ParseCSVList(*projectsFlag),
-		Remotes:  bsq.ParseCSVList(*remoteFlag),
+		Projects: fleet.ParseCSVList(*projectsFlag),
+		Remotes:  fleet.ParseCSVList(*remoteFlag),
 		Timeout:  *timeoutFlag,
 		DryRun:   *dryRun,
 		Yes:      *yes,
@@ -83,6 +84,26 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		Workdir:  ".",
 		Out:      stdout,
 		ErrOut:   stderr,
+		Deps: &fleet.FleetRolloutDeps{
+			LocalDownProject: func(project string) error {
+				_, err := session.RunDown(session.DownOptions{Project: project})
+				return err
+			},
+			LocalUpProject: func(project, workspace string, repos []string) error {
+				return session.RunUp(session.UpOptions{
+					Project: project,
+					Workdir: workspace,
+					Repos:   repos,
+				})
+			},
+			InstallBackend: session.RunInstallBackend,
+			RunDoctorLocal: func() []bsq.CheckResult {
+				return session.RunDoctor(session.DoctorOptions{Workdir: "."})
+			},
+			RunDoctorRemote: func(host string) []bsq.CheckResult {
+				return session.RunRemoteDoctor(session.RemoteDoctorOptions{Host: host})
+			},
+		},
 	}
 
 	res, err := deps.runRollout(context.Background(), opts)
@@ -94,7 +115,7 @@ func runFleetRolloutCmd(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		fmt.Fprintln(stdout, string(data))
 	} else if !*dryRun {
-		fmt.Fprint(stdout, bsq.RenderFleetRolloutSummary(res))
+		fmt.Fprint(stdout, fleet.RenderFleetRolloutSummary(res))
 	}
 
 	if err != nil {

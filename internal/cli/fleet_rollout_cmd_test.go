@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"io"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 func TestRunFleetRolloutCmd_MissingYesNonTTYGuard(t *testing.T) {
@@ -22,9 +21,9 @@ func TestRunFleetRolloutCmd_MissingYesNonTTYGuard(t *testing.T) {
 		&stderr,
 		fleetRolloutDeps{
 			isTTY: func(io.Reader) bool { return false },
-			runRollout: func(context.Context, bsq.FleetRolloutOptions) (bsq.FleetRolloutResult, error) {
+			runRollout: func(context.Context, fleet.FleetRolloutOptions) (fleet.FleetRolloutResult, error) {
 				called = true
-				return bsq.FleetRolloutResult{}, nil
+				return fleet.FleetRolloutResult{}, nil
 			},
 		},
 	)
@@ -40,7 +39,7 @@ func TestRunFleetRolloutCmd_MissingYesNonTTYGuard(t *testing.T) {
 }
 
 func TestRunFleetRolloutCmd_DryRunFlagPassesThrough(t *testing.T) {
-	var gotOpts bsq.FleetRolloutOptions
+	var gotOpts fleet.FleetRolloutOptions
 	var stdout, stderr bytes.Buffer
 	code := runFleetRolloutCmd(
 		[]string{"--dry-run", "--target", "v1.3.0", "--projects", "proj-alpha,proj-beta", "--remote", "remote-a,remote-b"},
@@ -49,9 +48,9 @@ func TestRunFleetRolloutCmd_DryRunFlagPassesThrough(t *testing.T) {
 		&stderr,
 		fleetRolloutDeps{
 			isTTY: func(io.Reader) bool { return false },
-			runRollout: func(_ context.Context, opts bsq.FleetRolloutOptions) (bsq.FleetRolloutResult, error) {
+			runRollout: func(_ context.Context, opts fleet.FleetRolloutOptions) (fleet.FleetRolloutResult, error) {
 				gotOpts = opts
-				return bsq.FleetRolloutResult{Target: opts.Target, DryRun: true}, nil
+				return fleet.FleetRolloutResult{Target: opts.Target, DryRun: true}, nil
 			},
 		},
 	)
@@ -70,7 +69,7 @@ func TestRunFleetRolloutCmd_DryRunFlagPassesThrough(t *testing.T) {
 }
 
 func TestRunFleetRolloutCmd_YesAndJSONOutput(t *testing.T) {
-	var gotOpts bsq.FleetRolloutOptions
+	var gotOpts fleet.FleetRolloutOptions
 	var stdout, stderr bytes.Buffer
 	code := runFleetRolloutCmd(
 		[]string{"--yes", "--json", "--timeout", "2m", "--target", "local"},
@@ -79,9 +78,9 @@ func TestRunFleetRolloutCmd_YesAndJSONOutput(t *testing.T) {
 		&stderr,
 		fleetRolloutDeps{
 			isTTY: func(io.Reader) bool { return false },
-			runRollout: func(_ context.Context, opts bsq.FleetRolloutOptions) (bsq.FleetRolloutResult, error) {
+			runRollout: func(_ context.Context, opts fleet.FleetRolloutOptions) (fleet.FleetRolloutResult, error) {
 				gotOpts = opts
-				return bsq.FleetRolloutResult{
+				return fleet.FleetRolloutResult{
 					Target:       opts.Target,
 					Timeout:      opts.Timeout,
 					LocalVersion: "v1.3.0",
@@ -95,7 +94,7 @@ func TestRunFleetRolloutCmd_YesAndJSONOutput(t *testing.T) {
 	if gotOpts.Timeout != 2*time.Minute || !gotOpts.Yes || !gotOpts.JSON {
 		t.Fatalf("unexpected opts: %+v", gotOpts)
 	}
-	var decoded bsq.FleetRolloutResult
+	var decoded fleet.FleetRolloutResult
 	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
 		t.Fatalf("invalid JSON output: %v\n%s", err, stdout.String())
 	}

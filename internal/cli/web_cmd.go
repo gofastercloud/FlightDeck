@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"net"
 	"net/http"
@@ -332,7 +334,7 @@ func buildWebServeServer(cfg bsq.WebConfig, project string, deps webRuntimeDeps,
 		},
 		Resolver: workspaceResolver,
 		Remote: web.RexRemoteAdapter{
-			Client: bsq.NewRexRemoteClient(bsq.RexRemoteOptions{}),
+			Client: fleet.NewRexRemoteClient(fleet.RexRemoteOptions{}),
 		},
 	}
 	chatBridge := web.NewChatBridge(
@@ -462,7 +464,7 @@ func runWebStatus(args []string, stdout, stderr io.Writer, deps webRuntimeDeps) 
 	if _, p, splitErr := net.SplitHostPort(cfg.ListenAddr); splitErr == nil && p != "" {
 		port = p
 	}
-	funnelRes := bsq.CheckTailscaleFunnel(port, false, deps.LookPath, func(name string, args ...string) ([]byte, error) {
+	funnelRes := session.CheckTailscaleFunnel(port, false, deps.LookPath, func(name string, args ...string) ([]byte, error) {
 		return runner.Run(context.Background(), nil, name, args...)
 	})
 

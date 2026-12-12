@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"net/http"
 	"os/exec"
 	"sort"
@@ -167,14 +168,14 @@ func sortChatMessages(msgs []ChatMessage) {
 	})
 }
 
-// DefaultChatSender routes outbound messages to bsq.FleetSend when a
+// DefaultChatSender routes outbound messages to fleet.FleetSend when a
 // project is specified, or directly to a Rex block via `rex send` + `rex send-key`.
 type DefaultChatSender struct{}
 
 // Send implements ChatSender.
 func (DefaultChatSender) Send(ctx context.Context, host, session string, req ChatSendRequest) error {
 	if strings.TrimSpace(req.Project) != "" && strings.TrimSpace(req.TargetBlock) == "" {
-		return bsq.FleetSend(bsq.FleetSendOptions{
+		return fleet.FleetSend(fleet.FleetSendOptions{
 			Project: req.Project,
 			Host:    host,
 			Session: session,

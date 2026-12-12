@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"io"
 	"os"
 	"os/exec"
@@ -64,8 +66,8 @@ type hookDeps struct {
 	now                   func() time.Time
 	approvalIPC           *policy.ApprovalIPCStore
 	approvalTimeout       time.Duration
-	detectProjectRepos    func(project string, explicit []string, opts bsq.FleetOptions) []string
-	repoVisibilityFetcher bsq.RepoVisibilityFetcher
+	detectProjectRepos    func(project string, explicit []string, opts fleet.FleetOptions) []string
+	repoVisibilityFetcher session.RepoVisibilityFetcher
 }
 
 type pmReportHookState struct {
@@ -376,7 +378,7 @@ func latestReadPMDispatch(msgs []bsq.FleetBoardMessage, cursor int64, session st
 		if strings.EqualFold(m.From, session) {
 			continue
 		}
-		if !bsq.IsDispatchMessage(m.Text) {
+		if !fleet.IsDispatchMessage(m.Text) {
 			continue
 		}
 		if !found || m.Seq > latest.Seq {
@@ -477,7 +479,7 @@ func readUnreadFleetHookMessagesWithDeps(env func(string) string, deps hookDeps)
 		msgs = fresh
 	}
 
-	return msgs, bsq.FormatFleetUnreadHookMessage(project, msgs)
+	return msgs, fleet.FormatFleetUnreadHookMessage(project, msgs)
 }
 
 // NextCTORosterName returns the next sequential CTO roster name (e.g. "cto" -> "cto-2",
@@ -505,7 +507,7 @@ func effectiveAgentContextTokens(a dash.AgentSummary) int64 {
 func latestIncomingDispatchSeq(msgs []bsq.FleetBoardMessage, session string) int64 {
 	var maxSeq int64
 	for _, m := range msgs {
-		if strings.EqualFold(m.From, session) || !bsq.IsDispatchMessage(m.Text) {
+		if strings.EqualFold(m.From, session) || !fleet.IsDispatchMessage(m.Text) {
 			continue
 		}
 		if m.Seq > maxSeq {
@@ -857,7 +859,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 		var activeAcorn *acorn.Acorn
 		if acornName := bsq.ResolveAcorn("", workdir, env); acornName != "" {
 			var acornErr error
-			activeAcorn, acornErr = bsq.LoadActiveAcorn(acornName, workdir, "", env)
+			activeAcorn, acornErr = session.LoadActiveAcorn(acornName, workdir, "", env)
 			if acornErr != nil {
 				res.FailClosed = true
 				if res.DenyReason == "" {
@@ -882,7 +884,7 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 			XDGStateHome:      strings.TrimSpace(env("XDG_STATE_HOME")),
 			OrgForbiddenGlobs: orgForbiddenGlobs,
 		}
-		bsq.ApplyAcornGrantDefaults(&req, activeAcorn)
+		session.ApplyAcornGrantDefaults(&req, activeAcorn)
 		dec = policy.EvaluatePolicy(req)
 	}
 
@@ -1119,7 +1121,7 @@ func writeClaudeEnvFile(envFilePath string, vars map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(envFilePath), 0o755); err != nil {
 		return err
 	}
-	content := bsq.FormatClaudeEnvExports(vars)
+	content := session.FormatClaudeEnvExports(vars)
 	f, err := os.OpenFile(envFilePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -1280,10 +1282,10 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 
 	var acornOverlay string
 	if acornName := bsq.ResolveAcorn("", workdir, env); acornName != "" {
-		if ac, acErr := bsq.LoadActiveAcorn(acornName, workdir, "", env); acErr != nil {
+		if ac, acErr := session.LoadActiveAcorn(acornName, workdir, "", env); acErr != nil {
 			acornOverlay = fmt.Sprintf("Warning: Acorn cartridge %q load failed: %v", acornName, acErr)
 		} else {
-			acornOverlay = bsq.FormatAcornPersonaOverlay(ac, effectiveRole)
+			acornOverlay = session.FormatAcornPersonaOverlay(ac, effectiveRole)
 		}
 	}
 	lspHint := ""
@@ -1490,9 +1492,9 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 		canonicalWt = abs
 	}
 
-	session := bsq.ResolveSessionEnv(env)
-	leaseOpts := bsq.PortLeaseOptions{
-		Session:      session,
+	sessName := bsq.ResolveSessionEnv(env)
+	leaseOpts := session.PortLeaseOptions{
+		Session:      sessName,
 		WorktreePath: canonicalWt,
 		PID:          os.Getpid(),
 		Getenv:       env,
@@ -1503,19 +1505,19 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 	if runID := bsq.LookupEnv(env, "BSQ_RUN_ID"); runID != "" {
 		envMap["BSQ_RUN_ID"] = runID
 	}
-	if lease, err := bsq.AcquirePortLease(leaseOpts); err == nil {
-		for k, v := range bsq.PortLeaseEnvMap(lease, leaseOpts.ResolvedScratchRoot()) {
+	if lease, err := session.AcquirePortLease(leaseOpts); err == nil {
+		for k, v := range session.PortLeaseEnvMap(lease, leaseOpts.ResolvedScratchRoot()) {
 			envMap[k] = v
 		}
 	}
-	_, _ = bsq.WriteWorktreeEnvFile(canonicalWt, envMap)
+	_, _ = session.WriteWorktreeEnvFile(canonicalWt, envMap)
 
 	if key, err := os.ReadFile(policy.ResolveGrantKeyPath("", workdir, env)); err == nil && len(key) > 0 {
 		now := deps.clock().UTC()
 		_, _ = policy.WriteWorktreeGrant(canonicalWt, policy.WorktreeGrant{
 			Version:      policy.WorktreeGrantVersion,
 			RunID:        bsq.FirstNonEmpty(envMap["BSQ_RUN_ID"], wtName),
-			Session:      bsq.FirstNonEmpty(session, "bsq"),
+			Session:      bsq.FirstNonEmpty(sessName, "bsq"),
 			Role:         policy.RoleBuilder,
 			TaskID:       wtName,
 			AgentID:      bsq.FirstNonEmpty(p.AgentID, wtName),
@@ -1526,7 +1528,7 @@ func runWorktreeCreateHookWithDeps(p hookPayload, out io.Writer, env func(string
 		}, key)
 	}
 
-	appendHookLedgerEventBestEffort(workdir, ledger.EventWorktreeCreated, session, wtName, map[string]string{
+	appendHookLedgerEventBestEffort(workdir, ledger.EventWorktreeCreated, sessName, wtName, map[string]string{
 		"worktree_path": canonicalWt,
 		"name":          wtName,
 	})
@@ -1549,15 +1551,15 @@ func runWorktreeRemoveHookWithDeps(p hookPayload, out io.Writer, env func(string
 			wtPath = resolved
 		}
 		wtPath = filepath.Clean(wtPath)
-		opts := bsq.PortLeaseOptions{Getenv: env}
-		if leases, err := bsq.ListPortLeases(opts); err == nil {
+		opts := session.PortLeaseOptions{Getenv: env}
+		if leases, err := session.ListPortLeases(opts); err == nil {
 			for _, l := range leases {
 				lp := l.WorktreePath
 				if resolved, err := filepath.EvalSymlinks(lp); err == nil {
 					lp = resolved
 				}
 				if filepath.Clean(lp) == wtPath {
-					_, _ = bsq.ReapAndReleaseLease(opts, l, nil)
+					_, _ = session.ReapAndReleaseLease(opts, l, nil)
 					break
 				}
 			}
@@ -1754,18 +1756,18 @@ func pmMixedVisibilityHookWarning(project string, env func(string) string, deps 
 	configured := bsq.ReadConfiguredRepos(workdir, env)
 	detect := deps.detectProjectRepos
 	if detect == nil {
-		detect = bsq.DetectProjectRepos
+		detect = fleet.DetectProjectRepos
 	}
-	repos := detect(project, configured, bsq.FleetOptions{})
+	repos := detect(project, configured, fleet.FleetOptions{})
 	if len(repos) < 2 {
 		return ""
 	}
 	fetcher := deps.repoVisibilityFetcher
 	if fetcher == nil {
-		fetcher = bsq.DefaultRepoVisibilityFetcher(workdir)
+		fetcher = session.DefaultRepoVisibilityFetcher(workdir)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	report := bsq.CheckMixedRepoVisibility(ctx, repos, fetcher)
-	return bsq.FormatMixedVisibilityWarning(project, report)
+	report := session.CheckMixedRepoVisibility(ctx, repos, fetcher)
+	return session.FormatMixedVisibilityWarning(project, report)
 }
