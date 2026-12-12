@@ -10,6 +10,7 @@ import (
 )
 
 func TestPolicyNormaliseToolCallDualAdapter(t *testing.T) {
+	t.Parallel()
 	if a := NormaliseToolCall("read_file", map[string]any{"Path": "/a/b.go"}); a.Kind != ActionFileRead || a.Path != "/a/b.go" {
 		t.Fatalf("agy read_file = %+v", a)
 	}
@@ -40,6 +41,7 @@ func TestPolicyNormaliseToolCallDualAdapter(t *testing.T) {
 }
 
 func TestPolicyCredentialDenylistAllRolesAndEnvFlightdeckException(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root, err := canonicaliseExistingPath(tmp)
 	if err != nil {
@@ -122,6 +124,7 @@ func TestPolicyCredentialDenylistAllRolesAndEnvFlightdeckException(t *testing.T)
 }
 
 func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	root, err := canonicaliseExistingPath(tmp)
 	if err != nil {
@@ -245,6 +248,7 @@ func TestPolicyBuilderPathSymlinkAndProtectedControlPlane(t *testing.T) {
 }
 
 func TestPolicyWildcardBindEnforcement(t *testing.T) {
+	t.Parallel()
 	wt := t.TempDir()
 	grant := &WorktreeGrant{
 		Version:      WorktreeGrantVersion,
@@ -293,6 +297,7 @@ func TestPolicyWildcardBindEnforcement(t *testing.T) {
 }
 
 func TestPolicyRoleMatrixPMCoSCriticCTO(t *testing.T) {
+	t.Parallel()
 	wt := t.TempDir()
 
 	// PM: read-only, no repo writes, no tests, no swarm spawn.
@@ -351,6 +356,7 @@ func TestPolicyRoleMatrixPMCoSCriticCTO(t *testing.T) {
 }
 
 func TestPolicyDualAdapterOutputFormatters(t *testing.T) {
+	t.Parallel()
 	if got := string(FormatAgyPreToolUseOutput(allowDecision())); got != "{}\n" {
 		t.Fatalf("agy allow = %q, want {}\n", got)
 	}
@@ -441,6 +447,7 @@ func BenchmarkEvaluatePolicy(b *testing.B) {
 }
 
 func TestPolicyPM_IssuesLabelsMilestonesAndHardDenies(t *testing.T) {
+	t.Parallel()
 	wt := t.TempDir()
 
 	allowedShell := []string{
@@ -555,6 +562,7 @@ func TestPolicyPM_IssuesLabelsMilestonesAndHardDenies(t *testing.T) {
 }
 
 func TestPolicyBSQBinaryAndSensitivePaths(t *testing.T) {
+	t.Parallel()
 	wt := t.TempDir()
 	xdg := filepath.Join(wt, "xdg")
 
@@ -597,6 +605,7 @@ func TestPolicyBSQBinaryAndSensitivePaths(t *testing.T) {
 }
 
 func TestEvaluatePolicy_OrgForbiddenGlobsCannotBeBypassed(t *testing.T) {
+	t.Parallel()
 	wt := t.TempDir()
 	grant := &WorktreeGrant{
 		Role:         RoleBuilder,

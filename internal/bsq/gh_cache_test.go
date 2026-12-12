@@ -11,6 +11,7 @@ import (
 )
 
 func TestGHCache_EntryRoundTripAndTTL(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	cache := NewGHCache(GHCacheOptions{
 		Dir: t.TempDir(),
@@ -50,6 +51,7 @@ func TestGHCache_EntryRoundTripAndTTL(t *testing.T) {
 }
 
 func TestGHCache_CorruptFilesResilience(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cache := NewGHCache(GHCacheOptions{Dir: dir})
 	const url = "https://api.github.com/repos/org/repo/issues"
@@ -78,6 +80,7 @@ func TestGHCache_CorruptFilesResilience(t *testing.T) {
 }
 
 func TestGHCache_RateLimitParsingAndCurrentStatus(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	resetAt := now.Add(25 * time.Minute)
 	dir := t.TempDir()
@@ -141,6 +144,7 @@ func TestGHCache_RateLimitParsingAndCurrentStatus(t *testing.T) {
 }
 
 func TestFormatRateLimitStatus(t *testing.T) {
+	t.Parallel()
 	if got := FormatRateLimitStatus(time.Time{}); got != "rate-limited" {
 		t.Fatalf("FormatRateLimitStatus(zero) = %q", got)
 	}
@@ -155,6 +159,7 @@ func TestFormatRateLimitStatus(t *testing.T) {
 }
 
 func TestJitteredInterval(t *testing.T) {
+	t.Parallel()
 	if got := JitteredInterval(0, 0.15); got != 0 {
 		t.Fatalf("JitteredInterval(0) = %v, want 0", got)
 	}
@@ -191,6 +196,7 @@ func strconvFormatInt(v int64) string {
 }
 
 func TestFleetRenderRateLimitBanner(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
 	reset := time.Date(2026, 12, 11, 15, 30, 0, 0, time.Local)
 	report := FleetReport{

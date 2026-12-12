@@ -30,7 +30,7 @@ inferred: true
 confidence: high
 evidence:
   - "internal/bsq/gh_app.go:282-327"
-  - "internal/bsq/gh_app.go:536-560"
+  - "internal/bsq/gh_app.go:417-440"
   - "internal/bsq/gh_exec.go:89-131"
   - "internal/bsq/gh_exec.go:221-283"
   - "internal/bsq/gh_cache.go:205-215"
@@ -48,7 +48,7 @@ Long-lived personal access tokens (PATs) exported into agent environments grant 
 
 Standardise GitHub authentication and REST caching on short-lived, least-privilege App tokens and private local cache storage:
 
-1. **Strict host key hygiene:** `ResolveGHAppConfig` and `loadSecureGHAppEnvFile` (`internal/bsq/gh_app.go:536-560`) enforce `0o600` file permissions on both `github-app.env` and the RSA `.pem` private key, keeping the key strictly outside agent worktrees.
+1. **Strict host key hygiene:** `ResolveGHAppConfig` and `loadSecureGHAppEnvFile` (`internal/bsq/gh_app.go:417-440`) enforce `0o600` file permissions on both `github-app.env` and the RSA `.pem` private key, keeping the key strictly outside agent worktrees.
 2. **Role- and repo-scoped tokens:** `GHAppTokenSource` (`internal/bsq/gh_app.go:282-327`) mints short-lived installation tokens scoped to the caller's role and target repository. `GHCommandEnv` (`internal/bsq/gh_exec.go:89-131`) injects `GH_TOKEN` (stripping conflicting `GITHUB_TOKEN`) for `bsq gh`, while `RunGitCredential` (`internal/bsq/gh_exec.go:221-283`) serves only `https` requests for `github.com`, rejects CR/LF injection in inputs and tokens, and treats `store`/`erase` as no-ops so tokens are never persisted to disk.
 3. **Private ETag cache with zero token leakage:** `GHCache.PutEntry` (`internal/bsq/gh_cache.go:205-215`) and `UpdateRateLimitFromResponse` (`internal/bsq/gh_cache.go:249-310`) create cache directories with `0o700` and write JSON entries atomically with `0o600` permissions, storing only response bodies, ETags, and rate-limit metadata — never authorisation headers or tokens.
 

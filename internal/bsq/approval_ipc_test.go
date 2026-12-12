@@ -13,6 +13,7 @@ import (
 )
 
 func TestApprovalIPCStore_LifecycleIdempotencyAndLedger(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	ledgerStore, _, err := ledger.Open(ledger.Options{
 		Dir:   filepath.Join(tmp, "ledger"),
@@ -146,6 +147,7 @@ func TestApprovalIPCStore_LifecycleIdempotencyAndLedger(t *testing.T) {
 }
 
 func TestApprovalIPCStore_ExpiryAndTimeout(t *testing.T) {
+	t.Parallel()
 	store, err := NewApprovalIPCStore(t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)

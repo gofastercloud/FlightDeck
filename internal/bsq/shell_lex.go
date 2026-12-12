@@ -769,30 +769,49 @@ func scanTextForSubshells(text string, out *[]ShellProgram, depth int) error {
 	return nil
 }
 
+func skipArgFlags(args []string, start int, valueFlags []string, boolFlags []string, stopOnNonFlag, allowEnvAssign bool) int {
+	j := start
+	for j < len(args) {
+		a := args[j]
+		if a == "--" {
+			return j + 1
+		}
+		if allowEnvAssign && isEnvAssign(a) {
+			j++
+			continue
+		}
+		if slicesContains(valueFlags, a) && j+1 < len(args) {
+			j += 2
+			continue
+		}
+		if slicesContains(boolFlags, a) {
+			j++
+			continue
+		}
+		if stopOnNonFlag || !strings.HasPrefix(a, "-") {
+			break
+		}
+		j++
+	}
+	return j
+}
+
+func slicesContains(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
 func inspectNestedInterpreter(cmd *ShellCommand, depth int) {
 	if len(cmd.Args) == 0 {
 		return
 	}
 	idx := 0
-	// Unwrap `env` prefix if present.
 	if filepath.Base(cmd.Args[0]) == "env" {
-		idx = 1
-		for idx < len(cmd.Args) {
-			arg := cmd.Args[idx]
-			if arg == "-i" || arg == "--ignore-environment" || arg == "-0" || arg == "--null" {
-				idx++
-				continue
-			}
-			if (arg == "-u" || arg == "--unset" || arg == "-C" || arg == "--chdir") && idx+1 < len(cmd.Args) {
-				idx += 2
-				continue
-			}
-			if isEnvAssign(arg) {
-				idx++
-				continue
-			}
-			break
-		}
+		idx = skipArgFlags(cmd.Args, 1, []string{"-u", "--unset", "-C", "--chdir"}, []string{"-i", "--ignore-environment", "-0", "--null"}, true, true)
 		if idx >= len(cmd.Args) {
 			return
 		}
@@ -801,26 +820,19 @@ func inspectNestedInterpreter(cmd *ShellCommand, depth int) {
 	bin := filepath.Base(cmd.Args[idx])
 	switch bin {
 	case "sh", "bash", "zsh", "dash", "ash", "ksh":
-		for j := idx + 1; j < len(cmd.Args); j++ {
-			arg := cmd.Args[j]
-			if arg == "--" {
-				break
-			}
-			if isShellCFlag(arg) {
+		for j := idx + 1; j < len(cmd.Args) && cmd.Args[j] != "--"; j++ {
+			if arg := cmd.Args[j]; isShellCFlag(arg) {
 				if j+1 >= len(cmd.Args) {
-					cmd.Opaque = true
-					cmd.OpaqueReason = fmt.Sprintf("%s %s missing command string", bin, arg)
+					cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("%s %s missing command string", bin, arg)
 					return
 				}
 				if j+1 < len(cmd.argDynamic) && cmd.argDynamic[j+1] {
-					cmd.Opaque = true
-					cmd.OpaqueReason = fmt.Sprintf("opaque dynamic %s %s command", bin, arg)
+					cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("opaque dynamic %s %s command", bin, arg)
 					return
 				}
 				sub, err := lexShellDepth(cmd.Args[j+1], depth+1)
 				if err != nil {
-					cmd.Opaque = true
-					cmd.OpaqueReason = fmt.Sprintf("unparseable %s %s command: %v", bin, arg, err)
+					cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("unparseable %s %s command: %v", bin, arg, err)
 					return
 				}
 				cmd.Subshells = append(cmd.Subshells, sub)
@@ -829,19 +841,17 @@ func inspectNestedInterpreter(cmd *ShellCommand, depth int) {
 		}
 
 	case "python", "python2", "python3":
-		for j := idx + 1; j < len(cmd.Args); j++ {
-			if cmd.Args[j] == "-c" || strings.HasPrefix(cmd.Args[j], "-c") {
-				cmd.Opaque = true
-				cmd.OpaqueReason = fmt.Sprintf("opaque non-shell interpreter %s -c", bin)
+		for _, a := range cmd.Args[idx+1:] {
+			if a == "-c" || strings.HasPrefix(a, "-c") {
+				cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("opaque non-shell interpreter %s -c", bin)
 				return
 			}
 		}
 
 	case "node", "nodejs", "ruby", "perl":
-		for j := idx + 1; j < len(cmd.Args); j++ {
-			if cmd.Args[j] == "-e" || cmd.Args[j] == "--eval" {
-				cmd.Opaque = true
-				cmd.OpaqueReason = fmt.Sprintf("opaque non-shell interpreter %s %s", bin, cmd.Args[j])
+		for _, a := range cmd.Args[idx+1:] {
+			if a == "-e" || a == "--eval" {
+				cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("opaque non-shell interpreter %s %s", bin, a)
 				return
 			}
 		}
@@ -852,61 +862,23 @@ func inspectNestedInterpreter(cmd *ShellCommand, depth int) {
 		}
 		for j := idx + 1; j < len(cmd.Args); j++ {
 			if j < len(cmd.argDynamic) && cmd.argDynamic[j] {
-				cmd.Opaque = true
-				cmd.OpaqueReason = "opaque dynamic eval command"
+				cmd.Opaque, cmd.OpaqueReason = true, "opaque dynamic eval command"
 				return
 			}
 		}
-		joined := strings.Join(cmd.Args[idx+1:], " ")
-		sub, err := lexShellDepth(joined, depth+1)
+		sub, err := lexShellDepth(strings.Join(cmd.Args[idx+1:], " "), depth+1)
 		if err != nil {
-			cmd.Opaque = true
-			cmd.OpaqueReason = fmt.Sprintf("unparseable eval command: %v", err)
+			cmd.Opaque, cmd.OpaqueReason = true, fmt.Sprintf("unparseable eval command: %v", err)
 			return
 		}
 		cmd.Subshells = append(cmd.Subshells, sub)
 
-	case "exec":
-		j := idx + 1
-		for j < len(cmd.Args) {
-			arg := cmd.Args[j]
-			if arg == "-c" || arg == "-l" {
-				j++
-				continue
-			}
-			if arg == "-a" && j+1 < len(cmd.Args) {
-				j += 2
-				continue
-			}
-			break
-		}
-		if j >= len(cmd.Args) {
-			return
-		}
-		subCmd := ShellCommand{
-			Args:       append([]string(nil), cmd.Args[j:]...),
-			argDynamic: append([]bool(nil), cmd.argDynamic[j:]...),
-		}
-		inspectNestedInterpreter(&subCmd, depth+1)
-		cmd.Subshells = append(cmd.Subshells, ShellProgram{Commands: []ShellCommand{subCmd}})
-
-	case "xargs":
-		j := idx + 1
-		for j < len(cmd.Args) {
-			arg := cmd.Args[j]
-			if arg == "--" {
-				j++
-				break
-			}
-			if !strings.HasPrefix(arg, "-") {
-				break
-			}
-			// Flags that consume the next argument.
-			if (arg == "-I" || arg == "-n" || arg == "-P" || arg == "-L" || arg == "-d" || arg == "-E" || arg == "-s" || arg == "-a") && j+1 < len(cmd.Args) {
-				j += 2
-				continue
-			}
-			j++
+	case "exec", "xargs":
+		var j int
+		if bin == "exec" {
+			j = skipArgFlags(cmd.Args, idx+1, []string{"-a"}, []string{"-c", "-l"}, true, false)
+		} else {
+			j = skipArgFlags(cmd.Args, idx+1, []string{"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"}, nil, false, false)
 		}
 		if j < len(cmd.Args) {
 			subCmd := ShellCommand{

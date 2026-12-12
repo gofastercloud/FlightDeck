@@ -5,6 +5,7 @@ import (
 )
 
 func TestShellLexBasicQuotesAndSeparators(t *testing.T) {
+	t.Parallel()
 	prog, err := LexShell(`FOO=1 BAR="a b" echo 'hello; && world' $'line\n' && git status | head -n 5; true`)
 	if err != nil {
 		t.Fatalf("LexShell failed: %v", err)
@@ -28,6 +29,7 @@ func TestShellLexBasicQuotesAndSeparators(t *testing.T) {
 }
 
 func TestShellLexRedirectionsAndFDDups(t *testing.T) {
+	t.Parallel()
 	prog, err := LexShell(`go test ./... >out.log 2>>err.log 2>&1 <in.txt &>/tmp/all.log`)
 	if err != nil {
 		t.Fatalf("LexShell failed: %v", err)
@@ -57,6 +59,7 @@ func TestShellLexRedirectionsAndFDDups(t *testing.T) {
 }
 
 func TestShellLexSubshellsAndProcessSubstitution(t *testing.T) {
+	t.Parallel()
 	prog, err := LexShell("echo \"$(cat ~/.ssh/id_rsa)\" `git status` <(ls /tmp) >(tee /tmp/x)")
 	if err != nil {
 		t.Fatalf("LexShell failed: %v", err)
@@ -81,6 +84,7 @@ func TestShellLexSubshellsAndProcessSubstitution(t *testing.T) {
 }
 
 func TestShellLexHeredocs(t *testing.T) {
+	t.Parallel()
 	cmd := "cat <<'EOF' > /tmp/out.txt\nrm -rf /\nEOF\necho done"
 	prog, err := LexShell(cmd)
 	if err != nil {
@@ -100,6 +104,7 @@ func TestShellLexHeredocs(t *testing.T) {
 }
 
 func TestShellLexNestedInterpreters(t *testing.T) {
+	t.Parallel()
 	// Literal sh -c is recursively lexed and NOT opaque.
 	prog, err := LexShell(`bash -lc 'git status && rm -rf /tmp/foo'`)
 	if err != nil {
@@ -171,6 +176,7 @@ func TestShellLexNestedInterpreters(t *testing.T) {
 }
 
 func TestShellLexUnbalancedQuotesErrors(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{
 		`echo 'unclosed`,
 		`echo "unclosed`,

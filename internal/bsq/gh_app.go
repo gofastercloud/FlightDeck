@@ -2,6 +2,7 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,7 +62,6 @@ func ParseRSAPrivateKeyPEM(pemBytes []byte) (*rsa.PrivateKey, error) {
 	if block == nil {
 		return nil, errors.New("no PEM block found")
 	}
-
 	switch block.Type {
 	case "RSA PRIVATE KEY":
 		key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
@@ -84,7 +85,7 @@ func ParseRSAPrivateKeyPEM(pemBytes []byte) (*rsa.PrivateKey, error) {
 }
 
 // SignGHAppJWT signs a short-lived RS256 JWT for GitHub App authentication
-// with iat set 60s in the past (clock skew tolerance) and exp 9m in the future.
+// with iat set 60s in the past and exp 9m in the future.
 func SignGHAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, error) {
 	appID = strings.TrimSpace(appID)
 	if appID == "" {
@@ -96,33 +97,21 @@ func SignGHAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, err
 	if now.IsZero() {
 		now = time.Now()
 	}
-
-	header := struct {
+	headerJSON, err := json.Marshal(struct {
 		Alg string `json:"alg"`
 		Typ string `json:"typ"`
-	}{
-		Alg: "RS256",
-		Typ: "JWT",
-	}
-	claims := struct {
-		Iat int64  `json:"iat"`
-		Exp int64  `json:"exp"`
-		Iss string `json:"iss"`
-	}{
-		Iat: now.Add(-60 * time.Second).Unix(),
-		Exp: now.Add(9 * time.Minute).Unix(),
-		Iss: appID,
-	}
-
-	headerJSON, err := json.Marshal(header)
+	}{"RS256", "JWT"})
 	if err != nil {
 		return "", fmt.Errorf("marshal JWT header: %w", err)
 	}
-	claimsJSON, err := json.Marshal(claims)
+	claimsJSON, err := json.Marshal(struct {
+		Iat int64  `json:"iat"`
+		Exp int64  `json:"exp"`
+		Iss string `json:"iss"`
+	}{now.Add(-60 * time.Second).Unix(), now.Add(9 * time.Minute).Unix(), appID})
 	if err != nil {
 		return "", fmt.Errorf("marshal JWT claims: %w", err)
 	}
-
 	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." + base64.RawURLEncoding.EncodeToString(claimsJSON)
 	sum := sha256.Sum256([]byte(signingInput))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
@@ -132,21 +121,18 @@ func SignGHAppJWT(appID string, key *rsa.PrivateKey, now time.Time) (string, err
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// MintGHInstallationToken exchanges a signed GitHub App JWT for a 1-hour
-// installation access token scoped to req.
+// MintGHInstallationToken exchanges a signed GitHub App JWT for a 1-hour installation access token.
 func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppTokenRequest) (GHInstallationToken, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	appID := strings.TrimSpace(cfg.AppID)
+	appID, instID := strings.TrimSpace(cfg.AppID), strings.TrimSpace(cfg.InstallationID)
 	if appID == "" {
 		return GHInstallationToken{}, errors.New("AppID is required")
 	}
-	instID := strings.TrimSpace(cfg.InstallationID)
 	if instID == "" {
 		return GHInstallationToken{}, errors.New("InstallationID is required")
 	}
-
 	pemBytes, err := loadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
 		return GHInstallationToken{}, err
@@ -155,7 +141,6 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 	if err != nil {
 		return GHInstallationToken{}, err
 	}
-
 	now := time.Now()
 	if cfg.Now != nil {
 		now = cfg.Now()
@@ -165,25 +150,17 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 		return GHInstallationToken{}, err
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/")
-	if baseURL == "" {
-		baseURL = defaultGHAPIBaseURL
-	}
+	baseURL := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), defaultGHAPIBaseURL)
 	endpoint := fmt.Sprintf("%s/app/installations/%s/access_tokens", baseURL, instID)
-
 	reqBody, err := json.Marshal(req)
 	if err != nil {
 		return GHInstallationToken{}, fmt.Errorf("marshal token request: %w", err)
 	}
-
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return GHInstallationToken{}, fmt.Errorf("build HTTP request: %w", err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+jwt)
-	httpReq.Header.Set("Accept", "application/vnd.github+json")
-	httpReq.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	httpReq.Header.Set("Content-Type", "application/json")
+	setGHHeaders(httpReq, jwt, true)
 
 	client := cfg.HTTPClient
 	if client == nil {
@@ -200,13 +177,8 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 		return GHInstallationToken{}, fmt.Errorf("read installation token response: %w", err)
 	}
 	if resp.StatusCode != http.StatusCreated {
-		msg := strings.TrimSpace(string(respBytes))
-		if len(msg) > 256 {
-			msg = msg[:256] + "..."
-		}
-		return GHInstallationToken{}, fmt.Errorf("GitHub App token mint failed with HTTP %d: %s", resp.StatusCode, msg)
+		return GHInstallationToken{}, fmt.Errorf("GitHub App token mint failed with HTTP %d: %s", resp.StatusCode, truncateGHMsg(string(respBytes)))
 	}
-
 	tok, err := decodeGHInstallationToken(respBytes)
 	if err != nil {
 		return GHInstallationToken{}, err
@@ -225,12 +197,8 @@ func loadGHAppPrivateKeyPEM(cfg GHAppConfig) ([]byte, error) {
 	if path == "" {
 		return nil, errors.New("either PrivateKeyPEM or PrivateKeyPath is required")
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("stat private key %s: %w", path, err)
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("private key %s has overly permissive mode %04o (require 0600)", path, perm)
+	if err := verifyStrict0600File(path, "private key"); err != nil {
+		return nil, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -249,27 +217,20 @@ func decodeGHInstallationToken(data []byte) (GHInstallationToken, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return GHInstallationToken{}, fmt.Errorf("decode installation token response: %w", err)
 	}
-
-	tok := GHInstallationToken{
-		Token:       raw.Token,
-		ExpiresAt:   raw.ExpiresAt,
-		Permissions: raw.Permissions,
-	}
+	tok := GHInstallationToken{Token: raw.Token, ExpiresAt: raw.ExpiresAt, Permissions: raw.Permissions}
 	if len(raw.Repositories) > 0 && string(raw.Repositories) != "null" {
 		var names []string
-		if err := json.Unmarshal(raw.Repositories, &names); err == nil {
+		if json.Unmarshal(raw.Repositories, &names) == nil {
 			tok.Repositories = names
 		} else {
 			var objs []struct {
 				Name     string `json:"name"`
 				FullName string `json:"full_name"`
 			}
-			if err := json.Unmarshal(raw.Repositories, &objs); err == nil {
+			if json.Unmarshal(raw.Repositories, &objs) == nil {
 				for _, o := range objs {
-					if o.Name != "" {
-						tok.Repositories = append(tok.Repositories, o.Name)
-					} else if o.FullName != "" {
-						tok.Repositories = append(tok.Repositories, o.FullName)
+					if n := firstNonEmpty(o.Name, o.FullName); n != "" {
+						tok.Repositories = append(tok.Repositories, n)
 					}
 				}
 			}
@@ -278,52 +239,19 @@ func decodeGHInstallationToken(data []byte) (GHInstallationToken, error) {
 	return tok, nil
 }
 
+var rolePermissionsTable = map[string]map[string]string{
+	"builder": {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
+	"cto":     {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
+	"mq":      {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
+	"critic":  {"contents": "read", "pull_requests": "read", "checks": "read"},
+	"pm":      {"issues": "write", "pull_requests": "read", "contents": "read"},
+	"cos":     {"pull_requests": "read", "contents": "read", "issues": "read"},
+	"watch":   {"contents": "read", "pull_requests": "write", "issues": "write", "checks": "read", "statuses": "read"},
+}
+
 // RolePermissions returns the least-privilege GitHub App permissions map for a FlightDeck role.
 func RolePermissions(role string) map[string]string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "builder", "cto":
-		return map[string]string{
-			"contents":      "write",
-			"pull_requests": "write",
-			"checks":        "read",
-			"statuses":      "read",
-		}
-	case "critic":
-		return map[string]string{
-			"contents":      "read",
-			"pull_requests": "read",
-			"checks":        "read",
-		}
-	case "pm":
-		return map[string]string{
-			"issues":        "write",
-			"pull_requests": "read",
-			"contents":      "read",
-		}
-	case "cos":
-		return map[string]string{
-			"pull_requests": "read",
-			"contents":      "read",
-			"issues":        "read",
-		}
-	case "watch":
-		return map[string]string{
-			"contents":      "read",
-			"pull_requests": "write",
-			"issues":        "write",
-			"checks":        "read",
-			"statuses":      "read",
-		}
-	case "mq":
-		return map[string]string{
-			"contents":      "write",
-			"pull_requests": "write",
-			"checks":        "read",
-			"statuses":      "read",
-		}
-	default:
-		return nil
-	}
+	return maps.Clone(rolePermissionsTable[strings.ToLower(strings.TrimSpace(role))])
 }
 
 const ghAppTokenRefreshWindow = 5 * time.Minute
@@ -334,9 +262,7 @@ type TokenProvider interface {
 }
 
 // StaticTokenProvider is a fixed-token TokenProvider (primarily for tests).
-type StaticTokenProvider struct {
-	Bearer string
-}
+type StaticTokenProvider struct{ Bearer string }
 
 // Token returns the configured static bearer token.
 func (p StaticTokenProvider) Token(context.Context) (string, error) {
@@ -357,11 +283,7 @@ type GHAppTokenSource struct {
 
 // NewGHAppTokenSource constructs a thread-safe token source for cfg.
 func NewGHAppTokenSource(cfg GHAppConfig) *GHAppTokenSource {
-	return &GHAppTokenSource{
-		cfg:   cfg,
-		cache: make(map[string]GHInstallationToken),
-		mint:  MintGHInstallationToken,
-	}
+	return &GHAppTokenSource{cfg: cfg, cache: make(map[string]GHInstallationToken), mint: MintGHInstallationToken}
 }
 
 // TokenFor returns a cached or freshly minted installation token scoped to role and repositories.
@@ -372,7 +294,6 @@ func (s *GHAppTokenSource) TokenFor(ctx context.Context, role string, repositori
 	normRole := strings.ToLower(strings.TrimSpace(role))
 	repos := normaliseRepoList(repositories)
 	key := normRole + "\x00" + strings.Join(repos, "\x00")
-
 	nowFn := s.cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -380,23 +301,17 @@ func (s *GHAppTokenSource) TokenFor(ctx context.Context, role string, repositori
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
 	if s.cache == nil {
 		s.cache = make(map[string]GHInstallationToken)
 	}
-	now := nowFn()
-	if cached, ok := s.cache[key]; ok && cached.Token != "" && cached.ExpiresAt.After(now.Add(ghAppTokenRefreshWindow)) {
+	if cached, ok := s.cache[key]; ok && cached.Token != "" && cached.ExpiresAt.After(nowFn().Add(ghAppTokenRefreshWindow)) {
 		return cached.Token, nil
 	}
-
 	mintFn := s.mint
 	if mintFn == nil {
 		mintFn = MintGHInstallationToken
 	}
-	tok, err := mintFn(ctx, s.cfg, GHAppTokenRequest{
-		Repositories: repos,
-		Permissions:  RolePermissions(normRole),
-	})
+	tok, err := mintFn(ctx, s.cfg, GHAppTokenRequest{Repositories: repos, Permissions: RolePermissions(normRole)})
 	if err != nil {
 		return "", err
 	}
@@ -406,12 +321,7 @@ func (s *GHAppTokenSource) TokenFor(ctx context.Context, role string, repositori
 
 // For returns a TokenProvider bound to role and repositories.
 func (s *GHAppTokenSource) For(role string, repositories ...string) TokenProvider {
-	repos := append([]string(nil), repositories...)
-	return scopedTokenProvider{
-		source: s,
-		role:   role,
-		repos:  repos,
-	}
+	return scopedTokenProvider{source: s, role: role, repos: append([]string(nil), repositories...)}
 }
 
 type scopedTokenProvider struct {
@@ -431,15 +341,12 @@ func normaliseRepoList(repositories []string) []string {
 	seen := make(map[string]struct{}, len(repositories))
 	out := make([]string, 0, len(repositories))
 	for _, r := range repositories {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
+		if r = strings.TrimSpace(r); r != "" {
+			if _, ok := seen[r]; !ok {
+				seen[r] = struct{}{}
+				out = append(out, r)
+			}
 		}
-		if _, ok := seen[r]; ok {
-			continue
-		}
-		seen[r] = struct{}{}
-		out = append(out, r)
 	}
 	sort.Strings(out)
 	return out
@@ -466,43 +373,21 @@ func ResolveGHAppConfigDir(getenv func(string) string) string {
 
 // ResolveGHAppConfig resolves host-scoped GitHub App configuration from environment
 // variables and <configDir>/github-app.env + <configDir>/github-app.pem.
-// It returns (cfg, true, nil) when configured, (zero, false, nil) when unconfigured
-// (allowing callers to fall back to the local gh CLI), or an error if partially
-// configured or if file permissions are wider than 0600.
 func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool, error) {
 	get := resolveGetenv(getenv)
 	configDir := ResolveGHAppConfigDir(get)
-
 	envMap, err := loadSecureGHAppEnvFile(filepath.Join(configDir, "github-app.env"))
 	if err != nil {
 		return GHAppConfig{}, false, err
 	}
 
-	appID := firstNonEmpty(
-		LookupEnv(get, EnvGHAppID),
-		envMap[EnvGHAppID],
-		envMap["GITHUB_APP_ID"],
-		envMap["APP_ID"],
-	)
-	instID := firstNonEmpty(
-		LookupEnv(get, EnvGHAppInstallationID),
-		envMap[EnvGHAppInstallationID],
-		envMap["GITHUB_APP_INSTALLATION_ID"],
-		envMap["INSTALLATION_ID"],
-	)
-	explicitKey := firstNonEmpty(
-		LookupEnv(get, EnvGHAppPrivateKeyPath),
-		envMap[EnvGHAppPrivateKeyPath],
-		envMap["GITHUB_APP_PRIVATE_KEY_PATH"],
-		envMap["PRIVATE_KEY_PATH"],
-	)
-	baseURL := firstNonEmpty(
-		LookupEnv(get, EnvGHAppAPIBaseURL),
-		envMap[EnvGHAppAPIBaseURL],
-		envMap["GITHUB_APP_API_BASE_URL"],
-		envMap["API_BASE_URL"],
-		defaultGHAPIBaseURL,
-	)
+	resolveField := func(primary, k2, k3 string) string {
+		return firstNonEmpty(LookupEnv(get, primary), envMap[primary], envMap[k2], envMap[k3])
+	}
+	appID := resolveField(EnvGHAppID, "GITHUB_APP_ID", "APP_ID")
+	instID := resolveField(EnvGHAppInstallationID, "GITHUB_APP_INSTALLATION_ID", "INSTALLATION_ID")
+	explicitKey := resolveField(EnvGHAppPrivateKeyPath, "GITHUB_APP_PRIVATE_KEY_PATH", "PRIVATE_KEY_PATH")
+	baseURL := cmp.Or(resolveField(EnvGHAppAPIBaseURL, "GITHUB_APP_API_BASE_URL", "API_BASE_URL"), defaultGHAPIBaseURL)
 
 	if appID == "" && instID == "" && explicitKey == "" {
 		return GHAppConfig{}, false, nil
@@ -518,16 +403,12 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	if keyPath != "" {
 		keyPath = expandHomePrefix(keyPath, get)
 		if !filepath.IsAbs(keyPath) {
-			candidate := filepath.Join(configDir, keyPath)
-			if _, statErr := os.Stat(candidate); statErr == nil {
+			if candidate := filepath.Join(configDir, keyPath); fileExists(candidate) {
 				keyPath = candidate
 			}
 		}
-	} else {
-		sibling := filepath.Join(configDir, "github-app.pem")
-		if _, statErr := os.Stat(sibling); statErr == nil {
-			keyPath = sibling
-		}
+	} else if sibling := filepath.Join(configDir, "github-app.pem"); fileExists(sibling) {
+		keyPath = sibling
 	}
 
 	if keyPath == "" {
@@ -536,7 +417,6 @@ func ResolveGHAppConfig(_ string, getenv func(string) string) (GHAppConfig, bool
 	if err := verifyStrict0600File(keyPath, "private key"); err != nil {
 		return GHAppConfig{}, false, err
 	}
-
 	return GHAppConfig{
 		AppID:          appID,
 		InstallationID: instID,
@@ -560,18 +440,11 @@ func verifyStrict0600File(path, label string) error {
 }
 
 func loadSecureGHAppEnvFile(envPath string) (map[string]string, error) {
-	info, err := os.Stat(envPath)
-	if err != nil {
-		if os.IsNotExist(err) {
+	if err := verifyStrict0600File(envPath, "env file"); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("stat GitHub App env file %s: %w", envPath, err)
-	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("GitHub App env file %s is a directory, expected a 0600 file", envPath)
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("GitHub App env file %s has overly permissive mode %04o; run: chmod 0600 %s", envPath, perm, envPath)
+		return nil, err
 	}
 	data, err := os.ReadFile(envPath)
 	if err != nil {
@@ -586,17 +459,15 @@ func loadSecureGHAppEnvFile(envPath string) (map[string]string, error) {
 		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
 			line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
 		}
-		eqIdx := strings.IndexByte(line, '=')
-		if eqIdx <= 0 {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) == "" {
 			continue
 		}
-		k := strings.TrimSpace(line[:eqIdx])
-		v := strings.TrimSpace(line[eqIdx+1:])
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
 		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
-			v = v[1 : len(v)-1]
+			v = strings.TrimSpace(v[1 : len(v)-1])
 		}
-		v = strings.TrimSpace(v)
-		if k != "" && v != "" {
+		if v != "" {
 			out[k] = v
 		}
 	}
@@ -605,19 +476,20 @@ func loadSecureGHAppEnvFile(envPath string) (map[string]string, error) {
 
 func expandHomePrefix(path string, get func(string) string) string {
 	path = strings.TrimSpace(path)
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		home := strings.TrimSpace(get("HOME"))
-		if home == "" {
-			home, _ = os.UserHomeDir()
-		}
-		if home != "" {
-			if path == "~" {
-				return home
-			}
-			return filepath.Join(home, path[2:])
-		}
+	if path != "~" && !strings.HasPrefix(path, "~/") {
+		return path
 	}
-	return path
+	home := strings.TrimSpace(get("HOME"))
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, path[2:])
 }
 
 func firstNonEmpty(vals ...string) string {

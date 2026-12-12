@@ -89,13 +89,10 @@ func LoadOrgPack(dir string) (*OrgPack, error) {
 
 func resolveSafePackSubpath(packRoot, rel string) (string, error) {
 	resolved, err := standards.ResolveSafeSubpath(packRoot, rel)
-	if err != nil {
-		if errors.Is(err, standards.ErrPathEscape) {
-			return "", fmt.Errorf("org-pack path %q escapes pack root %q via symlink", rel, packRoot)
-		}
-		return "", err
+	if errors.Is(err, standards.ErrPathEscape) {
+		return "", fmt.Errorf("org-pack path %q escapes pack root %q via symlink", rel, packRoot)
 	}
-	return resolved, nil
+	return resolved, err
 }
 
 func readSafePackFile(packRoot, rel string) ([]byte, bool, error) {
@@ -114,31 +111,30 @@ func readSafePackFile(packRoot, rel string) ([]byte, bool, error) {
 }
 
 func loadOrgPackPolicy(packRoot string, out *OrgPackPolicy) error {
-	if raw, ok, err := readSafePackFile(packRoot, "policy.json"); err != nil {
-		return err
-	} else if ok && len(strings.TrimSpace(string(raw))) > 0 {
-		var p OrgPackPolicy
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("parse org-pack policy.json: %w", err)
-		}
+	mergePolicy := func(p OrgPackPolicy) {
 		out.ForbiddenGlobs = MergeForbiddenGlobs(out.ForbiddenGlobs, p.ForbiddenGlobs)
 		out.RequiredChecks = MergeRequiredChecks(out.RequiredChecks, p.RequiredChecks)
 	}
-
-	if raw, ok, err := readSafePackFile(packRoot, "forbidden-globs.json"); err != nil {
-		return err
-	} else if ok && len(strings.TrimSpace(string(raw))) > 0 {
-		var globs []string
-		if err := json.Unmarshal(raw, &globs); err == nil {
-			out.ForbiddenGlobs = MergeForbiddenGlobs(out.ForbiddenGlobs, globs)
-			return nil
+	for _, name := range []string{"policy.json", "forbidden-globs.json"} {
+		raw, ok, err := readSafePackFile(packRoot, name)
+		if err != nil {
+			return err
+		}
+		if !ok || len(strings.TrimSpace(string(raw))) == 0 {
+			continue
+		}
+		if name == "forbidden-globs.json" {
+			var globs []string
+			if err := json.Unmarshal(raw, &globs); err == nil {
+				out.ForbiddenGlobs = MergeForbiddenGlobs(out.ForbiddenGlobs, globs)
+				continue
+			}
 		}
 		var p OrgPackPolicy
 		if err := json.Unmarshal(raw, &p); err != nil {
-			return fmt.Errorf("parse org-pack forbidden-globs.json: %w", err)
+			return fmt.Errorf("parse org-pack %s: %w", name, err)
 		}
-		out.ForbiddenGlobs = MergeForbiddenGlobs(out.ForbiddenGlobs, p.ForbiddenGlobs)
-		out.RequiredChecks = MergeRequiredChecks(out.RequiredChecks, p.RequiredChecks)
+		mergePolicy(p)
 	}
 	return nil
 }
@@ -178,44 +174,37 @@ func loadOrgPackLinters(packRoot string) ([]OrgPackLinter, error) {
 	return linters, nil
 }
 
-// parseLintersJSON parses linters.json supporting both JSON array [...] and
-// object {"linters": [...]} shapes, normalising each entry.
 func parseLintersJSON(raw []byte) ([]OrgPackLinter, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}
 	var list []OrgPackLinter
-	if err := json.Unmarshal(raw, &list); err == nil {
-		return normaliseLinters(list), nil
+	if err := json.Unmarshal(raw, &list); err != nil {
+		var wrapper struct {
+			Linters []OrgPackLinter `json:"linters"`
+		}
+		if err2 := json.Unmarshal(raw, &wrapper); err2 != nil {
+			return nil, err2
+		}
+		list = wrapper.Linters
 	}
-	var wrapper struct {
-		Linters []OrgPackLinter `json:"linters"`
+	out := make([]OrgPackLinter, 0, len(list))
+	for _, l := range list {
+		if norm, ok := normaliseLinterEntry(l); ok {
+			out = append(out, norm)
+		}
 	}
-	if err := json.Unmarshal(raw, &wrapper); err != nil {
-		return nil, err
-	}
-	return normaliseLinters(wrapper.Linters), nil
+	return out, nil
 }
 
 func normaliseLinterEntry(l OrgPackLinter) (OrgPackLinter, bool) {
-	l.Name = strings.TrimSpace(l.Name)
-	l.Command = strings.TrimSpace(l.Command)
+	l.Name, l.Command = strings.TrimSpace(l.Name), strings.TrimSpace(l.Command)
 	if strings.EqualFold(strings.TrimSpace(l.Severity), "blocking") {
 		l.Severity = "blocking"
 	} else {
 		l.Severity = "advisory"
 	}
 	return l, l.Name != "" || l.Command != ""
-}
-
-func normaliseLinters(in []OrgPackLinter) []OrgPackLinter {
-	out := make([]OrgPackLinter, 0, len(in))
-	for _, l := range in {
-		if norm, ok := normaliseLinterEntry(l); ok {
-			out = append(out, norm)
-		}
-	}
-	return out
 }
 
 func isValidSkillName(name string) bool {
@@ -237,7 +226,6 @@ func discoverOrgPackSkills(packRoot string) ([]string, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("org-pack skills path %q is not a directory", skillsRoot)
 	}
-
 	entries, err := os.ReadDir(skillsRoot)
 	if err != nil {
 		return nil, fmt.Errorf("read org-pack skills dir: %w", err)
@@ -273,8 +261,6 @@ func discoverOrgPackSkills(packRoot string) ([]string, error) {
 	return skills, nil
 }
 
-// validateSkillTree recursively verifies that every file, subdirectory, and
-// symlink inside a discovered skill directory stays within packRoot.
 func validateSkillTree(packRoot, dir string, visited map[string]bool) error {
 	canonDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -322,46 +308,31 @@ func MergeRequiredChecks(orgChecks, repoChecks []string) []string {
 	return standards.MergeMonotonicStrings(orgChecks, repoChecks)
 }
 
-// MergeCriticRubric prepends the mandatory organisation rubric ahead of any
-// repository-level rubric so repo rules can add standards without overriding or
-// erasing org rules.
+// MergeCriticRubric prepends the mandatory organisation rubric ahead of any repository-level rubric.
 func MergeCriticRubric(orgRubric, repoRubric string) string {
 	return standards.MergeRubricSections(OrgRubricHeading, orgRubric, RepoRubricHeading, repoRubric)
 }
 
-// MergeOrgAndRepoLinters performs a monotonic merge of org-pack linters and
-// repo linters. Org linters can never be removed or downgraded from blocking to
-// advisory by repo configuration; repos may add extra linters or upgrade an
-// advisory org linter to blocking.
+// MergeOrgAndRepoLinters performs a monotonic merge of org-pack linters and repo linters.
 func MergeOrgAndRepoLinters(orgLinters, repoLinters []OrgPackLinter) []OrgPackLinter {
 	return standards.MergeLinters(
-		orgLinters,
-		repoLinters,
-		normaliseLinterEntry,
+		orgLinters, repoLinters, normaliseLinterEntry,
 		func(l OrgPackLinter) string { return l.Name },
 		func(l OrgPackLinter) bool { return l.Severity == "advisory" },
 		func(l OrgPackLinter) bool { return l.Severity == "blocking" },
-		func(l OrgPackLinter) OrgPackLinter {
-			l.Severity = "blocking"
-			return l
-		},
+		func(l OrgPackLinter) OrgPackLinter { l.Severity = "blocking"; return l },
 	)
 }
 
-// SyncOrgPackSkills symlinks each valid skills/<name> directory (containing
-// SKILL.md) from packDir into <workdir>/.agents/skills/<name> and
-// <workdir>/.claude/skills/<name>. It is idempotent, never clobbers non-symlink
-// user directories, and does nothing when packDir is empty.
+// SyncOrgPackSkills symlinks each valid skills/<name> directory from packDir into
+// <workdir>/.agents/skills/<name> and <workdir>/.claude/skills/<name>.
 func SyncOrgPackSkills(packDir, workdir string) ([]string, error) {
 	if strings.TrimSpace(packDir) == "" {
 		return nil, nil
 	}
 	pack, err := LoadOrgPack(packDir)
-	if err != nil {
+	if err != nil || pack == nil || len(pack.SkillDirs) == 0 {
 		return nil, err
-	}
-	if pack == nil || len(pack.SkillDirs) == 0 {
-		return nil, nil
 	}
 	absWorkdir, err := filepath.Abs(strings.TrimSpace(workdir))
 	if err != nil {
