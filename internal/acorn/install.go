@@ -10,8 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -88,13 +88,7 @@ func VerifyPath(dir string) (VerifyReport, error) {
 	if linfo.Mode()&os.ModeSymlink != 0 {
 		return VerifyReport{
 			Path:   absDir,
-			Passed: false,
-			Issues: []VerifyIssue{{
-				Severity: SeverityBlocking,
-				Code:     "symlink_forbidden",
-				Path:     ".",
-				Message:  fmt.Sprintf("acorn root %q must not be a symlink", absDir),
-			}},
+			Issues: []VerifyIssue{{Severity: SeverityBlocking, Code: "symlink_forbidden", Path: ".", Message: fmt.Sprintf("acorn root %q must not be a symlink", absDir)}},
 		}, nil
 	}
 	if !linfo.IsDir() {
@@ -106,17 +100,9 @@ func VerifyPath(dir string) (VerifyReport, error) {
 		return VerifyReport{}, fmt.Errorf("canonicalise acorn path %q: %w", absDir, err)
 	}
 
-	report := VerifyReport{
-		Path: canonDir,
-	}
-
+	report := VerifyReport{Path: canonDir}
 	addBlocking := func(code, relPath, msg string) {
-		report.Issues = append(report.Issues, VerifyIssue{
-			Severity: SeverityBlocking,
-			Code:     code,
-			Path:     relPath,
-			Message:  msg,
-		})
+		report.Issues = append(report.Issues, VerifyIssue{Severity: SeverityBlocking, Code: code, Path: relPath, Message: msg})
 	}
 
 	// 1. Walk the cartridge tree to reject symlinks, path escapes, and .git directories.
@@ -125,14 +111,10 @@ func VerifyPath(dir string) (VerifyReport, error) {
 			return wErr
 		}
 		rel, relErr := filepath.Rel(canonDir, p)
-		if relErr != nil {
+		if relErr != nil || rel == "." {
 			return relErr
 		}
-		if rel == "." {
-			return nil
-		}
 		relSlash := filepath.ToSlash(rel)
-
 		if d.Type()&os.ModeSymlink != 0 {
 			addBlocking("symlink_forbidden", relSlash, fmt.Sprintf("symlinks are forbidden inside Acorn cartridges: %s", relSlash))
 			return nil
@@ -154,21 +136,17 @@ func VerifyPath(dir string) (VerifyReport, error) {
 	}
 
 	// 2. Validate acorn.json strictly (DisallowUnknownFields, bounds, UTF-8, name).
-	manifestPath := filepath.Join(canonDir, "acorn.json")
-	rawManifest, mErr := readBoundedOSFile(manifestPath, MaxManifestBytes)
+	rawManifest, mErr := readBoundedOSFile(filepath.Join(canonDir, "acorn.json"), MaxManifestBytes)
 	if mErr != nil {
 		addBlocking("manifest_invalid", "acorn.json", mErr.Error())
 	} else {
-		// Peek name or fall back to directory name; parseManifest validates strict JSON & fields.
 		expectedName := filepath.Base(canonDir)
 		var peek struct {
 			Name string `json:"name"`
 		}
-		// Ignore peek error here; parseManifest will report the exact JSON error.
-		if err := decodeStrictNameHint(rawManifest, &peek.Name); err == nil && strings.TrimSpace(peek.Name) != "" {
+		if json.Unmarshal(rawManifest, &peek) == nil && strings.TrimSpace(peek.Name) != "" {
 			expectedName = peek.Name
 		}
-
 		if err := ValidateName(expectedName); err != nil {
 			addBlocking("invalid_name", "acorn.json", err.Error())
 		} else if manifest, pErr := parseManifest(expectedName, rawManifest); pErr != nil {
@@ -181,17 +159,16 @@ func VerifyPath(dir string) (VerifyReport, error) {
 	}
 
 	// 3. Validate personas, critic rubric, and skills if no symlinks blocked them.
-	if personas, err := loadFSPersonas(canonDir); err != nil {
+	fsys := safeDirFS{root: canonDir}
+	if personas, err := loadPersonasFromFS(fsys, "."); err != nil {
 		addBlocking("persona_invalid", "personas", err.Error())
 	} else {
 		report.PersonaCount = len(personas)
 	}
-
-	if _, err := loadFSRubric(canonDir); err != nil {
+	if _, err := loadRubricFromFS(fsys, "."); err != nil {
 		addBlocking("rubric_invalid", "critic-rubric.md", err.Error())
 	}
-
-	if skills, err := loadFSSkills(canonDir); err != nil {
+	if skills, err := loadSkillsFromFS(fsys, ".", canonDir); err != nil {
 		addBlocking("skill_invalid", "skills", err.Error())
 	} else {
 		report.SkillCount = len(skills)
@@ -226,12 +203,7 @@ func VerifyInstalled(name string, opts LoadOptions) (VerifyReport, error) {
 		SkillCount:   len(a.Skills),
 	}
 	checkManifestSecurity(a.Manifest, func(code, relPath, msg string) {
-		rep.Issues = append(rep.Issues, VerifyIssue{
-			Severity: SeverityBlocking,
-			Code:     code,
-			Path:     relPath,
-			Message:  msg,
-		})
+		rep.Issues = append(rep.Issues, VerifyIssue{Severity: SeverityBlocking, Code: code, Path: relPath, Message: msg})
 	})
 	rep.Passed = !hasBlockingIssues(rep.Issues)
 	return rep, nil
@@ -304,7 +276,6 @@ func Install(ctx context.Context, source string, opts InstallOptions) (InstallRe
 
 	report.Path = destDir
 	report.Source = SourceUser
-
 	return InstallResult{
 		Name:       report.Name,
 		Version:    report.Version,
@@ -326,15 +297,12 @@ func Remove(name string, opts InstallOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(userDir); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("acorn %q is not installed in user tier %q", name, userDir)
-		}
-		return "", fmt.Errorf("stat user acorns dir %q: %w", userDir, err)
-	}
-	canonUserDir, err := filepath.EvalSymlinks(userDir)
+	canonUserDir, found, err := evalDirIfExists(userDir)
 	if err != nil {
 		return "", fmt.Errorf("canonicalise user acorns dir %q: %w", userDir, err)
+	}
+	if !found {
+		return "", fmt.Errorf("acorn %q is not installed in user tier %q", name, userDir)
 	}
 
 	target := filepath.Join(canonUserDir, name)
@@ -355,7 +323,6 @@ func Remove(name string, opts InstallOptions) (string, error) {
 	if !pathWithinRoot(canonTarget, canonUserDir) || canonTarget == canonUserDir {
 		return "", fmt.Errorf("installed acorn %q escapes user tier root %q", name, canonUserDir)
 	}
-
 	if err := os.RemoveAll(target); err != nil {
 		return "", fmt.Errorf("remove acorn %q: %w", name, err)
 	}
@@ -385,7 +352,6 @@ func parseInstallSource(raw string) (installSourceKind, string, string, error) {
 		}
 	}
 
-	// Git URL forms: https://..., ssh://..., git@host:org/repo
 	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "ssh://") || strings.HasPrefix(src, "git@") {
 		urlPart, ref, err := splitGitSourceAndRef(src)
 		if err != nil {
@@ -393,24 +359,17 @@ func parseInstallSource(raw string) (installSourceKind, string, string, error) {
 		}
 		return installSourceGit, urlPart, ref, nil
 	}
-
-	// Reject any other explicit URL scheme (e.g. file://, custom://) unless it is a local path.
-	if idx := strings.Index(src, "://"); idx > 0 {
+	if strings.Contains(src, "://") {
 		return 0, "", "", fmt.Errorf("unsupported URL scheme in %q", src)
 	}
 
-	// Local directory path, optionally with @ref if it is a local git repo.
-	localPath := src
-	var ref string
+	localPath, ref := src, ""
 	if info, err := os.Stat(src); err != nil || !info.IsDir() {
 		if at := strings.LastIndex(src, "@"); at > 0 && at > strings.LastIndexAny(src, `/\`) {
-			candidatePath := src[:at]
-			candidateRef := src[at+1:]
-			if err := validateRef(candidateRef); err != nil {
+			if err := validateRef(src[at+1:]); err != nil {
 				return 0, "", "", err
 			}
-			localPath = candidatePath
-			ref = candidateRef
+			localPath, ref = src[:at], src[at+1:]
 		}
 	}
 
@@ -425,7 +384,6 @@ func parseInstallSource(raw string) (installSourceKind, string, string, error) {
 	if !info.IsDir() {
 		return 0, "", "", fmt.Errorf("local source %q is not a directory", absPath)
 	}
-
 	if ref != "" {
 		return installSourceGit, absPath, ref, nil
 	}
@@ -453,8 +411,7 @@ func splitGitSourceAndRef(src string) (string, string, error) {
 	}
 
 	if at := strings.LastIndexByte(src, '@'); at > minAtIdx {
-		urlPart := src[:at]
-		ref := src[at+1:]
+		urlPart, ref := src[:at], src[at+1:]
 		if err := validateRef(ref); err != nil {
 			return "", "", err
 		}
@@ -486,45 +443,37 @@ var safeGitConfigFlags = []string{
 	"-c", "protocol.file.allow=user",
 }
 
+func runSafeGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	fullArgs := append([]string{}, safeGitConfigFlags...)
+	if dir != "" {
+		fullArgs = append(fullArgs, "-C", dir)
+	}
+	fullArgs = append(fullArgs, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return cmd.CombinedOutput()
+}
+
 func fetchGitIntoStaging(ctx context.Context, repoURL, ref, stagingDir string) error {
-	cloneArgs := append([]string{}, safeGitConfigFlags...)
-	cloneArgs = append(cloneArgs, "clone", "--depth", "1", "--no-checkout", "--", repoURL, stagingDir)
-	if out, err := runGit(ctx, cloneArgs...); err != nil {
+	if out, err := runSafeGit(ctx, "", "clone", "--depth", "1", "--no-checkout", "--", repoURL, stagingDir); err != nil {
 		return fmt.Errorf("git clone %q: %w (%s)", repoURL, err, strings.TrimSpace(string(out)))
 	}
-
 	if ref == "" {
-		coArgs := append([]string{}, safeGitConfigFlags...)
-		coArgs = append(coArgs, "-C", stagingDir, "checkout", "--detach", "HEAD")
-		if out, err := runGit(ctx, coArgs...); err != nil {
+		if out, err := runSafeGit(ctx, stagingDir, "checkout", "--detach", "HEAD"); err != nil {
 			return fmt.Errorf("git checkout HEAD: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
-
-	fetchArgs := append([]string{}, safeGitConfigFlags...)
-	fetchArgs = append(fetchArgs, "-C", stagingDir, "fetch", "--depth", "1", "origin", "--", ref)
-	if _, err := runGit(ctx, fetchArgs...); err != nil {
+	if _, err := runSafeGit(ctx, stagingDir, "fetch", "--depth", "1", "origin", "--", ref); err != nil {
 		// Some git servers/repos reject shallow fetch of raw commit SHAs; fall back to unshallowed fetch.
-		fallbackArgs := append([]string{}, safeGitConfigFlags...)
-		fallbackArgs = append(fallbackArgs, "-C", stagingDir, "fetch", "origin", "--", ref)
-		if out, err2 := runGit(ctx, fallbackArgs...); err2 != nil {
+		if out, err2 := runSafeGit(ctx, stagingDir, "fetch", "origin", "--", ref); err2 != nil {
 			return fmt.Errorf("git fetch ref %q: %w (%s)", ref, err2, strings.TrimSpace(string(out)))
 		}
 	}
-
-	coArgs := append([]string{}, safeGitConfigFlags...)
-	coArgs = append(coArgs, "-C", stagingDir, "checkout", "--detach", "FETCH_HEAD")
-	if out, err := runGit(ctx, coArgs...); err != nil {
+	if out, err := runSafeGit(ctx, stagingDir, "checkout", "--detach", "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("git checkout ref %q: %w (%s)", ref, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func runGit(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	return cmd.CombinedOutput()
 }
 
 func copyLocalIntoStaging(srcDir, stagingDir string) error {
@@ -545,11 +494,8 @@ func copyLocalIntoStaging(srcDir, stagingDir string) error {
 			return wErr
 		}
 		rel, err := filepath.Rel(canonSrc, p)
-		if err != nil {
+		if err != nil || rel == "." {
 			return err
-		}
-		if rel == "." {
-			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlinks are forbidden in local acorn source: %s", filepath.ToSlash(rel))
@@ -600,48 +546,36 @@ func copyRegularFile(src, dst string, mode fs.FileMode) error {
 	return out.Close()
 }
 
-func decodeStrictNameHint(raw []byte, out *string) error {
-	// Lightweight peek; parseManifest performs the authoritative DisallowUnknownFields decode.
-	var h struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(raw, &h); err != nil {
-		return err
-	}
-	*out = h.Name
-	return nil
-}
-
 func checkManifestSecurity(m Manifest, addBlocking func(code, relPath, msg string)) {
 	if m.Models != nil {
 		for _, entry := range []struct {
-			role string
-			val  string
+			role, val string
 		}{
-			{role: "cos", val: m.Models.CoS},
-			{role: "cto", val: m.Models.CTO},
-			{role: "worker", val: m.Models.Worker},
-			{role: "critic", val: m.Models.Critic},
+			{"cos", m.Models.CoS},
+			{"cto", m.Models.CTO},
+			{"worker", m.Models.Worker},
+			{"critic", m.Models.Critic},
 		} {
-			if entry.val == "" {
-				continue
+			if entry.val != "" {
+				if err := ValidateModelIdentifier(entry.val); err != nil {
+					addBlocking("invalid_model", "acorn.json", fmt.Sprintf("models.%s: %v", entry.role, err))
+				}
 			}
-			if err := ValidateModelIdentifier(entry.val); err != nil {
-				addBlocking("invalid_model", "acorn.json", fmt.Sprintf("models.%s: %v", entry.role, err))
+		}
+	}
+	for _, group := range []struct {
+		field string
+		globs []string
+	}{
+		{"allowed_write_globs", m.GrantDefaults.AllowedWriteGlobs},
+		{"locked_globs", m.GrantDefaults.LockedGlobs},
+	} {
+		for _, g := range group.globs {
+			if isCredentialPathGlob(g) {
+				addBlocking("credential_glob_forbidden", "acorn.json", fmt.Sprintf("grant_defaults.%s must not target credential path %q", group.field, g))
 			}
 		}
 	}
-	for _, g := range m.GrantDefaults.AllowedWriteGlobs {
-		if isCredentialPathGlob(g) {
-			addBlocking("credential_glob_forbidden", "acorn.json", fmt.Sprintf("grant_defaults.allowed_write_globs must not target credential path %q", g))
-		}
-	}
-	for _, g := range m.GrantDefaults.LockedGlobs {
-		if isCredentialPathGlob(g) {
-			addBlocking("credential_glob_forbidden", "acorn.json", fmt.Sprintf("grant_defaults.locked_globs must not target credential path %q", g))
-		}
-	}
-
 	for _, cmd := range m.Verify.Layer1Commands {
 		if isUnsafeShellCommand(cmd.Command, cmd.Args) {
 			addBlocking("unsafe_layer1_command", "acorn.json", fmt.Sprintf("verify.layer1_commands %q must not invoke a raw shell with -c", cmd.Name))
@@ -665,23 +599,13 @@ func isCredentialPathGlob(glob string) bool {
 	if strings.Contains(s, "/etc/shadow") {
 		return true
 	}
-	segments := strings.Split(s, "/")
-	for _, seg := range segments {
-		switch {
-		case seg == ".ssh", seg == ".aws", seg == ".env", strings.HasPrefix(seg, ".env"):
-			return true
-		case seg == "id_rsa", strings.HasPrefix(seg, "id_rsa"):
-			return true
-		case seg == "id_ed25519", strings.HasPrefix(seg, "id_ed25519"):
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(s, "/"), func(seg string) bool {
+		return seg == ".ssh" || seg == ".aws" || strings.HasPrefix(seg, ".env") || strings.HasPrefix(seg, "id_rsa") || strings.HasPrefix(seg, "id_ed25519")
+	})
 }
 
 func isUnsafeShellCommand(command string, args []string) bool {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(command)))
-	base = strings.TrimSuffix(base, ".exe")
+	base := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.TrimSpace(command))), ".exe")
 	switch base {
 	case "sh", "bash", "zsh", "cmd", "powershell", "pwsh":
 	default:
@@ -697,25 +621,15 @@ func isUnsafeShellCommand(command string, args []string) bool {
 }
 
 func hasPathTraversal(val string) bool {
-	norm := strings.ReplaceAll(strings.TrimSpace(val), `\`, "/")
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(strings.ReplaceAll(strings.TrimSpace(val), `\`, "/"), "/"), "..")
 }
 
 func validateSkillFiles(canonDir string, skills []Skill, addBlocking func(code, relPath, msg string)) {
 	for _, sk := range skills {
-		skillRelDir := filepath.ToSlash(filepath.Join("skills", sk.Name))
 		var total int
 		err := filepath.WalkDir(sk.Dir, func(p string, d fs.DirEntry, wErr error) error {
-			if wErr != nil {
+			if wErr != nil || d.IsDir() {
 				return wErr
-			}
-			if d.IsDir() {
-				return nil
 			}
 			rel, err := filepath.Rel(canonDir, p)
 			if err != nil {
@@ -726,15 +640,11 @@ func validateSkillFiles(canonDir string, skills []Skill, addBlocking func(code, 
 				addBlocking("skill_file_invalid", filepath.ToSlash(rel), err.Error())
 				return nil
 			}
-			if !utf8.Valid(data) {
-				addBlocking("skill_file_invalid", filepath.ToSlash(rel), "skill file is not valid UTF-8")
-				return nil
-			}
 			total += len(data)
 			return nil
 		})
 		if err != nil {
-			addBlocking("skill_invalid", skillRelDir, err.Error())
+			addBlocking("skill_invalid", filepath.ToSlash(filepath.Join("skills", sk.Name)), err.Error())
 		}
 	}
 }
