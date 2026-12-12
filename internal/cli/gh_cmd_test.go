@@ -146,3 +146,27 @@ func TestMain_RoutesGHAndGitCredential(t *testing.T) {
 		t.Fatalf("Main(git-credential bogus) exit code = %d, want 1", code)
 	}
 }
+
+func TestRunGHSubcommand_RoutesSetup(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runGHSubcommandWithOptions([]string{"setup", "--help"}, gh.GHExecOptions{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if code != 0 {
+		t.Fatalf("gh setup --help exit code = %d, want 0 (stderr=%s)", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Usage: bsq gh setup") {
+		t.Fatalf("expected setup usage text, got: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runGHSubcommandWithOptions([]string{"setup", "--unknown-flag"}, gh.GHExecOptions{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if code != 2 {
+		t.Fatalf("gh setup --unknown-flag exit code = %d, want 2", code)
+	}
+}

@@ -23,6 +23,10 @@ func runGHSubcommandWithOptions(args []string, opts gh.GHExecOptions) int {
 	}
 	opts.Stdout, opts.Stderr = defaultStdio(opts.Stdout, opts.Stderr)
 
+	if len(args) > 0 && args[0] == "setup" {
+		return gh.RunGHSetupCLI(context.Background(), opts, args[1:])
+	}
+
 	code, err := gh.RunGHWrapper(context.Background(), opts, args)
 	if err != nil {
 		fmt.Fprintf(opts.Stderr, "bsq gh: %v\n", err)

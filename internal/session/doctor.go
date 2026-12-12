@@ -440,20 +440,23 @@ func checkBinary(name string, lookPath func(string) (string, error)) CheckResult
 
 func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error), ghAppHealthy bool) CheckResult {
 	if _, err := lookPath("gh"); err != nil {
-		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: "gh not found in PATH"}
+		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: "gh not found in PATH (required CLI wrapper for bsq gh)"}
 	}
 	out, err := runCmd("gh", "auth", "status")
 	if err == nil {
-		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated"}
+		if ghAppHealthy {
+			return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated (optional personal fallback; primary: GitHub App)"}
+		}
+		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated (personal fallback; run 'bsq gh setup' for scoped GitHub App auth)"}
 	}
 	if ghAppHealthy {
-		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional (authenticated via GitHub App)"}
+		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional personal fallback (authenticated via GitHub App)"}
 	}
 	detail := defaultStr(string(out), err.Error())
 	if line, _, ok := strings.Cut(detail, "\n"); ok {
 		detail = strings.TrimSpace(line)
 	}
-	return CheckResult{Name: "gh auth", Status: CheckFail, Detail: detail}
+	return CheckResult{Name: "gh auth", Status: CheckFail, Detail: detail + "; run 'bsq gh setup' (recommended) or 'gh auth login' (fallback)"}
 }
 
 func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckResult {
@@ -478,7 +481,7 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
 	}
 	if !ok {
-		return CheckResult{Name: "github-app", Status: CheckPass, Detail: "GitHub App not configured; using local gh CLI fallback"}
+		return CheckResult{Name: "github-app", Status: CheckPass, Detail: "not configured — run 'bsq gh setup' for scoped GitHub App auth (using local gh CLI fallback)"}
 	}
 	pemBytes, err := gh.LoadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
