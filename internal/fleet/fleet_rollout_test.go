@@ -529,3 +529,183 @@ func TestFleetRolloutRemoteErrorsWithoutLiveSession(t *testing.T) {
 		}
 	}
 }
+
+func TestRunFleetRollout_PMModeRelaunchAndAutoResumeActiveVsIdle(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	upModes := make(map[string]bool)
+	probed := make(map[string]int)
+	injected := make(map[string]string)
+
+	deps := &FleetRolloutDeps{
+		DiscoverFleet: func(FleetOptions) FleetReport {
+			return FleetReport{
+				Sessions: []FleetSession{
+					{
+						Host:      "local",
+						Session:   "BS-PM-proj-pm",
+						Project:   "proj-pm",
+						Role:      "pm",
+						Workspace: "/tmp/ws-pm",
+						Repos:     []string{"org/pm-repo"},
+					},
+					{
+						Host:      "local",
+						Session:   "BS-Env-Repo",
+						Project:   "proj-env",
+						Role:      "orchestrator",
+						Workspace: "/tmp/ws-env",
+					},
+					{
+						Host:      "local",
+						Session:   "BS-Solo",
+						Project:   "proj-solo",
+						Role:      "orchestrator",
+						Workspace: "/tmp/ws-solo",
+					},
+				},
+			}
+		},
+		HasProjectEnv: func(host, project string) bool {
+			return project == "proj-env"
+		},
+		ListDispatchedIssues: func(host, project, workspace string, repos []string) ([]string, string, error) {
+			if project == "proj-pm" {
+				return []string{"org/pm-repo#299: Auto-resume"}, "v1.4.0", nil
+			}
+			return nil, "", nil
+		},
+		ReadUnreadBoard: func(host, project, targetSession string) ([]bsq.FleetBoardMessage, error) {
+			if project == "proj-pm" {
+				return []bsq.FleetBoardMessage{
+					{Seq: 12, From: "BS-Core", To: "BS-PM-proj-pm", Text: "[done] PR #44 merged"},
+				}, nil
+			}
+			return nil, nil
+		},
+		PostBoard:         func(string, string, string, string) error { return nil },
+		PollActiveWorkers: func(string, string) (int, error) { return 0, nil },
+		UpgradeLocal:      func(string) error { return nil },
+		DownProject:       func(string, string) error { return nil },
+		UpProjectWithMode: func(host, project, workspace string, repos []string, pmMode bool) error {
+			upModes[project] = pmMode
+			return nil
+		},
+		ProbePromptReady: func(host, project, targetSession string) (bool, string, error) {
+			probed[project]++
+			if probed[project] < 2 {
+				return false, "no_idle_prompt", nil
+			}
+			return true, "empty_prompt", nil
+		},
+		InjectResume: func(host, project, targetSession, capsule string) error {
+			injected[project] = capsule
+			return nil
+		},
+		RunDoctorLocal: func() []bsq.CheckResult {
+			return []bsq.CheckResult{{Name: "rex", Status: bsq.CheckPass, Detail: "ok"}}
+		},
+		LocalVersion: func() (string, error) { return "v1.4.0", nil },
+		Now:          func() time.Time { return now },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			now = now.Add(d)
+			return nil
+		},
+	}
+
+	res, err := RunFleetRollout(context.Background(), FleetRolloutOptions{
+		Target:                  "v1.4.0",
+		PromptReadyTimeout:      10 * time.Second,
+		PromptReadyPollInterval: 2 * time.Second,
+		Deps:                    deps,
+	})
+	if err != nil {
+		t.Fatalf("RunFleetRollout error = %v", err)
+	}
+
+	if !upModes["proj-pm"] || !upModes["proj-env"] {
+		t.Fatalf("expected pmMode=true for proj-pm and proj-env, got %+v", upModes)
+	}
+	if upModes["proj-solo"] {
+		t.Fatalf("expected pmMode=false for proj-solo, got %+v", upModes)
+	}
+	if probed["proj-env"] != 0 || probed["proj-solo"] != 0 {
+		t.Fatalf("expected zero prompt probes for idle projects, got %+v", probed)
+	}
+	if _, ok := injected["proj-pm"]; !ok {
+		t.Fatal("expected resume capsule injection for proj-pm")
+	}
+	if !strings.Contains(injected["proj-pm"], "org/pm-repo#299: Auto-resume") || !strings.Contains(injected["proj-pm"], "[done] PR #44 merged") {
+		t.Fatalf("unexpected injected capsule:\n%s", injected["proj-pm"])
+	}
+	if _, ok := injected["proj-env"]; ok {
+		t.Fatal("did not expect injection for idle proj-env")
+	}
+
+	for _, p := range res.Projects {
+		switch p.Project {
+		case "proj-pm":
+			if !p.PMMode || p.PreviousMode != "pm" || !p.Resumed {
+				t.Fatalf("unexpected proj-pm result: %+v", p)
+			}
+		case "proj-env":
+			if !p.PMMode || p.PreviousMode != "pm" || p.Resumed || p.ResumeSkippedReason != "no_active_work" {
+				t.Fatalf("unexpected proj-env result: %+v", p)
+			}
+		case "proj-solo":
+			if p.PMMode || p.PreviousMode != "standalone" || p.Resumed || p.ResumeSkippedReason != "no_active_work" {
+				t.Fatalf("unexpected proj-solo result: %+v", p)
+			}
+		}
+	}
+}
+
+func TestRunFleetRollout_AutoResumePromptTimeoutIsNonFatalWarning(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	deps := &FleetRolloutDeps{
+		DiscoverFleet: func(FleetOptions) FleetReport {
+			return FleetReport{
+				Sessions: []FleetSession{
+					{Host: "local", Session: "BS-PM-alpha", Project: "alpha", Role: "pm", Workspace: "/tmp/alpha"},
+				},
+			}
+		},
+		ListDispatchedIssues: func(string, string, string, []string) ([]string, string, error) {
+			return []string{"#1: Active"}, "", nil
+		},
+		ReadUnreadBoard:   func(string, string, string) ([]bsq.FleetBoardMessage, error) { return nil, nil },
+		PostBoard:         func(string, string, string, string) error { return nil },
+		PollActiveWorkers: func(string, string) (int, error) { return 0, nil },
+		UpgradeLocal:      func(string) error { return nil },
+		DownProject:       func(string, string) error { return nil },
+		UpProjectWithMode: func(string, string, string, []string, bool) error { return nil },
+		ProbePromptReady:  func(string, string, string) (bool, string, error) { return false, "session_not_found", nil },
+		InjectResume:      func(string, string, string, string) error { t.Fatal("must not inject on timeout"); return nil },
+		RunDoctorLocal:    func() []bsq.CheckResult { return []bsq.CheckResult{{Name: "rex", Status: bsq.CheckPass}} },
+		LocalVersion:      func() (string, error) { return "v1.4.0", nil },
+		Now:               func() time.Time { return now },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			now = now.Add(d)
+			return nil
+		},
+	}
+
+	res, err := RunFleetRollout(context.Background(), FleetRolloutOptions{
+		Target:                  "v1.4.0",
+		PromptReadyTimeout:      4 * time.Second,
+		PromptReadyPollInterval: 2 * time.Second,
+		Deps:                    deps,
+	})
+	if err != nil {
+		t.Fatalf("expected non-fatal warning on prompt timeout, got error: %v", err)
+	}
+	if len(res.Projects) != 1 || res.Projects[0].Resumed {
+		t.Fatalf("expected Resumed=false, got %+v", res.Projects)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "auto-resume skipped") {
+		t.Fatalf("expected auto-resume warning, got %v", res.Warnings)
+	}
+}
