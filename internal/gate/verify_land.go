@@ -373,6 +373,22 @@ func runPostMergeCleanupAfterLand(ctx context.Context, opts VerifyAndLandOptions
 	} else {
 		receipt.ThresholdSweep = &thresh
 	}
+	if gcRes, err := session.RunGC(ctx, session.GCOptions{
+		Workdir:           co.Workdir,
+		CallerWorkdir:     co.CallerWorkdir,
+		DefaultBranch:     co.DefaultBranch,
+		Owner:             co.Owner,
+		Repo:              co.Repo,
+		GrantKeyPath:      co.GrantKeyPath,
+		SkipRemotePRCheck: (co.SkipRemote || co.DeleteRemoteBranchFn != nil) && co.GHClient == nil,
+		GHClient:          co.GHClient,
+		Getenv:            co.Getenv,
+		Now:               co.Now,
+	}); err != nil {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, fmt.Sprintf("post-merge gc: %v", err))
+	} else if len(gcRes.Warnings) > 0 {
+		receipt.CleanupWarnings = append(receipt.CleanupWarnings, gcRes.Warnings...)
+	}
 }
 
 func resolveMergePolicyFromValue(raw string) (bsq.MergePolicy, error) {
