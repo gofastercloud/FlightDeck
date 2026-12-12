@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -587,5 +588,6 @@ func dedupeSortedStrings(in []string) []string {
 		seen[s] = struct{}{}
 		out = append(out, s)
 	}
+	slices.Sort(out)
 	return out
 }
