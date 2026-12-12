@@ -268,6 +268,31 @@ func TestRemoteRolloutPMModeAndResumeHelpers_NoFdRPC(t *testing.T) {
 	if !strings.Contains(cmds[1], "bsq up --project 'beta' --standalone") {
 		t.Errorf("standalone up cmd = %q", cmds[1])
 	}
+	wantEnvCheck := `test -f "${XDG_CONFIG_HOME:-$HOME/.config}/bsq/projects/"'alpha'.env`
+	if !strings.Contains(cmds[2], wantEnvCheck) {
+		t.Errorf("check-project-env cmd = %q, want substring %q", cmds[2], wantEnvCheck)
+	}
+	wantBoardRead := `BSQ_SESSION='BS-PM-alpha' bsq fleet read --project 'alpha' --unread --json`
+	if !strings.Contains(cmds[3], wantBoardRead) {
+		t.Errorf("read-unread-board cmd = %q, want substring %q", cmds[3], wantBoardRead)
+	}
+}
+
+func TestInjectResumeWithRunner_FallsBackToPMSession(t *testing.T) {
+	t.Parallel()
+
+	runner := &mockPromptFleetRunner{
+		sessions: []bsq.RexSessionInfo{{Label: "BS-PM-alpha"}},
+	}
+	if err := injectResumeWithRunner(runner, "local", "alpha", "BS-Alpha", "resume capsule"); err != nil {
+		t.Fatalf("injectResumeWithRunner error = %v", err)
+	}
+	if len(runner.sentSessions) != 1 || runner.sentSessions[0] != "BS-PM-alpha" {
+		t.Fatalf("expected injection to BS-PM-alpha, got %v", runner.sentSessions)
+	}
+	if len(runner.sent) != 1 || runner.sent[0] != "resume capsule" {
+		t.Fatalf("expected resume capsule sent, got %v", runner.sent)
+	}
 }
 
 func TestDefaultHasProjectEnv_LocalTempXDG(t *testing.T) {
@@ -289,9 +314,10 @@ func TestDefaultHasProjectEnv_LocalTempXDG(t *testing.T) {
 }
 
 type mockPromptFleetRunner struct {
-	sessions []bsq.RexSessionInfo
-	capture  func() (string, error)
-	sent     []string
+	sessions     []bsq.RexSessionInfo
+	capture      func() (string, error)
+	sent         []string
+	sentSessions []string
 }
 
 func (m *mockPromptFleetRunner) ListHosts() ([]string, error) { return nil, nil }
@@ -310,7 +336,8 @@ func (m *mockPromptFleetRunner) CapturePane(string, string, string) (string, err
 func (m *mockPromptFleetRunner) FetchRemoteMeta(string) (map[string]bsq.SessionMeta, error) {
 	return nil, nil
 }
-func (m *mockPromptFleetRunner) SendToBlock(_ string, _ string, _ string, msg string) error {
+func (m *mockPromptFleetRunner) SendToBlock(_ string, session string, _ string, msg string) error {
+	m.sentSessions = append(m.sentSessions, session)
 	m.sent = append(m.sent, msg)
 	return nil
 }

@@ -341,7 +341,7 @@ func hasProjectEnvWithClient(ctx context.Context, client *RexRemoteClient, host,
 	if strings.TrimSpace(project) == "" {
 		return false
 	}
-	cmd := fmt.Sprintf(`test -f "${XDG_CONFIG_HOME:-$HOME/.config}/bsq/projects/%s.env"`, shellQuote(project))
+	cmd := fmt.Sprintf(`test -f "${XDG_CONFIG_HOME:-$HOME/.config}/bsq/projects/"%s.env`, shellQuote(project))
 	_, err := runRemoteRolloutCommand(ctx, client, host, "check-project-env", cmd)
 	return err == nil
 }
@@ -350,41 +350,46 @@ func defaultProbePromptReady(host, project, targetSession string) (bool, string,
 	return probePromptReadyWithRunner(&rexFleetRunner{}, host, project, targetSession)
 }
 
+func resolveRolloutRexSession(runner FleetRunner, host, project, targetSession string) (string, bool, error) {
+	sessions, err := runner.ListSessions(host)
+	if err != nil {
+		return "", false, err
+	}
+	for _, s := range sessions {
+		if strings.EqualFold(s.Label, targetSession) {
+			return s.Label, true, nil
+		}
+	}
+	if project != "" {
+		pmLabel := "BS-PM-" + project
+		for _, s := range sessions {
+			if strings.EqualFold(s.Label, pmLabel) {
+				return s.Label, true, nil
+			}
+		}
+	}
+	return "", false, nil
+}
+
 func probePromptReadyWithRunner(runner FleetRunner, host, project, targetSession string) (bool, string, error) {
 	if runner == nil {
 		return false, "no_runner", errors.New("fleet runner is nil")
 	}
-	sessions, err := runner.ListSessions(host)
+	sessionLabel, found, err := resolveRolloutRexSession(runner, host, project, targetSession)
 	if err != nil {
 		return false, "list_sessions_failed", err
 	}
-	var matched *bsq.RexSessionInfo
-	for i := range sessions {
-		if strings.EqualFold(sessions[i].Label, targetSession) {
-			matched = &sessions[i]
-			break
-		}
-	}
-	if matched == nil && project != "" {
-		pmLabel := "BS-PM-" + project
-		for i := range sessions {
-			if strings.EqualFold(sessions[i].Label, pmLabel) {
-				matched = &sessions[i]
-				break
-			}
-		}
-	}
-	if matched == nil {
+	if !found {
 		return false, "session_not_found", nil
 	}
 	fs := FleetSession{
 		Host:    host,
-		Session: matched.Label,
+		Session: sessionLabel,
 		Project: project,
 		State:   "idle",
 	}
-	blockTarget := resolveOrchestratorBlockTarget(runner, fs, matched.Label)
-	capOut, err := runner.CapturePane(host, matched.Label, blockTarget)
+	blockTarget := resolveOrchestratorBlockTarget(runner, fs, sessionLabel)
+	capOut, err := runner.CapturePane(host, sessionLabel, blockTarget)
 	if err != nil {
 		return false, "capture_failed", err
 	}
@@ -403,13 +408,17 @@ func injectResumeWithRunner(runner FleetRunner, host, project, targetSession, ca
 	if strings.TrimSpace(capsule) == "" {
 		return nil
 	}
+	sessionLabel := targetSession
+	if resolved, found, err := resolveRolloutRexSession(runner, host, project, targetSession); err == nil && found {
+		sessionLabel = resolved
+	}
 	fs := FleetSession{
 		Host:    host,
-		Session: targetSession,
+		Session: sessionLabel,
 		Project: project,
 	}
-	blockTarget := resolveOrchestratorBlockTarget(runner, fs, targetSession)
-	return runner.SendToBlock(host, targetSession, blockTarget, capsule)
+	blockTarget := resolveOrchestratorBlockTarget(runner, fs, sessionLabel)
+	return runner.SendToBlock(host, sessionLabel, blockTarget, capsule)
 }
 
 func defaultReadUnreadBoard(host, project, targetSession string) ([]bsq.FleetBoardMessage, error) {
@@ -427,7 +436,7 @@ func defaultReadUnreadBoard(host, project, targetSession string) ([]bsq.FleetBoa
 }
 
 func readUnreadBoardWithClient(ctx context.Context, client *RexRemoteClient, host, project, targetSession string) ([]bsq.FleetBoardMessage, error) {
-	cmd := fmt.Sprintf("bsq fleet read --project %s --session %s --unread --json", shellQuote(project), shellQuote(targetSession))
+	cmd := fmt.Sprintf("BSQ_SESSION=%s bsq fleet read --project %s --unread --json", shellQuote(targetSession), shellQuote(project))
 	res, err := runRemoteRolloutCommand(ctx, client, host, "read-unread-board", cmd)
 	if err != nil {
 		return nil, err
