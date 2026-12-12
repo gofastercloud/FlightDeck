@@ -617,10 +617,11 @@ func shortSHA(sha string) string {
 
 func truncateSummary(body string, maxLen int) string {
 	s := strings.Join(strings.Fields(strings.TrimSpace(body)), " ")
-	if maxLen <= 0 || len(s) <= maxLen {
+	runes := []rune(s)
+	if maxLen <= 0 || len(runes) <= maxLen {
 		return s
 	}
-	return strings.TrimSpace(s[:maxLen-1]) + "…"
+	return strings.TrimSpace(string(runes[:maxLen-1])) + "…"
 }
 
 func classifyIssueColumn(labels []gh.IssueLabel) (col, status string) {

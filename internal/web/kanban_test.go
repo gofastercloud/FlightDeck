@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofastercloud/bordersquirrel/internal/fleet"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
@@ -342,5 +343,54 @@ func TestServerKanbanEndpoint(t *testing.T) {
 	}
 	if body.SessionFilter != "s1" || len(body.Columns) != 6 || len(body.Sessions) != 1 {
 		t.Errorf("unexpected response: %+v", body)
+	}
+}
+
+func TestTruncateSummary_UTF8(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		body   string
+		maxLen int
+		want   string
+	}{
+		{
+			name:   "within rune limit despite multi-byte runes",
+			body:   "  héllo   🚀🎉  ",
+			maxLen: 8,
+			want:   "héllo 🚀🎉",
+		},
+		{
+			name:   "truncates on rune boundary without splitting multi-byte UTF-8",
+			body:   "🚀🎉🔥✨🌟🎯",
+			maxLen: 4,
+			want:   "🚀🎉🔥…",
+		},
+		{
+			name:   "trims trailing space before ellipsis",
+			body:   "alpha beta gamma",
+			maxLen: 7,
+			want:   "alpha…",
+		},
+		{
+			name:   "non-positive maxLen returns normalised string",
+			body:   "  one\n\ttwo  ",
+			maxLen: 0,
+			want:   "one two",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := truncateSummary(tc.body, tc.maxLen)
+			if !utf8.ValidString(got) {
+				t.Fatalf("truncateSummary(%q, %d) produced invalid UTF-8: %q", tc.body, tc.maxLen, got)
+			}
+			if got != tc.want {
+				t.Errorf("truncateSummary(%q, %d) = %q, want %q", tc.body, tc.maxLen, got, tc.want)
+			}
+		})
 	}
 }
