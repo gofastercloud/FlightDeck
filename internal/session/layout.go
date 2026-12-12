@@ -3,10 +3,11 @@ package session
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -46,27 +47,28 @@ type ResolvedLayoutConfig struct {
 	PM  LayoutNode
 }
 
+func defaultSplitLayout(leftPct, rightTopPct float64, left, rightTop, bottomLeft, bottomRight string) LayoutNode {
+	return LayoutNode{
+		Direction: "horizontal", Percent: leftPct,
+		Before: &LayoutNode{Pane: left},
+		After: &LayoutNode{
+			Direction: "vertical", Percent: rightTopPct,
+			Before: &LayoutNode{Pane: rightTop},
+			After: &LayoutNode{
+				Direction: "horizontal", Percent: 50,
+				Before: &LayoutNode{Pane: bottomLeft},
+				After:  &LayoutNode{Pane: bottomRight},
+			},
+		},
+	}
+}
+
 // DefaultCoSLayout returns the built-in 30/70 CoS workspace layout:
 //
 //	Left  (30%): orchestrator
 //	Right (70%): agents (68% height) / bottom (32% height: prs | tests 50/50)
 func DefaultCoSLayout() LayoutNode {
-	return LayoutNode{
-		Direction: "horizontal",
-		Percent:   30,
-		Before:    &LayoutNode{Pane: "orchestrator"},
-		After: &LayoutNode{
-			Direction: "vertical",
-			Percent:   68,
-			Before:    &LayoutNode{Pane: "agents"},
-			After: &LayoutNode{
-				Direction: "horizontal",
-				Percent:   50,
-				Before:    &LayoutNode{Pane: "prs"},
-				After:     &LayoutNode{Pane: "tests"},
-			},
-		},
-	}
+	return defaultSplitLayout(30, 68, "orchestrator", "agents", "prs", "tests")
 }
 
 // DefaultPMLayout returns the built-in Pure PM workspace layout:
@@ -74,22 +76,7 @@ func DefaultCoSLayout() LayoutNode {
 //	Left  (45%): orchestrator
 //	Right (55%): fleet (55% height) / bottom (45% height: prs | issues 50/50)
 func DefaultPMLayout() LayoutNode {
-	return LayoutNode{
-		Direction: "horizontal",
-		Percent:   45,
-		Before:    &LayoutNode{Pane: "orchestrator"},
-		After: &LayoutNode{
-			Direction: "vertical",
-			Percent:   55,
-			Before:    &LayoutNode{Pane: "fleet"},
-			After: &LayoutNode{
-				Direction: "horizontal",
-				Percent:   50,
-				Before:    &LayoutNode{Pane: "prs"},
-				After:     &LayoutNode{Pane: "issues"},
-			},
-		},
-	}
+	return defaultSplitLayout(45, 55, "orchestrator", "fleet", "prs", "issues")
 }
 
 // NormalizeDirection canonicalises split directions ("h"/"horizontal" and "v"/"vertical").
@@ -112,11 +99,9 @@ func ValidateLayout(node LayoutNode, requiredPanes []string) error {
 		allowed[p] = true
 	}
 	seen := make(map[string]bool, len(requiredPanes))
-
 	if err := validateLayoutNode(node, allowed, seen); err != nil {
 		return err
 	}
-
 	var missing []string
 	for _, p := range requiredPanes {
 		if !seen[p] {
@@ -132,7 +117,6 @@ func ValidateLayout(node LayoutNode, requiredPanes []string) error {
 func validateLayoutNode(node LayoutNode, allowed, seen map[string]bool) error {
 	pane := strings.TrimSpace(node.Pane)
 	isSplit := strings.TrimSpace(node.Direction) != "" || node.Percent != 0 || node.Before != nil || node.After != nil
-
 	if pane != "" && isSplit {
 		return fmt.Errorf("pane %q cannot also define split fields", pane)
 	}
@@ -146,7 +130,6 @@ func validateLayoutNode(node LayoutNode, allowed, seen map[string]bool) error {
 		seen[pane] = true
 		return nil
 	}
-
 	if !isSplit {
 		return fmt.Errorf("empty layout node: must specify either pane or split")
 	}
@@ -173,18 +156,9 @@ func ResolveLayoutPaths(workdir, homeDir string, getenv func(string) string) (re
 		repoPath = bsq.ResolveRepoStatePath(workdir, "layout.json")
 	}
 	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
-		userPath = filepath.Join(xdg, "bsq", "layout.json")
-		return repoPath, userPath
+		return repoPath, filepath.Join(xdg, "bsq", "layout.json")
 	}
-	home := strings.TrimSpace(homeDir)
-	if home == "" {
-		home = strings.TrimSpace(get("HOME"))
-	}
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = h
-		}
-	}
+	home := resolveHomeDir(defaultStr(homeDir, get("HOME")))
 	if home != "" {
 		userPath = filepath.Join(home, ".config", "bsq", "layout.json")
 	}
@@ -193,24 +167,23 @@ func ResolveLayoutPaths(workdir, homeDir string, getenv func(string) string) (re
 
 // LoadLayoutConfig resolves workspace layouts using precedence:
 // repo (.bsq/layout.json) -> user (~/.config/bsq/layout.json) -> built-in default.
-// Missing layout files are ignored; partial overrides (e.g. only cos or only pm) are supported.
 func LoadLayoutConfig(workdir, homeDir string, getenv func(string) string) (ResolvedLayoutConfig, error) {
-	resolved := ResolvedLayoutConfig{
-		CoS: DefaultCoSLayout(),
-		PM:  DefaultPMLayout(),
-	}
-
+	resolved := ResolvedLayoutConfig{CoS: DefaultCoSLayout(), PM: DefaultPMLayout()}
 	repoPath, userPath := ResolveLayoutPaths(workdir, homeDir, getenv)
 	for _, path := range []string{userPath, repoPath} {
 		if path == "" {
 			continue
 		}
-		cfg, ok, err := readLayoutConfigFile(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
-			return ResolvedLayoutConfig{}, err
+			if os.IsNotExist(err) {
+				continue
+			}
+			return ResolvedLayoutConfig{}, fmt.Errorf("read layout config %s: %w", path, err)
 		}
-		if !ok {
-			continue
+		var cfg LayoutConfig
+		if err := json.Unmarshal(data, &cfg); err != nil {
+			return ResolvedLayoutConfig{}, fmt.Errorf("parse layout config %s: %w", path, err)
 		}
 		if cfg.CoS != nil {
 			if err := ValidateLayout(*cfg.CoS, RequiredCoSPanes); err != nil {
@@ -228,34 +201,16 @@ func LoadLayoutConfig(workdir, homeDir string, getenv func(string) string) (Reso
 	return resolved, nil
 }
 
-func readLayoutConfigFile(path string) (LayoutConfig, bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return LayoutConfig{}, false, nil
-		}
-		return LayoutConfig{}, false, fmt.Errorf("read layout config %s: %w", path, err)
-	}
-	var cfg LayoutConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return LayoutConfig{}, false, fmt.Errorf("parse layout config %s: %w", path, err)
-	}
-	return cfg, true, nil
-}
-
 // BuildRexLayout converts a validated LayoutNode into a RexLayoutNode using the
 // provided map of pane name -> RexBlockSpec.
 func BuildRexLayout(node LayoutNode, blocks map[string]bsq.RexBlockSpec) (bsq.RexLayoutNode, error) {
-	pane := strings.TrimSpace(node.Pane)
-	if pane != "" {
+	if pane := strings.TrimSpace(node.Pane); pane != "" {
 		blk, ok := blocks[pane]
 		if !ok {
 			return bsq.RexLayoutNode{}, fmt.Errorf("missing block definition for pane %q", pane)
 		}
-		blkCopy := blk
-		return bsq.RexLayoutNode{Block: &blkCopy}, nil
+		return bsq.RexLayoutNode{Block: &blk}, nil
 	}
-
 	dir, err := NormalizeDirection(node.Direction)
 	if err != nil {
 		return bsq.RexLayoutNode{}, err
@@ -272,11 +227,6 @@ func BuildRexLayout(node LayoutNode, blocks map[string]bsq.RexBlockSpec) (bsq.Re
 		return bsq.RexLayoutNode{}, err
 	}
 	return bsq.RexLayoutNode{
-		Split: &bsq.RexSplitSpec{
-			Direction: dir,
-			Ratio:     node.Percent / 100.0,
-			Before:    &before,
-			After:     &after,
-		},
+		Split: &bsq.RexSplitSpec{Direction: dir, Ratio: node.Percent / 100.0, Before: &before, After: &after},
 	}, nil
 }

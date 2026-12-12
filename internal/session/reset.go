@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 )
 
@@ -26,16 +26,12 @@ type RexBlockInfo struct {
 	PGID     int    `json:"pgid,omitempty"`
 }
 
-// WindowAwareResetRunner is an optional interface implemented by ResetRunner
-// implementations that can scope block listing to a specific window in a
-// multi-window Rex session.
+// WindowAwareResetRunner is an optional interface for window-scoped block listing.
 type WindowAwareResetRunner interface {
 	ListWindowBlocks(session, window string) ([]RexBlockInfo, error)
 }
 
-// ResetRunner abstracts the Rex CLI operations used by RunReset so tests can
-// verify block lookup, split-spawn arguments, and old-block closure without a
-// live Rex server.
+// ResetRunner abstracts the Rex CLI operations used by RunReset.
 type ResetRunner interface {
 	ListBlocks(session string) ([]RexBlockInfo, error)
 	SpawnBlock(args []string) error
@@ -53,8 +49,7 @@ func (r *rexResetRunner) ListWindowBlocks(session, window string) ([]RexBlockInf
 	if strings.TrimSpace(window) != "" {
 		args = append(args, "-w", window)
 	}
-	args = append(args, "--json")
-	out, err := exec.Command("rex", args...).CombinedOutput()
+	out, err := exec.Command("rex", append(args, "--json")...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("rex block ls failed for session %q: %w: %s", session, err, strings.TrimSpace(string(out)))
 	}
@@ -67,28 +62,12 @@ func (r *rexResetRunner) ListWindowBlocks(session, window string) ([]RexBlockInf
 	return resp.Blocks, nil
 }
 
-func rexExecErr(args []string, err error, out []byte) error {
-	return fmt.Errorf("rex %s failed: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-}
-
-func rexRun(ctx context.Context, args ...string) error {
-	cmd := exec.Command("rex", args...)
-	if ctx != nil {
-		cmd = exec.CommandContext(ctx, "rex", args...)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return rexExecErr(args, err, out)
-	}
-	return nil
-}
-
 func (r *rexResetRunner) SpawnBlock(args []string) error { return rexRun(nil, args...) }
 func (r *rexResetRunner) CloseBlock(session, blockID string) error {
 	return rexRun(nil, "block", "close", "-s", session, blockID)
 }
 
-// OrchestratorResetEvent describes an ORCHESTRATOR_RESET event emitted when an
-// orchestrator pane is reset while in-flight work exists in .bsq/ledger.jsonl.
+// OrchestratorResetEvent describes an ORCHESTRATOR_RESET event.
 type OrchestratorResetEvent struct {
 	Session      string `json:"session"`
 	Project      string `json:"project,omitempty"`
@@ -102,78 +81,45 @@ type OrchestratorResetEvent struct {
 
 // ResetOptions configures RunReset.
 type ResetOptions struct {
-	Session          string
-	Window           string // optional Rex window ID or label for multi-window project sessions
-	Block            string // orchestrator | agents | fleet | prs | issues | tests (defaults to orchestrator)
-	Project          string // optional project override (falls back to meta.Project / BSQ_PROJECT)
-	StateDir         string
-	HomeDir          string
-	SelfBin          string
-	Workdir          string // optional fallback when bsq.SessionMeta has no workspace
-	Runner           ResetRunner
-	Reason           string
-	WaveID           string
-	Goal             string
-	PortStateDir     string
-	ScratchRoot      string
-	ProtectedPGIDs   []int
-	MaxBriefingBytes int
-	SkipBriefing     bool
-	SkipReap         bool
-	YOLO             bool // optional explicit YOLO override combined with meta.Yolo and BSQ_YOLO
-	Getenv           func(string) string
-	Reaper           func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
-	GitOutput        func(workdir string, args ...string) (string, error)
-	OnResetEvent     func(OrchestratorResetEvent)
-	NotifyPMFn       func(project, from, to, text string) error
-	WakePaneFn       func(rexSession, window, block, briefingPath string) error
-	ReapOrphansFn    func(ctx context.Context, workdir string, snap ledger.SnapshotState) error
+	Session, Window, Block, Project, StateDir, HomeDir, SelfBin, Workdir string
+	Reason, WaveID, Goal, PortStateDir, ScratchRoot                      string
+	ProtectedPGIDs                                                       []int
+	MaxBriefingBytes                                                     int
+	SkipBriefing, SkipReap, YOLO                                         bool
+	Runner                                                               ResetRunner
+	Getenv                                                               func(string) string
+	Reaper                                                               func(leaseOpts PortLeaseOptions, lease PortLease, protectedPGIDs []int) (ReapResult, error)
+	GitOutput                                                            func(workdir string, args ...string) (string, error)
+	OnResetEvent                                                         func(OrchestratorResetEvent)
+	NotifyPMFn                                                           func(project, from, to, text string) error
+	WakePaneFn                                                           func(rexSession, window, block, briefingPath string) error
+	ReapOrphansFn                                                        func(ctx context.Context, workdir string, snap ledger.SnapshotState) error
 }
 
 var validResetBlocks = map[string]bool{
-	"orchestrator": true,
-	"agents":       true,
-	"fleet":        true,
-	"prs":          true,
-	"issues":       true,
-	"tests":        true,
+	"orchestrator": true, "agents": true, "fleet": true, "prs": true, "issues": true, "tests": true,
 }
 
-// RunReset cleanly replaces a single bsq pane in-place via Rex without
-// disturbing any other pane in the session.
+// RunReset cleanly replaces a single bsq pane in-place via Rex.
 func RunReset(opts ResetOptions) error {
-	block := strings.TrimSpace(opts.Block)
-	if block == "" {
-		block = "orchestrator"
-	}
+	block := defaultStr(opts.Block, "orchestrator")
 	if !validResetBlocks[block] {
 		return fmt.Errorf("invalid block %q: must be one of orchestrator, agents, fleet, prs, issues, tests", block)
 	}
-
 	getenv := bsq.ResolveGetenv(opts.Getenv)
-
-	session := strings.TrimSpace(opts.Session)
-	if session == "" {
-		session = bsq.ResolveSessionEnv(getenv)
-	}
+	session := defaultStr(opts.Session, bsq.ResolveSessionEnv(getenv))
 	if session == "" {
 		return errors.New("session name is required (pass --session or set BSQ_SESSION)")
 	}
-
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		stateDir = bsq.SessionMetaDir()
-	}
+	stateDir := resolveStateDir(opts.StateDir)
 	meta, err := loadSessionMetaForReset(stateDir, session)
 	if err != nil {
 		return err
 	}
-
 	rexSession, targetWindow, session, metaMap := resolveSessionAndWindowTarget(stateDir, session, opts.Window)
 	if m, ok := metaMap[session]; ok {
 		meta = m
 	}
-
 	backend, err := bsq.ResolveBackend(meta.Backend)
 	if err != nil {
 		return err
@@ -182,7 +128,6 @@ func RunReset(opts ResetOptions) error {
 	if err != nil {
 		return err
 	}
-
 	role := strings.TrimSpace(meta.Role)
 	if role == "" {
 		if bsq.IsPMSessionName(session) {
@@ -191,78 +136,29 @@ func RunReset(opts ResetOptions) error {
 			role = "orchestrator"
 		}
 	}
-
-	project := strings.TrimSpace(opts.Project)
-	if project == "" {
-		project = strings.TrimSpace(meta.Project)
-	}
+	project := defaultStr(opts.Project, meta.Project)
 	if project == "" && role == "pm" {
 		if p, ok := bsq.TrimPMSessionPrefix(session); ok {
 			project = p
 		}
 	}
-	if project == "" {
-		project = strings.TrimSpace(getenv("BSQ_PROJECT"))
-	}
+	project = defaultStr(project, getenv("BSQ_PROJECT"))
 
-	workdir := strings.TrimSpace(meta.Workspace)
-	if workdir == "" {
-		workdir = strings.TrimSpace(opts.Workdir)
-	}
-	if workdir == "" {
-		if wd, err := os.Getwd(); err == nil {
-			workdir = wd
-		}
-	}
-
-	selfBin := strings.TrimSpace(opts.SelfBin)
-	if selfBin == "" {
-		if exe, err := os.Executable(); err == nil {
-			selfBin = exe
-		} else {
-			selfBin = "bsq"
-		}
-	}
-
-	home := strings.TrimSpace(opts.HomeDir)
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = h
-		}
-	}
+	workdir := defaultStr(meta.Workspace, resolveWorkdir(opts.Workdir))
+	selfBin := resolveSelfBin(opts.SelfBin)
+	home := resolveHomeDir(opts.HomeDir)
 
 	defCos, defCto, defWorker := bsq.DefaultModelsForBackend(backend)
-	cosModel := strings.TrimSpace(meta.CosModel)
-	if cosModel == "" {
-		cosModel = defCos
-	}
-	ctoModel := strings.TrimSpace(meta.CtoModel)
-	if ctoModel == "" {
-		ctoModel = defCto
-	}
-	workerModel := strings.TrimSpace(meta.WorkerModel)
-	if workerModel == "" {
-		workerModel = defWorker
-	}
-
+	cosModel := defaultStr(meta.CosModel, defCos)
+	ctoModel := defaultStr(meta.CtoModel, defCto)
+	workerModel := defaultStr(meta.WorkerModel, defWorker)
 	yolo := meta.Yolo || opts.YOLO || bsq.ResolveYOLOEnv(getenv)
 
 	upOpts := UpOptions{
-		Session:     session,
-		Project:     project,
-		Role:        role,
-		PM:          role == "pm",
-		Workdir:     workdir,
-		Repos:       meta.Repos,
-		Backend:     backend,
-		MergePolicy: mergePolicy,
-		CosModel:    cosModel,
-		CtoModel:    ctoModel,
-		WorkerModel: workerModel,
-		YOLO:        yolo,
-		SelfBin:     selfBin,
+		Session: session, Project: project, Role: role, PM: role == "pm",
+		Workdir: workdir, Repos: meta.Repos, Backend: backend, MergePolicy: mergePolicy,
+		CosModel: cosModel, CtoModel: ctoModel, WorkerModel: workerModel, YOLO: yolo, SelfBin: selfBin,
 	}
-
 	var rulesPath string
 	if home != "" {
 		if rulesPath, err = ensureBackendRules(home, backend, role == "pm"); err != nil {
@@ -275,7 +171,6 @@ func RunReset(opts ResetOptions) error {
 	} else {
 		req = BuildSessionCreateRequest(upOpts, session, workdir, selfBin, cosModel, ctoModel, workerModel, rulesPath, backend, mergePolicy)
 	}
-
 	var spec *bsq.RexBlockSpec
 	if len(req.InitialWindows) > 0 {
 		spec = findBlockSpec(&req.InitialWindows[0].Layout, block)
@@ -288,25 +183,7 @@ func RunReset(opts ResetOptions) error {
 	if runner == nil {
 		runner = &rexResetRunner{}
 	}
-
-	var blocks []RexBlockInfo
-	if targetWindow != "" {
-		if wa, ok := runner.(WindowAwareResetRunner); ok {
-			blocks, err = wa.ListWindowBlocks(rexSession, targetWindow)
-		} else {
-			var allBlocks []RexBlockInfo
-			allBlocks, err = runner.ListBlocks(rexSession)
-			if err == nil {
-				for _, blk := range allBlocks {
-					if blk.WindowID == "" || blk.WindowID == targetWindow {
-						blocks = append(blocks, blk)
-					}
-				}
-			}
-		}
-	} else {
-		blocks, err = runner.ListBlocks(rexSession)
-	}
+	blocks, err := listResetBlocks(runner, rexSession, targetWindow)
 	if err != nil {
 		return err
 	}
@@ -322,30 +199,19 @@ func RunReset(opts ResetOptions) error {
 	}
 
 	portStateDir := resolveResetPortStateDir(opts.PortStateDir, opts.StateDir, getenv)
-	leaseOpts := PortLeaseOptions{
-		StateDir:    portStateDir,
-		ScratchRoot: opts.ScratchRoot,
-		Getenv:      getenv,
-	}
-
+	leaseOpts := PortLeaseOptions{StateDir: portStateDir, ScratchRoot: opts.ScratchRoot, Getenv: getenv}
 	var leases []PortLease
 	if !opts.SkipReap || (block == "orchestrator" && !opts.SkipBriefing) {
-		if listed, listErr := ListPortLeases(leaseOpts); listErr == nil {
-			leases = listed
-		}
+		leases, _ = ListPortLeases(leaseOpts)
 	}
 
-	var (
-		ledgerStore *ledger.Store
-		snap        ledger.SnapshotState
-	)
+	var ledgerStore *ledger.Store
+	var snap ledger.SnapshotState
 	if workdir != "" {
-		fsyncPolicy := ledger.ParseFsyncPolicy(bsq.ResolveStringConfig("", workdir, bsq.EnvLedgerFsync, bsq.DefaultLedgerFsync, getenv))
-		compactEvery := int(bsq.ResolveInt64Config(0, workdir, bsq.EnvLedgerCompactEvery, bsq.DefaultLedgerCompactEvery, getenv))
 		if st, _, openErr := ledger.Open(ledger.Options{
 			Dir:          bsq.ResolveLedgerDir(workdir),
-			Fsync:        fsyncPolicy,
-			CompactEvery: compactEvery,
+			Fsync:        ledger.ParseFsyncPolicy(bsq.ResolveStringConfig("", workdir, bsq.EnvLedgerFsync, bsq.DefaultLedgerFsync, getenv)),
+			CompactEvery: int(bsq.ResolveInt64Config(0, workdir, bsq.EnvLedgerCompactEvery, bsq.DefaultLedgerCompactEvery, getenv)),
 		}); openErr == nil {
 			ledgerStore = st
 			defer func() { _ = ledgerStore.Close() }()
@@ -356,38 +222,19 @@ func RunReset(opts ResetOptions) error {
 	}
 
 	attempt := snap.PaneResets[block] + 1
-	waveID := strings.TrimSpace(opts.WaveID)
-	if waveID == "" {
-		waveID = strings.TrimSpace(snap.ActiveWave)
-	}
+	waveID := defaultStr(opts.WaveID, snap.ActiveWave)
 
-	var (
-		briefingPath string
-		briefingHash string
-	)
+	var briefingPath, briefingHash string
 	if block == "orchestrator" && !opts.SkipBriefing && workdir != "" {
 		briefing := BuildRecoveryBriefing(RecoveryBriefingOptions{
-			Session:      session,
-			Role:         role,
-			Pane:         block,
-			ResetAttempt: attempt,
-			MergePolicy:  string(mergePolicy),
-			YOLO:         yolo,
-			WaveID:       waveID,
-			Goal:         opts.Goal,
-			Reason:       opts.Reason,
-			Workdir:      workdir,
-			MaxBytes:     opts.MaxBriefingBytes,
-			Snapshot:     &snap,
-			PortLeases:   leases,
-			Getenv:       getenv,
-			GitOutput:    opts.GitOutput,
+			Session: session, Role: role, Pane: block, ResetAttempt: attempt,
+			MergePolicy: string(mergePolicy), YOLO: yolo, WaveID: waveID, Goal: opts.Goal,
+			Reason: opts.Reason, Workdir: workdir, MaxBytes: opts.MaxBriefingBytes,
+			Snapshot: &snap, PortLeases: leases, Getenv: getenv, GitOutput: opts.GitOutput,
 		})
-		writtenPath, writeErr := WriteRecoveryBriefing(workdir, block, briefing)
-		if writeErr != nil {
-			return fmt.Errorf("write recovery briefing: %w", writeErr)
+		if briefingPath, err = WriteRecoveryBriefing(workdir, block, briefing); err != nil {
+			return fmt.Errorf("write recovery briefing: %w", err)
 		}
-		briefingPath = writtenPath
 		briefingHash = briefing.Hash
 		if spec.Options.Env == nil {
 			spec.Options.Env = make(map[string]string)
@@ -395,8 +242,7 @@ func RunReset(opts ResetOptions) error {
 		spec.Options.Env["BSQ_RESET_BRIEFING"] = briefingPath
 	}
 
-	spawnArgs := buildResetSpawnArgs(rexSession, oldBlockID, block, spec)
-	if err := runner.SpawnBlock(spawnArgs); err != nil {
+	if err := runner.SpawnBlock(buildResetSpawnArgs(rexSession, oldBlockID, block, spec)); err != nil {
 		return err
 	}
 	if err := runner.CloseBlock(rexSession, oldBlockID); err != nil {
@@ -411,10 +257,7 @@ func RunReset(opts ResetOptions) error {
 			reaper = ReapAndReleaseLease
 		}
 		for _, lease := range leases {
-			if !leaseMatchesResetTarget(lease, session, workdir) {
-				continue
-			}
-			if lease.PGID <= 1 || isProtectedPGID(lease.PGID, protectedPGIDs) {
+			if !leaseMatchesResetTarget(lease, session, workdir) || lease.PGID <= 1 || isProtectedPGID(lease.PGID, protectedPGIDs) {
 				continue
 			}
 			res, reapErr := reaper(leaseOpts, lease, protectedPGIDs)
@@ -428,61 +271,25 @@ func RunReset(opts ResetOptions) error {
 		}
 	}
 
-	if ledgerStore != nil {
-		payload := struct {
-			Pane         string `json:"pane"`
-			OldBlockID   string `json:"old_block_id"`
-			Attempt      int    `json:"attempt"`
-			Reason       string `json:"reason,omitempty"`
-			BriefingPath string `json:"briefing_path,omitempty"`
-			BriefingHash string `json:"briefing_hash,omitempty"`
-			ReapedSlots  []int  `json:"reaped_slots,omitempty"`
-		}{
-			Pane:         block,
-			OldBlockID:   oldBlockID,
-			Attempt:      attempt,
-			Reason:       strings.TrimSpace(opts.Reason),
-			BriefingPath: briefingPath,
-			BriefingHash: briefingHash,
-			ReapedSlots:  reapedSlots,
-		}
-		if rawPayload, marshalErr := json.Marshal(payload); marshalErr == nil {
-			_, _ = ledgerStore.Append(ledger.Envelope{
-				Type:    ledger.EventPaneReset,
-				Session: session,
-				Pane:    block,
-				TaskID:  waveID,
-				Payload: rawPayload,
-			})
-		}
-	}
+	appendResetLedger(ledgerStore, ledger.EventPaneReset, session, block, waveID, struct {
+		Pane         string `json:"pane"`
+		OldBlockID   string `json:"old_block_id"`
+		Attempt      int    `json:"attempt"`
+		Reason       string `json:"reason,omitempty"`
+		BriefingPath string `json:"briefing_path,omitempty"`
+		BriefingHash string `json:"briefing_hash,omitempty"`
+		ReapedSlots  []int  `json:"reaped_slots,omitempty"`
+	}{block, oldBlockID, attempt, strings.TrimSpace(opts.Reason), briefingPath, briefingHash, reapedSlots})
 
 	if block == "orchestrator" && hasInFlightWork(snap) {
 		resetEv := OrchestratorResetEvent{
-			Session:      session,
-			Project:      project,
-			Pane:         block,
-			WaveID:       waveID,
-			Attempt:      attempt,
-			Reason:       strings.TrimSpace(opts.Reason),
-			BriefingPath: briefingPath,
-			BriefingHash: briefingHash,
+			Session: session, Project: project, Pane: block, WaveID: waveID,
+			Attempt: attempt, Reason: strings.TrimSpace(opts.Reason), BriefingPath: briefingPath, BriefingHash: briefingHash,
 		}
-		if ledgerStore != nil {
-			if rawPayload, marshalErr := json.Marshal(resetEv); marshalErr == nil {
-				_, _ = ledgerStore.Append(ledger.Envelope{
-					Type:    ledger.EventOrchestratorReset,
-					Session: session,
-					Pane:    block,
-					TaskID:  waveID,
-					Payload: rawPayload,
-				})
-			}
-		}
+		appendResetLedger(ledgerStore, ledger.EventOrchestratorReset, session, block, waveID, resetEv)
 		if opts.OnResetEvent != nil {
 			opts.OnResetEvent(resetEv)
 		}
-
 		reapOrphans := opts.ReapOrphansFn
 		if reapOrphans == nil {
 			reapOrphans = func(ctx context.Context, wd string, s ledger.SnapshotState) error {
@@ -492,18 +299,15 @@ func RunReset(opts ResetOptions) error {
 		if err := reapOrphans(context.Background(), workdir, snap); err != nil {
 			fmt.Fprintf(os.Stderr, "bsq reset warning: reap orphan worktrees: %v\n", err)
 		}
-
 		if project != "" {
 			notifyPM := opts.NotifyPMFn
 			if notifyPM == nil {
 				notifyPM = defaultResetNotifyPM
 			}
-			msg := formatOrchestratorResetPMStatus(session, waveID, attempt, opts.Reason)
-			if err := notifyPM(project, session, "BS-PM-"+project, msg); err != nil {
+			if err := notifyPM(project, session, "BS-PM-"+project, formatOrchestratorResetPMStatus(session, waveID, attempt, opts.Reason)); err != nil {
 				fmt.Fprintf(os.Stderr, "bsq reset warning: notify project PM: %v\n", err)
 			}
 		}
-
 		wakePane := opts.WakePaneFn
 		if wakePane == nil {
 			wakePane = defaultResetWakePane
@@ -512,18 +316,41 @@ func RunReset(opts ResetOptions) error {
 			fmt.Fprintf(os.Stderr, "bsq reset warning: wake orchestrator pane: %v\n", err)
 		}
 	}
-
 	return nil
 }
 
-func hasInFlightWork(snap ledger.SnapshotState) bool {
-	if strings.TrimSpace(snap.ActiveWave) != "" {
-		return true
+func listResetBlocks(runner ResetRunner, rexSession, targetWindow string) ([]RexBlockInfo, error) {
+	if targetWindow == "" {
+		return runner.ListBlocks(rexSession)
 	}
-	if len(snap.Worktrees) > 0 ||
-		len(snap.MQEnqueued) > 0 ||
-		len(snap.OpenEscalations) > 0 ||
-		len(snap.OpenApprovals) > 0 {
+	if wa, ok := runner.(WindowAwareResetRunner); ok {
+		return wa.ListWindowBlocks(rexSession, targetWindow)
+	}
+	allBlocks, err := runner.ListBlocks(rexSession)
+	if err != nil {
+		return nil, err
+	}
+	var blocks []RexBlockInfo
+	for _, blk := range allBlocks {
+		if blk.WindowID == "" || blk.WindowID == targetWindow {
+			blocks = append(blocks, blk)
+		}
+	}
+	return blocks, nil
+}
+
+func appendResetLedger(store *ledger.Store, evType ledger.EventType, session, block, waveID string, payload any) {
+	if store == nil {
+		return
+	}
+	if rawPayload, err := json.Marshal(payload); err == nil {
+		_, _ = store.Append(ledger.Envelope{Type: evType, Session: session, Pane: block, TaskID: waveID, Payload: rawPayload})
+	}
+}
+
+func hasInFlightWork(snap ledger.SnapshotState) bool {
+	if strings.TrimSpace(snap.ActiveWave) != "" || len(snap.Worktrees) > 0 || len(snap.MQEnqueued) > 0 ||
+		len(snap.OpenEscalations) > 0 || len(snap.OpenApprovals) > 0 {
 		return true
 	}
 	for pane, expected := range snap.ExpectedPanes {
@@ -535,16 +362,14 @@ func hasInFlightWork(snap ledger.SnapshotState) bool {
 }
 
 func formatOrchestratorResetPMStatus(session, waveID string, attempt int, reason string) string {
-	var parts []string
-	parts = append(parts, fmt.Sprintf("[status] orchestrator reset (attempt #%d) on session %s", attempt, session))
-	if strings.TrimSpace(waveID) != "" {
-		parts = append(parts, "wave="+strings.TrimSpace(waveID))
+	parts := []string{fmt.Sprintf("[status] orchestrator reset (attempt #%d) on session %s", attempt, session)}
+	if w := strings.TrimSpace(waveID); w != "" {
+		parts = append(parts, "wave="+w)
 	}
-	if strings.TrimSpace(reason) != "" {
-		parts = append(parts, "reason="+strings.TrimSpace(reason))
+	if r := strings.TrimSpace(reason); r != "" {
+		parts = append(parts, "reason="+r)
 	}
-	parts = append(parts, "auto-resuming from recovery briefing")
-	return strings.Join(parts, "; ")
+	return strings.Join(append(parts, "auto-resuming from recovery briefing"), "; ")
 }
 
 func defaultResetNotifyPM(project, from, to, text string) error {
@@ -555,7 +380,6 @@ func defaultResetNotifyPM(project, from, to, text string) error {
 func defaultResetWakePane(rexSession, window, block, briefingPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-
 	msg := "Execute your Recovery Briefing immediately and resume in-flight work."
 	if strings.TrimSpace(briefingPath) != "" {
 		msg = fmt.Sprintf("Execute your Recovery Briefing at %s immediately and resume in-flight work.", briefingPath)
@@ -576,32 +400,20 @@ func defaultResetReapOrphans(ctx context.Context, workdir string, _ ledger.Snaps
 		return nil
 	}
 	canonMain := canonicalPath(workdir)
-	leaseOpts := WorktreeLeaseOptions{
-		Workdir: workdir,
-		Getenv:  getenv,
-	}
+	leaseOpts := WorktreeLeaseOptions{Workdir: workdir, Getenv: getenv}
 	if leases, err := ListActiveWorktreeLeases(leaseOpts, time.Now()); err == nil {
 		for _, lease := range leases {
 			canonWT := canonicalPath(lease.WorktreePath)
 			if canonWT == "" || canonWT == canonMain {
 				continue
 			}
-			dirty, dirtyErr := isGitWorktreeDirty(ctx, lease.WorktreePath)
-			if dirtyErr != nil || dirty {
-				// Never release or clobber a dirty worktree with uncommitted edits.
-				continue
+			if dirty, dirtyErr := isGitWorktreeDirty(ctx, lease.WorktreePath); dirtyErr == nil && !dirty {
+				_ = ReleaseWorktreeLease(leaseOpts, lease.WorktreePath)
 			}
-			_ = ReleaseWorktreeLease(leaseOpts, lease.WorktreePath)
 		}
 	}
-
-	if _, err := SweepDeferredCleanups(ctx, PostMergeCleanupOptions{
-		Workdir: workdir,
-		Getenv:  getenv,
-	}); err != nil {
-		return err
-	}
-	return nil
+	_, err := SweepDeferredCleanups(ctx, PostMergeCleanupOptions{Workdir: workdir, Getenv: getenv})
+	return err
 }
 
 func resolveResetPortStateDir(explicitPortStateDir, stateDir string, getenv func(string) string) string {
@@ -633,9 +445,7 @@ func collectProtectedPGIDs(blocks []RexBlockInfo, extra []int) []int {
 		}
 		if blk.PGID > 1 {
 			add(blk.PGID)
-			continue
-		}
-		if blk.PID > 1 {
+		} else if blk.PID > 1 {
 			if pgid, err := syscall.Getpgid(blk.PID); err == nil {
 				add(pgid)
 			}
@@ -648,23 +458,19 @@ func isProtectedRexBlockLabel(label string) bool {
 	switch strings.TrimSpace(label) {
 	case "orchestrator", "agents", "dash", "prs", "issues", "tests", "fleet":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func leaseMatchesResetTarget(lease PortLease, session, workdir string) bool {
 	if strings.TrimSpace(lease.Session) != "" && lease.Session == session {
 		return true
 	}
-	if workdir != "" && strings.TrimSpace(lease.WorktreePath) != "" {
-		return filepath.Clean(lease.WorktreePath) == filepath.Clean(workdir)
-	}
-	return false
+	return workdir != "" && strings.TrimSpace(lease.WorktreePath) != "" && filepath.Clean(lease.WorktreePath) == filepath.Clean(workdir)
 }
 
 func loadSessionMetaForReset(stateDir, session string) (bsq.SessionMeta, error) {
-	if strings.ContainsAny(session, `/\`) || session == "." || session == ".." {
+	if validateSessionPathSafe(session) != nil {
 		return bsq.SessionMeta{}, fmt.Errorf("invalid session name %q", session)
 	}
 	path := filepath.Join(stateDir, session+".json")
@@ -679,9 +485,7 @@ func loadSessionMetaForReset(stateDir, session string) (bsq.SessionMeta, error) 
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return bsq.SessionMeta{}, fmt.Errorf("parse session metadata %s: %w", path, err)
 	}
-	if strings.TrimSpace(meta.Session) == "" {
-		meta.Session = session
-	}
+	meta.Session = defaultStr(meta.Session, session)
 	return meta, nil
 }
 
@@ -696,9 +500,7 @@ func findBlockSpec(node *bsq.RexLayoutNode, label string) *bsq.RexBlockSpec {
 		if found := findBlockSpec(node.Split.Before, label); found != nil {
 			return found
 		}
-		if found := findBlockSpec(node.Split.After, label); found != nil {
-			return found
-		}
+		return findBlockSpec(node.Split.After, label)
 	}
 	return nil
 }
@@ -709,19 +511,14 @@ func resolveSessionAndWindowTarget(stateDir, session, window string) (rexSession
 	if meta, ok := metaMap[session]; ok && strings.TrimSpace(meta.ParentSession) != "" {
 		rexSession = meta.ParentSession
 		if targetWindow == "" {
-			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
-				targetWindow = wid
-			} else {
-				targetWindow = strings.TrimSpace(meta.WindowName)
-			}
+			targetWindow = defaultStr(meta.WindowID, strings.TrimSpace(meta.WindowName))
 		}
 		return rexSession, targetWindow, resolvedSession, metaMap
 	}
 	if targetWindow != "" {
 		for _, cand := range metaMap {
 			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
-				resolvedSession = cand.Session
-				break
+				return rexSession, targetWindow, cand.Session, metaMap
 			}
 		}
 	}
@@ -729,16 +526,9 @@ func resolveSessionAndWindowTarget(stateDir, session, window string) (rexSession
 }
 
 func buildResetSpawnArgs(session, oldBlockID, label string, spec *bsq.RexBlockSpec) []string {
-	focus := label == "orchestrator"
 	args := []string{
-		"run",
-		"-s", session,
-		"-b", oldBlockID,
-		"--split=left",
-		"--ratio", "50",
-		fmt.Sprintf("--focus=%t", focus),
-		"--shell=none",
-		"--label", label,
+		"run", "-s", session, "-b", oldBlockID, "--split=left", "--ratio", "50",
+		fmt.Sprintf("--focus=%t", label == "orchestrator"), "--shell=none", "--label", label,
 	}
 	if spec.Options.Cwd != "" {
 		args = append(args, "-c", spec.Options.Cwd)
@@ -753,7 +543,5 @@ func buildResetSpawnArgs(session, oldBlockID, label string, spec *bsq.RexBlockSp
 			args = append(args, "--env", k+"="+spec.Options.Env[k])
 		}
 	}
-	args = append(args, "--")
-	args = append(args, spec.Options.Command...)
-	return args
+	return append(append(args, "--"), spec.Options.Command...)
 }

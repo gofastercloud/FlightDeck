@@ -114,7 +114,7 @@ threats:
       - AML.T0051.000
     anchors:
       - internal/session/down.go:135-155
-      - internal/session/down.go:410-442
+      - internal/session/down.go:310-335
       - internal/fleet/fleet_wake.go:64-85
       - internal/bsq/config.go:1277-1290
       - internal/fleet/fleet.go:630-645
@@ -125,7 +125,7 @@ threats:
       silently swallowing local EPERM/EACCES sandbox failures as offline or empty
       could bypass active-worker shutdown guards.
     mitigation: >
-      validateDownSessionName (internal/session/down.go:410-419) and
+      validateDownSessionName (internal/session/down.go:310-318) and
       fleetWakeDebouncePath (internal/fleet/fleet_wake.go:64-85) reject path
       separators and dot-segments before resolving state files. IsPermissionError
       (internal/bsq/config.go:1277-1290), FleetReport.LocalError

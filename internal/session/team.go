@@ -3,7 +3,6 @@ package session
 import (
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,11 +11,10 @@ import (
 	"unicode"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
-const (
-	bsqTeamEnvPrefix = "BSQ_TEAM_"
-)
+const bsqTeamEnvPrefix = "BSQ_TEAM_"
 
 // TeamMemberMode controls whether a codified team tab is started on default
 // `bsq up` or summoned on demand via `bsq up --member <name>`.
@@ -29,18 +27,12 @@ const (
 
 // TeamMember defines a single codified team tab inside a project's BS-PM-<project> session.
 type TeamMember struct {
-	Name        string          // required tab label / role name (e.g. "app", "architect", "security", "docs")
-	Dir         string          // resolved absolute working directory (after ~ expansion and relative resolution)
-	RawDir      string          // original dir value from config for diagnostics
-	Acorn       string          // optional --acorn <name> (e.g. "software-architect", "threat-model", "press")
-	Mode        TeamMemberMode  // optional launch mode ("always_on" default, or "on_demand")
-	CosModel    string          // optional per-tab cos_model override
-	CtoModel    string          // optional per-tab cto_model override
-	WorkerModel string          // optional per-tab worker_model override
-	Backend     bsq.Backend     // optional per-tab backend override ("agy" or "claude")
-	YOLO        *bool           // optional per-tab yolo override (nil = inherit)
-	MergePolicy bsq.MergePolicy // optional per-tab merge_policy override
-	TestCmd     string          // optional per-tab test_cmd override
+	Name, Dir, RawDir, Acorn                 string
+	Mode                                     TeamMemberMode
+	CosModel, CtoModel, WorkerModel, TestCmd string
+	Backend                                  bsq.Backend
+	YOLO                                     *bool
+	MergePolicy                              bsq.MergePolicy
 }
 
 // EffectiveMode returns TeamMemberModeAlwaysOn when m.Mode is empty, or m.Mode otherwise.
@@ -57,8 +49,7 @@ type TeamRoster struct {
 	Members    []TeamMember
 }
 
-// AlwaysOnMembers returns only the roster members whose effective mode is
-// always_on, preserving roster order.
+// AlwaysOnMembers returns only the roster members whose effective mode is always_on.
 func (r TeamRoster) AlwaysOnMembers() []TeamMember {
 	out := make([]TeamMember, 0, len(r.Members))
 	for _, m := range r.Members {
@@ -85,32 +76,22 @@ func (r TeamRoster) LookupMember(name string) (TeamMember, bool) {
 
 // TeamLoadOptions configures project team roster resolution and validation.
 type TeamLoadOptions struct {
-	Project    string
-	Workdir    string
-	OrgPackDir string
-	HomeDir    string              // optional test override; defaults to os.UserHomeDir()
-	Getenv     func(string) string // optional test override; defaults to os.Getenv
+	Project, Workdir, OrgPackDir, HomeDir string
+	Getenv                                func(string) string
 }
 
-// TabReconcilePlan partitions a codified roster into already-live tabs (skip)
-// and missing tabs (create in roster order).
+// TabReconcilePlan partitions a codified roster into already-live tabs and missing tabs.
 type TabReconcilePlan struct {
-	Kept     []TeamMember
-	ToCreate []TeamMember
+	Kept, ToCreate []TeamMember
 }
 
 // PaneRefreshTarget identifies a single non-agent TUI pane eligible for safe refresh.
 type PaneRefreshTarget struct {
-	WindowID    string
-	WindowLabel string
-	BlockID     string
-	PaneLabel   string
-	IsPMWindow  bool
+	WindowID, WindowLabel, BlockID, PaneLabel string
+	IsPMWindow                                bool
 }
 
-// ProjectTeamEnvPath returns the canonical per-project team env file path
-// (<XDG_CONFIG_HOME or ~/.config>/bsq/projects/<project>.env).
-// Returns "" if project is empty or invalid.
+// ProjectTeamEnvPath returns <XDG_CONFIG_HOME or ~/.config>/bsq/projects/<project>.env.
 func ProjectTeamEnvPath(project, homeDir string, getenv func(string) string) string {
 	project = strings.TrimSpace(project)
 	if project == "" || bsq.ValidateProjectName(project) != nil {
@@ -120,34 +101,22 @@ func ProjectTeamEnvPath(project, homeDir string, getenv func(string) string) str
 	if xdg := strings.TrimSpace(get("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "bsq", "projects", project+".env")
 	}
-	home := resolveTeamHomeDir(homeDir)
-	if home == "" {
-		return ""
+	if home := resolveTeamHomeDir(homeDir); home != "" {
+		return filepath.Join(home, ".config", "bsq", "projects", project+".env")
 	}
-	return filepath.Join(home, ".config", "bsq", "projects", project+".env")
+	return ""
 }
 
-// DeriveDefaultProjectName derives a valid project name from workdir's base
-// directory name, sanitising unsupported characters and falling back to
-// "project" so the returned name always passes ValidateProjectName.
+// DeriveDefaultProjectName derives a valid project name from workdir's base directory name.
 func DeriveDefaultProjectName(workdir string) string {
-	dir := strings.TrimSpace(workdir)
-	if dir == "" {
-		dir = "."
-	}
-	absDir, err := filepath.Abs(dir)
+	absDir, err := filepath.Abs(defaultStr(workdir, "."))
 	if err != nil {
 		return "project"
 	}
-	base := filepath.Base(absDir)
 	var b strings.Builder
 	prevDash := false
-	for _, r := range base {
-		isAllowed := (r >= 'a' && r <= 'z') ||
-			(r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') ||
-			r == '.' || r == '_' || r == '-'
-		if !isAllowed {
+	for _, r := range filepath.Base(absDir) {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
 			r = '-'
 		}
 		if r == '-' {
@@ -167,87 +136,53 @@ func DeriveDefaultProjectName(workdir string) string {
 	return sanitised
 }
 
-// ParseTeamRosterFile parses BSQ_TEAM_<N>
-// entries from an env file, resolving relative dirs against baseDir and ~
-// prefixes against homeDir.
+// ParseTeamRosterFile parses BSQ_TEAM_<N> entries from an env file.
 func ParseTeamRosterFile(path, baseDir, homeDir string) (TeamRoster, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return TeamRoster{}, fmt.Errorf("read team roster %s: %w", path, err)
 	}
-
 	resolvedHome := resolveTeamHomeDir(homeDir)
-	if strings.TrimSpace(baseDir) == "" {
-		baseDir = "."
-	}
-	absBaseDir, err := filepath.Abs(baseDir)
+	absBaseDir, err := filepath.Abs(defaultStr(baseDir, "."))
 	if err != nil {
 		return TeamRoster{}, fmt.Errorf("resolve base directory %q: %w", baseDir, err)
 	}
 
-	bsqEntries := make(map[int]string)
-	legacyEntries := make(map[int]string)
-
+	entries := make(map[int]string)
 	for lineNum, rawLine := range strings.Split(string(data), "\n") {
 		key, rawVal, ok := parseEnvAssignmentLine(rawLine)
-		if !ok {
+		if !ok || !strings.HasPrefix(key, bsqTeamEnvPrefix) {
 			continue
 		}
-
-		var idx int
-		var isLegacy bool
-		switch {
-		case strings.HasPrefix(key, bsqTeamEnvPrefix):
-			suffix := strings.TrimPrefix(key, bsqTeamEnvPrefix)
-			idx, err = parseTeamIndex(key, suffix)
-			if err != nil {
-				return TeamRoster{}, fmt.Errorf("%s:%d: %w", path, lineNum+1, err)
-			}
-			if _, exists := bsqEntries[idx]; exists {
-				return TeamRoster{}, fmt.Errorf("%s:%d: duplicate %s entry", path, lineNum+1, key)
-			}
-		default:
-			continue
+		idx, err := parseTeamIndex(key, strings.TrimPrefix(key, bsqTeamEnvPrefix))
+		if err != nil {
+			return TeamRoster{}, fmt.Errorf("%s:%d: %w", path, lineNum+1, err)
 		}
-
+		if _, exists := entries[idx]; exists {
+			return TeamRoster{}, fmt.Errorf("%s:%d: duplicate %s entry", path, lineNum+1, key)
+		}
 		unquoted, err := unquoteOuterEnvValue(rawVal)
 		if err != nil {
 			return TeamRoster{}, fmt.Errorf("%s:%d (%s): %w", path, lineNum+1, key, err)
 		}
-		if isLegacy {
-			legacyEntries[idx] = unquoted
-		} else {
-			bsqEntries[idx] = unquoted
-		}
+		entries[idx] = unquoted
 	}
 
-	merged := make(map[int]string, len(bsqEntries)+len(legacyEntries))
-	for idx, val := range legacyEntries {
-		merged[idx] = val
-	}
-	for idx, val := range bsqEntries {
-		merged[idx] = val
-	}
-
-	indices := make([]int, 0, len(merged))
-	for idx := range merged {
+	indices := make([]int, 0, len(entries))
+	for idx := range entries {
 		indices = append(indices, idx)
 	}
 	sort.Ints(indices)
 
 	members := make([]TeamMember, 0, len(indices))
 	for _, idx := range indices {
-		member, err := parseTeamMemberSpec(merged[idx], absBaseDir, resolvedHome)
+		member, err := parseTeamMemberSpec(entries[idx], absBaseDir, resolvedHome)
 		if err != nil {
 			return TeamRoster{}, fmt.Errorf("%s (team index %d): %w", path, idx, err)
 		}
 		members = append(members, member)
 	}
-
-	return TeamRoster{
-		SourcePath: path,
-		Members:    members,
-	}, nil
+	return TeamRoster{SourcePath: path, Members: members}, nil
 }
 
 // ValidateTeamRoster validates all members in a loaded TeamRoster.
@@ -285,53 +220,35 @@ func ValidateTeamRoster(roster TeamRoster, opts TeamLoadOptions) error {
 		if !info.IsDir() {
 			return fmt.Errorf("team member %q: dir %q is not a directory", name, dir)
 		}
-
 		if ac := strings.TrimSpace(m.Acorn); ac != "" {
-			if _, err := acorn.Load(ac, acorn.LoadOptions{
-				OrgPackDir: opts.OrgPackDir,
-				HomeDir:    homeDir,
-				Getenv:     opts.Getenv,
-			}); err != nil {
+			if _, err := acorn.Load(ac, acorn.LoadOptions{OrgPackDir: opts.OrgPackDir, HomeDir: homeDir, Getenv: opts.Getenv}); err != nil {
 				return fmt.Errorf("team member %q: invalid acorn %q: %w", name, ac, err)
 			}
 		}
-
-		if m.Backend != "" {
-			if m.Backend != bsq.BackendAgy && m.Backend != bsq.BackendClaude {
-				return fmt.Errorf("team member %q: backend %q is not supported for interactive Rex tabs (must be %q or %q)", name, m.Backend, bsq.BackendAgy, bsq.BackendClaude)
-			}
+		if m.Backend != "" && m.Backend != bsq.BackendAgy && m.Backend != bsq.BackendClaude {
+			return fmt.Errorf("team member %q: backend %q is not supported for interactive Rex tabs (must be %q or %q)", name, m.Backend, bsq.BackendAgy, bsq.BackendClaude)
 		}
-
 		if m.MergePolicy != "" {
 			if _, err := bsq.ResolveMergePolicy(string(m.MergePolicy)); err != nil {
 				return fmt.Errorf("team member %q: %w", name, err)
 			}
 		}
-
 		if m.Mode != "" && m.Mode != TeamMemberModeAlwaysOn && m.Mode != TeamMemberModeOnDemand {
 			return fmt.Errorf("team member %q: invalid mode %q: must be %q or %q", name, m.Mode, TeamMemberModeAlwaysOn, TeamMemberModeOnDemand)
 		}
 	}
-
 	return nil
 }
 
-// LoadTeamRoster resolves, parses, and validates the team roster using
-// canonical project env precedence followed by repo-local env files.
+// LoadTeamRoster resolves, parses, and validates the team roster.
 func LoadTeamRoster(opts TeamLoadOptions) (TeamRoster, error) {
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
+	workdir := defaultStr(opts.Workdir, ".")
 	homeDir := resolveTeamHomeDir(opts.HomeDir)
 
 	loadFromPath := func(path string) (TeamRoster, bool, error) {
 		hasEntries, err := envFileHasTeamEntries(path)
-		if err != nil {
+		if err != nil || !hasEntries {
 			return TeamRoster{}, false, err
-		}
-		if !hasEntries {
-			return TeamRoster{}, false, nil
 		}
 		roster, err := ParseTeamRosterFile(path, workdir, homeDir)
 		if err != nil {
@@ -343,34 +260,25 @@ func LoadTeamRoster(opts TeamLoadOptions) (TeamRoster, error) {
 		return roster, true, nil
 	}
 
+	var candidates []string
 	if projectPath := ProjectTeamEnvPath(opts.Project, homeDir, opts.Getenv); projectPath != "" {
-		roster, found, err := loadFromPath(projectPath)
-		if err != nil || found {
+		candidates = append(candidates, projectPath)
+	}
+	candidates = append(candidates, filepath.Join(workdir, "bsq.env"), filepath.Join(workdir, ".bsq.env"))
+	for _, c := range candidates {
+		if roster, found, err := loadFromPath(c); err != nil || found {
 			return roster, err
 		}
 	}
-
-	for _, filename := range []string{"bsq.env", ".bsq.env"} {
-		candidate := filepath.Join(workdir, filename)
-		roster, found, err := loadFromPath(candidate)
-		if err != nil || found {
-			return roster, err
-		}
-	}
-
 	return TeamRoster{}, nil
 }
 
-// PlanTabReconciliation partitions always-on roster members into already-live
-// tabs to skip and missing tabs to create in roster order. On-demand members are
-// excluded from default reconciliation.
+// PlanTabReconciliation partitions always-on roster members into Kept and ToCreate.
 func PlanTabReconciliation(roster TeamRoster, liveWindowLabels []string) TabReconcilePlan {
 	live := buildLiveWindowLabelSet(liveWindowLabels)
-
 	var plan TabReconcilePlan
 	for _, m := range roster.AlwaysOnMembers() {
-		norm := strings.ToLower(strings.TrimSpace(m.Name))
-		if _, ok := live[norm]; ok {
+		if _, ok := live[strings.ToLower(strings.TrimSpace(m.Name))]; ok {
 			plan.Kept = append(plan.Kept, m)
 		} else {
 			plan.ToCreate = append(plan.ToCreate, m)
@@ -379,8 +287,7 @@ func PlanTabReconciliation(roster TeamRoster, liveWindowLabels []string) TabReco
 	return plan
 }
 
-// PlanMemberSummon looks up memberName in roster and reports whether a tab
-// with that label is already live in liveWindowLabels.
+// PlanMemberSummon looks up memberName in roster and reports whether it is already live.
 func PlanMemberSummon(roster TeamRoster, memberName string, liveWindowLabels []string) (TeamMember, bool, error) {
 	trimmed := strings.TrimSpace(memberName)
 	if trimmed == "" {
@@ -390,8 +297,7 @@ func PlanMemberSummon(roster TeamRoster, memberName string, liveWindowLabels []s
 	if !ok {
 		return TeamMember{}, false, fmt.Errorf("unknown team member %q in roster", trimmed)
 	}
-	live := buildLiveWindowLabelSet(liveWindowLabels)
-	_, alreadyLive := live[strings.ToLower(strings.TrimSpace(member.Name))]
+	_, alreadyLive := buildLiveWindowLabelSet(liveWindowLabels)[strings.ToLower(strings.TrimSpace(member.Name))]
 	return member, alreadyLive, nil
 }
 
@@ -405,66 +311,42 @@ func buildLiveWindowLabelSet(liveWindowLabels []string) map[string]struct{} {
 	return live
 }
 
-// IsRefreshablePane reports whether label matches an allowlisted non-agent TUI
-// pane that may be safely refreshed without interrupting agent sessions.
+// IsRefreshablePane reports whether label matches an allowlisted non-agent TUI pane.
 func IsRefreshablePane(label string) bool {
 	switch strings.ToLower(strings.TrimSpace(label)) {
 	case "fleet", "prs", "issues", "agents", "tests":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
-// PlanNonAgentPaneRefresh collects all refresh-eligible non-agent TUI blocks
-// across the given Rex view, never including orchestrator panes.
+// PlanNonAgentPaneRefresh collects all refresh-eligible non-agent TUI blocks.
 func PlanNonAgentPaneRefresh(view bsq.RexViewResponse) []PaneRefreshTarget {
 	var targets []PaneRefreshTarget
 	for _, win := range view.Windows {
 		isPMWindow := strings.EqualFold(strings.TrimSpace(win.Label), "pm")
-		if !isPMWindow {
-			for _, layer := range win.Layers {
-				for _, block := range layer.Blocks {
-					if strings.EqualFold(strings.TrimSpace(block.Label), "fleet") ||
-						strings.EqualFold(strings.TrimSpace(block.Label), "issues") {
-						isPMWindow = true
-						break
-					}
-				}
-				if isPMWindow {
-					break
+		for _, layer := range win.Layers {
+			for _, block := range layer.Blocks {
+				if l := strings.ToLower(strings.TrimSpace(block.Label)); l == "fleet" || l == "issues" {
+					isPMWindow = true
 				}
 			}
 		}
-
 		for _, layer := range win.Layers {
 			for _, block := range layer.Blocks {
-				if !IsRefreshablePane(block.Label) {
-					continue
+				if IsRefreshablePane(block.Label) {
+					targets = append(targets, PaneRefreshTarget{
+						WindowID: win.WindowID, WindowLabel: win.Label,
+						BlockID: block.BlockID, PaneLabel: block.Label, IsPMWindow: isPMWindow,
+					})
 				}
-				targets = append(targets, PaneRefreshTarget{
-					WindowID:    win.WindowID,
-					WindowLabel: win.Label,
-					BlockID:     block.BlockID,
-					PaneLabel:   block.Label,
-					IsPMWindow:  isPMWindow,
-				})
 			}
 		}
 	}
 	return targets
 }
 
-func resolveTeamHomeDir(homeDir string) string {
-	if h := strings.TrimSpace(homeDir); h != "" {
-		return h
-	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(h)
-}
+func resolveTeamHomeDir(homeDir string) string { return resolveHomeDir(homeDir) }
 
 func parseEnvAssignmentLine(rawLine string) (key, val string, ok bool) {
 	line := strings.TrimSpace(rawLine)
@@ -474,15 +356,12 @@ func parseEnvAssignmentLine(rawLine string) (key, val string, ok bool) {
 	if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
 		line = strings.TrimSpace(strings.TrimPrefix(line, "export"))
 	}
-	eqIdx := strings.IndexByte(line, '=')
-	if eqIdx <= 0 {
+	k, v, found := strings.Cut(line, "=")
+	k = strings.TrimSpace(k)
+	if !found || k == "" {
 		return "", "", false
 	}
-	key = strings.TrimSpace(line[:eqIdx])
-	if key == "" {
-		return "", "", false
-	}
-	return key, strings.TrimSpace(line[eqIdx+1:]), true
+	return k, strings.TrimSpace(v), true
 }
 
 func envFileHasTeamEntries(path string) (bool, error) {
@@ -494,11 +373,7 @@ func envFileHasTeamEntries(path string) (bool, error) {
 		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	for _, rawLine := range strings.Split(string(data), "\n") {
-		key, _, ok := parseEnvAssignmentLine(rawLine)
-		if !ok {
-			continue
-		}
-		if strings.HasPrefix(key, bsqTeamEnvPrefix) {
+		if key, _, ok := parseEnvAssignmentLine(rawLine); ok && strings.HasPrefix(key, bsqTeamEnvPrefix) {
 			return true, nil
 		}
 	}
@@ -536,13 +411,10 @@ func unquoteOuterEnvValue(raw string) (string, error) {
 		for i := 0; i < len(inner); i++ {
 			c := inner[i]
 			if escaped {
-				switch c {
-				case '"', '\\':
-					out.WriteByte(c)
-				default:
+				if c != '"' && c != '\\' {
 					out.WriteByte('\\')
-					out.WriteByte(c)
 				}
+				out.WriteByte(c)
 				escaped = false
 				continue
 			}
@@ -565,49 +437,37 @@ func parseTeamMemberSpec(spec, absBaseDir, homeDir string) (TeamMember, error) {
 	if err != nil {
 		return TeamMember{}, err
 	}
-
-	member := TeamMember{
-		Mode: TeamMemberModeAlwaysOn,
+	member := TeamMember{Mode: TeamMemberModeAlwaysOn}
+	strFields := map[string]*string{
+		"name": &member.Name, "acorn": &member.Acorn,
+		"cos_model": &member.CosModel, "cto_model": &member.CtoModel,
+		"worker_model": &member.WorkerModel, "test_cmd": &member.TestCmd,
 	}
 	seenKeys := make(map[string]struct{}, len(tokens))
 
 	for _, tok := range tokens {
-		eqIdx := strings.IndexByte(tok, '=')
-		if eqIdx <= 0 {
+		rawKey, val, ok := strings.Cut(tok, "=")
+		key := strings.ToLower(strings.TrimSpace(rawKey))
+		if !ok || key == "" {
 			return TeamMember{}, fmt.Errorf("malformed field %q: expected key=value", tok)
-		}
-		key := strings.ToLower(strings.TrimSpace(tok[:eqIdx]))
-		val := tok[eqIdx+1:]
-		if key == "" {
-			return TeamMember{}, fmt.Errorf("malformed field %q: empty key", tok)
 		}
 		if _, exists := seenKeys[key]; exists {
 			return TeamMember{}, fmt.Errorf("duplicate field %q", key)
 		}
 		seenKeys[key] = struct{}{}
 
+		if dst := strFields[key]; dst != nil {
+			*dst = strings.TrimSpace(val)
+			continue
+		}
 		switch key {
-		case "name":
-			member.Name = strings.TrimSpace(val)
 		case "dir":
 			member.RawDir = val
 			member.Dir = resolveTeamMemberDir(val, absBaseDir, homeDir)
-		case "acorn":
-			member.Acorn = strings.TrimSpace(val)
 		case "mode":
-			mode, err := parseTeamMemberMode(val)
-			if err != nil {
+			if member.Mode, err = parseTeamMemberMode(val); err != nil {
 				return TeamMember{}, err
 			}
-			member.Mode = mode
-		case "cos_model":
-			member.CosModel = strings.TrimSpace(val)
-		case "cto_model":
-			member.CtoModel = strings.TrimSpace(val)
-		case "worker_model":
-			member.WorkerModel = strings.TrimSpace(val)
-		case "test_cmd":
-			member.TestCmd = strings.TrimSpace(val)
 		case "yolo":
 			b, err := parseTeamBool(val)
 			if err != nil {
@@ -632,16 +492,13 @@ func parseTeamMemberSpec(spec, absBaseDir, homeDir string) (TeamMember, error) {
 			if trimmed == "" {
 				return TeamMember{}, errors.New("merge_policy cannot be empty")
 			}
-			mp, err := bsq.ResolveMergePolicy(trimmed)
-			if err != nil {
+			if member.MergePolicy, err = bsq.ResolveMergePolicy(trimmed); err != nil {
 				return TeamMember{}, err
 			}
-			member.MergePolicy = mp
 		default:
 			return TeamMember{}, fmt.Errorf("unknown field %q", key)
 		}
 	}
-
 	return member, nil
 }
 
@@ -649,23 +506,18 @@ func splitTeamSpecTokens(spec string) ([]string, error) {
 	var tokens []string
 	var cur strings.Builder
 	var quote byte
-	inToken := false
-	escaped := false
+	inToken, escaped := false, false
 
 	for i := 0; i < len(spec); i++ {
 		c := spec[i]
 		if escaped {
-			if c == '"' || c == '\\' {
-				cur.WriteByte(c)
-			} else {
+			if c != '"' && c != '\\' {
 				cur.WriteByte('\\')
-				cur.WriteByte(c)
 			}
-			escaped = false
-			inToken = true
+			cur.WriteByte(c)
+			escaped, inToken = false, true
 			continue
 		}
-
 		if quote != 0 {
 			if quote == '"' && c == '\\' {
 				escaped = true
@@ -679,11 +531,9 @@ func splitTeamSpecTokens(spec string) ([]string, error) {
 			inToken = true
 			continue
 		}
-
 		switch c {
 		case '"', '\'':
-			quote = c
-			inToken = true
+			quote, inToken = c, true
 		case ' ', '\t', '\r', '\n':
 			if inToken {
 				tokens = append(tokens, cur.String())
@@ -695,7 +545,6 @@ func splitTeamSpecTokens(spec string) ([]string, error) {
 			inToken = true
 		}
 	}
-
 	if escaped {
 		cur.WriteByte('\\')
 	}
@@ -736,14 +585,10 @@ func resolveTeamMemberDir(raw, absBaseDir, homeDir string) string {
 		return ""
 	}
 	expanded := trimmed
-	if trimmed == "~" {
-		if homeDir != "" {
-			expanded = homeDir
-		}
-	} else if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "~\\") {
-		if homeDir != "" {
-			expanded = filepath.Join(homeDir, trimmed[2:])
-		}
+	if trimmed == "~" && homeDir != "" {
+		expanded = homeDir
+	} else if (strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "~\\")) && homeDir != "" {
+		expanded = filepath.Join(homeDir, trimmed[2:])
 	}
 	if filepath.IsAbs(expanded) {
 		return filepath.Clean(expanded)

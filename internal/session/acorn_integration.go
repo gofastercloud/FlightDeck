@@ -2,12 +2,11 @@ package session
 
 import (
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
 	"github.com/gofastercloud/bordersquirrel/internal/standards"
 )
@@ -122,10 +121,8 @@ func loadAcornStandards(mode standards.Mode, a *acorn.Acorn, workdir, orgPackDir
 		builtin = strings.TrimSpace(a.CriticRubric)
 	}
 	opts := standards.LoadOptions{
-		Workdir:    workdir,
-		OrgPackDir: bsq.ResolveOrgPackDir(orgPackDir, workdir, getenv),
-		Builtin:    builtin,
-		Getenv:     getenv,
+		Workdir: workdir, OrgPackDir: bsq.ResolveOrgPackDir(orgPackDir, workdir, getenv),
+		Builtin: builtin, Getenv: getenv,
 	}
 	if mode == standards.ModePublishing {
 		return standards.LoadPublishingStandards(opts)
@@ -149,26 +146,18 @@ type AcornResolvedModels struct {
 	Cos, Cto, Worker, Critic string
 }
 
-func isAgyGeminiModel(model string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "gemini")
-}
-
 // ResolveAcornRoleModels resolves per-role model identifiers using 4-tier precedence,
 // gating Agy Gemini Acorn defaults (Tier 3) to empty or BackendAgy backends.
 func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
-	getenv := in.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
+	getenv := bsq.ResolveGetenv(in.Getenv)
 	projectEnvPath := bsq.ResolveProjectEnvPath(in.Project, in.HomeDir, getenv)
 	hasWorkdir := strings.TrimSpace(in.Workdir) != ""
 
 	resolveRole := func(explicit, roster, envKey, acornDefault, backendDefault string) string {
-		if v := strings.TrimSpace(explicit); v != "" {
-			return v
-		}
-		if v := strings.TrimSpace(roster); v != "" {
-			return v
+		for _, cand := range []string{strings.TrimSpace(explicit), strings.TrimSpace(roster)} {
+			if cand != "" {
+				return cand
+			}
 		}
 		if hasWorkdir {
 			if v := bsq.ReadRepoEnvKey(in.Workdir, envKey); v != "" {
@@ -180,7 +169,7 @@ func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
 				return v
 			}
 		}
-		if v := strings.TrimSpace(acornDefault); v != "" && (in.Backend == "" || in.Backend == bsq.BackendAgy || !isAgyGeminiModel(v)) {
+		if v := strings.TrimSpace(acornDefault); v != "" && (in.Backend == "" || in.Backend == bsq.BackendAgy || !strings.HasPrefix(strings.ToLower(v), "gemini")) {
 			return v
 		}
 		if v := bsq.LookupEnv(getenv, envKey); v != "" {
@@ -197,7 +186,6 @@ func ResolveAcornRoleModels(in AcornModelResolutionInput) AcornResolvedModels {
 	if in.Backend != "" {
 		defCos, defCto, defWorker = bsq.DefaultModelsForBackend(in.Backend)
 	}
-
 	return AcornResolvedModels{
 		Cos:    resolveRole(in.ExplicitCos, in.RosterCos, "BSQ_COS_MODEL", models.CoS, defCos),
 		Cto:    resolveRole(in.ExplicitCto, in.RosterCto, "BSQ_CTO_MODEL", models.CTO, defCto),
