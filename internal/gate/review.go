@@ -53,6 +53,7 @@ type ReviewOptions struct {
 	Replace                                   bool
 	Runner                                    bsq.RexAPIRunner
 	LookPath                                  func(string) (string, error)
+	StatusRunner                              func(ctx context.Context, opts CriticStatusPostOptions) (CriticStatusResult, error)
 }
 
 // RunReview creates, toggles, minimises, restores, or closes a floating review layer.
@@ -210,12 +211,20 @@ func buildReviewCommand(opts ReviewOptions, lookPath func(string) (string, error
 		}
 		return "review:builder-" + builder, []string{"sh", "-c", cmdStr}, nil
 	case ReviewModeCritic:
-		_, verdict, err := FindLatestCriticVerdictFile(bsq.ResolveAbsWorkdir(opts.Workdir))
+		workdir := bsq.ResolveAbsWorkdir(opts.Workdir)
+		_, verdict, err := FindLatestCriticVerdictFile(workdir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return "review:critic", []string{"sh", "-c", "printf 'No critic verdicts found in .bsq/verdicts/\\n'"}, nil
 			}
 			return "", nil, err
+		}
+		if strings.TrimSpace(verdict.HeadSHA) != "" {
+			_ = postCriticStatusBestEffort(context.Background(), CriticStatusPostOptions{
+				Workdir: workdir,
+				HeadSHA: verdict.HeadSHA,
+				Verdict: verdict,
+			}, opts.StatusRunner)
 		}
 		return "review:critic", []string{"sh", "-c", "printf '%s\\n' " + bsq.ShellSingleQuote(FormatCriticVerdictReceipt(verdict))}, nil
 	case ReviewModeMQ:

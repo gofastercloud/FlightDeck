@@ -50,6 +50,7 @@ type PolicyRequest struct {
 	GrantKeyPath           string
 	HomeDir                string
 	XDGStateHome           string
+	XDGConfigHome          string
 	OrgForbiddenGlobs      []string
 	AcornReadOnlyRepo      bool
 	AcornAllowedWriteGlobs []string
@@ -58,6 +59,19 @@ type PolicyRequest struct {
 	SemVerProber           SemVerProber
 	SemVerOverrideReason   string
 	RequireBuilderGrant    bool
+	ActiveBuilders         int
+	MaxParallelBuilders    int
+	CriticStatus           string
+	RequireCriticStatus    bool
+	CriticHeadSHA          string
+	PRHeadSHA              string
+	PRLines                int
+	MaxPRLines             int
+	AllowLargePR           bool
+	TargetRepo             string
+	TargetRepoPrivate      bool
+	PrivateRepos           []string
+	PersonalHostnames      []string
 }
 
 // PolicyDecision is the deterministic outcome of EvaluatePolicy.
@@ -224,7 +238,7 @@ func evalSwarmSpawn(req PolicyRequest, act ToolAction) PolicyDecision {
 	case RoleCTO:
 		if strings.HasPrefix(name, "builder-") || strings.HasSuffix(name, "-builder") ||
 			strings.HasPrefix(name, "critic-") || name == "qa-builder" {
-			return allowDecision()
+			return evaluateEnforcementGuards(req, act, nil)
 		}
 		return denyDecision(fmt.Sprintf("role %q may only spawn builder-*, *-builder, critic-*, or qa-builder (got %q)", req.Role, name))
 	default:
@@ -276,6 +290,9 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 		if err := CheckSemVerShellCommand(cmd, req.Cwd, req.SemVerOverrideReason, req.SemVerProber); err != nil {
 			return denyDecision(err.Error())
 		}
+	}
+	if dec := evaluateEnforcementGuards(req, act, &prog); !dec.Allowed {
+		return dec
 	}
 	return allowDecision()
 }
