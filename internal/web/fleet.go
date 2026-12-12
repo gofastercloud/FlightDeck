@@ -9,6 +9,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/roles"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 // AgentScanner discovers active/waiting/stalled agents (CTO and /swarm builders)
@@ -34,7 +35,7 @@ func (DefaultAgentScanner) ScanAgents(_ context.Context, sess bsq.FleetSession) 
 		Session:  sess.Session,
 		Workdir:  ws,
 		Role:     sess.Role,
-		BrainDir: dash.DefaultBrainDir(),
+		BrainDir: telemetry.DefaultBrainDir(),
 		Now:      time.Now().UTC(),
 	})
 	if len(snap.Agents) == 0 {
