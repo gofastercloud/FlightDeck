@@ -118,22 +118,6 @@ type agyTranscriptLine struct {
 	ToolCalls       []AgyToolCall `json:"tool_calls"`
 }
 
-type swarmPlanFile struct {
-	Goal struct {
-		Title string `json:"title"`
-		Line  string `json:"line"`
-	} `json:"goal"`
-	Tasks map[string]string `json:"tasks"`
-}
-
-type boardLineJSON struct {
-	Seq   int    `json:"seq"`
-	Agent string `json:"agent"`
-	Text  string `json:"text"`
-	Time  string `json:"time"`
-	Kind  string `json:"kind"`
-}
-
 // LoadSwarmMeta reads swarm/members.json, swarm/plan.json, and swarm/board.jsonl
 // under <brainDir>/<coordConvID>/.system_generated/swarm/.
 func LoadSwarmMeta(brainDir, coordConvID string, maxPosts int, cache *TailCache) (SwarmMeta, bool) {
@@ -142,7 +126,6 @@ func LoadSwarmMeta(brainDir, coordConvID string, maxPosts int, cache *TailCache)
 	}
 	swarmDir := filepath.Join(brainDir, coordConvID, ".system_generated", "swarm")
 	membersPath := filepath.Join(swarmDir, "members.json")
-
 	info, err := os.Stat(membersPath)
 	if err != nil || info.IsDir() {
 		return SwarmMeta{}, false
@@ -151,22 +134,14 @@ func LoadSwarmMeta(brainDir, coordConvID string, maxPosts int, cache *TailCache)
 	if err != nil {
 		return SwarmMeta{}, false
 	}
-
 	var mf SwarmMembersFile
-	if err := json.Unmarshal(rawMembers, &mf); err != nil {
+	if json.Unmarshal(rawMembers, &mf) != nil || (len(mf.Members) == 0 && mf.Title == "") {
 		return SwarmMeta{}, false
 	}
-	if len(mf.Members) == 0 && mf.Title == "" {
-		return SwarmMeta{}, false
-	}
-
 	meta := SwarmMeta{
-		CoordConvID:     coordConvID,
-		Title:           strings.TrimSpace(mf.Title),
-		Tasks:           make(map[string]string),
+		CoordConvID: coordConvID, Title: strings.TrimSpace(mf.Title), Tasks: make(map[string]string),
 		MembersByName:   make(map[string]SwarmMemberMeta, len(mf.Members)),
-		MembersByConvID: make(map[string]SwarmMemberMeta, len(mf.Members)),
-		MembersModTime:  info.ModTime(),
+		MembersByConvID: make(map[string]SwarmMemberMeta, len(mf.Members)), MembersModTime: info.ModTime(),
 	}
 	for name, m := range mf.Members {
 		m.Name = name
@@ -175,27 +150,26 @@ func LoadSwarmMeta(brainDir, coordConvID string, maxPosts int, cache *TailCache)
 			meta.MembersByConvID[m.ConversationID] = m
 		}
 	}
-
 	if rawPlan, err := os.ReadFile(filepath.Join(swarmDir, "plan.json")); err == nil {
-		var plan swarmPlanFile
+		var plan struct {
+			Goal  struct{ Title, Line string } `json:"goal"`
+			Tasks map[string]string            `json:"tasks"`
+		}
 		if json.Unmarshal(rawPlan, &plan) == nil {
-			if line := strings.TrimSpace(plan.Goal.Line); line != "" {
-				meta.Goal = line
-			} else if title := strings.TrimSpace(plan.Goal.Title); title != "" {
-				meta.Goal = title
+			if meta.Goal = strings.TrimSpace(plan.Goal.Line); meta.Goal == "" {
+				meta.Goal = strings.TrimSpace(plan.Goal.Title)
 			}
 			for k, v := range plan.Tasks {
 				meta.Tasks[k] = v
 			}
 		}
 	}
-
 	meta.BoardHead, meta.BoardPosts, meta.LastPostByAgent, meta.ActiveEscalation, meta.LatestStatus =
 		LoadSwarmBoard(filepath.Join(swarmDir, "board.jsonl"), maxPosts, cache)
 	return meta, true
 }
 
-// LoadSwarmBoard parses swarm/board.jsonl (incrementally when cache is provided)
+// LoadSwarmBoard parses swarm/board.jsonl (updating cache cursor when provided)
 // and returns the board head seq, up to maxPosts newest-first posts, last post
 // summary per agent, active unresolved escalation, and latest [status] body.
 func LoadSwarmBoard(path string, maxPosts int, cache *TailCache) (int, []BoardPost, map[string]string, *EscalationAlert, string) {
@@ -206,72 +180,45 @@ func LoadSwarmBoard(path string, maxPosts int, cache *TailCache) (int, []BoardPo
 	if err != nil || info.IsDir() {
 		return 0, nil, nil, nil, ""
 	}
-	inode := FileInode(info)
-
-	// Read complete lines from byte 0 (TailCache is cursor-only) and update the
-	// TailCursor to record the exact validated byte offset and inode.
-	f, err := os.Open(path)
-	if err != nil {
+	lines, newOffset, err := readTranscriptLines(path, 0)
+	if err != nil && len(lines) == 0 {
 		return 0, nil, nil, nil, ""
 	}
-	lines, newOffset, readErr := ReadCompleteLines(f, 0)
-	_ = f.Close()
-	if readErr != nil && len(lines) == 0 {
-		return 0, nil, nil, nil, ""
-	}
-	cache.SetCursor(path, TailCursor{
-		Inode:      inode,
-		ByteOffset: newOffset,
-		Mtime:      info.ModTime(),
-	})
+	cache.SetCursor(path, TailCursor{Inode: FileInode(info), ByteOffset: newOffset, Mtime: info.ModTime()})
 
 	var head int
 	posts := make([]BoardPost, 0, len(lines))
 	for _, raw := range lines {
-		var bl boardLineJSON
-		if err := json.Unmarshal(raw, &bl); err != nil {
+		var bl struct {
+			Seq                     int
+			Agent, Text, Time, Kind string
+		}
+		if json.Unmarshal(raw, &bl) != nil {
 			continue
 		}
-		if bl.Seq > head {
-			head = bl.Seq
-		}
+		head = max(head, bl.Seq)
 		summary := firstLineSummary(bl.Text)
 		eventTag, _, _ := parseBoardEventTag(summary)
 		posts = append(posts, BoardPost{
-			Seq:      bl.Seq,
-			Time:     parseBoardTime(bl.Time),
-			Agent:    strings.TrimSpace(bl.Agent),
-			Kind:     strings.TrimSpace(bl.Kind),
-			EventTag: eventTag,
-			Summary:  summary,
-			RawText:  bl.Text,
+			Seq: bl.Seq, Time: parseBoardTime(bl.Time), Agent: strings.TrimSpace(bl.Agent),
+			Kind: strings.TrimSpace(bl.Kind), EventTag: eventTag, Summary: summary, RawText: bl.Text,
 		})
 	}
+	sort.Slice(posts, func(i, j int) bool { return posts[i].Seq > posts[j].Seq })
 
-	sort.Slice(posts, func(i, j int) bool {
-		return posts[i].Seq > posts[j].Seq
-	})
-
-	lastPostByAgent := make(map[string]string)
-	var latestStatus string
-	statusSettled := false
+	lastPostByAgent, latestStatus, statusSettled := make(map[string]string), "", false
 	for _, p := range posts {
-		if p.Agent != "" && p.Summary != "" {
-			if _, exists := lastPostByAgent[p.Agent]; !exists {
-				lastPostByAgent[p.Agent] = p.Summary
-			}
+		if p.Agent != "" && p.Summary != "" && lastPostByAgent[p.Agent] == "" {
+			lastPostByAgent[p.Agent] = p.Summary
 		}
 		if !statusSettled {
 			if tag, _, ok := parseEscalationTag(p.RawText); ok && tag == "done" {
-				latestStatus = ""
-				statusSettled = true
-			} else if statusBody, ok := parseStatusPost(p.RawText); ok {
-				latestStatus = statusBody
-				statusSettled = true
+				latestStatus, statusSettled = "", true
+			} else if body, ok := parseStatusPost(p.RawText); ok {
+				latestStatus, statusSettled = body, true
 			}
 		}
 	}
-
 	activeEsc := DetectActiveEscalation(posts)
 	if len(posts) > maxPosts {
 		posts = posts[:maxPosts]
@@ -287,31 +234,20 @@ func DetectActiveEscalation(posts []BoardPost) *EscalationAlert {
 	if len(posts) == 0 {
 		return nil
 	}
-	ordered := make([]BoardPost, len(posts))
-	copy(ordered, posts)
+	ordered := append([]BoardPost(nil), posts...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].Seq != ordered[j].Seq {
 			return ordered[i].Seq < ordered[j].Seq
 		}
 		return ordered[i].Time.Before(ordered[j].Time)
 	})
-
 	var active *EscalationAlert
 	for _, p := range ordered {
-		tag, reason, ok := parseEscalationTag(p.Summary)
-		if !ok {
-			continue
-		}
-		switch tag {
-		case "escalate", "approval":
-			active = &EscalationAlert{
-				Seq:    p.Seq,
-				Time:   p.Time,
-				Agent:  p.Agent,
-				Tag:    tag,
-				Reason: reason,
-			}
-		case "resolved", "approved", "done":
+		switch tag, reason, ok := parseEscalationTag(p.Summary); {
+		case !ok:
+		case tag == "escalate" || tag == "approval":
+			active = &EscalationAlert{Seq: p.Seq, Time: p.Time, Agent: p.Agent, Tag: tag, Reason: reason}
+		case tag == "resolved" || tag == "approved" || tag == "done":
 			active = nil
 		}
 	}
@@ -327,34 +263,20 @@ func ParseAgyTranscript(path string) (AgySession, error) {
 // ParseAgyTranscriptIncremental reads complete lines from path starting at
 // offset and appends parsed turns and tool paths onto prev (when non-nil).
 func ParseAgyTranscriptIncremental(path string, offset int64, prev *AgySession) (AgySession, int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return AgySession{}, offset, err
-	}
-	defer f.Close()
-
-	lines, newOffset, err := ReadCompleteLines(f, offset)
+	lines, newOffset, err := readTranscriptLines(path, offset)
 	if err != nil && len(lines) == 0 {
 		return AgySession{}, offset, err
 	}
-
-	var sess AgySession
+	sess := AgySession{Path: filepath.Clean(path)}
 	if prev != nil {
 		sess = *prev
 		sess.Turns = append([]AgyTurn(nil), prev.Turns...)
 		sess.ToolPaths = append([]string(nil), prev.ToolPaths...)
-	} else {
-		sess.Path = filepath.Clean(path)
 	}
-
-	seenPaths := make(map[string]struct{}, len(sess.ToolPaths))
-	for _, p := range sess.ToolPaths {
-		seenPaths[p] = struct{}{}
-	}
-
+	seenPaths := stringSet(sess.ToolPaths)
 	for _, raw := range lines {
 		var e agyTranscriptLine
-		if err := json.Unmarshal(raw, &e); err != nil {
+		if json.Unmarshal(raw, &e) != nil {
 			continue
 		}
 		ts := parseAgyTime(e.CreatedAt)
@@ -366,24 +288,12 @@ func ParseAgyTranscriptIncremental(path string, offset int64, prev *AgySession) 
 		}
 		toolPaths := ExtractToolPaths(e.ToolCalls)
 		for _, tp := range toolPaths {
-			if _, ok := seenPaths[tp]; !ok {
-				seenPaths[tp] = struct{}{}
-				sess.ToolPaths = append(sess.ToolPaths, tp)
-			}
+			sess.ToolPaths = appendUniqueString(sess.ToolPaths, seenPaths, tp)
 		}
 		sess.Turns = append(sess.Turns, AgyTurn{
-			StepIndex:       e.StepIndex,
-			Source:          e.Source,
-			Type:            e.Type,
-			Status:          e.Status,
-			CreatedAt:       ts,
-			Model:           strings.TrimSpace(e.Model),
-			InputTokens:     e.InputTokens,
-			CacheReadTokens: e.CacheReadTokens,
-			OutputTokens:    e.OutputTokens,
-			Content:         e.Content,
-			ToolCalls:       e.ToolCalls,
-			ToolPaths:       toolPaths,
+			StepIndex: e.StepIndex, Source: e.Source, Type: e.Type, Status: e.Status, CreatedAt: ts,
+			Model: strings.TrimSpace(e.Model), InputTokens: e.InputTokens, CacheReadTokens: e.CacheReadTokens,
+			OutputTokens: e.OutputTokens, Content: e.Content, ToolCalls: e.ToolCalls, ToolPaths: toolPaths,
 		})
 	}
 	return sess, newOffset, nil
@@ -393,63 +303,58 @@ func ParseAgyTranscriptIncremental(path string, offset int64, prev *AgySession) 
 // assistant message from path using ReadTailChunk, falling back to a full scan
 // if the tail chunk contains no matching entry.
 func ReadLastAgyAssistant(path string) (string, time.Time, error) {
-	chunk, err := ReadTailChunk(path, defaultTailChunkBytes)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("read agy transcript tail %s: %w", path, err)
-	}
-	if text, ts, ok := scanLastAgyAssistantBytes(chunk); ok {
-		return text, ts, nil
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("open agy transcript %s: %w", path, err)
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	var lastText string
 	var lastTS time.Time
-	for scanner.Scan() {
+	err := readTranscriptTailOrScan(path, func(line []byte) bool {
 		var e agyTranscriptLine
-		if json.Unmarshal(bytes.TrimSpace(scanner.Bytes()), &e) != nil {
-			continue
+		if json.Unmarshal(line, &e) != nil || e.Source != "MODEL" || e.Type != "PLANNER_RESPONSE" || strings.TrimSpace(e.Content) == "" {
+			return false
 		}
-		if e.Source == "MODEL" && e.Type == "PLANNER_RESPONSE" && strings.TrimSpace(e.Content) != "" {
-			lastText = e.Content
-			lastTS = parseAgyTime(e.CreatedAt)
-		}
-	}
-	if err := scanner.Err(); err != nil {
+		lastText, lastTS = e.Content, parseAgyTime(e.CreatedAt)
+		return true
+	})
+	if err != nil {
 		return "", time.Time{}, fmt.Errorf("read agy transcript %s: %w", path, err)
 	}
 	return lastText, lastTS, nil
 }
 
-func scanLastAgyAssistantBytes(data []byte) (string, time.Time, bool) {
-	if len(data) == 0 {
-		return "", time.Time{}, false
+func readTranscriptLines(path string, offset int64) ([][]byte, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, offset, err
 	}
-	var lastText string
-	var lastTS time.Time
+	defer f.Close()
+	return ReadCompleteLines(f, offset)
+}
+
+func readTranscriptTailOrScan(path string, feed func([]byte) bool) error {
+	chunk, err := ReadTailChunk(path, defaultTailChunkBytes)
+	if err != nil {
+		return err
+	}
 	found := false
-	for _, rawLine := range bytes.Split(data, []byte{'\n'}) {
-		line := bytes.TrimSpace(rawLine)
-		if len(line) == 0 {
-			continue
-		}
-		var e agyTranscriptLine
-		if json.Unmarshal(line, &e) != nil {
-			continue
-		}
-		if e.Source == "MODEL" && e.Type == "PLANNER_RESPONSE" && strings.TrimSpace(e.Content) != "" {
-			lastText = e.Content
-			lastTS = parseAgyTime(e.CreatedAt)
+	for _, rawLine := range bytes.Split(chunk, []byte{'\n'}) {
+		if line := bytes.TrimSpace(rawLine); len(line) > 0 && feed(line) {
 			found = true
 		}
 	}
-	return lastText, lastTS, found
+	if found {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		if line := bytes.TrimSpace(scanner.Bytes()); len(line) > 0 {
+			feed(line)
+		}
+	}
+	return scanner.Err()
 }
 
 // ExtractToolPaths extracts deduplicated file/directory paths referenced by toolCalls.
@@ -460,15 +365,7 @@ func ExtractToolPaths(toolCalls []AgyToolCall) []string {
 	seen := make(map[string]struct{}, len(toolCalls))
 	var out []string
 	for _, tc := range toolCalls {
-		target := extractAgyToolPath(tc.Args)
-		if target == "" {
-			continue
-		}
-		if _, ok := seen[target]; ok {
-			continue
-		}
-		seen[target] = struct{}{}
-		out = append(out, target)
+		out = appendUniqueString(out, seen, extractAgyToolPath(tc.Args))
 	}
 	return out
 }
@@ -482,29 +379,40 @@ func ExtractRepoEdits(toolCalls []AgyToolCall, brainDir, convID, workdir string)
 	seen := make(map[string]struct{}, len(toolCalls))
 	var out []string
 	for _, tc := range toolCalls {
-		if !isAgyWriteTool(tc.Name) {
-			continue
+		if isAgyWriteTool(tc.Name) {
+			if target := extractAgyToolPath(tc.Args); target != "" && IsRepoEditPathInWorkdir(target, brainDir, convID, workdir) {
+				out = appendUniqueString(out, seen, target)
+			}
 		}
-		target := extractAgyToolPath(tc.Args)
-		if target == "" || !IsRepoEditPathInWorkdir(target, brainDir, convID, workdir) {
-			continue
-		}
-		if _, ok := seen[target]; ok {
-			continue
-		}
-		seen[target] = struct{}{}
-		out = append(out, target)
 	}
 	return out
+}
+
+func stringSet(items []string) map[string]struct{} {
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		seen[item] = struct{}{}
+	}
+	return seen
+}
+
+func appendUniqueString(dst []string, seen map[string]struct{}, s string) []string {
+	if s = strings.TrimSpace(s); s == "" {
+		return dst
+	}
+	if _, ok := seen[s]; ok {
+		return dst
+	}
+	seen[s] = struct{}{}
+	return append(dst, s)
 }
 
 func isAgyWriteTool(name string) bool {
 	switch name {
 	case "edit_file", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content", "delete_file":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func extractAgyToolPath(args map[string]string) string {
@@ -520,7 +428,7 @@ func unquoteJSONArg(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		var out string
-		if err := json.Unmarshal([]byte(s), &out); err == nil {
+		if json.Unmarshal([]byte(s), &out) == nil {
 			return out
 		}
 		return s[1 : len(s)-1]
@@ -529,125 +437,90 @@ func unquoteJSONArg(s string) string {
 }
 
 func parseAgyTime(raw string) time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return time.Time{}
-	}
-	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil {
 		return t.UTC()
 	}
 	return time.Time{}
 }
 
 func stripLeadingMentions(s string) string {
-	s = strings.TrimSpace(s)
-	for s != "" {
+	for s = strings.TrimSpace(s); s != ""; {
 		s = strings.TrimLeft(s, "*_ \t\r\n")
-		if strings.HasPrefix(s, "@") {
-			idx := strings.IndexAny(s, " \t\r\n")
-			if idx < 0 {
-				return ""
-			}
-			s = strings.TrimSpace(s[idx+1:])
-			continue
+		if !strings.HasPrefix(s, "@") {
+			break
 		}
-		break
+		idx := strings.IndexAny(s, " \t\r\n")
+		if idx < 0 {
+			return ""
+		}
+		s = strings.TrimSpace(s[idx+1:])
 	}
 	return s
 }
 
-func parseBoardEventTag(summary string) (tag string, detail string, ok bool) {
-	s := stripLeadingMentions(summary)
-	if s == "" {
-		return "", "", false
-	}
+func matchBracketTag(s string, tags ...string) (tag, rest string, ok bool) {
+	s = stripLeadingMentions(s)
 	lower := strings.ToLower(s)
-	for _, candidate := range []string{"critic:pass", "critic:fail", "mq:batch", "mq:ejected"} {
-		prefix := "[" + candidate + "]"
-		if strings.HasPrefix(lower, prefix) {
-			rest := strings.TrimLeft(s[len(prefix):], " \t\r\n:-—*_")
-			return candidate, strings.Join(strings.Fields(rest), " "), true
+	for _, candidate := range tags {
+		if prefix := "[" + candidate + "]"; strings.HasPrefix(lower, prefix) {
+			return candidate, s[len(prefix):], true
 		}
 	}
 	return "", "", false
 }
 
-func parseStatusPost(text string) (string, bool) {
-	s := stripLeadingMentions(text)
-	const tag = "[status]"
-	if len(s) < len(tag) || !strings.EqualFold(s[:len(tag)], tag) {
-		return "", false
+func parseBoardEventTag(summary string) (string, string, bool) {
+	tag, rest, ok := matchBracketTag(summary, "critic:pass", "critic:fail", "mq:batch", "mq:ejected")
+	if !ok {
+		return "", "", false
 	}
-	body := cleanStatusBody(s[len(tag):])
-	if body == "" {
-		return tag, true
-	}
-	return body, true
+	return tag, strings.Join(strings.Fields(strings.TrimLeft(rest, " \t\r\n:-—*_")), " "), true
 }
 
-func cleanStatusBody(raw string) string {
-	body := strings.TrimLeft(raw, " \t:-—")
-	body = strings.ReplaceAll(body, "\r\n", "\n")
-	lines := strings.Split(body, "\n")
+func parseStatusPost(text string) (string, bool) {
+	_, rest, ok := matchBracketTag(text, "status")
+	if !ok {
+		return "", false
+	}
+	body := strings.ReplaceAll(strings.TrimLeft(rest, " \t:-—"), "\r\n", "\n")
 	var kept []string
-	for _, rawLine := range lines {
+	for _, rawLine := range strings.Split(body, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(line, "```") {
-			rest := strings.TrimPrefix(line, "```")
-			lower := strings.ToLower(rest)
-			if strings.HasPrefix(lower, "yaml") {
-				rest = rest[4:]
-			} else if strings.HasPrefix(lower, "yml") {
-				rest = rest[3:]
+			r := strings.TrimPrefix(line, "```")
+			if low := strings.ToLower(r); strings.HasPrefix(low, "yaml") {
+				r = r[4:]
+			} else if strings.HasPrefix(low, "yml") {
+				r = r[3:]
 			}
-			line = strings.TrimSpace(rest)
+			line = strings.TrimSpace(r)
 		}
-		if strings.HasSuffix(line, "```") {
-			line = strings.TrimSpace(strings.TrimSuffix(line, "```"))
-		}
-		if line != "" {
+		if line = strings.TrimSpace(strings.TrimSuffix(line, "```")); line != "" {
 			kept = append(kept, line)
 		}
 	}
-	return strings.Join(strings.Fields(strings.Join(kept, " ")), " ")
+	if joined := strings.Join(strings.Fields(strings.Join(kept, " ")), " "); joined != "" {
+		return joined, true
+	}
+	return "[status]", true
 }
 
-func parseEscalationTag(summary string) (tag string, reason string, ok bool) {
-	s := stripLeadingMentions(summary)
-	if s == "" {
+func parseEscalationTag(summary string) (string, string, bool) {
+	tag, rest, ok := matchBracketTag(summary, "escalate", "approval", "resolved", "approved", "done")
+	if !ok {
 		return "", "", false
 	}
-	lower := strings.ToLower(s)
-	switch {
-	case strings.HasPrefix(lower, "[escalate]"):
-		return "escalate", cleanEscalationReason(s[len("[escalate]"):]), true
-	case strings.HasPrefix(lower, "[approval]"):
-		return "approval", cleanEscalationReason(s[len("[approval]"):]), true
-	case strings.HasPrefix(lower, "[resolved]"):
-		return "resolved", "", true
-	case strings.HasPrefix(lower, "[approved]"):
-		return "approved", "", true
-	case strings.HasPrefix(lower, "[done]"):
-		return "done", "", true
-	default:
-		return "", "", false
+	var reason string
+	if tag == "escalate" || tag == "approval" {
+		if reason = strings.Join(strings.Fields(strings.TrimLeft(rest, " \t\r\n:-—*_")), " "); reason == "" {
+			reason = "Approval required"
+		}
 	}
-}
-
-func cleanEscalationReason(rest string) string {
-	cleaned := strings.TrimLeft(rest, " \t\r\n:-—*_")
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	if cleaned == "" {
-		return "Approval required"
-	}
-	return cleaned
+	return tag, reason, true
 }
 
 func parseBoardTime(s string) time.Time {
 	s = strings.TrimSpace(s)
-	if s == "" {
-		return time.Time{}
-	}
 	if t, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.Local); err == nil {
 		return t
 	}
@@ -659,8 +532,7 @@ func parseBoardTime(s string) time.Time {
 
 func firstLineSummary(text string) string {
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			return trimmed
 		}
 	}

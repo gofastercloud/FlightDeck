@@ -181,8 +181,8 @@ func TestClaudeTranscriptDedupeAndDiscovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(teamDir, "config.json"), []byte(`{"name":"alpha","createdAt":1700000000000,"members":[{"name":"lead","sessionId":"sess-1"}]}`), 0o644); err != nil {
 		t.Fatalf("write team: %v", err)
 	}
-	teams := LoadClaudeTeams(claudeDir)
-	if len(teams) != 1 || teams[0].Name != "alpha" || len(teams[0].Members) != 1 {
-		t.Fatalf("LoadClaudeTeams = %+v", teams)
+	team, err := LoadClaudeTeam(teamDir)
+	if err != nil || team.Name != "alpha" || len(team.Members) != 1 {
+		t.Fatalf("LoadClaudeTeam = (%+v, %v)", team, err)
 	}
 }

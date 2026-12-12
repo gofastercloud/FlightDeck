@@ -6,6 +6,7 @@ package telemetry
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,11 +37,10 @@ func DefaultBrainDirFromHome(home string) string {
 
 // DefaultClaudeDir returns ~/.claude when the user's home directory is available.
 func DefaultClaudeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".claude")
 	}
-	return filepath.Join(home, ".claude")
+	return ""
 }
 
 // DefaultCacheDir returns the default on-disk cache directory for transcript
@@ -72,8 +72,7 @@ func DefaultCacheDir(getenv func(string) string) string {
 // resolved on the longest existing ancestor so deleted files and macOS
 // /var -> /private/var paths match consistently.
 func NormaliseScopePath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
+	if p = strings.TrimSpace(p); p == "" {
 		return ""
 	}
 	if abs, err := filepath.Abs(p); err == nil {
@@ -84,20 +83,12 @@ func NormaliseScopePath(p string) string {
 	}
 	cur := filepath.Clean(p)
 	var tail []string
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
+	for parent := filepath.Dir(cur); parent != cur; parent = filepath.Dir(cur) {
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
 		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, len(tail)+1)
-			parts = append(parts, real)
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
-			}
-			return filepath.Clean(filepath.Join(parts...))
+			slices.Reverse(tail)
+			return filepath.Clean(filepath.Join(append([]string{real}, tail...)...))
 		}
 	}
 	return filepath.Clean(p)
@@ -110,24 +101,21 @@ type PathNormaliser struct {
 }
 
 // NewPathNormaliser constructs an empty PathNormaliser.
-func NewPathNormaliser() *PathNormaliser {
-	return &PathNormaliser{cache: make(map[string]string)}
-}
+func NewPathNormaliser() *PathNormaliser { return &PathNormaliser{cache: make(map[string]string)} }
 
 // Normalise returns NormaliseScopePath(p), memoising results for the lifetime
 // of the PathNormaliser. Safe to call on a nil receiver.
 func (n *PathNormaliser) Normalise(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
+	if p = strings.TrimSpace(p); p == "" {
 		return ""
 	}
 	if n != nil {
 		n.mu.Lock()
-		if v, ok := n.cache[p]; ok {
-			n.mu.Unlock()
+		v, ok := n.cache[p]
+		n.mu.Unlock()
+		if ok {
 			return v
 		}
-		n.mu.Unlock()
 	}
 	v := NormaliseScopePath(p)
 	if n != nil {
@@ -142,11 +130,10 @@ func (n *PathNormaliser) Normalise(p string) string {
 // regular files to their parent directory so cached path lists stay compact.
 func NormaliseAndCompactPath(raw string, norm *PathNormaliser) string {
 	np := norm.Normalise(raw)
-	if np == "" {
-		return ""
-	}
-	if st, err := os.Stat(np); err == nil && !st.IsDir() {
-		return filepath.Dir(np)
+	if np != "" {
+		if st, err := os.Stat(np); err == nil && !st.IsDir() {
+			return filepath.Dir(np)
+		}
 	}
 	return np
 }
@@ -157,18 +144,9 @@ func CompactedNormPaths(rawPaths []string, norm *PathNormaliser) []string {
 	if len(rawPaths) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(rawPaths))
-	out := make([]string, 0, len(rawPaths))
+	seen, out := make(map[string]struct{}, len(rawPaths)), make([]string, 0, len(rawPaths))
 	for _, raw := range rawPaths {
-		np := NormaliseAndCompactPath(raw, norm)
-		if np == "" {
-			continue
-		}
-		if _, ok := seen[np]; ok {
-			continue
-		}
-		seen[np] = struct{}{}
-		out = append(out, np)
+		out = appendUniqueString(out, seen, NormaliseAndCompactPath(raw, norm))
 	}
 	sort.Strings(out)
 	return out
@@ -176,18 +154,9 @@ func CompactedNormPaths(rawPaths []string, norm *PathNormaliser) []string {
 
 // NormaliseWorkdirList normalises and deduplicates a slice of workspace paths.
 func NormaliseWorkdirList(workdirs []string) []string {
-	seen := make(map[string]struct{}, len(workdirs))
-	out := make([]string, 0, len(workdirs))
+	seen, out := make(map[string]struct{}, len(workdirs)), make([]string, 0, len(workdirs))
 	for _, wd := range workdirs {
-		norm := NormaliseScopePath(wd)
-		if norm == "" {
-			continue
-		}
-		if _, ok := seen[norm]; ok {
-			continue
-		}
-		seen[norm] = struct{}{}
-		out = append(out, norm)
+		out = appendUniqueString(out, seen, NormaliseScopePath(wd))
 	}
 	return out
 }
@@ -195,51 +164,37 @@ func NormaliseWorkdirList(workdirs []string) []string {
 // NormPathTouchesAny reports whether norm equals or lies beneath any directory
 // in normWorkdirs (which must already be normalised via NormaliseScopePath).
 func NormPathTouchesAny(norm string, normWorkdirs []string) bool {
-	if norm == "" {
-		return false
-	}
-	for _, nw := range normWorkdirs {
-		if norm == nw || strings.HasPrefix(norm, nw+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return norm != "" && slices.ContainsFunc(normWorkdirs, func(nw string) bool {
+		return norm == nw || strings.HasPrefix(norm, nw+string(filepath.Separator))
+	})
 }
 
 // PathTouchesAnyWorkdir normalises candidate and reports whether it touches any
 // normalised workdir in normWorkdirs.
 func PathTouchesAnyWorkdir(candidate string, normWorkdirs []string) bool {
-	if strings.TrimSpace(candidate) == "" {
-		return false
-	}
-	return NormPathTouchesAny(NormaliseScopePath(candidate), normWorkdirs)
+	return strings.TrimSpace(candidate) != "" && NormPathTouchesAny(NormaliseScopePath(candidate), normWorkdirs)
+}
+
+func pathMatchesAny(slashed string, markers []string, exactPrefix bool) bool {
+	return slices.ContainsFunc(markers, func(m string) bool {
+		if exactPrefix {
+			return slashed == m || strings.HasPrefix(slashed, m+"/")
+		}
+		return strings.HasSuffix(slashed, m) || strings.Contains(slashed, m+"/")
+	})
 }
 
 // IsMetadataEditPath reports whether p points inside Antigravity brain or
 // Claude metadata directories rather than a repository file.
 func IsMetadataEditPath(p string) bool {
 	slashed := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
-	if strings.Contains(slashed, "/.gemini/antigravity-cli/brain/") || strings.HasSuffix(slashed, "/.gemini/antigravity-cli/brain") {
-		return true
-	}
-	if strings.Contains(slashed, "/.gemini/antigravity/brain/") || strings.HasSuffix(slashed, "/.gemini/antigravity/brain") {
-		return true
-	}
-	if strings.HasSuffix(slashed, "/.claude") || strings.Contains(slashed, "/.claude/") {
-		return true
-	}
-	return false
+	return pathMatchesAny(slashed, []string{"/.gemini/antigravity-cli/brain", "/.gemini/antigravity/brain", "/.claude"}, false)
 }
 
 // IsScratchTempPath reports whether p points inside OS temporary/scratch dirs.
 func IsScratchTempPath(p string) bool {
 	slashed := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
-	for _, prefix := range []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"} {
-		if slashed == prefix || strings.HasPrefix(slashed, prefix+"/") {
-			return true
-		}
-	}
-	return false
+	return pathMatchesAny(slashed, []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"}, true)
 }
 
 // IsRepoEditPath reports whether targetPath refers to a repository/workspace
@@ -261,20 +216,14 @@ func IsRepoEditPathInWorkdir(targetPath, brainDir, convID, workdir string) bool 
 			return false
 		}
 	}
-	if convID != "" {
-		slashed := filepath.ToSlash(clean)
-		needle := "/brain/" + convID
-		if strings.HasSuffix(slashed, needle) || strings.Contains(slashed, needle+"/") {
-			return false
-		}
+	if convID != "" && pathMatchesAny(filepath.ToSlash(clean), []string{"/brain/" + convID}, false) {
+		return false
 	}
 	if IsMetadataEditPath(clean) {
 		return false
 	}
 	if strings.TrimSpace(workdir) != "" {
-		normTarget := NormaliseScopePath(clean)
-		normWorkdir := NormaliseScopePath(workdir)
-		return NormPathTouchesAny(normTarget, []string{normWorkdir})
+		return NormPathTouchesAny(NormaliseScopePath(clean), []string{NormaliseScopePath(workdir)})
 	}
 	return !IsScratchTempPath(clean)
 }
@@ -285,8 +234,5 @@ func InWindow(ts time.Time, since *time.Time) bool {
 	if since == nil || since.IsZero() {
 		return true
 	}
-	if ts.IsZero() {
-		return false
-	}
-	return !ts.Before(*since)
+	return !ts.IsZero() && !ts.Before(*since)
 }

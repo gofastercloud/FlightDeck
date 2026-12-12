@@ -1,8 +1,6 @@
 package telemetry
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,9 +20,7 @@ type ClaudeUsage struct {
 }
 
 // UncachedInput returns uncached input tokens (input_tokens + cache_creation_input_tokens).
-func (u ClaudeUsage) UncachedInput() int64 {
-	return u.InputTokens + u.CacheCreationInputTokens
-}
+func (u ClaudeUsage) UncachedInput() int64 { return u.InputTokens + u.CacheCreationInputTokens }
 
 // ClaudeContentBlock represents one element of a Claude message content array.
 type ClaudeContentBlock struct {
@@ -66,48 +62,36 @@ type ClaudeSession struct {
 
 // ClaudeFlexTime unmarshals timestamps encoded as RFC3339/RFC3339Nano strings
 // or Unix epoch milliseconds (numeric or numeric string).
-type ClaudeFlexTime struct {
-	time.Time
-}
+type ClaudeFlexTime struct{ time.Time }
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (t *ClaudeFlexTime) UnmarshalJSON(data []byte) error {
+	t.Time = time.Time{}
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" || trimmed == "null" {
-		t.Time = time.Time{}
 		return nil
 	}
 	if trimmed[0] == '"' {
 		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
+		if json.Unmarshal(data, &s) != nil {
 			return nil
 		}
 		s = strings.TrimSpace(s)
-		if s == "" {
-			t.Time = time.Time{}
-			return nil
-		}
-		if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			t.Time = parsed
-			return nil
-		}
-		if parsed, err := time.Parse(time.RFC3339, s); err == nil {
-			t.Time = parsed
-			return nil
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if parsed, err := time.Parse(layout, s); err == nil {
+				t.Time = parsed
+				return nil
+			}
 		}
 		if ms, err := strconv.ParseFloat(s, 64); err == nil && ms > 0 {
 			t.Time = time.UnixMilli(int64(ms))
-			return nil
 		}
-		t.Time = time.Time{}
 		return nil
 	}
 	var ms float64
-	if err := json.Unmarshal(data, &ms); err == nil && ms > 0 {
+	if json.Unmarshal(data, &ms) == nil && ms > 0 {
 		t.Time = time.UnixMilli(int64(ms))
-		return nil
 	}
-	t.Time = time.Time{}
 	return nil
 }
 
@@ -135,21 +119,19 @@ type ClaudeTeamConfig struct {
 }
 
 type claudeJournalEntry struct {
-	Type              string         `json:"type"`
-	SessionID         string         `json:"sessionId"`
-	Cwd               string         `json:"cwd"`
-	Timestamp         string         `json:"timestamp"`
-	IsAPIErrorMessage bool           `json:"isApiErrorMessage"`
-	Message           *claudeMessage `json:"message"`
-}
-
-type claudeMessage struct {
-	ID         string          `json:"id"`
-	Role       string          `json:"role"`
-	Model      string          `json:"model"`
-	StopReason string          `json:"stop_reason"`
-	Content    json.RawMessage `json:"content"`
-	Usage      *ClaudeUsage    `json:"usage"`
+	Type              string `json:"type"`
+	SessionID         string `json:"sessionId"`
+	Cwd               string `json:"cwd"`
+	Timestamp         string `json:"timestamp"`
+	IsAPIErrorMessage bool   `json:"isApiErrorMessage"`
+	Message           *struct {
+		ID         string          `json:"id"`
+		Role       string          `json:"role"`
+		Model      string          `json:"model"`
+		StopReason string          `json:"stop_reason"`
+		Content    json.RawMessage `json:"content"`
+		Usage      *ClaudeUsage    `json:"usage"`
+	} `json:"message"`
 }
 
 // EncodeClaudeProjectPath cleans cwd and encodes any character outside [a-zA-Z0-9-] as '-'.
@@ -183,44 +165,33 @@ func DiscoverClaudeTranscripts(claudeDir, workdir string, since *time.Time) []st
 			return nil
 		}
 		dirs = []string{filepath.Join(projectsRoot, encoded)}
-	} else {
-		entries, err := os.ReadDir(projectsRoot)
-		if err != nil {
-			return nil
-		}
+	} else if entries, err := os.ReadDir(projectsRoot); err == nil {
 		for _, e := range entries {
 			if e.IsDir() {
 				dirs = append(dirs, filepath.Join(projectsRoot, e.Name()))
 			}
 		}
 	}
-
 	var out []string
-	for _, dir := range dirs {
+	scanDir := func(dir string) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
-			continue
+			return
 		}
 		for _, e := range entries {
-			full := filepath.Join(dir, e.Name())
 			if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
-				if info, err := e.Info(); err == nil && (since == nil || since.IsZero() || !info.ModTime().Before(*since)) {
-					out = append(out, full)
+				if info, err := e.Info(); err == nil && InWindow(info.ModTime(), since) {
+					out = append(out, filepath.Join(dir, e.Name()))
 				}
-				continue
 			}
-			if e.IsDir() {
-				subDir := filepath.Join(full, "subagents")
-				subEntries, err := os.ReadDir(subDir)
-				if err != nil {
-					continue
-				}
-				for _, se := range subEntries {
-					if !se.IsDir() && strings.HasSuffix(se.Name(), ".jsonl") {
-						if info, err := se.Info(); err == nil && (since == nil || since.IsZero() || !info.ModTime().Before(*since)) {
-							out = append(out, filepath.Join(subDir, se.Name()))
-						}
-					}
+		}
+	}
+	for _, dir := range dirs {
+		scanDir(dir)
+		if entries, err := os.ReadDir(dir); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					scanDir(filepath.Join(dir, e.Name(), "subagents"))
 				}
 			}
 		}
@@ -238,17 +209,10 @@ func ParseClaudeTranscript(path string) (ClaudeSession, error) {
 // ParseClaudeTranscriptIncremental reads complete lines from path starting at
 // offset, deduplicating streaming chunks by message.id and merging usage.
 func ParseClaudeTranscriptIncremental(path string, offset int64, prev *ClaudeSession) (ClaudeSession, int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return ClaudeSession{}, offset, err
-	}
-	defer f.Close()
-
-	lines, newOffset, err := ReadCompleteLines(f, offset)
+	lines, newOffset, err := readTranscriptLines(path, offset)
 	if err != nil && len(lines) == 0 {
 		return ClaudeSession{}, offset, err
 	}
-
 	var sess ClaudeSession
 	if prev != nil {
 		sess = *prev
@@ -265,21 +229,7 @@ func ParseClaudeTranscriptIncremental(path string, offset int64, prev *ClaudeSes
 			turnIdxByMsgID[t.MessageID] = i
 		}
 	}
-	seenPaths := make(map[string]struct{}, len(sess.Paths))
-	for _, p := range sess.Paths {
-		seenPaths[p] = struct{}{}
-	}
-	addPath := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		if _, ok := seenPaths[p]; ok {
-			return
-		}
-		seenPaths[p] = struct{}{}
-		sess.Paths = append(sess.Paths, p)
-	}
+	seenPaths := stringSet(sess.Paths)
 
 	for _, raw := range lines {
 		var e claudeJournalEntry
@@ -289,30 +239,21 @@ func ParseClaudeTranscriptIncremental(path string, offset int64, prev *ClaudeSes
 		if e.SessionID != "" && sess.SessionID == "" {
 			sess.SessionID = e.SessionID
 		}
-		addPath(e.Cwd)
-		if e.Type != "assistant" || e.IsAPIErrorMessage || e.Message == nil {
+		sess.Paths = appendUniqueString(sess.Paths, seenPaths, e.Cwd)
+		if !isClaudeAssistantEntry(e) {
 			continue
 		}
-		if e.Message.Role != "" && e.Message.Role != "assistant" {
-			continue
-		}
-
 		ts := parseAgyTime(e.Timestamp)
 		if !ts.IsZero() && (sess.LastTS.IsZero() || ts.After(sess.LastTS)) {
 			sess.LastTS = ts
 		}
 		msg := e.Message
-		idx := -1
+		idx, ok := -1, false
 		if msg.ID != "" {
-			if existing, ok := turnIdxByMsgID[msg.ID]; ok {
-				idx = existing
-			}
+			idx, ok = turnIdxByMsgID[msg.ID]
 		}
-		if idx < 0 {
-			sess.Turns = append(sess.Turns, ClaudeTurn{
-				MessageID: msg.ID,
-				TS:        ts,
-			})
+		if !ok {
+			sess.Turns = append(sess.Turns, ClaudeTurn{MessageID: msg.ID, TS: ts})
 			idx = len(sess.Turns) - 1
 			if msg.ID != "" {
 				turnIdxByMsgID[msg.ID] = idx
@@ -323,29 +264,31 @@ func ParseClaudeTranscriptIncremental(path string, offset int64, prev *ClaudeSes
 
 		turn := &sess.Turns[idx]
 		if msg.Model != "" {
-			turn.Model = msg.Model
-			sess.LastModel = msg.Model
+			turn.Model, sess.LastModel = msg.Model, msg.Model
 		}
 		if msg.StopReason != "" {
 			turn.StopReason = msg.StopReason
 		}
 		if msg.Usage != nil {
-			turn.Usage = mergeClaudeUsage(turn.Usage, *msg.Usage)
+			turn.Usage = ClaudeUsage{
+				InputTokens:              max(turn.Usage.InputTokens, msg.Usage.InputTokens),
+				CacheCreationInputTokens: max(turn.Usage.CacheCreationInputTokens, msg.Usage.CacheCreationInputTokens),
+				CacheReadInputTokens:     max(turn.Usage.CacheReadInputTokens, msg.Usage.CacheReadInputTokens),
+				OutputTokens:             max(turn.Usage.OutputTokens, msg.Usage.OutputTokens),
+			}
 		}
 		for _, block := range ExtractClaudeBlocks(msg.Content) {
-			if block.Type != "tool_use" {
-				continue
+			if block.Type == "tool_use" {
+				sess.Paths = appendUniqueString(sess.Paths, seenPaths, extractClaudeToolPath(block.Input))
+				turn.Tools = append(turn.Tools, ClaudeTurnTool{ID: block.ID, Name: block.Name, Input: block.Input, TS: ts})
 			}
-			addPath(extractClaudeToolPath(block.Input))
-			turn.Tools = append(turn.Tools, ClaudeTurnTool{
-				ID:    block.ID,
-				Name:  block.Name,
-				Input: block.Input,
-				TS:    ts,
-			})
 		}
 	}
 	return sess, newOffset, nil
+}
+
+func isClaudeAssistantEntry(e claudeJournalEntry) bool {
+	return e.Type == "assistant" && !e.IsAPIErrorMessage && e.Message != nil && (e.Message.Role == "" || e.Message.Role == "assistant")
 }
 
 // LoadClaudeTeam reads <teamDir>/config.json and returns the parsed ClaudeTeamConfig.
@@ -355,119 +298,41 @@ func LoadClaudeTeam(teamDir string) (ClaudeTeamConfig, error) {
 		return ClaudeTeamConfig{}, err
 	}
 	var cfg ClaudeTeamConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return ClaudeTeamConfig{}, err
-	}
-	return cfg, nil
-}
-
-// LoadClaudeTeams discovers all valid team configs under <claudeDir>/teams/.
-func LoadClaudeTeams(claudeDir string) []ClaudeTeamConfig {
-	teamsRoot := filepath.Join(claudeDir, "teams")
-	entries, err := os.ReadDir(teamsRoot)
-	if err != nil {
-		return nil
-	}
-	var out []ClaudeTeamConfig
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		cfg, err := LoadClaudeTeam(filepath.Join(teamsRoot, e.Name()))
-		if err != nil {
-			continue
-		}
-		out = append(out, cfg)
-	}
-	return out
+	return cfg, json.Unmarshal(raw, &cfg)
 }
 
 // ReadLastClaudeAssistant extracts the most recent non-empty assistant text
 // from a Claude JSONL transcript using ReadTailChunk, falling back to a full
 // scan if the tail chunk contains no matching assistant text.
 func ReadLastClaudeAssistant(path string) (string, time.Time, error) {
-	chunk, err := ReadTailChunk(path, defaultTailChunkBytes)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("read claude transcript tail %s: %w", path, err)
-	}
-	if text, ts, ok := scanLastClaudeAssistantBytes(chunk); ok {
-		return text, ts, nil
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return "", time.Time{}, fmt.Errorf("open claude transcript %s: %w", path, err)
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	var lastMsgID, lastText string
 	var lastTS time.Time
-	for scanner.Scan() {
-		line := bytes.TrimSpace(scanner.Bytes())
-		if len(line) == 0 {
-			continue
-		}
+	err := readTranscriptTailOrScan(path, func(line []byte) bool {
 		var e claudeJournalEntry
-		if json.Unmarshal(line, &e) != nil {
-			continue
+		if json.Unmarshal(line, &e) != nil || !isClaudeAssistantEntry(e) {
+			return false
 		}
-		applyClaudeAssistantLine(e, &lastMsgID, &lastText, &lastTS)
-	}
-	if err := scanner.Err(); err != nil {
+		text := extractClaudeAssistantText(e.Message.Content)
+		if strings.TrimSpace(text) == "" {
+			return false
+		}
+		if e.Message.ID != "" && e.Message.ID == lastMsgID {
+			lastText += "\n\n" + text
+		} else {
+			lastMsgID, lastText = e.Message.ID, text
+		}
+		lastTS = parseAgyTime(e.Timestamp)
+		return true
+	})
+	if err != nil {
 		return "", time.Time{}, fmt.Errorf("read claude transcript %s: %w", path, err)
 	}
 	return lastText, lastTS, nil
 }
 
-func scanLastClaudeAssistantBytes(data []byte) (string, time.Time, bool) {
-	if len(data) == 0 {
-		return "", time.Time{}, false
-	}
-	var lastMsgID, lastText string
-	var lastTS time.Time
-	for _, rawLine := range bytes.Split(data, []byte{'\n'}) {
-		line := bytes.TrimSpace(rawLine)
-		if len(line) == 0 {
-			continue
-		}
-		var e claudeJournalEntry
-		if json.Unmarshal(line, &e) != nil {
-			continue
-		}
-		applyClaudeAssistantLine(e, &lastMsgID, &lastText, &lastTS)
-	}
-	if strings.TrimSpace(lastText) == "" {
-		return "", time.Time{}, false
-	}
-	return lastText, lastTS, true
-}
-
-func applyClaudeAssistantLine(e claudeJournalEntry, lastMsgID, lastText *string, lastTS *time.Time) {
-	if e.Type != "assistant" || e.IsAPIErrorMessage || e.Message == nil {
-		return
-	}
-	if e.Message.Role != "" && e.Message.Role != "assistant" {
-		return
-	}
-	text := extractClaudeAssistantText(e.Message.Content)
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	if e.Message.ID != "" && e.Message.ID == *lastMsgID {
-		*lastText += "\n\n" + text
-	} else {
-		*lastMsgID = e.Message.ID
-		*lastText = text
-	}
-	*lastTS = parseAgyTime(e.Timestamp)
-}
-
 // ExtractClaudeBlocks unmarshals a Claude message content JSON array into blocks.
 func ExtractClaudeBlocks(raw json.RawMessage) []ClaudeContentBlock {
-	trimmed := strings.TrimSpace(string(raw))
-	if len(trimmed) == 0 || trimmed[0] != '[' {
+	if trimmed := strings.TrimSpace(string(raw)); len(trimmed) == 0 || trimmed[0] != '[' {
 		return nil
 	}
 	var blocks []ClaudeContentBlock
@@ -484,7 +349,7 @@ func extractClaudeAssistantText(raw json.RawMessage) string {
 	}
 	if trimmed[0] == '"' {
 		var s string
-		if err := json.Unmarshal(raw, &s); err == nil && strings.TrimSpace(s) != "" {
+		if json.Unmarshal(raw, &s) == nil && strings.TrimSpace(s) != "" {
 			return s
 		}
 		return ""
@@ -496,22 +361,6 @@ func extractClaudeAssistantText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func mergeClaudeUsage(prev, next ClaudeUsage) ClaudeUsage {
-	if next.InputTokens > prev.InputTokens {
-		prev.InputTokens = next.InputTokens
-	}
-	if next.CacheCreationInputTokens > prev.CacheCreationInputTokens {
-		prev.CacheCreationInputTokens = next.CacheCreationInputTokens
-	}
-	if next.CacheReadInputTokens > prev.CacheReadInputTokens {
-		prev.CacheReadInputTokens = next.CacheReadInputTokens
-	}
-	if next.OutputTokens > prev.OutputTokens {
-		prev.OutputTokens = next.OutputTokens
-	}
-	return prev
 }
 
 func extractClaudeToolPath(raw json.RawMessage) string {
