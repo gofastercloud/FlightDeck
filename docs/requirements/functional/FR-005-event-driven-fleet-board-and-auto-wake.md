@@ -21,10 +21,12 @@ evidence:
   - "internal/fleet/fleet_board.go:27-44"
   - "internal/fleet/fleet_wake.go:14-62"
   - "internal/fleet/rex_events.go:19-78"
+  - "internal/fleet/rollout_resume.go:19-53"
   - "PR #210"
   - "PR #218"
   - "PR #223"
   - "PR #248"
+  - "PR #361"
 ---
 
 # FR-005: Event-Driven Fleet Board, Streaming Rex Event Hub, and High-Signal Auto-Wake
@@ -41,10 +43,11 @@ BorderSquirrel MUST coordinate cross-repository sessions via an append-only Flee
 2. **Streaming Rex Event Hub (`internal/fleet/rex_events.go:19-78`):**
    - `RexEventClient` and `RexEventHub` stream newline-delimited JSON events from local and remote `rex events --json` daemons, normalising session/window/block lifecycle events and OSC 7501 (`working`, `waiting`, `idle`) transitions.
    - Exponential backoff (`250ms` initial to `15s` max) and a `45s` safety-net reconcile tick keep `bsq dash`, `bsq fleet dash`, `bsq web` SSE, and the specialist lifecycle controller responsive even across transient disconnects.
-3. **High-Signal Event-Driven Auto-Wake & Safety-Net Sweep (`internal/fleet/fleet_wake.go:14-62`):**
+3. **High-Signal Event-Driven Auto-Wake, Safety-Net Sweep & Rollout Resume (`internal/fleet/fleet_wake.go:14-62`, `internal/fleet/rollout_resume.go:19-53`):**
    - Messages carrying high-signal markers (`[done]`, `[escalate]`, `[approval]`, `[blocked]`, `[dispatch]`, case-insensitive) trigger an immediate wake prompt (`FormatFleetWakePrompt`) to idle or waiting orchestrator panes, subject to a `30s` per-session debounce (`DefaultFleetWakeDebounce`).
    - Routine `[status]` updates do not trigger wakes.
    - A mechanical safety-net sweep re-wakes sessions sitting on unread high-signal messages after a `5m` cooldown (`DefaultFleetRewakeCooldown`), self-healing dropped wakes without polling spam.
+   - `bsq fleet rollout` captures a `<4k`-token `RolloutResumeCapsule` before teardown, waits for prompt-ready readiness (`DefaultPromptReadyTimeout = 45s`), and auto-resumes active PM or CoS sessions cleanly.
 
 ## Acceptance Criteria
 

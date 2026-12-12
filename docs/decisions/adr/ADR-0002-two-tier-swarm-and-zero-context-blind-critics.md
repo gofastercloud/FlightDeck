@@ -35,7 +35,7 @@ When a single interactive agent simultaneously converses with the operator, desi
 
 ## Decision
 
-Enforce a strict two-tier orchestration hierarchy (**Chief of Staff → CTO → isolated `workspace: "share"` Builders**) paired with ephemeral zero-context Blind Critics (`internal/gate/critic.go:30-60`), a serialised bisecting Merge Queue (`internal/gate/mq.go:24-60`), one-command `bsq verify-and-land` (`internal/gate/verify_land.go:35-57`), and mechanical post-merge cleanup guarded by signed worktree leases (`internal/session/post_merge_cleanup.go:25-76`).
+Enforce a strict two-tier orchestration hierarchy (**Chief of Staff → CTO → isolated `workspace: "share"` Builders**) paired with ephemeral zero-context Blind Critics (`internal/gate/critic.go:30-60`), the declarative linter registry (`internal/gate/linters.go:61-80`), a serialised bisecting Merge Queue (`internal/gate/mq.go:24-60`), one-command `bsq review land` (compat alias `verify-and-land`, `internal/gate/verify_land.go:35-57`), and mechanical post-merge cleanup guarded by signed worktree leases (`internal/session/post_merge_cleanup.go:25-76`).
 
 - The Chief of Staff stays light and never edits code or runs builds.
 - The CTO owns architecture, builder briefing, and merge governance, never reading full PR diffs or running test suites in its own context.

@@ -1,30 +1,30 @@
 flowchart TD
   subgraph tb_host["Host Boundary: Local Workstation or hobby-pi"]
-    cli["bsq CLI (cmd/bsq)"]
-    web["bsq web Server (internal/web)"]
-    runtime["Runtime Driver (Rex / Headless PTY)"]
-    events["Rex Event Hub & Fleet Auto-Wake (internal/bsq)"]
+    cli["bsq CLI (cmd/bsq, internal/cli)"]
+    web["bsq web Server & Kanban PWA (internal/web)"]
+    session["Session & Lifecycle Driver (internal/session)"]
+    events["Rex Event Hub & Fleet Auto-Wake (internal/fleet)"]
     dash["Dash & Watchdog (internal/dash)"]
-    acorn["Acorn Loader, Verifiers & Backfill (internal/acorn)"]
+    acorn["Acorn 6-Primitive Verifier & Backfill (internal/acorn)"]
     standards["4-Tier Standards Resolver (internal/standards)"]
-    ghcache[("Shared GitHub ETag Cache & Backoff")]
+    ghcache[("GitHub App Auth & ETag Cache (internal/gh)")]
     ledger[("Run Ledger (.bsq/ledger.jsonl)")]
-    grants[("Signed Grants, Leases & Secrets (0600)")]
+    grants[("Signed Grants, SemVer Guard & Secrets (internal/policy, internal/semver)")]
     fleet[("Fleet Board (.bsq/fleet-board.jsonl)")]
   end
 
-  cli -->|"Session, Teardown (bsq down) & Pane Control"| runtime
-  cli -->|"Enqueue / Verify / Land / Backfill"| acorn
+  cli -->|"Session, Teardown (bsq down) & Pane Control"| session
+  cli -->|"Verify / Land / Backfill"| acorn
   cli -->|"Resolve Monotonic Rules"| standards
-  cli -->|"Cached REST & App Tokens"| ghcache
+  cli -->|"Cached REST & Guided Setup"| ghcache
   cli -->|"Append Events (flock)"| ledger
-  cli -->|"Issue / Verify HMAC"| grants
+  cli -->|"Issue / Verify HMAC & SemVer"| grants
   cli -->|"Post / Read Messages"| fleet
-  runtime -->|"Streaming rex events --json"| events
+  session -->|"Streaming rex events --json"| events
   events -->|"High-Signal Auto-Wake & Sweep"| fleet
   events -->|"Live Updates"| dash
   events -->|"SSE Push"| web
   web -->|"SSE Stream, Approvals & Governance Viewer"| ledger
-  web -->|"OSC 7501 & Capture"| runtime
-  dash -->|"Probe & Circuit-Break"| runtime
+  web -->|"OSC 7501 & Capture"| session
+  dash -->|"Probe & Circuit-Break"| session
   acorn -->|"Tiered Overrides"| standards

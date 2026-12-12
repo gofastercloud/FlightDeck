@@ -2,7 +2,7 @@
 
 BorderSquirrel delegates recurring schedule management to native operating system timers (`systemd --user` on Linux and `launchd` on macOS) rather than embedding a built-in cron scheduler in `bsq`.
 
-Each timer invokes `bsq` directly (for example `bsq watch --once`, `bsq summary`, or `bsq retro`). If you prefer declarative `.bsq/orders.json` schedules, use an optional `bsq-orders` addon outside core `bsq`.
+Each timer invokes `bsq` directly (for example `bsq fleet watch --once`, `bsq report summary`, or `bsq report retro`).
 
 ## Linux (`systemd --user`)
 
@@ -17,7 +17,7 @@ Description=BorderSquirrel proactive watch pass
 [Service]
 Type=oneshot
 WorkingDirectory=%h/src/my-repo
-ExecStart=/usr/local/bin/bsq watch --once --repos owner/my-repo
+ExecStart=/usr/local/bin/bsq fleet watch --once --repos owner/my-repo
 ```
 
 **`~/.config/systemd/user/bsq-watch-tick.timer`**
@@ -42,7 +42,7 @@ systemctl --user enable --now bsq-watch-tick.timer
 systemctl --user list-timers bsq-watch-tick.timer
 ```
 
-For daily summaries or retrospectives, use `OnCalendar=daily` with `ExecStart=/usr/local/bin/bsq retro --workdir %h/src/my-repo`.
+For daily summaries or retrospectives, use `OnCalendar=daily` with `ExecStart=/usr/local/bin/bsq report retro --workdir %h/src/my-repo`.
 
 ## macOS (`launchd`)
 
@@ -60,6 +60,7 @@ Create a user LaunchAgent plist under `~/Library/LaunchAgents/`.
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/bsq</string>
+    <string>report</string>
     <string>retro</string>
     <string>--workdir</string>
     <string>/path/to/my-repo</string>

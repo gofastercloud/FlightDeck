@@ -11,10 +11,10 @@ This directory contains the code-grounded, OSS-only software architecture for `g
 - [tech-radar.md](tech-radar.md) — Adopt / Trial / Hold technology radar grounded in `go.mod:1-3` and core runtime packages.
 
 ### C4 & Runtime Mermaid Diagrams (`architecture/diagrams/`)
-1. [c4-system-context.mmd](diagrams/c4-system-context.mmd) — **C4 Level 1 (System Context):** Operator CLI, Tailscale Serve + Mobile PWA, Rex Fleet (`darwin/arm64` & `hobby-pi`), coding backends (`agy`/`claude`/ACP v1), GitHub API, and RFC 8030 Web Push relay.
-2. [c4-containers.mmd](diagrams/c4-containers.mmd) — **C4 Level 2 (Containers):** `bsq` CLI, `bsq web` server, Rex/Headless PTY runtime driver, Dash/Watchdog, Acorn loader, 4-tier Standards resolver, Run Ledger, Signed Grants, and Fleet Board.
-3. [c4-components-factory.mmd](diagrams/c4-components-factory.mmd) — **C4 Level 3 (Factory Components):** CoS → CTO → `workspace: share` Builder → `PreToolUse` Grant Gate → Zero-Context Blind Critic → Bisecting Merge Queue → GitHub PR landing.
-4. [runtime-approval-sequence.mmd](diagrams/runtime-approval-sequence.mmd) — **Runtime Sequence:** Agent escalation / OSC 7501 block → Run Ledger → SSE + Web Push → PWA Face ID WebAuthn ES256 step-up → idempotent resolution.
+1. [c4-system-context.mmd](diagrams/c4-system-context.mmd) — **C4 Level 1 (System Context):** Operator CLI, Tailscale Serve + Mobile PWA, Rex Fleet (`darwin/arm64` & `hobby-pi`), coding backends (`agy`/`claude`), GitHub API, and RFC 8030 Web Push relay.
+2. [c4-containers.mmd](diagrams/c4-containers.mmd) — **C4 Level 2 (Containers):** `bsq` 14-command CLI (`internal/cli`), `bsq web` server & unified `launchd`/`systemd` daemon (`internal/web`, `internal/bsq`), Session & Lifecycle driver (`internal/session`), Dash/Watchdog (`internal/dash`), Acorn 6-primitive verifier (`internal/acorn`), 4-tier Standards (`internal/standards`), Policy & SemVer Gate (`internal/policy`, `internal/semver`), Run Ledger (`internal/ledger`), and Fleet Board (`internal/fleet`).
+3. [c4-components-factory.mmd](diagrams/c4-components-factory.mmd) — **C4 Level 3 (Factory Components):** CoS → CTO → `workspace: share` Builder → `PreToolUse` Grant & SemVer Gate → Zero-Context Blind Critic → Bisecting Merge Queue → GitHub PR landing (`bsq review land`).
+4. [runtime-approval-sequence.mmd](diagrams/runtime-approval-sequence.mmd) — **Runtime Sequence:** Agent escalation / OSC 7501 block → Run Ledger → Intent-first summary + SSE + Web Push → PWA Face ID WebAuthn ES256 (`residentKey: preferred`) step-up → idempotent resolution.
 
 ### TOGAF & SABSA Viewpoints (`architecture/views/`)
 - [application-view.md](views/application-view.md) — TOGAF Business/Domain, Application, and Data viewpoints with package map, exact `file:line` anchors, concurrency/compaction rules, and failure boundaries.
@@ -30,7 +30,7 @@ This directory contains the code-grounded, OSS-only software architecture for `g
 
 ### Canonical Per-Repo Governance Records (`docs/`)
 Backfilled under `bsq backfill --acorn software-architect` (`status: proposed` until human/CTO sign-off):
-- **Functional Requirements (`docs/requirements/functional/`):** `FR-001` through `FR-008` (two-tier swarm & codified team rosters, mechanical grants, Blind Critic & bisecting MQ + post-merge cleanup, Acorn cartridges & backfill, event-driven Fleet Board & auto-wake, GitHub App auth & ETag-cached REST client, `bsq down` teardown, loopback PWA & governance viewer).
+- **Functional Requirements (`docs/requirements/functional/`):** `FR-001` through `FR-008` (two-tier swarm & codified team rosters, mechanical grants & SemVer guard, Blind Critic & bisecting MQ + post-merge cleanup, Acorn 6-primitive verifier & backfill, event-driven Fleet Board & post-rollout resume, guided `bsq gh setup` & ETag-cached REST client, `bsq down` teardown, loopback PWA with 6-column Kanban board, intent-first approvals & governance viewer).
 - **Architectural Non-Functional Requirements (`docs/requirements/non-functional/`):** `NFR-001` through `NFR-006` (pure Go stdlib static binary, crash-durable ledger & `<4k`-token recovery briefing, GitHub API quota/ETag caching, stall detection & orphan reaping, explicit `EPERM`/`EACCES` error surfacing, bounded I/O & canonical path containment).
 - **Canonical MADR Decision Records (`docs/decisions/adr/`):** `ADR-0001` through `ADR-0006`.
 

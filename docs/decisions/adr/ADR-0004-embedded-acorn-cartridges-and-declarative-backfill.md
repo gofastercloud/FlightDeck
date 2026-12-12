@@ -36,7 +36,7 @@ Engineering teams use BorderSquirrel across diverse domains (software architectu
 
 ## Decision
 
-Bundle built-in domain cartridges ("Acorns") directly into the `bsq` binary via `embed.FS` (`internal/acorn/embed.go:1-18`, `internal/acorn/loader.go:31-70`), layer engineering standards monotonically across `org-pack → repo → user → builtin` (`internal/standards/loader.go:13-70`), enforce deterministic Layer-1 validation over canonical per-repo governance documents (`internal/acorn/governance_check.go:15-58`), and drive repository retrofits through a single generic declarative `bsq backfill` engine (`internal/session/backfill.go:16-77`) that enforces `status: proposed` and verified codebase `evidence` anchors.
+Bundle built-in domain cartridges ("Acorns") directly into the `bsq` binary via `embed.FS` (`internal/acorn/embed.go:1-18`, `internal/acorn/loader.go:31-70`), layer engineering standards monotonically across `org-pack → repo → user → builtin` (`internal/standards/loader.go:13-70`), enforce deterministic Layer-1 validation via the declarative 6-primitive Acorn verifier engine (`internal/acorn/verifier.go:42-117`) and canonical governance checks (`internal/acorn/governance_check.go:15-58`), and drive repository retrofits through `bsq acorn backfill` (compat alias `bsq backfill`, `internal/session/backfill.go:16-77`) enforcing `status: proposed` and verified codebase `evidence` anchors.
 
 ## Consequences
 
