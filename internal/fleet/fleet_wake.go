@@ -1,16 +1,19 @@
 package fleet
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 )
 
 const (
@@ -56,25 +59,16 @@ func IsHighSignalFleetMessage(text string) bool {
 		s = strings.TrimSpace(s[idx:])
 	}
 	lower := strings.ToLower(s)
-	for _, marker := range highSignalFleetMarkers {
-		if strings.HasPrefix(lower, marker) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(highSignalFleetMarkers, func(m string) bool { return strings.HasPrefix(lower, m) })
 }
 
 // FormatFleetWakePrompt formats a concise wake-up prompt for an idle or waiting orchestrator pane.
 func FormatFleetWakePrompt(msg bsq.FleetBoardMessage) string {
-	from := strings.TrimSpace(msg.From)
-	if from == "" {
-		from = "unknown"
-	}
 	kind := "message"
 	if IsDispatchMessage(msg.Text) {
 		kind = "dispatch"
 	}
-	return fmt.Sprintf("New Fleet Board %s (#%d) from %s — read and action it now.", kind, msg.Seq, from)
+	return fmt.Sprintf("New Fleet Board %s (#%d) from %s — read and action it now.", kind, msg.Seq, cmp.Or(strings.TrimSpace(msg.From), "unknown"))
 }
 
 func resolveFleetBoardDirWithState(boardDir, stateDir string, getenv func(string) string) (string, error) {
@@ -89,14 +83,11 @@ func resolveFleetBoardDirWithState(boardDir, stateDir string, getenv func(string
 
 func fleetWakeDebouncePath(stateDir, project, session string) (string, error) {
 	project, session = strings.TrimSpace(project), strings.TrimSpace(session)
-	if project == "" {
-		return "", errors.New("fleet wake debounce requires a non-empty project")
+	if project == "" || session == "" {
+		return "", errors.New("fleet wake debounce requires non-empty project and session")
 	}
 	if err := bsq.ValidateProjectName(project); err != nil {
 		return "", err
-	}
-	if session == "" {
-		return "", errors.New("fleet wake debounce requires a non-empty session")
 	}
 	if strings.Contains(session, "..") || strings.ContainsAny(session, "/\\") {
 		return "", fmt.Errorf("invalid session name %q for wake debounce", session)
@@ -129,10 +120,7 @@ func TryClaimFleetWake(stateDir, project, session string, seq int64, now time.Ti
 }
 
 func tryClaimFleetWakeLocked(stateDir, project, session string, seq int64, now time.Time, debounceWindow, rewakeCooldown time.Duration, bypassDebounce bool) (fleetWakeClaimResult, error) {
-	if stateDir = strings.TrimSpace(stateDir); stateDir == "" {
-		stateDir = bsq.StateRootDir(os.Getenv)
-	}
-	path, err := fleetWakeDebouncePath(stateDir, project, session)
+	path, err := fleetWakeDebouncePath(cmp.Or(strings.TrimSpace(stateDir), bsq.StateRootDir(os.Getenv)), project, session)
 	if err != nil {
 		return fleetWakeClaimResult{}, err
 	}
@@ -140,9 +128,7 @@ func tryClaimFleetWakeLocked(stateDir, project, session string, seq int64, now t
 		now = time.Now()
 	}
 	now = now.UTC()
-	if debounceWindow <= 0 {
-		debounceWindow = DefaultFleetWakeDebounce
-	}
+	debounceWindow = cmp.Or(debounceWindow, DefaultFleetWakeDebounce)
 
 	var res fleetWakeClaimResult
 	err = withFleetWakeLock(path, func() error {
@@ -173,12 +159,8 @@ func rollbackFleetWakeClaim(claim fleetWakeClaimResult) {
 		return
 	}
 	_ = withFleetWakeLock(claim.Path, func() error {
-		raw, err := os.ReadFile(claim.Path)
-		if err != nil {
-			return nil
-		}
 		var cur fleetWakeDebounceState
-		if json.Unmarshal(raw, &cur) != nil || cur.LastSeq != claim.Seq || !cur.LastWakeAt.Equal(claim.Now) {
+		if raw, err := os.ReadFile(claim.Path); err != nil || json.Unmarshal(raw, &cur) != nil || cur.LastSeq != claim.Seq || !cur.LastWakeAt.Equal(claim.Now) {
 			return nil
 		}
 		if claim.HadPrev {
@@ -206,9 +188,6 @@ func isOrchestratorPromptReady(runner FleetRunner, target FleetSession, rexSessi
 }
 
 func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
-	if strings.TrimSpace(paneOutput) == "" {
-		return false, "empty_capture"
-	}
 	var tail []string
 	for _, line := range strings.Split(paneOutput, "\n") {
 		if t := strings.TrimRight(strings.TrimSuffix(line, "\r"), " \t"); strings.TrimSpace(t) != "" {
@@ -226,10 +205,8 @@ func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
 			return false, "active_turn_spinner"
 		}
 		lower := strings.ToLower(line)
-		for _, phrase := range activeTurnPhrases {
-			if strings.Contains(lower, phrase) {
-				return false, "active_turn_indicator"
-			}
+		if slices.ContainsFunc(activeTurnPhrases, func(p string) bool { return strings.Contains(lower, p) }) {
+			return false, "active_turn_indicator"
 		}
 	}
 
@@ -244,44 +221,40 @@ func isOrchestratorPaneSafeToWake(paneOutput string) (bool, string) {
 			inBoxBottom, sawBoxContent = false, false
 			continue
 		}
-		if inner, ok := stripBoxBorder(trimmed); ok {
-			if matched, empty := matchPromptMarker(inner); matched {
-				if !empty {
-					return false, "dirty_prompt"
-				}
-				if inBoxBottom && sawBoxContent {
-					return false, "dirty_multiline_prompt"
-				}
-				return true, "empty_prompt"
-			}
-			if inBoxBottom && inner != "" {
-				sawBoxContent = true
-			}
-			continue
+		inner, boxed := stripBoxBorder(trimmed)
+		candidate := trimmed
+		if boxed {
+			candidate = inner
 		}
-		if matched, empty := matchPromptMarker(trimmed); matched {
+		if matched, empty := matchPromptMarker(candidate); matched {
 			if !empty {
 				return false, "dirty_prompt"
 			}
+			if boxed && inBoxBottom && sawBoxContent {
+				return false, "dirty_multiline_prompt"
+			}
 			return true, "empty_prompt"
+		}
+		if boxed && inBoxBottom && inner != "" {
+			sawBoxContent = true
 		}
 	}
 	return false, "no_idle_prompt"
 }
 
 func stripBoxBorder(line string) (string, bool) {
-	for _, border := range []string{"│", "┃"} {
-		if strings.HasPrefix(line, border) && strings.HasSuffix(line, border) && len(line) >= 2*len(border) {
-			return strings.TrimSpace(line[len(border) : len(line)-len(border)]), true
+	for _, b := range []string{"│", "┃"} {
+		if strings.HasPrefix(line, b) && strings.HasSuffix(line, b) && len(line) >= 2*len(b) {
+			return strings.TrimSpace(line[len(b) : len(line)-len(b)]), true
 		}
 	}
 	return "", false
 }
 
 func matchPromptMarker(trimmed string) (matched, empty bool) {
-	for _, marker := range promptMarkers {
-		if strings.HasPrefix(trimmed, marker) {
-			return true, strings.TrimSpace(trimmed[len(marker):]) == ""
+	for _, m := range promptMarkers {
+		if strings.HasPrefix(trimmed, m) {
+			return true, strings.TrimSpace(trimmed[len(m):]) == ""
 		}
 	}
 	return false, false
@@ -312,22 +285,10 @@ func SweepUnreadHighSignalWakes(opts FleetWakeSweepOptions) (FleetWakeSweepResul
 	if opts.Now != nil {
 		now = opts.Now().UTC()
 	}
-	runner := opts.Runner
-	if runner == nil {
-		runner = &rexFleetRunner{}
-	}
-	debounceWindow := opts.DebounceWindow
-	if debounceWindow <= 0 {
-		debounceWindow = DefaultFleetWakeDebounce
-	}
-	rewakeCooldown := opts.RewakeCooldown
-	if rewakeCooldown <= 0 {
-		rewakeCooldown = DefaultFleetRewakeCooldown
-	}
-	stateDir := strings.TrimSpace(opts.StateDir)
-	if stateDir == "" {
-		stateDir = bsq.StateRootDir(getenv)
-	}
+	runner := cmp.Or[FleetRunner](opts.Runner, &rexFleetRunner{})
+	debounceWindow := cmp.Or(opts.DebounceWindow, DefaultFleetWakeDebounce)
+	rewakeCooldown := cmp.Or(opts.RewakeCooldown, DefaultFleetRewakeCooldown)
+	stateDir := cmp.Or(strings.TrimSpace(opts.StateDir), bsq.StateRootDir(getenv))
 	boardDir, err := resolveFleetBoardDirWithState(opts.BoardDir, opts.StateDir, getenv)
 	if err != nil {
 		return result, err

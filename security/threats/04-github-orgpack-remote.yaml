@@ -93,8 +93,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/fleet/rex_remote.go:219-275
-      - internal/fleet/rex_remote.go:552-564
+      - internal/fleet/rex_remote.go:200-275
+      - internal/fleet/rex_remote.go:507-519
       - internal/web/browse.go:482-485
     description: >
       Remote Rex execution over Tailscale SSH/RPC writes temporary stdout/stderr
@@ -104,9 +104,9 @@ threats:
     mitigation: >
       RexRemoteClient sanitises RPC IDs (sanitiseRPCID), wraps remote commands in
       atomic temp-file redirection with EXIT traps
-      (internal/fleet/rex_remote.go:552-564, 269), cleans up remote blocks
+      (internal/fleet/rex_remote.go:507-519, 252), cleans up remote blocks
       via ensureBlockClosed, and retries only idempotent/transient transport
-      errors (internal/fleet/rex_remote.go:382-492). RemoteDocBackend
+      errors (internal/fleet/rex_remote.go:344-447). RemoteDocBackend
       quotes all path arguments with shellQuote (internal/web/browse.go:482).
     residual_risk: Medium
 
@@ -162,8 +162,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/fleet/watch.go:548-595
-      - internal/fleet/watch.go:609-622
+      - internal/fleet/watch.go:513-561
+      - internal/fleet/watch.go:574-587
       - internal/session/pm.go:153-195
       - internal/session/doctor.go:873-873
     description: >
@@ -173,9 +173,9 @@ threats:
       could also leak private roadmap items or host details into a public
       repository's issues.
     mitigation: >
-      VerifyLabelActorGate (internal/fleet/watch.go:548-595) fails closed unless
+      VerifyLabelActorGate (internal/fleet/watch.go:513-561) fails closed unless
       the GitHub Timeline API confirms a trusted human actor applied the trigger
-      label, and EvaluatePRTrustGate (internal/fleet/watch.go:609-622) quarantines
+      label, and EvaluatePRTrustGate (internal/fleet/watch.go:574-587) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
       FormatMixedVisibilityWarning (internal/session/pm.go:153-195, surfaced in
       internal/session/doctor.go:873-873) enforce Per-Repo Issue Sovereignty.

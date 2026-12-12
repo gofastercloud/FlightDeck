@@ -212,7 +212,7 @@
           "ruleId": "TM-EXT-003",
           "level": "error",
           "message": { "text": "High (Residual: Medium) — Remote Rex RPC command injection and transient transport failure (ASI05). Mitigated by sanitiseRPCID, shellQuote, atomic temp-file traps, and block cleanup." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/rex_remote.go" }, "region": { "startLine": 564 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/rex_remote.go" }, "region": { "startLine": 507 } } }]
         },
         {
           "ruleId": "TM-EXT-004",
@@ -224,7 +224,7 @@
           "ruleId": "TM-EXT-005",
           "level": "error",
           "message": { "text": "High (Residual: Low) — Untrusted fork/bot PR execution and cross-repo public/private metadata leakage (ASI01, ASI06). Mitigated by VerifyLabelActorGate, EvaluatePRTrustGate, and CheckMixedRepoVisibility." },
-          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/watch.go" }, "region": { "startLine": 634 } } }]
+          "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "internal/fleet/watch.go" }, "region": { "startLine": 513 } } }]
         },
         {
           "ruleId": "TM-HCP-001",
