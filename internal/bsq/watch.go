@@ -604,8 +604,129 @@ func (w *Watcher) timelineLister() TimelineLister {
 	return nil
 }
 
+// TriageKind classifies untrusted external GitHub items for read-only triage.
+type TriageKind string
+
+const (
+	TriageKindExternalIssue  TriageKind = "external_issue"
+	TriageKindExternalForkPR TriageKind = "external_fork_pr"
+	TriageKindDependabotPR   TriageKind = "dependabot_pr"
+)
+
+// TimelineLister retrieves issue or PR timeline events for label-actor verification.
+type TimelineLister interface {
+	ListIssueTimeline(ctx context.Context, owner, repo string, number int) ([]TimelineEvent, error)
+}
+
+// LabelGateResult captures the fail-closed outcome of VerifyLabelActorGate.
+type LabelGateResult struct {
+	Allowed   bool      `json:"allowed"`
+	Actor     string    `json:"actor,omitempty"`
+	ActorType string    `json:"actor_type,omitempty"`
+	LabeledAt time.Time `json:"labeled_at,omitempty"`
+	Reason    string    `json:"reason"`
+}
+
+// VerifyLabelActorGate verifies via the GitHub Issue/PR Timeline API that the
+// most recent label event for labelName was applied by a trusted human actor.
+// It fails closed on nil clients, API errors, empty timelines, missing events,
+// unlabelled state, bots, or untrusted users.
+func VerifyLabelActorGate(ctx context.Context, client TimelineLister, repo string, number int, labelName string, trustedActors []string) LabelGateResult {
+	owner, repoName, err := splitOwnerRepo(repo)
+	if err != nil {
+		return LabelGateResult{Reason: fmt.Sprintf("invalid repo %q: %v", repo, err)}
+	}
+	if number <= 0 {
+		return LabelGateResult{Reason: fmt.Sprintf("invalid issue/PR number %d", number)}
+	}
+	wantLabel := strings.TrimSpace(labelName)
+	if wantLabel == "" {
+		return LabelGateResult{Reason: "trigger label name is empty"}
+	}
+	if client == nil {
+		return LabelGateResult{Reason: "timeline client is nil (fail closed)"}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	events, err := client.ListIssueTimeline(ctx, owner, repoName, number)
+	if err != nil {
+		return LabelGateResult{Reason: fmt.Sprintf("timeline fetch failed: %v", err)}
+	}
+	if len(events) == 0 {
+		return LabelGateResult{Reason: fmt.Sprintf("empty timeline for %s#%d (fail closed)", repo, number)}
+	}
+
+	var (
+		found  bool
+		latest TimelineEvent
+	)
+	for _, ev := range events {
+		evKind := strings.ToLower(strings.TrimSpace(ev.Event))
+		if (evKind != "labeled" && evKind != "unlabeled") || ev.Label == nil || !strings.EqualFold(strings.TrimSpace(ev.Label.Name), wantLabel) {
+			continue
+		}
+		if !found || ev.CreatedAt.IsZero() || latest.CreatedAt.IsZero() || !ev.CreatedAt.Before(latest.CreatedAt) {
+			latest = ev
+			found = true
+		}
+	}
+
+	if !found {
+		return LabelGateResult{Reason: fmt.Sprintf("no timeline label event found for %q on %s#%d", wantLabel, repo, number)}
+	}
+	if strings.EqualFold(strings.TrimSpace(latest.Event), "unlabeled") {
+		return LabelGateResult{Actor: latest.Actor.Login, ActorType: latest.Actor.Type, LabeledAt: latest.CreatedAt, Reason: fmt.Sprintf("most recent timeline event for %q is unlabeled", wantLabel)}
+	}
+	if !IsTrustedActor(latest.Actor.Login, latest.Actor.Type, "", owner, trustedActors) {
+		return LabelGateResult{Actor: latest.Actor.Login, ActorType: latest.Actor.Type, LabeledAt: latest.CreatedAt, Reason: fmt.Sprintf("label %q applied by untrusted actor %q (type=%q)", wantLabel, latest.Actor.Login, latest.Actor.Type)}
+	}
+
+	return LabelGateResult{Allowed: true, Actor: latest.Actor.Login, ActorType: latest.Actor.Type, LabeledAt: latest.CreatedAt, Reason: fmt.Sprintf("label %q verified for trusted actor %q", wantLabel, latest.Actor.Login)}
+}
+
+// PRTrustDecision captures the provenance gate verdict for a pull request.
+type PRTrustDecision struct {
+	Allowed        bool       `json:"allowed"`
+	Blocked        bool       `json:"blocked"`
+	RequiresTriage bool       `json:"requires_triage"`
+	Kind           TriageKind `json:"kind,omitempty"`
+	Reason         string     `json:"reason"`
+}
+
+// EvaluatePRTrustGate blocks autonomous builder or test execution on untrusted
+// fork PRs (head.repo == nil or head.repo.full_name != base.repo.full_name)
+// and Dependabot/bot PRs until explicitly approved by a trusted maintainer.
+func EvaluatePRTrustGate(pr GHPullRequest, trustedActors []string) PRTrustDecision {
+	if isBotActor(pr.AuthorLogin, pr.AuthorType) {
+		return PRTrustDecision{Blocked: true, RequiresTriage: true, Kind: TriageKindDependabotPR, Reason: fmt.Sprintf("bot PR author %q (type=%q) requires explicit owner approval", pr.AuthorLogin, pr.AuthorType)}
+	}
+	headRepo := strings.TrimSpace(pr.HeadRepoFullName)
+	baseRepo := strings.TrimSpace(pr.BaseRepoFullName)
+	if pr.IsFork || headRepo == "" || (baseRepo != "" && !strings.EqualFold(headRepo, baseRepo)) {
+		return PRTrustDecision{Blocked: true, RequiresTriage: true, Kind: TriageKindExternalForkPR, Reason: fmt.Sprintf("untrusted fork PR (%q -> %q) requires explicit owner approval", headRepo, baseRepo)}
+	}
+	baseOwner, _, _ := splitOwnerRepo(baseRepo)
+	if !IsTrustedActor(pr.AuthorLogin, pr.AuthorType, pr.AuthorAssociation, baseOwner, trustedActors) {
+		return PRTrustDecision{Blocked: true, RequiresTriage: true, Kind: TriageKindExternalForkPR, Reason: fmt.Sprintf("untrusted PR author %q requires explicit owner approval", pr.AuthorLogin)}
+	}
+	return PRTrustDecision{Allowed: true, Reason: "trusted PR provenance verified"}
+}
+
+func triageDedupKey(repo string, number int, headSHA string, updatedAt time.Time) string {
+	stamp := strings.TrimSpace(headSHA)
+	if stamp == "" && !updatedAt.IsZero() {
+		stamp = updatedAt.UTC().Format(time.RFC3339)
+	}
+	if stamp == "" {
+		stamp = "unknown"
+	}
+	return fmt.Sprintf("triage:%s#%d:%s", strings.TrimSpace(repo), number, stamp)
+}
+
 func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
-	if strings.TrimSpace(w.approvalsDir) == "" {
+	if strings.TrimSpace(w.approvalsDir) == "" || strings.TrimSpace(dedupKey) == "" {
 		return false
 	}
 	store, err := NewApprovalIPCStore(w.approvalsDir, nil)
@@ -613,21 +734,32 @@ func (w *Watcher) isTriageApprovedLocal(dedupKey string) bool {
 		return false
 	}
 	defer func() { _ = store.Close() }()
-	ok, _, err := IsTriageApproved(store, dedupKey)
-	return err == nil && ok
+	rec, ok, err := store.GetRecord(DeterministicApprovalID(dedupKey))
+	return err == nil && ok && rec.ResolvedAt != nil && rec.Approved && isApprovedDecision(rec.Decision)
 }
 
-func (w *Watcher) emitReadOnlyTriage(ctx context.Context, candidate TriageCandidate) {
+func (w *Watcher) emitReadOnlyTriage(kind TriageKind, repo string, number int, dedupKey, headSHA, summary string) {
 	if w.opts.DryRun || strings.TrimSpace(w.approvalsDir) == "" {
 		return
 	}
-	assessment := AssessTriageCandidate(candidate, "")
-	_, _ = EmitTriageApproval(ctx, nil, candidate, assessment, TriageOptions{
-		Workdir:      w.opts.Workdir,
-		LedgerDir:    w.ledgerDir,
-		ApprovalsDir: w.approvalsDir,
-		Session:      w.opts.Session,
-		Now:          w.now,
+	store, err := NewApprovalIPCStore(w.approvalsDir, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = store.Close() }()
+	if w.now != nil {
+		store.SetNow(w.now)
+	}
+	_, _, _ = store.OpenApproval(ApprovalIPCRequest{
+		DedupKey:  dedupKey,
+		RequestID: fmt.Sprintf("%s#%d", repo, number),
+		Source:    "triage",
+		Session:   w.opts.Session,
+		Pane:      "triage",
+		Kind:      "escalation",
+		Title:     fmt.Sprintf("[Triage] Approve %s #%d (%s)?", repo, number, kind),
+		Summary:   summary,
+		HeadSHA:   headSHA,
 	})
 }
 
@@ -658,46 +790,25 @@ func (w *Watcher) allowPR(ctx context.Context, owner, repo string, pr PRItem) bo
 	if updatedAt.IsZero() {
 		updatedAt = pr.UpdatedAt
 	}
-	if w.isTriageApprovedLocal(TriageDedupKey(fullRepo, pr.Number, headSHA, updatedAt)) {
+	dedupKey := triageDedupKey(fullRepo, pr.Number, headSHA, updatedAt)
+	if w.isTriageApprovedLocal(dedupKey) {
 		return true
 	}
-	w.emitReadOnlyTriage(ctx, TriageCandidate{
-		Kind:              decision.Kind,
-		Repo:              fullRepo,
-		Number:            pr.Number,
-		Title:             ghPR.Title,
-		Body:              ghPR.Body,
-		URL:               ghPR.HTMLURL,
-		AuthorLogin:       ghPR.AuthorLogin,
-		AuthorType:        ghPR.AuthorType,
-		AuthorAssociation: ghPR.AuthorAssociation,
-		HeadRef:           ghPR.HeadRef,
-		BaseRef:           ghPR.BaseRef,
-		HeadSHA:           headSHA,
-		HeadRepoFullName:  ghPR.HeadRepoFullName,
-		BaseRepoFullName:  ghPR.BaseRepoFullName,
-		IsFork:            ghPR.IsFork,
-		UpdatedAt:         updatedAt,
-	})
+	w.emitReadOnlyTriage(decision.Kind, fullRepo, pr.Number, dedupKey, headSHA, decision.Reason)
 	return false
 }
 
 func (w *Watcher) allowIssue(ctx context.Context, owner, repo string, iss IssueItem) bool {
 	fullRepo := owner + "/" + repo
-	if VerifyLabelActorGate(ctx, w.timelineLister(), fullRepo, iss.Number, w.cfg.Label, w.cfg.TrustedActors).Allowed {
+	gate := VerifyLabelActorGate(ctx, w.timelineLister(), fullRepo, iss.Number, w.cfg.Label, w.cfg.TrustedActors)
+	if gate.Allowed {
 		return true
 	}
-	if w.isTriageApprovedLocal(TriageDedupKey(fullRepo, iss.Number, "", iss.UpdatedAt)) {
+	dedupKey := triageDedupKey(fullRepo, iss.Number, "", iss.UpdatedAt)
+	if w.isTriageApprovedLocal(dedupKey) {
 		return true
 	}
-	w.emitReadOnlyTriage(ctx, TriageCandidate{
-		Kind:      TriageKindExternalIssue,
-		Repo:      fullRepo,
-		Number:    iss.Number,
-		Title:     iss.Title,
-		URL:       iss.URL,
-		UpdatedAt: iss.UpdatedAt,
-	})
+	w.emitReadOnlyTriage(TriageKindExternalIssue, fullRepo, iss.Number, dedupKey, "", gate.Reason)
 	return false
 }
 

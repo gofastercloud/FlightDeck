@@ -3,6 +3,7 @@ package bsq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -161,6 +162,7 @@ func (n *stubWatchNotifier) Notify(_ context.Context, note WatchNotification) er
 }
 
 func TestWatchAllEventClassesAndLedgerDeduplication(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
@@ -275,6 +277,7 @@ func TestWatchAllEventClassesAndLedgerDeduplication(t *testing.T) {
 }
 
 func TestWatchConcurrencySemaphoreAndDryRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
@@ -336,6 +339,7 @@ func TestWatchConcurrencySemaphoreAndDryRun(t *testing.T) {
 }
 
 func TestWatchSelectiveBuzzRuleK3AndLoopCancellation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		receipt  VerifyAndLandReceipt
@@ -396,6 +400,7 @@ func TestWatchSelectiveBuzzRuleK3AndLoopCancellation(t *testing.T) {
 }
 
 func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
 
@@ -482,5 +487,139 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 	}
 	if len(pending) != 5 {
 		t.Fatalf("expected 5 durable triage approval cards, got %d", len(pending))
+	}
+}
+
+type stubTimelineLister struct {
+	events []TimelineEvent
+	err    error
+}
+
+func (s stubTimelineLister) ListIssueTimeline(_ context.Context, _, _ string, _ int) ([]TimelineEvent, error) {
+	return s.events, s.err
+}
+
+func TestVerifyLabelActorGate_FailClosedCases(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name    string
+		client  TimelineLister
+		trusted []string
+		wantOK  bool
+	}{
+		{name: "nil client fails closed", client: nil, trusted: []string{"alice"}, wantOK: false},
+		{name: "timeline api error fails closed", client: stubTimelineLister{err: errors.New("api 500")}, trusted: []string{"alice"}, wantOK: false},
+		{name: "empty timeline fails closed", client: stubTimelineLister{events: nil}, trusted: []string{"alice"}, wantOK: false},
+		{
+			name:    "untrusted user label rejected",
+			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "random-contributor", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			trusted: []string{"alice"},
+			wantOK:  false,
+		},
+		{
+			name:    "bot label rejected even if listed",
+			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			trusted: []string{"github-actions[bot]"},
+			wantOK:  false,
+		},
+		{
+			name: "most recent unlabeled fails closed",
+			client: stubTimelineLister{events: []TimelineEvent{
+				{Event: "labeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now},
+				{Event: "unlabeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now.Add(time.Minute)},
+			}},
+			trusted: []string{"alice"},
+			wantOK:  false,
+		},
+		{
+			name:    "trusted human label allowed",
+			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			trusted: []string{"alice"},
+			wantOK:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := VerifyLabelActorGate(context.Background(), tc.client, "org/repo", 42, "bsq:ready", tc.trusted)
+			if res.Allowed != tc.wantOK {
+				t.Fatalf("VerifyLabelActorGate() Allowed=%v, want %v (reason=%q)", res.Allowed, tc.wantOK, res.Reason)
+			}
+		})
+	}
+}
+
+func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
+	t.Parallel()
+
+	// Fork PR must be blocked even if author is in trustedActors.
+	forkTrusted := GHPullRequest{
+		Number:           10,
+		AuthorLogin:      "trusted",
+		AuthorType:       "User",
+		HeadRepoFullName: "trusted/repo",
+		BaseRepoFullName: "org/repo",
+		IsFork:           true,
+	}
+	if d := EvaluatePRTrustGate(forkTrusted, []string{"trusted"}); d.Allowed || !d.Blocked || d.Kind != TriageKindExternalForkPR {
+		t.Fatalf("expected fork PR from trusted actor to be blocked, got %+v", d)
+	}
+
+	// Fork PR from untrusted actor.
+	forkUntrusted := GHPullRequest{
+		Number:           11,
+		AuthorLogin:      "attacker",
+		AuthorType:       "User",
+		HeadRepoFullName: "attacker/repo",
+		BaseRepoFullName: "org/repo",
+		IsFork:           true,
+	}
+	if d := EvaluatePRTrustGate(forkUntrusted, []string{"trusted"}); d.Allowed || !d.Blocked || d.Kind != TriageKindExternalForkPR {
+		t.Fatalf("expected fork PR from untrusted actor to be blocked, got %+v", d)
+	}
+
+	// Missing head repo fails closed.
+	nilHead := GHPullRequest{Number: 12, AuthorLogin: "org", AuthorType: "User", BaseRepoFullName: "org/repo"}
+	if d := EvaluatePRTrustGate(nilHead, nil); d.Allowed || !d.Blocked || d.Kind != TriageKindExternalForkPR {
+		t.Fatalf("expected missing head repo PR to be blocked, got %+v", d)
+	}
+
+	// Bot PR blocked even if allowlisted.
+	botPR := GHPullRequest{
+		Number:           13,
+		AuthorLogin:      "dependabot[bot]",
+		AuthorType:       "Bot",
+		HeadRepoFullName: "org/repo",
+		BaseRepoFullName: "org/repo",
+	}
+	if d := EvaluatePRTrustGate(botPR, []string{"dependabot[bot]"}); d.Allowed || !d.Blocked || d.Kind != TriageKindDependabotPR {
+		t.Fatalf("expected bot PR to be blocked, got %+v", d)
+	}
+
+	// Untrusted same-repo PR author blocked.
+	untrustedAuthor := GHPullRequest{
+		Number:           14,
+		AuthorLogin:      "random-user",
+		AuthorType:       "User",
+		HeadRepoFullName: "org/repo",
+		BaseRepoFullName: "org/repo",
+	}
+	if d := EvaluatePRTrustGate(untrustedAuthor, []string{"trusted-dev"}); d.Allowed || !d.Blocked {
+		t.Fatalf("expected untrusted PR author to be blocked, got %+v", d)
+	}
+
+	// Trusted human maintainer on same-repo PR allowed.
+	trustedPR := GHPullRequest{
+		Number:           15,
+		AuthorLogin:      "trusted-dev",
+		AuthorType:       "User",
+		HeadRepoFullName: "org/repo",
+		BaseRepoFullName: "org/repo",
+	}
+	if d := EvaluatePRTrustGate(trustedPR, []string{"trusted-dev"}); !d.Allowed || d.Blocked {
+		t.Fatalf("expected trusted PR to be allowed, got %+v", d)
 	}
 }

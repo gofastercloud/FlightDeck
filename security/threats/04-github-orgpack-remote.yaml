@@ -162,8 +162,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/triage.go:46-118
-      - internal/bsq/triage.go:132-160
+      - internal/bsq/watch.go:634-687
+      - internal/bsq/watch.go:701-715
       - internal/bsq/pm.go:306-365
       - internal/bsq/doctor.go:1350-1350
     description: >
@@ -173,9 +173,9 @@ threats:
       could also leak private roadmap items or host details into a public
       repository's issues.
     mitigation: >
-      VerifyLabelActorGate (internal/bsq/triage.go:46-118) fails closed unless
+      VerifyLabelActorGate (internal/bsq/watch.go:634-687) fails closed unless
       the GitHub Timeline API confirms a trusted human actor applied the trigger
-      label, and EvaluatePRTrustGate (internal/bsq/triage.go:132-160) quarantines
+      label, and EvaluatePRTrustGate (internal/bsq/watch.go:701-715) quarantines
       fork and bot PRs into read-only PM triage. CheckMixedRepoVisibility and
       FormatMixedVisibilityWarning (internal/bsq/pm.go:306-365, surfaced in
       internal/bsq/doctor.go:1350-1350) enforce Per-Repo Issue Sovereignty.
