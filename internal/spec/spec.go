@@ -1,6 +1,5 @@
-// Package spec provides a pre-build specification contract schema, deterministic
-// validation/contradiction/ambiguity checks, brief parsing, diff scope checking,
-// and Critic prompt formatting.
+// Package spec provides a pre-build specification contract schema,
+// structural validation, diff scope checking, and Critic prompt formatting.
 package spec
 
 import (
@@ -20,7 +19,6 @@ import (
 const (
 	// Version is the supported Spec schema version.
 	Version = 1
-
 	// DefaultRelPath is the default repository-relative path for a spec file.
 	DefaultRelPath = ".bsq/spec.json"
 )
@@ -29,9 +27,7 @@ const (
 type Severity string
 
 const (
-	// SeverityBlocking fails the spec gate or diff check.
 	SeverityBlocking Severity = "blocking"
-	// SeverityAdvisory warns by default and is promoted to blocking under --strict.
 	SeverityAdvisory Severity = "advisory"
 )
 
@@ -45,7 +41,7 @@ type InterfaceContract struct {
 	Notes     string `json:"notes,omitempty"`
 }
 
-// Finding represents a deterministic validation, ambiguity, or diff-scope finding.
+// Finding represents a deterministic validation or diff-scope finding.
 type Finding struct {
 	Code     string   `json:"code"`
 	Severity Severity `json:"severity"`
@@ -82,7 +78,7 @@ type ValidationReport struct {
 	Advisory []Finding `json:"advisory,omitempty"`
 }
 
-// InitOptions supplies inputs for constructing a Spec from flags and/or a brief.
+// InitOptions supplies inputs for constructing a Spec.
 type InitOptions struct {
 	TaskID         string
 	Goal           string
@@ -91,7 +87,6 @@ type InitOptions struct {
 	Interfaces     []InterfaceContract
 	NonGoals       []string
 	VerifyCommands []string
-	BriefMarkdown  string
 }
 
 // ComputeDigest returns the deterministic SHA-256 hex digest of the canonical
@@ -100,32 +95,21 @@ func ComputeDigest(s *Spec) (string, error) {
 	if s == nil {
 		return "", errors.New("spec is nil")
 	}
-	canonical := canonicalSpecForDigest(*s)
-	data, err := json.Marshal(canonical)
-	if err != nil {
-		return "", fmt.Errorf("marshal canonical spec: %w", err)
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
-}
-
-func canonicalSpecForDigest(s Spec) Spec {
-	s.Digest = ""
-	s.Ambiguities = nil
-	s.TaskID = strings.TrimSpace(s.TaskID)
-	s.Goal = strings.TrimSpace(s.Goal)
-	s.OwnedGlobs = normaliseAndSortStrings(s.OwnedGlobs)
-	s.DeniedGlobs = normaliseAndSortStrings(s.DeniedGlobs)
-	s.NonGoals = normaliseAndSortStrings(s.NonGoals)
-	s.VerifyCommands = normaliseTrimmedList(s.VerifyCommands)
-	if len(s.Interfaces) > 0 {
-		ifaces := make([]InterfaceContract, len(s.Interfaces))
-		for i, ic := range s.Interfaces {
+	c := *s
+	c.Digest = ""
+	c.Ambiguities = nil
+	c.TaskID = strings.TrimSpace(c.TaskID)
+	c.Goal = strings.TrimSpace(c.Goal)
+	c.OwnedGlobs = normaliseList(c.OwnedGlobs, true)
+	c.DeniedGlobs = normaliseList(c.DeniedGlobs, true)
+	c.NonGoals = normaliseList(c.NonGoals, true)
+	c.VerifyCommands = normaliseList(c.VerifyCommands, false)
+	if len(c.Interfaces) > 0 {
+		ifaces := make([]InterfaceContract, len(c.Interfaces))
+		for i, ic := range c.Interfaces {
 			ifaces[i] = InterfaceContract{
-				Name:      strings.TrimSpace(ic.Name),
-				Target:    strings.TrimSpace(ic.Target),
-				Signature: strings.TrimSpace(ic.Signature),
-				Notes:     strings.TrimSpace(ic.Notes),
+				Name: strings.TrimSpace(ic.Name), Target: strings.TrimSpace(ic.Target),
+				Signature: strings.TrimSpace(ic.Signature), Notes: strings.TrimSpace(ic.Notes),
 			}
 		}
 		sort.Slice(ifaces, func(i, j int) bool {
@@ -137,40 +121,37 @@ func canonicalSpecForDigest(s Spec) Spec {
 			}
 			return ifaces[i].Signature < ifaces[j].Signature
 		})
-		s.Interfaces = ifaces
+		c.Interfaces = ifaces
 	} else {
-		s.Interfaces = nil
+		c.Interfaces = nil
 	}
-	return s
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("marshal canonical spec: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
-func normaliseAndSortStrings(in []string) []string {
-	out := normaliseTrimmedList(in)
-	if len(out) > 1 {
-		sort.Strings(out)
-	}
-	return out
-}
-
-func normaliseTrimmedList(in []string) []string {
+func normaliseList(in []string, sortItems bool) []string {
 	if len(in) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
 	for _, item := range in {
-		trimmed := strings.TrimSpace(item)
-		if trimmed == "" {
-			continue
+		if t := strings.TrimSpace(item); t != "" {
+			if _, ok := seen[t]; !ok {
+				seen[t] = struct{}{}
+				out = append(out, t)
+			}
 		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	if sortItems && len(out) > 1 {
+		sort.Strings(out)
 	}
 	return out
 }
@@ -193,58 +174,45 @@ func Write(path string, s *Spec) error {
 	if s == nil {
 		return errors.New("spec is nil")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create spec dir: %w", err)
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal spec: %w", err)
 	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".spec.json.*")
+	tmp, err := os.CreateTemp(dir, ".spec.json.*")
 	if err != nil {
 		return fmt.Errorf("create temp spec: %w", err)
 	}
 	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write temp spec: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp spec: %w", err)
+	_, wErr := tmp.Write(append(data, '\n'))
+	cErr := tmp.Close()
+	if wErr != nil || cErr != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("write temp spec: %w", errors.Join(wErr, cErr))
 	}
 	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("install spec %s: %w", path, err)
 	}
-	cleanup = false
 	return nil
 }
 
 // Init constructs a canonical Spec from InitOptions, populates Digest and Ambiguities,
 // and returns both the Spec and its ValidationReport.
 func Init(opts InitOptions) (*Spec, ValidationReport) {
-	var parsed Spec
-	if strings.TrimSpace(opts.BriefMarkdown) != "" {
-		parsed = parseBriefMarkdown(opts.BriefMarkdown)
-	}
-
 	s := &Spec{
 		Version:        Version,
-		TaskID:         firstNonEmpty(strings.TrimSpace(opts.TaskID), parsed.TaskID),
-		Goal:           firstNonEmpty(strings.TrimSpace(opts.Goal), parsed.Goal),
-		OwnedGlobs:     mergeLists(parsed.OwnedGlobs, opts.OwnedGlobs),
-		DeniedGlobs:    mergeLists(parsed.DeniedGlobs, opts.DeniedGlobs),
-		Interfaces:     mergeInterfaces(parsed.Interfaces, opts.Interfaces),
-		NonGoals:       mergeLists(parsed.NonGoals, opts.NonGoals),
-		VerifyCommands: mergeLists(parsed.VerifyCommands, opts.VerifyCommands),
+		TaskID:         strings.TrimSpace(opts.TaskID),
+		Goal:           strings.TrimSpace(opts.Goal),
+		OwnedGlobs:     normaliseList(opts.OwnedGlobs, false),
+		DeniedGlobs:    normaliseList(opts.DeniedGlobs, false),
+		Interfaces:     opts.Interfaces,
+		NonGoals:       normaliseList(opts.NonGoals, false),
+		VerifyCommands: normaliseList(opts.VerifyCommands, false),
 	}
-
 	report := Validate(s, ValidateOptions{})
 	s.Ambiguities = append([]Finding(nil), report.Findings...)
 	if digest, err := ComputeDigest(s); err == nil {
@@ -254,111 +222,55 @@ func Init(opts InitOptions) (*Spec, ValidationReport) {
 	return s, report
 }
 
-// BuildFromBrief parses a Markdown brief file content and constructs a validated Spec.
-func BuildFromBrief(markdown string, overrides InitOptions) (*Spec, ValidationReport) {
-	overrides.BriefMarkdown = markdown
-	return Init(overrides)
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-func mergeLists(base, extra []string) []string {
-	combined := make([]string, 0, len(base)+len(extra))
-	combined = append(combined, base...)
-	combined = append(combined, extra...)
-	return normaliseTrimmedList(combined)
-}
-
-func mergeInterfaces(base, extra []InterfaceContract) []InterfaceContract {
-	if len(base) == 0 && len(extra) == 0 {
-		return nil
-	}
-	out := make([]InterfaceContract, 0, len(base)+len(extra))
-	out = append(out, base...)
-	out = append(out, extra...)
-	return out
-}
-
-// Validate runs deterministic schema, safety, contradiction, and ambiguity checks on s.
+// Validate runs deterministic structural and safety checks on s.
 func Validate(s *Spec, opts ValidateOptions) ValidationReport {
-	report := ValidationReport{
-		Strict: opts.Strict,
-	}
+	report := ValidationReport{Strict: opts.Strict}
 	if s == nil {
-		report.Findings = []Finding{{
-			Code:     "NIL_SPEC",
-			Severity: SeverityBlocking,
-			Message:  "spec must not be nil",
-		}}
-		report.Blocking = append([]Finding(nil), report.Findings...)
+		f := Finding{Code: "NIL_SPEC", Severity: SeverityBlocking, Message: "spec must not be nil"}
+		report.Findings, report.Blocking = []Finding{f}, []Finding{f}
 		return report
 	}
 
 	var findings []Finding
 	add := func(code string, sev Severity, field, msg string) {
-		findings = append(findings, Finding{
-			Code:     code,
-			Severity: sev,
-			Field:    field,
-			Message:  msg,
-		})
+		findings = append(findings, Finding{Code: code, Severity: sev, Field: field, Message: msg})
 	}
 
 	if s.Version != Version {
 		add("UNSUPPORTED_VERSION", SeverityBlocking, "version", fmt.Sprintf("unsupported spec version %d (want %d)", s.Version, Version))
 	}
-
-	taskID := strings.TrimSpace(s.TaskID)
-	if taskID == "" {
+	if taskID := strings.TrimSpace(s.TaskID); taskID == "" {
 		add("MISSING_TASK_ID", SeverityBlocking, "task_id", "task_id is required")
 	} else if !taskIDRe.MatchString(taskID) {
 		add("INVALID_TASK_ID", SeverityBlocking, "task_id", fmt.Sprintf("task_id %q must match ^[a-z0-9][a-z0-9_-]*$", taskID))
 	}
-
 	goal := strings.TrimSpace(s.Goal)
 	if goal == "" {
 		add("BLANK_GOAL", SeverityBlocking, "goal", "goal must not be blank")
-	} else {
-		if tok := findBlockingPlaceholder(goal); tok != "" {
-			add("PLACEHOLDER_GOAL", SeverityBlocking, "goal", fmt.Sprintf("goal contains unresolved placeholder %q", tok))
-		}
-		if term := findWeaselTerm(goal); term != "" {
-			add("AMBIGUOUS_GOAL", SeverityAdvisory, "goal", fmt.Sprintf("goal contains ambiguous phrasing %q", term))
-		}
 	}
 
-	owned := normaliseTrimmedList(s.OwnedGlobs)
+	owned := normaliseList(s.OwnedGlobs, false)
 	if len(owned) == 0 {
 		add("EMPTY_OWNED_GLOBS", SeverityBlocking, "owned_globs", "owned_globs must contain at least one glob")
 	}
 	for _, g := range owned {
-		if reason := validateOwnedGlob(g); reason != "" {
+		if reason := validateGlob(g, true); reason != "" {
 			add("UNSAFE_OWNED_GLOB", SeverityBlocking, "owned_globs", fmt.Sprintf("owned glob %q is invalid: %s", g, reason))
 		}
 	}
-
-	denied := normaliseTrimmedList(s.DeniedGlobs)
+	denied := normaliseList(s.DeniedGlobs, false)
 	for _, g := range denied {
-		if reason := validateDeniedGlob(g); reason != "" {
+		if reason := validateGlob(g, false); reason != "" {
 			add("INVALID_DENIED_GLOB", SeverityBlocking, "denied_globs", fmt.Sprintf("denied glob %q is invalid: %s", g, reason))
 		}
-	}
-
-	// Check contradictions between owned_globs and denied_globs.
-	for _, og := range owned {
-		for _, dg := range denied {
-			if globsOverlap(og, dg) {
-				add("OWNED_DENIED_OVERLAP", SeverityBlocking, "denied_globs", fmt.Sprintf("owned glob %q overlaps denied glob %q", og, dg))
+		for _, og := range owned {
+			if globsOverlap(og, g) {
+				add("OWNED_DENIED_OVERLAP", SeverityBlocking, "denied_globs", fmt.Sprintf("owned glob %q overlaps denied glob %q", og, g))
 			}
 		}
 	}
 
-	nonGoals := normaliseTrimmedList(s.NonGoals)
+	nonGoals := normaliseList(s.NonGoals, false)
 	if len(nonGoals) == 0 {
 		add("EMPTY_NON_GOALS", SeverityBlocking, "non_goals", "non_goals must contain at least one explicit exclusion")
 	}
@@ -366,12 +278,8 @@ func Validate(s *Spec, opts ValidateOptions) ValidationReport {
 		if goal != "" && strings.EqualFold(goal, ng) {
 			add("GOAL_NON_GOAL_CONTRADICTION", SeverityBlocking, "non_goals", fmt.Sprintf("non-goal %q directly contradicts goal", ng))
 		}
-		if reason := checkNonGoalNegatesOwned(ng, owned); reason != "" {
-			add("NON_GOAL_OWNED_CONTRADICTION", SeverityBlocking, "non_goals", reason)
-		}
 	}
 
-	// Check duplicate/conflicting interface names.
 	ifaceNames := make(map[string]InterfaceContract, len(s.Interfaces))
 	for _, ic := range s.Interfaces {
 		name := strings.TrimSpace(ic.Name)
@@ -384,113 +292,38 @@ func Validate(s *Spec, opts ValidateOptions) ValidationReport {
 		}
 		key := strings.ToLower(name)
 		if prev, exists := ifaceNames[key]; exists {
+			code := "DUPLICATE_INTERFACE"
 			if strings.TrimSpace(prev.Signature) != strings.TrimSpace(ic.Signature) || strings.TrimSpace(prev.Target) != strings.TrimSpace(ic.Target) {
-				add("CONFLICTING_INTERFACE", SeverityBlocking, "interfaces", fmt.Sprintf("duplicate conflicting interface contract %q", name))
-			} else {
-				add("DUPLICATE_INTERFACE", SeverityBlocking, "interfaces", fmt.Sprintf("duplicate interface contract %q", name))
+				code = "CONFLICTING_INTERFACE"
 			}
+			add(code, SeverityBlocking, "interfaces", fmt.Sprintf("duplicate interface contract %q", name))
 		} else {
 			ifaceNames[key] = ic
 		}
 	}
 
-	// Advisory: multi-package owned_globs with no interfaces declared.
-	if len(s.Interfaces) == 0 && countDistinctPackages(owned) > 1 {
-		add("MISSING_INTERFACES", SeverityAdvisory, "interfaces", "multiple packages in owned_globs without any declared interface contracts")
-	}
-
-	verifyCmds := normaliseTrimmedList(s.VerifyCommands)
-	if len(verifyCmds) == 0 {
+	if len(normaliseList(s.VerifyCommands, false)) == 0 {
 		add("EMPTY_VERIFY_COMMANDS", SeverityBlocking, "verify_commands", "verify_commands must contain at least one verification command")
-	} else {
-		hasCheckLike := false
-		for _, cmd := range verifyCmds {
-			if unsafeReason := detectUnsafeCommand(cmd); unsafeReason != "" {
-				add("UNSAFE_VERIFY_COMMAND", SeverityBlocking, "verify_commands", fmt.Sprintf("verify command %q is unsafe: %s", cmd, unsafeReason))
-			}
-			if isCheckLikeCommand(cmd) {
-				hasCheckLike = true
-			}
-		}
-		if !hasCheckLike {
-			add("WEAK_VERIFY_COMMANDS", SeverityAdvisory, "verify_commands", "verify_commands lacks any test, check, vet, or lint command")
-		}
 	}
-
 	if digest, err := ComputeDigest(s); err == nil {
 		report.Digest = digest
 	}
-
 	for _, f := range findings {
-		eff := f
-		if opts.Strict && eff.Severity == SeverityAdvisory {
-			eff.Severity = SeverityBlocking
+		if opts.Strict && f.Severity == SeverityAdvisory {
+			f.Severity = SeverityBlocking
 		}
-		report.Findings = append(report.Findings, eff)
-		if eff.Severity == SeverityBlocking {
-			report.Blocking = append(report.Blocking, eff)
+		report.Findings = append(report.Findings, f)
+		if f.Severity == SeverityBlocking {
+			report.Blocking = append(report.Blocking, f)
 		} else {
-			report.Advisory = append(report.Advisory, eff)
+			report.Advisory = append(report.Advisory, f)
 		}
 	}
 	report.Valid = len(report.Blocking) == 0
 	return report
 }
 
-var blockingPlaceholders = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\bTBD\b`),
-	regexp.MustCompile(`(?i)\bTODO\b`),
-	regexp.MustCompile(`(?i)\bFIXME\b`),
-	regexp.MustCompile(`\?\?\?`),
-}
-
-func findBlockingPlaceholder(text string) string {
-	for _, re := range blockingPlaceholders {
-		if m := re.FindString(text); m != "" {
-			return m
-		}
-	}
-	return ""
-}
-
-var weaselTerms = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\betc\.?`),
-	regexp.MustCompile(`(?i)\bvarious\b`),
-	regexp.MustCompile(`(?i)\bclean\s+up\b`),
-	regexp.MustCompile(`(?i)\bhandle\s+appropriately\b`),
-	regexp.MustCompile(`(?i)\bmisc\b`),
-	regexp.MustCompile(`(?i)\bsome\s+stuff\b`),
-}
-
-func findWeaselTerm(text string) string {
-	for _, re := range weaselTerms {
-		if m := re.FindString(text); m != "" {
-			return m
-		}
-	}
-	return ""
-}
-
-func validateOwnedGlob(glob string) string {
-	if reason := validateCommonGlobSafety(glob); reason != "" {
-		return reason
-	}
-	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(glob)), "./")
-	switch norm {
-	case "*", "**", ".", "./", "*/*":
-		return "overly broad wildcard"
-	}
-	if isSensitiveCredentialGlob(norm) {
-		return "targets sensitive credential or key path"
-	}
-	return ""
-}
-
-func validateDeniedGlob(glob string) string {
-	return validateCommonGlobSafety(glob)
-}
-
-func validateCommonGlobSafety(glob string) string {
+func validateGlob(glob string, owned bool) string {
 	raw := strings.TrimSpace(glob)
 	if raw == "" {
 		return "glob must not be empty"
@@ -498,120 +331,37 @@ func validateCommonGlobSafety(glob string) string {
 	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~") || filepath.IsAbs(raw) {
 		return "absolute or home-relative paths are not allowed"
 	}
-	slashed := filepath.ToSlash(raw)
-	for _, seg := range strings.Split(slashed, "/") {
+	norm := normaliseGlob(raw)
+	for _, seg := range strings.Split(norm, "/") {
 		if seg == ".." {
 			return "path traversal (..) is not allowed"
 		}
 	}
-	return ""
-}
-
-func isSensitiveCredentialGlob(norm string) bool {
+	if !owned {
+		return ""
+	}
+	switch norm {
+	case "*", "**", ".", "./", "*/*":
+		return "overly broad wildcard"
+	}
 	lower := strings.ToLower(norm)
 	base := path.Base(lower)
-	if strings.HasPrefix(base, ".env") {
-		return true
+	if strings.HasPrefix(base, ".env") || strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") ||
+		strings.Contains(lower, ".ssh") || strings.Contains(lower, "id_rsa") || strings.Contains(lower, "id_ed25519") || strings.Contains(lower, ".aws") {
+		return "targets sensitive credential or key path"
 	}
-	if strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
-		return true
-	}
-	sensitiveTokens := []string{".ssh", "id_rsa", "id_ed25519", ".aws"}
-	for _, tok := range sensitiveTokens {
-		if strings.Contains(lower, tok) {
-			return true
-		}
-	}
-	return false
+	return ""
 }
 
 func globsOverlap(a, b string) bool {
-	na := normaliseGlob(a)
-	nb := normaliseGlob(b)
-	if na == "" || nb == "" {
-		return false
-	}
-	return na == nb || MatchGlob(na, nb) || MatchGlob(nb, na)
-}
-
-func checkNonGoalNegatesOwned(nonGoal string, owned []string) string {
-	lower := strings.ToLower(nonGoal)
-	negPrefixes := []string{"do not touch ", "don't touch ", "do not modify ", "don't modify ", "no changes to ", "never edit "}
-	hasNeg := false
-	for _, p := range negPrefixes {
-		if strings.Contains(lower, p) {
-			hasNeg = true
-			break
-		}
-	}
-	if !hasNeg {
-		return ""
-	}
-	for _, og := range owned {
-		cleanOG := strings.TrimSuffix(strings.TrimSuffix(normaliseGlob(og), "/**"), "/*")
-		if cleanOG == "" {
-			continue
-		}
-		if strings.Contains(lower, strings.ToLower(cleanOG)) || strings.Contains(lower, strings.ToLower(normaliseGlob(og))) {
-			return fmt.Sprintf("non-goal %q negates owned target %q", nonGoal, og)
-		}
-	}
-	return ""
-}
-
-func countDistinctPackages(owned []string) int {
-	pkgs := make(map[string]struct{}, len(owned))
-	for _, g := range owned {
-		norm := normaliseGlob(g)
-		if norm == "" {
-			continue
-		}
-		dir := path.Dir(norm)
-		// Strip trailing wildcard directory segments so internal/spec/** -> internal/spec.
-		dir = strings.TrimSuffix(dir, "/**")
-		if strings.Contains(dir, "*") {
-			dir = strings.Split(dir, "*")[0]
-			dir = strings.TrimSuffix(dir, "/")
-		}
-		if dir == "" || dir == "." {
-			dir = norm
-		}
-		pkgs[dir] = struct{}{}
-	}
-	return len(pkgs)
-}
-
-var unsafeCommandPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\bgit\s+push\b[^\n]*--force`),
-	regexp.MustCompile(`(?i)\bgit\s+push\s+-f\b`),
-	regexp.MustCompile(`(?i)\bgit\s+reset\s+--hard\b`),
-	regexp.MustCompile(`(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+/(\s|$)`),
-	regexp.MustCompile(`(?i)\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+/(\s|$)`),
-}
-
-func detectUnsafeCommand(cmd string) string {
-	for _, re := range unsafeCommandPatterns {
-		if re.MatchString(cmd) {
-			return "contains destructive git or filesystem operation"
-		}
-	}
-	return ""
-}
-
-var checkLikeCommandRe = regexp.MustCompile(`(?i)\b(go\s+(test|vet)|pytest|npm\s+test|cargo\s+test|ruff|golangci-lint|eslint|lint|check|vet|test)\b`)
-
-func isCheckLikeCommand(cmd string) bool {
-	return checkLikeCommandRe.MatchString(cmd)
+	na, nb := normaliseGlob(a), normaliseGlob(b)
+	return na != "" && nb != "" && (na == nb || MatchGlob(na, nb) || MatchGlob(nb, na))
 }
 
 // CheckFiles checks changed repository-relative file paths against OwnedGlobs and DeniedGlobs.
 func CheckFiles(s *Spec, changedFiles []string) []Finding {
 	if s == nil {
-		return []Finding{{
-			Code:     "NIL_SPEC",
-			Severity: SeverityBlocking,
-			Message:  "spec must not be nil",
-		}}
+		return []Finding{{Code: "NIL_SPEC", Severity: SeverityBlocking, Message: "spec must not be nil"}}
 	}
 	var findings []Finding
 	for _, raw := range changedFiles {
@@ -620,21 +370,9 @@ func CheckFiles(s *Spec, changedFiles []string) []Finding {
 			continue
 		}
 		if matchesAnyGlob(s.DeniedGlobs, rel) {
-			findings = append(findings, Finding{
-				Code:     "DENIED_FILE_MODIFIED",
-				Severity: SeverityBlocking,
-				Field:    "denied_globs",
-				Message:  fmt.Sprintf("changed file %q matches denied_globs", rel),
-			})
-			continue
-		}
-		if !matchesAnyGlob(s.OwnedGlobs, rel) {
-			findings = append(findings, Finding{
-				Code:     "OUT_OF_SCOPE_FILE",
-				Severity: SeverityBlocking,
-				Field:    "owned_globs",
-				Message:  fmt.Sprintf("changed file %q is outside owned_globs", rel),
-			})
+			findings = append(findings, Finding{Code: "DENIED_FILE_MODIFIED", Severity: SeverityBlocking, Field: "denied_globs", Message: fmt.Sprintf("changed file %q matches denied_globs", rel)})
+		} else if !matchesAnyGlob(s.OwnedGlobs, rel) {
+			findings = append(findings, Finding{Code: "OUT_OF_SCOPE_FILE", Severity: SeverityBlocking, Field: "owned_globs", Message: fmt.Sprintf("changed file %q is outside owned_globs", rel)})
 		}
 	}
 	return findings
@@ -648,58 +386,52 @@ func FormatCriticContract(s *Spec) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Pre-Build Spec Contract\n")
-	if strings.TrimSpace(s.TaskID) != "" {
-		fmt.Fprintf(&b, "- **Task ID:** `%s`\n", strings.TrimSpace(s.TaskID))
+	if tid := strings.TrimSpace(s.TaskID); tid != "" {
+		fmt.Fprintf(&b, "- **Task ID:** `%s`\n", tid)
 	}
-	if strings.TrimSpace(s.Digest) != "" {
-		fmt.Fprintf(&b, "- **Digest:** `%s`\n", strings.TrimSpace(s.Digest))
+	if dig := strings.TrimSpace(s.Digest); dig != "" {
+		fmt.Fprintf(&b, "- **Digest:** `%s`\n", dig)
 	}
 	fmt.Fprintf(&b, "- **Goal:** %s\n", strings.TrimSpace(s.Goal))
 
-	writeBulletList := func(heading string, items []string) {
+	writeList := func(heading string, items []string, code bool) {
 		if len(items) == 0 {
 			return
 		}
 		fmt.Fprintf(&b, "\n### %s\n", heading)
 		for _, item := range items {
-			fmt.Fprintf(&b, "- `%s`\n", strings.TrimSpace(item))
+			if code {
+				fmt.Fprintf(&b, "- `%s`\n", item)
+			} else {
+				fmt.Fprintf(&b, "- %s\n", item)
+			}
 		}
 	}
-
-	writeBulletList("Owned Globs", normaliseAndSortStrings(s.OwnedGlobs))
-	writeBulletList("Denied Globs", normaliseAndSortStrings(s.DeniedGlobs))
-
+	writeList("Owned Globs", normaliseList(s.OwnedGlobs, true), true)
+	writeList("Denied Globs", normaliseList(s.DeniedGlobs, true), true)
 	if len(s.Interfaces) > 0 {
 		b.WriteString("\n### Interfaces\n")
 		for _, ic := range s.Interfaces {
-			if strings.TrimSpace(ic.Target) != "" {
-				fmt.Fprintf(&b, "- **%s** (`%s`): `%s`", strings.TrimSpace(ic.Name), strings.TrimSpace(ic.Target), strings.TrimSpace(ic.Signature))
+			if t := strings.TrimSpace(ic.Target); t != "" {
+				fmt.Fprintf(&b, "- **%s** (`%s`): `%s`", strings.TrimSpace(ic.Name), t, strings.TrimSpace(ic.Signature))
 			} else {
 				fmt.Fprintf(&b, "- **%s**: `%s`", strings.TrimSpace(ic.Name), strings.TrimSpace(ic.Signature))
 			}
-			if strings.TrimSpace(ic.Notes) != "" {
-				fmt.Fprintf(&b, " — %s", strings.TrimSpace(ic.Notes))
+			if n := strings.TrimSpace(ic.Notes); n != "" {
+				fmt.Fprintf(&b, " — %s", n)
 			}
 			b.WriteByte('\n')
 		}
 	}
-
-	if len(s.NonGoals) > 0 {
-		b.WriteString("\n### Non-Goals\n")
-		for _, ng := range normaliseAndSortStrings(s.NonGoals) {
-			fmt.Fprintf(&b, "- %s\n", ng)
-		}
-	}
-
-	writeBulletList("Verify Commands", normaliseTrimmedList(s.VerifyCommands))
+	writeList("Non-Goals", normaliseList(s.NonGoals, true), false)
+	writeList("Verify Commands", normaliseList(s.VerifyCommands, false), true)
 	return b.String()
 }
 
 // MatchGlob matches a slash-separated repository-relative path against a glob
 // pattern supporting `**` and `*`.
 func MatchGlob(pattern, relPath string) bool {
-	p := normaliseGlob(pattern)
-	s := normaliseGlob(relPath)
+	p, s := normaliseGlob(pattern), normaliseGlob(relPath)
 	if p == "" {
 		return false
 	}
@@ -707,10 +439,8 @@ func MatchGlob(pattern, relPath string) bool {
 }
 
 func normaliseGlob(raw string) string {
-	s := filepath.ToSlash(strings.TrimSpace(raw))
-	s = strings.TrimPrefix(s, "./")
-	s = strings.TrimSuffix(s, "/")
-	return s
+	s := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(raw)), "./")
+	return strings.TrimSuffix(s, "/")
 }
 
 func matchesAnyGlob(patterns []string, relPath string) bool {
@@ -744,72 +474,7 @@ func matchSegments(pSegs, sSegs []string) bool {
 		return false
 	}
 	matched, err := path.Match(pSegs[0], sSegs[0])
-	if err != nil || !matched {
-		return false
-	}
-	return matchSegments(pSegs[1:], sSegs[1:])
-}
-
-func parseBriefMarkdown(md string) Spec {
-	var s Spec
-	var section string
-	var goalLines []string
-
-	lines := strings.Split(md, "\n")
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if strings.HasPrefix(line, "#") {
-			heading := strings.ToLower(strings.TrimSpace(strings.TrimLeft(line, "#")))
-			switch {
-			case strings.Contains(heading, "non-goal") || strings.Contains(heading, "nongoal") || strings.Contains(heading, "exclusion"):
-				section = "nongoals"
-			case strings.Contains(heading, "goal"):
-				section = "goal"
-			case strings.Contains(heading, "owned") || strings.Contains(heading, "scope") || strings.Contains(heading, "files"):
-				section = "owned"
-			case strings.Contains(heading, "denied") || strings.Contains(heading, "forbidden"):
-				section = "denied"
-			case strings.Contains(heading, "interface"):
-				section = "interfaces"
-			case strings.Contains(heading, "verify") || strings.Contains(heading, "verification") || strings.Contains(heading, "check"):
-				section = "verify"
-			default:
-				section = ""
-			}
-			continue
-		}
-
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(line), "task:") || strings.HasPrefix(strings.ToLower(line), "task_id:") {
-			if idx := strings.IndexByte(line, ':'); idx >= 0 {
-				s.TaskID = strings.Trim(strings.TrimSpace(line[idx+1:]), "`")
-			}
-			continue
-		}
-
-		item := strings.TrimSpace(strings.TrimLeft(line, "-*"))
-		item = strings.Trim(item, "`")
-		switch section {
-		case "goal":
-			goalLines = append(goalLines, item)
-		case "owned":
-			s.OwnedGlobs = append(s.OwnedGlobs, item)
-		case "denied":
-			s.DeniedGlobs = append(s.DeniedGlobs, item)
-		case "nongoals":
-			s.NonGoals = append(s.NonGoals, item)
-		case "verify":
-			s.VerifyCommands = append(s.VerifyCommands, item)
-		case "interfaces":
-			if ic, ok := ParseInterfaceFlag(item); ok {
-				s.Interfaces = append(s.Interfaces, ic)
-			}
-		}
-	}
-	s.Goal = strings.Join(goalLines, " ")
-	return s
+	return err == nil && matched && matchSegments(pSegs[1:], sSegs[1:])
 }
 
 // ParseInterfaceFlag parses `<name>:<signature>` (or `<name>|<target>|<signature>`) into an InterfaceContract.
@@ -818,15 +483,12 @@ func ParseInterfaceFlag(raw string) (InterfaceContract, bool) {
 	if trimmed == "" {
 		return InterfaceContract{}, false
 	}
-	if strings.Contains(trimmed, "|") {
-		parts := strings.SplitN(trimmed, "|", 3)
-		if len(parts) == 3 {
-			return InterfaceContract{
-				Name:      strings.TrimSpace(parts[0]),
-				Target:    strings.TrimSpace(parts[1]),
-				Signature: strings.TrimSpace(parts[2]),
-			}, true
-		}
+	if parts := strings.SplitN(trimmed, "|", 3); len(parts) == 3 {
+		return InterfaceContract{
+			Name:      strings.TrimSpace(parts[0]),
+			Target:    strings.TrimSpace(parts[1]),
+			Signature: strings.TrimSpace(parts[2]),
+		}, true
 	}
 	idx := strings.IndexByte(trimmed, ':')
 	if idx <= 0 {

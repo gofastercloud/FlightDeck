@@ -47,15 +47,25 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 		t.Fatalf("unexpected init payload: %+v", initPayload)
 	}
 
-	// 2. bsq spec check
-	out.Reset()
-	errBuf.Reset()
-	code = runSpecCmd([]string{"check", specPath, "--json"}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("spec check exit=%d, stderr=%s", code, errBuf.String())
+	// 2. bsq spec check & validate
+	for _, sub := range []string{"check", "validate"} {
+		out.Reset()
+		errBuf.Reset()
+		code = runSpecCmd([]string{sub, specPath, "--json"}, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("spec %s exit=%d, stderr=%s", sub, code, errBuf.String())
+		}
 	}
 
-	// 3. bsq spec show
+	// 3. bsq spec digest
+	out.Reset()
+	errBuf.Reset()
+	code = runSpecCmd([]string{"digest", specPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != initPayload.Spec.Digest {
+		t.Fatalf("spec digest exit=%d, out=%q, want %q, err=%s", code, out.String(), initPayload.Spec.Digest, errBuf.String())
+	}
+
+	// 4. bsq spec show
 	out.Reset()
 	errBuf.Reset()
 	code = runSpecCmd([]string{"show", specPath}, &out, &errBuf)
@@ -63,7 +73,7 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 		t.Fatalf("spec show exit=%d, out=%s, err=%s", code, out.String(), errBuf.String())
 	}
 
-	// 4. bsq spec verify-diff (in-scope -> 0, out-of-scope -> 1)
+	// 5. bsq spec verify-diff (in-scope -> 0, out-of-scope -> 1)
 	out.Reset()
 	errBuf.Reset()
 	code = runSpecCmd([]string{"verify-diff", specPath, "--files", "internal/spec/spec.go"}, &out, &errBuf)
@@ -78,7 +88,7 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 		t.Fatalf("spec verify-diff denied exit=%d, want 1", code)
 	}
 
-	// 5. bsq spec check missing file -> exit 2
+	// 6. bsq spec check missing file -> exit 2
 	out.Reset()
 	errBuf.Reset()
 	code = runSpecCmd([]string{"check", filepath.Join(tmp, "missing.json")}, &out, &errBuf)
@@ -86,7 +96,7 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 		t.Fatalf("spec check missing file exit=%d, want 2", code)
 	}
 
-	// 6. bsq grant issue --spec binds task_id, allowed_globs, denied_globs, and spec_digest
+	// 7. bsq grant issue --spec binds task_id, allowed_globs, denied_globs, and spec_digest
 	worktree := filepath.Join(tmp, "wt")
 	if err := os.MkdirAll(worktree, 0o755); err != nil {
 		t.Fatal(err)
@@ -126,43 +136,30 @@ func TestSpecCLILifecycleAndGrantBinding(t *testing.T) {
 	}
 }
 
-func TestSpecCheckStrictAndInvalidSpecFailClosedGrant(t *testing.T) {
+func TestInvalidSpecFailsClosedInCheckAndGrant(t *testing.T) {
 	tmp := t.TempDir()
-	specPath := filepath.Join(tmp, "advisory-spec.json")
+	badSpec := filepath.Join(tmp, "bad-spec.json")
 
-	// Spec with advisory finding (weasel term in goal)
 	var out, errBuf bytes.Buffer
 	code := runSpecCmd([]string{
 		"init",
-		"--out", specPath,
-		"--task", "adv-1",
-		"--goal", "Clean up handler logic etc.",
+		"--out", badSpec,
+		"--task", "bad-1",
+		"--goal", "",
 		"--own", "internal/spec/**",
 		"--non-goal", "Do not touch cli",
 		"--verify", "go test ./internal/spec/...",
 	}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("expected non-strict init to succeed with advisory, got %d (%s)", code, errBuf.String())
+	if code != 1 {
+		t.Fatalf("expected invalid spec init to exit 1, got %d (%s)", code, errBuf.String())
 	}
 
 	out.Reset()
 	errBuf.Reset()
-	code = runSpecCmd([]string{"check", specPath, "--strict"}, &out, &errBuf)
+	code = runSpecCmd([]string{"validate", badSpec}, &out, &errBuf)
 	if code != 1 {
-		t.Fatalf("expected strict check to fail with exit 1, got %d", code)
+		t.Fatalf("expected validate on invalid spec to exit 1, got %d", code)
 	}
-
-	// Blocking spec must fail closed in grant issue --spec
-	badSpec := filepath.Join(tmp, "bad-spec.json")
-	_ = runSpecCmd([]string{
-		"init",
-		"--out", badSpec,
-		"--task", "bad-1",
-		"--goal", "Implement TBD",
-		"--own", "internal/spec/**",
-		"--non-goal", "Do not touch cli",
-		"--verify", "go test ./internal/spec/...",
-	}, &out, &errBuf)
 
 	worktree := filepath.Join(tmp, "wt-bad")
 	if err := os.MkdirAll(worktree, 0o755); err != nil {
