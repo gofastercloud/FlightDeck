@@ -82,3 +82,23 @@ func TestLinuxSandboxEnforcement(t *testing.T) {
 		t.Fatalf("Linux sandbox subprocess failed: %v\n%s", err, string(out))
 	}
 }
+
+func TestLandlockHandledNetFlags(t *testing.T) {
+	t.Parallel()
+	if got := landlockHandledNet(3, policy.NetworkPolicyNone); got != 0 {
+		t.Fatalf("ABI 3 must return 0 handledNet, got %#x", got)
+	}
+	if got := landlockHandledNet(4, policy.NetworkPolicyLoopback); got != 0 {
+		t.Fatalf("loopback must return 0 handledNet on ABI v4+, got %#x", got)
+	}
+	if got := landlockHandledNet(4, ""); got != 0 {
+		t.Fatalf("empty network_policy must return 0 handledNet on ABI v4+, got %#x", got)
+	}
+	wantNone := uint64(landlockAccessNetBindTCP | landlockAccessNetConnectTCP)
+	if got := landlockHandledNet(4, policy.NetworkPolicyNone); got != wantNone {
+		t.Fatalf("none handledNet = %#x, want %#x", got, wantNone)
+	}
+	if got := landlockHandledNet(4, policy.NetworkPolicyAllowlist); got != landlockAccessNetConnectTCP {
+		t.Fatalf("allowlist handledNet = %#x, want %#x", got, uint64(landlockAccessNetConnectTCP))
+	}
+}

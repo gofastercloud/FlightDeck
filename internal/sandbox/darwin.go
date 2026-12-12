@@ -132,7 +132,7 @@ func CompileSeatbeltProfile(p Profile) (string, error) {
 					fmt.Fprintf(&b, "(allow process-exec (literal %s))\n", sbplQuote(realPath))
 				}
 			}
-			fmt.Fprintf(&b, "(allow process-exec (regex #%s))\n", sbplQuote("^.*/"+regexp.QuoteMeta(bin)+"$"))
+			fmt.Fprintf(&b, "(allow process-exec (regex #%s))\n", sbplRegexQuote("^.*/"+regexp.QuoteMeta(bin)+"$"))
 		}
 	}
 
@@ -168,4 +168,10 @@ func sbplQuote(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
 	return `"` + s + `"`
+}
+
+func sbplRegexQuote(pattern string) string {
+	// SBPL regex literals (#"...") pass backslashes directly to the regex engine,
+	// so only embedded double quotes need escaping.
+	return `"` + strings.ReplaceAll(pattern, `"`, `\"`) + `"`
 }

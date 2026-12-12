@@ -7,8 +7,8 @@ import (
 	"context"
 	"os/exec"
 
-	"github.com/gofastercloud/bordersquirrel/internal/policy"
 	"github.com/gofastercloud/bordersquirrel/internal/sandbox"
+	"github.com/gofastercloud/bordersquirrel/pkg/grant"
 )
 
 // ErrUnsupported indicates that the requested sandbox mechanism is not
@@ -25,7 +25,7 @@ type Profile = sandbox.Profile
 type HostCapabilities = sandbox.HostCapabilities
 
 // CompileFromGrant compiles a v1 or v2 WorktreeGrant into a sandbox Profile.
-func CompileFromGrant(g policy.WorktreeGrant, opts CompileOptions) (Profile, error) {
+func CompileFromGrant(g grant.WorktreeGrant, opts CompileOptions) (Profile, error) {
 	return sandbox.CompileFromGrant(g, opts)
 }
 

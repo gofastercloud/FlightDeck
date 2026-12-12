@@ -92,6 +92,22 @@ func landlockReadWriteFS(abi int) uint64 {
 	return landlockHandledFS(abi)
 }
 
+func landlockHandledNet(abi int, networkPolicy string) uint64 {
+	if abi < 4 {
+		return 0
+	}
+	switch strings.TrimSpace(networkPolicy) {
+	case policy.NetworkPolicyNone:
+		return landlockAccessNetBindTCP | landlockAccessNetConnectTCP
+	case policy.NetworkPolicyAllowlist:
+		return landlockAccessNetConnectTCP
+	default:
+		// Landlock net_port filters by port number rather than IP address,
+		// so loopback-only IP filtering cannot be expressed via net_port rules.
+		return 0
+	}
+}
+
 func applyLandlock(p Profile) error {
 	abi := detectLandlockABI()
 	if abi <= 0 {
@@ -99,10 +115,7 @@ func applyLandlock(p Profile) error {
 	}
 
 	handledFS := landlockHandledFS(abi)
-	var handledNet uint64
-	if abi >= 4 && p.NetworkPolicy != "" {
-		handledNet = landlockAccessNetBindTCP | landlockAccessNetConnectTCP
-	}
+	handledNet := landlockHandledNet(abi, p.NetworkPolicy)
 
 	// Build landlock_ruleset_attr: 8 bytes for ABI < 4, 16 bytes for ABI >= 4.
 	var attrBuf [16]byte
@@ -148,16 +161,14 @@ func applyLandlock(p Profile) error {
 
 	// ABI v4+ TCP port restrictions.
 	if abi >= 4 && handledNet != 0 {
-		switch strings.TrimSpace(p.NetworkPolicy) {
-		case policy.NetworkPolicyNone:
-			// No net_port rules added: all TCP bind/connect denied.
-		case policy.NetworkPolicyAllowlist:
+		if strings.TrimSpace(p.NetworkPolicy) == policy.NetworkPolicyAllowlist {
 			for _, ep := range p.EgressAllowlist {
 				if port, ok := parsePortFromEndpoint(ep); ok {
-					_ = addLandlockNetPortRule(fd, port, landlockAccessNetConnectTCP)
+					if err := addLandlockNetPortRule(fd, port, landlockAccessNetConnectTCP); err != nil {
+						return fmt.Errorf("landlock net_port rule %d: %w", port, err)
+					}
 				}
 			}
-		default: // loopback: allow ephemeral/local bind & connect if ports specified
 		}
 	}
 

@@ -138,3 +138,26 @@ func TestDarwinSeatbeltEnforcement(t *testing.T) {
 		t.Fatalf("expected non-allowlisted /usr/bin/true to be blocked, out=%q", out)
 	}
 }
+
+func TestDarwinSeatbeltRegexQuoting(t *testing.T) {
+	t.Parallel()
+	wt := t.TempDir()
+	sbpl, err := CompileSeatbeltProfile(Profile{
+		WorktreeRoot:    wt,
+		AllowedBinaries: []string{"python3.11", "g++"},
+		NetworkPolicy:   policy.NetworkPolicyLoopback,
+	})
+	if err != nil {
+		t.Fatalf("CompileSeatbeltProfile: %v", err)
+	}
+	for _, want := range []string{`#"^.*/python3\.11$"`, `#"^.*/g\+\+$"`} {
+		if !strings.Contains(sbpl, want) {
+			t.Fatalf("expected SBPL to contain %s, got:\n%s", want, sbpl)
+		}
+	}
+	for _, bad := range []string{`python3\\.11`, `g\\+\\+`} {
+		if strings.Contains(sbpl, bad) {
+			t.Fatalf("SBPL contains double-escaped regex %s:\n%s", bad, sbpl)
+		}
+	}
+}
