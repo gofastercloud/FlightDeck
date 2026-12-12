@@ -21,6 +21,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/semver"
 	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
@@ -503,17 +504,17 @@ type CriticLLMRequest struct {
 }
 
 type CriticRunOptions struct {
-	Workdir, TaskID, BaseRef, HeadRef, Session, Pane, OrgPackDir, Acorn, SpecPath, StateDir string
-	Attempt, PRNumber                                                                       int
-	Contract                                                                                *AcceptanceContract
-	Config                                                                                  CriticConfig
-	SkipLinters                                                                             bool
-	Getenv                                                                                  func(string) string
-	Now                                                                                     func() time.Time
-	CheckRunner                                                                             func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
-	LinterLookPath                                                                          func(string) (string, error)
-	LinterRunner                                                                            func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
-	LLMRunner                                                                               func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
+	Workdir, TaskID, BaseRef, HeadRef, Session, Pane, OrgPackDir, Acorn, SpecPath, StateDir, PRTitle string
+	Attempt, PRNumber                                                                                int
+	Contract                                                                                         *AcceptanceContract
+	Config                                                                                           CriticConfig
+	SkipLinters                                                                                      bool
+	Getenv                                                                                           func(string) string
+	Now                                                                                              func() time.Time
+	CheckRunner                                                                                      func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
+	LinterLookPath                                                                                   func(string) (string, error)
+	LinterRunner                                                                                     func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
+	LLMRunner                                                                                        func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
 }
 
 type CriticRunResult struct {
@@ -732,8 +733,20 @@ func runCriticLayer1(ctx context.Context, opts CriticRunOptions, cfg CriticConfi
 		linterBlocking, layer1Advisory = linterRes.BlockingFindings, linterRes.AdvisoryFindings
 	}
 
+	var titleFindings []BlockingFinding
+	if strings.TrimSpace(opts.PRTitle) != "" {
+		if titleErr := semver.ValidateConventionalTitle(opts.PRTitle); titleErr != nil {
+			titleFindings = append(titleFindings, BlockingFinding{
+				Code:        FindingCheckFailed,
+				Severity:    SeverityBlocking,
+				Message:     fmt.Sprintf("PR title %q violates Conventional Commits: %v", opts.PRTitle, titleErr),
+				Remediation: "update the PR title to follow '<type>[scope][!]: <description>' (e.g. 'feat(scope): summary')",
+			})
+		}
+	}
+
 	var layer1Findings []BlockingFinding
-	for _, group := range [][]BlockingFinding{ownershipFindings, staticFindings, revertFindings, checkFindings, linterBlocking} {
+	for _, group := range [][]BlockingFinding{titleFindings, ownershipFindings, staticFindings, revertFindings, checkFindings, linterBlocking} {
 		layer1Findings = append(layer1Findings, group...)
 	}
 	antiFalsify := AntiFalsificationSummary{

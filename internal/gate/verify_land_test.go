@@ -620,3 +620,49 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 		t.Fatalf("expected previously deferred wtDirty to be removed, stat err=%v", err)
 	}
 }
+
+func TestVerifyAndLand_RejectsNonConventionalPRTitle(t *testing.T) {
+	_, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
+		PRNumber: 298,
+		Workdir:  t.TempDir(),
+		Getenv:   func(string) string { return "" },
+		ViewPR: func(_ context.Context, _ string, pr int) (PRMetadata, error) {
+			return PRMetadata{
+				Number:      pr,
+				Title:       "WIP: non-conventional PR title",
+				HeadRefName: "feat/test",
+				HeadRefOid:  "deadbeef",
+				BaseRefName: "main",
+				State:       "OPEN",
+			}, nil
+		},
+	})
+	if err == nil {
+		t.Fatal("expected non-conventional PR title to fail RunVerifyAndLand")
+	}
+	if !strings.Contains(err.Error(), "Conventional Commits") {
+		t.Fatalf("expected Conventional Commits error, got: %v", err)
+	}
+}
+
+func TestCriticLayer1_RejectsNonConventionalPRTitle(t *testing.T) {
+	findings, _, _, _, err := runCriticLayer1(
+		context.Background(),
+		CriticRunOptions{
+			PRTitle:     "Update stuff without prefix",
+			SkipLinters: true,
+		},
+		CriticConfig{},
+		AcceptanceContract{},
+		nil, nil, t.TempDir(), "HEAD", "HEAD", nil, "",
+	)
+	if err != nil {
+		t.Fatalf("runCriticLayer1 unexpected error: %v", err)
+	}
+	if len(findings) == 0 {
+		t.Fatal("expected blocking finding for non-conventional PR title")
+	}
+	if !strings.Contains(findings[0].Message, "Conventional Commits") {
+		t.Fatalf("expected Conventional Commits finding message, got %q", findings[0].Message)
+	}
+}

@@ -22,8 +22,8 @@ func TestHelp_14VisibleCommandsAndFooter(t *testing.T) {
 		"install", "upgrade", "doctor", "version",
 	}
 	notVisible := []string{
-		// 8 hidden
-		"dash", "prs", "issues", "tests", "hook", "git-credential", "gh", "lsp",
+		// 9 hidden
+		"dash", "prs", "issues", "tests", "hook", "git-credential", "gh", "lsp", "release",
 		// 5 internal
 		"critic", "eval", "grant", "ledger", "repomap", "internal",
 		// 11 deprecated soft aliases
@@ -61,8 +61,8 @@ func TestHelpAll_ShowsHiddenAndInternal(t *testing.T) {
 		"up", "down", "ls", "reset", "clip",
 		"fleet", "web", "review", "report", "acorn",
 		"install", "upgrade", "doctor", "version",
-		// 8 hidden
-		"dash", "prs", "issues", "tests", "hook", "git-credential", "gh", "lsp",
+		// 9 hidden
+		"dash", "prs", "issues", "tests", "hook", "git-credential", "gh", "lsp", "release",
 		// 5 internal
 		"critic", "eval", "grant", "ledger", "repomap",
 	}
@@ -147,7 +147,7 @@ func TestCompatMatrix_KeptVisibleAndNewSubcommands(t *testing.T) {
 }
 
 func TestCompatMatrix_PermanentSilentHiddenAndInternalAliases(t *testing.T) {
-	// 8 permanent silent hidden commands
+	// 9 permanent silent hidden commands
 	silentHidden := []struct {
 		args     []string
 		stdin    string
@@ -161,6 +161,7 @@ func TestCompatMatrix_PermanentSilentHiddenAndInternalAliases(t *testing.T) {
 		{[]string{"git-credential"}, "", 2},
 		{[]string{"gh", "--help"}, "", 0},
 		{[]string{"lsp", "--help"}, "", 0},
+		{[]string{"release", "--help"}, "", 0},
 	}
 	for _, tc := range silentHidden {
 		var stdin io.Reader

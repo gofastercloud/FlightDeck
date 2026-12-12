@@ -70,6 +70,7 @@ type hookDeps struct {
 	approvalTimeout       time.Duration
 	detectProjectRepos    func(project string, explicit []string, opts fleet.FleetOptions) []string
 	repoVisibilityFetcher session.RepoVisibilityFetcher
+	semverProber          policy.SemVerProber
 }
 
 type pmReportHookState struct {
@@ -739,17 +740,22 @@ func runPreToolUseHookWithDeps(p hookPayload, out io.Writer, env func(string) st
 		req := policy.PolicyRequest{
 			Role: res.Role, Grant: res.Grant, FailClosed: res.FailClosed, DenyReason: res.DenyReason,
 			Cwd: workdir, ToolName: toolName, Args: args,
-			MergePolicy:       string(bsq.MergePolicy(strings.ToLower(bsq.LookupEnv(env, "BSQ_MERGE_POLICY")))),
-			AllowWildcardBind: bsq.ResolveBoolConfig(nil, workdir, bsq.EnvAllowWildcardBind, bsq.DefaultAllowWildcardBind, env),
-			ScratchDir:        bsq.LookupEnv(env, "BSQ_SCRATCH_DIR"),
-			ArtifactDir:       bsq.FirstNonEmpty(p.ArtifactDirectoryPath, p.ArtifactDirectorySnake),
-			GrantKeyPath:      keyPath,
-			HomeDir:           strings.TrimSpace(env("HOME")),
-			XDGStateHome:      strings.TrimSpace(env("XDG_STATE_HOME")),
-			OrgForbiddenGlobs: orgForbiddenGlobs,
+			MergePolicy:          string(bsq.MergePolicy(strings.ToLower(bsq.LookupEnv(env, "BSQ_MERGE_POLICY")))),
+			AllowWildcardBind:    bsq.ResolveBoolConfig(nil, workdir, bsq.EnvAllowWildcardBind, bsq.DefaultAllowWildcardBind, env),
+			ScratchDir:           bsq.LookupEnv(env, "BSQ_SCRATCH_DIR"),
+			ArtifactDir:          bsq.FirstNonEmpty(p.ArtifactDirectoryPath, p.ArtifactDirectorySnake),
+			GrantKeyPath:         keyPath,
+			HomeDir:              strings.TrimSpace(env("HOME")),
+			XDGStateHome:         strings.TrimSpace(env("XDG_STATE_HOME")),
+			OrgForbiddenGlobs:    orgForbiddenGlobs,
+			SemVerProber:         deps.semverProber,
+			SemVerOverrideReason: bsq.LookupEnv(env, "BSQ_SEMVER_OVERRIDE_REASON"),
 		}
 		session.ApplyAcornGrantDefaults(&req, activeAcorn)
 		dec = policy.EvaluatePolicy(req)
+	}
+	if dec.Allowed {
+		dec = policy.EvaluateSemVerGuard(toolName, args, workdir, bsq.LookupEnv(env, "BSQ_SEMVER_OVERRIDE_REASON"), deps.semverProber)
 	}
 
 	if !dec.Allowed && !maybeAwaitPreToolUseApprovalIPC(p, workdir, toolName, &dec, env, deps) {
