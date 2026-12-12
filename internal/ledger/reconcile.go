@@ -29,32 +29,33 @@ type ReconcileReport struct {
 // ledger.jsonl with Seq > snapshot.LastSeq, returning the folded SnapshotState,
 // the replayed events, and any mid-file corruption diagnostics.
 func (s *Store) Replay() (SnapshotState, []Envelope, []Diagnostic, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.flock(syscall.LOCK_SH); err != nil {
-		return SnapshotState{}, nil, nil, err
-	}
-	defer func() { _ = s.flock(syscall.LOCK_UN) }()
-
-	state, err := s.readSnapshotLocked()
-	if err != nil {
-		return SnapshotState{}, nil, nil, err
-	}
-
-	events, diags, err := s.readAllLocked()
-	if err != nil {
-		return SnapshotState{}, nil, nil, err
-	}
-
+	var state SnapshotState
 	var replayed []Envelope
-	for _, ev := range events {
-		if ev.Seq > state.LastSeq {
-			ApplyEvent(&state, ev)
-			replayed = append(replayed, ev)
+	var diags []Diagnostic
+	err := s.withFlock(syscall.LOCK_SH, func() error {
+		var err error
+		state, err = s.readSnapshotLocked()
+		if err != nil {
+			return err
 		}
-	}
 
+		var events []Envelope
+		events, diags, err = s.readAllLocked()
+		if err != nil {
+			return err
+		}
+
+		for _, ev := range events {
+			if ev.Seq > state.LastSeq {
+				ApplyEvent(&state, ev)
+				replayed = append(replayed, ev)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return SnapshotState{}, nil, nil, err
+	}
 	return state, replayed, diags, nil
 }
 

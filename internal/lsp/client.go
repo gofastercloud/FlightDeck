@@ -99,6 +99,18 @@ type Client struct {
 	readErr    error
 }
 
+func newClient(root string, r io.Reader, w io.WriteCloser, cmd *exec.Cmd) *Client {
+	return &Client{
+		root:    root,
+		r:       bufio.NewReaderSize(r, 64*1024),
+		w:       w,
+		cmd:     cmd,
+		pending: make(map[int64]pendingCall),
+		docs:    make(map[string]openedDoc),
+		done:    make(chan struct{}),
+	}
+}
+
 // StartStdio spawns command in root and returns an uninitialised LSP Client.
 func StartStdio(ctx context.Context, root string, command []string) (*Client, error) {
 	if len(command) == 0 {
@@ -117,15 +129,7 @@ func StartStdio(ctx context.Context, root string, command []string) (*Client, er
 		_ = stdin.Close()
 		return nil, fmt.Errorf("lsp stdout pipe: %w", err)
 	}
-	c := &Client{
-		root:    root,
-		r:       bufio.NewReaderSize(stdout, 64*1024),
-		w:       stdin,
-		cmd:     cmd,
-		pending: make(map[int64]pendingCall),
-		docs:    make(map[string]openedDoc),
-		done:    make(chan struct{}),
-	}
+	c := newClient(root, stdout, stdin, cmd)
 	cmd.Stderr = &c.stderr
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
@@ -138,14 +142,7 @@ func StartStdio(ctx context.Context, root string, command []string) (*Client, er
 
 // NewClient constructs an LSP Client over an existing reader and writer (e.g. io.Pipe for tests).
 func NewClient(root string, r io.Reader, w io.WriteCloser) *Client {
-	c := &Client{
-		root:    root,
-		r:       bufio.NewReaderSize(r, 64*1024),
-		w:       w,
-		pending: make(map[int64]pendingCall),
-		docs:    make(map[string]openedDoc),
-		done:    make(chan struct{}),
-	}
+	c := newClient(root, r, w, nil)
 	go c.readLoop()
 	return c
 }
@@ -355,50 +352,52 @@ func (c *Client) EnsureOpen(filePath, languageID, content string) (string, error
 	return uri, err
 }
 
-// Definition queries textDocument/definition for target (1-based line/col).
-func (c *Client) Definition(ctx context.Context, spec ServerSpec, target Target) ([]NavLocation, error) {
+func (c *Client) openPositionParams(spec ServerSpec, target Target) (TextDocumentPositionParams, error) {
 	uri, err := c.EnsureOpen(target.File, spec.LanguageID(target.File), "")
 	if err != nil {
-		return nil, err
+		return TextDocumentPositionParams{}, err
 	}
-	params := TextDocumentPositionParams{
+	return TextDocumentPositionParams{
 		TextDocument: TextDocumentIdentifier{URI: uri},
 		Position:     target.ToLSPPosition(),
-	}
+	}, nil
+}
+
+func (c *Client) callLocations(ctx context.Context, method string, params any) ([]NavLocation, error) {
 	var raw json.RawMessage
-	if err := c.call(ctx, "textDocument/definition", params, &raw); err != nil {
+	if err := c.call(ctx, method, params, &raw); err != nil {
 		return nil, err
 	}
 	return parseLocations(raw, c.root), nil
+}
+
+// Definition queries textDocument/definition for target (1-based line/col).
+func (c *Client) Definition(ctx context.Context, spec ServerSpec, target Target) ([]NavLocation, error) {
+	params, err := c.openPositionParams(spec, target)
+	if err != nil {
+		return nil, err
+	}
+	return c.callLocations(ctx, "textDocument/definition", params)
 }
 
 // References queries textDocument/references for target (1-based line/col).
 func (c *Client) References(ctx context.Context, spec ServerSpec, target Target, includeDecl bool) ([]NavLocation, error) {
-	uri, err := c.EnsureOpen(target.File, spec.LanguageID(target.File), "")
+	posParams, err := c.openPositionParams(spec, target)
 	if err != nil {
 		return nil, err
 	}
-	params := ReferenceParams{
-		TextDocument: TextDocumentIdentifier{URI: uri},
-		Position:     target.ToLSPPosition(),
+	return c.callLocations(ctx, "textDocument/references", ReferenceParams{
+		TextDocument: posParams.TextDocument,
+		Position:     posParams.Position,
 		Context:      ReferenceContext{IncludeDeclaration: includeDecl},
-	}
-	var raw json.RawMessage
-	if err := c.call(ctx, "textDocument/references", params, &raw); err != nil {
-		return nil, err
-	}
-	return parseLocations(raw, c.root), nil
+	})
 }
 
 // Hover queries textDocument/hover for target (1-based line/col).
 func (c *Client) Hover(ctx context.Context, spec ServerSpec, target Target) (HoverResult, error) {
-	uri, err := c.EnsureOpen(target.File, spec.LanguageID(target.File), "")
+	params, err := c.openPositionParams(spec, target)
 	if err != nil {
 		return HoverResult{}, err
-	}
-	params := TextDocumentPositionParams{
-		TextDocument: TextDocumentIdentifier{URI: uri},
-		Position:     target.ToLSPPosition(),
 	}
 	var h Hover
 	if err := c.call(ctx, "textDocument/hover", params, &h); err != nil {
@@ -460,23 +459,30 @@ func (c *Client) Close() error {
 	return closeErr
 }
 
+func parseOneLocation(raw json.RawMessage, root string) (NavLocation, bool) {
+	var loc Location
+	if err := json.Unmarshal(raw, &loc); err == nil && loc.URI != "" {
+		return rangeToNavLocation(URIToFile(loc.URI, root), loc.Range), true
+	}
+	var link LocationLink
+	if err := json.Unmarshal(raw, &link); err == nil && link.TargetURI != "" {
+		r := link.TargetSelectionRange
+		if r == (Range{}) {
+			r = link.TargetRange
+		}
+		return rangeToNavLocation(URIToFile(link.TargetURI, root), r), true
+	}
+	return NavLocation{}, false
+}
+
 func parseLocations(raw json.RawMessage, root string) []NavLocation {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return []NavLocation{}
 	}
 	if trimmed[0] == '{' {
-		var loc Location
-		if err := json.Unmarshal(trimmed, &loc); err == nil && loc.URI != "" {
-			return []NavLocation{rangeToNavLocation(URIToFile(loc.URI, root), loc.Range)}
-		}
-		var link LocationLink
-		if err := json.Unmarshal(trimmed, &link); err == nil && link.TargetURI != "" {
-			r := link.TargetSelectionRange
-			if r == (Range{}) {
-				r = link.TargetRange
-			}
-			return []NavLocation{rangeToNavLocation(URIToFile(link.TargetURI, root), r)}
+		if loc, ok := parseOneLocation(trimmed, root); ok {
+			return []NavLocation{loc}
 		}
 		return []NavLocation{}
 	}
@@ -489,18 +495,8 @@ func parseLocations(raw json.RawMessage, root string) []NavLocation {
 	}
 	out := make([]NavLocation, 0, len(items))
 	for _, item := range items {
-		var loc Location
-		if err := json.Unmarshal(item, &loc); err == nil && loc.URI != "" {
-			out = append(out, rangeToNavLocation(URIToFile(loc.URI, root), loc.Range))
-			continue
-		}
-		var link LocationLink
-		if err := json.Unmarshal(item, &link); err == nil && link.TargetURI != "" {
-			r := link.TargetSelectionRange
-			if r == (Range{}) {
-				r = link.TargetRange
-			}
-			out = append(out, rangeToNavLocation(URIToFile(link.TargetURI, root), r))
+		if loc, ok := parseOneLocation(item, root); ok {
+			out = append(out, loc)
 		}
 	}
 	return out
