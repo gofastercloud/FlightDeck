@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
-	"github.com/gofastercloud/bordersquirrel/internal/fleet"
-	"github.com/gofastercloud/bordersquirrel/internal/gh"
 	"maps"
 	"net/http"
 	"net/url"
@@ -16,6 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/fleet"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 const (
@@ -149,27 +150,16 @@ type SummaryDeps struct {
 // CollectSummary gathers shipped items, in-flight work, and up-next/blocked backlog
 // across either a single repository or a project fleet.
 func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) (SummaryReport, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = resolveCtx(ctx)
 	if opts.Limit == 0 {
 		opts.Limit = DefaultSummaryLimit
 	}
 	if opts.Limit < 1 {
 		return SummaryReport{}, fmt.Errorf("limit must be >= 1, got %d", opts.Limit)
 	}
-	workdir := strings.TrimSpace(opts.Workdir)
-	if workdir == "" {
-		workdir = "."
-	}
-	getenv := bsq.ResolveGetenv(deps.Getenv)
-	nowFn := deps.Now
-	if nowFn == nil {
-		nowFn = func() time.Time { return time.Now().UTC() }
-	}
-	discoverFleet := deps.DiscoverFleet
-	if discoverFleet == nil {
-		discoverFleet = fleet.DiscoverFleet
+	workdir, project, getenv, err := resolveWorkdirAndProject(opts.Workdir, opts.Project, deps.Getenv)
+	if err != nil {
+		return SummaryReport{}, err
 	}
 	resolveRepo := deps.ResolveRepo
 	if resolveRepo == nil {
@@ -182,13 +172,8 @@ func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) 
 		}
 	}
 
-	project, err := bsq.ResolveProject(opts.Project, workdir, getenv)
-	if err != nil {
-		return SummaryReport{}, err
-	}
-
 	report := SummaryReport{
-		Mode: summaryModeSingleRepo, Project: project, Repos: []string{}, Limit: opts.Limit, GeneratedAt: nowFn().UTC(),
+		Mode: summaryModeSingleRepo, Project: project, Repos: []string{}, Limit: opts.Limit, GeneratedAt: resolveNow(deps.Now),
 		Shipped: []SummaryShippedItem{}, UpNext: []SummaryUpNextItem{},
 		InFlight: SummaryInFlight{Issues: []SummaryInFlightIssue{}, PRs: []SummaryInFlightPR{}, Sessions: []SummarySession{}},
 	}
@@ -198,8 +183,11 @@ func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) 
 		report.Mode = summaryModeProject
 		fleetOpts = fleet.FleetOptions{Project: project}
 	}
-	fleetReport := discoverFleet(fleetOpts)
-	appendFleetWarnings(&report, fleetReport)
+	fleetReport := resolveDiscoverFleet(deps.DiscoverFleet)(fleetOpts)
+	for _, uh := range fleetReport.UnreachableHosts {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("rex (%s): %s", uh.Host, cmp.Or(strings.TrimSpace(uh.Error), "unreachable")))
+	}
+	report.Warnings = append(report.Warnings, fleetReport.Warnings...)
 
 	repos, err := resolveSummaryRepos(opts, project, workdir, getenv, fleetReport, resolveRepo)
 	if err != nil {
@@ -215,22 +203,15 @@ func CollectSummary(ctx context.Context, opts SummaryOptions, deps SummaryDeps) 
 	var allShipped []SummaryShippedItem
 	var allUpNext, allBlocked []SummaryUpNextItem
 	fetchLimit := min(max(opts.Limit*3, 10), 100)
-
 	for _, repo := range repos {
 		collectRepoSummary(ctx, repo, fetchLimit, deps, &report, &allShipped, &allUpNext, &allBlocked)
 	}
 
 	sortShippedItems(allShipped)
-	if len(allShipped) > opts.Limit {
-		allShipped = allShipped[:opts.Limit]
-	}
-	report.Shipped = allShipped
+	report.Shipped = allShipped[:min(len(allShipped), opts.Limit)]
 	sortSummaryInFlight(&report.InFlight)
 	sortUpNextItems(allUpNext)
-	if len(allUpNext) > opts.Limit {
-		allUpNext = allUpNext[:opts.Limit]
-	}
-	report.UpNext = allUpNext
+	report.UpNext = allUpNext[:min(len(allUpNext), opts.Limit)]
 	sortUpNextItems(allBlocked)
 	report.Blocked = allBlocked
 	return report, nil
@@ -244,25 +225,23 @@ func collectRepoSummary(
 		report.Warnings = append(report.Warnings, fmt.Sprintf("%s open PRs: %v", repo, err))
 	} else {
 		for _, pr := range openPRs {
-			if strings.EqualFold(pr.State, "MERGED") || strings.EqualFold(pr.State, "CLOSED") {
-				continue
+			if !strings.EqualFold(pr.State, "MERGED") && !strings.EqualFold(pr.State, "CLOSED") {
+				report.InFlight.PRs = append(report.InFlight.PRs, SummaryInFlightPR{
+					Repo: repo, Number: pr.Number, Title: pr.Title, URL: pr.URL, Draft: pr.IsDraft, HeadRef: pr.HeadRefName,
+				})
 			}
-			report.InFlight.PRs = append(report.InFlight.PRs, SummaryInFlightPR{
-				Repo: repo, Number: pr.Number, Title: pr.Title, URL: pr.URL, Draft: pr.IsDraft, HeadRef: pr.HeadRefName,
-			})
 		}
 	}
 	if mergedPRs, err := deps.FetchMergedPRs(ctx, repo, fetchLimit); err != nil {
 		report.Warnings = append(report.Warnings, fmt.Sprintf("%s merged PRs: %v", repo, err))
 	} else {
 		for _, pr := range mergedPRs {
-			if !strings.EqualFold(pr.State, "MERGED") && pr.MergedAt.IsZero() {
-				continue
+			if strings.EqualFold(pr.State, "MERGED") || !pr.MergedAt.IsZero() {
+				*allShipped = append(*allShipped, SummaryShippedItem{
+					Kind: "pr", Repo: repo, Number: pr.Number, Title: pr.Title, URL: pr.URL,
+					Timestamp: firstNonZeroTime(pr.MergedAt, pr.UpdatedAt).UTC(),
+				})
 			}
-			*allShipped = append(*allShipped, SummaryShippedItem{
-				Kind: "pr", Repo: repo, Number: pr.Number, Title: pr.Title, URL: pr.URL,
-				Timestamp: firstNonZeroTime(pr.MergedAt, pr.UpdatedAt).UTC(),
-			})
 		}
 	}
 	if openIssues, err := deps.FetchOpenIssues(ctx, repo); err != nil {
@@ -270,8 +249,7 @@ func collectRepoSummary(
 	} else {
 		for _, issue := range openIssues {
 			labelNames := extractSummaryLabelNames(issue.Labels)
-			var msTitle string
-			var msNum int
+			msTitle, msNum := "", 0
 			if issue.Milestone != nil {
 				msTitle, msNum = strings.TrimSpace(issue.Milestone.Title), issue.Milestone.Number
 			}
@@ -298,13 +276,12 @@ func collectRepoSummary(
 		report.Warnings = append(report.Warnings, fmt.Sprintf("%s closed issues: %v", repo, err))
 	} else {
 		for _, issue := range closedIssues {
-			if hasAnyLabel(extractSummaryLabelNames(issue.Labels), "wontfix") {
-				continue
+			if !hasAnyLabel(extractSummaryLabelNames(issue.Labels), "wontfix") {
+				*allShipped = append(*allShipped, SummaryShippedItem{
+					Kind: "issue", Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.URL,
+					Timestamp: firstNonZeroTime(issue.ClosedAt, issue.UpdatedAt).UTC(),
+				})
 			}
-			*allShipped = append(*allShipped, SummaryShippedItem{
-				Kind: "issue", Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.URL,
-				Timestamp: firstNonZeroTime(issue.ClosedAt, issue.UpdatedAt).UTC(),
-			})
 		}
 	}
 	if releases, err := deps.FetchReleases(ctx, repo, fetchLimit); err != nil {
@@ -314,32 +291,21 @@ func collectRepoSummary(
 			if rel.IsDraft {
 				continue
 			}
-			title := cmp.Or(strings.TrimSpace(rel.Name), rel.TagName)
 			relURL := strings.TrimSpace(rel.URL)
 			if relURL == "" && rel.TagName != "" {
 				relURL = fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, url.PathEscape(rel.TagName))
 			}
 			*allShipped = append(*allShipped, SummaryShippedItem{
-				Kind: "release", Repo: repo, Tag: rel.TagName, Title: title, URL: relURL,
-				Timestamp: firstNonZeroTime(rel.PublishedAt, rel.CreatedAt).UTC(),
+				Kind: "release", Repo: repo, Tag: rel.TagName, Title: cmp.Or(strings.TrimSpace(rel.Name), rel.TagName),
+				URL: relURL, Timestamp: firstNonZeroTime(rel.PublishedAt, rel.CreatedAt).UTC(),
 			})
 		}
 	}
 }
 
-func firstNonZeroTime(primary, fallback time.Time) time.Time {
-	if !primary.IsZero() {
-		return primary
-	}
-	return fallback
-}
-
 func resolveSummaryRepos(
-	opts SummaryOptions,
-	project, workdir string,
-	getenv func(string) string,
-	fleetReport fleet.FleetReport,
-	resolveRepo func(string) (string, error),
+	opts SummaryOptions, project, workdir string, getenv func(string) string,
+	fleetReport fleet.FleetReport, resolveRepo func(string) (string, error),
 ) ([]string, error) {
 	explicitRepo := strings.TrimSpace(opts.Repo)
 	if project != "" {
@@ -366,7 +332,6 @@ func resolveSummaryRepos(
 		}
 		return slices.Sorted(maps.Keys(seen)), nil
 	}
-
 	if explicitRepo != "" {
 		return []string{explicitRepo}, nil
 	}
@@ -383,13 +348,6 @@ func resolveSummaryRepos(
 	return []string{strings.TrimSpace(cur)}, nil
 }
 
-func appendFleetWarnings(report *SummaryReport, fleetReport fleet.FleetReport) {
-	for _, uh := range fleetReport.UnreachableHosts {
-		report.Warnings = append(report.Warnings, fmt.Sprintf("rex (%s): %s", uh.Host, cmp.Or(strings.TrimSpace(uh.Error), "unreachable")))
-	}
-	report.Warnings = append(report.Warnings, fleetReport.Warnings...)
-}
-
 func collectSummarySessions(project string, repos []string, fleetReport fleet.FleetReport) []SummarySession {
 	repoSet := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
@@ -397,33 +355,25 @@ func collectSummarySessions(project string, repos []string, fleetReport fleet.Fl
 	}
 	out := []SummarySession{}
 	for _, s := range fleetReport.Sessions {
-		if project == "" && len(repoSet) > 0 && len(s.Repos) > 0 {
-			if !slices.ContainsFunc(s.Repos, func(sr string) bool {
-				_, ok := repoSet[strings.ToLower(strings.TrimSpace(sr))]
-				return ok
-			}) {
-				continue
-			}
+		if project == "" && len(repoSet) > 0 && len(s.Repos) > 0 && !slices.ContainsFunc(s.Repos, func(sr string) bool {
+			_, ok := repoSet[strings.ToLower(strings.TrimSpace(sr))]
+			return ok
+		}) {
+			continue
 		}
 		out = append(out, SummarySession{
 			Session: s.Session, Host: s.Host, Role: s.Role, State: s.State, Workers: s.TotalWorkers, Project: s.Project,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Host != out[j].Host {
-			return out[i].Host < out[j].Host
-		}
-		return out[i].Session < out[j].Session
+		return cmp.Or(cmp.Compare(out[i].Host, out[j].Host), cmp.Compare(out[i].Session, out[j].Session)) < 0
 	})
 	return out
 }
 
 func summaryFetch[T any](
-	workdir string,
-	getenv func(string) string,
-	fullRepo string,
-	rest func(*gh.GHClient, string, string) ([]T, error),
-	cliArgs ...string,
+	workdir string, getenv func(string) string, fullRepo string,
+	rest func(*gh.GHClient, string, string) ([]T, error), cliArgs ...string,
 ) ([]T, error) {
 	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv); err != nil {
 		return nil, err
@@ -432,41 +382,45 @@ func summaryFetch[T any](
 		if err != nil {
 			return nil, err
 		}
-		client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
-		return rest(client, owner, repo)
+		return rest(gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient), owner, repo)
 	}
-	return fetchSummaryGHJSON[T](cliArgs...)
+	out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, cliArgs...)
+	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
+		return nil, err
+	}
+	var items []T
+	return items, json.Unmarshal(out, &items)
 }
 
 func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string) string) SummaryDeps {
-	prFetcher := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]gh.PRItem, error) {
+	prFetch := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]gh.PRItem, error) {
 		return summaryFetch(workdir, getenv, fullRepo, func(c *gh.GHClient, o, r string) ([]gh.PRItem, error) {
 			return listSummaryPullRequests(ctx, c, o, r, state, limit)
 		}, "pr", "list", "-R", fullRepo, "--state", state, "--limit", strconv.Itoa(limit), "--json", fields)
 	}
-	issueFetcher := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]SummaryIssue, error) {
+	issueFetch := func(ctx context.Context, fullRepo, state string, limit int, fields string) ([]SummaryIssue, error) {
 		return summaryFetch(workdir, getenv, fullRepo, func(c *gh.GHClient, o, r string) ([]SummaryIssue, error) {
 			return listSummaryIssues(ctx, c, o, r, state, limit)
 		}, "issue", "list", "-R", fullRepo, "--state", state, "--limit", strconv.Itoa(limit), "--json", fields)
 	}
 	if deps.FetchOpenPRs == nil {
-		deps.FetchOpenPRs = func(ctx context.Context, fullRepo string) ([]gh.PRItem, error) {
-			return prFetcher(ctx, fullRepo, "open", 50, "number,title,url,headRefName,isDraft,state,updatedAt")
+		deps.FetchOpenPRs = func(ctx context.Context, r string) ([]gh.PRItem, error) {
+			return prFetch(ctx, r, "open", 50, "number,title,url,headRefName,isDraft,state,updatedAt")
 		}
 	}
 	if deps.FetchMergedPRs == nil {
-		deps.FetchMergedPRs = func(ctx context.Context, fullRepo string, limit int) ([]gh.PRItem, error) {
-			return prFetcher(ctx, fullRepo, "merged", limit, "number,title,url,headRefName,isDraft,state,updatedAt,mergedAt")
+		deps.FetchMergedPRs = func(ctx context.Context, r string, limit int) ([]gh.PRItem, error) {
+			return prFetch(ctx, r, "merged", limit, "number,title,url,headRefName,isDraft,state,updatedAt,mergedAt")
 		}
 	}
 	if deps.FetchOpenIssues == nil {
-		deps.FetchOpenIssues = func(ctx context.Context, fullRepo string) ([]SummaryIssue, error) {
-			return issueFetcher(ctx, fullRepo, "open", 100, "number,title,url,labels,milestone,state,updatedAt")
+		deps.FetchOpenIssues = func(ctx context.Context, r string) ([]SummaryIssue, error) {
+			return issueFetch(ctx, r, "open", 100, "number,title,url,labels,milestone,state,updatedAt")
 		}
 	}
 	if deps.FetchClosedIssues == nil {
-		deps.FetchClosedIssues = func(ctx context.Context, fullRepo string, limit int) ([]SummaryIssue, error) {
-			return issueFetcher(ctx, fullRepo, "closed", limit, "number,title,url,labels,milestone,state,updatedAt,closedAt")
+		deps.FetchClosedIssues = func(ctx context.Context, r string, limit int) ([]SummaryIssue, error) {
+			return issueFetch(ctx, r, "closed", limit, "number,title,url,labels,milestone,state,updatedAt,closedAt")
 		}
 	}
 	if deps.FetchReleases == nil {
@@ -480,12 +434,8 @@ func fillDefaultSummaryDeps(deps SummaryDeps, workdir string, getenv func(string
 }
 
 func fetchSummaryREST[Raw any, Out any](
-	ctx context.Context,
-	c *gh.GHClient,
-	owner, repo, resource string,
-	q url.Values,
-	limit, defaultLimit int,
-	convert func(Raw) (Out, bool),
+	ctx context.Context, c *gh.GHClient, owner, repo, resource string, q url.Values,
+	limit, defaultLimit int, convert func(Raw) (Out, bool),
 ) ([]Out, error) {
 	if err := gh.ValidateOwnerRepo(owner, repo); err != nil {
 		return nil, err
@@ -508,22 +458,12 @@ func fetchSummaryREST[Raw any, Out any](
 	return items, nil
 }
 
-func derefTime(t *time.Time) time.Time {
-	if t == nil {
-		return time.Time{}
-	}
-	return *t
-}
-
 func listSummaryPullRequests(ctx context.Context, c *gh.GHClient, owner, repo, state string, limit int) ([]gh.PRItem, error) {
 	wantMerged := strings.EqualFold(strings.TrimSpace(state), "merged")
-	apiState := "open"
+	apiState := cmp.Or(strings.ToLower(strings.TrimSpace(state)), "open")
 	if wantMerged {
 		apiState = "closed"
-	} else if s := strings.ToLower(strings.TrimSpace(state)); s != "" {
-		apiState = s
 	}
-	q := url.Values{"state": {apiState}, "sort": {"updated"}, "direction": {"desc"}}
 	type rawPR struct {
 		Number    int        `json:"number"`
 		Title     string     `json:"title"`
@@ -532,11 +472,9 @@ func listSummaryPullRequests(ctx context.Context, c *gh.GHClient, owner, repo, s
 		State     string     `json:"state"`
 		UpdatedAt time.Time  `json:"updated_at"`
 		MergedAt  *time.Time `json:"merged_at"`
-		Head      struct {
-			Ref string `json:"ref"`
-		} `json:"head"`
+		Head      struct{ Ref string }
 	}
-	return fetchSummaryREST(ctx, c, owner, repo, "pulls", q, limit, 30, func(r rawPR) (gh.PRItem, bool) {
+	return fetchSummaryREST(ctx, c, owner, repo, "pulls", url.Values{"state": {apiState}, "sort": {"updated"}, "direction": {"desc"}}, limit, 30, func(r rawPR) (gh.PRItem, bool) {
 		if wantMerged && r.MergedAt == nil {
 			return gh.PRItem{}, false
 		}
@@ -552,10 +490,7 @@ func listSummaryPullRequests(ctx context.Context, c *gh.GHClient, owner, repo, s
 }
 
 func listSummaryIssues(ctx context.Context, c *gh.GHClient, owner, repo, state string, limit int) ([]SummaryIssue, error) {
-	if state = strings.ToLower(strings.TrimSpace(state)); state == "" {
-		state = "open"
-	}
-	q := url.Values{"state": {state}, "sort": {"updated"}, "direction": {"desc"}}
+	state = cmp.Or(strings.ToLower(strings.TrimSpace(state)), "open")
 	type rawIssue struct {
 		Number      int                `json:"number"`
 		Title       string             `json:"title"`
@@ -567,7 +502,7 @@ func listSummaryIssues(ctx context.Context, c *gh.GHClient, owner, repo, state s
 		ClosedAt    *time.Time         `json:"closed_at"`
 		PullRequest json.RawMessage    `json:"pull_request,omitempty"`
 	}
-	return fetchSummaryREST(ctx, c, owner, repo, "issues", q, limit, 50, func(r rawIssue) (SummaryIssue, bool) {
+	return fetchSummaryREST(ctx, c, owner, repo, "issues", url.Values{"state": {state}, "sort": {"updated"}, "direction": {"desc"}}, limit, 50, func(r rawIssue) (SummaryIssue, bool) {
 		if len(r.PullRequest) > 0 && string(r.PullRequest) != "null" {
 			return SummaryIssue{}, false
 		}
@@ -590,20 +525,10 @@ func listSummaryReleases(ctx context.Context, c *gh.GHClient, owner, repo string
 	}
 	return fetchSummaryREST(ctx, c, owner, repo, "releases", url.Values{}, limit, 30, func(r rawRelease) (SummaryRelease, bool) {
 		return SummaryRelease{
-			TagName: r.TagName, Name: r.Name, URL: r.HTMLURL,
-			PublishedAt: derefTime(r.PublishedAt), CreatedAt: r.CreatedAt,
-			IsDraft: r.Draft, IsPrerelease: r.Prerelease,
+			TagName: r.TagName, Name: r.Name, URL: r.HTMLURL, PublishedAt: derefTime(r.PublishedAt),
+			CreatedAt: r.CreatedAt, IsDraft: r.Draft, IsPrerelease: r.Prerelease,
 		}, true
 	})
-}
-
-func fetchSummaryGHJSON[T any](args ...string) ([]T, error) {
-	out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, args...)
-	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
-		return nil, err
-	}
-	var items []T
-	return items, json.Unmarshal(out, &items)
 }
 
 func extractSummaryLabelNames(labels []gh.IssueLabel) []string {
@@ -620,12 +545,9 @@ func extractSummaryLabelNames(labels []gh.IssueLabel) []string {
 }
 
 func hasAnyLabel(labels []string, targets ...string) bool {
-	for _, l := range labels {
-		if slices.Contains(targets, strings.ToLower(strings.TrimSpace(l))) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(labels, func(l string) bool {
+		return slices.Contains(targets, strings.ToLower(strings.TrimSpace(l)))
+	})
 }
 
 func sortShippedItems(items []SummaryShippedItem) {
@@ -647,21 +569,19 @@ func sortSummaryInFlight(inFlight *SummaryInFlight) {
 	})
 }
 
-func priorityRankString(p string) int {
-	if idx := slices.Index([]string{"P0", "P1", "P2"}, strings.ToUpper(strings.TrimSpace(p))); idx >= 0 {
-		return idx
-	}
-	return 3
-}
-
 func sortUpNextItems(items []SummaryUpNextItem) {
+	prioRank := func(p string) int {
+		if idx := slices.Index([]string{"P0", "P1", "P2"}, strings.ToUpper(strings.TrimSpace(p))); idx >= 0 {
+			return idx
+		}
+		return 3
+	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		if pi, pj := priorityRankString(a.Priority), priorityRankString(b.Priority); pi != pj {
+		if pi, pj := prioRank(a.Priority), prioRank(b.Priority); pi != pj {
 			return pi < pj
 		}
-		hasMi := a.Milestone != "" || a.MilestoneNumber > 0
-		hasMj := b.Milestone != "" || b.MilestoneNumber > 0
+		hasMi, hasMj := a.Milestone != "" || a.MilestoneNumber > 0, b.Milestone != "" || b.MilestoneNumber > 0
 		if hasMi != hasMj {
 			return hasMi
 		}
@@ -700,13 +620,6 @@ func appendSummaryItemLine(b *strings.Builder, badge, ref, title string, multiRe
 	} else {
 		fmt.Fprintf(b, "  - [%s] %s %s\n", badge, ref, title)
 	}
-}
-
-func whenStr(cond bool, s string) string {
-	if cond {
-		return s
-	}
-	return ""
 }
 
 func FormatSummaryText(report SummaryReport) string {
@@ -761,7 +674,6 @@ func FormatSummaryText(report SummaryReport) string {
 			appendSummaryItemLine(&b, cmp.Or(item.Priority, "-"), formatSummaryRef(multiRepo, item.Repo, item.Number), item.Title, multiRepo, item.Repo, "; ", strings.Join(item.Labels, ", "))
 		}
 	}
-
 	if len(report.Warnings) > 0 {
 		fmt.Fprintf(&b, "\nWarnings (%d)\n", len(report.Warnings))
 		for _, w := range report.Warnings {
