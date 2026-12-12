@@ -62,6 +62,7 @@ func (f *fakeVerifyLandGH) MergePR(_ context.Context, _ string, opts MQGHMergeOp
 }
 
 func TestVerifyAndLand_HappyPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
@@ -121,6 +122,7 @@ func TestVerifyAndLand_HappyPath(t *testing.T) {
 }
 
 func TestVerifyAndLand_CriticBounceThenPass(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	round := 0
@@ -176,6 +178,7 @@ func TestVerifyAndLand_CriticBounceThenPass(t *testing.T) {
 }
 
 func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	shas := []string{"sha-1", "sha-2", "sha-3"}
@@ -225,6 +228,7 @@ func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
 }
 
 func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksFailed, ciSummary: "unit-tests failed"}
 
@@ -259,6 +263,7 @@ func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
 }
 
 func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
@@ -299,6 +304,7 @@ func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
 }
 
 func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
@@ -357,6 +363,7 @@ func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 }
 
 func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
@@ -392,6 +399,7 @@ func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
 }
 
 func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
@@ -452,6 +460,7 @@ echo '{"number":204,"title":"Test PR","headRefName":"feat/test","headRefOid":"ab
 }
 
 func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	ledgerDir := filepath.Join(t.TempDir(), "ledger")
 	wtClean := filepath.Join(t.TempDir(), "wt-vl-clean")
@@ -530,6 +539,7 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 }
 
 func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
+	t.Parallel()
 	repoDir := initCleanupTestGitRepo(t)
 	ledgerDir := filepath.Join(t.TempDir(), "ledger")
 	wtDirty := filepath.Join(t.TempDir(), "wt-vl-dirty")

@@ -12,6 +12,7 @@ import (
 )
 
 func TestIsUIPathAndDetectUIFiles(t *testing.T) {
+	t.Parallel()
 	uiPaths := []string{
 		"index.html",
 		"site/index.html",
@@ -50,6 +51,7 @@ func TestIsUIPathAndDetectUIFiles(t *testing.T) {
 }
 
 func TestResolveVisualMode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in      string
 		want    string
@@ -76,6 +78,7 @@ func TestResolveVisualMode(t *testing.T) {
 }
 
 func TestDefaultRunVisualGate_StaticBlockingAndAdvisory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Bad HTML triggers BLOCKING missing-viewport-meta.
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html><body><p>Hi</p></body></html>"), 0o644); err != nil {
@@ -114,6 +117,7 @@ func TestDefaultRunVisualGate_StaticBlockingAndAdvisory(t *testing.T) {
 }
 
 func TestVerifyAndLand_VisualGateAutoTriggerAndModes(t *testing.T) {
+	t.Parallel()
 	newOpts := func(dir string, files []PRChangedFile, visualMode string, gh *fakeVerifyLandGH, gateCalled *bool, gateRes VisualGateResult) VerifyAndLandOptions {
 		return VerifyAndLandOptions{
 			Workdir:    dir,

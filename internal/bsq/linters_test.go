@@ -858,3 +858,17 @@ func TestParseLinterDiagnostics_TableDriven(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultLinterCommandRunner_BoundedOutput(t *testing.T) {
+	t.Parallel()
+	out, code, err := defaultLinterCommandRunner(t.Context(), t.TempDir(), "sh", []string{"-c", "head -c 131072 /dev/zero | tr '\\0' 'x'"})
+	if err != nil || code != 0 {
+		t.Fatalf("unexpected error: code=%d err=%v", code, err)
+	}
+	if !strings.HasSuffix(string(out), "\n...[output truncated]") {
+		t.Fatalf("expected truncation marker, got len=%d", len(out))
+	}
+	if len(out) > maxLinterOutputBytes+len("\n...[output truncated]") {
+		t.Fatalf("output exceeded bounded limit: len=%d", len(out))
+	}
+}
