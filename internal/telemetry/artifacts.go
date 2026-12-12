@@ -128,12 +128,12 @@ func discoverGitWorktreePaths(workdir string) ([]string, error) {
 
 // VerdictReceipt represents a read-only Critic verdict receipt under .bsq/verdicts/*.json.
 type VerdictReceipt struct {
-	TaskID            string                `json:"task_id"`
-	Verdict           string                `json:"verdict"`
-	Attempt           int                   `json:"attempt"`
-	DurationMs        int64                 `json:"duration_ms"`
-	CreatedAt         time.Time             `json:"created_at,omitempty"`
-	AntiFalsification *VerdictAntiFalsify   `json:"anti_falsification,omitempty"`
+	TaskID            string              `json:"task_id"`
+	Verdict           string              `json:"verdict"`
+	Attempt           int                 `json:"attempt"`
+	DurationMs        int64               `json:"duration_ms"`
+	CreatedAt         time.Time           `json:"created_at,omitempty"`
+	AntiFalsification *VerdictAntiFalsify `json:"anti_falsification,omitempty"`
 }
 
 // VerdictAntiFalsify mirrors the anti_falsification summary in Critic receipts.

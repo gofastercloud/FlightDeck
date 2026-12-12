@@ -135,12 +135,12 @@ type ClaudeTeamConfig struct {
 }
 
 type claudeJournalEntry struct {
-	Type              string          `json:"type"`
-	SessionID         string          `json:"sessionId"`
-	Cwd               string          `json:"cwd"`
-	Timestamp         string          `json:"timestamp"`
-	IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
-	Message           *claudeMessage  `json:"message"`
+	Type              string         `json:"type"`
+	SessionID         string         `json:"sessionId"`
+	Cwd               string         `json:"cwd"`
+	Timestamp         string         `json:"timestamp"`
+	IsAPIErrorMessage bool           `json:"isApiErrorMessage"`
+	Message           *claudeMessage `json:"message"`
 }
 
 type claudeMessage struct {
