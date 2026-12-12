@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/gofastercloud/bordersquirrel/internal/repomap"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 const (
@@ -42,20 +43,12 @@ type repomapPrefixCache struct {
 }
 
 var repomapCacheSkippedDirs = map[string]bool{
-	".git":         true,
-	"node_modules": true,
-	"vendor":       true,
-	"dist":         true,
-	"build":        true,
-	".bsq":         true,
-	".next":        true,
-	"target":       true,
-	"__pycache__":  true,
+	".git": true, "node_modules": true, "vendor": true, "dist": true,
+	"build": true, ".bsq": true, ".next": true, "target": true, "__pycache__": true,
 }
 
 func repomapPrefixEnabled(env func(string) string) bool {
-	raw := strings.ToLower(strings.TrimSpace(LookupEnv(env, EnvRepomapPrefix)))
-	switch raw {
+	switch strings.ToLower(strings.TrimSpace(LookupEnv(env, EnvRepomapPrefix))) {
 	case "0", "false", "off", "no":
 		return false
 	default:
@@ -64,23 +57,15 @@ func repomapPrefixEnabled(env func(string) string) bool {
 }
 
 func resolveSessionRepomapBudget(env func(string) string) int {
-	raw := LookupEnv(env, EnvRepomapBudget)
-	if raw == "" {
-		return defaultSessionRepomapBudget
+	if n, err := strconv.Atoi(LookupEnv(env, EnvRepomapBudget)); err == nil && n > 0 {
+		return n
 	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return defaultSessionRepomapBudget
-	}
-	return n
+	return defaultSessionRepomapBudget
 }
 
 func buildSessionStartRepomapPrefix(workdir string, env func(string) string) string {
-	if !repomapPrefixEnabled(env) {
-		return ""
-	}
 	workdir = strings.TrimSpace(workdir)
-	if workdir == "" {
+	if workdir == "" || !repomapPrefixEnabled(env) {
 		return ""
 	}
 	budget := resolveSessionRepomapBudget(env)
@@ -96,40 +81,32 @@ func buildSessionStartRepomapPrefix(workdir string, env func(string) string) str
 	fastHead := readHeadSHAFromGitDir(gitDir, commonDir)
 	idxSize, idxMtimeNs := statGitIndex(gitDir)
 
+	cached, hasCache := readRepomapPrefixCache(cachePath)
+	if hasCache && (cached.Version != cacheVer || cached.Budget != budget || cached.Prefix == "") {
+		hasCache = false
+	}
+
 	var treeHash string
 	var treeHashed bool
-
-	if fastHead != "" {
-		if cached, ok := readRepomapPrefixCache(cachePath); ok {
-			if cached.Version == cacheVer &&
-				cached.Budget == budget &&
-				cached.HeadSHA == fastHead &&
-				cached.IndexSize == idxSize &&
-				cached.IndexMtimeNs == idxMtimeNs &&
-				cached.Prefix != "" {
-				treeHash, treeHashed = computeWorktreeStatHash(workdir), true
-				if treeHash != "" && cached.TreeStatHash == treeHash {
-					return cached.Prefix
-				}
-			}
+	if hasCache && fastHead != "" && cached.HeadSHA == fastHead &&
+		cached.IndexSize == idxSize && cached.IndexMtimeNs == idxMtimeNs {
+		treeHash, treeHashed = computeWorktreeStatHash(workdir), true
+		if treeHash != "" && cached.TreeStatHash == treeHash {
+			return cached.Prefix
 		}
 	}
 
 	// Cache miss: verify authoritative git HEAD + working tree status.
 	headSHA := fastHead
 	if headSHA == "" {
-		var ok bool
-		headSHA, ok = runGitHeadSHA(workdir)
-		if !ok {
-			// Unborn repo or git unavailable: check if git status works, else degrade.
-			if _, statusOK := runGitStatusPorcelain(workdir); !statusOK {
-				return generateSessionStartRepomapPrefix(workdir, budget)
-			}
+		if out, ok := runGitRepomapCmd(workdir, "rev-parse", "--verify", "HEAD"); ok && len(strings.TrimSpace(string(out))) > 0 {
+			headSHA = strings.TrimSpace(string(out))
+		} else {
 			headSHA = "UNBORN"
 		}
 	}
 
-	statusOut, statusOK := runGitStatusPorcelain(workdir)
+	statusOut, statusOK := runGitRepomapCmd(workdir, "status", "--porcelain")
 	if !statusOK {
 		return generateSessionStartRepomapPrefix(workdir, budget)
 	}
@@ -138,31 +115,21 @@ func buildSessionStartRepomapPrefix(workdir string, env func(string) string) str
 
 	// Re-stat .git/index after git status, as git status may refresh index stat metadata.
 	idxSize, idxMtimeNs = statGitIndex(gitDir)
-
 	if !treeHashed {
 		treeHash = computeWorktreeStatHash(workdir)
 	}
 
 	// If fastHead was empty (e.g. packed-refs edge case or unborn), re-check cache by authoritative key.
-	if fastHead == "" {
-		if cached, ok := readRepomapPrefixCache(cachePath); ok {
-			if cached.Version == cacheVer &&
-				cached.Budget == budget &&
-				cached.HeadSHA == headSHA &&
-				cached.StatusHash == statusHash &&
-				cached.TreeStatHash == treeHash &&
-				cached.Prefix != "" {
-				return cached.Prefix
-			}
-		}
+	if hasCache && fastHead == "" && cached.HeadSHA == headSHA &&
+		cached.StatusHash == statusHash && cached.TreeStatHash == treeHash {
+		return cached.Prefix
 	}
 
 	prefix := generateSessionStartRepomapPrefix(workdir, budget)
 	if prefix == "" {
 		return ""
 	}
-
-	entry := repomapPrefixCache{
+	_ = telemetry.WriteCompactJSONAtomic(cachePath, repomapPrefixCache{
 		Version:      cacheVer,
 		Budget:       budget,
 		HeadSHA:      headSHA,
@@ -171,23 +138,19 @@ func buildSessionStartRepomapPrefix(workdir string, env func(string) string) str
 		IndexMtimeNs: idxMtimeNs,
 		TreeStatHash: treeHash,
 		Prefix:       prefix,
-	}
-	writeRepomapPrefixCache(cachePath, entry)
+	}, 0o600)
 	return prefix
 }
 
 func generateSessionStartRepomapPrefix(workdir string, budget int) string {
-	res, err := repomap.Generate(workdir, repomap.Options{
-		BudgetTokens: budget,
-	})
+	res, err := repomap.Generate(workdir, repomap.Options{BudgetTokens: budget})
 	if err != nil || res.FileCount == 0 || strings.TrimSpace(res.Rendered) == "" {
 		return ""
 	}
-	prefix := strings.TrimRight(repomap.RenderPrefix(res), "\n")
-	if prefix == "" {
-		return ""
+	if prefix := strings.TrimRight(repomap.RenderPrefix(res), "\n"); prefix != "" {
+		return prefix + "\n" + lspFirstNavigationGuidance
 	}
-	return prefix + "\n" + lspFirstNavigationGuidance
+	return ""
 }
 
 func resolveGitDirs(workdir string) (gitDir, commonDir string) {
@@ -203,13 +166,8 @@ func resolveGitDirs(workdir string) (gitDir, commonDir string) {
 	if err != nil {
 		return "", ""
 	}
-	line := strings.TrimSpace(string(data))
-	const prefix = "gitdir:"
-	if !strings.HasPrefix(line, prefix) {
-		return "", ""
-	}
-	gd := strings.TrimSpace(line[len(prefix):])
-	if gd == "" {
+	gd, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	if gd = strings.TrimSpace(gd); !ok || gd == "" {
 		return "", ""
 	}
 	if !filepath.IsAbs(gd) {
@@ -218,8 +176,7 @@ func resolveGitDirs(workdir string) (gitDir, commonDir string) {
 	gd = filepath.Clean(gd)
 	cd := gd
 	if cdBytes, err := os.ReadFile(filepath.Join(gd, "commondir")); err == nil {
-		rel := strings.TrimSpace(string(cdBytes))
-		if rel != "" {
+		if rel := strings.TrimSpace(string(cdBytes)); rel != "" {
 			if !filepath.IsAbs(rel) {
 				rel = filepath.Join(gd, rel)
 			}
@@ -235,17 +192,14 @@ func readHeadSHAFromGitDir(gitDir, commonDir string) string {
 		return ""
 	}
 	head := strings.TrimSpace(string(raw))
-	if head == "" {
-		return ""
-	}
-	const refPrefix = "ref: "
-	if !strings.HasPrefix(head, refPrefix) {
+	ref, isRef := strings.CutPrefix(head, "ref: ")
+	if !isRef {
 		if len(head) >= 40 {
 			return head
 		}
 		return ""
 	}
-	ref := strings.TrimSpace(head[len(refPrefix):])
+	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return ""
 	}
@@ -265,8 +219,7 @@ func readHeadSHAFromGitDir(gitDir, commonDir string) string {
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
 				continue
 			}
-			parts := strings.Fields(line)
-			if len(parts) == 2 && parts[1] == ref {
+			if parts := strings.Fields(line); len(parts) == 2 && parts[1] == ref {
 				return parts[0]
 			}
 		}
@@ -282,24 +235,10 @@ func statGitIndex(gitDir string) (int64, int64) {
 	return info.Size(), info.ModTime().UnixNano()
 }
 
-func runGitHeadSHA(workdir string) (string, bool) {
-	out, err := exec.Command("git", "-C", workdir, "rev-parse", "--verify", "HEAD").Output()
-	if err != nil {
-		return "", false
-	}
-	sha := strings.TrimSpace(string(out))
-	if sha == "" {
-		return "", false
-	}
-	return sha, true
-}
-
-func runGitStatusPorcelain(workdir string) ([]byte, bool) {
-	out, err := exec.Command("git", "-C", workdir, "status", "--porcelain").Output()
-	if err != nil {
-		return nil, false
-	}
-	return out, true
+func runGitRepomapCmd(workdir string, args ...string) ([]byte, bool) {
+	fullArgs := append([]string{"-C", workdir}, args...)
+	out, err := exec.Command("git", fullArgs...).Output()
+	return out, err == nil
 }
 
 func computeWorktreeStatHash(workdir string) string {
@@ -344,46 +283,9 @@ func computeWorktreeStatHash(workdir string) string {
 }
 
 func readRepomapPrefixCache(cachePath string) (repomapPrefixCache, bool) {
-	data, err := os.ReadFile(cachePath)
-	if err != nil {
-		return repomapPrefixCache{}, false
-	}
 	var entry repomapPrefixCache
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return repomapPrefixCache{}, false
+	if data, err := os.ReadFile(cachePath); err == nil && json.Unmarshal(data, &entry) == nil {
+		return entry, true
 	}
-	return entry, true
-}
-
-func writeRepomapPrefixCache(cachePath string, entry repomapPrefixCache) {
-	cacheDir := filepath.Dir(cachePath)
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		return
-	}
-	data, err := json.Marshal(entry)
-	if err != nil {
-		return
-	}
-	tmpFile, err := os.CreateTemp(cacheDir, "repomap-prefix-*.tmp")
-	if err != nil {
-		return
-	}
-	tmpPath := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
-		return
-	}
-	if err := tmpFile.Close(); err != nil {
-		return
-	}
-	if err := os.Rename(tmpPath, cachePath); err != nil {
-		return
-	}
-	cleanup = false
+	return repomapPrefixCache{}, false
 }

@@ -318,8 +318,8 @@ func TestCollectSummary_GHAppBackend(t *testing.T) {
 
 	tmpHome := t.TempDir()
 	envMap := map[string]string{
-		"HOME":                       tmpHome,
-		"XDG_CONFIG_HOME":            tmpHome,
+		"HOME":                        tmpHome,
+		"XDG_CONFIG_HOME":             tmpHome,
 		"BSQ_GH_APP_ID":               "12345",
 		"BSQ_GH_APP_INSTALLATION_ID":  "42",
 		"BSQ_GH_APP_PRIVATE_KEY_PATH": keyPath,
@@ -491,5 +491,27 @@ func TestCollectSummary_MultiRepoIssueSovereigntyFormatting(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("FormatSummaryText missing %q in:\n%s", want, text)
 		}
+	}
+}
+
+func TestCollectSummary_ProjectEmptyReposNonNilJSON(t *testing.T) {
+	dir := t.TempDir()
+	report, err := CollectSummary(context.Background(), SummaryOptions{Project: "emptyproj", Workdir: dir}, SummaryDeps{
+		ResolveRepo:   func(string) (string, error) { return "", errors.New("no repo") },
+		DiscoverFleet: func(FleetOptions) FleetReport { return FleetReport{Project: "emptyproj"} },
+		Getenv:        func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("CollectSummary: %v", err)
+	}
+	if report.Repos == nil || len(report.Repos) != 0 {
+		t.Fatalf("Repos = %#v, want non-nil empty slice", report.Repos)
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if !strings.Contains(string(raw), `"repos":[]`) {
+		t.Fatalf("expected \"repos\":[] in JSON, got %s", raw)
 	}
 }
