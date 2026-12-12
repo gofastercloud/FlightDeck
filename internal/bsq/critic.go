@@ -20,6 +20,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 const (
@@ -407,7 +408,7 @@ func LoadCriticRubric(workdir, rubricPath string) (string, error) {
 		return "", fmt.Errorf("open critic rubric %s: %w", p, err)
 	}
 	defer func() { _ = f.Close() }()
-	return readBoundedRubricFile(f, p)
+	return policy.ReadBoundedRubricFile(f, p)
 }
 
 // BuildAgyCriticCommand builds the zero-context headless `agy -p` command.
@@ -551,13 +552,13 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 
 	var orgRubric string
 	if orgPackDir := ResolveOrgPackDir(opts.OrgPackDir, opts.Workdir, opts.Getenv); orgPackDir != "" {
-		pack, packErr := LoadOrgPack(orgPackDir)
+		pack, packErr := policy.LoadOrgPack(orgPackDir)
 		if packErr != nil {
 			return CriticRunResult{}, packErr
 		}
 		if pack != nil {
-			contract.ForbiddenPaths = MergeForbiddenGlobs(pack.Policy.ForbiddenGlobs, contract.ForbiddenPaths)
-			contract.RequiredChecks = MergeRequiredChecks(pack.Policy.RequiredChecks, contract.RequiredChecks)
+			contract.ForbiddenPaths = policy.MergeForbiddenGlobs(pack.Policy.ForbiddenGlobs, contract.ForbiddenPaths)
+			contract.RequiredChecks = policy.MergeRequiredChecks(pack.Policy.RequiredChecks, contract.RequiredChecks)
 			orgRubric = pack.CriticRubric
 		}
 	}
@@ -629,7 +630,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	}
 	var acornRubric, acornPersona string
 	if activeAcorn != nil {
-		acornRubric, acornPersona = activeAcorn.CriticRubric, FormatAcornPersonaOverlay(activeAcorn, RoleCritic)
+		acornRubric, acornPersona = activeAcorn.CriticRubric, FormatAcornPersonaOverlay(activeAcorn, policy.RoleCritic)
 	}
 	prompt := BuildCriticPromptWithRubric(contract, diffText, antiFalsify, layer1Findings, evidenceCmds, MergeAcornCriticRubric(orgRubric, acornRubric, customRubric))
 	if activeSpec != nil {
@@ -821,8 +822,8 @@ func BuildCriticPromptWithRubric(contract AcceptanceContract, diffText string, a
 		b.WriteString(lspHint + "\n\n")
 	}
 	if trimmedRubric := strings.TrimSpace(customRubric); trimmedRubric != "" {
-		if !strings.HasPrefix(trimmedRubric, OrgRubricHeading) && !strings.HasPrefix(trimmedRubric, AcornRubricHeading) {
-			b.WriteString(RepoRubricHeading + "\n")
+		if !strings.HasPrefix(trimmedRubric, policy.OrgRubricHeading) && !strings.HasPrefix(trimmedRubric, AcornRubricHeading) {
+			b.WriteString(policy.RepoRubricHeading + "\n")
 		}
 		b.WriteString(trimmedRubric + "\n\n")
 	}

@@ -13,6 +13,15 @@ import (
 // PrimaryEnvFileName is the canonical visible repository/project environment file name.
 const PrimaryEnvFileName = "bsq.env"
 
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
 func resolveGetenv(getenv func(string) string) func(string) string {
 	if getenv != nil {
 		return getenv

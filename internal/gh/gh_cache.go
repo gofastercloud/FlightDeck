@@ -1,4 +1,4 @@
-package bsq
+package gh
 
 import (
 	"cmp"

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/acorn"
 	"github.com/gofastercloud/bordersquirrel/internal/standards"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 // AcornRubricHeading is the section heading inserted for an Acorn cartridge's
@@ -29,7 +30,7 @@ func LoadActiveAcorn(explicit, workdir, orgPackDir string, getenv func(string) s
 
 // ApplyAcornGrantDefaults copies an Acorn cartridge's grant defaults onto req
 // without weakening req.OrgForbiddenGlobs, req.Grant.DeniedGlobs, or credential denylists.
-func ApplyAcornGrantDefaults(req *PolicyRequest, a *acorn.Acorn) {
+func ApplyAcornGrantDefaults(req *policy.PolicyRequest, a *acorn.Acorn) {
 	if req == nil || a == nil {
 		return
 	}
@@ -41,11 +42,11 @@ func ApplyAcornGrantDefaults(req *PolicyRequest, a *acorn.Acorn) {
 }
 
 var acornRolePersonaMap = map[string]string{
-	RoleCoS:        "cos",
-	"orchestrator": "cos",
-	RoleCTO:        "cto",
-	RoleBuilder:    "builder",
-	RoleCritic:     "critic",
+	policy.RoleCoS:     "cos",
+	"orchestrator":     "cos",
+	policy.RoleCTO:     "cto",
+	policy.RoleBuilder: "builder",
+	policy.RoleCritic:  "critic",
 }
 
 // MapRoleToAcornPersona maps internal FlightDeck role identifiers to Acorn
@@ -73,13 +74,13 @@ func FormatAcornPersonaOverlay(a *acorn.Acorn, role string) string {
 
 // AcornLayer1Linters converts an Acorn cartridge's verify.layer1_commands into
 // OrgPackLinter entries for monotonic execution.
-func AcornLayer1Linters(a *acorn.Acorn) []OrgPackLinter {
+func AcornLayer1Linters(a *acorn.Acorn) []policy.OrgPackLinter {
 	if a == nil || len(a.Manifest.Verify.Layer1Commands) == 0 {
 		return nil
 	}
-	out := make([]OrgPackLinter, 0, len(a.Manifest.Verify.Layer1Commands))
+	out := make([]policy.OrgPackLinter, 0, len(a.Manifest.Verify.Layer1Commands))
 	for _, c := range a.Manifest.Verify.Layer1Commands {
-		out = append(out, OrgPackLinter{
+		out = append(out, policy.OrgPackLinter{
 			Name: c.Name, Command: c.Command, Args: slices.Clone(c.Args),
 			Severity: c.Severity, Patterns: slices.Clone(c.Patterns),
 			Optional: c.Optional, SkipIfMissing: c.SkipIfMissing,
@@ -93,11 +94,11 @@ func AcornLayer1Linters(a *acorn.Acorn) []OrgPackLinter {
 // critic rubrics monotonically so org-pack rules remain at the top.
 func MergeAcornCriticRubric(orgRubric, acornRubric, repoRubric string) string {
 	if strings.TrimSpace(acornRubric) == "" {
-		return MergeCriticRubric(orgRubric, repoRubric)
+		return policy.MergeCriticRubric(orgRubric, repoRubric)
 	}
-	lower := standards.MergeRubricSections(AcornRubricHeading, acornRubric, RepoRubricHeading, repoRubric)
+	lower := standards.MergeRubricSections(AcornRubricHeading, acornRubric, policy.RepoRubricHeading, repoRubric)
 	if orgTrim := strings.TrimSpace(orgRubric); orgTrim != "" {
-		return OrgRubricHeading + "\n" + orgTrim + "\n\n" + lower
+		return policy.OrgRubricHeading + "\n" + orgTrim + "\n\n" + lower
 	}
 	return lower
 }

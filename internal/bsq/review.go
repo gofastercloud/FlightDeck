@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // ReviewAction specifies the lifecycle operation for a floating review layer.
@@ -150,7 +151,7 @@ func RunReview(opts ReviewOptions) (string, error) {
 		reviewEnv = map[string]string{EnvAcorn: acornName}
 	}
 	if len(command) > 0 && command[0] == "gh" {
-		env, configured, err := GHCommandEnv(context.Background(), GHExecOptions{Workdir: workdir, Role: "critic"})
+		env, configured, err := gh.GHCommandEnv(context.Background(), gh.GHExecOptions{Workdir: workdir, Role: "critic"})
 		if err != nil {
 			return "", err
 		}

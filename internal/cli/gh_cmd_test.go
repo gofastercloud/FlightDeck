@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofastercloud/bordersquirrel/internal/bsq"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 type cliStubTokenSource struct {
@@ -40,7 +40,7 @@ printf "TOKEN=%s ARGS=%s\n" "${GH_TOKEN:-}" "$*"
 	var stdout, stderr bytes.Buffer
 	code := runGHSubcommandWithOptions(
 		[]string{"pr", "list", "--help", "-R", "gofastercloud/bordersquirrel", "--json", "number"},
-		bsq.GHExecOptions{
+		gh.GHExecOptions{
 			GHBin:       fakeGH,
 			BaseEnv:     []string{"PATH=" + os.Getenv("PATH"), "GH_CONFIG_DIR=" + t.TempDir()},
 			TokenSource: cliStubTokenSource{token: "ghs_cli_gh_token"},
@@ -61,7 +61,7 @@ printf "TOKEN=%s ARGS=%s\n" "${GH_TOKEN:-}" "$*"
 	stderr.Reset()
 	code = runGHSubcommandWithOptions(
 		[]string{"--fail"},
-		bsq.GHExecOptions{
+		gh.GHExecOptions{
 			GHBin:       fakeGH,
 			BaseEnv:     []string{"PATH=" + os.Getenv("PATH")},
 			TokenSource: cliStubTokenSource{token: "ghs_cli_gh_token"},
@@ -88,7 +88,7 @@ func TestRunGitCredentialSubcommand(t *testing.T) {
 	stderr.Reset()
 	code = runGitCredentialSubcommandWithOptions(
 		[]string{"get"},
-		bsq.GitCredentialOptions{TokenSource: cliStubTokenSource{token: "ghs_cred_cli_token"}},
+		gh.GitCredentialOptions{TokenSource: cliStubTokenSource{token: "ghs_cred_cli_token"}},
 		strings.NewReader("protocol=https\nhost=github.com\npath=gofastercloud/bordersquirrel.git\n\n"),
 		&stdout,
 		&stderr,

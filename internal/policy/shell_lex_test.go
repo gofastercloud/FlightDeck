@@ -1,4 +1,4 @@
-package bsq
+package policy
 
 import (
 	"testing"

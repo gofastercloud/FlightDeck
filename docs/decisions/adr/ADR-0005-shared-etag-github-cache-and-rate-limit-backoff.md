@@ -19,9 +19,9 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/gh_cache.go:20-78"
-  - "internal/bsq/gh_client.go:18-50"
-  - "internal/bsq/gh_app.go:26-55"
+  - "internal/gh/gh_cache.go:20-78"
+  - "internal/gh/gh_client.go:18-50"
+  - "internal/gh/gh_app.go:26-55"
   - "PR #246"
 ---
 
@@ -33,7 +33,7 @@ In a multi-repo BorderSquirrel fleet, `bsq prs`, `bsq watch`, `bsq stats`, and `
 
 ## Decision
 
-Introduce a shared on-disk ETag cache (`GHCache`, `internal/bsq/gh_cache.go:20-78`) wired directly into the pure-stdlib `GHClient` (`internal/bsq/gh_client.go:18-50`), combined with longer jittered polling intervals and proactive rate-limit backoff:
+Introduce a shared on-disk ETag cache (`GHCache`, `internal/gh/gh_cache.go:20-78`) wired directly into the pure-stdlib `GHClient` (`internal/gh/gh_client.go:18-50`), combined with longer jittered polling intervals and proactive rate-limit backoff:
 
 - Serve fresh GET responses from disk within `DefaultGHCacheTTL` (`60s`) across all `bsq` processes.
 - Send `If-None-Match` ETags on stale or forced (`WithGHForceRefresh`) reads so unchanged resources return `304 Not Modified` at zero GitHub quota cost.

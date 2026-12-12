@@ -7,10 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func TestHookPreToolUse_ZeroPollutionWhenAcornUnset(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"internal/**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 	env := testEnvLookup(map[string]string{
 		EnvGrantKeyPath: keyPath,
 	})
@@ -35,7 +36,7 @@ func TestHookPreToolUse_ZeroPollutionWhenAcornUnset(t *testing.T) {
 }
 
 func TestHookPreToolUse_AcornMonotonicityAndReadOnlyAndLocked(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"**"}, nil)
 	tmp := t.TempDir()
 	orgDir := filepath.Join(tmp, "org-pack")
 	if err := os.MkdirAll(orgDir, 0o755); err != nil {

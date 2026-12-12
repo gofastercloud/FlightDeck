@@ -23,6 +23,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 const (
@@ -223,7 +224,7 @@ type StatsDeps struct {
 	ResolveRepo       func(workdir string) (string, string, error)
 	DiscoverFleet     func(opts FleetOptions) FleetReport
 	FetchPRs          func(ctx context.Context, repo string, since *time.Time) ([]StatsPR, error)
-	GHAppConfig       *GHAppConfig
+	GHAppConfig       *gh.GHAppConfig
 	BrainDir          string
 	ClaudeDir         string
 	StatsCacheDir     string
@@ -836,7 +837,7 @@ func resolveStatsTargets(
 }
 
 func defaultFetchStatsPRs(
-	ctx context.Context, fullRepo, workdir string, since *time.Time, getenv func(string) string, overrideCfg *GHAppConfig,
+	ctx context.Context, fullRepo, workdir string, since *time.Time, getenv func(string) string, overrideCfg *gh.GHAppConfig,
 ) ([]StatsPR, error) {
 	owner, repo, err := splitOwnerRepo(fullRepo)
 	if err != nil {
@@ -845,7 +846,7 @@ func defaultFetchStatsPRs(
 	if overrideCfg != nil {
 		return fetchStatsPRsViaGHApp(ctx, *overrideCfg, owner, repo, since)
 	}
-	if cfg, ok, err := ResolveGHAppConfig(workdir, getenv); err != nil {
+	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, getenv); err != nil {
 		return nil, err
 	} else if ok {
 		return fetchStatsPRsViaGHApp(ctx, cfg, owner, repo, since)
@@ -931,13 +932,13 @@ func convertGraphQLPRNode(fullRepo string, n statsGraphQLPRNode) StatsPR {
 	}
 }
 
-func fetchStatsPRsViaGHApp(ctx context.Context, cfg GHAppConfig, owner, repo string, since *time.Time) ([]StatsPR, error) {
-	base := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), defaultGHAPIBaseURL)
+func fetchStatsPRsViaGHApp(ctx context.Context, cfg gh.GHAppConfig, owner, repo string, since *time.Time) ([]StatsPR, error) {
+	base := cmp.Or(strings.TrimRight(strings.TrimSpace(cfg.APIBaseURL), "/"), gh.DefaultGHAPIBaseURL)
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
-	tokens := NewGHAppTokenSource(cfg).For("cos", repo)
+	tokens := gh.NewGHAppTokenSource(cfg).For("cos", repo)
 	if prs, err := fetchStatsPRsViaGraphQLHTTP(ctx, httpClient, tokens, base, owner, repo, since); err == nil {
 		return prs, nil
 	}
@@ -1001,16 +1002,16 @@ func paginateStatsGraphQL(fullRepo string, since *time.Time, fetchPage func(curs
 }
 
 func fetchStatsPRsViaGraphQLHTTP(
-	ctx context.Context, client *http.Client, tokens TokenProvider, base, owner, repo string, since *time.Time,
+	ctx context.Context, client *http.Client, tokens gh.TokenProvider, base, owner, repo string, since *time.Time,
 ) ([]StatsPR, error) {
-	ghClient := NewGHClient(base, tokens, client)
+	ghClient := gh.NewGHClient(base, tokens, client)
 	return paginateStatsGraphQL(owner+"/"+repo, since, func(cursor string) ([]byte, error) {
 		vars := map[string]any{"owner": owner, "repo": repo, "cursor": nil}
 		if cursor != "" {
 			vars["cursor"] = cursor
 		}
 		var raw json.RawMessage
-		if err := ghClient.doJSON(ctx, http.MethodPost, "/graphql", map[string]any{"query": statsGraphQLQuery, "variables": vars}, &raw); err != nil {
+		if err := ghClient.DoJSON(ctx, http.MethodPost, "/graphql", map[string]any{"query": statsGraphQLQuery, "variables": vars}, &raw); err != nil {
 			return nil, err
 		}
 		return raw, nil
@@ -1018,9 +1019,9 @@ func fetchStatsPRsViaGraphQLHTTP(
 }
 
 func fetchStatsPRsViaRESTCached(
-	ctx context.Context, httpClient *http.Client, tokens TokenProvider, base, owner, repo string, since *time.Time,
+	ctx context.Context, httpClient *http.Client, tokens gh.TokenProvider, base, owner, repo string, since *time.Time,
 ) ([]StatsPR, error) {
-	ghClient := NewGHClient(base, tokens, httpClient)
+	ghClient := gh.NewGHClient(base, tokens, httpClient)
 	fullRepo := owner + "/" + repo
 	type rawPR struct {
 		Number    int        `json:"number"`
@@ -1043,7 +1044,7 @@ func fetchStatsPRsViaRESTCached(
 		listPath := fmt.Sprintf("/repos/%s/%s/pulls?state=all&sort=updated&direction=desc&per_page=100&page=%d",
 			url.PathEscape(owner), url.PathEscape(repo), page)
 		var rawList []rawPR
-		if err := ghClient.doJSON(ctx, http.MethodGet, listPath, nil, &rawList); err != nil {
+		if err := ghClient.DoJSON(ctx, http.MethodGet, listPath, nil, &rawList); err != nil {
 			return nil, err
 		}
 		if len(rawList) == 0 {
@@ -1090,7 +1091,7 @@ func fetchStatsPRsViaRESTCached(
 				for idx := range jobs {
 					detailPath := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), out[idx].Number)
 					var d struct{ Additions, Deletions int }
-					if ghClient.doJSON(ctx, http.MethodGet, detailPath, nil, &d) == nil {
+					if ghClient.DoJSON(ctx, http.MethodGet, detailPath, nil, &d) == nil {
 						out[idx].Additions, out[idx].Deletions = d.Additions, d.Deletions
 					}
 				}
@@ -1108,13 +1109,13 @@ func fetchStatsPRsViaGHCLI(ctx context.Context, fullRepo string, since *time.Tim
 			if cursor != "" {
 				args = append(args, "-F", "cursor="+cursor)
 			}
-			return RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}}, args...)
+			return gh.RunGHOutput(ctx, gh.GHExecOptions{Repos: []string{fullRepo}}, args...)
 		}); gqlErr == nil {
 			return prs, nil
 		}
 	}
 
-	out, err := RunGHOutput(ctx, GHExecOptions{Repos: []string{fullRepo}},
+	out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{Repos: []string{fullRepo}},
 		"pr", "list", "-R", fullRepo, "--state", "all", "--limit", "500",
 		"--json", "number,title,additions,deletions,author,state,createdAt,updatedAt,mergedAt,closedAt",
 	)

@@ -12,40 +12,42 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 type stubWatchSource struct {
-	prs         []PRItem
-	failedRuns  []GHCheckRun
-	suitesBySHA map[string][]GHCheckSuite
-	comments    map[int][]GHReviewComment
-	issues      []IssueItem
-	timelines   map[int][]TimelineEvent
+	prs         []gh.PRItem
+	failedRuns  []gh.GHCheckRun
+	suitesBySHA map[string][]gh.GHCheckSuite
+	comments    map[int][]gh.GHReviewComment
+	issues      []gh.IssueItem
+	timelines   map[int][]gh.TimelineEvent
 	timelineErr map[int]error
-	prDetails   map[int]GHPullRequest
+	prDetails   map[int]gh.GHPullRequest
 }
 
-func (s *stubWatchSource) ListOpenPRs(_ context.Context, _, _ string) ([]PRItem, error) {
+func (s *stubWatchSource) ListOpenPRs(_ context.Context, _, _ string) ([]gh.PRItem, error) {
 	return s.prs, nil
 }
 
-func (s *stubWatchSource) ListRecentFailedCheckRuns(_ context.Context, _, _ string) ([]GHCheckRun, error) {
+func (s *stubWatchSource) ListRecentFailedCheckRuns(_ context.Context, _, _ string) ([]gh.GHCheckRun, error) {
 	return s.failedRuns, nil
 }
 
-func (s *stubWatchSource) ListCheckSuites(_ context.Context, _, _, ref string) ([]GHCheckSuite, error) {
+func (s *stubWatchSource) ListCheckSuites(_ context.Context, _, _, ref string) ([]gh.GHCheckSuite, error) {
 	return s.suitesBySHA[ref], nil
 }
 
-func (s *stubWatchSource) ListPRReviewComments(_ context.Context, _, _ string, number int) ([]GHReviewComment, error) {
+func (s *stubWatchSource) ListPRReviewComments(_ context.Context, _, _ string, number int) ([]gh.GHReviewComment, error) {
 	return s.comments[number], nil
 }
 
-func (s *stubWatchSource) ListIssues(_ context.Context, _, _ string, _ GHIssueListOpts) ([]IssueItem, error) {
+func (s *stubWatchSource) ListIssues(_ context.Context, _, _ string, _ gh.GHIssueListOpts) ([]gh.IssueItem, error) {
 	return s.issues, nil
 }
 
-func (s *stubWatchSource) ListIssueTimeline(_ context.Context, owner, _ string, number int) ([]TimelineEvent, error) {
+func (s *stubWatchSource) ListIssueTimeline(_ context.Context, owner, _ string, number int) ([]gh.TimelineEvent, error) {
 	if s.timelineErr != nil {
 		if err, ok := s.timelineErr[number]; ok {
 			return nil, err
@@ -57,16 +59,16 @@ func (s *stubWatchSource) ListIssueTimeline(_ context.Context, owner, _ string, 
 		}
 	}
 	// Default fixture for existing tests: repo owner applied bsq:ready.
-	return []TimelineEvent{
+	return []gh.TimelineEvent{
 		{
 			Event: "labeled",
-			Actor: TimelineActor{Login: owner, Type: "User"},
-			Label: &TimelineLabel{Name: DefaultWatchLabel},
+			Actor: gh.TimelineActor{Login: owner, Type: "User"},
+			Label: &gh.TimelineLabel{Name: DefaultWatchLabel},
 		},
 	}, nil
 }
 
-func (s *stubWatchSource) GetPullRequest(_ context.Context, owner, repo string, number int) (GHPullRequest, error) {
+func (s *stubWatchSource) GetPullRequest(_ context.Context, owner, repo string, number int) (gh.GHPullRequest, error) {
 	if s.prDetails != nil {
 		if pr, ok := s.prDetails[number]; ok {
 			return pr, nil
@@ -76,7 +78,7 @@ func (s *stubWatchSource) GetPullRequest(_ context.Context, owner, repo string, 
 	full := owner + "/" + repo
 	for _, p := range s.prs {
 		if p.Number == number {
-			return GHPullRequest{
+			return gh.GHPullRequest{
 				Number:            p.Number,
 				Title:             p.Title,
 				HTMLURL:           p.URL,
@@ -93,7 +95,7 @@ func (s *stubWatchSource) GetPullRequest(_ context.Context, owner, repo string, 
 			}, nil
 		}
 	}
-	return GHPullRequest{
+	return gh.GHPullRequest{
 		Number:            number,
 		HeadRepoFullName:  full,
 		BaseRepoFullName:  full,
@@ -167,19 +169,19 @@ func TestWatchAllEventClassesAndLedgerDeduplication(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	src := &stubWatchSource{
-		prs: []PRItem{
+		prs: []gh.PRItem{
 			{Number: 12, Title: "Fix bug", HeadRefOid: "sha-12", URL: "https://github.com/o/r/pull/12"},
 		},
-		failedRuns: []GHCheckRun{
+		failedRuns: []gh.GHCheckRun{
 			{ID: 101, Name: "go-test", Conclusion: "failure", HeadSHA: "sha-12", HTMLURL: "https://github.com/o/r/runs/101"},
 		},
-		suitesBySHA: map[string][]GHCheckSuite{
+		suitesBySHA: map[string][]gh.GHCheckSuite{
 			"sha-12": {{ID: 202, Conclusion: "timed_out", HeadSHA: "sha-12"}},
 		},
-		comments: map[int][]GHReviewComment{
+		comments: map[int][]gh.GHReviewComment{
 			12: {{ID: 303, Path: "main.go", Line: 10, UserLogin: "alice", Body: "nit"}},
 		},
-		issues: []IssueItem{
+		issues: []gh.IssueItem{
 			{Number: 77, Title: "Add feature", UpdatedAt: now},
 		},
 	}
@@ -281,9 +283,9 @@ func TestWatchConcurrencySemaphoreAndDryRun(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
-	issues := make([]IssueItem, 0, 5)
+	issues := make([]gh.IssueItem, 0, 5)
 	for i := 1; i <= 5; i++ {
-		issues = append(issues, IssueItem{Number: i, Title: "Task", UpdatedAt: now})
+		issues = append(issues, gh.IssueItem{Number: i, Title: "Task", UpdatedAt: now})
 	}
 	src := &stubWatchSource{issues: issues}
 
@@ -405,20 +407,20 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 	now := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
 
 	src := &stubWatchSource{
-		prs: []PRItem{
+		prs: []gh.PRItem{
 			{Number: 51, Title: "External fork PR", HeadRefOid: "sha-fork", URL: "https://github.com/o/r/pull/51", UpdatedAt: now},
 			{Number: 52, Title: "Bump stdlib", HeadRefOid: "sha-dep", URL: "https://github.com/o/r/pull/52", UpdatedAt: now},
 		},
-		failedRuns: []GHCheckRun{
+		failedRuns: []gh.GHCheckRun{
 			{ID: 1, Name: "test", Conclusion: "failure", HeadSHA: "sha-fork"},
 			{ID: 2, Name: "test", Conclusion: "failure", HeadSHA: "sha-dep"},
 		},
-		issues: []IssueItem{
+		issues: []gh.IssueItem{
 			{Number: 61, Title: "Spoofed issue", UpdatedAt: now},
 			{Number: 62, Title: "Bot labelled issue", UpdatedAt: now},
 			{Number: 63, Title: "Timeline error issue", UpdatedAt: now},
 		},
-		prDetails: map[int]GHPullRequest{
+		prDetails: map[int]gh.GHPullRequest{
 			51: {
 				Number:           51,
 				Title:            "External fork PR",
@@ -442,11 +444,11 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 				UpdatedAt:        now,
 			},
 		},
-		timelines: map[int][]TimelineEvent{
+		timelines: map[int][]gh.TimelineEvent{
 			51: {}, // no maintainer label
 			52: {}, // no maintainer label
-			61: {{Event: "labeled", Actor: TimelineActor{Login: "external-user", Type: "User"}, Label: &TimelineLabel{Name: DefaultWatchLabel}}},
-			62: {{Event: "labeled", Actor: TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &TimelineLabel{Name: DefaultWatchLabel}}},
+			61: {{Event: "labeled", Actor: gh.TimelineActor{Login: "external-user", Type: "User"}, Label: &gh.TimelineLabel{Name: DefaultWatchLabel}}},
+			62: {{Event: "labeled", Actor: gh.TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &gh.TimelineLabel{Name: DefaultWatchLabel}}},
 		},
 		timelineErr: map[int]error{
 			63: os.ErrNotExist,
@@ -475,7 +477,7 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 	}
 
 	// Verify read-only triage opened pending approval cards in ApprovalIPCStore.
-	store, err := NewApprovalIPCStore(filepath.Join(dir, ".bsq", "approvals"), nil)
+	store, err := policy.NewApprovalIPCStore(filepath.Join(dir, ".bsq", "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -491,11 +493,11 @@ func TestWatchTrustedActorGate_RejectsUntrustedAndForkAndRoutesToTriage(t *testi
 }
 
 type stubTimelineLister struct {
-	events []TimelineEvent
+	events []gh.TimelineEvent
 	err    error
 }
 
-func (s stubTimelineLister) ListIssueTimeline(_ context.Context, _, _ string, _ int) ([]TimelineEvent, error) {
+func (s stubTimelineLister) ListIssueTimeline(_ context.Context, _, _ string, _ int) ([]gh.TimelineEvent, error) {
 	return s.events, s.err
 }
 
@@ -514,28 +516,28 @@ func TestVerifyLabelActorGate_FailClosedCases(t *testing.T) {
 		{name: "empty timeline fails closed", client: stubTimelineLister{events: nil}, trusted: []string{"alice"}, wantOK: false},
 		{
 			name:    "untrusted user label rejected",
-			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "random-contributor", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			client:  stubTimelineLister{events: []gh.TimelineEvent{{Event: "labeled", Actor: gh.TimelineActor{Login: "random-contributor", Type: "User"}, Label: &gh.TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
 			trusted: []string{"alice"},
 			wantOK:  false,
 		},
 		{
 			name:    "bot label rejected even if listed",
-			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			client:  stubTimelineLister{events: []gh.TimelineEvent{{Event: "labeled", Actor: gh.TimelineActor{Login: "github-actions[bot]", Type: "Bot"}, Label: &gh.TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
 			trusted: []string{"github-actions[bot]"},
 			wantOK:  false,
 		},
 		{
 			name: "most recent unlabeled fails closed",
-			client: stubTimelineLister{events: []TimelineEvent{
-				{Event: "labeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now},
-				{Event: "unlabeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now.Add(time.Minute)},
+			client: stubTimelineLister{events: []gh.TimelineEvent{
+				{Event: "labeled", Actor: gh.TimelineActor{Login: "alice", Type: "User"}, Label: &gh.TimelineLabel{Name: "bsq:ready"}, CreatedAt: now},
+				{Event: "unlabeled", Actor: gh.TimelineActor{Login: "alice", Type: "User"}, Label: &gh.TimelineLabel{Name: "bsq:ready"}, CreatedAt: now.Add(time.Minute)},
 			}},
 			trusted: []string{"alice"},
 			wantOK:  false,
 		},
 		{
 			name:    "trusted human label allowed",
-			client:  stubTimelineLister{events: []TimelineEvent{{Event: "labeled", Actor: TimelineActor{Login: "alice", Type: "User"}, Label: &TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
+			client:  stubTimelineLister{events: []gh.TimelineEvent{{Event: "labeled", Actor: gh.TimelineActor{Login: "alice", Type: "User"}, Label: &gh.TimelineLabel{Name: "bsq:ready"}, CreatedAt: now}}},
 			trusted: []string{"alice"},
 			wantOK:  true,
 		},
@@ -556,7 +558,7 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 	t.Parallel()
 
 	// Fork PR must be blocked even if author is in trustedActors.
-	forkTrusted := GHPullRequest{
+	forkTrusted := gh.GHPullRequest{
 		Number:           10,
 		AuthorLogin:      "trusted",
 		AuthorType:       "User",
@@ -569,7 +571,7 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 	}
 
 	// Fork PR from untrusted actor.
-	forkUntrusted := GHPullRequest{
+	forkUntrusted := gh.GHPullRequest{
 		Number:           11,
 		AuthorLogin:      "attacker",
 		AuthorType:       "User",
@@ -582,13 +584,13 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 	}
 
 	// Missing head repo fails closed.
-	nilHead := GHPullRequest{Number: 12, AuthorLogin: "org", AuthorType: "User", BaseRepoFullName: "org/repo"}
+	nilHead := gh.GHPullRequest{Number: 12, AuthorLogin: "org", AuthorType: "User", BaseRepoFullName: "org/repo"}
 	if d := EvaluatePRTrustGate(nilHead, nil); d.Allowed || !d.Blocked || d.Kind != TriageKindExternalForkPR {
 		t.Fatalf("expected missing head repo PR to be blocked, got %+v", d)
 	}
 
 	// Bot PR blocked even if allowlisted.
-	botPR := GHPullRequest{
+	botPR := gh.GHPullRequest{
 		Number:           13,
 		AuthorLogin:      "dependabot[bot]",
 		AuthorType:       "Bot",
@@ -600,7 +602,7 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 	}
 
 	// Untrusted same-repo PR author blocked.
-	untrustedAuthor := GHPullRequest{
+	untrustedAuthor := gh.GHPullRequest{
 		Number:           14,
 		AuthorLogin:      "random-user",
 		AuthorType:       "User",
@@ -612,7 +614,7 @@ func TestEvaluatePRTrustGate_ForkBotAndTrustedCases(t *testing.T) {
 	}
 
 	// Trusted human maintainer on same-repo PR allowed.
-	trustedPR := GHPullRequest{
+	trustedPR := gh.GHPullRequest{
 		Number:           15,
 		AuthorLogin:      "trusted-dev",
 		AuthorType:       "User",

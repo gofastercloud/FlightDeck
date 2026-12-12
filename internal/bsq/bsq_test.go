@@ -2,7 +2,11 @@ package bsq
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,7 +14,30 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
+
+func generateTestRSAKeyPair(t *testing.T) (*rsa.PrivateKey, []byte, []byte) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA key: %v", err)
+	}
+	pkcs1 := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	})
+	pkcs8Bytes, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal PKCS#8 key: %v", err)
+	}
+	pkcs8 := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: pkcs8Bytes,
+	})
+	return key, pkcs1, pkcs8
+}
 
 func TestDeriveSessionName(t *testing.T) {
 	if got := DeriveSessionName("", "/home/pi/Code/FlightDeck", []string{"gofastercloud/FlightDeck"}); got != "BS-FlightDeck" {
@@ -114,7 +141,7 @@ func TestRenderPRBoard(t *testing.T) {
 	out := RenderPRBoard([]RepoPRs{
 		{
 			Repo: "gofastercloud/bordersquirrel",
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      7,
 					Title:       "Go-native dashboard",
@@ -139,7 +166,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 	out := RenderPRBoard([]RepoPRs{
 		{
 			Repo: "gofastercloud/bordersquirrel",
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      11,
 					Title:       "Active feature",
@@ -155,7 +182,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 					HeadRefName: "feat/cto-merged",
 					State:       "MERGED",
 					MergedAt:    now.Add(-2 * time.Minute),
-					Comments:    []PRTextEntry{{Body: "Approved by CTO"}},
+					Comments:    []gh.PRTextEntry{{Body: "Approved by CTO"}},
 				},
 				{
 					Number:      9,
@@ -177,7 +204,7 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 		},
 		{
 			Repo: "gofastercloud/expired-only",
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      3,
 					Title:       "Old merged PR",
@@ -211,27 +238,27 @@ func TestRenderPRBoardRecentlyMerged(t *testing.T) {
 func TestMergeApprovalLabel(t *testing.T) {
 	cases := []struct {
 		name string
-		pr   PRItem
+		pr   gh.PRItem
 		want string
 	}{
 		{
 			name: "comment marker",
-			pr:   PRItem{Comments: []PRTextEntry{{Body: "LGTM — Approved by CTO"}}},
+			pr:   gh.PRItem{Comments: []gh.PRTextEntry{{Body: "LGTM — Approved by CTO"}}},
 			want: "Approved by CTO",
 		},
 		{
 			name: "review marker",
-			pr:   PRItem{Reviews: []PRTextEntry{{Body: "approved by cto", State: "APPROVED"}}},
+			pr:   gh.PRItem{Reviews: []gh.PRTextEntry{{Body: "approved by cto", State: "APPROVED"}}},
 			want: "Approved by CTO",
 		},
 		{
 			name: "body marker case-insensitive",
-			pr:   PRItem{Body: "Merged by CTO after checks passed."},
+			pr:   gh.PRItem{Body: "Merged by CTO after checks passed."},
 			want: "Approved by CTO",
 		},
 		{
 			name: "owner fallback",
-			pr:   PRItem{Body: "Merged manually", Comments: []PRTextEntry{{Body: "Looks good"}}},
+			pr:   gh.PRItem{Body: "Merged manually", Comments: []gh.PRTextEntry{{Body: "Looks good"}}},
 			want: "Approved by Owner",
 		},
 	}
@@ -327,8 +354,8 @@ func TestRunPRBoardDynamicDetect(t *testing.T) {
 		detected = true
 		return []string{"gofastercloud/qaudit"}
 	}
-	fetcher := func(repo string) ([]PRItem, error) {
-		return []PRItem{{Number: 1, Title: "Initial PR", HeadRefName: "main"}}, nil
+	fetcher := func(repo string) ([]gh.PRItem, error) {
+		return []gh.PRItem{{Number: 1, Title: "Initial PR", HeadRefName: "main"}}, nil
 	}
 	RunPRBoard(nil, detect, time.Second, true, &out, fetcher)
 	if !detected {

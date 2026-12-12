@@ -1,4 +1,4 @@
-package bsq
+package gh
 
 import (
 	"bytes"
@@ -133,7 +133,7 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 	if instID == "" {
 		return GHInstallationToken{}, errors.New("InstallationID is required")
 	}
-	pemBytes, err := loadGHAppPrivateKeyPEM(cfg)
+	pemBytes, err := LoadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
 		return GHInstallationToken{}, err
 	}
@@ -189,7 +189,8 @@ func MintGHInstallationToken(ctx context.Context, cfg GHAppConfig, req GHAppToke
 	return tok, nil
 }
 
-func loadGHAppPrivateKeyPEM(cfg GHAppConfig) ([]byte, error) {
+// LoadGHAppPrivateKeyPEM reads and validates the configured GitHub App private key PEM.
+func LoadGHAppPrivateKeyPEM(cfg GHAppConfig) ([]byte, error) {
 	if len(cfg.PrivateKeyPEM) > 0 {
 		return cfg.PrivateKeyPEM, nil
 	}

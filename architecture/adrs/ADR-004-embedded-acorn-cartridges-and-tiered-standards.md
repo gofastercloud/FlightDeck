@@ -10,7 +10,7 @@ Teams using `bsq` across diverse domains (security threat modelling, software ar
 Domain workflows are packaged as **embedded Acorn cartridges** (`internal/acorn/embed.go:8-18`) paired with a **monotonic standards resolver** (`internal/standards/loader.go:25-69`):
 - **Zero-Pollution Embedding:** Built-in cartridges (including `software-architect`, `threat-model`, `hostmaster`, `press`, `studio`, `web-agency`) are compiled into `bsq` via `//go:embed all:cartridges` and loaded without writing files to target repositories unless explicitly installed or invoked.
 - **3-Tier Acorn Precedence (`internal/acorn/loader.go:31-70`):** Cartridges resolve in `org -> user -> builtin` order using validated lowercase identifiers (`^[a-z0-9][a-z0-9_-]{0,63}$`).
-- **4-Tier Monotonic Standards (`internal/standards/loader.go:28-33`):** Coding and publishing standards merge monotonically across `TierOrg` (`--org-pack`), `TierRepo`, `TierUser`, and `TierBuiltin` (capped at `MaxLayerBytes = 64 KiB`), with `OrgPackPolicy` (`internal/bsq/org_pack.go:23-26`) enforcing non-overridable `ForbiddenGlobs` and `RequiredChecks`.
+- **4-Tier Monotonic Standards (`internal/standards/loader.go:28-33`):** Coding and publishing standards merge monotonically across `TierOrg` (`--org-pack`), `TierRepo`, `TierUser`, and `TierBuiltin` (capped at `MaxLayerBytes = 64 KiB`), with `OrgPackPolicy` (`internal/policy/org_pack.go:23-26`) enforcing non-overridable `ForbiddenGlobs` and `RequiredChecks`.
 - **Deterministic Layer-1 Verifiers:** Each cartridge declares `layer1_commands` (e.g. `bsq acorn check software-architect .` in `internal/acorn/verifier.go:45-144`) that validate structural invariants, Mermaid syntax, ADR sections, and `file:line` anchors before Critic review.
 
 ## Consequences

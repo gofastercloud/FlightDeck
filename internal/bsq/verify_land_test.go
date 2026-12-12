@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 type fakeVerifyLandGit struct{}
@@ -64,7 +65,7 @@ func (f *fakeVerifyLandGH) MergePR(_ context.Context, _ string, opts MQGHMergeOp
 func TestVerifyAndLand_HappyPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:  dir,
@@ -92,7 +93,7 @@ func TestVerifyAndLand_HappyPath(t *testing.T) {
 			}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
 		},
@@ -106,13 +107,13 @@ func TestVerifyAndLand_HappyPath(t *testing.T) {
 	if receipt.CriticVerdict != "PASS" || receipt.Advisories != 1 || receipt.CIStatus != "PASSED" {
 		t.Fatalf("unexpected critic/CI fields: %+v", receipt)
 	}
-	if len(gh.comments) != 1 || gh.comments[0] != "Approved by CTO" {
-		t.Fatalf("expected Approved by CTO comment, got %v", gh.comments)
+	if len(ghFake.comments) != 1 || ghFake.comments[0] != "Approved by CTO" {
+		t.Fatalf("expected Approved by CTO comment, got %v", ghFake.comments)
 	}
-	if len(gh.mergeCalls) != 1 {
-		t.Fatalf("expected 1 merge call, got %d", len(gh.mergeCalls))
+	if len(ghFake.mergeCalls) != 1 {
+		t.Fatalf("expected 1 merge call, got %d", len(ghFake.mergeCalls))
 	}
-	args := strings.Join(BuildGHMergeArgs(gh.mergeCalls[0]), " ")
+	args := strings.Join(BuildGHMergeArgs(ghFake.mergeCalls[0]), " ")
 	if !strings.Contains(args, "--squash") || !strings.Contains(args, "--match-head-commit deadbeef1234") {
 		t.Fatalf("unexpected merge args: %s", args)
 	}
@@ -124,7 +125,7 @@ func TestVerifyAndLand_HappyPath(t *testing.T) {
 func TestVerifyAndLand_CriticBounceThenPass(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	round := 0
 
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
@@ -164,7 +165,7 @@ func TestVerifyAndLand_CriticBounceThenPass(t *testing.T) {
 			return "sha-round-2", nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return nil, true
 		},
@@ -180,7 +181,7 @@ func TestVerifyAndLand_CriticBounceThenPass(t *testing.T) {
 func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	shas := []string{"sha-1", "sha-2", "sha-3"}
 	idx := 0
 
@@ -214,7 +215,7 @@ func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
 			return shas[idx], nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 	})
 	if err == nil {
 		t.Fatal("expected max-bounces failure, got nil")
@@ -222,7 +223,7 @@ func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
 	if receipt.Status != "failed" || receipt.Stage != "critic" || receipt.Bounces != 2 || receipt.Merged {
 		t.Fatalf("unexpected max-bounces receipt: %+v", receipt)
 	}
-	if len(gh.mergeCalls) != 0 || len(gh.comments) != 0 {
+	if len(ghFake.mergeCalls) != 0 || len(ghFake.comments) != 0 {
 		t.Fatalf("must not comment or merge on critic failure")
 	}
 }
@@ -230,7 +231,7 @@ func TestVerifyAndLand_MaxBouncesAbort(t *testing.T) {
 func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksFailed, ciSummary: "unit-tests failed"}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksFailed, ciSummary: "unit-tests failed"}
 
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:  dir,
@@ -249,7 +250,7 @@ func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
 			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 	})
 	if err == nil {
 		t.Fatal("expected CI failure error, got nil")
@@ -257,7 +258,7 @@ func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
 	if receipt.Status != "failed" || receipt.Stage != "ci" || receipt.CIStatus != "FAILED" || receipt.Merged {
 		t.Fatalf("unexpected CI failure receipt: %+v", receipt)
 	}
-	if len(gh.mergeCalls) != 0 {
+	if len(ghFake.mergeCalls) != 0 {
 		t.Fatalf("must not merge on CI failure")
 	}
 }
@@ -265,7 +266,7 @@ func TestVerifyAndLand_CIFailureAbort(t *testing.T) {
 func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:     dir,
@@ -285,7 +286,7 @@ func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
 			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 	})
 	if err != nil {
 		t.Fatalf("RunVerifyAndLand failed: %v", err)
@@ -298,7 +299,7 @@ func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
 			t.Fatalf("escalation card missing %q:\n%s", want, receipt.EscalationCard)
 		}
 	}
-	if len(gh.mergeCalls) != 0 || len(gh.comments) != 0 {
+	if len(ghFake.mergeCalls) != 0 || len(ghFake.comments) != 0 {
 		t.Fatalf("human-approval must not comment or merge")
 	}
 }
@@ -306,7 +307,7 @@ func TestVerifyAndLand_HumanApprovalEscalationCard(t *testing.T) {
 func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:  dir,
@@ -326,7 +327,7 @@ func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return nil, true
 		},
@@ -337,7 +338,7 @@ func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 	if receipt.Status != "dry_run" || receipt.Merged || receipt.MQStatus != "verified" {
 		t.Fatalf("unexpected dry-run receipt: %+v", receipt)
 	}
-	if len(gh.comments) != 0 || len(gh.mergeCalls) != 0 {
+	if len(ghFake.comments) != 0 || len(ghFake.mergeCalls) != 0 {
 		t.Fatalf("dry-run must not post comments or merge")
 	}
 
@@ -365,7 +366,7 @@ func TestVerifyAndLand_DryRunAndReceiptFormats(t *testing.T) {
 func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:     dir,
 		PRNumber:    115,
@@ -385,7 +386,7 @@ func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
 			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return nil, true
 		},
@@ -401,7 +402,7 @@ func TestRunVerifyAndLand_YOLOSuppressesHumanApprovalEscalation(t *testing.T) {
 func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 		Workdir:     dir,
 		PRNumber:    116,
@@ -421,7 +422,7 @@ func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
 			return CriticRunResult{Verdict: CriticVerdict{Verdict: VerdictPass, HeadSHA: opts.HeadRef}}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return nil, true
 		},
@@ -429,8 +430,8 @@ func TestRunVerifyAndLand_PropagatesApprovedByTrailer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunVerifyAndLand failed: %v", err)
 	}
-	if !receipt.Merged || len(gh.mergeCalls) != 1 || gh.mergeCalls[0].ApprovedBy != "Alice <alice@acme.io>" {
-		t.Fatalf("expected ApprovedBy propagated to MergePR, got %+v", gh.mergeCalls)
+	if !receipt.Merged || len(ghFake.mergeCalls) != 1 || ghFake.mergeCalls[0].ApprovedBy != "Alice <alice@acme.io>" {
+		t.Fatalf("expected ApprovedBy propagated to MergePR, got %+v", ghFake.mergeCalls)
 	}
 }
 
@@ -469,7 +470,7 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 	addSquashMergedWorktree(t, repoDir, "feat/vl-extra", wtExtra)
 	runGitTest(t, repoDir, "merge", "--no-ff", "feat/vl-extra", "-m", "merge extra")
 
-	gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+	ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 	var remoteDeleted []string
 	getenv := func(k string) string {
 		if k == EnvCleanupThreshold {
@@ -498,7 +499,7 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 			}, nil
 		},
 		Git: fakeVerifyLandGit{},
-		GH:  gh,
+		GH:  ghFake,
 		CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 			return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
 		},
@@ -506,9 +507,9 @@ func TestRunVerifyAndLand_PostMergeCleanupAndThresholdSweep(t *testing.T) {
 			LedgerDir: ledgerDir,
 			Owner:     "org",
 			Repo:      "repo",
-			DeleteRemoteBranchFn: func(_ context.Context, owner, repo, branch string) (RemoteBranchDeleteResult, error) {
+			DeleteRemoteBranchFn: func(_ context.Context, owner, repo, branch string) (gh.RemoteBranchDeleteResult, error) {
 				remoteDeleted = append(remoteDeleted, branch)
-				return RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: branch, Deleted: true}, nil
+				return gh.RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: branch, Deleted: true}, nil
 			},
 		},
 	})
@@ -554,7 +555,7 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 
 	runLand := func(pr int, branch, sha string) VerifyAndLandReceipt {
 		t.Helper()
-		gh := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
+		ghFake := &fakeVerifyLandGH{ciStatus: MQGHChecksPassed}
 		receipt, err := RunVerifyAndLand(context.Background(), VerifyAndLandOptions{
 			Workdir:  repoDir,
 			PRNumber: pr,
@@ -575,7 +576,7 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 				}, nil
 			},
 			Git: fakeVerifyLandGit{},
-			GH:  gh,
+			GH:  ghFake,
 			CheckRunner: func(_ context.Context, _ []string, _ CheckRunOptions) ([]CheckRunResult, bool) {
 				return []CheckRunResult{{Command: "go test ./...", Passed: true}}, true
 			},
@@ -583,8 +584,8 @@ func TestRunVerifyAndLand_DirtyWorktreeDeferredAndSwept(t *testing.T) {
 				LedgerDir: ledgerDir,
 				Owner:     "org",
 				Repo:      "repo",
-				DeleteRemoteBranchFn: func(_ context.Context, owner, repo, br string) (RemoteBranchDeleteResult, error) {
-					return RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: br, Deleted: true}, nil
+				DeleteRemoteBranchFn: func(_ context.Context, owner, repo, br string) (gh.RemoteBranchDeleteResult, error) {
+					return gh.RemoteBranchDeleteResult{Owner: owner, Repo: repo, Branch: br, Deleted: true}, nil
 				},
 			},
 		})

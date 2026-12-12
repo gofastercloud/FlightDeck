@@ -15,86 +15,43 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 const mergedPRRetention = 5 * time.Minute
 
-// PRTextEntry represents a PR comment or review entry returned by `gh pr list --json`.
-type PRTextEntry struct {
-	Body  string `json:"body"`
-	State string `json:"state,omitempty"`
-}
-
-// PRStatusCheck represents an entry in GitHub's `statusCheckRollup` field.
-type PRStatusCheck struct {
-	Name       string `json:"name,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Conclusion string `json:"conclusion,omitempty"`
-	Context    string `json:"context,omitempty"`
-	State      string `json:"state,omitempty"`
-}
-
-// PRFile represents a changed file entry returned by `gh pr list --json files`.
-type PRFile struct {
-	Path      string `json:"path"`
-	Additions int    `json:"additions,omitempty"`
-	Deletions int    `json:"deletions,omitempty"`
-}
-
-// PRItem represents one GitHub pull request returned by `gh pr list --json`.
-type PRItem struct {
-	Number            int             `json:"number"`
-	Title             string          `json:"title"`
-	URL               string          `json:"url"`
-	HeadRefName       string          `json:"headRefName"`
-	HeadRefOid        string          `json:"headRefOid,omitempty"`
-	BaseRefName       string          `json:"baseRefName,omitempty"`
-	MergeStateStatus  string          `json:"mergeStateStatus,omitempty"`
-	StatusCheckRollup []PRStatusCheck `json:"statusCheckRollup,omitempty"`
-	Files             []PRFile        `json:"files,omitempty"`
-	ReviewDecision    string          `json:"reviewDecision"`
-	IsDraft           bool            `json:"isDraft"`
-	State             string          `json:"state"`
-	UpdatedAt         time.Time       `json:"updatedAt"`
-	MergedAt          time.Time       `json:"mergedAt"`
-	Body              string          `json:"body"`
-	Comments          []PRTextEntry   `json:"comments"`
-	Reviews           []PRTextEntry   `json:"reviews"`
-	CriticBadge       string          `json:"critic_badge,omitempty"`
-	MQBadge           string          `json:"mq_badge,omitempty"`
-}
-
 // RepoPRs holds the fetched PRs (or error) for a single owner/repo.
 type RepoPRs struct {
 	Repo             string
-	PRs              []PRItem
+	PRs              []gh.PRItem
 	Err              string
 	RateLimitResetAt time.Time
 }
 
 // PRFetcher retrieves open PRs for a repo (injectable for tests).
-type PRFetcher func(repo string) ([]PRItem, error)
+type PRFetcher func(repo string) ([]gh.PRItem, error)
 
 // DefaultPRFetcher fetches open and recently merged pull requests using the
 // configured GitHub App when present, falling back to `gh pr list` otherwise.
-func DefaultPRFetcher(repo string) ([]PRItem, error) {
+func DefaultPRFetcher(repo string) ([]gh.PRItem, error) {
 	return defaultPRFetcherWithContext(context.Background(), repo)
 }
 
-func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]PRItem, error) {
-	if cfg, ok, err := ResolveGHAppConfig("", nil); err != nil {
+func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]gh.PRItem, error) {
+	if cfg, ok, err := gh.ResolveGHAppConfig("", nil); err != nil {
 		return nil, err
 	} else if ok {
 		return fetchPRsViaGHApp(ctx, cfg, repo)
 	}
-	openPRs, err := fetchGHJSONList[PRItem](
+	openPRs, err := fetchGHJSONList[gh.PRItem](
 		"pr", "list", "-R", repo, "--state", "open",
 		"--json", "number,title,url,headRefName,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,files,reviewDecision,isDraft,state,updatedAt",
 	)
 	if err != nil {
 		return nil, err
 	}
-	mergedPRs, err := fetchGHJSONList[PRItem](
+	mergedPRs, err := fetchGHJSONList[gh.PRItem](
 		"pr", "list", "-R", repo, "--state", "merged", "--limit", "10",
 		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt,mergedAt,body,comments,reviews",
 	)
@@ -104,12 +61,12 @@ func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]PRItem, er
 	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
 }
 
-func fetchPRsViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string) ([]PRItem, error) {
+func fetchPRsViaGHApp(ctx context.Context, cfg gh.GHAppConfig, fullRepo string) ([]gh.PRItem, error) {
 	owner, repo, err := splitOwnerRepo(fullRepo)
 	if err != nil {
 		return nil, err
 	}
-	client := NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
+	client := gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
 	openPRs, err := client.ListPullRequests(ctx, owner, repo, "open", 30)
 	if err != nil {
 		return nil, err
@@ -121,7 +78,7 @@ func fetchPRsViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string) ([]
 	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
 }
 
-func mergeOpenAndMergedPRs(openPRs, mergedPRs []PRItem) []PRItem {
+func mergeOpenAndMergedPRs(openPRs, mergedPRs []gh.PRItem) []gh.PRItem {
 	seen := make(map[int]struct{}, len(openPRs))
 	for _, pr := range openPRs {
 		seen[pr.Number] = struct{}{}
@@ -136,7 +93,7 @@ func mergeOpenAndMergedPRs(openPRs, mergedPRs []PRItem) []PRItem {
 }
 
 func fetchGHJSONList[T any](args ...string) ([]T, error) {
-	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
+	out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +109,7 @@ func fetchGHJSONList[T any](args ...string) ([]T, error) {
 
 // MergeApprovalLabel returns "Approved by CTO" when any review, comment, or PR body
 // contains a CTO approval/merge marker, otherwise "Approved by Owner".
-func MergeApprovalLabel(pr PRItem) string {
+func MergeApprovalLabel(pr gh.PRItem) string {
 	hasCTOMarker := func(s string) bool {
 		lower := strings.ToLower(s)
 		return strings.Contains(lower, "approved by cto") || strings.Contains(lower, "merged by cto")
@@ -177,7 +134,7 @@ var bsqTaskTrailerRe = regexp.MustCompile(`(?m)^BSQ-Task:\s*([a-zA-Z0-9._-]+)\s*
 
 // EnrichPRsWithTelemetry populates CriticBadge and MQBadge on each PRItem using
 // repo-local .bsq/verdicts/*.json and .bsq/mq/queue.json.
-func EnrichPRsWithTelemetry(workdir string, prs []PRItem) []PRItem {
+func EnrichPRsWithTelemetry(workdir string, prs []gh.PRItem) []gh.PRItem {
 	workdir = strings.TrimSpace(workdir)
 	if workdir == "" || len(prs) == 0 {
 		return prs
@@ -187,7 +144,7 @@ func EnrichPRsWithTelemetry(workdir string, prs []PRItem) []PRItem {
 	if len(mqByPR) == 0 && len(mqByBranch) == 0 && len(verdictsByTask) == 0 && len(verdictsBySHA) == 0 {
 		return prs
 	}
-	out := append([]PRItem(nil), prs...)
+	out := append([]gh.PRItem(nil), prs...)
 	for i := range out {
 		pr := &out[i]
 		var taskID string
@@ -270,7 +227,7 @@ func loadCriticTelemetryMaps(workdir string) (map[string]CriticVerdict, map[stri
 	return byTask, bySHA
 }
 
-func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem) (MQItem, bool) {
+func matchPRToMQItem(pr gh.PRItem, byPR map[int]MQItem, byBranch map[string]MQItem) (MQItem, bool) {
 	if pr.Number > 0 {
 		if item, ok := byPR[pr.Number]; ok {
 			return item, true
@@ -284,7 +241,7 @@ func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem)
 	return MQItem{}, false
 }
 
-func matchPRToCriticVerdict(pr PRItem, taskID string, byTask, bySHA map[string]CriticVerdict) (CriticVerdict, bool) {
+func matchPRToCriticVerdict(pr gh.PRItem, taskID string, byTask, bySHA map[string]CriticVerdict) (CriticVerdict, bool) {
 	if taskID != "" {
 		if v, ok := byTask[taskID]; ok {
 			return v, true
@@ -356,7 +313,7 @@ func colourBadge(badge, text string) string {
 	return text
 }
 
-func formatPRBadgesForWidth(pr PRItem, avail int) (badgePlain, badgeANSI string) {
+func formatPRBadgesForWidth(pr gh.PRItem, avail int) (badgePlain, badgeANSI string) {
 	var parts, ansiParts []string
 	for _, b := range []string{pr.CriticBadge, pr.MQBadge} {
 		if b != "" {
@@ -382,7 +339,7 @@ func formatPRBadgesForWidth(pr PRItem, avail int) (badgePlain, badgeANSI string)
 	return "", ""
 }
 
-func isRecentlyMerged(pr PRItem, now time.Time) bool {
+func isRecentlyMerged(pr gh.PRItem, now time.Time) bool {
 	return strings.EqualFold(pr.State, "MERGED") && !pr.MergedAt.IsZero() && now.Sub(pr.MergedAt) <= mergedPRRetention
 }
 
@@ -396,7 +353,7 @@ func DetectRepos(args []string) []string {
 			return strings.Fields(env)
 		}
 	}
-	if out, err := RunGHOutput(context.Background(), GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
+	if out, err := gh.RunGHOutput(context.Background(), gh.GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
 		if r := strings.TrimSpace(string(out)); r != "" {
 			return []string{r}
 		}
@@ -477,7 +434,7 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 		if renderRepoSectionStatus(&b, r.Repo, r.Err, r.RateLimitResetAt, len(r.PRs) == 0, width) {
 			continue
 		}
-		var visible []PRItem
+		var visible []gh.PRItem
 		for _, pr := range r.PRs {
 			if !strings.EqualFold(pr.State, "MERGED") || isRecentlyMerged(pr, now) {
 				visible = append(visible, pr)
@@ -548,7 +505,7 @@ func renderBoardHeader(b *strings.Builder, titlePlain string, now time.Time, wid
 	}
 	b.WriteString("\033[90m" + strings.Repeat("─", min(width, 100)) + "\033[0m\n")
 	if !rateLimitReset.IsZero() {
-		fmt.Fprintf(b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
+		fmt.Fprintf(b, "\033[33m%s\033[0m\n", trunc(gh.FormatRateLimitStatus(rateLimitReset), width))
 	}
 }
 
@@ -556,7 +513,7 @@ func renderRepoSectionStatus(b *strings.Builder, repo, errMsg string, rateLimitR
 	fmt.Fprintf(b, "\n\033[1m[%s]\033[0m\n", trunc(repo, max(1, width-2)))
 	if errMsg != "" && noItems {
 		if !rateLimitReset.IsZero() {
-			fmt.Fprintf(b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), max(1, width-2)))
+			fmt.Fprintf(b, "  \033[33m%s\033[0m\n", trunc(gh.FormatRateLimitStatus(rateLimitReset), max(1, width-2)))
 		} else {
 			fmt.Fprintf(b, "  \033[31mError:\033[0m %s\n", trunc(errMsg, max(1, width-9)))
 		}
@@ -639,7 +596,7 @@ func runRepoBoardLoop[Item any, Res any](
 		}
 		ctx := context.Background()
 		if force {
-			ctx = WithGHForceRefresh(ctx)
+			ctx = gh.WithGHForceRefresh(ctx)
 		}
 		var results []Res
 		for _, repo := range currentRepos {
@@ -651,13 +608,13 @@ func runRepoBoardLoop[Item any, Res any](
 				lastItems[repo] = items
 			}
 			var rlReset time.Time
-			if st, blocked := CurrentGHRateLimitStatus(""); blocked {
+			if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 				rlReset = st.ResetAt
 			}
 			var errMsg string
 			if err != nil {
 				var isRLErr bool
-				if rlErr, ok := IsGHRateLimitError(err); ok {
+				if rlErr, ok := gh.IsGHRateLimitError(err); ok {
 					rlReset = rlErr.ResetAt
 					isRLErr = true
 				}
@@ -684,7 +641,7 @@ func runRepoBoardLoop[Item any, Res any](
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	keyCh := startKeyReader()
-	timer := time.NewTimer(JitteredInterval(interval, 0.15))
+	timer := time.NewTimer(gh.JitteredInterval(interval, 0.15))
 	defer timer.Stop()
 
 	for {
@@ -700,11 +657,11 @@ func runRepoBoardLoop[Item any, Res any](
 					default:
 					}
 				}
-				timer.Reset(JitteredInterval(interval, 0.15))
+				timer.Reset(gh.JitteredInterval(interval, 0.15))
 			}
 		case <-timer.C:
 			renderOnce(false)
-			timer.Reset(JitteredInterval(interval, 0.15))
+			timer.Reset(gh.JitteredInterval(interval, 0.15))
 		}
 	}
 }
@@ -716,14 +673,14 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 	workdir, _ := os.Getwd()
 	runRepoBoardLoop(
 		repos, detectRepos, false, interval, DefaultPRsPoll, once, out,
-		func(ctx context.Context, repo string) ([]PRItem, error) {
+		func(ctx context.Context, repo string) ([]gh.PRItem, error) {
 			if fetcher == nil {
 				return defaultPRFetcherWithContext(ctx, repo)
 			}
 			return fetcher(repo)
 		},
-		func(prs []PRItem) []PRItem { return EnrichPRsWithTelemetry(workdir, prs) },
-		func(repo string, items []PRItem, errMsg string, rlReset time.Time) RepoPRs {
+		func(prs []gh.PRItem) []gh.PRItem { return EnrichPRsWithTelemetry(workdir, prs) },
+		func(repo string, items []gh.PRItem, errMsg string, rlReset time.Time) RepoPRs {
 			return RepoPRs{Repo: repo, PRs: items, Err: errMsg, RateLimitResetAt: rlReset}
 		},
 		RenderPRBoardWithWidth,

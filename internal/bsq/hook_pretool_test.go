@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func testEnvLookup(m map[string]string) func(string) string {
@@ -43,8 +44,8 @@ func setupSignedGrantWorktree(t *testing.T, role string, allowed, denied []strin
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	grant := WorktreeGrant{
-		Version:      WorktreeGrantVersion,
+	grant := policy.WorktreeGrant{
+		Version:      policy.WorktreeGrantVersion,
 		RunID:        "run-42",
 		Session:      "FD-Test",
 		Role:         role,
@@ -57,14 +58,14 @@ func setupSignedGrantWorktree(t *testing.T, role string, allowed, denied []strin
 		IssuedAt:     now.Add(-time.Minute).Format(time.RFC3339),
 		ExpiresAt:    now.Add(time.Hour).Format(time.RFC3339),
 	}
-	if _, err := WriteWorktreeGrant(canonicalWt, grant, key); err != nil {
+	if _, err := policy.WriteWorktreeGrant(canonicalWt, grant, key); err != nil {
 		t.Fatalf("WriteWorktreeGrant: %v", err)
 	}
 	return canonicalWt, keyPath
 }
 
 func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"internal/**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 	env := testEnvLookup(map[string]string{
 		EnvGrantKeyPath: keyPath,
 	})
@@ -147,9 +148,9 @@ func TestPreToolUseDualAdapter_AgyAndClaude(t *testing.T) {
 }
 
 func TestPreToolUse_TamperedGrantFailsClosedAndLatencyBudget(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"**"}, nil)
 	// Tamper with the grant file.
-	grantFile := filepath.Join(wt, WorktreeGrantRelPath)
+	grantFile := filepath.Join(wt, policy.WorktreeGrantRelPath)
 	raw, err := os.ReadFile(grantFile)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +170,7 @@ func TestPreToolUse_TamperedGrantFailsClosedAndLatencyBudget(t *testing.T) {
 	}
 
 	// Latency budget (<15ms per call average across 50 evaluations).
-	wt2, keyPath2 := setupSignedGrantWorktree(t, RoleBuilder, []string{"internal/**"}, nil)
+	wt2, keyPath2 := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 	env2 := testEnvLookup(map[string]string{EnvGrantKeyPath: keyPath2})
 	okPayload := `{"cwd":"` + wt2 + `","tool_name":"Edit","tool_input":{"file_path":"internal/x.go"}}`
 	start := time.Now()
@@ -184,7 +185,7 @@ func TestPreToolUse_TamperedGrantFailsClosedAndLatencyBudget(t *testing.T) {
 }
 
 func TestPreToolUse_ClaudeBashEnvFlightdeckInjection(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"**"}, nil)
 	if _, err := WriteWorktreeEnvFile(wt, map[string]string{
 		"BSQ_PORT_BASE":   "41200",
 		"BSQ_SCRATCH_DIR": filepath.Join(t.TempDir(), "scratch"),
@@ -323,7 +324,7 @@ func TestLifecycleHooks_SessionStartEnvFileResetBriefingAndCwdChanged(t *testing
 }
 
 func TestLifecycleHooks_SubagentStartStopFailureAndTeammateIdle(t *testing.T) {
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"internal/**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 	tmp := t.TempDir()
 	claudeEnvFile := filepath.Join(tmp, "must-not-exist.env")
 	if _, err := WriteWorktreeEnvFile(wt, map[string]string{
@@ -452,7 +453,7 @@ func TestWorktreeCreateAndRemoveHooks(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wtOut, ".env.bsq")); err != nil {
 		t.Fatalf("expected .env.bsq in %s: %v", wtOut, err)
 	}
-	if _, err := os.Stat(filepath.Join(wtOut, WorktreeGrantRelPath)); err != nil {
+	if _, err := os.Stat(filepath.Join(wtOut, policy.WorktreeGrantRelPath)); err != nil {
 		t.Fatalf("expected worktree-grant.json in %s: %v", wtOut, err)
 	}
 
@@ -480,7 +481,7 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 	}
 
 	// 2. Real git repo + signed grant -> trailers injected.
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"**"}, nil)
 	env := testEnvLookup(map[string]string{EnvGrantKeyPath: keyPath})
 	msgFile := filepath.Join(wt, "COMMIT_EDITMSG")
 	if err := os.WriteFile(msgFile, []byte("feat: add hook wiring\n"), 0o644); err != nil {
@@ -543,7 +544,7 @@ func TestPrepareCommitMsgTrailersAndInstall(t *testing.T) {
 func TestPreToolUseDualAdapter_PurePMAutonomy(t *testing.T) {
 	wt := t.TempDir()
 	env := testEnvLookup(map[string]string{
-		"BSQ_ROLE": RolePM,
+		"BSQ_ROLE": policy.RolePM,
 	})
 
 	// 1. Agy allow: gh issue create & gh api milestones
@@ -607,11 +608,11 @@ func TestHookBSQEnvOnly(t *testing.T) {
 	env := func(k string) string {
 		switch k {
 		case "BSQ_ROLE":
-			return RolePM
+			return policy.RolePM
 		case "BSQ_BACKEND":
 			return "claude"
 		case "FLIGHTDECK_ROLE":
-			return RoleBuilder // legacy FLIGHTDECK_ROLE must be ignored
+			return policy.RoleBuilder // legacy FLIGHTDECK_ROLE must be ignored
 		case "FLIGHTDECK_BACKEND":
 			return "agy" // legacy FLIGHTDECK_BACKEND must be ignored
 		default:

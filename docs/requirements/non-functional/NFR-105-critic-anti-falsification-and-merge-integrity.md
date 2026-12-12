@@ -19,7 +19,7 @@ confidence: high
 evidence:
   - "internal/bsq/critic.go:595-667"
   - "internal/bsq/critic.go:705-715"
-  - "internal/bsq/policy.go:185-203"
+  - "internal/policy/policy.go:185-203"
   - "internal/bsq/mq.go:866-896"
 ---
 
@@ -29,7 +29,7 @@ evidence:
 
 Automated PR verification and landing MUST prevent self-approval, stale verdict replay, and unreviewed commit races:
 
-1. **Read-only Critic isolation:** Ephemeral Critics MUST execute in read-only mode with bounded turns (`internal/bsq/critic.go:595-667`), and `EvaluatePolicy` MUST deny repository write tools to `critic`, `cto`, `cos`, and `pm` roles (`internal/bsq/policy.go:185-203`).
+1. **Read-only Critic isolation:** Ephemeral Critics MUST execute in read-only mode with bounded turns (`internal/bsq/critic.go:595-667`), and `EvaluatePolicy` MUST deny repository write tools to `critic`, `cto`, `cos`, and `pm` roles (`internal/policy/policy.go:185-203`).
 2. **Cryptographic diff freshness:** Every `CriticVerdict` MUST be bound to the exact reviewed `DiffSHA` via `VerifyVerdictFreshness` (`internal/bsq/critic.go:705-715`) so subsequent commits automatically invalidate prior approvals.
 3. **TOCTOU-safe merge execution:** Merge Queue PR landing MUST pass `--match-head-commit <HeadSHA>` and omit `--delete-branch` (`internal/bsq/mq.go:866-896`).
 

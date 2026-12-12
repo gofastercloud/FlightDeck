@@ -18,9 +18,9 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/grant.go:41-60"
-  - "internal/bsq/policy.go:34-60"
-  - "internal/bsq/org_pack.go:23-45"
+  - "internal/policy/grant.go:41-60"
+  - "internal/policy/policy.go:34-60"
+  - "internal/policy/org_pack.go:23-45"
 ---
 
 # FR-002: Mechanical Worktree Grants and Fail-Closed PreToolUse Policy Enforcement
@@ -31,14 +31,14 @@ BorderSquirrel MUST enforce role-based file-ownership and command-execution boun
 
 ## Functional Capabilities
 
-1. **Cryptographically Signed Worktree Grants (`internal/bsq/grant.go:41-60`):**
+1. **Cryptographically Signed Worktree Grants (`internal/policy/grant.go:41-60`):**
    - `bsq grant` supports host key initialisation (`init-key`), signed manifest issuance (`issue`), verification (`verify`), and inspection (`show`).
    - Each grant binds an explicit role (`cos`, `cto`, `builder`, `critic`, `pm`), task identifier, canonicalised worktree root, `AllowedGlobs`, `LockedGlobs`, and `ExpiresAt` timestamp under an HMAC-SHA256 signature.
-2. **In-Process Fail-Closed Policy Evaluation (`internal/bsq/policy.go:34-60`):**
+2. **In-Process Fail-Closed Policy Evaluation (`internal/policy/policy.go:34-60`):**
    - `EvaluatePolicy` executes synchronously in-process with zero network calls across both `agy` and `claude` backends.
    - Missing, expired, tampered, or out-of-scope grants fail closed (`Allowed: false`) with a structured diagnostic `Reason`.
    - `cos`, `cto`, `critic`, and `pm` roles are prevented from mutating application source files; builders are confined to their granted globs within canonicalised `filepath.EvalSymlinks` worktree roots.
-3. **Monotonic Org-Pack Overrides (`internal/bsq/org_pack.go:23-45`):**
+3. **Monotonic Org-Pack Overrides (`internal/policy/org_pack.go:23-45`):**
    - Organisation packs (`--org-pack`) may monotonically tighten `ForbiddenGlobs` and `RequiredChecks` without allowing lower tiers to relax them.
 
 ## Acceptance Criteria

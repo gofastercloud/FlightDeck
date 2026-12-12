@@ -29,11 +29,11 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/grant.go:73-74"
-  - "internal/bsq/grant.go:189-257"
-  - "internal/bsq/grant.go:227-273"
-  - "internal/bsq/policy.go:244-260"
-  - "internal/bsq/policy.go:724-764"
+  - "internal/policy/grant.go:73-74"
+  - "internal/policy/grant.go:189-257"
+  - "internal/policy/grant.go:227-273"
+  - "internal/policy/policy.go:244-260"
+  - "internal/policy/policy.go:724-764"
   - "internal/bsq/hook.go:966-1056"
 ---
 
@@ -47,9 +47,9 @@ Autonomous coding builders execute inside shared-repository git worktrees and ca
 
 Enforce mechanical, cryptographic `PreToolUse` authorisation via host-signed `.bsq/worktree-grant.json` manifests verified in-process before tool execution:
 
-1. **Host-only HMAC signing key:** `LoadOrCreateGrantKey` (`internal/bsq/grant.go:73-74`) persists `grant.key` with strict `0o600` permissions inside a `0o700` host state directory, outside every repository worktree.
-2. **Fail-closed role and scope resolution:** `ResolveEffectiveRole` (`internal/bsq/grant.go:218-257`, `internal/bsq/grant.go:256-272`) validates HMAC-SHA256 signature integrity, expiry, and `worktree_root` containment, failing closed on missing, expired, or forged manifests and rejecting ungranted `BSQ_ROLE` claims.
-3. **Deterministic shell and credential guards:** `evalShellExec` (`internal/bsq/policy.go:244-260`) parses commands with `LexShell` and immediately denies opaque shell constructs (subshells, backticks, unparsed expansions), while `isDeniedCredentialPath` (`internal/bsq/policy.go:724-764`) blocks all agent access to `grant.key`, `.ssh`, `.aws`, `.netrc`, and `.env*` files.
+1. **Host-only HMAC signing key:** `LoadOrCreateGrantKey` (`internal/policy/grant.go:73-74`) persists `grant.key` with strict `0o600` permissions inside a `0o700` host state directory, outside every repository worktree.
+2. **Fail-closed role and scope resolution:** `ResolveEffectiveRole` (`internal/policy/grant.go:218-257`, `internal/policy/grant.go:256-272`) validates HMAC-SHA256 signature integrity, expiry, and `worktree_root` containment, failing closed on missing, expired, or forged manifests and rejecting ungranted `BSQ_ROLE` claims.
+3. **Deterministic shell and credential guards:** `evalShellExec` (`internal/policy/policy.go:244-260`) parses commands with `LexShell` and immediately denies opaque shell constructs (subshells, backticks, unparsed expansions), while `isDeniedCredentialPath` (`internal/policy/policy.go:724-764`) blocks all agent access to `grant.key`, `.ssh`, `.aws`, `.netrc`, and `.env*` files.
 
 ## Consequences
 

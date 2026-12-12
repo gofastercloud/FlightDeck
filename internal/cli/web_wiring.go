@@ -21,6 +21,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 const (
@@ -747,7 +748,7 @@ func NewApprovalLedgerSink(resolver web.SessionWorkspaceResolver, fallbackWorkdi
 
 // NewApprovalIPCStoreForWorkspace opens the durable ApprovalIPCStore and
 // optional workspace run ledger for ApprovalEngine wiring.
-func NewApprovalIPCStoreForWorkspace(workdir string, getenv func(string) string) (*bsq.ApprovalIPCStore, *ledger.Store, error) {
+func NewApprovalIPCStoreForWorkspace(workdir string, getenv func(string) string) (*policy.ApprovalIPCStore, *ledger.Store, error) {
 	var ledgerStore *ledger.Store
 	if strings.TrimSpace(workdir) != "" {
 		ledgerDir := bsq.ResolveLedgerDir(workdir)
@@ -760,8 +761,8 @@ func NewApprovalIPCStoreForWorkspace(workdir string, getenv func(string) string)
 			}
 		}
 	}
-	approvalsDir := bsq.ResolveApprovalsDir(workdir, getenv)
-	ipcStore, err := bsq.NewApprovalIPCStore(approvalsDir, ledgerStore)
+	approvalsDir := policy.ResolveApprovalsDir(workdir, getenv)
+	ipcStore, err := policy.NewApprovalIPCStore(approvalsDir, ledgerStore)
 	if err != nil {
 		if ledgerStore != nil {
 			_ = ledgerStore.Close()

@@ -48,6 +48,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
 	"github.com/gofastercloud/bordersquirrel/internal/rexosc"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func formatVersion(v string) string {
@@ -1092,7 +1093,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 			return 0
 		}
 		var rlReset time.Time
-		if st, blocked := bsq.CurrentGHRateLimitStatus(""); blocked {
+		if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 			rlReset = st.ResetAt
 		}
 		fmt.Fprint(stdout, bsq.RenderFleetStatusWithOptions(report, bsq.FleetStatusRenderOptions{
@@ -1206,7 +1207,7 @@ func runFleetCmdWithDeps(args []string, stdin io.Reader, stdout, stderr io.Write
 				quota = quotaPoller.Snapshot()
 			}
 			var rlReset time.Time
-			if st, blocked := bsq.CurrentGHRateLimitStatus(""); blocked {
+			if st, blocked := gh.CurrentGHRateLimitStatus(""); blocked {
 				rlReset = st.ResetAt
 			}
 			out := bsq.RenderFleetDashWithOptions(report, bsq.FleetDashRenderOptions{

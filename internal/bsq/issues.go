@@ -9,42 +9,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
-
-// IssueLabel represents a GitHub issue label returned by `gh issue list --json`.
-type IssueLabel struct {
-	Name  string `json:"name"`
-	Color string `json:"color,omitempty"`
-}
-
-// IssueMilestone represents a GitHub issue milestone returned by `gh issue list --json`.
-type IssueMilestone struct {
-	Title  string `json:"title"`
-	Number int    `json:"number,omitempty"`
-	State  string `json:"state,omitempty"`
-}
-
-// IssueItem represents one GitHub issue returned by `gh issue list --json`.
-type IssueItem struct {
-	Number    int             `json:"number"`
-	Title     string          `json:"title"`
-	URL       string          `json:"url"`
-	Labels    []IssueLabel    `json:"labels"`
-	Milestone *IssueMilestone `json:"milestone"`
-	State     string          `json:"state"`
-	UpdatedAt time.Time       `json:"updatedAt"`
-}
 
 // RepoIssues holds the fetched issues (or error) for a single owner/repo.
 type RepoIssues struct {
 	Repo             string
-	Issues           []IssueItem
+	Issues           []gh.IssueItem
 	Err              string
 	RateLimitResetAt time.Time
 }
 
 // IssueFetcher retrieves open issues for a repo (injectable for tests).
-type IssueFetcher func(repo string) ([]IssueItem, error)
+type IssueFetcher func(repo string) ([]gh.IssueItem, error)
 
 // DefaultIssueFetcherWithLimit returns an IssueFetcher that uses the configured
 // GitHub App when present, falling back to `gh issue list` otherwise,
@@ -52,37 +30,37 @@ type IssueFetcher func(repo string) ([]IssueItem, error)
 func DefaultIssueFetcherWithLimit(limit int64) IssueFetcher {
 	workdir, _ := os.Getwd()
 	resolvedLimit := ResolveInt64Config(limit, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
-	return func(repo string) ([]IssueItem, error) {
+	return func(repo string) ([]gh.IssueItem, error) {
 		return defaultIssueFetcherWithContext(context.Background(), workdir, resolvedLimit, repo)
 	}
 }
 
-func defaultIssueFetcherWithContext(ctx context.Context, workdir string, resolvedLimit int64, repo string) ([]IssueItem, error) {
-	if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err != nil {
+func defaultIssueFetcherWithContext(ctx context.Context, workdir string, resolvedLimit int64, repo string) ([]gh.IssueItem, error) {
+	if cfg, ok, err := gh.ResolveGHAppConfig(workdir, nil); err != nil {
 		return nil, err
 	} else if ok {
 		return fetchIssuesViaGHApp(ctx, cfg, repo, int(resolvedLimit))
 	}
-	return fetchGHJSONList[IssueItem](
+	return fetchGHJSONList[gh.IssueItem](
 		"issue", "list", "-R", repo, "--state", "open",
 		"--limit", strconv.FormatInt(resolvedLimit, 10),
 		"--json", "number,title,url,labels,milestone,state,updatedAt",
 	)
 }
 
-func fetchIssuesViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string, limit int) ([]IssueItem, error) {
+func fetchIssuesViaGHApp(ctx context.Context, cfg gh.GHAppConfig, fullRepo string, limit int) ([]gh.IssueItem, error) {
 	owner, repo, err := splitOwnerRepo(fullRepo)
 	if err != nil {
 		return nil, err
 	}
-	return NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient).ListIssues(ctx, owner, repo, GHIssueListOpts{
+	return gh.NewGHClient(cfg.APIBaseURL, gh.NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient).ListIssues(ctx, owner, repo, gh.GHIssueListOpts{
 		State: "open",
 		Limit: limit,
 	})
 }
 
 // DefaultIssueFetcher invokes `gh issue list` using the configured issue limit.
-func DefaultIssueFetcher(repo string) ([]IssueItem, error) {
+func DefaultIssueFetcher(repo string) ([]gh.IssueItem, error) {
 	return DefaultIssueFetcherWithLimit(0)(repo)
 }
 
@@ -126,7 +104,7 @@ func resolveIssuesReposWith(
 	return detectCurrent(nil)
 }
 
-func bestLabelRank(labels []IssueLabel, ranks map[string]int, canonical map[string]string, normalize func(string) string) (int, string) {
+func bestLabelRank(labels []gh.IssueLabel, ranks map[string]int, canonical map[string]string, normalize func(string) string) (int, string) {
 	bestRank, bestLabel := len(ranks), ""
 	for _, l := range labels {
 		key := normalize(strings.TrimSpace(l.Name))
@@ -148,22 +126,22 @@ var (
 	lifecycleCanon = map[string]string{"blocked": "blocked", "dispatched": "dispatched", "ready": "ready"}
 )
 
-func issuePriorityRank(item IssueItem) (int, string) {
+func issuePriorityRank(item gh.IssueItem) (int, string) {
 	return bestLabelRank(item.Labels, priorityRanks, priorityCanon, strings.ToUpper)
 }
 
-func issueLifecycleRank(item IssueItem) (int, string) {
+func issueLifecycleRank(item gh.IssueItem) (int, string) {
 	return bestLabelRank(item.Labels, lifecycleRanks, lifecycleCanon, strings.ToLower)
 }
 
 // IssuePriorityLabel returns the canonical priority label ("P0", "P1", "P2") or "" if unlabelled.
-func IssuePriorityLabel(item IssueItem) string {
+func IssuePriorityLabel(item gh.IssueItem) string {
 	_, label := issuePriorityRank(item)
 	return label
 }
 
 // IssueLifecycleLabel returns the canonical lifecycle label ("blocked", "dispatched", "ready") or "" if none.
-func IssueLifecycleLabel(item IssueItem) string {
+func IssueLifecycleLabel(item gh.IssueItem) string {
 	_, label := issueLifecycleRank(item)
 	return label
 }
@@ -172,7 +150,7 @@ func IssueLifecycleLabel(item IssueItem) string {
 //  1. Priority label: P0 -> P1 -> P2 -> unlabelled
 //  2. Lifecycle label: blocked -> dispatched -> ready -> other
 //  3. Issue number ascending
-func SortIssues(items []IssueItem) {
+func SortIssues(items []gh.IssueItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		pi, _ := issuePriorityRank(items[i])
 		pj, _ := issuePriorityRank(items[j])
@@ -230,7 +208,7 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 			b.WriteString("  No open issues.\n")
 			continue
 		}
-		sorted := append([]IssueItem(nil), r.Issues...)
+		sorted := append([]gh.IssueItem(nil), r.Issues...)
 		SortIssues(sorted)
 		for _, issue := range sorted {
 			b.WriteString(formatIssueRow(r.Repo, multiRepo, issue, now, width))
@@ -240,9 +218,9 @@ func RenderIssuesBoardWithWidth(results []RepoIssues, now time.Time, width int) 
 	return b.String()
 }
 
-func deduplicateIssues(items []IssueItem) []IssueItem {
+func deduplicateIssues(items []gh.IssueItem) []gh.IssueItem {
 	seen := make(map[int]struct{}, len(items))
-	out := make([]IssueItem, 0, len(items))
+	out := make([]gh.IssueItem, 0, len(items))
 	for _, item := range items {
 		if _, ok := seen[item.Number]; !ok {
 			seen[item.Number] = struct{}{}
@@ -292,7 +270,7 @@ var (
 	}
 )
 
-func formatIssueRow(repo string, multiRepo bool, issue IssueItem, now time.Time, width int) string {
+func formatIssueRow(repo string, multiRepo bool, issue gh.IssueItem, now time.Time, width int) string {
 	idText := fmt.Sprintf("#%d", issue.Number)
 	if multiRepo && strings.TrimSpace(repo) != "" {
 		idText = fmt.Sprintf("%s#%d", shortRepoName(repo), issue.Number)
@@ -330,14 +308,14 @@ func RunIssuesBoard(repos []string, detectRepos func() []string, interval time.D
 	resolvedLimit := ResolveInt64Config(0, workdir, EnvIssuesLimit, DefaultIssuesLimit, nil)
 	runRepoBoardLoop(
 		repos, detectRepos, true, interval, DefaultIssuesPoll, once, out,
-		func(ctx context.Context, repo string) ([]IssueItem, error) {
+		func(ctx context.Context, repo string) ([]gh.IssueItem, error) {
 			if fetcher == nil {
 				return defaultIssueFetcherWithContext(ctx, workdir, resolvedLimit, repo)
 			}
 			return fetcher(repo)
 		},
 		nil,
-		func(repo string, items []IssueItem, errMsg string, rlReset time.Time) RepoIssues {
+		func(repo string, items []gh.IssueItem, errMsg string, rlReset time.Time) RepoIssues {
 			return RepoIssues{Repo: repo, Issues: items, Err: errMsg, RateLimitResetAt: rlReset}
 		},
 		RenderIssuesBoardWithWidth,

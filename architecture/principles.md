@@ -15,7 +15,7 @@ This document defines the immutable engineering principles governing `gofastercl
 - **Rationale:** Separating synthesis (Builder) from verification (Blind Critic) prevents context rot and self-grading bias, while bounded worktree PRs keep reviews deterministic.
 
 ## 4. Mechanical Borders and Fail-Closed Grants
-- **Principle:** Role boundaries and file ownership are enforced mechanically in-process via HMAC-SHA256 signed `WorktreeGrant` manifests (`internal/bsq/grant.go:41-55`) and `EvaluatePolicy` (`internal/bsq/policy.go:34-60`), rather than relying on prompt compliance alone.
+- **Principle:** Role boundaries and file ownership are enforced mechanically in-process via HMAC-SHA256 signed `WorktreeGrant` manifests (`internal/policy/grant.go:41-55`) and `EvaluatePolicy` (`internal/policy/policy.go:34-60`), rather than relying on prompt compliance alone.
 - **Rationale:** When a grant is missing, expired, tampered with, or outside owned globs, `PreToolUse` evaluation fails closed.
 
 ## 5. Crash-Durable Append-Only State and Deterministic Teardown

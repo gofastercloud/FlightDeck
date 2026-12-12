@@ -27,7 +27,7 @@ threats:
       or trick it into issuing out-of-scope tool calls.
     mitigation: >
       Evaluate all builder tool requests against bsq.EvaluatePolicy
-      (internal/bsq/policy.go:34-60) in-process via PreToolUse hooks and
+      (internal/policy/policy.go:34-60) in-process via PreToolUse hooks and
       auto-deny out-of-scope actions without forwarding to a human. Run Critics
       in read-only plan mode with disallowed write tools
       (internal/bsq/critic.go:618-658).
@@ -90,7 +90,7 @@ threats:
       window across turns.
     mitigation: >
       Enforce strict sender identity tagging on board appends, restrict swarm
-      spawn authority by role in evalSwarmSpawn (internal/bsq/policy.go:223-242)
+      spawn authority by role in evalSwarmSpawn (internal/policy/policy.go:223-242)
       so builders cannot spawn peers, and require signed WorktreeGrant
       verification before any builder acts on dispatched work.
     residual_risk: Medium

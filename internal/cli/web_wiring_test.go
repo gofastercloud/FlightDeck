@@ -22,6 +22,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/web"
 	"github.com/gofastercloud/bordersquirrel/internal/webpush"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 type recordedCmd struct {
@@ -573,7 +574,7 @@ func TestNewApprovalEngineWithIPC(t *testing.T) {
 	}
 	defer cleanup()
 
-	ap, created, err := eng.OpenDirect(context.Background(), bsq.ApprovalIPCRequest{
+	ap, created, err := eng.OpenDirect(context.Background(), policy.ApprovalIPCRequest{
 		Source:    "hook",
 		Session:   "FD-wire",
 		RequestID: "req-wire-1",

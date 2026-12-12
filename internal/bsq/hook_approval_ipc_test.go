@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
@@ -23,7 +24,7 @@ func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
 	}
 	defer func() { _ = ledgerStore.Close() }()
 
-	ipcStore, err := NewApprovalIPCStore(filepath.Join(tmp, "approvals"), ledgerStore)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), ledgerStore)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestPreToolUseHook_DirectApprovalIPC(t *testing.T) {
 func TestPreToolUseHook_DirectApprovalIPCDenied(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
-	ipcStore, err := NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
+	ipcStore, err := policy.NewApprovalIPCStore(filepath.Join(tmp, "approvals"), nil)
 	if err != nil {
 		t.Fatalf("NewApprovalIPCStore: %v", err)
 	}

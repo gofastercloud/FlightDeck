@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func initTestGitRepo(t *testing.T, dir string) string {
@@ -283,7 +284,7 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 	if code := runGrantCmd([]string{"show", "--worktree", dir, "--json"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("grant show exit=%d stderr=%s", code, stderr.String())
 	}
-	var shown bsq.WorktreeGrant
+	var shown policy.WorktreeGrant
 	if err := json.Unmarshal(stdout.Bytes(), &shown); err != nil {
 		t.Fatalf("unmarshal grant show: %v", err)
 	}
@@ -302,7 +303,7 @@ func TestRunGrantCmd_LifecycleAndTamperRejection(t *testing.T) {
 	}
 
 	// Tamper with grant file and confirm verify fails closed (exit 1)
-	grantFile := filepath.Join(dir, bsq.WorktreeGrantRelPath)
+	grantFile := filepath.Join(dir, policy.WorktreeGrantRelPath)
 	_ = os.Chmod(grantFile, 0o644)
 	shown.Role = "cto"
 	tampered, _ := json.MarshalIndent(shown, "", "  ")

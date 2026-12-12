@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
@@ -18,7 +19,7 @@ func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
 	results := []RepoPRs{
 		{
 			Repo: "gofastercloud/bordersquirrel-VeryLongRepositoryName-ForTestingWidthConstraints",
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      123,
 					Title:       "Implement comprehensive width-aware rendering across fleet dash and PR board",
@@ -26,7 +27,7 @@ func TestRenderPRBoardWithWidth_Width80(t *testing.T) {
 					HeadRefName: "fix/v0.3.0-dash-fleet-prs-tests-very-long-branch-name",
 					State:       "MERGED",
 					MergedAt:    now.Add(-2 * time.Minute),
-					Comments:    []PRTextEntry{{Body: "Approved by CTO"}},
+					Comments:    []gh.PRTextEntry{{Body: "Approved by CTO"}},
 				},
 				{
 					Number:      124,
@@ -78,8 +79,8 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 		time.Second,
 		true,
 		&buf,
-		func(repo string) ([]PRItem, error) {
-			return []PRItem{
+		func(repo string) ([]gh.PRItem, error) {
+			return []gh.PRItem{
 				{
 					Number:      42,
 					Title:       "Very long PR title that would wrap if terminal width were not respected",
@@ -87,7 +88,7 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 					HeadRefName: "fix/very-long-branch-name-that-would-wrap",
 					State:       "MERGED",
 					MergedAt:    now.Add(-1 * time.Minute),
-					Comments:    []PRTextEntry{{Body: "Approved by CTO"}},
+					Comments:    []gh.PRTextEntry{{Body: "Approved by CTO"}},
 				},
 			}, nil
 		},
@@ -102,7 +103,7 @@ func TestRunPRBoard_UsesColumnsEnv(t *testing.T) {
 
 func TestPRItemJSONBackwardsCompatAndExtendedFields(t *testing.T) {
 	legacyJSON := `[{"number":10,"title":"Legacy","url":"https://example.com/10","headRefName":"feat/legacy","state":"OPEN"}]`
-	var legacy []PRItem
+	var legacy []gh.PRItem
 	if err := json.Unmarshal([]byte(legacyJSON), &legacy); err != nil {
 		t.Fatalf("unmarshal legacy PRItem: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestPRItemJSONBackwardsCompatAndExtendedFields(t *testing.T) {
 		"files": [{"path": "internal/bsq/prs.go", "additions": 10, "deletions": 2}],
 		"state": "OPEN"
 	}]`
-	var ext []PRItem
+	var ext []gh.PRItem
 	if err := json.Unmarshal([]byte(extJSON), &ext); err != nil {
 		t.Fatalf("unmarshal extended PRItem: %v", err)
 	}
@@ -142,7 +143,7 @@ func TestEnrichPRsWithTelemetry(t *testing.T) {
 	now := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
 
 	// No artefacts yet -> no-op.
-	basePRs := []PRItem{
+	basePRs := []gh.PRItem{
 		{Number: 101, Title: "Pass PR", HeadRefName: "feat/pass", HeadRefOid: "sha-pass-1", State: "OPEN"},
 		{Number: 102, Title: "Stale PR", HeadRefName: "feat/stale", HeadRefOid: "sha-new-2", State: "OPEN"},
 		{Number: 103, Title: "Fail PR", HeadRefName: "feat/fail", HeadRefOid: "sha-fail-3", State: "OPEN", Body: "BSQ-Task: task-fail"},
@@ -247,7 +248,7 @@ func TestRenderPRBoardWithWidth_BadgesRespectWidth(t *testing.T) {
 	results := []RepoPRs{
 		{
 			Repo: "gofastercloud/bordersquirrel",
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      201,
 					Title:       "Implement adversarial critic & merge queue telemetry badges cleanly",
@@ -357,7 +358,7 @@ func TestRenderPRBoardWithWidth_RateLimitedWithCachedSnapshot(t *testing.T) {
 		{
 			Repo:             "gofastercloud/bordersquirrel",
 			RateLimitResetAt: resetAt,
-			PRs: []PRItem{
+			PRs: []gh.PRItem{
 				{
 					Number:      239,
 					Title:       "Reduce GitHub REST polling pressure",

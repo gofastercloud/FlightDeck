@@ -1,4 +1,4 @@
-package bsq
+package policy
 
 import (
 	"encoding/json"
@@ -139,7 +139,8 @@ func loadOrgPackPolicy(packRoot string, out *OrgPackPolicy) error {
 	return nil
 }
 
-func readBoundedRubricFile(f *os.File, path string) (string, error) {
+// ReadBoundedRubricFile reads a custom critic rubric file up to MaxCriticRubricBytes.
+func ReadBoundedRubricFile(f *os.File, path string) (string, error) {
 	text, err := standards.ReadTruncatedReader(f, MaxCriticRubricBytes, rubricTruncatedSuffix)
 	if err != nil {
 		return "", fmt.Errorf("read critic rubric %s: %w", path, err)
@@ -167,14 +168,15 @@ func loadOrgPackLinters(packRoot string) ([]OrgPackLinter, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	linters, err := parseLintersJSON(raw)
+	linters, err := ParseLintersJSON(raw)
 	if err != nil {
 		return nil, fmt.Errorf("parse org-pack linters.json: %w", err)
 	}
 	return linters, nil
 }
 
-func parseLintersJSON(raw []byte) ([]OrgPackLinter, error) {
+// ParseLintersJSON parses an org-pack linters.json payload.
+func ParseLintersJSON(raw []byte) ([]OrgPackLinter, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil, nil
 	}

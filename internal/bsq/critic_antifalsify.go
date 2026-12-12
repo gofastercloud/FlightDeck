@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 var (
@@ -46,7 +48,7 @@ func CheckPathOwnership(changedFiles []string, contract AcceptanceContract) []Bl
 
 func matchesAnyGlob(patterns []string, relPath string) bool {
 	for _, p := range patterns {
-		if matchGlob(p, relPath) {
+		if policy.MatchGlob(p, relPath) {
 			return true
 		}
 	}

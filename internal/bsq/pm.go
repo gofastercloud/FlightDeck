@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 // DerivePMSessionName computes BS-PM-<project> when explicit is empty.
@@ -172,20 +173,20 @@ func DefaultRepoVisibilityFetcher(workdir string) RepoVisibilityFetcher {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		if cfg, ok, err := ResolveGHAppConfig(workdir, nil); err == nil && ok {
+		if cfg, ok, err := gh.ResolveGHAppConfig(workdir, nil); err == nil && ok {
 			owner, name, splitErr := splitOwnerRepo(repo)
 			if splitErr == nil {
-				ts := NewGHAppTokenSource(cfg)
-				client := NewGHClient(cfg.APIBaseURL, ts.For("pm", name), cfg.HTTPClient)
+				ts := gh.NewGHAppTokenSource(cfg)
+				client := gh.NewGHClient(cfg.APIBaseURL, ts.For("pm", name), cfg.HTTPClient)
 				var meta struct {
 					Private bool `json:"private"`
 				}
-				if apiErr := client.doJSON(ctx, "GET", fmt.Sprintf("/repos/%s/%s", owner, name), nil, &meta); apiErr == nil {
+				if apiErr := client.DoJSON(ctx, "GET", fmt.Sprintf("/repos/%s/%s", owner, name), nil, &meta); apiErr == nil {
 					return meta.Private, nil
 				}
 			}
 		}
-		out, err := RunGHOutput(ctx, GHExecOptions{
+		out, err := gh.RunGHOutput(ctx, gh.GHExecOptions{
 			Workdir: workdir,
 			Role:    "pm",
 			Repos:   []string{repo},

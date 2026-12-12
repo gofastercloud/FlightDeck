@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/dash"
+	"github.com/gofastercloud/bordersquirrel/internal/policy"
 )
 
 func TestSessionStart_ImmutableFirstPrefixOrdering(t *testing.T) {
@@ -147,7 +148,7 @@ func TestSessionStart_SuppressesCoSDirectivesForSwarmWorkers(t *testing.T) {
 	}, "")
 
 	// Worktree with signed builder grant inheriting BSQ_ROLE=orchestrator.
-	wt, keyPath := setupSignedGrantWorktree(t, RoleBuilder, []string{"internal/**"}, nil)
+	wt, keyPath := setupSignedGrantWorktree(t, policy.RoleBuilder, []string{"internal/**"}, nil)
 
 	// Transcript file with swarm_worker marker.
 	trFile := filepath.Join(t.TempDir(), "transcript.jsonl")

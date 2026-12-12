@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
+	"github.com/gofastercloud/bordersquirrel/internal/gh"
 )
 
 func TestParseStatsScope(t *testing.T) {
@@ -446,7 +447,7 @@ func TestCollectStatsGHAppRESTClientAndCLIFallback(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := GHAppConfig{
+	cfg := gh.GHAppConfig{
 		AppID:          "123",
 		InstallationID: "456",
 		PrivateKeyPath: keyPath,
@@ -747,7 +748,7 @@ func TestFetchStatsPRsViaGHApp_GraphQLPaginationOver100(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := GHAppConfig{
+	cfg := gh.GHAppConfig{
 		AppID:          "123",
 		InstallationID: "456",
 		PrivateKeyPath: keyPath,

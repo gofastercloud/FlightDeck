@@ -1,4 +1,4 @@
-package bsq
+package policy
 
 import (
 	"encoding/json"
@@ -41,7 +41,7 @@ type PolicyRequest struct {
 	Cwd                    string
 	ToolName               string
 	Args                   map[string]any
-	MergePolicy            MergePolicy
+	MergePolicy            string
 	AllowWildcardBind      bool
 	ScratchDir             string
 	ArtifactDir            string
@@ -60,6 +60,9 @@ type PolicyDecision struct {
 	Allowed bool
 	Reason  string
 }
+
+// AllowDecision returns an allowed PolicyDecision.
+func AllowDecision() PolicyDecision { return allowDecision() }
 
 func allowDecision() PolicyDecision { return PolicyDecision{Allowed: true} }
 func denyDecision(reason string) PolicyDecision {
@@ -414,7 +417,7 @@ func checkCriticShell(cmd ShellCommand) error {
 	return nil
 }
 
-func checkCTOShell(cmd ShellCommand, mergePolicy MergePolicy) error {
+func checkCTOShell(cmd ShellCommand, mergePolicy string) error {
 	if len(cmd.Args) == 0 {
 		return nil
 	}
@@ -764,6 +767,9 @@ func isDeniedCredentialPath(raw string, req PolicyRequest, home string, allowEnv
 	}
 	return strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") || strings.HasPrefix(base, ".env")
 }
+
+// MatchGlob matches a slash-separated path against a glob pattern supporting '**'.
+func MatchGlob(pattern, relPath string) bool { return matchGlob(pattern, relPath) }
 
 // matchGlob matches a slash-separated path against a glob pattern supporting '**'.
 func matchGlob(pattern, relPath string) bool {

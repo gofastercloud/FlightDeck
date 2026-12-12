@@ -1,4 +1,4 @@
-package bsq
+package gh
 
 import (
 	"math/rand"
@@ -193,41 +193,4 @@ func strconvFormatInt(v int64) string {
 		}
 		return string(buf[i:])
 	}()
-}
-
-func TestFleetRenderRateLimitBanner(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
-	reset := time.Date(2026, 12, 11, 15, 30, 0, 0, time.Local)
-	report := FleetReport{
-		Project:     "bordersquirrel",
-		GeneratedAt: now,
-		Sessions: []FleetSession{
-			{
-				Host:    "local",
-				Session: "BS-bordersquirrel",
-				Project: "bordersquirrel",
-				Role:    "cos",
-				State:   "idle",
-				OpenPRs: 2,
-			},
-		},
-	}
-
-	dashOut := RenderFleetDashWithOptions(report, FleetDashRenderOptions{
-		Width:            100,
-		Now:              now,
-		RateLimitResetAt: reset,
-	})
-	if !strings.Contains(dashOut, "rate-limited — resets 15:30") {
-		t.Fatalf("expected rate-limit banner in fleet dash:\n%s", dashOut)
-	}
-
-	statusOut := RenderFleetStatusWithOptions(report, FleetStatusRenderOptions{
-		Now:              now,
-		RateLimitResetAt: reset,
-	})
-	if !strings.Contains(statusOut, "rate-limited — resets 15:30") {
-		t.Fatalf("expected rate-limit banner in fleet status:\n%s", statusOut)
-	}
 }

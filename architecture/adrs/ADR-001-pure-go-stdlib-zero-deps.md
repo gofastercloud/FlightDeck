@@ -8,13 +8,13 @@ BorderSquirrel (`bsq`) operates across developer macOS workstations (`darwin/arm
 
 ## Decision
 The entire `bsq` binary (`cmd/bsq/main.go:1-16`) is implemented in pure Go 1.24 standard library with `CGO_ENABLED=0` and zero external Go module dependencies:
-- **Cryptography & Auth:** HMAC-SHA256 `WorktreeGrant` signing (`internal/bsq/grant.go:6-55`), ES256 P-256 WebAuthn verification (`internal/web/webauthn.go:4-44`), and VAPID + AES-128-GCM Encrypted Content-Encoding (`internal/webpush/sender.go:1-50`) are built directly on `crypto/*`.
+- **Cryptography & Auth:** HMAC-SHA256 `WorktreeGrant` signing (`internal/policy/grant.go:6-55`), ES256 P-256 WebAuthn verification (`internal/web/webauthn.go:4-44`), and VAPID + AES-128-GCM Encrypted Content-Encoding (`internal/webpush/sender.go:1-50`) are built directly on `crypto/*`.
 - **Persistence:** Append-only JSONL storage uses `os.File`, `syscall.Flock`, `hash/crc32`, and `encoding/json` (`internal/ledger/store.go:4-30`).
 - **Asset Delivery:** Acorn cartridges (`internal/acorn/embed.go:8-18`) and the vanilla PWA (`internal/web/static/`) are compiled into the binary via `embed.FS`.
 
 ## Consequences
 - **Positive:** Single static binary deployment with zero runtime dependencies; deterministic cross-compilation to `linux/arm64` and `darwin/arm64`; zero third-party CVE churn in `go.mod`.
-- **Negative:** Complex protocols such as WebAuthn CBOR/COSE parsing (`internal/web/webauthn.go:27-44`), HTTP/ECE encryption (`internal/webpush/ece.go`), and shell lexing (`internal/bsq/shell_lex.go`) must be maintained in-house with thorough unit test coverage.
+- **Negative:** Complex protocols such as WebAuthn CBOR/COSE parsing (`internal/web/webauthn.go:27-44`), HTTP/ECE encryption (`internal/webpush/ece.go`), and shell lexing (`internal/policy/shell_lex.go`) must be maintained in-house with thorough unit test coverage.
 - **Operational:** All contributor PRs adding any `require` entry to `go.mod` are rejected by policy unless an explicit ADR supersedes this decision.
 
 ## Alternatives Considered
