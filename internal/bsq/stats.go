@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -1004,40 +1003,17 @@ func paginateStatsGraphQL(fullRepo string, since *time.Time, fetchPage func(curs
 func fetchStatsPRsViaGraphQLHTTP(
 	ctx context.Context, client *http.Client, tokens TokenProvider, base, owner, repo string, since *time.Time,
 ) ([]StatsPR, error) {
+	ghClient := NewGHClient(base, tokens, client)
 	return paginateStatsGraphQL(owner+"/"+repo, since, func(cursor string) ([]byte, error) {
 		vars := map[string]any{"owner": owner, "repo": repo, "cursor": nil}
 		if cursor != "" {
 			vars["cursor"] = cursor
 		}
-		payload, err := json.Marshal(map[string]any{"query": statsGraphQLQuery, "variables": vars})
-		if err != nil {
+		var raw json.RawMessage
+		if err := ghClient.doJSON(ctx, http.MethodPost, "/graphql", map[string]any{"query": statsGraphQLQuery, "variables": vars}, &raw); err != nil {
 			return nil, err
 		}
-		tok, err := tokens.Token(ctx)
-		if err != nil {
-			return nil, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/graphql", bytes.NewReader(payload))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", ghClientAcceptHeader)
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", ghClientUserAgent)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(resp.Body, ghClientMaxRespBytes))
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("graphql HTTP %d", resp.StatusCode)
-		}
-		return body, nil
+		return raw, nil
 	})
 }
 
@@ -1217,18 +1193,9 @@ func collectLocalLedgerEventsForDirs(workdirs []string) ([]ledger.Envelope, stri
 			continue
 		}
 		seenDirs[stateDir] = struct{}{}
-		if _, err := os.Stat(filepath.Join(stateDir, "ledger.jsonl")); err != nil {
-			continue
-		}
-		store, _, err := ledger.Open(ledger.Options{Dir: stateDir})
+		envs, err := readLedgerDir(stateDir)
 		if err != nil {
-			warn = fmt.Sprintf("ledger open %s: %v", stateDir, err)
-			continue
-		}
-		envs, _, readErr := store.ReadAll()
-		_ = store.Close()
-		if readErr != nil {
-			warn = fmt.Sprintf("ledger read %s: %v", stateDir, readErr)
+			warn = fmt.Sprintf("ledger %s: %v", stateDir, err)
 			continue
 		}
 		for _, ev := range envs {

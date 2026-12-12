@@ -66,6 +66,7 @@ func extractSessionStartSystemMessage(t *testing.T, raw string) string {
 }
 
 func TestSessionStartRepomapPrefix_DeterminismAndRelativePaths(t *testing.T) {
+	t.Parallel()
 	repo := setupRepomapFixtureRepo(t)
 	env := testEnvLookup(map[string]string{
 		"BSQ_ROLE": "builder",
@@ -103,6 +104,7 @@ func TestSessionStartRepomapPrefix_DeterminismAndRelativePaths(t *testing.T) {
 }
 
 func TestSessionStartRepomapPrefix_LeadingPrefixBeforeVolatileContext(t *testing.T) {
+	t.Parallel()
 	repo := setupRepomapFixtureRepo(t)
 
 	// Two workers on the same repo snapshot with different volatile port/scratch values
@@ -148,6 +150,7 @@ func TestSessionStartRepomapPrefix_LeadingPrefixBeforeVolatileContext(t *testing
 }
 
 func TestSessionStartRepomapPrefix_OptOutCustomBudgetAndPMExclusion(t *testing.T) {
+	t.Parallel()
 	repo := setupRepomapFixtureRepo(t)
 
 	// Opt-out via BSQ_REPOMAP_PREFIX=0 disables injection cleanly.
@@ -188,6 +191,7 @@ func TestSessionStartRepomapPrefix_OptOutCustomBudgetAndPMExclusion(t *testing.T
 }
 
 func TestSessionStartRepomapPrefix_GracefulDegradation(t *testing.T) {
+	t.Parallel()
 	// Empty directory.
 	emptyDir := t.TempDir()
 	var outEmpty bytes.Buffer
@@ -219,6 +223,7 @@ func TestSessionStartRepomapPrefix_GracefulDegradation(t *testing.T) {
 }
 
 func TestSubagentStartRepomapPrefix_PrecedesVolatileContext(t *testing.T) {
+	t.Parallel()
 	repo := setupRepomapFixtureRepo(t)
 	var out bytes.Buffer
 	RunHook("subagent-start", strings.NewReader(`{"cwd":"`+repo+`"}`), &out, "/dev/null", testEnvLookup(map[string]string{
@@ -335,6 +340,7 @@ func TestRepomapDiskCache_WarmHitSpeedAndInvalidation(t *testing.T) {
 }
 
 func TestRepomapDiskCache_CorruptAndReadOnlyDegradation(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepomapFixtureRepo(t)
 	env := testEnvLookup(nil)
 
@@ -372,6 +378,7 @@ func TestRepomapDiskCache_CorruptAndReadOnlyDegradation(t *testing.T) {
 }
 
 func TestRepomapDiskCache_ConcurrentBuilderSpawns(t *testing.T) {
+	t.Parallel()
 	repo := setupGitRepomapFixtureRepo(t)
 	env := testEnvLookup(nil)
 

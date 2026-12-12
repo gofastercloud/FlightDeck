@@ -277,13 +277,8 @@ func CollectFleetRetro(opts FleetRetroOptions) (FleetRetroReport, error) {
 			retroRunner = &rexFleetRunner{}
 		}
 	}
-	brainDir, claudeDir := opts.BrainDir, opts.ClaudeDir
-	if brainDir == "" {
-		brainDir = telemetry.DefaultBrainDir()
-	}
-	if claudeDir == "" {
-		claudeDir = telemetry.DefaultClaudeDir()
-	}
+	brainDir := firstNonEmpty(opts.BrainDir, telemetry.DefaultBrainDir())
+	claudeDir := firstNonEmpty(opts.ClaudeDir, telemetry.DefaultClaudeDir())
 	fleetReport := DiscoverFleet(FleetOptions{
 		Project: project, LocalOnly: opts.LocalOnly, Runner: runner,
 		StateDir: opts.StateDir, BrainDir: brainDir, ClaudeDir: claudeDir,
@@ -437,6 +432,12 @@ func RenderFleetRetro(report FleetRetroReport) string {
 	return RenderFleetRetroWithOptions(report, FleetRetroRenderOptions{})
 }
 
+func appendFleetSection(b *strings.Builder, heading string, lines []string) {
+	if len(lines) > 0 {
+		fmt.Fprintf(b, "\n### %s\n\n%s\n", heading, strings.Join(lines, "\n"))
+	}
+}
+
 // RenderFleetRetroWithOptions formats a FleetRetroReport as a concise Markdown executive summary.
 func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderOptions) string {
 	var b strings.Builder
@@ -470,7 +471,7 @@ func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderO
 		report.Board.TotalMessages, report.Board.PMDispatches, report.Board.DoneCount,
 		report.Board.StatusCount, report.Board.BlockedCount, report.Board.UnreadForPM)
 
-	var anomalies, roLines []string
+	var anomalies, roLines, unreachable []string
 	for _, s := range report.Sessions {
 		if len(s.Flags) > 0 {
 			anomalies = append(anomalies, fmt.Sprintf("- `%s` (%s): %s", s.Session, s.Host, strings.Join(s.Flags, ", ")))
@@ -482,19 +483,12 @@ func RenderFleetRetroWithOptions(report FleetRetroReport, opts FleetRetroRenderO
 			roLines = append(roLines, fmt.Sprintf("- `%s` (%s): %s", s.Session, s.Host, strings.Join(s.ReadOnlyInherit, ", ")))
 		}
 	}
-	writeSection := func(heading string, lines []string) {
-		if len(lines) > 0 {
-			fmt.Fprintf(&b, "\n### %s\n\n%s\n", heading, strings.Join(lines, "\n"))
-		}
+	for _, h := range report.UnreachableHosts {
+		unreachable = append(unreachable, fmt.Sprintf("- `%s`: %s", h.Host, h.Error))
 	}
-	writeSection("Notable Anomalies & Role-Adherence Flags", anomalies)
-	writeSection("Read-Only Inherited Workers (Informational)", roLines)
-	if len(report.UnreachableHosts) > 0 {
-		b.WriteString("\n### Unreachable Hosts\n\n")
-		for _, h := range report.UnreachableHosts {
-			fmt.Fprintf(&b, "- `%s`: %s\n", h.Host, h.Error)
-		}
-	}
+	appendFleetSection(&b, "Notable Anomalies & Role-Adherence Flags", anomalies)
+	appendFleetSection(&b, "Read-Only Inherited Workers (Informational)", roLines)
+	appendFleetSection(&b, "Unreachable Hosts", unreachable)
 	return b.String()
 }
 

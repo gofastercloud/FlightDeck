@@ -58,6 +58,7 @@ func writeTranscriptFixture(t *testing.T, brainDir, convID, lines string, modTim
 }
 
 func TestCollectRetroOrderingAndTelemetry(t *testing.T) {
+	t.Parallel()
 	brainDir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	older := now.Add(-2 * time.Hour)
@@ -196,6 +197,7 @@ func TestCollectRetroOrderingAndTelemetry(t *testing.T) {
 }
 
 func TestRenderRetroEmpty(t *testing.T) {
+	t.Parallel()
 	swarms, err := CollectRetro(t.TempDir(), 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -264,6 +266,7 @@ func encodeTestClaudePath(cwd string) string {
 }
 
 func TestCollectRetroClaudeOrderingAndTelemetry(t *testing.T) {
+	t.Parallel()
 	claudeDir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	older := now.Add(-2 * time.Hour)
@@ -407,6 +410,7 @@ func TestCollectRetroClaudeOrderingAndTelemetry(t *testing.T) {
 }
 
 func TestCollectRetroClaudeEmpty(t *testing.T) {
+	t.Parallel()
 	swarms, err := CollectRetroClaude(t.TempDir(), 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -420,6 +424,7 @@ func TestCollectRetroClaudeEmpty(t *testing.T) {
 }
 
 func TestCollectRetroWithOptionsWorkspaceScoping(t *testing.T) {
+	t.Parallel()
 	brainDir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	repoA := filepath.Join(t.TempDir(), "repo-a")
@@ -471,6 +476,7 @@ func TestCollectRetroWithOptionsWorkspaceScoping(t *testing.T) {
 }
 
 func TestCollectRetroClaudeWithOptionsWorkspaceScoping(t *testing.T) {
+	t.Parallel()
 	claudeDir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	repoA := filepath.Join(t.TempDir(), "repo-a")
@@ -512,6 +518,7 @@ func TestCollectRetroClaudeWithOptionsWorkspaceScoping(t *testing.T) {
 }
 
 func TestCollectRetroPerCTOBreakdown(t *testing.T) {
+	t.Parallel()
 	brainDir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 
@@ -563,6 +570,7 @@ func TestCollectRetroPerCTOBreakdown(t *testing.T) {
 }
 
 func TestRetroReportJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	want := RetroReport{
 		GeneratedAt: now,
@@ -623,6 +631,7 @@ func TestRetroReportJSONRoundTrip(t *testing.T) {
 }
 
 func TestRetroInheritReadOnlyVsReadWriteAgy(t *testing.T) {
+	t.Parallel()
 	brainDir := t.TempDir()
 	now := time.Now()
 
@@ -688,6 +697,7 @@ func TestRetroInheritReadOnlyVsReadWriteAgy(t *testing.T) {
 }
 
 func TestRetroInheritReadOnlyVsReadWriteClaude(t *testing.T) {
+	t.Parallel()
 	claudeDir := t.TempDir()
 	now := time.Now()
 	leadCwd := "/repo/flightdeck"
@@ -736,6 +746,7 @@ func TestRetroInheritReadOnlyVsReadWriteClaude(t *testing.T) {
 }
 
 func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	if cs := CollectCriticSummary(workdir); cs != nil {
 		t.Fatalf("expected nil CriticSummary when no verdicts exist, got %+v", cs)
@@ -882,6 +893,7 @@ func TestCollectCriticAndMQSummary_EmptyAndPopulated(t *testing.T) {
 }
 
 func TestIsCTONameAndNormaliseRetroRole(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		wantCTO  bool
@@ -912,6 +924,7 @@ func TestIsCTONameAndNormaliseRetroRole(t *testing.T) {
 }
 
 func TestEstimateCostMicrosUSDAndRender(t *testing.T) {
+	t.Parallel()
 	// Claude Sonnet: $3/1M input, $0.30/1M cached, $15/1M output.
 	got := EstimateCostMicrosUSD("claude-sonnet-4-6", 1_000_000, 1_000_000, 100_000)
 	want := int64(3_000_000 + 300_000 + 1_500_000) // $4.80
@@ -953,6 +966,7 @@ func TestEstimateCostMicrosUSDAndRender(t *testing.T) {
 }
 
 func TestCollectLedgerUsageCostMicros(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	stateDir := filepath.Join(workdir, ".bsq")
 	store, _, err := ledger.Open(ledger.Options{Dir: stateDir, Fsync: ledger.FsyncNever})
