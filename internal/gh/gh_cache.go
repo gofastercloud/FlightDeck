@@ -134,7 +134,6 @@ func DefaultGHCacheDir() string {
 
 // NewGHCache constructs a GHCache with sensible defaults.
 func NewGHCache(opts GHCacheOptions) *GHCache {
-	dir := cmp.Or(strings.TrimSpace(opts.Dir), DefaultGHCacheDir())
 	ttl := opts.TTL
 	if ttl <= 0 {
 		ttl = DefaultGHCacheTTL
@@ -147,7 +146,7 @@ func NewGHCache(opts GHCacheOptions) *GHCache {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	return &GHCache{dir: dir, ttl: ttl, lowQuotaThreshold: lowQuota, now: nowFn}
+	return &GHCache{dir: cmp.Or(strings.TrimSpace(opts.Dir), DefaultGHCacheDir()), ttl: ttl, lowQuotaThreshold: lowQuota, now: nowFn}
 }
 
 func (c *GHCache) Dir() string {
@@ -179,10 +178,7 @@ func (c *GHCache) GetEntry(canonicalURL string) (GHCacheEntry, bool) {
 		return GHCacheEntry{}, false
 	}
 	var entry GHCacheEntry
-	if !readGHCacheJSON(c.hashedPath("entries", canonicalURL), &entry) || entry.FetchedAt.IsZero() {
-		return GHCacheEntry{}, false
-	}
-	return entry, true
+	return entry, readGHCacheJSON(c.hashedPath("entries", canonicalURL), &entry) && !entry.FetchedAt.IsZero()
 }
 
 // PutEntry atomically persists a cached GET entry for canonicalURL.
@@ -191,11 +187,14 @@ func (c *GHCache) PutEntry(canonicalURL string, entry GHCacheEntry) error {
 		return nil
 	}
 	entry.URL = canonicalURL
-	target := c.hashedPath("entries", canonicalURL)
+	return writeGHCacheJSON(c.hashedPath("entries", canonicalURL), entry)
+}
+
+func writeGHCacheJSON(target string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
-	return bsq.WriteJSONAtomic(target, entry, 0o600)
+	return bsq.WriteJSONAtomic(target, v, 0o600)
 }
 
 // GetRateLimit loads the shared rate-limit state for the bucket of baseURL.
@@ -204,19 +203,13 @@ func (c *GHCache) GetRateLimit(baseURL string) (GHRateLimitState, bool) {
 		return GHRateLimitState{}, false
 	}
 	var state GHRateLimitState
-	if !readGHCacheJSON(c.hashedPath("ratelimit", rateLimitBucketKey(baseURL)), &state) {
-		return GHRateLimitState{}, false
-	}
-	return state, true
+	return state, readGHCacheJSON(c.hashedPath("ratelimit", rateLimitBucketKey(baseURL)), &state)
 }
 
 // IsBlocked reports whether the bucket for baseURL is currently backed off.
 func (c *GHCache) IsBlocked(baseURL string, now time.Time) (GHRateLimitState, bool) {
 	state, ok := c.GetRateLimit(baseURL)
-	if !ok || state.BlockedUntil.IsZero() {
-		return GHRateLimitState{}, false
-	}
-	return state, now.Before(state.BlockedUntil)
+	return state, ok && !state.BlockedUntil.IsZero() && now.Before(state.BlockedUntil)
 }
 
 // UpdateRateLimitFromResponse parses GitHub rate-limit headers from resp and atomically updates shared state.
@@ -244,28 +237,19 @@ func (c *GHCache) UpdateRateLimitFromResponse(baseURL string, resp *http.Respons
 		}
 	}
 
-	isHTTP429 := resp.StatusCode == http.StatusTooManyRequests
-	isHTTP403RL := resp.StatusCode == http.StatusForbidden && isRateLimit403(resp, respBody, hasRemaining, state.Remaining)
-	lowQuota := hasRemaining && state.Remaining <= c.lowQuotaThreshold
-
-	if isHTTP429 || isHTTP403RL {
+	isHTTPBlocked := resp.StatusCode == http.StatusTooManyRequests ||
+		(resp.StatusCode == http.StatusForbidden && isRateLimit403(resp, respBody, hasRemaining, state.Remaining))
+	if isHTTPBlocked {
 		state.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		state.BlockedUntil = computeBlockedUntil(now, state.ResetAt, state.RetryAfter)
-	} else if lowQuota {
+	} else if hasRemaining && state.Remaining <= c.lowQuotaThreshold {
 		state.Reason = fmt.Sprintf("low quota (%d remaining)", state.Remaining)
 		state.BlockedUntil = computeBlockedUntil(now, state.ResetAt, 0)
 	} else if hasRemaining && state.Remaining > c.lowQuotaThreshold {
 		state.BlockedUntil, state.RetryAfter, state.Reason = time.Time{}, 0, ""
 	}
 
-	rlTarget := c.hashedPath("ratelimit", bucket)
-	if err := os.MkdirAll(filepath.Dir(rlTarget), 0o700); err != nil {
-		return state, isHTTP429 || isHTTP403RL, err
-	}
-	if err := bsq.WriteJSONAtomic(rlTarget, state, 0o600); err != nil {
-		return state, isHTTP429 || isHTTP403RL, err
-	}
-	return state, isHTTP429 || isHTTP403RL, nil
+	return state, isHTTPBlocked, writeGHCacheJSON(c.hashedPath("ratelimit", bucket), state)
 }
 
 // CurrentGHRateLimitStatus returns the most recently updated active rate-limit state across any bucket.

@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -153,6 +154,50 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 		return nil
 	}
 
+	consumeSubshell := func(sb *strings.Builder, w *lexWord) (bool, error) {
+		if command[i] == '$' && i+1 < n && command[i+1] == '(' {
+			if i+2 < n && command[i+2] == '(' {
+				end, err := scanBalancedParens(command, i+3, 2)
+				if err != nil {
+					return false, err
+				}
+				w.dynamic = true
+				sb.WriteString(command[i:end])
+				i = end
+				return true, nil
+			}
+			end, err := scanBalancedParens(command, i+2, 1)
+			if err != nil {
+				return false, err
+			}
+			sub, err := lexShellDepth(command[i+2:end-1], depth+1)
+			if err != nil {
+				return false, err
+			}
+			cur.Subshells = append(cur.Subshells, sub)
+			w.dynamic = true
+			sb.WriteString(command[i:end])
+			i = end
+			return true, nil
+		}
+		if command[i] == '`' {
+			end, inner, err := scanBacktick(command, i+1)
+			if err != nil {
+				return false, err
+			}
+			sub, err := lexShellDepth(inner, depth+1)
+			if err != nil {
+				return false, err
+			}
+			cur.Subshells = append(cur.Subshells, sub)
+			w.dynamic = true
+			sb.WriteString(command[i:end])
+			i = end
+			return true, nil
+		}
+		return false, nil
+	}
+
 	readWord := func() (lexWord, bool, error) {
 		var sb strings.Builder
 		var w lexWord
@@ -166,34 +211,25 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 			}
 			switch ch {
 			case '\\':
-				if i+1 < n {
-					if command[i+1] == '\n' {
-						i += 2
-						continue
-					}
-					sb.WriteByte(command[i+1])
-					i += 2
-				} else {
-					prog.Opaque = true
-					prog.OpaqueReason = "trailing backslash"
+				if i+1 >= n {
+					prog.Opaque, prog.OpaqueReason = true, "trailing backslash"
 					return w, quoted, fmt.Errorf("%s", prog.OpaqueReason)
 				}
+				if command[i+1] == '\n' {
+					i += 2
+					continue
+				}
+				sb.WriteByte(command[i+1])
+				i += 2
 			case '\'':
 				quoted = true
 				i++
-				closed := false
-				for i < n {
-					if command[i] == '\'' {
-						i++
-						closed = true
-						break
-					}
-					sb.WriteByte(command[i])
-					i++
-				}
-				if !closed {
+				end := strings.IndexByte(command[i:], '\'')
+				if end < 0 {
 					return w, quoted, fmt.Errorf("unclosed single quote")
 				}
+				sb.WriteString(command[i : i+end])
+				i += end + 1
 			case '"':
 				quoted = true
 				i++
@@ -206,60 +242,22 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 						break
 					}
 					if c == '\\' && i+1 < n {
-						next := command[i+1]
-						if next == '\n' {
+						if next := command[i+1]; next == '\n' {
 							i += 2
 							continue
-						}
-						if next == '"' || next == '\\' || next == '$' || next == '`' {
+						} else if next == '"' || next == '\\' || next == '$' || next == '`' {
 							sb.WriteByte(next)
 							i += 2
 							continue
 						}
 					}
-					if c == '$' {
-						if i+1 < n && command[i+1] == '(' {
-							if i+2 < n && command[i+2] == '(' {
-								end, err := scanBalancedParens(command, i+3, 2)
-								if err != nil {
-									return w, quoted, err
-								}
-								w.dynamic = true
-								sb.WriteString(command[i:end])
-								i = end
-								continue
-							}
-							end, err := scanBalancedParens(command, i+2, 1)
-							if err != nil {
-								return w, quoted, err
-							}
-							inner := command[i+2 : end-1]
-							sub, err := lexShellDepth(inner, depth+1)
-							if err != nil {
-								return w, quoted, err
-							}
-							cur.Subshells = append(cur.Subshells, sub)
-							w.dynamic = true
-							sb.WriteString(command[i:end])
-							i = end
-							continue
-						}
-						w.dynamic = true
-					}
-					if c == '`' {
-						end, inner, err := scanBacktick(command, i+1)
-						if err != nil {
-							return w, quoted, err
-						}
-						sub, err := lexShellDepth(inner, depth+1)
-						if err != nil {
-							return w, quoted, err
-						}
-						cur.Subshells = append(cur.Subshells, sub)
-						w.dynamic = true
-						sb.WriteString(command[i:end])
-						i = end
+					if ok, err := consumeSubshell(&sb, &w); err != nil {
+						return w, quoted, err
+					} else if ok {
 						continue
+					}
+					if c == '$' {
+						w.dynamic = true
 					}
 					sb.WriteByte(c)
 					i++
@@ -269,7 +267,6 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 				}
 			case '$':
 				if i+1 < n && command[i+1] == '\'' {
-					// ANSI-C quoting $'...'
 					quoted = true
 					i += 2
 					closed := false
@@ -293,57 +290,25 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 					}
 					continue
 				}
-				if i+1 < n && command[i+1] == '(' {
-					if i+2 < n && command[i+2] == '(' {
-						end, err := scanBalancedParens(command, i+3, 2)
-						if err != nil {
-							return w, quoted, err
-						}
-						w.dynamic = true
-						sb.WriteString(command[i:end])
-						i = end
-						continue
-					}
-					end, err := scanBalancedParens(command, i+2, 1)
-					if err != nil {
-						return w, quoted, err
-					}
-					inner := command[i+2 : end-1]
-					sub, err := lexShellDepth(inner, depth+1)
-					if err != nil {
-						return w, quoted, err
-					}
-					cur.Subshells = append(cur.Subshells, sub)
-					w.dynamic = true
-					sb.WriteString(command[i:end])
-					i = end
+				if ok, err := consumeSubshell(&sb, &w); err != nil {
+					return w, quoted, err
+				} else if ok {
 					continue
 				}
 				w.dynamic = true
 				sb.WriteByte('$')
 				i++
 			case '`':
-				end, inner, err := scanBacktick(command, i+1)
-				if err != nil {
+				if _, err := consumeSubshell(&sb, &w); err != nil {
 					return w, quoted, err
 				}
-				sub, err := lexShellDepth(inner, depth+1)
-				if err != nil {
-					return w, quoted, err
-				}
-				cur.Subshells = append(cur.Subshells, sub)
-				w.dynamic = true
-				sb.WriteString(command[i:end])
-				i = end
 			default:
 				if (ch == '<' || ch == '>') && i+1 < n && command[i+1] == '(' && sb.Len() == 0 {
-					// Process substitution <(...) or >(...)
 					end, err := scanBalancedParens(command, i+2, 1)
 					if err != nil {
 						return w, quoted, err
 					}
-					inner := command[i+2 : end-1]
-					sub, err := lexShellDepth(inner, depth+1)
+					sub, err := lexShellDepth(command[i+2:end-1], depth+1)
 					if err != nil {
 						return w, quoted, err
 					}
@@ -353,12 +318,10 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 					i = end
 					continue
 				}
-				if (ch == '>' || ch == '<') && i == start {
-					return w, quoted, nil
-				}
 				if ch == '>' || ch == '<' {
-					// Stop word before unquoted redirection operator.
-					w.text = sb.String()
+					if i > start {
+						w.text = sb.String()
+					}
 					return w, quoted, nil
 				}
 				sb.WriteByte(ch)
@@ -580,47 +543,26 @@ func lexShellDepth(command string, depth int) (ShellProgram, error) {
 }
 
 func isWordBreak(ch byte) bool {
-	switch ch {
-	case ' ', '\t', '\n', ';', '&', '|':
-		return true
-	default:
-		return false
-	}
+	return ch == ' ' || ch == '\t' || ch == '\n' || ch == ';' || ch == '&' || ch == '|'
 }
 
+var redirectionOps = []string{"<<-", "<<", ">>", ">|", "<>", ">&", "<&", ">", "<"}
+
 func matchRedirection(s string, pos int) (fd string, op string, ok bool) {
-	n := len(s)
 	j := pos
-	for j < n && s[j] >= '0' && s[j] <= '9' {
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
 		j++
 	}
-	if j >= n {
+	if j >= len(s) {
 		return "", "", false
 	}
-	fd = s[pos:j]
 	rest := s[j:]
-	switch {
-	case strings.HasPrefix(rest, "<<-"):
-		return fd, "<<-", true
-	case strings.HasPrefix(rest, "<<"):
-		return fd, "<<", true
-	case strings.HasPrefix(rest, ">>"):
-		return fd, ">>", true
-	case strings.HasPrefix(rest, ">|"):
-		return fd, ">|", true
-	case strings.HasPrefix(rest, "<>"):
-		return fd, "<>", true
-	case strings.HasPrefix(rest, ">&"):
-		return fd, ">&", true
-	case strings.HasPrefix(rest, "<&"):
-		return fd, "<&", true
-	case strings.HasPrefix(rest, ">"):
-		return fd, ">", true
-	case strings.HasPrefix(rest, "<"):
-		return fd, "<", true
-	default:
-		return "", "", false
+	for _, candidate := range redirectionOps {
+		if strings.HasPrefix(rest, candidate) {
+			return s[pos:j], candidate, true
+		}
 	}
+	return "", "", false
 }
 
 func isEnvAssign(word string) bool {
@@ -780,11 +722,11 @@ func skipArgFlags(args []string, start int, valueFlags []string, boolFlags []str
 			j++
 			continue
 		}
-		if slicesContains(valueFlags, a) && j+1 < len(args) {
+		if slices.Contains(valueFlags, a) && j+1 < len(args) {
 			j += 2
 			continue
 		}
-		if slicesContains(boolFlags, a) {
+		if slices.Contains(boolFlags, a) {
 			j++
 			continue
 		}
@@ -794,15 +736,6 @@ func skipArgFlags(args []string, start int, valueFlags []string, boolFlags []str
 		j++
 	}
 	return j
-}
-
-func slicesContains(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
 }
 
 func inspectNestedInterpreter(cmd *ShellCommand, depth int) {
