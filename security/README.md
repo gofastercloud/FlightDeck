@@ -29,7 +29,7 @@ This directory contains the code-grounded threat model for `gofastercloud/border
 
 | ID | Title | Severity | OWASP Agentic | Primary Anchor | Residual Risk |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/gate/critic.go:1121-1142` | Medium |
+| `TM-ACP-001` | Indirect Prompt Injection via Untrusted Repo Content | High | `ASI01` | `internal/gate/critic.go:526-676` | Medium |
 | `TM-ACP-004` | Runaway Agent Loops & Run Ledger Integrity | Medium | `ASI08` | `internal/ledger/store.go:113-189` | Low |
 | `TM-ACP-005` | Fleet Board Context Poisoning & Spoofing | High | `ASI06`, `ASI07` | `internal/fleet/fleet_board.go:101-160` | Medium |
 | `TM-ACP-006` | Session/Project Path Traversal & Silent EPERM/EACCES Masking | High | `ASI02`, `ASI05` | `internal/session/down.go:410-442` | Low |

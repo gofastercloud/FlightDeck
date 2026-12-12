@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/ledger"
 	"github.com/gofastercloud/bordersquirrel/internal/policy"
+	"github.com/gofastercloud/bordersquirrel/internal/session"
 	"github.com/gofastercloud/bordersquirrel/internal/spec"
 )
 
@@ -158,14 +158,14 @@ func ValidateAcceptanceContract(c AcceptanceContract) error {
 	if !taskIDRe.MatchString(c.TaskID) {
 		return fmt.Errorf("acceptance contract task_id %q must match ^[a-zA-Z0-9._-]+$", c.TaskID)
 	}
-	if err := checkNonEmpty("acceptance contract", [2]string{"goal", c.Goal}); err != nil {
-		return err
-	}
-	if err := requireNonEmptySlice(c.OwnedPaths, "owned_paths"); err != nil {
-		return err
-	}
-	if err := requireNonEmptySlice(c.RequiredChecks, "required_checks"); err != nil {
-		return err
+	for _, err := range []error{
+		checkNonEmpty("acceptance contract", [2]string{"goal", c.Goal}),
+		requireNonEmptySlice(c.OwnedPaths, "owned_paths"),
+		requireNonEmptySlice(c.RequiredChecks, "required_checks"),
+	} {
+		if err != nil {
+			return err
+		}
 	}
 	if len(c.BehavioralAssertions) == 0 {
 		return errors.New("acceptance contract behavioral_assertions must contain at least one item")
@@ -204,14 +204,20 @@ func ValidateCriticVerdict(v CriticVerdict) error {
 			return err
 		}
 	}
-	for i, bf := range v.BlockingFindings {
-		if err := validateFinding("blocking_findings", i, bf); err != nil {
-			return err
-		}
-	}
-	for i, af := range v.AdvisoryFindings {
-		if err := validateFinding("advisory_findings", i, af); err != nil {
-			return err
+	for _, grp := range []struct {
+		name  string
+		items []BlockingFinding
+	}{{"blocking_findings", v.BlockingFindings}, {"advisory_findings", v.AdvisoryFindings}} {
+		for i, f := range grp.items {
+			if err := checkNonEmpty(fmt.Sprintf("critic verdict %s[%d]", grp.name, i), [2]string{"code", f.Code}, [2]string{"message", f.Message}, [2]string{"remediation", f.Remediation}); err != nil {
+				return err
+			}
+			if f.Severity != "" && f.Severity != SeverityBlocking && f.Severity != SeverityAdvisory {
+				return fmt.Errorf("critic verdict %s[%d].severity %q must be BLOCKING or ADVISORY", grp.name, i, f.Severity)
+			}
+			if f.Line < 0 {
+				return fmt.Errorf("critic verdict %s[%d].line must be >= 0", grp.name, i)
+			}
 		}
 	}
 	if af := v.AntiFalsification; af != nil {
@@ -223,19 +229,6 @@ func ValidateCriticVerdict(v CriticVerdict) error {
 		default:
 			return fmt.Errorf("critic verdict anti_falsification.revert_check_outcome %q is invalid", af.RevertCheckOutcome)
 		}
-	}
-	return nil
-}
-
-func validateFinding(field string, idx int, f BlockingFinding) error {
-	if err := checkNonEmpty(fmt.Sprintf("critic verdict %s[%d]", field, idx), [2]string{"code", f.Code}, [2]string{"message", f.Message}, [2]string{"remediation", f.Remediation}); err != nil {
-		return err
-	}
-	if f.Severity != "" && f.Severity != SeverityBlocking && f.Severity != SeverityAdvisory {
-		return fmt.Errorf("critic verdict %s[%d].severity %q must be BLOCKING or ADVISORY", field, idx, f.Severity)
-	}
-	if f.Line < 0 {
-		return fmt.Errorf("critic verdict %s[%d].line must be >= 0", field, idx)
 	}
 	return nil
 }
@@ -372,27 +365,34 @@ func (c CriticConfig) IsRevertCheck() bool {
 	return c.RevertCheck == nil && bsq.DefaultCriticRevertCheck || (c.RevertCheck != nil && *c.RevertCheck)
 }
 
+func optDurationPtr(d time.Duration) *time.Duration {
+	if d > 0 {
+		return &d
+	}
+	return nil
+}
+
+func optInt64Ptr(v int64) *int64 {
+	if v > 0 {
+		return &v
+	}
+	return nil
+}
+
 // ResolveCriticConfig resolves all critic configuration settings.
 func ResolveCriticConfig(workdir string, explicit CriticConfig, getenv func(string) string) CriticConfig {
 	enabled := bsq.ResolveBoolConfig(explicit.Enabled, workdir, bsq.EnvCriticEnabled, bsq.DefaultCriticEnabled, getenv)
 	revertCheck := bsq.ResolveBoolConfig(explicit.RevertCheck, workdir, bsq.EnvCriticRevertCheck, bsq.DefaultCriticRevertCheck, getenv)
-	var explicitTimeout *time.Duration
-	if explicit.Timeout > 0 {
-		t := explicit.Timeout
-		explicitTimeout = &t
-	}
 	return CriticConfig{
 		Enabled: &enabled, RevertCheck: &revertCheck,
 		MaxAttempts: bsq.ResolveInt64Config(explicit.MaxAttempts, workdir, bsq.EnvCriticMaxAttempts, bsq.DefaultCriticMaxAttempts, getenv),
 		Backend:     bsq.ResolveStringConfig(explicit.Backend, workdir, bsq.EnvCriticBackend, bsq.DefaultCriticBackend, getenv),
 		Model:       bsq.ResolveStringConfig(explicit.Model, workdir, bsq.EnvCriticModel, bsq.DefaultCriticModel, getenv),
 		Effort:      bsq.ResolveStringConfig(explicit.Effort, workdir, bsq.EnvCriticEffort, bsq.DefaultCriticEffort, getenv),
-		Timeout:     bsq.ResolveDurationConfig(explicitTimeout, workdir, bsq.EnvCriticTimeout, bsq.DefaultCriticTimeout, false, getenv),
+		Timeout:     bsq.ResolveDurationConfig(optDurationPtr(explicit.Timeout), workdir, bsq.EnvCriticTimeout, bsq.DefaultCriticTimeout, false, getenv),
 		Rubric:      bsq.ResolveStringConfig(explicit.Rubric, workdir, bsq.EnvCriticRubric, bsq.DefaultCriticRubric, getenv),
 	}
 }
-
-const rubricTruncatedSuffix = "\n\n[truncated: custom critic rubric exceeded 16 KB limit]"
 
 // LoadCriticRubric reads an optional per-repo custom critic rubric file, capped at 16 KB.
 func LoadCriticRubric(workdir, rubricPath string) (string, error) {
@@ -413,11 +413,19 @@ func LoadCriticRubric(workdir, rubricPath string) (string, error) {
 	return policy.ReadBoundedRubricFile(f, p)
 }
 
+func newCriticCmd(ctx context.Context, workdir, bin string, args []string, extraEnv [][2]string) *exec.Cmd {
+	cmd := exec.CommandContext(ctxOrBg(ctx), bin, args...)
+	cmd.Dir = workdir
+	env := withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
+	for _, kv := range extraEnv {
+		env = withEnvOverride(env, kv[0], kv[1])
+	}
+	cmd.Env = env
+	return cmd
+}
+
 // BuildAgyCriticCommand builds the zero-context headless `agy -p` command.
 func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt string, cfg CriticConfig) *exec.Cmd {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = bsq.DefaultCriticTimeout
@@ -427,33 +435,24 @@ func BuildAgyCriticCommand(ctx context.Context, workdir, schemaFile, prompt stri
 		args = append(args, "--model", m)
 	}
 	args = append(args, "--effort", bsq.FirstNonEmpty(strings.TrimSpace(cfg.Effort), bsq.DefaultCriticEffort), "--mode", "plan", "--disable-slash-commands", "--new-project", "--sandbox", "--print-timeout", timeout.String(), prompt)
-	cmd := exec.CommandContext(ctx, "agy", args...)
-	cmd.Dir = workdir
-	env := withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
+	var extra [][2]string
 	if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
 		isolatedHome := filepath.Join(bsq.StateRootDir(os.Getenv), "agy-critic-home")
 		if _, err := session.WriteAgyGeminiSettings(isolatedHome); err == nil {
-			env = withEnvOverride(env, "GEMINI_CLI_HOME", isolatedHome)
+			extra = append(extra, [2]string{"GEMINI_CLI_HOME", isolatedHome})
 		}
 	}
-	cmd.Env = env
-	return cmd
+	return newCriticCmd(ctx, workdir, "agy", args, extra)
 }
 
 // BuildClaudeCriticCommand builds the Amendment 1.4 strict headless `claude -p` critic command.
 func BuildClaudeCriticCommand(ctx context.Context, workdir, schemaJSON, prompt string, cfg CriticConfig) *exec.Cmd {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	args := []string{"-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk", "--json-schema", schemaJSON}
 	if m := strings.TrimSpace(cfg.Model); m != "" {
 		args = append(args, "--model", m)
 	}
 	args = append(args, "--tools", "Read,Grep,Glob,Bash", "--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit,Agent", "--max-turns", "12", prompt)
-	cmd := exec.CommandContext(ctx, "claude", args...)
-	cmd.Dir = workdir
-	cmd.Env = withEnvOverride(os.Environ(), "BSQ_ROLE", "critic")
-	return cmd
+	return newCriticCmd(ctx, workdir, "claude", args, nil)
 }
 
 func withEnvOverride(base []string, key, val string) []string {
@@ -525,13 +524,7 @@ type CriticRunResult struct {
 
 // RunCritic executes the P1.1 Zero-Context Adversarial Critic pass.
 func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
+	ctx, nowFn := ctxOrBg(ctx), nowOrDefault(opts.Now)
 	startTime := nowFn()
 	if strings.TrimSpace(opts.Workdir) == "" {
 		return CriticRunResult{}, errors.New("critic workdir must not be empty")
@@ -616,7 +609,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 	if err := os.MkdirAll(worktreeRoot, 0o755); err != nil {
 		return CriticRunResult{}, fmt.Errorf("create critic worktree root %s: %w", worktreeRoot, err)
 	}
-	tmpWorktree := filepath.Join(worktreeRoot, fmt.Sprintf("bsq-critic-%s-attempt-%d-%d", sanitiseToken(contract.TaskID), attempt, time.Now().UnixNano()))
+	tmpWorktree := filepath.Join(worktreeRoot, fmt.Sprintf("bsq-critic-%s-attempt-%d-%d", bsq.SanitiseToken(contract.TaskID), attempt, time.Now().UnixNano()))
 	if err := addDetachedWorktree(ctx, opts.Workdir, tmpWorktree, headSHA); err != nil {
 		return CriticRunResult{}, err
 	}
@@ -796,8 +789,7 @@ func runCriticLayer2(ctx context.Context, opts CriticRunOptions, cfg CriticConfi
 	return verdict, nil
 }
 
-// DefaultCriticRubricText defines the standardised 6-axis Critic Review Rubric
-// and BLOCKING vs ADVISORY severity tiers embedded in every zero-context Critic prompt.
+// DefaultCriticRubricText defines the standardised 6-axis Critic Review Rubric and severity tiers.
 const DefaultCriticRubricText = `## 6-Axis Critic Review Rubric
 1. **Contract & Correctness (incl. Anti-Falsification):** Verify every AcceptanceContract requirement, positive and negative/error-path test coverage, and ensure no mocked core invariants or tautological assertions.
 2. **Security & Trust Boundaries:** Validate untrusted inputs, path/command/shell boundaries, auth/privilege checks, and ensure no leaked secrets or credentials.
@@ -906,14 +898,9 @@ func parseCriticLLMOutput(raw []byte) (CriticVerdict, error) {
 		Result, Response string
 	}
 	if json.Unmarshal(trimmed, &wrapper) == nil {
-		if len(wrapper.StructuredOutput) > 0 {
-			if v, ok := tryParse(wrapper.StructuredOutput); ok {
-				return normalizeVerdictFindings(v), nil
-			}
-		}
-		for _, c := range []string{wrapper.Result, wrapper.Response} {
-			if s := strings.TrimSpace(c); s != "" {
-				if v, ok := tryParse([]byte(s)); ok {
+		for _, cand := range [][]byte{wrapper.StructuredOutput, []byte(strings.TrimSpace(wrapper.Result)), []byte(strings.TrimSpace(wrapper.Response))} {
+			if len(cand) > 0 {
+				if v, ok := tryParse(cand); ok {
 					return normalizeVerdictFindings(v), nil
 				}
 			}
@@ -951,11 +938,9 @@ func mergeEvidenceCommands(base, extra []EvidenceCommand) []EvidenceCommand {
 	if len(extra) == 0 {
 		return base
 	}
-	seen := make(map[string]struct{}, len(base))
-	out := make([]EvidenceCommand, 0, len(base)+len(extra))
+	seen, out := make(map[string]struct{}, len(base)), append([]EvidenceCommand(nil), base...)
 	for _, ev := range base {
 		seen[ev.Command] = struct{}{}
-		out = append(out, ev)
 	}
 	for _, ev := range extra {
 		if _, ok := seen[ev.Command]; !ok {
@@ -1000,21 +985,6 @@ func removeDetachedWorktree(repoDir, tmpWorktree string) error {
 	return rmErr
 }
 
-func sanitiseToken(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('-')
-		}
-	}
-	if b.Len() == 0 {
-		return "task"
-	}
-	return b.String()
-}
-
 type RecordCriticVerdictOptions struct {
 	Workdir, TaskID, Summary, Model, DiffSHA, Session, Pane string
 	PR, Bounces                                             int
@@ -1050,11 +1020,7 @@ func RecordCriticVerdict(opts RecordCriticVerdictOptions) (RecordCriticVerdictRe
 	if opts.Bounces < 0 {
 		return RecordCriticVerdictResult{}, fmt.Errorf("invalid --bounces %d: must be >= 0", opts.Bounces)
 	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = func() time.Time { return time.Now().UTC() }
-	}
-	now := nowFn().UTC()
+	now := nowOrDefault(opts.Now)().UTC()
 
 	diffSHA := strings.ToLower(strings.TrimSpace(opts.DiffSHA))
 	if !diffSHARe.MatchString(diffSHA) {
@@ -1089,8 +1055,7 @@ func RecordCriticVerdict(opts RecordCriticVerdictOptions) (RecordCriticVerdictRe
 			return CriticVerdict{}, err
 		}
 		bsq.AppendGateLedgerEventBestEffort(wd, "", 0o755, true, opts.Getenv, nil, ledger.EventCriticVerdict, opts.Session, pane, taskID, v)
-		recorded = append(recorded, v)
-		paths = append(paths, VerdictPath(wd, taskID, attempt))
+		recorded, paths = append(recorded, v), append(paths, VerdictPath(wd, taskID, attempt))
 		return v, nil
 	}
 

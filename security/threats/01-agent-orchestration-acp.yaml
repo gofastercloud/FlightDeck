@@ -18,10 +18,10 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/gate/critic.go:1121-1142
-      - internal/gate/critic.go:618-658
+      - internal/gate/critic.go:526-676
+      - internal/gate/critic.go:428-458
     description: >
-      Agents and RunCritic (internal/gate/critic.go:1121-1142) ingest untrusted
+      Agents and RunCritic (internal/gate/critic.go:526-676) ingest untrusted
       repository files, PR diffs, and issue comments. Adversarial instructions
       embedded in diffs or comments can attempt to hijack the agent's objective
       or trick it into issuing out-of-scope tool calls.
@@ -30,7 +30,7 @@ threats:
       (internal/policy/policy.go:34-60) in-process via PreToolUse hooks and
       auto-deny out-of-scope actions without forwarding to a human. Run Critics
       in read-only plan mode with disallowed write tools
-      (internal/gate/critic.go:618-658).
+      (internal/gate/critic.go:428-458).
     residual_risk: Medium
 
   - id: TM-ACP-004
