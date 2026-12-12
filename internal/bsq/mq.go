@@ -81,10 +81,10 @@ type MQSummary struct {
 
 // MQConfig holds resolved merge-queue runtime settings.
 type MQConfig struct {
-	BatchSize, FlakyRetries    int
+	BatchSize, FlakyRetries      int
 	VerifyTimeout, CheckInterval time.Duration
-	MergeMethod, BaseBranch    string
-	MergePolicy                MergePolicy
+	MergeMethod, BaseBranch      string
+	MergePolicy                  MergePolicy
 }
 
 // MQStorePath returns the path to the merge-queue state file (<workdir>/.bsq/mq/queue.json).
@@ -577,7 +577,7 @@ type MQGitRunner interface {
 
 // MQGHMergeOptions configures MQGHRunner.MergePR.
 type MQGHMergeOptions struct {
-	PRNumber                 int
+	PRNumber                          int
 	Method, HeadSHA, Body, ApprovedBy string
 }
 
@@ -928,10 +928,10 @@ type MQRunOptions struct {
 
 // MQRunResult summarises the work performed by RunMQ.
 type MQRunResult struct {
-	Merged, Ejected, Gated            []MQItem
-	Parked                            []ParkedMQItem
+	Merged, Ejected, Gated               []MQItem
+	Parked                               []ParkedMQItem
 	FlakyPasses, BisectCount, BatchesRun int
-	Paused                            bool
+	Paused                               bool
 }
 
 // RunMQ processes the merge queue according to RFC-001 Section 3.4.
@@ -1032,8 +1032,12 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 		}
 		bisectRes, err := BisectBatch(ctx, baseOID, batch, BisectOptions{
 			FlakyRetries: cfg.FlakyRetries,
-			Verify:       func(vCtx context.Context, curBase string, sub []MQItem) (bool, string, error) { return verifyBatchCandidate(vCtx, opts, cfg, gitRunner, checkRunner, curBase, sub, nowFn) },
-			Land:         func(lCtx context.Context, curBase string, sub []MQItem) (string, error) { return landBatch(lCtx, opts, cfg, gitRunner, ghRunner, curBase, sub, &result, nowFn) },
+			Verify: func(vCtx context.Context, curBase string, sub []MQItem) (bool, string, error) {
+				return verifyBatchCandidate(vCtx, opts, cfg, gitRunner, checkRunner, curBase, sub, nowFn)
+			},
+			Land: func(lCtx context.Context, curBase string, sub []MQItem) (string, error) {
+				return landBatch(lCtx, opts, cfg, gitRunner, ghRunner, curBase, sub, &result, nowFn)
+			},
 			Eject: func(eCtx context.Context, item MQItem, reason string) error {
 				ejected, eErr := EjectMQ(opts.Workdir, item.PRNumber, reason, item.ConflictFiles)
 				if eErr != nil {
@@ -1043,8 +1047,12 @@ func RunMQ(ctx context.Context, opts MQRunOptions) (MQRunResult, error) {
 				notifyEjection(opts, ejected, reason)
 				return nil
 			},
-			Requeue:  func(rCtx context.Context, items []MQItem) error { return setBatchState(opts.Workdir, items, MQStateQueued, "", nowFn) },
-			OnBisect: func(bCtx context.Context, sub []MQItem) error { return setBatchState(opts.Workdir, sub, MQStateBisecting, batchID, nowFn) },
+			Requeue: func(rCtx context.Context, items []MQItem) error {
+				return setBatchState(opts.Workdir, items, MQStateQueued, "", nowFn)
+			},
+			OnBisect: func(bCtx context.Context, sub []MQItem) error {
+				return setBatchState(opts.Workdir, sub, MQStateBisecting, batchID, nowFn)
+			},
 		})
 		_ = clearActiveBatchID(opts.Workdir, nowFn)
 		if err != nil {

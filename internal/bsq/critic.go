@@ -493,31 +493,31 @@ func VerifyVerdictFreshness(ctx context.Context, workdir string, verdict CriticV
 
 type CriticLLMRequest struct {
 	Workdir, BaseSHA, HeadSHA, DiffSHA, DiffText, Prompt, SchemaJSON, SchemaPath string
-	Config                                                                         CriticConfig
-	Contract                                                                       AcceptanceContract
-	Attempt                                                                        int
-	AntiFalsification                                                              AntiFalsificationSummary
-	EvidenceCommands                                                               []EvidenceCommand
+	Config                                                                       CriticConfig
+	Contract                                                                     AcceptanceContract
+	Attempt                                                                      int
+	AntiFalsification                                                            AntiFalsificationSummary
+	EvidenceCommands                                                             []EvidenceCommand
 }
 
 type CriticRunOptions struct {
 	Workdir, TaskID, BaseRef, HeadRef, Session, Pane, OrgPackDir, Acorn, SpecPath, StateDir string
-	Attempt, PRNumber                                                                        int
-	Contract                                                                                 *AcceptanceContract
-	Config                                                                                   CriticConfig
-	SkipLinters                                                                              bool
-	Getenv                                                                                   func(string) string
-	Now                                                                                      func() time.Time
-	CheckRunner                                                                              func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
-	LinterLookPath                                                                           func(string) (string, error)
-	LinterRunner                                                                             func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
-	LLMRunner                                                                                func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
+	Attempt, PRNumber                                                                       int
+	Contract                                                                                *AcceptanceContract
+	Config                                                                                  CriticConfig
+	SkipLinters                                                                             bool
+	Getenv                                                                                  func(string) string
+	Now                                                                                     func() time.Time
+	CheckRunner                                                                             func(ctx context.Context, workdir, cmdStr string, env []string) (output []byte, exitCode int, err error)
+	LinterLookPath                                                                          func(string) (string, error)
+	LinterRunner                                                                            func(ctx context.Context, opts LinterRunOptions) (LinterSuiteResult, error)
+	LLMRunner                                                                               func(ctx context.Context, req CriticLLMRequest) (CriticVerdict, error)
 }
 
 type CriticRunResult struct {
-	Verdict                                            CriticVerdict
+	Verdict                                              CriticVerdict
 	VerdictPath, Prompt, DetachedWorkdir, EscalationCard string
-	Escalated                                          bool
+	Escalated                                            bool
 }
 
 // RunCritic executes the P1.1 Zero-Context Adversarial Critic pass.
@@ -672,7 +672,7 @@ func RunCritic(ctx context.Context, opts CriticRunOptions) (CriticRunResult, err
 		res.EscalationCard = FormatCriticEscalationCard(contract, verdict, int(cfg.MaxAttempts), opts.PRNumber)
 		appendGateLedgerEventBestEffort(opts.Workdir, "", 0o755, true, opts.Getenv, nil, ledger.EventEscalationOpened, opts.Session, pane, contract.TaskID, map[string]any{
 			"id": fmt.Sprintf("%s-attempt-%d", contract.TaskID, attempt), "pane": pane, "trigger": "critic_3_strike",
-			"reason": fmt.Sprintf("critic_3_strike: %s failed after %d/%d attempts", contract.TaskID, attempt, cfg.MaxAttempts),
+			"reason":  fmt.Sprintf("critic_3_strike: %s failed after %d/%d attempts", contract.TaskID, attempt, cfg.MaxAttempts),
 			"task_id": contract.TaskID, "attempt": attempt, "diff_sha": diffSHA,
 		})
 	}

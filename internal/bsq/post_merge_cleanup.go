@@ -44,7 +44,7 @@ type RemoteBranchDeleteResult struct {
 }
 
 type GitWorktreeInfo struct {
-	Path, Head, Branch, RawBranch            string
+	Path, Head, Branch, RawBranch             string
 	Bare, Detached, Prunable, Locked, Primary bool
 }
 

@@ -29,9 +29,9 @@ type BisectOptions struct {
 
 // BisectResult summarises the outcome of BisectBatch.
 type BisectResult struct {
-	BaseOID                  string
+	BaseOID                   string
 	Merged, Ejected, Requeued []MQItem
-	FlakyPasses, BisectCount int
+	FlakyPasses, BisectCount  int
 }
 
 // BisectBatch implements RFC-001 Section 3.4 flaky-guarded binary-bisect isolation.
