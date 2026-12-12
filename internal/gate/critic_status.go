@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gofastercloud/bordersquirrel/internal/bsq"
 	"github.com/gofastercloud/bordersquirrel/internal/gh"
@@ -79,7 +80,11 @@ func truncateCommitStatusDescription(s string) string {
 	if len(s) <= maxCommitStatusDescriptionLen {
 		return s
 	}
-	return strings.TrimSpace(s[:maxCommitStatusDescriptionLen-3]) + "..."
+	cut := maxCommitStatusDescriptionLen - 3
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(s[:cut]) + "..."
 }
 
 // PostCriticCommitStatus posts a native GitHub Commit Status (`context: "bsq/critic"`)

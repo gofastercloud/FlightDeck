@@ -137,6 +137,37 @@ func TestEnforcementGuards_RoleSeparationAndCriticMergeGate(t *testing.T) {
 	if dec.Allowed {
 		t.Fatal("expected local FAIL verdict for PR #77 to block gh pr merge")
 	}
+
+	// Prefix isolation: pr-376-attempt-1.json (FAIL) must NOT block PR #37.
+	if err := os.WriteFile(filepath.Join(verdictsDir, "pr-376-attempt-1.json"), []byte(`{"verdict":"FAIL"}`), 0o644); err != nil {
+		t.Fatalf("write pr-376 verdict: %v", err)
+	}
+	if dec := EvaluatePolicy(PolicyRequest{
+		Role:        RoleCTO,
+		Cwd:         wt,
+		MergePolicy: string(bsq.MergePolicyAuto),
+		ToolName:    "run_command",
+		Args:        map[string]any{"CommandLine": "gh pr merge 37 --squash"},
+	}); !dec.Allowed {
+		t.Fatalf("PR #37 must not be blocked by pr-376 verdict: %s", dec.Reason)
+	}
+
+	// Integer attempt ordering: attempt-10 (PASS) beats attempt-2 (FAIL).
+	if err := os.WriteFile(filepath.Join(verdictsDir, "pr-37-attempt-2.json"), []byte(`{"verdict":"FAIL"}`), 0o644); err != nil {
+		t.Fatalf("write pr-37 attempt 2: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(verdictsDir, "pr-37-attempt-10.json"), []byte(`{"verdict":"PASS"}`), 0o644); err != nil {
+		t.Fatalf("write pr-37 attempt 10: %v", err)
+	}
+	if dec := EvaluatePolicy(PolicyRequest{
+		Role:        RoleCTO,
+		Cwd:         wt,
+		MergePolicy: string(bsq.MergePolicyAuto),
+		ToolName:    "run_command",
+		Args:        map[string]any{"CommandLine": "gh pr merge 37 --squash"},
+	}); !dec.Allowed {
+		t.Fatalf("expected attempt-10 PASS to supersede attempt-2 FAIL for PR #37, got: %s", dec.Reason)
+	}
 }
 
 func TestEnforcementGuards_CTOLeanGuard(t *testing.T) {
@@ -401,6 +432,24 @@ func TestEnforcementGuards_PublicRepoPrivacyFailClosed(t *testing.T) {
 	})
 	if !dec.Allowed {
 		t.Fatalf("expected clean public PR create to be allowed, got %s", dec.Reason)
+	}
+
+	// --body-file=<path> and -F=<path> (= attached forms) are scanned for leaks.
+	leakBody := filepath.Join(wt, "body.md")
+	if err := os.WriteFile(leakBody, []byte("debug log from /Users/alice/work/repo"), 0o644); err != nil {
+		t.Fatalf("write leak body file: %v", err)
+	}
+	for _, flag := range []string{"--body-file=" + leakBody, "-F=" + leakBody} {
+		dec := EvaluatePolicy(PolicyRequest{
+			Role:     RoleBuilder,
+			Grant:    grant,
+			Cwd:      wt,
+			ToolName: "run_command",
+			Args:     map[string]any{"CommandLine": `gh pr create -R acme/public-repo --title "fix: file" ` + flag},
+		})
+		if dec.Allowed {
+			t.Fatalf("expected privacy guardrail to block %s", flag)
+		}
 	}
 }
 

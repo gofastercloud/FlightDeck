@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gofastercloud/bordersquirrel/internal/eval"
+	"github.com/gofastercloud/bordersquirrel/internal/telemetry"
 )
 
 func TestRunEvalCmd_JSONAndText(t *testing.T) {
@@ -122,5 +123,55 @@ func TestRunEvalCmd_TaskFilterAndErrors(t *testing.T) {
 		if c := runEvalCmd(args, "v1.0.0", &stdout, &stderr); c == 0 {
 			t.Fatalf("expected non-zero exit for args %v", args)
 		}
+	}
+}
+
+func TestRunEvalCmd_SaveBaselineAndCompareGate(t *testing.T) {
+	basePath := filepath.Join(t.TempDir(), ".bsq", "eval-baseline.json")
+
+	var stdout, stderr bytes.Buffer
+	code := runEvalCmd([]string{"--save-baseline", basePath, "--branch", "main", "--json"}, "v1.3.0", &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("save-baseline exit=%d stderr=%s", code, stderr.String())
+	}
+
+	snap, err := telemetry.LoadBaselineSnapshot(basePath)
+	if err != nil {
+		t.Fatalf("LoadBaselineSnapshot: %v", err)
+	}
+	if snap.Release != "v1.3.0" || snap.Branch != "main" || snap.EvalSummary == nil {
+		t.Fatalf("unexpected saved baseline snapshot: %+v", snap)
+	}
+
+	// Compare with identical metrics -> pass, no regression.
+	stdout.Reset()
+	stderr.Reset()
+	code = runEvalCmd([]string{"--compare", basePath, "--fail-on-regression"}, "v1.4.0", &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("compare identical exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Regressions: none detected") {
+		t.Fatalf("expected clean compare output, got:\n%s", stdout.String())
+	}
+
+	// Simulate a baseline with much lower token burn and higher cache hit so current regresses.
+	snap.EvalSummary.TokensPerPR = 1000
+	snap.EvalSummary.CacheHitPct = 99.0
+	if err := telemetry.SaveBaselineSnapshot(basePath, snap); err != nil {
+		t.Fatalf("rewrite baseline snapshot: %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = runEvalCmd([]string{"--compare=" + basePath, "--fail-on-regression", "--json"}, "v1.4.0", &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("expected exit 1 on regression with --fail-on-regression, got %d", code)
+	}
+	var got eval.Report
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal regression json: %v", err)
+	}
+	if got.BaselineDiff == nil || !got.BaselineDiff.HasRegression {
+		t.Fatalf("expected BaselineDiff.HasRegression=true, got %+v", got.BaselineDiff)
 	}
 }

@@ -167,29 +167,32 @@ func latestLocalPRVerdictFail(workdir string, prNum int) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	prefix := fmt.Sprintf("pr-%d", prNum)
-	var latestPath string
+	prefix := fmt.Sprintf("pr-%d-attempt-", prNum)
+	bestAttempt := -1
 	var latestVerdict string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		if !strings.HasPrefix(e.Name(), prefix) {
+		rest, ok := strings.CutPrefix(e.Name(), prefix)
+		if !ok {
 			continue
 		}
-		full := filepath.Join(verdictsDir, e.Name())
-		if full > latestPath {
-			raw, err := os.ReadFile(full)
-			if err != nil {
-				continue
-			}
-			var v struct {
-				Verdict string `json:"verdict"`
-			}
-			if json.Unmarshal(raw, &v) == nil && v.Verdict != "" {
-				latestPath = full
-				latestVerdict = strings.ToUpper(strings.TrimSpace(v.Verdict))
-			}
+		attemptStr := strings.TrimSuffix(rest, ".json")
+		attempt, err := strconv.Atoi(attemptStr)
+		if err != nil || attempt <= 0 || attempt <= bestAttempt {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(verdictsDir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var v struct {
+			Verdict string `json:"verdict"`
+		}
+		if json.Unmarshal(raw, &v) == nil && v.Verdict != "" {
+			bestAttempt = attempt
+			latestVerdict = strings.ToUpper(strings.TrimSpace(v.Verdict))
 		}
 	}
 	if latestVerdict == "FAIL" {
@@ -472,18 +475,37 @@ func collectGHMutationPayload(args []string, cwd string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if (a == "--body-file" || a == "-F") && i+1 < len(args) {
-			path := resolveTargetPath(args[i+1], cwd, "")
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 256*1024 {
-				if raw, err := os.ReadFile(path); err == nil {
-					parts = append(parts, string(raw))
-				}
+			if body := readBodyFilePayload(args[i+1], cwd); body != "" {
+				parts = append(parts, body)
 			}
 			i++
+			continue
+		}
+		if val, ok := strings.CutPrefix(a, "--body-file="); ok {
+			if body := readBodyFilePayload(val, cwd); body != "" {
+				parts = append(parts, body)
+			}
+			continue
+		}
+		if val, ok := strings.CutPrefix(a, "-F="); ok {
+			if body := readBodyFilePayload(val, cwd); body != "" {
+				parts = append(parts, body)
+			}
 			continue
 		}
 		parts = append(parts, a)
 	}
 	return strings.Join(parts, "\n")
+}
+
+func readBodyFilePayload(rawPath, cwd string) string {
+	path := resolveTargetPath(rawPath, cwd, "")
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 256*1024 {
+		if raw, err := os.ReadFile(path); err == nil {
+			return string(raw)
+		}
+	}
+	return ""
 }
 
 func containsCaseInsensitiveToken(haystack, needle string) bool {

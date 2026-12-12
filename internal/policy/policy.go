@@ -58,6 +58,7 @@ type PolicyRequest struct {
 	AcornAllowWebResearch  bool
 	SemVerProber           SemVerProber
 	SemVerOverrideReason   string
+	RequireBuilderGrant    bool
 	ActiveBuilders         int
 	MaxParallelBuilders    int
 	CriticStatus           string
@@ -141,7 +142,19 @@ func EvaluatePolicy(req PolicyRequest) PolicyDecision {
 	if req.FailClosed {
 		return denyDecision(bsq.FirstNonEmpty(req.DenyReason, "worktree grant verification failed (fail closed)"))
 	}
+	if err := checkGrantToolAllowlist(req); err != nil {
+		return denyDecision(err.Error())
+	}
 	if strings.TrimSpace(req.Role) == "" {
+		if req.RequireBuilderGrant && req.Grant == nil {
+			act := NormaliseToolCall(req.ToolName, req.Args)
+			if act.Kind == ActionFileWrite {
+				return denyDecision("BSQ_REQUIRE_BUILDER_GRANT=1: builder write requires a valid signed worktree grant")
+			}
+			if act.Kind == ActionShellExec {
+				return denyDecision("BSQ_REQUIRE_BUILDER_GRANT=1: builder shell execution requires a valid signed worktree grant")
+			}
+		}
 		return allowDecision()
 	}
 	act := NormaliseToolCall(req.ToolName, req.Args)
@@ -260,6 +273,9 @@ func evalShellExec(req PolicyRequest, act ToolAction, home string) PolicyDecisio
 	}
 
 	for _, cmd := range prog.AllCommands() {
+		if err := checkGrantBinaryAllowlist(cmd, req.Grant); err != nil {
+			return denyDecision(err.Error())
+		}
 		if err := checkCommandCredentials(cmd, req, home); err != nil {
 			return denyDecision(err.Error())
 		}
