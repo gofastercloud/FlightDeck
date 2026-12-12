@@ -512,17 +512,75 @@ func summariseLedgerEvent(ev ledger.Envelope) string {
 		parts = append(parts, "task="+ev.TaskID)
 	}
 	if len(ev.Payload) > 0 {
-		payload := strings.TrimSpace(string(ev.Payload))
-		payload = strings.ReplaceAll(payload, "\n", " ")
-		payload, _ = truncateUTF8(payload, 140)
-		if payload != "" && payload != "{}" {
-			parts = append(parts, payload)
+		if payload := compactLedgerPayload(ev.Payload); payload != "" {
+			payload, _ = truncateUTF8(payload, 140)
+			if payload != "" && payload != "{}" {
+				parts = append(parts, payload)
+			}
 		}
 	}
 	if len(parts) == 0 {
 		return "-"
 	}
 	return strings.Join(parts, " ")
+}
+
+func compactLedgerPayload(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "{}" || trimmed == "null" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(trimmed), &v); err == nil {
+		cleaned, keep := stripEmptyJSONValues(v)
+		if !keep {
+			return ""
+		}
+		if compact, err := json.Marshal(cleaned); err == nil {
+			s := string(compact)
+			if s == "{}" || s == "[]" || s == "null" {
+				return ""
+			}
+			return s
+		}
+	}
+	return strings.Join(strings.Fields(trimmed), " ")
+}
+
+func stripEmptyJSONValues(v any) (any, bool) {
+	switch val := v.(type) {
+	case nil:
+		return nil, false
+	case string:
+		if strings.TrimSpace(val) == "" {
+			return nil, false
+		}
+		return val, true
+	case []any:
+		out := make([]any, 0, len(val))
+		for _, item := range val {
+			if cleaned, keep := stripEmptyJSONValues(item); keep {
+				out = append(out, cleaned)
+			}
+		}
+		if len(out) == 0 {
+			return nil, false
+		}
+		return out, true
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			if cleaned, keep := stripEmptyJSONValues(item); keep {
+				out[k] = cleaned
+			}
+		}
+		if len(out) == 0 {
+			return nil, false
+		}
+		return out, true
+	default:
+		return val, true
+	}
 }
 
 func buildBriefingP4(opts RecoveryBriefingOptions) string {

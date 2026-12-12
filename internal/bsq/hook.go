@@ -194,14 +194,20 @@ func runHookWithDeps(event string, stdin io.Reader, out io.Writer, ttyPath strin
 	mirrorBlinktOrchestratorState(state, env)
 
 	if event == "working" {
-		msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
-		dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
-		ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
-		cosNotice := checkCoSHandoverHookMessageWithDeps(p, env, deps)
-		if joined := joinNonEmpty("\n\n", unread, ctoNotice, cosNotice); joined != "" {
-			enc, _ := json.Marshal(map[string]string{"systemMessage": joined})
-			_, _ = fmt.Fprintln(out, string(enc))
-			return
+		workdir := resolveHookWorkdir(p, deps.workdir)
+		now := time.Now()
+		if deps.now != nil {
+			now = deps.now()
+		}
+		if _, isWorker := detectSwarmWorkerRole(p, workdir, env, now); !isWorker {
+			msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
+			dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
+			ctoNotice, cosNotice := checkContextNoticesWithDeps(p, env, deps, dispatchSeq)
+			if joined := joinNonEmpty("\n\n", unread, ctoNotice, cosNotice); joined != "" {
+				enc, _ := json.Marshal(map[string]string{"systemMessage": joined})
+				_, _ = fmt.Fprintln(out, string(enc))
+				return
+			}
 		}
 	}
 
@@ -589,7 +595,37 @@ func writeCTOCtxHookState(path string, st ctoCtxHookState) error {
 	return writeHookStateAtomic(path, st)
 }
 
+func checkContextNoticesWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) (string, string) {
+	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
+		return "", ""
+	}
+	session := ResolveSessionEnv(env)
+	if session == "" {
+		return "", ""
+	}
+	workdir := resolveHookWorkdir(p, deps.workdir)
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
+	var cachedSnap *dash.Snapshot
+	getSnap := func() dash.Snapshot {
+		if cachedSnap == nil {
+			s := scanHookSnapshot(workdir, session, now, env, deps)
+			cachedSnap = &s
+		}
+		return *cachedSnap
+	}
+	ctoNotice := checkCTORotationHookMessageWithSnapshot(p, env, deps, dispatchSeq, getSnap)
+	cosNotice := checkCoSHandoverHookMessageWithSnapshot(p, env, deps, getSnap)
+	return ctoNotice, cosNotice
+}
+
 func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64) string {
+	return checkCTORotationHookMessageWithSnapshot(p, env, deps, dispatchSeq, nil)
+}
+
+func checkCTORotationHookMessageWithSnapshot(p hookPayload, env func(string) string, deps hookDeps, dispatchSeq int64, getSnap func() dash.Snapshot) string {
 	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
 		return ""
 	}
@@ -606,7 +642,12 @@ func checkCTORotationHookMessageWithDeps(p hookPayload, env func(string) string,
 	if deps.now != nil {
 		now = deps.now()
 	}
-	snap := scanHookSnapshot(workdir, session, now, env, deps)
+	var snap dash.Snapshot
+	if getSnap != nil {
+		snap = getSnap()
+	} else {
+		snap = scanHookSnapshot(workdir, session, now, env, deps)
+	}
 
 	var ctos []dash.AgentSummary
 	for _, a := range snap.Agents {
@@ -716,6 +757,10 @@ func readCoSCtxHookState(path string) cosCtxHookState {
 }
 
 func checkCoSHandoverHookMessageWithDeps(p hookPayload, env func(string) string, deps hookDeps) string {
+	return checkCoSHandoverHookMessageWithSnapshot(p, env, deps, nil)
+}
+
+func checkCoSHandoverHookMessageWithSnapshot(p hookPayload, env func(string) string, deps hookDeps, getSnap func() dash.Snapshot) string {
 	if LookupEnv(env, "BSQ_ROLE") != "orchestrator" {
 		return ""
 	}
@@ -734,7 +779,12 @@ func checkCoSHandoverHookMessageWithDeps(p hookPayload, env func(string) string,
 	if deps.now != nil {
 		now = deps.now()
 	}
-	snap := scanHookSnapshot(workdir, session, now, env, deps)
+	var snap dash.Snapshot
+	if getSnap != nil {
+		snap = getSnap()
+	} else {
+		snap = scanHookSnapshot(workdir, session, now, env, deps)
+	}
 
 	var bestCoS *dash.AgentSummary
 	var bestTokens int64
@@ -1285,6 +1335,108 @@ func isIdlePromptPayload(event string, p hookPayload) bool {
 		strings.EqualFold(strings.TrimSpace(p.Type), "idle_prompt")
 }
 
+func isOrchestratorLikeRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "orchestrator", RoleCoS, "chief", RolePM:
+		return true
+	default:
+		return false
+	}
+}
+
+func detectSwarmWorkerRole(p hookPayload, workdir string, env func(string) string, now time.Time) (string, bool) {
+	if agentRole := strings.ToLower(LookupEnv(env, "BSQ_AGENT_ROLE")); agentRole != "" {
+		if isOrchestratorLikeRole(agentRole) {
+			return "", false
+		}
+		return agentRole, true
+	}
+
+	keyPath := ResolveGrantKeyPath("", workdir, env)
+	key, _ := os.ReadFile(keyPath)
+	res := ResolveEffectiveRole(p.Cwd, p.WorkspacePaths, env, key, now)
+	if res.Grant != nil {
+		gr := strings.ToLower(strings.TrimSpace(res.Grant.Role))
+		if gr != "" && !isOrchestratorLikeRole(gr) {
+			return gr, true
+		}
+	} else if grantPath, ok := FindWorktreeGrant(workdir); ok {
+		if raw, err := os.ReadFile(grantPath); err == nil {
+			var g WorktreeGrant
+			if json.Unmarshal(raw, &g) == nil {
+				gr := strings.ToLower(strings.TrimSpace(g.Role))
+				if gr != "" && !isOrchestratorLikeRole(gr) {
+					return gr, true
+				}
+			}
+		}
+	}
+
+	if strings.TrimSpace(p.AgentID) != "" {
+		at := strings.ToLower(strings.TrimSpace(p.AgentType))
+		if at != "" && !isOrchestratorLikeRole(at) {
+			return at, true
+		}
+		return RoleBuilder, true
+	}
+
+	if strings.TrimSpace(p.WorktreePath) != "" {
+		at := strings.ToLower(strings.TrimSpace(p.AgentType))
+		if at != "" && !isOrchestratorLikeRole(at) {
+			return at, true
+		}
+		return RoleBuilder, true
+	}
+
+	trPath := strings.TrimSpace(p.TranscriptPath)
+	if trPath == "" {
+		trPath = strings.TrimSpace(p.TranscriptPathSnake)
+	}
+	if trPath != "" {
+		slashed := filepath.ToSlash(trPath)
+		if strings.Contains(slashed, "/subagents/") || strings.Contains(slashed, "/swarm-") {
+			return RoleBuilder, true
+		}
+		if f, err := os.Open(trPath); err == nil {
+			buf := make([]byte, 8192)
+			n, _ := f.Read(buf)
+			_ = f.Close()
+			head := string(buf[:n])
+			if strings.Contains(head, "<swarm_worker>") || strings.Contains(head, "You are a /swarm worker") {
+				return RoleBuilder, true
+			}
+		}
+	}
+
+	explicitCwd := strings.TrimSpace(p.Cwd)
+	if explicitCwd == "" && len(p.WorkspacePaths) > 0 {
+		explicitCwd = strings.TrimSpace(p.WorkspacePaths[0])
+	}
+	if explicitCwd != "" {
+		slashed := filepath.ToSlash(explicitCwd)
+		if strings.Contains(slashed, "/.claude/worktrees/") || strings.Contains(slashed, "/swarm-") {
+			return RoleBuilder, true
+		}
+	}
+
+	return "", false
+}
+
+func formatSessionStartMessage(staticParts, dynamicParts []string, includeDynamicSep bool) string {
+	staticText := joinNonEmpty("\n\n", staticParts...)
+	dynamicText := joinNonEmpty("\n\n", dynamicParts...)
+	if dynamicText == "" {
+		return staticText
+	}
+	if !includeDynamicSep {
+		return joinNonEmpty("\n\n", staticText, dynamicText)
+	}
+	if staticText == "" {
+		return "--- dynamic session state ---\n\n" + dynamicText
+	}
+	return staticText + "\n\n--- dynamic session state ---\n\n" + dynamicText
+}
+
 func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) string, deps hookDeps) {
 	workdir := resolveHookWorkdir(p, deps.workdir)
 	envVars := collectBSQEnvVars(workdir, env)
@@ -1294,25 +1446,40 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	resetBriefing := readAndConsumeResetBriefing(env, workdir)
 	portAd := formatPortAdvertisement(envVars)
 
+	now := time.Now()
+	if deps.now != nil {
+		now = deps.now()
+	}
 	role := LookupEnv(env, "BSQ_ROLE")
+	workerRole, isWorker := detectSwarmWorkerRole(p, workdir, env, now)
+	effectiveRole := role
+	if isWorker {
+		effectiveRole = workerRole
+	}
+
 	var acornOverlay string
 	if acornName := ResolveAcorn("", workdir, env); acornName != "" {
 		if ac, acErr := LoadActiveAcorn(acornName, workdir, "", env); acErr != nil {
 			acornOverlay = fmt.Sprintf("Warning: Acorn cartridge %q load failed: %v", acornName, acErr)
 		} else {
-			acornOverlay = FormatAcornPersonaOverlay(ac, role)
+			acornOverlay = FormatAcornPersonaOverlay(ac, effectiveRole)
 		}
 	}
 	lspHint := ""
-	if LookupEnv(env, "BSQ_SESSION") != "" && role != "" {
+	if LookupEnv(env, "BSQ_SESSION") != "" && effectiveRole != "" {
 		lspHint = formatLSPAvailabilityHint("")
 	}
-	if role != "orchestrator" && role != "pm" {
+	if isWorker || (role != "orchestrator" && role != "pm") {
 		var repomapPrefix string
-		if role != "" {
+		if effectiveRole != "" {
 			repomapPrefix = buildSessionStartRepomapPrefix(workdir, env)
 		}
-		if extra := joinNonEmpty("\n\n", repomapPrefix, portAd, resetBriefing, acornOverlay, lspHint); extra != "" {
+		if repomapPrefix != "" {
+			// repomapPrefix already embeds Navigation (bsq lsp-first) guidance.
+			lspHint = ""
+		}
+		includeSep := acornOverlay != ""
+		if extra := formatSessionStartMessage([]string{repomapPrefix, acornOverlay, lspHint}, []string{portAd, resetBriefing}, includeSep); extra != "" {
 			resp := map[string]any{
 				"injectSteps": []map[string]any{
 					{
@@ -1352,20 +1519,14 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 				"%s",
 			session, project, stewardship,
 		)
-		if visWarn := pmMixedVisibilityHookWarning(project, env, deps); visWarn != "" {
-			msg += "\n\n" + visWarn
-		}
-		if _, unread := readUnreadFleetHookMessagesWithDeps(env, deps); unread != "" {
-			msg += "\n\n" + unread
-		}
-		if extra := joinNonEmpty("\n\n", portAd, resetBriefing, acornOverlay); extra != "" {
-			msg += "\n\n" + extra
-		}
+		visWarn := pmMixedVisibilityHookWarning(project, env, deps)
+		_, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
+		fullMsg := formatSessionStartMessage([]string{msg, acornOverlay}, []string{visWarn, unread, portAd, resetBriefing}, true)
 		resp := map[string]any{
 			"injectSteps": []map[string]any{
 				{
 					"systemMessage": map[string]string{
-						"systemMessage": msg,
+						"systemMessage": fullMsg,
 					},
 				},
 			},
@@ -1431,19 +1592,18 @@ func runSessionStartHookWithDeps(p hookPayload, out io.Writer, env func(string) 
 	)
 	msgs, unread := readUnreadFleetHookMessagesWithDeps(env, deps)
 	dispatchSeq := latestIncomingDispatchSeq(msgs, ResolveSessionEnv(env))
-	ctoNotice := checkCTORotationHookMessageWithDeps(p, env, deps, dispatchSeq)
-	cosNotice := checkCoSHandoverHookMessageWithDeps(p, env, deps)
-	if extra := joinNonEmpty("\n\n", portAd, unread, ctoNotice, cosNotice, resetBriefing, acornOverlay); extra != "" {
-		msg += "\n\n" + extra
-	}
-	if repomapPrefix := buildSessionStartRepomapPrefix(workdir, env); repomapPrefix != "" {
-		msg = repomapPrefix + "\n\n" + msg
-	}
+	ctoNotice, cosNotice := checkContextNoticesWithDeps(p, env, deps, dispatchSeq)
+	repomapPrefix := buildSessionStartRepomapPrefix(workdir, env)
+	fullMsg := formatSessionStartMessage(
+		[]string{repomapPrefix, msg, acornOverlay},
+		[]string{portAd, unread, ctoNotice, cosNotice, resetBriefing},
+		true,
+	)
 	resp := map[string]any{
 		"injectSteps": []map[string]any{
 			{
 				"systemMessage": map[string]string{
-					"systemMessage": msg,
+					"systemMessage": fullMsg,
 				},
 			},
 		},

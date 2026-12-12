@@ -311,3 +311,60 @@ func TestBuildRecoveryBriefing_FallbackVerdictFromDisk(t *testing.T) {
 		t.Errorf("expected latest disk verdict 002.json in P2, got:\n%s", b.Content)
 	}
 }
+
+func TestBuildRecoveryBriefing_CompactsP3IndentationAndEmptyFields(t *testing.T) {
+	baseTS := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	events := make([]ledger.Envelope, 0, 15)
+	for i := 1; i <= 14; i++ {
+		prettyPayload := fmt.Sprintf("{\n  \"step\": %d,\n  \"passed\": false,\n  \"exit_code\": 0,\n  \"msg\": \"ok\",\n  \"empty_str\": \"\",\n  \"nil_val\": null,\n  \"empty_arr\": [],\n  \"empty_obj\": {}\n}", i)
+		events = append(events, ledger.Envelope{
+			Seq:     uint64(i),
+			TS:      baseTS.Add(time.Duration(i) * time.Minute),
+			Type:    ledger.EventBuilderHeartbeat,
+			Pane:    "builder-1",
+			TaskID:  "wave-2",
+			Payload: json.RawMessage(prettyPayload),
+		})
+	}
+	// Event 15 has only empty fields; payload should be omitted cleanly.
+	events = append(events, ledger.Envelope{
+		Seq:     15,
+		TS:      baseTS.Add(15 * time.Minute),
+		Type:    ledger.EventBuilderHeartbeat,
+		Pane:    "builder-1",
+		TaskID:  "wave-2",
+		Payload: json.RawMessage("{\n  \"empty_str\": \"\",\n  \"nil_val\": null,\n  \"empty_arr\": []\n}"),
+	})
+
+	b := BuildRecoveryBriefing(RecoveryBriefingOptions{
+		Session: "FD-Compact",
+		Role:    "orchestrator",
+		Pane:    "orchestrator",
+		Snapshot: &ledger.SnapshotState{
+			RecentEvents: events,
+		},
+		GitOutput: func(_ string, _ ...string) (string, error) {
+			return "", nil
+		},
+	})
+
+	if b.ByteLen > 8000 {
+		t.Errorf("expected compact recovery briefing < 8000 bytes (~2k tokens), got %d", b.ByteLen)
+	}
+	if strings.Contains(b.Content, "  \"step\"") {
+		t.Errorf("expected raw JSON indentation to be stripped in P3:\n%s", b.Content)
+	}
+	for _, stripped := range []string{"empty_str", "nil_val", "empty_arr", "empty_obj"} {
+		if strings.Contains(b.Content, stripped) {
+			t.Errorf("expected empty field %q to be stripped from P3:\n%s", stripped, b.Content)
+		}
+	}
+	for _, kept := range []string{`"step":1`, `"step":14`, `"passed":false`, `"exit_code":0`, `"msg":"ok"`} {
+		if !strings.Contains(b.Content, kept) {
+			t.Errorf("expected load-bearing field %q to be preserved in P3:\n%s", kept, b.Content)
+		}
+	}
+	if !strings.Contains(b.Content, "[#15 ") || strings.Contains(b.Content, "[#15 2026-12-10T04:15:00Z builder.heartbeat] pane=builder-1 task=wave-2 {") {
+		t.Errorf("expected event #15 to omit empty-only JSON payload:\n%s", b.Content)
+	}
+}
