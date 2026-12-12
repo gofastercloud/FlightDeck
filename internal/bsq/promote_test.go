@@ -99,6 +99,7 @@ func (f *fakeUpRunner) KillSession(session string) error {
 }
 
 func TestUpsertRepoEnvKey_PreservesExistingAndUpdatesInPlace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	envPath := filepath.Join(dir, "bsq.env")
 	initial := "# Project settings\nexport BSQ_TEST_CMD='go test ./...'\nBSQ_PROJECT=oldproj\nBSQ_MAX_PARALLEL_BUILDERS=3\n"
@@ -132,6 +133,7 @@ func TestUpsertRepoEnvKey_PreservesExistingAndUpdatesInPlace(t *testing.T) {
 }
 
 func TestUpsertRepoEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing.T) {
+	t.Parallel()
 	t.Run("fresh repo creates bsq.env", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := UpsertRepoEnvKey(dir, "BSQ_PROJECT", "alpha"); err != nil {
@@ -169,6 +171,7 @@ func TestUpsertRepoEnvKey_CreatesBsqEnvAndRespectsExistingFiles(t *testing.T) {
 }
 
 func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
+	t.Parallel()
 	repoDir := filepath.Join(t.TempDir(), "myrepo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -348,6 +351,7 @@ func TestRunUp_MultiTabVsStandaloneVsFallback(t *testing.T) {
 }
 
 func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
+	t.Parallel()
 	repoDir := filepath.Join(t.TempDir(), "phasorlock")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -454,6 +458,7 @@ func TestRunPromote_HappyPathAndYOLOInheritance(t *testing.T) {
 }
 
 func TestRunPromote_ErrorCases(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	runner := &fakeUpRunner{}
 
@@ -472,6 +477,7 @@ func TestRunPromote_ErrorCases(t *testing.T) {
 }
 
 func TestMultiWindowFleetDiscoveryResetAndClip(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	repoDir := filepath.Join(t.TempDir(), "phasorlock")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -695,6 +701,7 @@ func (f *fakeMultiResetRunner) CloseBlock(session, blockID string) error {
 }
 
 func TestRunPromote_LegacyFDPMFallbackAndWorkdirFallback(t *testing.T) {
+	t.Parallel()
 	stateDir := t.TempDir()
 	homeDir := t.TempDir()
 	repoDir := filepath.Join(t.TempDir(), "legacyapp")

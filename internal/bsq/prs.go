@@ -87,23 +87,20 @@ func defaultPRFetcherWithContext(ctx context.Context, repo string) ([]PRItem, er
 	} else if ok {
 		return fetchPRsViaGHApp(ctx, cfg, repo)
 	}
-
-	openPRs, err := fetchPRList(
+	openPRs, err := fetchGHJSONList[PRItem](
 		"pr", "list", "-R", repo, "--state", "open",
 		"--json", "number,title,url,headRefName,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup,files,reviewDecision,isDraft,state,updatedAt",
 	)
 	if err != nil {
 		return nil, err
 	}
-
-	mergedPRs, err := fetchPRList(
+	mergedPRs, err := fetchGHJSONList[PRItem](
 		"pr", "list", "-R", repo, "--state", "merged", "--limit", "10",
 		"--json", "number,title,url,headRefName,reviewDecision,isDraft,state,updatedAt,mergedAt,body,comments,reviews",
 	)
 	if err != nil {
 		return openPRs, nil
 	}
-
 	return mergeOpenAndMergedPRs(openPRs, mergedPRs), nil
 }
 
@@ -112,9 +109,7 @@ func fetchPRsViaGHApp(ctx context.Context, cfg GHAppConfig, fullRepo string) ([]
 	if err != nil {
 		return nil, err
 	}
-	ts := NewGHAppTokenSource(cfg)
-	client := NewGHClient(cfg.APIBaseURL, ts.For("cos", repo), cfg.HTTPClient)
-
+	client := NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos", repo), cfg.HTTPClient)
 	openPRs, err := client.ListPullRequests(ctx, owner, repo, "open", 30)
 	if err != nil {
 		return nil, err
@@ -132,21 +127,20 @@ func mergeOpenAndMergedPRs(openPRs, mergedPRs []PRItem) []PRItem {
 		seen[pr.Number] = struct{}{}
 	}
 	for _, pr := range mergedPRs {
-		if _, ok := seen[pr.Number]; ok {
-			continue
+		if _, ok := seen[pr.Number]; !ok {
+			seen[pr.Number] = struct{}{}
+			openPRs = append(openPRs, pr)
 		}
-		seen[pr.Number] = struct{}{}
-		openPRs = append(openPRs, pr)
 	}
 	return openPRs
 }
 
-func fetchPRList(args ...string) ([]PRItem, error) {
+func fetchGHJSONList[T any](args ...string) ([]T, error) {
 	out, err := RunGHOutput(context.Background(), GHExecOptions{}, args...)
 	if err != nil {
 		return nil, err
 	}
-	var items []PRItem
+	var items []T
 	if len(strings.TrimSpace(string(out))) == 0 {
 		return items, nil
 	}
@@ -188,32 +182,24 @@ func EnrichPRsWithTelemetry(workdir string, prs []PRItem) []PRItem {
 	if workdir == "" || len(prs) == 0 {
 		return prs
 	}
-
 	mqByPR, mqByBranch := loadMQTelemetryMaps(workdir)
 	verdictsByTask, verdictsBySHA := loadCriticTelemetryMaps(workdir)
 	if len(mqByPR) == 0 && len(mqByBranch) == 0 && len(verdictsByTask) == 0 && len(verdictsBySHA) == 0 {
 		return prs
 	}
-
-	out := make([]PRItem, len(prs))
-	copy(out, prs)
+	out := append([]PRItem(nil), prs...)
 	for i := range out {
 		pr := &out[i]
 		var taskID string
-
 		if item, ok := matchPRToMQItem(*pr, mqByPR, mqByBranch); ok {
-			if badge := formatMQBadge(item.State); badge != "" {
-				pr.MQBadge = badge
-			}
-			if item.TaskID != "" {
-				taskID = item.TaskID
-			}
+			pr.MQBadge = mqStateBadges[item.State]
+			taskID = item.TaskID
 		}
-
 		if taskID == "" {
-			taskID = extractPRTaskTrailer(pr.Body)
+			if m := bsqTaskTrailerRe.FindStringSubmatch(pr.Body); len(m) == 2 {
+				taskID = strings.TrimSpace(m[1])
+			}
 		}
-
 		if verdict, ok := matchPRToCriticVerdict(*pr, taskID, verdictsByTask, verdictsBySHA); ok {
 			pr.CriticBadge = formatCriticBadge(verdict, pr.HeadRefOid)
 		}
@@ -254,6 +240,12 @@ func loadCriticTelemetryMaps(workdir string) (map[string]CriticVerdict, map[stri
 	if err != nil {
 		return byTask, bySHA
 	}
+	isNewer := func(cand, cur CriticVerdict) bool {
+		if cand.Attempt != cur.Attempt {
+			return cand.Attempt > cur.Attempt
+		}
+		return cand.CreatedAt.After(cur.CreatedAt)
+	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -263,29 +255,19 @@ func loadCriticTelemetryMaps(workdir string) (map[string]CriticVerdict, map[stri
 			continue
 		}
 		var v CriticVerdict
-		if err := json.Unmarshal(raw, &v); err != nil {
+		if json.Unmarshal(raw, &v) != nil || v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
 			continue
 		}
-		if v.TaskID == "" || (v.Verdict != VerdictPass && v.Verdict != VerdictFail) {
-			continue
-		}
-		if prev, exists := byTask[v.TaskID]; !exists || isNewerCriticVerdict(v, prev) {
+		if prev, ok := byTask[v.TaskID]; !ok || isNewer(v, prev) {
 			byTask[v.TaskID] = v
 		}
 		if sha := strings.ToLower(strings.TrimSpace(v.HeadSHA)); sha != "" {
-			if prev, exists := bySHA[sha]; !exists || isNewerCriticVerdict(v, prev) {
+			if prev, ok := bySHA[sha]; !ok || isNewer(v, prev) {
 				bySHA[sha] = v
 			}
 		}
 	}
 	return byTask, bySHA
-}
-
-func isNewerCriticVerdict(candidate, current CriticVerdict) bool {
-	if candidate.Attempt != current.Attempt {
-		return candidate.Attempt > current.Attempt
-	}
-	return candidate.CreatedAt.After(current.CreatedAt)
 }
 
 func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem) (MQItem, bool) {
@@ -300,14 +282,6 @@ func matchPRToMQItem(pr PRItem, byPR map[int]MQItem, byBranch map[string]MQItem)
 		}
 	}
 	return MQItem{}, false
-}
-
-func extractPRTaskTrailer(body string) string {
-	m := bsqTaskTrailerRe.FindStringSubmatch(body)
-	if len(m) == 2 {
-		return strings.TrimSpace(m[1])
-	}
-	return ""
 }
 
 func matchPRToCriticVerdict(pr PRItem, taskID string, byTask, bySHA map[string]CriticVerdict) (CriticVerdict, bool) {
@@ -338,8 +312,7 @@ func matchPRToCriticVerdict(pr PRItem, taskID string, byTask, bySHA map[string]C
 }
 
 func formatCriticBadge(v CriticVerdict, headRefOid string) string {
-	prSHA := strings.TrimSpace(headRefOid)
-	vSHA := strings.TrimSpace(v.HeadSHA)
+	prSHA, vSHA := strings.TrimSpace(headRefOid), strings.TrimSpace(v.HeadSHA)
 	if prSHA != "" && vSHA != "" && !strings.EqualFold(prSHA, vSHA) {
 		return "CRITIC:STALE"
 	}
@@ -353,87 +326,60 @@ func formatCriticBadge(v CriticVerdict, headRefOid string) string {
 	}
 }
 
-func formatMQBadge(state MQState) string {
-	switch state {
-	case MQStateQueued:
-		return "MQ:QUEUED"
-	case MQStatePrecheck:
-		return "MQ:PRECHECK"
-	case MQStateBatchVerify:
-		return "MQ:BATCH"
-	case MQStateBisecting:
-		return "MQ:BISECT"
-	case MQStateLanding:
-		return "MQ:LANDING"
-	case MQStateEjected:
-		return "MQ:EJECTED"
-	case MQStateMerged:
-		return "MQ:MERGED"
-	default:
-		return ""
-	}
+var mqStateBadges = map[MQState]string{
+	MQStateQueued:      "MQ:QUEUED",
+	MQStatePrecheck:    "MQ:PRECHECK",
+	MQStateBatchVerify: "MQ:BATCH",
+	MQStateBisecting:   "MQ:BISECT",
+	MQStateLanding:     "MQ:LANDING",
+	MQStateEjected:     "MQ:EJECTED",
+	MQStateMerged:      "MQ:MERGED",
 }
 
-func formatPRBadgesForWidth(pr PRItem, availForTitleBranchAndBadges int) (badgePlain, badgeANSI string) {
-	var parts []string
-	var ansiParts []string
-	if pr.CriticBadge != "" {
-		parts = append(parts, pr.CriticBadge)
-		ansiParts = append(ansiParts, colourBadge(pr.CriticBadge, pr.CriticBadge))
+var badgeANSIWrap = map[string]string{
+	"CRITIC:PASS":  "\033[32m",
+	"CRITIC:FAIL":  "\033[31m",
+	"MQ:EJECTED":   "\033[31m",
+	"CRITIC:STALE": "\033[33m",
+	"MQ:BISECT":    "\033[33m",
+	"MQ:MERGED":    "\033[35m",
+	"MQ:QUEUED":    "\033[36m",
+	"MQ:PRECHECK":  "\033[36m",
+	"MQ:BATCH":     "\033[36m",
+	"MQ:LANDING":   "\033[36m",
+}
+
+func colourBadge(badge, text string) string {
+	if prefix, ok := badgeANSIWrap[badge]; ok {
+		return prefix + text + "\033[0m"
 	}
-	if pr.MQBadge != "" {
-		parts = append(parts, pr.MQBadge)
-		ansiParts = append(ansiParts, colourBadge(pr.MQBadge, pr.MQBadge))
+	return text
+}
+
+func formatPRBadgesForWidth(pr PRItem, avail int) (badgePlain, badgeANSI string) {
+	var parts, ansiParts []string
+	for _, b := range []string{pr.CriticBadge, pr.MQBadge} {
+		if b != "" {
+			parts = append(parts, b)
+			ansiParts = append(ansiParts, colourBadge(b, b))
+		}
 	}
 	if len(parts) == 0 {
 		return "", ""
 	}
-
-	fullPlain := strings.Join(parts, " ")
-	if availForTitleBranchAndBadges-(2+len([]rune(fullPlain))) >= 16 {
-		return fullPlain, strings.Join(ansiParts, " ")
+	if full := strings.Join(parts, " "); avail-(2+len([]rune(full))) >= 16 {
+		return full, strings.Join(ansiParts, " ")
 	}
-
-	var compactParts []string
-	var compactANSI []string
+	var compactParts, compactANSI []string
 	for _, p := range parts {
-		cp := compactBadgeLabel(p)
+		cp := strings.NewReplacer("CRITIC:", "C:", "MQ:", "M:").Replace(p)
 		compactParts = append(compactParts, cp)
 		compactANSI = append(compactANSI, colourBadge(p, cp))
 	}
-	compactPlain := strings.Join(compactParts, " ")
-	if availForTitleBranchAndBadges-(2+len([]rune(compactPlain))) >= 12 {
-		return compactPlain, strings.Join(compactANSI, " ")
+	if compact := strings.Join(compactParts, " "); avail-(2+len([]rune(compact))) >= 12 {
+		return compact, strings.Join(compactANSI, " ")
 	}
 	return "", ""
-}
-
-func compactBadgeLabel(badge string) string {
-	switch {
-	case strings.HasPrefix(badge, "CRITIC:"):
-		return "C:" + strings.TrimPrefix(badge, "CRITIC:")
-	case strings.HasPrefix(badge, "MQ:"):
-		return "M:" + strings.TrimPrefix(badge, "MQ:")
-	default:
-		return badge
-	}
-}
-
-func colourBadge(badge, text string) string {
-	switch badge {
-	case "CRITIC:PASS":
-		return "\033[32m" + text + "\033[0m"
-	case "CRITIC:FAIL", "MQ:EJECTED":
-		return "\033[31m" + text + "\033[0m"
-	case "CRITIC:STALE", "MQ:BISECT":
-		return "\033[33m" + text + "\033[0m"
-	case "MQ:MERGED":
-		return "\033[35m" + text + "\033[0m"
-	case "MQ:QUEUED", "MQ:PRECHECK", "MQ:BATCH", "MQ:LANDING":
-		return "\033[36m" + text + "\033[0m"
-	default:
-		return text
-	}
 }
 
 func isRecentlyMerged(pr PRItem, now time.Time) bool {
@@ -445,11 +391,10 @@ func DetectRepos(args []string) []string {
 	if len(args) > 0 {
 		return args
 	}
-	if env := LookupEnv(nil, "BSQ_REPOS"); env != "" {
-		return strings.Fields(env)
-	}
-	if env := strings.TrimSpace(os.Getenv("AGY_REPOS")); env != "" {
-		return strings.Fields(env)
+	for _, key := range []string{"BSQ_REPOS", "AGY_REPOS"} {
+		if env := LookupEnv(nil, key); env != "" {
+			return strings.Fields(env)
+		}
 	}
 	if out, err := RunGHOutput(context.Background(), GHExecOptions{}, "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"); err == nil {
 		if r := strings.TrimSpace(string(out)); r != "" {
@@ -468,8 +413,7 @@ func DetectRepos(args []string) []string {
 func DetectProjectRepos(project string, explicit []string, opts FleetOptions) []string {
 	seen := make(map[string]struct{})
 	add := func(r string) {
-		r = strings.TrimSpace(r)
-		if r != "" {
+		if r = strings.TrimSpace(r); r != "" {
 			seen[r] = struct{}{}
 		}
 	}
@@ -478,8 +422,7 @@ func DetectProjectRepos(project string, explicit []string, opts FleetOptions) []
 	}
 	if p := strings.TrimSpace(project); p != "" {
 		opts.Project = p
-		report := DiscoverFleet(opts)
-		for _, s := range report.Sessions {
+		for _, s := range DiscoverFleet(opts).Sessions {
 			for _, r := range s.Repos {
 				add(r)
 			}
@@ -524,38 +467,17 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 	}
 
 	var b strings.Builder
-	titlePlain := fmt.Sprintf("OPEN PULL REQUESTS (%d)", total)
-	hintPlain := "  (Cmd+Click #ID • press r to refresh)"
-	timePlain := fmt.Sprintf("  •  %s", now.Format("15:04:05"))
-	switch {
-	case len([]rune(titlePlain))+len([]rune(hintPlain))+len([]rune(timePlain)) <= width:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\033[90m%s\033[0m%s\n", titlePlain, hintPlain, timePlain)
-	case len([]rune(titlePlain))+len([]rune(timePlain)) <= width:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m%s\n", titlePlain, timePlain)
-	default:
-		fmt.Fprintf(&b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
-	}
-	b.WriteString("\033[90m" + strings.Repeat("─", minInt(width, 100)) + "\033[0m\n")
-	if !rateLimitReset.IsZero() {
-		fmt.Fprintf(&b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
-	}
-
+	renderBoardHeader(&b, fmt.Sprintf("OPEN PULL REQUESTS (%d)", total), now, width, rateLimitReset)
 	if len(results) == 0 {
 		b.WriteString(trunc("No repo configured. Pass owner/repo args or set BSQ_REPOS.", width) + "\n")
 		return b.String()
 	}
 
 	for _, r := range results {
-		fmt.Fprintf(&b, "\n\033[1m[%s]\033[0m\n", trunc(r.Repo, maxInt(1, width-2)))
-		if r.Err != "" && len(r.PRs) == 0 {
-			if !r.RateLimitResetAt.IsZero() {
-				fmt.Fprintf(&b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(r.RateLimitResetAt), maxInt(1, width-2)))
-			} else {
-				fmt.Fprintf(&b, "  \033[31mError:\033[0m %s\n", trunc(r.Err, maxInt(1, width-9)))
-			}
+		if renderRepoSectionStatus(&b, r.Repo, r.Err, r.RateLimitResetAt, len(r.PRs) == 0, width) {
 			continue
 		}
-		visible := make([]PRItem, 0, len(r.PRs))
+		var visible []PRItem
 		for _, pr := range r.PRs {
 			if !strings.EqualFold(pr.State, "MERGED") || isRecentlyMerged(pr, now) {
 				visible = append(visible, pr)
@@ -568,29 +490,20 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 		for _, pr := range visible {
 			idText := fmt.Sprintf("#%d", pr.Number)
 			idRunes := len([]rune(idText))
-			idWidth := maxInt(6, idRunes)
+			idWidth := max(6, idRunes)
 			idCell := osc8(pr.URL, idText) + strings.Repeat(" ", idWidth-idRunes)
 
 			if strings.EqualFold(pr.State, "MERGED") {
 				ago := shortAgo(now, pr.MergedAt)
 				approval := MergeApprovalLabel(pr)
-				status := "MERGED"
-				fixed := 2 + idWidth + 2 + 2 + 2 + len([]rune(status)) + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+				fixed := 2 + idWidth + 2 + 2 + 2 + len("MERGED") + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
 				if width-fixed < 16 && len([]rune(approval)) > 8 {
-					maxApp := maxInt(8, width-(fixed-len([]rune(approval))+16))
-					approval = trunc(approval, maxApp)
-					fixed = 2 + idWidth + 2 + 2 + 2 + len([]rune(status)) + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
+					approval = trunc(approval, max(8, width-(fixed-len([]rune(approval))+16)))
+					fixed = 2 + idWidth + 2 + 2 + 2 + len("MERGED") + 2 + len([]rune(ago)) + 4 + len([]rune(approval))
 				}
 				titleW, branchW := fitPRTitleAndBranch(width - fixed)
-				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  \033[35m%%s\033[0m  %%s  \033[90m(%%s)\033[0m\n", titleW, branchW)
-				fmt.Fprintf(&b, rowFmt,
-					idCell,
-					trunc(pr.Title, titleW),
-					trunc(pr.HeadRefName, branchW),
-					status,
-					ago,
-					approval,
-				)
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  \033[35m%%s\033[0m  %%s  \033[90m(%%s)\033[0m\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), "MERGED", ago, approval)
 				continue
 			}
 
@@ -611,131 +524,156 @@ func RenderPRBoardWithWidth(results []RepoPRs, now time.Time, width int) string 
 			}
 			titleW, branchW := fitPRTitleAndBranch(width - fixed)
 			if badgeANSI != "" {
-				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s  %%s\n", titleW, branchW)
-				fmt.Fprintf(&b, rowFmt,
-					idCell,
-					trunc(pr.Title, titleW),
-					trunc(pr.HeadRefName, branchW),
-					status,
-					badgeANSI,
-					ago,
-				)
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s  %%s\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), status, badgeANSI, ago)
 			} else {
-				rowFmt := fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW)
-				fmt.Fprintf(&b, rowFmt,
-					idCell,
-					trunc(pr.Title, titleW),
-					trunc(pr.HeadRefName, branchW),
-					status,
-					ago,
-				)
+				fmt.Fprintf(&b, fmt.Sprintf("  %%s  %%-%ds  \033[36m%%-%ds\033[0m  %%-10s  %%s\n", titleW, branchW),
+					idCell, trunc(pr.Title, titleW), trunc(pr.HeadRefName, branchW), status, ago)
 			}
 		}
 	}
 	return b.String()
 }
 
+func renderBoardHeader(b *strings.Builder, titlePlain string, now time.Time, width int, rateLimitReset time.Time) {
+	hintPlain := "  (Cmd+Click #ID • press r to refresh)"
+	timePlain := fmt.Sprintf("  •  %s", now.Format("15:04:05"))
+	switch {
+	case len([]rune(titlePlain))+len([]rune(hintPlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m\033[90m%s\033[0m%s\n", titlePlain, hintPlain, timePlain)
+	case len([]rune(titlePlain))+len([]rune(timePlain)) <= width:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m%s\n", titlePlain, timePlain)
+	default:
+		fmt.Fprintf(b, "\033[1;36m%s\033[0m\n", trunc(titlePlain+timePlain, width))
+	}
+	b.WriteString("\033[90m" + strings.Repeat("─", min(width, 100)) + "\033[0m\n")
+	if !rateLimitReset.IsZero() {
+		fmt.Fprintf(b, "\033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), width))
+	}
+}
+
+func renderRepoSectionStatus(b *strings.Builder, repo, errMsg string, rateLimitReset time.Time, noItems bool, width int) bool {
+	fmt.Fprintf(b, "\n\033[1m[%s]\033[0m\n", trunc(repo, max(1, width-2)))
+	if errMsg != "" && noItems {
+		if !rateLimitReset.IsZero() {
+			fmt.Fprintf(b, "  \033[33m%s\033[0m\n", trunc(FormatRateLimitStatus(rateLimitReset), max(1, width-2)))
+		} else {
+			fmt.Fprintf(b, "  \033[31mError:\033[0m %s\n", trunc(errMsg, max(1, width-9)))
+		}
+		return true
+	}
+	return false
+}
+
 func fitPRTitleAndBranch(avail int) (titleW, branchW int) {
 	if avail <= 8 {
-		return maxInt(1, avail/2), maxInt(1, avail-avail/2)
+		return max(1, avail/2), max(1, avail-avail/2)
 	}
-	branchW = minInt(18, maxInt(8, avail/3))
-	titleW = minInt(42, avail-branchW)
+	branchW = min(18, max(8, avail/3))
+	titleW = min(42, avail-branchW)
 	if titleW < 8 {
-		titleW = maxInt(4, avail/2)
-		branchW = maxInt(4, avail-titleW)
+		titleW = max(4, avail/2)
+		branchW = max(4, avail-titleW)
 	}
 	return titleW, branchW
 }
 
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func detectPRBoardWidth() int {
+func detectBoardSize() (width, height int) {
+	width, height = 80, 24
 	if info, err := os.Stdout.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
 		cmd := exec.Command("stty", "size")
 		cmd.Stdin = os.Stdout
 		if out, err := cmd.Output(); err == nil {
-			fields := strings.Fields(string(out))
-			if len(fields) == 2 {
-				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
-					return cols
+			if fields := strings.Fields(string(out)); len(fields) == 2 {
+				if rows, err := strconv.Atoi(fields[0]); err == nil && rows >= 6 {
+					height = rows
 				}
+				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
+					width = cols
+				}
+				return width, height
 			}
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("COLUMNS")); v != "" {
 		if cols, err := strconv.Atoi(v); err == nil && cols >= 20 {
-			return cols
+			width = cols
 		}
 	}
-	return 80
+	if v := strings.TrimSpace(os.Getenv("LINES")); v != "" {
+		if rows, err := strconv.Atoi(v); err == nil && rows >= 6 {
+			height = rows
+		}
+	}
+	return width, height
 }
 
-// RunPRBoard runs the live PR dashboard loop (or once if once=true).
-// If repos is empty and detectRepos is non-nil, it re-probes on each refresh
-// so greenfield repos appear automatically once a GitHub remote is configured.
-func RunPRBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
-	useDefaultFetcher := fetcher == nil
+func runRepoBoardLoop[Item any, Res any](
+	repos []string,
+	detectRepos func() []string,
+	dedupeRepos bool,
+	interval, defaultInterval time.Duration,
+	once bool,
+	out io.Writer,
+	fetch func(ctx context.Context, repo string) ([]Item, error),
+	enrich func([]Item) []Item,
+	makeRes func(repo string, items []Item, errMsg string, rlReset time.Time) Res,
+	render func([]Res, time.Time, int) string,
+) {
 	if interval <= 0 {
-		interval = DefaultPRsPoll
+		interval = defaultInterval
 	}
-
 	if !once {
 		_, _ = fmt.Fprint(out, "\033[?1049h\033[?25l")
 		defer fmt.Fprint(out, "\033[?25h\033[?1049l")
 	}
 
-	lastPRs := make(map[string][]PRItem)
+	lastItems := make(map[string][]Item)
 	renderOnce := func(force bool) {
 		currentRepos := repos
 		if len(currentRepos) == 0 && detectRepos != nil {
 			currentRepos = detectRepos()
 		}
-		workdir, _ := os.Getwd()
+		if dedupeRepos {
+			currentRepos = deduplicateRepoList(currentRepos)
+		}
 		ctx := context.Background()
 		if force {
 			ctx = WithGHForceRefresh(ctx)
 		}
-		var results []RepoPRs
+		var results []Res
 		for _, repo := range currentRepos {
-			var prs []PRItem
-			var err error
-			if useDefaultFetcher {
-				prs, err = defaultPRFetcherWithContext(ctx, repo)
-			} else {
-				prs, err = fetcher(repo)
-			}
+			items, err := fetch(ctx, repo)
 			if err == nil {
-				prs = EnrichPRsWithTelemetry(workdir, prs)
-				lastPRs[repo] = prs
+				if enrich != nil {
+					items = enrich(items)
+				}
+				lastItems[repo] = items
 			}
-			res := RepoPRs{Repo: repo, PRs: prs}
+			var rlReset time.Time
 			if st, blocked := CurrentGHRateLimitStatus(""); blocked {
-				res.RateLimitResetAt = st.ResetAt
+				rlReset = st.ResetAt
 			}
+			var errMsg string
 			if err != nil {
 				var isRLErr bool
 				if rlErr, ok := IsGHRateLimitError(err); ok {
-					res.RateLimitResetAt = rlErr.ResetAt
+					rlReset = rlErr.ResetAt
 					isRLErr = true
 				}
-				if prev, ok := lastPRs[repo]; ok && len(prev) > 0 && (!res.RateLimitResetAt.IsZero() || isRLErr) {
-					res.PRs = prev
+				if prev, ok := lastItems[repo]; ok && len(prev) > 0 && (!rlReset.IsZero() || isRLErr) {
+					items = prev
 				} else {
-					res.Err = err.Error()
+					errMsg = err.Error()
 				}
 			}
-			results = append(results, res)
+			results = append(results, makeRes(repo, items, errMsg, rlReset))
 		}
 		if !once {
 			_, _ = fmt.Fprint(out, "\033[H\033[2J")
 		}
-		_, _ = fmt.Fprint(out, RenderPRBoardWithWidth(results, time.Now(), detectPRBoardWidth()))
+		width, _ := detectBoardSize()
+		_, _ = fmt.Fprint(out, render(results, time.Now(), width))
 	}
 
 	renderOnce(false)
@@ -771,6 +709,27 @@ func RunPRBoard(repos []string, detectRepos func() []string, interval time.Durat
 	}
 }
 
+// RunPRBoard runs the live PR dashboard loop (or once if once=true).
+// If repos is empty and detectRepos is non-nil, it re-probes on each refresh
+// so greenfield repos appear automatically once a GitHub remote is configured.
+func RunPRBoard(repos []string, detectRepos func() []string, interval time.Duration, once bool, out io.Writer, fetcher PRFetcher) {
+	workdir, _ := os.Getwd()
+	runRepoBoardLoop(
+		repos, detectRepos, false, interval, DefaultPRsPoll, once, out,
+		func(ctx context.Context, repo string) ([]PRItem, error) {
+			if fetcher == nil {
+				return defaultPRFetcherWithContext(ctx, repo)
+			}
+			return fetcher(repo)
+		},
+		func(prs []PRItem) []PRItem { return EnrichPRsWithTelemetry(workdir, prs) },
+		func(repo string, items []PRItem, errMsg string, rlReset time.Time) RepoPRs {
+			return RepoPRs{Repo: repo, PRs: items, Err: errMsg, RateLimitResetAt: rlReset}
+		},
+		RenderPRBoardWithWidth,
+	)
+}
+
 func osc8(url, text string) string {
 	if url == "" {
 		return text
@@ -778,25 +737,22 @@ func osc8(url, text string) string {
 	return fmt.Sprintf("\033]8;;%s\033\\%s\033]8;;\033\\", url, text)
 }
 
-func trunc(s string, max int) string {
+func trunc(s string, maxLen int) string {
 	r := []rune(s)
-	if len(r) <= max {
+	if len(r) <= maxLen {
 		return s
 	}
-	if max <= 1 {
-		return string(r[:max])
+	if maxLen <= 1 {
+		return string(r[:maxLen])
 	}
-	return string(r[:max-1]) + "…"
+	return string(r[:maxLen-1]) + "…"
 }
 
 func shortAgo(now, then time.Time) string {
 	if then.IsZero() {
 		return "—"
 	}
-	d := now.Sub(then)
-	if d < 0 {
-		d = 0
-	}
+	d := max(0, now.Sub(then))
 	switch {
 	case d < time.Minute:
 		return "just now"

@@ -83,6 +83,7 @@ func findBlockEnv(t *testing.T, req RexSessionCreateRequest, label string) map[s
 }
 
 func TestBuildSessionCreateRequestAcornZeroPollution(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	lease := PortLease{Slot: 1, BasePort: 19000}
 	req := BuildSessionCreateRequest(UpOptions{
@@ -105,6 +106,7 @@ func TestBuildSessionCreateRequestAcornZeroPollution(t *testing.T) {
 }
 
 func TestBuildSessionCreateRequestAcornEnvWatchdogAndPort(t *testing.T) {
+	t.Parallel()
 	orgPackDir := t.TempDir()
 	writeUpDoctorTestAcorn(t, orgPackDir, "lean4-proof", `{
 		"name": "lean4-proof",
@@ -164,6 +166,7 @@ func TestBuildSessionCreateRequestAcornEnvWatchdogAndPort(t *testing.T) {
 }
 
 func TestRunUpWithAcornSyncsSkillsAndFailsOnMissing(t *testing.T) {
+	t.Parallel()
 	orgPackDir := t.TempDir()
 	writeUpDoctorTestAcorn(t, orgPackDir, "proof-kit", `{
 		"name": "proof-kit",
@@ -257,6 +260,7 @@ func TestRunUpWithAcornSyncsSkillsAndFailsOnMissing(t *testing.T) {
 }
 
 func TestRunUp_AcornModelPrecedenceStandaloneAndMember(t *testing.T) {
+	t.Parallel()
 	globalEnv := func(k string) string {
 		switch k {
 		case "BSQ_WORKER_MODEL":

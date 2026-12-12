@@ -66,20 +66,24 @@ func (r *rexResetRunner) ListWindowBlocks(session, window string) ([]RexBlockInf
 	return resp.Blocks, nil
 }
 
-func (r *rexResetRunner) SpawnBlock(args []string) error {
-	out, err := exec.Command("rex", args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("rex %s failed: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+func rexExecErr(args []string, err error, out []byte) error {
+	return fmt.Errorf("rex %s failed: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+}
+
+func rexRun(ctx context.Context, args ...string) error {
+	cmd := exec.Command("rex", args...)
+	if ctx != nil {
+		cmd = exec.CommandContext(ctx, "rex", args...)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return rexExecErr(args, err, out)
 	}
 	return nil
 }
 
+func (r *rexResetRunner) SpawnBlock(args []string) error { return rexRun(nil, args...) }
 func (r *rexResetRunner) CloseBlock(session, blockID string) error {
-	out, err := exec.Command("rex", "block", "close", "-s", session, blockID).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("rex block close %s failed: %w: %s", blockID, err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return rexRun(nil, "block", "close", "-s", session, blockID)
 }
 
 // OrchestratorResetEvent describes an ORCHESTRATOR_RESET event emitted when an
@@ -164,25 +168,9 @@ func RunReset(opts ResetOptions) error {
 		return err
 	}
 
-	rexSession := session
-	targetWindow := strings.TrimSpace(opts.Window)
-	if parent := strings.TrimSpace(meta.ParentSession); parent != "" {
-		rexSession = parent
-		if targetWindow == "" {
-			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
-				targetWindow = wid
-			} else {
-				targetWindow = strings.TrimSpace(meta.WindowName)
-			}
-		}
-	} else if targetWindow != "" {
-		for _, cand := range ReadSessionMetaDir(stateDir) {
-			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
-				meta = cand
-				session = cand.Session
-				break
-			}
-		}
+	rexSession, targetWindow, session, metaMap := resolveSessionAndWindowTarget(stateDir, session, opts.Window)
+	if m, ok := metaMap[session]; ok {
+		meta = m
 	}
 
 	backend, err := ResolveBackend(meta.Backend)
@@ -274,29 +262,17 @@ func RunReset(opts ResetOptions) error {
 		SelfBin:     selfBin,
 	}
 
+	var rulesPath string
+	if home != "" {
+		if rulesPath, err = ensureBackendRules(home, backend, role == "pm"); err != nil {
+			return err
+		}
+	}
 	var req RexSessionCreateRequest
 	if role == "pm" {
-		var pmRulesPath string
-		if backend == BackendClaude && home != "" {
-			pmRulesPath, err = EnsureClaudePMRules(home)
-			if err != nil {
-				return fmt.Errorf("write Claude PM rules: %w", err)
-			}
-		} else if home != "" {
-			_, _ = EnsurePMRules(home)
-		}
-		req = BuildPMSessionCreateRequest(upOpts, session, workdir, selfBin, cosModel, pmRulesPath, backend)
+		req = BuildPMSessionCreateRequest(upOpts, session, workdir, selfBin, cosModel, rulesPath, backend)
 	} else {
-		var cosRulesPath string
-		if backend == BackendClaude && home != "" {
-			cosRulesPath, err = EnsureClaudeCosRules(home)
-			if err != nil {
-				return fmt.Errorf("write Claude CoS rules: %w", err)
-			}
-		} else if home != "" {
-			_, _ = EnsureCosRules(home)
-		}
-		req = BuildSessionCreateRequest(upOpts, session, workdir, selfBin, cosModel, ctoModel, workerModel, cosRulesPath, backend, mergePolicy)
+		req = BuildSessionCreateRequest(upOpts, session, workdir, selfBin, cosModel, ctoModel, workerModel, rulesPath, backend, mergePolicy)
 	}
 
 	var spec *RexBlockSpec
@@ -583,24 +559,15 @@ func defaultResetWakePane(rexSession, window, block, briefingPath string) error 
 	if strings.TrimSpace(briefingPath) != "" {
 		msg = fmt.Sprintf("Execute your Recovery Briefing at %s immediately and resume in-flight work.", briefingPath)
 	}
-	sendArgs := []string{"send", "-s", rexSession}
+	winArgs := []string{"-s", rexSession}
 	if strings.TrimSpace(window) != "" {
-		sendArgs = append(sendArgs, "-w", window)
+		winArgs = append(winArgs, "-w", window)
 	}
-	sendArgs = append(sendArgs, "-b", block, "--", msg)
-	if out, err := exec.CommandContext(ctx, "rex", sendArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rex %s failed: %w: %s", strings.Join(sendArgs, " "), err, strings.TrimSpace(string(out)))
+	winArgs = append(winArgs, "-b", block)
+	if err := rexRun(ctx, append(append([]string{"send"}, winArgs...), "--", msg)...); err != nil {
+		return err
 	}
-
-	keyArgs := []string{"send-key", "-s", rexSession}
-	if strings.TrimSpace(window) != "" {
-		keyArgs = append(keyArgs, "-w", window)
-	}
-	keyArgs = append(keyArgs, "-b", block, "enter")
-	if out, err := exec.CommandContext(ctx, "rex", keyArgs...).CombinedOutput(); err != nil {
-		return fmt.Errorf("rex %s failed: %w: %s", strings.Join(keyArgs, " "), err, strings.TrimSpace(string(out)))
-	}
-	return nil
+	return rexRun(ctx, append(append([]string{"send-key"}, winArgs...), "enter")...)
 }
 
 func defaultResetReapOrphans(ctx context.Context, workdir string, _ ledger.SnapshotState, getenv func(string) string) error {
@@ -733,6 +700,31 @@ func findBlockSpec(node *RexLayoutNode, label string) *RexBlockSpec {
 		}
 	}
 	return nil
+}
+
+func resolveSessionAndWindowTarget(stateDir, session, window string) (rexSession, targetWindow, resolvedSession string, metaMap map[string]SessionMeta) {
+	rexSession, targetWindow, resolvedSession = session, strings.TrimSpace(window), session
+	metaMap = ReadSessionMetaDir(stateDir)
+	if meta, ok := metaMap[session]; ok && strings.TrimSpace(meta.ParentSession) != "" {
+		rexSession = meta.ParentSession
+		if targetWindow == "" {
+			if wid := strings.TrimSpace(meta.WindowID); wid != "" {
+				targetWindow = wid
+			} else {
+				targetWindow = strings.TrimSpace(meta.WindowName)
+			}
+		}
+		return rexSession, targetWindow, resolvedSession, metaMap
+	}
+	if targetWindow != "" {
+		for _, cand := range metaMap {
+			if cand.ParentSession == session && ((cand.WindowID != "" && cand.WindowID == targetWindow) || (cand.WindowName != "" && cand.WindowName == targetWindow)) {
+				resolvedSession = cand.Session
+				break
+			}
+		}
+	}
+	return rexSession, targetWindow, resolvedSession, metaMap
 }
 
 func buildResetSpawnArgs(session, oldBlockID, label string, spec *RexBlockSpec) []string {

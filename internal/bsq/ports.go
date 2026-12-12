@@ -2,13 +2,15 @@ package bsq
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -195,17 +197,8 @@ func writePortLeasesFileAtomic(leasesPath string, leases []PortLease) error {
 	if leases == nil {
 		leases = []PortLease{}
 	}
-	sort.Slice(leases, func(i, j int) bool {
-		return leases[i].Slot < leases[j].Slot
-	})
-
-	payload, err := json.MarshalIndent(leases, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal port leases: %w", err)
-	}
-	payload = append(payload, '\n')
-
-	return WriteFileAtomic(leasesPath, payload, 0o600)
+	slices.SortFunc(leases, func(a, b PortLease) int { return cmp.Compare(a.Slot, b.Slot) })
+	return WriteJSONAtomic(leasesPath, leases, 0o600)
 }
 
 // AcquirePortLease acquires an exclusive flock on port-leases.lock, prunes stale
@@ -313,8 +306,7 @@ func AcquirePortLease(opts PortLeaseOptions) (PortLease, error) {
 	return acquired, nil
 }
 
-// ReleasePortLease removes the lease for the specified slot under flock.
-func ReleasePortLease(opts PortLeaseOptions, slot int) error {
+func releasePortLeasesWhere(opts PortLeaseOptions, drop func(PortLease) bool) error {
 	return withPortLeasesLock(opts.stateDir(), syscall.LOCK_EX, func(leasesPath string) error {
 		leases, err := readPortLeasesFile(leasesPath)
 		if err != nil {
@@ -322,13 +314,17 @@ func ReleasePortLease(opts PortLeaseOptions, slot int) error {
 		}
 		kept := make([]PortLease, 0, len(leases))
 		for _, l := range leases {
-			if l.Slot == slot {
-				continue
+			if !drop(l) {
+				kept = append(kept, l)
 			}
-			kept = append(kept, l)
 		}
 		return writePortLeasesFileAtomic(leasesPath, kept)
 	})
+}
+
+// ReleasePortLease removes the lease for the specified slot under flock.
+func ReleasePortLease(opts PortLeaseOptions, slot int) error {
+	return releasePortLeasesWhere(opts, func(l PortLease) bool { return l.Slot == slot })
 }
 
 // ReleasePortLeaseByWorktree removes any lease matching worktreePath under flock.
@@ -337,19 +333,8 @@ func ReleasePortLeaseByWorktree(opts PortLeaseOptions, worktreePath string) erro
 	if target == "" || target == "." {
 		return fmt.Errorf("worktree path must not be empty")
 	}
-	return withPortLeasesLock(opts.stateDir(), syscall.LOCK_EX, func(leasesPath string) error {
-		leases, err := readPortLeasesFile(leasesPath)
-		if err != nil {
-			return err
-		}
-		kept := make([]PortLease, 0, len(leases))
-		for _, l := range leases {
-			if l.WorktreePath != "" && filepath.Clean(l.WorktreePath) == target {
-				continue
-			}
-			kept = append(kept, l)
-		}
-		return writePortLeasesFileAtomic(leasesPath, kept)
+	return releasePortLeasesWhere(opts, func(l PortLease) bool {
+		return l.WorktreePath != "" && filepath.Clean(l.WorktreePath) == target
 	})
 }
 
@@ -423,14 +408,8 @@ func FormatClaudeEnvExports(envMap map[string]string) string {
 	if len(envMap) == 0 {
 		return ""
 	}
-	keys := make([]string, 0, len(envMap))
-	for k := range envMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
 	var b strings.Builder
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(envMap)) {
 		b.WriteString("export ")
 		b.WriteString(k)
 		b.WriteByte('=')
@@ -448,13 +427,8 @@ func WriteWorktreeEnvFile(worktreeRoot string, envMap map[string]string) (string
 		return "", fmt.Errorf("worktreeRoot must not be empty")
 	}
 	envPath := filepath.Join(root, envBSQFile)
-	content := FormatClaudeEnvExports(envMap)
-
-	if err := os.WriteFile(envPath, []byte(content), 0640); err != nil {
+	if err := WriteFileAtomic(envPath, []byte(FormatClaudeEnvExports(envMap)), 0o640); err != nil {
 		return "", fmt.Errorf("write %q: %w", envPath, err)
-	}
-	if err := os.Chmod(envPath, 0640); err != nil {
-		return "", fmt.Errorf("chmod %q: %w", envPath, err)
 	}
 	if err := EnsureGitInfoExcludeOptional(root, envBSQFile); err != nil {
 		return "", err

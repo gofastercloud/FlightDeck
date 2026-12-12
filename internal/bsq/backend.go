@@ -301,9 +301,7 @@ When ` + "`BSQ_YOLO=1`" + ` is active:
 - **Pass verbatim:** Include this YOLO directive verbatim in the ` + "`cto`" + ` brief.
 `
 
-// EnsureClaudeCosRules writes <home>/.claude/bsq-cos.md with the Claude
-// Code Agent Teams Chief of Staff operating rules.
-func EnsureClaudeCosRules(home string) (string, error) {
+func ensureClaudeRuleFile(home, filename, content string) (string, error) {
 	if home == "" {
 		return "", errors.New("empty home directory")
 	}
@@ -311,11 +309,17 @@ func EnsureClaudeCosRules(home string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	p := filepath.Join(dir, "bsq-cos.md")
-	if err := os.WriteFile(p, []byte(claudeCosRulesMarkdown), 0o644); err != nil {
+	p := filepath.Join(dir, filename)
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		return "", err
 	}
 	return p, nil
+}
+
+// EnsureClaudeCosRules writes <home>/.claude/bsq-cos.md with the Claude
+// Code Agent Teams Chief of Staff operating rules.
+func EnsureClaudeCosRules(home string) (string, error) {
+	return ensureClaudeRuleFile(home, "bsq-cos.md", claudeCosRulesMarkdown)
 }
 
 const claudePMRulesMarkdown = `# BorderSquirrel Pure Project Manager (PM) Operating Rules (Claude Code)
@@ -353,18 +357,7 @@ Every repository owns its own GitHub Issues and Milestones (surviving PM restart
 // EnsureClaudePMRules writes <home>/.claude/bsq-pm.md with the Claude
 // Code Pure PM operating rules.
 func EnsureClaudePMRules(home string) (string, error) {
-	if home == "" {
-		return "", errors.New("empty home directory")
-	}
-	dir := filepath.Join(home, ".claude")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, "bsq-pm.md")
-	if err := os.WriteFile(p, []byte(claudePMRulesMarkdown), 0o644); err != nil {
-		return "", err
-	}
-	return p, nil
+	return ensureClaudeRuleFile(home, "bsq-pm.md", claudePMRulesMarkdown)
 }
 
 // MergeClaudeSettings non-destructively merges FlightDeck's Agent Teams env
@@ -556,17 +549,20 @@ func InstallClaude(home, selfBin string, setupRexSkill func()) error {
 		return err
 	}
 
-	rexSkillSrc := filepath.Join(home, ".agents", "skills", "rex")
-	rexSkillDst := filepath.Join(claudeDir, "skills", "rex")
-	if _, err := os.Stat(filepath.Join(rexSkillSrc, "SKILL.md")); err != nil && setupRexSkill != nil {
+	bridgeRexSkill(home, filepath.Join(claudeDir, "skills", "rex"), setupRexSkill)
+	return nil
+}
+
+func bridgeRexSkill(home, dst string, setupRexSkill func()) {
+	src := filepath.Join(home, ".agents", "skills", "rex")
+	if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil && setupRexSkill != nil {
 		setupRexSkill()
 	}
-	if info, err := os.Stat(rexSkillSrc); err == nil && info.IsDir() {
-		if _, err := os.Lstat(rexSkillDst); os.IsNotExist(err) {
-			_ = os.Symlink(rexSkillSrc, rexSkillDst)
+	if info, err := os.Stat(src); err == nil && info.IsDir() {
+		if _, err := os.Lstat(dst); os.IsNotExist(err) {
+			_ = os.Symlink(src, dst)
 		}
 	}
-	return nil
 }
 
 // BuildUpOrchestratorArgs builds the `rex new ...` argument slice for launching
@@ -622,13 +618,7 @@ func BuildUpOrchestratorArgsWithEnv(session, absDir string, backend Backend, cos
 	}
 	if backend == BackendClaude {
 		args = append(args, "--env", "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
-		args = append(args, "--")
-		args = append(args, BuildClaudeLaunchArgsWithYOLO(cosModel, cosRulesPath, yolo)...)
-		return args
 	}
-	args = append(args, "--", "agy", "--model", cosModel)
-	if yolo {
-		args = append(args, "--dangerously-skip-permissions")
-	}
-	return args
+	args = append(args, "--")
+	return append(args, buildOrchestratorCmd(backend, false, cosModel, cosRulesPath, yolo)...)
 }

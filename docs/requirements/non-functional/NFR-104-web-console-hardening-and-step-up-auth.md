@@ -22,7 +22,7 @@ evidence:
   - "internal/web/webauthn.go:424-538"
   - "internal/web/approvals.go:421-498"
   - "internal/web/auth.go:89-132"
-  - "internal/bsq/doctor.go:1085-1142"
+  - "internal/bsq/doctor.go:767-809"
 ---
 
 # NFR-104: Web Console HTTP Hardening, WebAuthn Step-Up, and Funnel Exposure Guard
@@ -33,7 +33,7 @@ The BorderSquirrel Web Console and PWA MUST enforce defence-in-depth across netw
 
 1. **Browser and host hardening:** All requests MUST pass `HardeningMiddleware` (`internal/web/middleware.go:187-223`) enforcing `Host`/`Origin` allowlists, `application/json` on mutating endpoints, `Content-Security-Policy: default-src 'self'`, and `X-Frame-Options: DENY`.
 2. **Replay-resistant step-up:** High-risk approvals requiring WebAuthn MUST consume a single-use nonce before cryptographic validation, bind the challenge to `(nonce, approvalID, action, headSHA)`, verify P-256 signatures, and reject `sign_count` regressions (`internal/web/webauthn.go:424-538`).
-3. **Approval freshness and ingress safety:** Approval resolution MUST re-verify live Rex `StateSeq` and `HeadSHA` (`internal/web/approvals.go:421-498`), identity headers (`X-BSQ-Principal`, `Tailscale-User-Login`) MUST only be trusted behind loopback-bound ingress (`internal/web/auth.go:89-132`), and `bsq doctor` MUST emit a hard failure if a public Tailscale Funnel exposes an unauthenticated web port (`internal/bsq/doctor.go:1085-1142`).
+3. **Approval freshness and ingress safety:** Approval resolution MUST re-verify live Rex `StateSeq` and `HeadSHA` (`internal/web/approvals.go:421-498`), identity headers (`X-BSQ-Principal`, `Tailscale-User-Login`) MUST only be trusted behind loopback-bound ingress (`internal/web/auth.go:89-132`), and `bsq doctor` MUST emit a hard failure if a public Tailscale Funnel exposes an unauthenticated web port (`internal/bsq/doctor.go:767-809`).
 
 ## Verification Criteria
 

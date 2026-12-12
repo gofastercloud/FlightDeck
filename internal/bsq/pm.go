@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -77,120 +76,36 @@ func BuildPMSessionCreateRequest(opts UpOptions, session, absDir, selfBin, cosMo
 		"BSQ_ROLE":      "pm",
 		"BSQ_COS_MODEL": cosModel,
 	}
-	if opts.Project != "" {
-		orchEnv["BSQ_PROJECT"] = opts.Project
-	}
-	if opts.BlinktAddr != "" {
-		orchEnv["BLINKT_ADDR"] = opts.BlinktAddr
-	}
+	setNonEmpty(orchEnv, "BSQ_PROJECT", opts.Project)
+	setNonEmpty(orchEnv, "BLINKT_ADDR", opts.BlinktAddr)
 	if opts.YOLO {
 		orchEnv["BSQ_YOLO"] = "1"
 	}
 
-	var orchCmd []string
-	if backend == BackendClaude {
-		orchCmd = BuildClaudePMLaunchArgs(cosModel, pmRulesPath, opts.YOLO)
-	} else {
-		orchCmd = []string{"agy", "--model", cosModel}
-		if opts.YOLO {
-			orchCmd = append(orchCmd, "--dangerously-skip-permissions")
-		}
-	}
-
+	orchCmd := buildOrchestratorCmd(backend, true, cosModel, pmRulesPath, opts.YOLO)
 	fleetCmd := []string{selfBin, "fleet", "dash", "--project", opts.Project}
-	fleetEnv := map[string]string{
-		"BSQ_PROJECT": opts.Project,
-		"BSQ_ROLE":    "pm",
-		"BSQ_BACKEND": string(backend),
-	}
+	prsCmd := appendRepoFlags([]string{selfBin, "prs", "--project", opts.Project}, opts.Repos)
+	issuesCmd := appendRepoFlags([]string{selfBin, "issues", "--project", opts.Project, "--all-repos"}, opts.Repos)
 
-	prsCmd := []string{selfBin, "prs", "--project", opts.Project}
-	for _, repo := range opts.Repos {
-		if repo != "" {
-			prsCmd = append(prsCmd, "--repo", repo)
+	paneEnv := func(extra ...string) map[string]string {
+		m := map[string]string{"BSQ_PROJECT": opts.Project, "BSQ_ROLE": "pm"}
+		if opts.YOLO {
+			m["BSQ_YOLO"] = "1"
 		}
-	}
-	prsEnv := map[string]string{
-		"BSQ_PROJECT": opts.Project,
-		"BSQ_ROLE":    "pm",
-	}
-
-	issuesCmd := []string{selfBin, "issues", "--project", opts.Project, "--all-repos"}
-	for _, repo := range opts.Repos {
-		if repo != "" {
-			issuesCmd = append(issuesCmd, "--repo", repo)
+		for i := 0; i+1 < len(extra); i += 2 {
+			m[extra[i]] = extra[i+1]
 		}
-	}
-	issuesEnv := map[string]string{
-		"BSQ_PROJECT": opts.Project,
-		"BSQ_ROLE":    "pm",
-	}
-	if opts.YOLO {
-		fleetEnv["BSQ_YOLO"] = "1"
-		prsEnv["BSQ_YOLO"] = "1"
-		issuesEnv["BSQ_YOLO"] = "1"
+		return m
 	}
 
-	layoutSpec := DefaultPMLayout()
-	if opts.Layout != nil {
-		layoutSpec = *opts.Layout
-	} else if cfg, err := LoadLayoutConfig(absDir, opts.HomeDir, opts.Getenv); err == nil {
-		layoutSpec = cfg.PM
-	}
-
+	layoutSpec := resolveLayoutSpec(opts.Layout, absDir, opts.HomeDir, opts.Getenv, DefaultPMLayout(), func(c ResolvedLayoutConfig) LayoutNode { return c.PM })
 	blocks := map[string]RexBlockSpec{
-		"orchestrator": {
-			Flavor: rexTerminalFlavor,
-			Label:  "orchestrator",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: orchCmd,
-				Env:     orchEnv,
-			},
-		},
-		"fleet": {
-			Flavor: rexTerminalFlavor,
-			Label:  "fleet",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: fleetCmd,
-				Env:     fleetEnv,
-			},
-		},
-		"prs": {
-			Flavor: rexTerminalFlavor,
-			Label:  "prs",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: prsCmd,
-				Env:     prsEnv,
-			},
-		},
-		"issues": {
-			Flavor: rexTerminalFlavor,
-			Label:  "issues",
-			Options: RexTerminalOptions{
-				Cwd:     absDir,
-				Command: issuesCmd,
-				Env:     issuesEnv,
-			},
-		},
+		"orchestrator": terminalBlock("orchestrator", absDir, orchCmd, orchEnv),
+		"fleet":        terminalBlock("fleet", absDir, fleetCmd, paneEnv("BSQ_BACKEND", string(backend))),
+		"prs":          terminalBlock("prs", absDir, prsCmd, paneEnv()),
+		"issues":       terminalBlock("issues", absDir, issuesCmd, paneEnv()),
 	}
-
-	rexLayout, err := BuildRexLayout(layoutSpec, blocks)
-	if err != nil {
-		rexLayout, _ = BuildRexLayout(DefaultPMLayout(), blocks)
-	}
-
-	return RexSessionCreateRequest{
-		Label: session,
-		InitialWindows: []RexInitialWindow{
-			{
-				WindowLabel: session,
-				Layout:      rexLayout,
-			},
-		},
-	}
+	return buildRexSessionCreateRequest(session, layoutSpec, DefaultPMLayout(), blocks)
 }
 
 const pmRulesMarkdown = `---
@@ -232,18 +147,7 @@ Every repository owns its own GitHub Issues and Milestones (surviving PM restart
 // EnsurePMRules writes ~/.gemini/config/rules/bsq-pm.md so Pure PM
 // rules load globally for Antigravity PM sessions.
 func EnsurePMRules(home string) (string, error) {
-	if home == "" {
-		return "", errors.New("empty home directory")
-	}
-	dir := filepath.Join(home, ".gemini", "config", "rules")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, "bsq-pm.md")
-	if err := os.WriteFile(p, []byte(pmRulesMarkdown), 0o644); err != nil {
-		return "", err
-	}
-	return p, nil
+	return ensureGeminiRuleFile(home, "bsq-pm.md", pmRulesMarkdown)
 }
 
 // RepoVisibilityFetcher resolves whether a GitHub repository (owner/repo) is private.
@@ -311,19 +215,7 @@ func CheckMixedRepoVisibility(ctx context.Context, repos []string, fetcher RepoV
 	if fetcher == nil {
 		fetcher = DefaultRepoVisibilityFetcher(".")
 	}
-	seen := make(map[string]struct{}, len(repos))
-	unique := make([]string, 0, len(repos))
-	for _, r := range repos {
-		r = strings.TrimSpace(r)
-		if r == "" {
-			continue
-		}
-		if _, ok := seen[r]; ok {
-			continue
-		}
-		seen[r] = struct{}{}
-		unique = append(unique, r)
-	}
+	unique := deduplicateRepoList(repos)
 	sort.Strings(unique)
 
 	var report MixedVisibilityReport

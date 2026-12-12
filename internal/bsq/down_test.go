@@ -21,6 +21,7 @@ func mustView(t *testing.T, raw string) rexViewResponse {
 }
 
 func TestRunDown_MutuallyExclusiveProjectAndSession(t *testing.T) {
+	t.Parallel()
 	_, err := RunDown(DownOptions{
 		Project: "alpha",
 		Session: "BS-alpha",
@@ -31,6 +32,7 @@ func TestRunDown_MutuallyExclusiveProjectAndSession(t *testing.T) {
 }
 
 func TestRunDown_ProjectTargetsPMAndStandaloneOnly(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 	brainDir := filepath.Join(base, "brain")
@@ -111,6 +113,7 @@ func TestRunDown_ProjectTargetsPMAndStandaloneOnly(t *testing.T) {
 }
 
 func TestRunDown_SessionTargetsMemberTabWithoutKillingPM(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 	brainDir := filepath.Join(base, "brain")
@@ -177,6 +180,7 @@ func TestRunDown_SessionTargetsMemberTabWithoutKillingPM(t *testing.T) {
 }
 
 func TestRunDown_DefaultSessionResolution(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 
@@ -221,6 +225,7 @@ func TestRunDown_DefaultSessionResolution(t *testing.T) {
 }
 
 func TestRunDown_ActiveWorkerGuardAndForce(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 	brainDir := filepath.Join(base, "brain")
@@ -335,6 +340,7 @@ func TestRunDown_ActiveWorkerGuardAndForce(t *testing.T) {
 }
 
 func TestRunDown_LeaseReapAndTransientStateCleanupPreservesPersistentFiles(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 	snippetsDir := filepath.Join(base, "snippets")
@@ -485,6 +491,7 @@ func TestRunDown_LeaseReapAndTransientStateCleanupPreservesPersistentFiles(t *te
 }
 
 func TestRunDown_PermissionErrorPropagates(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 
@@ -530,6 +537,7 @@ func TestRunDown_PermissionErrorPropagates(t *testing.T) {
 }
 
 func TestRunDown_RejectsPathTraversalSession(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	stateDir := filepath.Join(base, "sessions")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {

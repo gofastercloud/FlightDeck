@@ -8,6 +8,7 @@ import (
 )
 
 func TestDefaultLayoutsValidate(t *testing.T) {
+	t.Parallel()
 	if err := ValidateLayout(DefaultCoSLayout(), RequiredCoSPanes); err != nil {
 		t.Fatalf("DefaultCoSLayout() failed validation: %v", err)
 	}
@@ -17,6 +18,7 @@ func TestDefaultLayoutsValidate(t *testing.T) {
 }
 
 func TestLoadLayoutConfig_ZeroConfigDefaults(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	home := t.TempDir()
 
@@ -33,6 +35,7 @@ func TestLoadLayoutConfig_ZeroConfigDefaults(t *testing.T) {
 }
 
 func TestLoadLayoutConfig_PrecedenceAndPartialOverrides(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	home := t.TempDir()
 	xdg := filepath.Join(home, "xdg-cfg")
@@ -159,6 +162,7 @@ func TestLoadLayoutConfig_PrecedenceAndPartialOverrides(t *testing.T) {
 }
 
 func TestValidateLayout_Errors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		node LayoutNode
@@ -268,6 +272,7 @@ func TestValidateLayout_Errors(t *testing.T) {
 }
 
 func TestLoadLayoutConfig_MalformedJSONAndRunUpFailFast(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	layoutPath := filepath.Join(workdir, ".bsq", "layout.json")
 	if err := os.MkdirAll(filepath.Dir(layoutPath), 0o755); err != nil {
@@ -293,6 +298,7 @@ func TestLoadLayoutConfig_MalformedJSONAndRunUpFailFast(t *testing.T) {
 }
 
 func TestBuildSessionCreateRequest_CustomLayoutOverride(t *testing.T) {
+	t.Parallel()
 	workdir := t.TempDir()
 	layoutPath := filepath.Join(workdir, ".bsq", "layout.json")
 	if err := os.MkdirAll(filepath.Dir(layoutPath), 0o755); err != nil {

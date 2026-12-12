@@ -36,27 +36,20 @@ type CheckResult struct {
 
 // DoctorOptions configures dependencies and paths for RunDoctor.
 type DoctorOptions struct {
-	Home                  string
-	XDGConfigHome         string
-	Workdir               string
-	StateDir              string
-	Backend               Backend
-	BlinktAddr            string
-	WebListenAddr         string
-	WebAuthEnabled        bool
-	RemoteHost            string
-	Acorn                 string
-	OrgPackDir            string
-	Project               string
-	DetectProjectRepos    func(project string, explicit []string, opts FleetOptions) []string
-	RepoVisibilityFetcher RepoVisibilityFetcher
-	RemoteRunner          RemoteDoctorRunner
-	Getenv                func(string) string
-	LookPath              func(string) (string, error)
-	RunCmd                func(name string, args ...string) ([]byte, error)
-	ProbeHTTP             func(addr string) bool
-	CheckExecutable       func(binPath string) error
-	RunPreToolUseDryRun   func(binPath string, backend Backend) ([]byte, error)
+	Home, XDGConfigHome, Workdir, StateDir string
+	Backend                                Backend
+	BlinktAddr, WebListenAddr              string
+	WebAuthEnabled                         bool
+	RemoteHost, Acorn, OrgPackDir, Project string
+	DetectProjectRepos                     func(project string, explicit []string, opts FleetOptions) []string
+	RepoVisibilityFetcher                  RepoVisibilityFetcher
+	RemoteRunner                           RemoteDoctorRunner
+	Getenv                                 func(string) string
+	LookPath                               func(string) (string, error)
+	RunCmd                                 func(name string, args ...string) ([]byte, error)
+	ProbeHTTP                              func(addr string) bool
+	CheckExecutable                        func(binPath string) error
+	RunPreToolUseDryRun                    func(binPath string, backend Backend) ([]byte, error)
 }
 
 // RemoteDoctorOptions configures `flightdeck doctor --remote <host>`.
@@ -75,24 +68,10 @@ type RemoteDoctorRunner interface {
 
 // RemoteHostProbe captures the remote host's Rex, toolchain, resource, and clock telemetry.
 type RemoteHostProbe struct {
-	RexVersion     string
-	RexAPIRecv     int
-	OS             string
-	Arch           string
-	NProc          int
-	MemAvailMiB    int
-	GitVersion     string
-	GoVersion      string
-	GHVersion      string
-	GHAuthed       bool
-	AgentBin       string
-	FlightDeckBin  string
-	RemoteUnixNano int64
-	LocalUnixNano  int64
-	RaceSupported  bool
-	RaceProbeError string
-	MaxOpenFiles   int
-	FSAvailable    bool
+	RexVersion, OS, Arch, GitVersion, GoVersion, GHVersion, AgentBin, FlightDeckBin, RaceProbeError string
+	RexAPIRecv, NProc, MemAvailMiB, MaxOpenFiles                                                    int
+	RemoteUnixNano, LocalUnixNano                                                                   int64
+	GHAuthed, RaceSupported, FSAvailable                                                            bool
 }
 
 const (
@@ -101,6 +80,7 @@ const (
 	minGitMinorVersion      = 38
 	minRemoteMemAvailMiB    = 1024
 	minRemoteOpenFiles      = 4096
+	defaultWebPort          = "19501"
 )
 
 var (
@@ -109,29 +89,34 @@ var (
 	gitVersionRE     = regexp.MustCompile(`(\d+)\.(\d+)`)
 )
 
+func passOr(name string, ok bool, failStatus CheckStatus, passDetail, failDetail string) CheckResult {
+	if ok {
+		return CheckResult{Name: name, Status: CheckPass, Detail: passDetail}
+	}
+	return CheckResult{Name: name, Status: failStatus, Detail: failDetail}
+}
+
+func defaultRunCmd(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).CombinedOutput()
+}
+
 // RunDoctor executes the FlightDeck environment health checks in order.
 // When RemoteHost is set, it delegates to RunRemoteDoctor.
 func RunDoctor(opts DoctorOptions) []CheckResult {
 	if strings.TrimSpace(opts.RemoteHost) != "" {
-		return RunRemoteDoctor(RemoteDoctorOptions{
-			Host:    opts.RemoteHost,
-			Backend: opts.Backend,
-			Runner:  opts.RemoteRunner,
-		})
+		return RunRemoteDoctor(RemoteDoctorOptions{Host: opts.RemoteHost, Backend: opts.Backend, Runner: opts.RemoteRunner})
 	}
-
 	backend, err := ResolveBackend(string(opts.Backend))
 	if err != nil {
 		return []CheckResult{{Name: "backend", Status: CheckFail, Detail: err.Error()}}
 	}
 
 	getenv := resolveGetenv(opts.Getenv)
-	home := opts.Home
-	xdgConfigHome := opts.XDGConfigHome
+	home, xdg := opts.Home, opts.XDGConfigHome
 	if home == "" {
 		home, _ = os.UserHomeDir()
-		if xdgConfigHome == "" {
-			xdgConfigHome = getenv("XDG_CONFIG_HOME")
+		if xdg == "" {
+			xdg = getenv("XDG_CONFIG_HOME")
 		}
 	}
 	workdir := strings.TrimSpace(opts.Workdir)
@@ -152,15 +137,11 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	}
 	runCmd := opts.RunCmd
 	if runCmd == nil {
-		runCmd = func(name string, args ...string) ([]byte, error) {
-			return exec.Command(name, args...).CombinedOutput()
-		}
+		runCmd = defaultRunCmd
 	}
 	probeHTTP := opts.ProbeHTTP
 	if probeHTTP == nil {
-		probeHTTP = func(addr string) bool {
-			return dash.NewBlinktClient(addr, "doctor").Probe()
-		}
+		probeHTTP = func(addr string) bool { return dash.NewBlinktClient(addr, "doctor").Probe() }
 	}
 	checkExec := opts.CheckExecutable
 	if checkExec == nil {
@@ -170,58 +151,50 @@ func RunDoctor(opts DoctorOptions) []CheckResult {
 	if runDryRun == nil {
 		runDryRun = defaultRunPreToolUseDryRun
 	}
+	webPort := webPortFromAddr(ResolveStringConfig(opts.WebListenAddr, workdir, EnvWebListenAddr, DefaultWebListenAddr, getenv))
 
-	webAddr := ResolveStringConfig(opts.WebListenAddr, workdir, EnvWebListenAddr, DefaultWebListenAddr, getenv)
-	webPort := webPortFromAddr(webAddr)
-
+	results := []CheckResult{checkBinary("rex", lookPath)}
 	if backend == BackendClaude {
-		results := make([]CheckResult, 0, 15)
-		results = append(results, checkBinary("rex", lookPath))
 		results = append(results, checkBinary("claude", lookPath))
-		results = append(results, checkClaudeAgentTeamsDoctor(lookPath, runCmd))
-		ghAppRes := checkGHApp(home, xdgConfigHome, getenv)
-		ghAppHealthy := ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")
-		results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy))
-		results = append(results, ghAppRes)
-		settingsRes, hookBin := checkClaudeSettingsJSON(home, checkExec)
-		results = append(results, settingsRes)
-		results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
-		results = append(results, checkClaudeCosRules(home))
-		results = append(results, checkClaudeRexSkill(home))
-		results = append(results, checkRexLuaModule(home, xdgConfigHome))
-		results = append(results, checkGrantKey(workdir, getenv))
-		results = append(results, checkGitHooks(workdir, runCmd))
-		results = append(results, checkPortLeases(opts.StateDir, getenv))
-		results = append(results, checkBlinkt(blinktAddr, probeHTTP))
-		results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
-		results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
-		results = append(results, checkRepoEnvFile(workdir)...)
-		results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
-		return results
+		if err := CheckClaudeAgentTeams(lookPath, runCmd); err != nil {
+			results = append(results, CheckResult{Name: "claude teams", Status: CheckFail, Detail: err.Error()})
+		} else {
+			results = append(results, CheckResult{Name: "claude teams", Status: CheckPass, Detail: "--teammate-mode supported"})
+		}
+	} else {
+		results = append(results, checkBinary("agy", lookPath))
 	}
 
-	results := make([]CheckResult, 0, 14)
-	results = append(results, checkBinary("rex", lookPath))
-	results = append(results, checkBinary("agy", lookPath))
-	ghAppRes := checkGHApp(home, xdgConfigHome, getenv)
+	ghAppRes := checkGHApp(home, xdg, getenv)
 	ghAppHealthy := ghAppRes.Status == CheckPass && strings.HasPrefix(ghAppRes.Detail, "configured ")
-	results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy))
-	results = append(results, ghAppRes)
-	hooksRes, hookBin := checkHooksJSON(home, checkExec)
-	results = append(results, hooksRes)
-	results = append(results, checkPreToolUseDryRun(hookBin, backend, runDryRun))
-	results = append(results, checkCosRules(home))
-	results = append(results, checkRexSkill(home))
-	results = append(results, checkRexLuaModule(home, xdgConfigHome))
-	results = append(results, checkGrantKey(workdir, getenv))
-	results = append(results, checkGitHooks(workdir, runCmd))
-	results = append(results, checkPortLeases(opts.StateDir, getenv))
-	results = append(results, checkBlinkt(blinktAddr, probeHTTP))
-	results = append(results, CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd))
-	results = append(results, checkAcorn(opts, workdir, home, xdgConfigHome, getenv, lookPath)...)
+	results = append(results, checkGHAuth(lookPath, runCmd, ghAppHealthy), ghAppRes)
+
+	var cfgRes CheckResult
+	var hookBin, rulesPath, skillPath string
+	if backend == BackendClaude {
+		cfgRes, hookBin = checkClaudeSettingsJSON(home, checkExec)
+		rulesPath = filepath.Join(home, ".claude", "bsq-cos.md")
+		skillPath = filepath.Join(home, ".claude", "skills", "rex")
+	} else {
+		cfgRes, hookBin = checkHooksJSON(home, checkExec)
+		rulesPath = filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md")
+		skillPath = filepath.Join(home, ".gemini", "config", "skills", "rex")
+	}
+	results = append(results,
+		cfgRes,
+		checkPreToolUseDryRun(hookBin, backend, runDryRun),
+		checkCosRulesAt(rulesPath),
+		checkRexSkillAt(skillPath),
+		checkRexLuaModule(home, xdg),
+		checkGrantKey(workdir, getenv),
+		checkGitHooks(workdir, runCmd),
+		checkPortLeases(opts.StateDir, getenv),
+		checkBlinkt(blinktAddr, probeHTTP),
+		CheckTailscaleFunnel(webPort, opts.WebAuthEnabled, lookPath, runCmd),
+	)
+	results = append(results, checkAcorn(opts, workdir, home, xdg, getenv, lookPath)...)
 	results = append(results, checkRepoEnvFile(workdir)...)
-	results = append(results, checkProjectVisibility(opts, workdir, getenv)...)
-	return results
+	return append(results, checkProjectVisibility(opts, workdir, getenv)...)
 }
 
 // RunRemoteDoctor executes the 10-point RFC-001 remote host pre-flight checks.
@@ -234,152 +207,76 @@ func RunRemoteDoctor(opts RemoteDoctorOptions) []CheckResult {
 	if err != nil {
 		return []CheckResult{{Name: "rex-reachability", Status: CheckFail, Detail: err.Error()}}
 	}
-
-	var explicitTimeout *time.Duration
+	var expTimeout, expTol *time.Duration
 	if opts.RexTimeout > 0 {
-		t := opts.RexTimeout
-		explicitTimeout = &t
+		expTimeout = &opts.RexTimeout
 	}
-	timeout := ResolveDurationConfig(explicitTimeout, "", EnvRexTimeout, DefaultRexTimeout, false, os.Getenv)
-
-	var explicitTol *time.Duration
 	if opts.ClockSkewTolerance > 0 {
-		t := opts.ClockSkewTolerance
-		explicitTol = &t
+		expTol = &opts.ClockSkewTolerance
 	}
-	skewTol := ResolveDurationConfig(explicitTol, "", EnvClockSkewTolerance, DefaultClockSkewTolerance, true, os.Getenv)
+	timeout := ResolveDurationConfig(expTimeout, "", EnvRexTimeout, DefaultRexTimeout, false, os.Getenv)
+	skewTol := ResolveDurationConfig(expTol, "", EnvClockSkewTolerance, DefaultClockSkewTolerance, true, os.Getenv)
 
 	runner := opts.Runner
 	if runner == nil {
-		runner = newRexRemoteDoctorRunner(backend, timeout)
+		cfg := ResolveRexRemoteConfig("", RexRemoteConfig{Timeout: timeout}, os.Getenv)
+		runner = &rexRemoteDoctorRunner{backend: backend, client: NewRexRemoteClient(RexRemoteOptions{Config: cfg})}
 	}
-
 	probe, err := runner.ProbeHost(host, timeout)
 	if err != nil {
 		return []CheckResult{{Name: "rex-reachability", Status: CheckFail, Detail: err.Error()}}
 	}
 
-	results := make([]CheckResult, 0, 10)
-	results = append(results, CheckResult{Name: "rex-reachability", Status: CheckPass, Detail: host})
+	apiDetail := fmt.Sprintf("api %d", probe.RexAPIRecv)
+	if probe.RexVersion != "" {
+		apiDetail = fmt.Sprintf("api %d (%s)", probe.RexAPIRecv, probe.RexVersion)
+	}
+	ghDetail := "authenticated"
+	if strings.TrimSpace(probe.GHVersion) != "" {
+		ghDetail = fmt.Sprintf("authenticated (%s)", probe.GHVersion)
+	}
+	maj, minV, gitOK := parseGitVersion(probe.GitVersion)
+	gitPass := gitOK && (maj > minGitMajorVersion || (maj == minGitMajorVersion && minV >= minGitMinorVersion))
 
-	// 2. rex-api-version
-	if probe.RexAPIRecv >= minRemoteRexAPIRevision {
-		detail := fmt.Sprintf("api %d", probe.RexAPIRecv)
-		if probe.RexVersion != "" {
-			detail = fmt.Sprintf("api %d (%s)", probe.RexAPIRecv, probe.RexVersion)
+	goRes := CheckResult{Name: "go-race", Status: CheckFail, Detail: "go missing on remote host"}
+	if strings.TrimSpace(probe.GoVersion) != "" {
+		if probe.RaceSupported {
+			goRes = CheckResult{Name: "go-race", Status: CheckPass, Detail: probe.GoVersion}
+		} else {
+			d := fmt.Sprintf("%s: -race unsupported (e.g. VMA=39 ARM64); CI covers -race", probe.GoVersion)
+			if strings.TrimSpace(probe.RaceProbeError) != "" {
+				d = fmt.Sprintf("%s: -race probe failed (%s); CI covers -race", probe.GoVersion, probe.RaceProbeError)
+			}
+			goRes = CheckResult{Name: "go-race", Status: CheckWarn, Detail: d}
 		}
-		results = append(results, CheckResult{Name: "rex-api-version", Status: CheckPass, Detail: detail})
-	} else {
-		results = append(results, CheckResult{
-			Name:   "rex-api-version",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("incompatible api revision %d (require >= %d)", probe.RexAPIRecv, minRemoteRexAPIRevision),
-		})
 	}
 
-	// 3. rex-fs-block
-	if probe.FSAvailable {
-		results = append(results, CheckResult{Name: "rex-fs-block", Status: CheckPass, Detail: "fs block active"})
-	} else {
-		results = append(results, CheckResult{Name: "rex-fs-block", Status: CheckFail, Detail: "--no-fs active or fs block unavailable"})
-	}
-
-	// 4. bsq-remote
-	if strings.TrimSpace(probe.FlightDeckBin) == "" {
-		results = append(results, CheckResult{Name: "bsq-remote", Status: CheckFail, Detail: "bsq binary missing on remote host"})
-	} else {
-		results = append(results, CheckResult{Name: "bsq-remote", Status: CheckPass, Detail: probe.FlightDeckBin})
-	}
-
-	// 5. agent-backend
-	if strings.TrimSpace(probe.AgentBin) == "" {
-		results = append(results, CheckResult{
-			Name:   "agent-backend",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("%s binary missing on remote host", backend),
-		})
-	} else {
-		results = append(results, CheckResult{Name: "agent-backend", Status: CheckPass, Detail: probe.AgentBin})
-	}
-
-	// 6. git-merge-tree
-	if maj, min, ok := parseGitVersion(probe.GitVersion); ok && (maj > minGitMajorVersion || (maj == minGitMajorVersion && min >= minGitMinorVersion)) {
-		results = append(results, CheckResult{Name: "git-merge-tree", Status: CheckPass, Detail: probe.GitVersion})
-	} else {
-		results = append(results, CheckResult{
-			Name:   "git-merge-tree",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("git >= %d.%d required (got %q)", minGitMajorVersion, minGitMinorVersion, probe.GitVersion),
-		})
-	}
-
-	// 7. gh-auth
-	if probe.GHAuthed {
-		detail := "authenticated"
-		if strings.TrimSpace(probe.GHVersion) != "" {
-			detail = fmt.Sprintf("authenticated (%s)", probe.GHVersion)
-		}
-		results = append(results, CheckResult{Name: "gh-auth", Status: CheckPass, Detail: detail})
-	} else {
-		results = append(results, CheckResult{Name: "gh-auth", Status: CheckWarn, Detail: "gh missing or unauthenticated"})
-	}
-
-	// 8. go-race
-	if strings.TrimSpace(probe.GoVersion) == "" {
-		results = append(results, CheckResult{Name: "go-race", Status: CheckFail, Detail: "go missing on remote host"})
-	} else if probe.RaceSupported {
-		results = append(results, CheckResult{Name: "go-race", Status: CheckPass, Detail: probe.GoVersion})
-	} else {
-		detail := fmt.Sprintf("%s: -race unsupported (e.g. VMA=39 ARM64); CI covers -race", probe.GoVersion)
-		if strings.TrimSpace(probe.RaceProbeError) != "" {
-			detail = fmt.Sprintf("%s: -race probe failed (%s); CI covers -race", probe.GoVersion, probe.RaceProbeError)
-		}
-		results = append(results, CheckResult{
-			Name:   "go-race",
-			Status: CheckWarn,
-			Detail: detail,
-		})
-	}
-
-	// 9. clock-skew
-	if probe.RemoteUnixNano == 0 || probe.LocalUnixNano == 0 {
-		results = append(results, CheckResult{Name: "clock-skew", Status: CheckWarn, Detail: "clock timestamp unavailable"})
-	} else {
+	clockRes := CheckResult{Name: "clock-skew", Status: CheckWarn, Detail: "clock timestamp unavailable"}
+	if probe.RemoteUnixNano != 0 && probe.LocalUnixNano != 0 {
 		offset := time.Duration(probe.RemoteUnixNano - probe.LocalUnixNano)
 		if offset < 0 {
 			offset = -offset
 		}
-		if offset <= skewTol {
-			results = append(results, CheckResult{
-				Name:   "clock-skew",
-				Status: CheckPass,
-				Detail: fmt.Sprintf("offset %s (tolerance %s)", offset.Round(time.Millisecond), skewTol),
-			})
-		} else {
-			results = append(results, CheckResult{
-				Name:   "clock-skew",
-				Status: CheckWarn,
-				Detail: fmt.Sprintf("offset %s exceeds tolerance %s", offset.Round(time.Millisecond), skewTol),
-			})
-		}
+		clockRes = passOr("clock-skew", offset <= skewTol, CheckWarn,
+			fmt.Sprintf("offset %s (tolerance %s)", offset.Round(time.Millisecond), skewTol),
+			fmt.Sprintf("offset %s exceeds tolerance %s", offset.Round(time.Millisecond), skewTol))
 	}
 
-	// 10. host-headroom
-	if probe.MemAvailMiB >= minRemoteMemAvailMiB && probe.MaxOpenFiles >= minRemoteOpenFiles {
-		results = append(results, CheckResult{
-			Name:   "host-headroom",
-			Status: CheckPass,
-			Detail: fmt.Sprintf("mem=%dMiB, nofile=%d, nproc=%d", probe.MemAvailMiB, probe.MaxOpenFiles, probe.NProc),
-		})
-	} else {
-		results = append(results, CheckResult{
-			Name:   "host-headroom",
-			Status: CheckWarn,
-			Detail: fmt.Sprintf("tight resources (mem=%dMiB, nofile=%d): recommend lowering max_parallel_builders", probe.MemAvailMiB, probe.MaxOpenFiles),
-		})
+	return []CheckResult{
+		{Name: "rex-reachability", Status: CheckPass, Detail: host},
+		passOr("rex-api-version", probe.RexAPIRecv >= minRemoteRexAPIRevision, CheckFail,
+			apiDetail, fmt.Sprintf("incompatible api revision %d (require >= %d)", probe.RexAPIRecv, minRemoteRexAPIRevision)),
+		passOr("rex-fs-block", probe.FSAvailable, CheckFail, "fs block active", "--no-fs active or fs block unavailable"),
+		passOr("bsq-remote", strings.TrimSpace(probe.FlightDeckBin) != "", CheckFail, probe.FlightDeckBin, "bsq binary missing on remote host"),
+		passOr("agent-backend", strings.TrimSpace(probe.AgentBin) != "", CheckFail, probe.AgentBin, fmt.Sprintf("%s binary missing on remote host", backend)),
+		passOr("git-merge-tree", gitPass, CheckFail, probe.GitVersion, fmt.Sprintf("git >= %d.%d required (got %q)", minGitMajorVersion, minGitMinorVersion, probe.GitVersion)),
+		passOr("gh-auth", probe.GHAuthed, CheckWarn, ghDetail, "gh missing or unauthenticated"),
+		goRes,
+		clockRes,
+		passOr("host-headroom", probe.MemAvailMiB >= minRemoteMemAvailMiB && probe.MaxOpenFiles >= minRemoteOpenFiles, CheckWarn,
+			fmt.Sprintf("mem=%dMiB, nofile=%d, nproc=%d", probe.MemAvailMiB, probe.MaxOpenFiles, probe.NProc),
+			fmt.Sprintf("tight resources (mem=%dMiB, nofile=%d): recommend lowering max_parallel_builders", probe.MemAvailMiB, probe.MaxOpenFiles)),
 	}
-
-	return results
 }
 
 func parseGitVersion(raw string) (int, int, bool) {
@@ -387,12 +284,9 @@ func parseGitVersion(raw string) (int, int, bool) {
 	if len(m) != 3 {
 		return 0, 0, false
 	}
-	maj, err1 := strconv.Atoi(m[1])
-	min, err2 := strconv.Atoi(m[2])
-	if err1 != nil || err2 != nil {
-		return 0, 0, false
-	}
-	return maj, min, true
+	maj, e1 := strconv.Atoi(m[1])
+	minV, e2 := strconv.Atoi(m[2])
+	return maj, minV, e1 == nil && e2 == nil
 }
 
 type rexRemoteDoctorRunner struct {
@@ -400,20 +294,10 @@ type rexRemoteDoctorRunner struct {
 	client  *RexRemoteClient
 }
 
-func newRexRemoteDoctorRunner(backend Backend, timeout time.Duration) *rexRemoteDoctorRunner {
-	cfg := ResolveRexRemoteConfig("", RexRemoteConfig{Timeout: timeout}, os.Getenv)
-	return &rexRemoteDoctorRunner{
-		backend: backend,
-		client:  NewRexRemoteClient(RexRemoteOptions{Config: cfg}),
-	}
-}
-
 func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (RemoteHostProbe, error) {
 	if timeout <= 0 {
 		timeout = DefaultRexTimeout
 	}
-
-	// 1. Verify reachability via `rex -S <host> ls --json` and pick a live target session.
 	lsCtx, lsCancel := context.WithTimeout(context.Background(), timeout)
 	defer lsCancel()
 	lsOut, err := r.client.runner.RunRex(lsCtx, []string{"-S", host, "ls", "--json"})
@@ -422,70 +306,46 @@ func (r *rexRemoteDoctorRunner) ProbeHost(host string, timeout time.Duration) (R
 	}
 	targetSession := selectRemoteDoctorSession(lsOut)
 
-	probe := RemoteHostProbe{}
-
-	// 2. Query `rex -S <host> server status`.
-	statusCtx, statusCancel := context.WithTimeout(context.Background(), timeout)
-	defer statusCancel()
-	if statusOut, err := r.client.runner.RunRex(statusCtx, []string{"-S", host, "server", "status"}); err == nil {
-		if m := rexVersionLineRE.FindSubmatch(statusOut); len(m) == 2 {
+	var probe RemoteHostProbe
+	stCtx, stCancel := context.WithTimeout(context.Background(), timeout)
+	defer stCancel()
+	if stOut, err := r.client.runner.RunRex(stCtx, []string{"-S", host, "server", "status"}); err == nil {
+		if m := rexVersionLineRE.FindSubmatch(stOut); len(m) == 2 {
 			probe.RexVersion = string(m[1])
 		}
-		if m := rexAPIRevLineRE.FindSubmatch(statusOut); len(m) == 2 {
+		if m := rexAPIRevLineRE.FindSubmatch(stOut); len(m) == 2 {
 			probe.RexAPIRecv, _ = strconv.Atoi(string(m[1]))
 		}
 	}
 
-	// Derive per-step RPC context budget from RunTimeout + CPTimeout + control-plane timeout
-	// so ProbeHost never truncates r.client.cfg.RunTimeout.
-	runTimeout := r.client.cfg.RunTimeout
-	if runTimeout <= 0 {
-		runTimeout = DefaultRexRunTimeout
+	runT, cpT := r.client.cfg.RunTimeout, r.client.cfg.CPTimeout
+	if runT <= 0 {
+		runT = DefaultRexRunTimeout
 	}
-	cpTimeout := r.client.cfg.CPTimeout
-	if cpTimeout <= 0 {
-		cpTimeout = DefaultRexCPTimeout
+	if cpT <= 0 {
+		cpT = DefaultRexCPTimeout
 	}
-	probeTimeout := runTimeout + cpTimeout + timeout
+	probeTimeout := runT + cpT + timeout
 
-	// 3. Fast base probe via RexRemoteClient.Run (also exercises rex cp FS block).
-	agentBinName := "agy"
+	agentBin := "agy"
 	if r.backend == BackendClaude {
-		agentBinName = "claude"
+		agentBin = "claude"
 	}
-	baseScript := fmt.Sprintf(`
-export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
-os=$(uname -s 2>/dev/null || true)
-arch=$(uname -m 2>/dev/null || true)
+	baseScript := fmt.Sprintf(`export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
+os=$(uname -s 2>/dev/null || true); arch=$(uname -m 2>/dev/null || true)
 nproc=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
 mem_mib=$(awk '/MemAvailable:/ {printf "%%d", $2/1024; found=1; exit} END {if (!found) print 0}' /proc/meminfo 2>/dev/null || echo 0)
-if [ "$mem_mib" = "0" ] && command -v sysctl >/dev/null 2>&1; then
-  mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || echo 0)
-  mem_mib=$((mem_bytes / 1048576))
-fi
-git_v=$(git --version 2>/dev/null || true)
-go_v=$(go version 2>/dev/null || true)
-gh_v=$(gh --version 2>/dev/null | head -n1 || true)
-gh_auth=0
-if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then gh_auth=1; fi
-agent_bin=$(command -v %s 2>/dev/null || true)
-fd_bin=$(command -v bsq 2>/dev/null || true)
-ts_ns=$(date +%%s%%N 2>/dev/null || true)
-case "$ts_ns" in
-  ""|*N*) ts_ns="$(date +%%s 2>/dev/null || echo 0)000000000" ;;
-esac
+if [ "$mem_mib" = "0" ] && command -v sysctl >/dev/null 2>&1; then mem_mib=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )); fi
+git_v=$(git --version 2>/dev/null || true); go_v=$(go version 2>/dev/null || true); gh_v=$(gh --version 2>/dev/null | head -n1 || true)
+gh_auth=0; if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then gh_auth=1; fi
+agent_bin=$(command -v %s 2>/dev/null || true); fd_bin=$(command -v bsq 2>/dev/null || true)
+ts_ns=$(date +%%s%%N 2>/dev/null || true); case "$ts_ns" in ""|*N*) ts_ns="$(date +%%s 2>/dev/null || echo 0)000000000" ;; esac
 nofile=$(ulimit -n 2>/dev/null || echo 0)
-printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%%s\nAGENT=%%s\nFD=%%s\nTS_NS=%%s\nNOFILE=%%s\n' \
-  "$os" "$arch" "$nproc" "$mem_mib" "$git_v" "$go_v" "$gh_v" "$gh_auth" "$agent_bin" "$fd_bin" "$ts_ns" "$nofile"
-`, agentBinName)
+printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%%s\nAGENT=%%s\nFD=%%s\nTS_NS=%%s\nNOFILE=%%s\n' "$os" "$arch" "$nproc" "$mem_mib" "$git_v" "$go_v" "$gh_v" "$gh_auth" "$agent_bin" "$fd_bin" "$ts_ns" "$nofile"`, agentBin)
 
 	baseCtx, baseCancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer baseCancel()
-	res, runErr := r.client.Run(baseCtx, host, RemoteRunRequest{
-		Session:         targetSession,
-		Command:         baseScript,
-		CheckBlockChurn: true,
-	})
+	res, runErr := r.client.Run(baseCtx, host, RemoteRunRequest{Session: targetSession, Command: baseScript, CheckBlockChurn: true})
 	probe.LocalUnixNano = time.Now().UnixNano()
 	if runErr != nil {
 		if errMsg := strings.TrimSpace(string(res.Stderr)); errMsg != "" && !strings.Contains(runErr.Error(), errMsg) {
@@ -496,56 +356,27 @@ printf 'OS=%%s\nARCH=%%s\nNPROC=%%s\nMEM=%%s\nGIT=%%s\nGO=%%s\nGH=%%s\nGH_AUTH=%
 	probe.FSAvailable = true
 	parseRemoteProbeOutput(&probe, string(res.Stdout))
 
-	// 4. Separate bounded -race probe (only when Go is present) so a slow/cold
-	// compile never poisons or times out the base probe.
 	if strings.TrimSpace(probe.GoVersion) != "" {
 		raceCtx, raceCancel := context.WithTimeout(context.Background(), probeTimeout)
 		defer raceCancel()
-
-		raceSecs := max(int(runTimeout.Seconds()), 1)
-		raceScript := fmt.Sprintf(`
-export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
-race_ok=0
-if command -v go >/dev/null 2>&1; then
-  tmpd=$(mktemp -d 2>/dev/null || true)
-  if [ -n "$tmpd" ]; then
-    printf 'package main\nfunc main(){}\n' > "$tmpd/main.go"
-    if command -v timeout >/dev/null 2>&1; then
-      if timeout %d go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi
-    else
-      if go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi
-    fi
-    rm -rf "$tmpd"
-  fi
-fi
-printf 'RACE=%%s\n' "$race_ok"
-`, raceSecs)
-
-		raceRes, raceErr := r.client.Run(raceCtx, host, RemoteRunRequest{
-			Session:         targetSession,
-			Command:         raceScript,
-			CheckBlockChurn: true,
-		})
-		if raceErr != nil {
-			probe.RaceSupported = false
+		raceScript := fmt.Sprintf(`export PATH="$HOME/.local/bin:$HOME/go/bin:/usr/local/go/bin:$PATH"
+race_ok=0; if command -v go >/dev/null 2>&1; then tmpd=$(mktemp -d 2>/dev/null || true); if [ -n "$tmpd" ]; then printf 'package main\nfunc main(){}\n' > "$tmpd/main.go"
+if command -v timeout >/dev/null 2>&1; then if timeout %d go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi; else if go run -race "$tmpd/main.go" >/dev/null 2>&1; then race_ok=1; fi; fi; rm -rf "$tmpd"; fi; fi
+printf 'RACE=%%s\n' "$race_ok"`, max(int(runT.Seconds()), 1))
+		if raceRes, raceErr := r.client.Run(raceCtx, host, RemoteRunRequest{Session: targetSession, Command: raceScript, CheckBlockChurn: true}); raceErr != nil {
 			probe.RaceProbeError = raceErr.Error()
 		} else {
 			parseRemoteProbeOutput(&probe, string(raceRes.Stdout))
 		}
 	}
-
 	return probe, nil
 }
 
-// selectRemoteDoctorSession parses `rex ls --json` output and chooses an
-// existing live session for doctor probes, preferring any managed `BS-*`
-// session and otherwise falling back to the first live session.
-// Returns "" when no live sessions exist.
 func selectRemoteDoctorSession(lsOut []byte) string {
 	var resp struct {
 		Sessions []RexSessionInfo `json:"sessions"`
 	}
-	if err := json.Unmarshal(lsOut, &resp); err != nil {
+	if json.Unmarshal(lsOut, &resp) != nil {
 		return ""
 	}
 	var fallback string
@@ -568,38 +399,24 @@ func selectRemoteDoctorSession(lsOut []byte) string {
 }
 
 func parseRemoteProbeOutput(probe *RemoteHostProbe, stdout string) {
+	strFields := map[string]*string{"OS": &probe.OS, "ARCH": &probe.Arch, "GIT": &probe.GitVersion, "GO": &probe.GoVersion, "GH": &probe.GHVersion, "AGENT": &probe.AgentBin, "FD": &probe.FlightDeckBin}
+	intFields := map[string]*int{"NPROC": &probe.NProc, "MEM": &probe.MemAvailMiB, "NOFILE": &probe.MaxOpenFiles}
 	for _, line := range strings.Split(stdout, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
 		v = strings.TrimSpace(v)
-		switch k {
-		case "OS":
-			probe.OS = v
-		case "ARCH":
-			probe.Arch = v
-		case "NPROC":
-			probe.NProc, _ = strconv.Atoi(v)
-		case "MEM":
-			probe.MemAvailMiB, _ = strconv.Atoi(v)
-		case "GIT":
-			probe.GitVersion = v
-		case "GO":
-			probe.GoVersion = v
-		case "GH":
-			probe.GHVersion = v
-		case "GH_AUTH":
+		switch {
+		case strFields[k] != nil:
+			*strFields[k] = v
+		case intFields[k] != nil:
+			*intFields[k], _ = strconv.Atoi(v)
+		case k == "GH_AUTH":
 			probe.GHAuthed = v == "1"
-		case "AGENT":
-			probe.AgentBin = v
-		case "FD":
-			probe.FlightDeckBin = v
-		case "TS_NS":
+		case k == "TS_NS":
 			probe.RemoteUnixNano, _ = strconv.ParseInt(v, 10, 64)
-		case "NOFILE":
-			probe.MaxOpenFiles, _ = strconv.Atoi(v)
-		case "RACE":
+		case k == "RACE":
 			probe.RaceSupported = v == "1"
 		}
 	}
@@ -626,28 +443,24 @@ func defaultCheckExecutable(binPath string) error {
 }
 
 func extractCommandBinary(cmd string) string {
-	trimmed := strings.TrimSpace(cmd)
-	if trimmed == "" {
+	t := strings.TrimSpace(cmd)
+	if t == "" {
 		return ""
 	}
-	if strings.HasPrefix(trimmed, "\"") {
-		if end := strings.IndexByte(trimmed[1:], '"'); end >= 0 {
-			return trimmed[1 : 1+end]
+	if strings.HasPrefix(t, "\"") {
+		if end := strings.IndexByte(t[1:], '"'); end >= 0 {
+			return t[1 : 1+end]
 		}
 	}
-	fields := strings.Fields(trimmed)
-	if len(fields) == 0 {
-		return ""
+	if f := strings.Fields(t); len(f) > 0 {
+		return f[0]
 	}
-	return fields[0]
+	return ""
 }
 
 func checkBinary(name string, lookPath func(string) (string, error)) CheckResult {
 	path, err := lookPath(name)
-	if err != nil {
-		return CheckResult{Name: name, Status: CheckFail, Detail: "not found in PATH"}
-	}
-	return CheckResult{Name: name, Status: CheckPass, Detail: path}
+	return passOr(name, err == nil, CheckFail, path, "not found in PATH")
 }
 
 func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error), ghAppHealthy bool) CheckResult {
@@ -655,40 +468,26 @@ func checkGHAuth(lookPath func(string) (string, error), runCmd func(string, ...s
 		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: "gh not found in PATH"}
 	}
 	out, err := runCmd("gh", "auth", "status")
-	if err != nil {
-		if ghAppHealthy {
-			return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional (authenticated via GitHub App)"}
-		}
-		detail := strings.TrimSpace(string(out))
-		if detail == "" {
-			detail = err.Error()
-		}
-		if idx := strings.IndexByte(detail, '\n'); idx >= 0 {
-			detail = strings.TrimSpace(detail[:idx])
-		}
-		return CheckResult{Name: "gh auth", Status: CheckFail, Detail: detail}
+	if err == nil {
+		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated"}
 	}
-	return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "authenticated"}
+	if ghAppHealthy {
+		return CheckResult{Name: "gh auth", Status: CheckPass, Detail: "optional (authenticated via GitHub App)"}
+	}
+	detail := strings.TrimSpace(string(out))
+	if detail == "" {
+		detail = err.Error()
+	}
+	if line, _, ok := strings.Cut(detail, "\n"); ok {
+		detail = strings.TrimSpace(line)
+	}
+	return CheckResult{Name: "gh auth", Status: CheckFail, Detail: detail}
 }
 
 func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckResult {
 	get := resolveGetenv(getenv)
 	docGetenv := func(k string) string {
-		if v := strings.TrimSpace(get(k)); v != "" {
-			return v
-		}
-		if k == "XDG_CONFIG_HOME" && strings.TrimSpace(xdgConfigHome) != "" {
-			return xdgConfigHome
-		}
-		if k == "HOME" && strings.TrimSpace(home) != "" {
-			return home
-		}
-		return ""
-	}
-	// When opts.Home is explicitly provided in DoctorOptions, isolate HOME/XDG_CONFIG_HOME
-	// from the host environment unless explicitly overridden via getenv.
-	if strings.TrimSpace(home) != "" {
-		docGetenv = func(k string) string {
+		if strings.TrimSpace(home) != "" {
 			if k == "HOME" {
 				return home
 			}
@@ -700,8 +499,14 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 			}
 			return get(k)
 		}
+		if v := strings.TrimSpace(get(k)); v != "" {
+			return v
+		}
+		if k == "XDG_CONFIG_HOME" {
+			return strings.TrimSpace(xdgConfigHome)
+		}
+		return ""
 	}
-
 	cfg, ok, err := ResolveGHAppConfig("", docGetenv)
 	if err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
@@ -709,7 +514,6 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 	if !ok {
 		return CheckResult{Name: "github-app", Status: CheckPass, Detail: "GitHub App not configured; using local gh CLI fallback"}
 	}
-
 	pemBytes, err := loadGHAppPrivateKeyPEM(cfg)
 	if err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: err.Error()}
@@ -717,79 +521,71 @@ func checkGHApp(home, xdgConfigHome string, getenv func(string) string) CheckRes
 	if _, err := ParseRSAPrivateKeyPEM(pemBytes); err != nil {
 		return CheckResult{Name: "github-app", Status: CheckFail, Detail: fmt.Sprintf("invalid GitHub App RSA private key %s: %v", cfg.PrivateKeyPath, err)}
 	}
-
 	if strings.TrimSpace(docGetenv("BSQ_GH_APP_OFFLINE")) != "1" {
-		ts := NewGHAppTokenSource(cfg)
-		client := NewGHClient(cfg.APIBaseURL, ts.For("cos"), cfg.HTTPClient)
+		client := NewGHClient(cfg.APIBaseURL, NewGHAppTokenSource(cfg).For("cos"), cfg.HTTPClient)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := client.VerifyInstallation(ctx); err != nil {
 			return CheckResult{Name: "github-app", Status: CheckFail, Detail: fmt.Sprintf("GitHub App verification failed: %v", err)}
 		}
 	}
+	return CheckResult{Name: "github-app", Status: CheckPass, Detail: fmt.Sprintf("configured (app %s, installation %s)", cfg.AppID, cfg.InstallationID)}
+}
 
-	return CheckResult{
-		Name:   "github-app",
-		Status: CheckPass,
-		Detail: fmt.Sprintf("configured (app %s, installation %s)", cfg.AppID, cfg.InstallationID),
+func validateHookCmd(ev string, entry map[string]any, checkExec func(string) error, preToolUseBin *string) string {
+	cmd, _ := entry["command"].(string)
+	bin := extractCommandBinary(cmd)
+	if bin == "" {
+		return ev + ": empty command"
 	}
+	if err := checkExec(bin); err != nil {
+		return fmt.Sprintf("%s: %v", ev, err)
+	}
+	if ev == "PreToolUse" && *preToolUseBin == "" {
+		*preToolUseBin = bin
+	}
+	return ""
+}
+
+func readJSONConfigMap(name, path string) (map[string]any, *CheckResult) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, &CheckResult{Name: name, Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", path, err)}
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, &CheckResult{Name: name, Status: CheckFail, Detail: fmt.Sprintf("invalid JSON in %s: %v", path, err)}
+	}
+	return parsed, nil
 }
 
 func checkHooksJSON(home string, checkExec func(string) error) (CheckResult, string) {
 	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
-	data, err := os.ReadFile(hooksPath)
-	if err != nil {
-		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", hooksPath, err)}, ""
+	parsed, failRes := readJSONConfigMap("hooks.json", hooksPath)
+	if failRes != nil {
+		return *failRes, ""
 	}
-	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: fmt.Sprintf("invalid JSON in %s: %v", hooksPath, err)}, ""
-	}
-
-	required := []string{"SessionStart", "PreInvocation", "PreToolUse", "Stop"}
-	var missing []string
-	var execErrs []string
+	var missing, execErrs []string
 	var preToolUseBin string
-
-	for _, ev := range required {
+	for _, ev := range []string{"SessionStart", "PreInvocation", "PreToolUse", "Stop"} {
 		entries, ok := findHookEventEntries(parsed, ev)
 		if !ok {
 			missing = append(missing, ev)
 			continue
 		}
 		for _, entry := range entries {
-			m, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			cmd, _ := m["command"].(string)
-			bin := extractCommandBinary(cmd)
-			if bin == "" {
-				execErrs = append(execErrs, fmt.Sprintf("%s: empty command", ev))
-				continue
-			}
-			if err := checkExec(bin); err != nil {
-				execErrs = append(execErrs, fmt.Sprintf("%s: %v", ev, err))
-				continue
-			}
-			if ev == "PreToolUse" && preToolUseBin == "" {
-				preToolUseBin = bin
+			if m, ok := entry.(map[string]any); ok {
+				if msg := validateHookCmd(ev, m, checkExec, &preToolUseBin); msg != "" {
+					execErrs = append(execErrs, msg)
+				}
 			}
 		}
 	}
 	if len(missing) > 0 {
-		return CheckResult{
-			Name:   "hooks.json",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("missing events: %s", strings.Join(missing, ", ")),
-		}, preToolUseBin
+		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: "missing events: " + strings.Join(missing, ", ")}, preToolUseBin
 	}
 	if len(execErrs) > 0 {
-		return CheckResult{
-			Name:   "hooks.json",
-			Status: CheckFail,
-			Detail: strings.Join(execErrs, "; "),
-		}, ""
+		return CheckResult{Name: "hooks.json", Status: CheckFail, Detail: strings.Join(execErrs, "; ")}, ""
 	}
 	return CheckResult{Name: "hooks.json", Status: CheckPass, Detail: hooksPath}, preToolUseBin
 }
@@ -808,36 +604,12 @@ func findHookEventEntries(doc map[string]any, event string) ([]any, bool) {
 	return nil, false
 }
 
-func isNonEmptySlice(v any) bool {
-	items, ok := v.([]any)
-	return ok && len(items) > 0
-}
-
-func checkCosRules(home string) CheckResult {
-	return checkCosRulesAt(filepath.Join(home, ".gemini", "config", "rules", "bsq-cos.md"))
-}
-
-func checkClaudeCosRules(home string) CheckResult {
-	return checkCosRulesAt(filepath.Join(home, ".claude", "bsq-cos.md"))
-}
-
 func checkCosRulesAt(rulesPath string) CheckResult {
 	data, err := os.ReadFile(rulesPath)
 	if err != nil {
 		return CheckResult{Name: "bsq-cos.md", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", rulesPath, err)}
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
-		return CheckResult{Name: "bsq-cos.md", Status: CheckFail, Detail: fmt.Sprintf("%s is empty", rulesPath)}
-	}
-	return CheckResult{Name: "bsq-cos.md", Status: CheckPass, Detail: rulesPath}
-}
-
-func checkRexSkill(home string) CheckResult {
-	return checkRexSkillAt(filepath.Join(home, ".gemini", "config", "skills", "rex"))
-}
-
-func checkClaudeRexSkill(home string) CheckResult {
-	return checkRexSkillAt(filepath.Join(home, ".claude", "skills", "rex"))
+	return passOr("bsq-cos.md", len(strings.TrimSpace(string(data))) > 0, CheckFail, rulesPath, rulesPath+" is empty")
 }
 
 func checkRexSkillAt(skillDir string) CheckResult {
@@ -845,9 +617,8 @@ func checkRexSkillAt(skillDir string) CheckResult {
 	if err != nil {
 		return CheckResult{Name: "rex skill", Status: CheckWarn, Detail: fmt.Sprintf("missing %s (optional)", skillDir)}
 	}
-	skillFile := filepath.Join(skillDir, "SKILL.md")
-	if _, err := os.ReadFile(skillFile); err != nil {
-		return CheckResult{Name: "rex skill", Status: CheckWarn, Detail: fmt.Sprintf("unreadable %s: %v", skillFile, err)}
+	if _, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md")); err != nil {
+		return CheckResult{Name: "rex skill", Status: CheckWarn, Detail: fmt.Sprintf("unreadable %s/SKILL.md: %v", skillDir, err)}
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		if target, err := os.Readlink(skillDir); err == nil {
@@ -857,102 +628,48 @@ func checkRexSkillAt(skillDir string) CheckResult {
 	return CheckResult{Name: "rex skill", Status: CheckPass, Detail: skillDir}
 }
 
-func checkClaudeAgentTeamsDoctor(lookPath func(string) (string, error), runCmd func(string, ...string) ([]byte, error)) CheckResult {
-	if err := CheckClaudeAgentTeams(lookPath, runCmd); err != nil {
-		return CheckResult{Name: "claude teams", Status: CheckFail, Detail: err.Error()}
-	}
-	return CheckResult{Name: "claude teams", Status: CheckPass, Detail: "--teammate-mode supported"}
-}
-
 func checkClaudeSettingsJSON(home string, checkExec func(string) error) (CheckResult, string) {
 	settingsPath := filepath.Join(home, ".claude", "settings.json")
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: fmt.Sprintf("cannot read %s: %v", settingsPath, err)}, ""
+	parsed, failRes := readJSONConfigMap("settings.json", settingsPath)
+	if failRes != nil {
+		return *failRes, ""
 	}
-	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: fmt.Sprintf("invalid JSON in %s: %v", settingsPath, err)}, ""
-	}
-
 	var problems []string
-	envMap, _ := parsed["env"].(map[string]any)
-	if val, _ := envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"].(string); val != "1" {
+	if envMap, _ := parsed["env"].(map[string]any); envMap["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] != "1" {
 		problems = append(problems, "missing env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
 	}
-
 	hooksMap, _ := parsed["hooks"].(map[string]any)
-	requiredEvents := []string{
-		"SessionStart",
-		"PreToolUse",
-		"UserPromptSubmit",
-		"Stop",
-		"StopFailure",
-		"TeammateIdle",
-		"CwdChanged",
-		"SubagentStart",
-	}
-	nonMatcherEvents := map[string]bool{
-		"UserPromptSubmit": true,
-		"Stop":             true,
-		"TeammateIdle":     true,
-		"CwdChanged":       true,
-		"WorktreeCreate":   true,
-	}
-
-	var preToolUseBin string
-	for _, ev := range requiredEvents {
-		if hooksMap == nil || !isNonEmptySlice(hooksMap[ev]) {
+	for _, ev := range []string{"SessionStart", "PreToolUse", "UserPromptSubmit", "Stop", "StopFailure", "TeammateIdle", "CwdChanged", "SubagentStart"} {
+		if items, ok := hooksMap[ev].([]any); !ok || len(items) == 0 {
 			problems = append(problems, "missing hooks."+ev)
 		}
 	}
-
-	if hooksMap != nil {
-		for ev, rawEntries := range hooksMap {
-			entries, ok := rawEntries.([]any)
+	nonMatcher := map[string]bool{"UserPromptSubmit": true, "Stop": true, "TeammateIdle": true, "CwdChanged": true, "WorktreeCreate": true}
+	var preToolUseBin string
+	for ev, rawEntries := range hooksMap {
+		entries, _ := rawEntries.([]any)
+		for _, rawEntry := range entries {
+			entry, ok := rawEntry.(map[string]any)
 			if !ok {
 				continue
 			}
-			for _, rawEntry := range entries {
-				entry, ok := rawEntry.(map[string]any)
-				if !ok {
-					continue
+			if nonMatcher[ev] {
+				if _, hasMatcher := entry["matcher"]; hasMatcher {
+					problems = append(problems, "unexpected matcher key on non-matcher event "+ev)
 				}
-				if nonMatcherEvents[ev] {
-					if _, hasMatcher := entry["matcher"]; hasMatcher {
-						problems = append(problems, fmt.Sprintf("unexpected matcher key on non-matcher event %s", ev))
-					}
-				}
-				innerHooks, _ := entry["hooks"].([]any)
-				for _, rawHook := range innerHooks {
-					h, ok := rawHook.(map[string]any)
-					if !ok {
-						continue
-					}
-					cmd, _ := h["command"].(string)
-					bin := extractCommandBinary(cmd)
-					if bin == "" {
-						problems = append(problems, fmt.Sprintf("%s: empty command", ev))
-						continue
-					}
-					if err := checkExec(bin); err != nil {
-						problems = append(problems, fmt.Sprintf("%s: %v", ev, err))
-						continue
-					}
-					if ev == "PreToolUse" && preToolUseBin == "" {
-						preToolUseBin = bin
+			}
+			innerHooks, _ := entry["hooks"].([]any)
+			for _, rawHook := range innerHooks {
+				if h, ok := rawHook.(map[string]any); ok {
+					if msg := validateHookCmd(ev, h, checkExec, &preToolUseBin); msg != "" {
+						problems = append(problems, msg)
 					}
 				}
 			}
 		}
 	}
-
 	if len(problems) > 0 {
-		return CheckResult{
-			Name:   "settings.json",
-			Status: CheckFail,
-			Detail: strings.Join(problems, "; "),
-		}, ""
+		return CheckResult{Name: "settings.json", Status: CheckFail, Detail: strings.Join(problems, "; ")}, ""
 	}
 	return CheckResult{Name: "settings.json", Status: CheckPass, Detail: settingsPath}, preToolUseBin
 }
@@ -964,10 +681,7 @@ func defaultRunPreToolUseDryRun(binPath string, backend Backend) ([]byte, error)
 	}
 	cmd := exec.Command(binPath, "hook", "pre-tool-use")
 	cmd.Stdin = strings.NewReader(payload)
-	cmd.Env = append(os.Environ(),
-		"BSQ_ROLE=orchestrator",
-		"BSQ_BACKEND="+string(backend),
-	)
+	cmd.Env = append(os.Environ(), "BSQ_ROLE=orchestrator", "BSQ_BACKEND="+string(backend))
 	return cmd.CombinedOutput()
 }
 
@@ -977,21 +691,11 @@ func checkPreToolUseDryRun(binPath string, backend Backend, runDryRun func(strin
 	}
 	out, err := runDryRun(binPath, backend)
 	if err != nil {
-		return CheckResult{
-			Name:   "pre-tool-use",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("dry-run failed: %v (%s)", err, strings.TrimSpace(string(out))),
-		}
+		return CheckResult{Name: "pre-tool-use", Status: CheckFail, Detail: fmt.Sprintf("dry-run failed: %v (%s)", err, strings.TrimSpace(string(out)))}
 	}
 	trimmed := strings.TrimSpace(string(out))
-	if strings.Contains(trimmed, `"decision":"deny"`) || strings.Contains(trimmed, `"permissionDecision":"deny"`) {
-		return CheckResult{Name: "pre-tool-use", Status: CheckPass, Detail: "orchestrator edit_file denied"}
-	}
-	return CheckResult{
-		Name:   "pre-tool-use",
-		Status: CheckFail,
-		Detail: fmt.Sprintf("expected deny decision in output, got %q", trimmed),
-	}
+	ok := strings.Contains(trimmed, `"decision":"deny"`) || strings.Contains(trimmed, `"permissionDecision":"deny"`)
+	return passOr("pre-tool-use", ok, CheckFail, "orchestrator edit_file denied", fmt.Sprintf("expected deny decision in output, got %q", trimmed))
 }
 
 func checkGrantKey(workdir string, getenv func(string) string) CheckResult {
@@ -1004,14 +708,9 @@ func checkGrantKey(workdir string, getenv func(string) string) CheckResult {
 		return CheckResult{Name: "grant-key", Status: CheckFail, Detail: fmt.Sprintf("stat %s: %v", keyPath, err)}
 	}
 	mode := info.Mode().Perm()
-	if mode&0o077 != 0 {
-		return CheckResult{
-			Name:   "grant-key",
-			Status: CheckFail,
-			Detail: fmt.Sprintf("%s has permissive mode %04o (expected 0600)", keyPath, mode),
-		}
-	}
-	return CheckResult{Name: "grant-key", Status: CheckPass, Detail: fmt.Sprintf("%s (%04o)", keyPath, mode)}
+	return passOr("grant-key", mode&0o077 == 0, CheckFail,
+		fmt.Sprintf("%s (%04o)", keyPath, mode),
+		fmt.Sprintf("%s has permissive mode %04o (expected 0600)", keyPath, mode))
 }
 
 func checkGitHooks(workdir string, runCmd func(string, ...string) ([]byte, error)) CheckResult {
@@ -1028,19 +727,13 @@ func checkGitHooks(workdir string, runCmd func(string, ...string) ([]byte, error
 	}
 	info, err := os.Stat(hookPath)
 	if err != nil {
-		return CheckResult{Name: "git-hooks", Status: CheckWarn, Detail: fmt.Sprintf("missing %s", hookPath)}
+		return CheckResult{Name: "git-hooks", Status: CheckWarn, Detail: "missing " + hookPath}
 	}
-	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
-		return CheckResult{Name: "git-hooks", Status: CheckWarn, Detail: fmt.Sprintf("%s is not executable", hookPath)}
-	}
-	return CheckResult{Name: "git-hooks", Status: CheckPass, Detail: hookPath}
+	return passOr("git-hooks", !info.IsDir() && info.Mode().Perm()&0o111 != 0, CheckWarn, hookPath, hookPath+" is not executable")
 }
 
 func checkPortLeases(stateDir string, getenv func(string) string) CheckResult {
-	leases, err := ListPortLeases(PortLeaseOptions{
-		StateDir: stateDir,
-		Getenv:   getenv,
-	})
+	leases, err := ListPortLeases(PortLeaseOptions{StateDir: stateDir, Getenv: getenv})
 	if err != nil {
 		return CheckResult{Name: "port-leases", Status: CheckFail, Detail: err.Error()}
 	}
@@ -1050,28 +743,17 @@ func checkPortLeases(stateDir string, getenv func(string) string) CheckResult {
 func checkRexLuaModule(home, xdgConfigHome string) CheckResult {
 	path := filepath.Join(RexConfigDir(home, xdgConfigHome), RexLuaModuleFileName)
 	data, err := os.ReadFile(path)
-	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
-		return CheckResult{
-			Name:   "rex lua module",
-			Status: CheckWarn,
-			Detail: fmt.Sprintf("missing %s (optional; run bsq install)", path),
-		}
-	}
-	return CheckResult{Name: "rex lua module", Status: CheckPass, Detail: path}
+	return passOr("rex lua module", err == nil && len(strings.TrimSpace(string(data))) > 0, CheckWarn,
+		path, fmt.Sprintf("missing %s (optional; run bsq install)", path))
 }
 
 func checkBlinkt(addr string, probeHTTP func(string) bool) CheckResult {
-	if probeHTTP(addr) {
-		detail := "reachable"
-		if strings.TrimSpace(addr) != "" {
-			detail = addr
-		}
-		return CheckResult{Name: "blinkt", Status: CheckPass, Detail: detail}
+	detail := "reachable"
+	if strings.TrimSpace(addr) != "" {
+		detail = addr
 	}
-	return CheckResult{Name: "blinkt", Status: CheckWarn, Detail: "not reachable (optional)"}
+	return passOr("blinkt", probeHTTP(addr), CheckWarn, detail, "not reachable (optional)")
 }
-
-const defaultWebPort = "19501"
 
 func webPortFromAddr(addr string) string {
 	if _, port, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil && port != "" {
@@ -1090,106 +772,62 @@ func CheckTailscaleFunnel(webPort string, authEnabled bool, lookPath func(string
 		lookPath = exec.LookPath
 	}
 	if runCmd == nil {
-		runCmd = func(name string, args ...string) ([]byte, error) {
-			return exec.Command(name, args...).CombinedOutput()
-		}
+		runCmd = defaultRunCmd
 	}
 	if _, err := lookPath("tailscale"); err != nil {
-		return CheckResult{
-			Name:   "tailscale-funnel",
-			Status: CheckWarn,
-			Detail: "tailscale not found in PATH (skipping Funnel check)",
-		}
+		return CheckResult{Name: "tailscale-funnel", Status: CheckWarn, Detail: "tailscale not found in PATH (skipping Funnel check)"}
 	}
-
 	out, err := runCmd("tailscale", "funnel", "status")
 	text := strings.TrimSpace(string(out))
 	lower := strings.ToLower(text)
+	isOff := strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off")
 	if err != nil {
-		if strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off") {
+		if isOff {
 			return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
 		}
-		detail := text
-		if detail == "" {
-			detail = err.Error()
+		if text == "" {
+			text = err.Error()
 		}
-		return CheckResult{
-			Name:   "tailscale-funnel",
-			Status: CheckWarn,
-			Detail: fmt.Sprintf("unable to query tailscale funnel status: %s", detail),
-		}
+		return CheckResult{Name: "tailscale-funnel", Status: CheckWarn, Detail: "unable to query tailscale funnel status: " + text}
 	}
-
-	if text == "" || strings.Contains(lower, "no serve config") || strings.Contains(lower, "not enabled") || strings.Contains(lower, "funnel is off") {
+	if text == "" || isOff {
 		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
 	}
-
 	publicBlocks := publicTailscaleFunnelBlocks(text)
-	if len(publicBlocks) == 0 {
-		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
-	}
-
 	portRe := regexp.MustCompile(`:` + regexp.QuoteMeta(webPort) + `(?:\b|$|/)`)
 	for _, block := range publicBlocks {
 		if portRe.MatchString(block) {
-			if !authEnabled {
-				return CheckResult{
-					Name:   "tailscale-funnel",
-					Status: CheckFail,
-					Detail: fmt.Sprintf("public Tailscale Funnel targets port %s with auth disabled (run: tailscale funnel off)", webPort),
-				}
-			}
-			return CheckResult{
-				Name:   "tailscale-funnel",
-				Status: CheckPass,
-				Detail: fmt.Sprintf("Tailscale Funnel targets port %s (auth enabled)", webPort),
-			}
+			return passOr("tailscale-funnel", authEnabled, CheckFail,
+				fmt.Sprintf("Tailscale Funnel targets port %s (auth enabled)", webPort),
+				fmt.Sprintf("public Tailscale Funnel targets port %s with auth disabled (run: tailscale funnel off)", webPort))
 		}
 	}
-
-	return CheckResult{
-		Name:   "tailscale-funnel",
-		Status: CheckPass,
-		Detail: fmt.Sprintf("Funnel is off for port %s", webPort),
+	if len(publicBlocks) == 0 {
+		return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: "Funnel is off"}
 	}
+	return CheckResult{Name: "tailscale-funnel", Status: CheckPass, Detail: fmt.Sprintf("Funnel is off for port %s", webPort)}
 }
 
-// publicTailscaleFunnelBlocks splits `tailscale funnel status` output into
-// per-endpoint blocks and returns only blocks that expose a public Funnel.
-// Blocks marked "(tailnet only)" are private to the tailnet and excluded.
 func publicTailscaleFunnelBlocks(text string) []string {
-	type block struct {
-		header string
-		lines  []string
-	}
-	var blocks []block
-	var cur *block
-
-	for _, rawLine := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(rawLine)
-		if trimmed == "" {
-			continue
-		}
-		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "tcp://") {
-			blocks = append(blocks, block{header: trimmed, lines: []string{trimmed}})
-			cur = &blocks[len(blocks)-1]
-			continue
-		}
-		if cur != nil {
-			cur.lines = append(cur.lines, trimmed)
+	var blocks [][]string
+	for _, raw := range strings.Split(text, "\n") {
+		if t := strings.TrimSpace(raw); t != "" {
+			l := strings.ToLower(t)
+			if strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "tcp://") {
+				blocks = append(blocks, []string{t})
+			} else if len(blocks) > 0 {
+				blocks[len(blocks)-1] = append(blocks[len(blocks)-1], t)
+			}
 		}
 	}
-
 	var public []string
-	for _, b := range blocks {
-		headerLower := strings.ToLower(b.header)
-		if strings.Contains(headerLower, "(tailnet only)") {
+	for _, lines := range blocks {
+		hLower := strings.ToLower(lines[0])
+		if strings.Contains(hLower, "(tailnet only)") {
 			continue
 		}
-		body := strings.Join(b.lines, "\n")
-		bodyLower := strings.ToLower(body)
-		if strings.Contains(headerLower, "(funnel on)") || (strings.HasPrefix(headerLower, "https://") && strings.Contains(bodyLower, "proxy")) {
+		body := strings.Join(lines, "\n")
+		if strings.Contains(hLower, "(funnel on)") || (strings.HasPrefix(hLower, "https://") && strings.Contains(strings.ToLower(body), "proxy")) {
 			public = append(public, body)
 		}
 	}
@@ -1230,54 +868,29 @@ func checkAcorn(opts DoctorOptions, workdir, home, xdgConfigHome string, getenv 
 	if acornName == "" {
 		return nil
 	}
-	orgPackDir := ResolveOrgPackDir(opts.OrgPackDir, workdir, getenv)
 	ac, err := acorn.Load(acornName, acorn.LoadOptions{
-		OrgPackDir:    orgPackDir,
-		XDGConfigHome: xdgConfigHome,
-		HomeDir:       home,
-		Getenv:        getenv,
+		OrgPackDir:    ResolveOrgPackDir(opts.OrgPackDir, workdir, getenv),
+		XDGConfigHome: xdgConfigHome, HomeDir: home, Getenv: getenv,
 	})
 	if err != nil {
-		return []CheckResult{{
-			Name:   "acorn:" + acornName,
-			Status: CheckFail,
-			Detail: err.Error(),
-		}}
+		return []CheckResult{{Name: "acorn:" + acornName, Status: CheckFail, Detail: err.Error()}}
 	}
-
-	results := make([]CheckResult, 0, 1+len(ac.Manifest.Runtime.DoctorBinaries))
-	results = append(results, CheckResult{
-		Name:   "acorn:" + acornName,
-		Status: CheckPass,
-		Detail: fmt.Sprintf("source=%s artifact_mode=%s", ac.Source, ac.Manifest.ArtifactMode),
-	})
+	results := []CheckResult{{Name: "acorn:" + acornName, Status: CheckPass, Detail: fmt.Sprintf("source=%s artifact_mode=%s", ac.Source, ac.Manifest.ArtifactMode)}}
 	for _, bin := range ac.Manifest.Runtime.DoctorBinaries {
 		name := strings.TrimSpace(bin.Name)
 		if name == "" {
 			continue
 		}
 		path, err := lookPath(name)
-		if err == nil {
-			results = append(results, CheckResult{
-				Name:   "acorn-bin:" + name,
-				Status: CheckPass,
-				Detail: path,
-			})
-			continue
-		}
-		detail := "not found in PATH"
+		failDetail := "not found in PATH"
 		if hint := strings.TrimSpace(bin.Install); hint != "" {
-			detail = fmt.Sprintf("%s (install: %s)", detail, hint)
+			failDetail += fmt.Sprintf(" (install: %s)", hint)
 		}
-		status := CheckWarn
+		failStatus := CheckWarn
 		if bin.Required {
-			status = CheckFail
+			failStatus = CheckFail
 		}
-		results = append(results, CheckResult{
-			Name:   "acorn-bin:" + name,
-			Status: status,
-			Detail: detail,
-		})
+		results = append(results, passOr("acorn-bin:"+name, err == nil, failStatus, path, failDetail))
 	}
 	return results
 }
@@ -1301,43 +914,26 @@ func checkRepoEnvFile(workdir string) []CheckResult {
 		if len(present) > 1 {
 			detail = fmt.Sprintf("%s (active; legacy %s also present)", PrimaryEnvFileName, strings.Join(present[1:], ", "))
 		}
-		return []CheckResult{{
-			Name:   "repo-env",
-			Status: CheckPass,
-			Detail: detail,
-		}}
+		return []CheckResult{{Name: "repo-env", Status: CheckPass, Detail: detail}}
 	}
-	return []CheckResult{{
-		Name:   "repo-env",
-		Status: CheckWarn,
-		Detail: fmt.Sprintf("using legacy %s; consider renaming to %s", strings.Join(present, ", "), PrimaryEnvFileName),
-	}}
+	return []CheckResult{{Name: "repo-env", Status: CheckWarn, Detail: fmt.Sprintf("using legacy %s; consider renaming to %s", strings.Join(present, ", "), PrimaryEnvFileName)}}
 }
 
 func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(string) string) []CheckResult {
 	project, err := ResolveProject(opts.Project, workdir, getenv)
 	if err != nil {
-		return []CheckResult{{
-			Name:   "project-visibility",
-			Status: CheckWarn,
-			Detail: fmt.Sprintf("invalid project name: %v", err),
-		}}
+		return []CheckResult{{Name: "project-visibility", Status: CheckWarn, Detail: fmt.Sprintf("invalid project name: %v", err)}}
 	}
 	if project == "" {
 		return nil
 	}
-	configured := readConfiguredRepos(workdir, getenv)
 	detect := opts.DetectProjectRepos
 	if detect == nil {
 		detect = DetectProjectRepos
 	}
-	repos := detect(project, configured, FleetOptions{StateDir: opts.StateDir})
+	repos := detect(project, readConfiguredRepos(workdir, getenv), FleetOptions{StateDir: opts.StateDir})
 	if len(repos) < 2 {
-		return []CheckResult{{
-			Name:   "project-visibility",
-			Status: CheckPass,
-			Detail: fmt.Sprintf("project %q: %d repository discovered (no mixed-visibility risk)", project, len(repos)),
-		}}
+		return []CheckResult{{Name: "project-visibility", Status: CheckPass, Detail: fmt.Sprintf("project %q: %d repository discovered (no mixed-visibility risk)", project, len(repos))}}
 	}
 	fetcher := opts.RepoVisibilityFetcher
 	if fetcher == nil {
@@ -1347,18 +943,10 @@ func checkProjectVisibility(opts DoctorOptions, workdir string, getenv func(stri
 	defer cancel()
 	vis := CheckMixedRepoVisibility(ctx, repos, fetcher)
 	if vis.Mixed {
-		return []CheckResult{{
-			Name:   "project-visibility",
-			Status: CheckWarn,
-			Detail: FormatMixedVisibilityWarning(project, vis),
-		}}
+		return []CheckResult{{Name: "project-visibility", Status: CheckWarn, Detail: FormatMixedVisibilityWarning(project, vis)}}
 	}
 	if len(vis.UnknownRepos) == len(repos) {
-		return []CheckResult{{
-			Name:   "project-visibility",
-			Status: CheckPass,
-			Detail: fmt.Sprintf("project %q: visibility check skipped (%d repo(s) unreachable/offline)", project, len(vis.UnknownRepos)),
-		}}
+		return []CheckResult{{Name: "project-visibility", Status: CheckPass, Detail: fmt.Sprintf("project %q: visibility check skipped (%d repo(s) unreachable/offline)", project, len(vis.UnknownRepos))}}
 	}
 	return []CheckResult{{
 		Name:   "project-visibility",

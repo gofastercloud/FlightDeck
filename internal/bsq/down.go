@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -442,17 +441,9 @@ func transientSessionStatePaths(stateDir, baseStateDir, session string) []string
 }
 
 func defaultRexKillSession(session string) error {
-	out, err := exec.Command("rex", "--autostart=false", "kill", session).CombinedOutput()
-	if err != nil {
-		return formatRexCmdErr(err, out)
-	}
-	return nil
+	return rexRun(nil, "--autostart=false", "kill", session)
 }
 
 func defaultRexCloseWindow(hostSession, windowID string) error {
-	out, err := exec.Command("rex", "--autostart=false", "window", "close", "-s", hostSession, windowID).CombinedOutput()
-	if err != nil {
-		return formatRexCmdErr(err, out)
-	}
-	return nil
+	return rexRun(nil, "--autostart=false", "window", "close", "-s", hostSession, windowID)
 }

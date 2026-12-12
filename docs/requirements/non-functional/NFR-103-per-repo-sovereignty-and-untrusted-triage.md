@@ -19,8 +19,8 @@ confidence: high
 evidence:
   - "internal/bsq/watch.go:634-687"
   - "internal/bsq/watch.go:701-715"
-  - "internal/bsq/pm.go:305-364"
-  - "internal/bsq/doctor.go:1350-1350"
+  - "internal/bsq/pm.go:209-256"
+  - "internal/bsq/doctor.go:945-945"
 ---
 
 # NFR-103: Per-Repo Issue Sovereignty and Untrusted Contributor Triage Quarantine
@@ -31,7 +31,7 @@ Multi-repository orchestration and GitHub watch automation MUST protect local ho
 
 1. **Fail-closed label provenance:** Trigger labels MUST be verified via the GitHub Timeline API (`internal/bsq/watch.go:634-687`) to confirm the most recent label actor is a trusted human maintainer; API errors, empty timelines, bots, or untrusted users MUST fail closed.
 2. **Fork and bot PR quarantine:** External fork PRs and bot/Dependabot PRs MUST be blocked from autonomous builder or test execution (`internal/bsq/watch.go:701-715`) and routed to read-only PM triage until explicitly approved.
-3. **Per-Repo Issue Sovereignty:** Multi-repo projects mixing public and private repositories MUST be detected (`internal/bsq/pm.go:305-364`, `internal/bsq/doctor.go:1350-1350`), and private roadmap items, internal architecture details, personal hostnames, or workstation paths MUST NEVER be written to public repositories.
+3. **Per-Repo Issue Sovereignty:** Multi-repo projects mixing public and private repositories MUST be detected (`internal/bsq/pm.go:209-256`, `internal/bsq/doctor.go:945-945`), and private roadmap items, internal architecture details, personal hostnames, or workstation paths MUST NEVER be written to public repositories.
 
 ## Verification Criteria
 

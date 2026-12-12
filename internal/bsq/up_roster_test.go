@@ -106,6 +106,7 @@ func writeTestProjectEnv(t *testing.T, homeDir, project, content string) string 
 }
 
 func TestRunUp_FreshPMWithMultiRoleRoster(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	stateDir := t.TempDir()
 	appDir := filepath.Join(t.TempDir(), "app")
@@ -166,6 +167,7 @@ func TestRunUp_FreshPMWithMultiRoleRoster(t *testing.T) {
 }
 
 func TestRunUp_IdempotentLivePMReconcileAndRefresh(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	stateDir := t.TempDir()
 	appDir := filepath.Join(t.TempDir(), "app")
@@ -298,6 +300,7 @@ func TestRunUp_IdempotentLivePMReconcileAndRefresh(t *testing.T) {
 }
 
 func TestRunUp_MemberSummon(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	stateDir := t.TempDir()
 	appDir := filepath.Join(t.TempDir(), "app")
@@ -402,6 +405,7 @@ func TestRunUp_MemberSummon(t *testing.T) {
 }
 
 func TestRunUp_StandaloneRefreshAndProjectEnvFallback(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	stateDir := t.TempDir()
 	workDir := filepath.Join(t.TempDir(), "solo-repo")
@@ -538,6 +542,7 @@ func mustMarshalRosterView(t *testing.T, sessionID string, windows []rosterTestW
 }
 
 func TestRunUp_MemberAcornModelPrecedence(t *testing.T) {
+	t.Parallel()
 	homeDir := t.TempDir()
 	stateDir := t.TempDir()
 	pmDir := filepath.Join(t.TempDir(), "pm-root")

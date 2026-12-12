@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -147,8 +146,15 @@ type TestResult struct {
 
 // RenderTestBoard formats the test dashboard screen using the detected terminal size.
 func RenderTestBoard(res TestResult, now time.Time) string {
-	width, height := detectTestBoardSize()
+	width, height := detectBoardSize()
 	return RenderTestBoardWithSize(res, now, width, height)
+}
+
+var testStatusBadges = map[string]string{
+	"PASS":    "\033[1;32m● PASS\033[0m",
+	"FAIL":    "\033[1;31m● FAIL\033[0m",
+	"TIMEOUT": "\033[1;33m▲ TIMEOUT\033[0m",
+	"RUNNING": "\033[1;33m◌ RUNNING…\033[0m",
 }
 
 // RenderTestBoardWithSize formats the test dashboard screen for a given pane width and height.
@@ -161,35 +167,17 @@ func RenderTestBoardWithSize(res TestResult, now time.Time, width, height int) s
 	if height <= 0 {
 		height = 24
 	}
-
-	var badge string
-	switch res.Status {
-	case "PASS":
-		badge = "\033[1;32m● PASS\033[0m"
-	case "FAIL":
-		badge = "\033[1;31m● FAIL\033[0m"
-	case "TIMEOUT":
-		badge = "\033[1;33m▲ TIMEOUT\033[0m"
-	case "RUNNING":
-		badge = "\033[1;33m◌ RUNNING…\033[0m"
-	default:
+	badge := testStatusBadges[res.Status]
+	if badge == "" {
 		badge = "\033[1;90m○ NO TEST RUNNER\033[0m"
 	}
 
-	clock := "--:--:--"
-	ago := "never"
+	clock, ago := "--:--:--", "never"
 	if !res.LastRun.IsZero() {
 		clock = res.LastRun.Format("15:04:05")
 		ago = shortAgo(now, res.LastRun)
 	}
-
-	sepWidth := 74
-	if width < sepWidth {
-		sepWidth = width
-	}
-	if sepWidth < 10 {
-		sepWidth = 10
-	}
+	sepWidth := max(10, min(74, width))
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "\033[1;36mTESTS\033[0m  %s  •  Last run: %s (%s)  •  %s\n",
@@ -201,10 +189,7 @@ func RenderTestBoardWithSize(res TestResult, now time.Time, width, height int) s
 	}
 	fmt.Fprintf(&b, "\033[90m%s\033[0m\n", strings.Repeat("─", sepWidth))
 
-	maxBodyLines := height - 4
-	if maxBodyLines < 3 {
-		maxBodyLines = 3
-	}
+	maxBodyLines := max(3, height-4)
 	if maxBodyLines > 18 && height == 24 {
 		maxBodyLines = 18
 	}
@@ -213,21 +198,14 @@ func RenderTestBoardWithSize(res TestResult, now time.Time, width, height int) s
 		lines := strings.Split(strings.TrimRight(res.Output, "\n"), "\n")
 		var pinned []string
 		if res.Status == "FAIL" {
-			pinnedBudget := maxBodyLines - 1
-			if pinnedBudget < 1 {
-				pinnedBudget = 1
-			}
-			pinned = extractPinnedFailures(res.Output, pinnedBudget)
+			pinned = extractPinnedFailures(res.Output, max(1, maxBodyLines-1))
 		}
-
 		if len(pinned) > 0 {
-			tailBudget := maxBodyLines - 1 - len(pinned)
-			if tailBudget > 0 {
-				tail := lines
-				if len(tail) > tailBudget {
-					tail = tail[len(tail)-tailBudget:]
+			if tailBudget := maxBodyLines - 1 - len(pinned); tailBudget > 0 {
+				if len(lines) > tailBudget {
+					lines = lines[len(lines)-tailBudget:]
 				}
-				for _, line := range tail {
+				for _, line := range lines {
 					b.WriteString(truncateDisplayLine(line, width) + "\n")
 				}
 			}
@@ -321,45 +299,10 @@ func truncateDisplayLine(line string, maxWidth int) string {
 	if maxWidth <= 0 {
 		return line
 	}
-	runes := []rune(line)
-	if len(runes) <= maxWidth {
-		return line
-	}
-	if maxWidth == 1 {
+	if maxWidth == 1 && len([]rune(line)) > 1 {
 		return "…"
 	}
-	return string(runes[:maxWidth-1]) + "…"
-}
-
-func detectTestBoardSize() (width, height int) {
-	width, height = 80, 24
-	if info, err := os.Stdout.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
-		cmd := exec.Command("stty", "size")
-		cmd.Stdin = os.Stdout
-		if out, err := cmd.Output(); err == nil {
-			fields := strings.Fields(string(out))
-			if len(fields) == 2 {
-				if rows, err := strconv.Atoi(fields[0]); err == nil && rows >= 6 {
-					height = rows
-				}
-				if cols, err := strconv.Atoi(fields[1]); err == nil && cols >= 20 {
-					width = cols
-				}
-				return width, height
-			}
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv("COLUMNS")); v != "" {
-		if cols, err := strconv.Atoi(v); err == nil && cols >= 20 {
-			width = cols
-		}
-	}
-	if v := strings.TrimSpace(os.Getenv("LINES")); v != "" {
-		if rows, err := strconv.Atoi(v); err == nil && rows >= 6 {
-			height = rows
-		}
-	}
-	return width, height
+	return trunc(line, maxWidth)
 }
 
 // RunTestBoard runs the auto-updating test pane loop (or once if once=true).
@@ -479,48 +422,26 @@ func RunTestBoard(workdir, cmdOverride string, poll, timeout time.Duration, once
 // FormatTestStatusOSC formats a TestResult as a Rex OSC 7501 status sequence
 // for app=bsq-tests.
 func FormatTestStatusOSC(res TestResult) string {
-	title := formatTestStatusTitle(res)
+	state, msg := "idle", "no test runner"
 	switch res.Status {
 	case "RUNNING":
-		return rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "working",
-			App:   "bsq-tests",
-			Title: title,
-			Msg:   res.Cmd,
-		})
+		state, msg = "working", res.Cmd
 	case "PASS":
-		return rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "done",
-			App:   "bsq-tests",
-			Title: title,
-			Msg:   fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond)),
-		})
+		state, msg = "done", fmt.Sprintf("PASS (%s)", res.Duration.Round(100*time.Millisecond))
 	case "TIMEOUT":
-		return rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "blocked",
-			App:   "bsq-tests",
-			Title: title,
-			Msg:   fmt.Sprintf("TIMEOUT (%s)", res.Duration.Round(100*time.Millisecond)),
-		})
+		state, msg = "blocked", fmt.Sprintf("TIMEOUT (%s)", res.Duration.Round(100*time.Millisecond))
 	case "FAIL":
-		msg := summariseTestFailure(res.Output)
-		if msg == "" {
+		state = "error"
+		if msg = summariseTestFailure(res.Output); msg == "" {
 			msg = "FAIL"
 		}
-		return rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "error",
-			App:   "bsq-tests",
-			Title: title,
-			Msg:   msg,
-		})
-	default:
-		return rexosc.FormatStatus(rexosc.StatusRecord{
-			State: "idle",
-			App:   "bsq-tests",
-			Title: title,
-			Msg:   "no test runner",
-		})
 	}
+	return rexosc.FormatStatus(rexosc.StatusRecord{
+		State: state,
+		App:   "bsq-tests",
+		Title: formatTestStatusTitle(res),
+		Msg:   msg,
+	})
 }
 
 func formatTestStatusTitle(res TestResult) string {
