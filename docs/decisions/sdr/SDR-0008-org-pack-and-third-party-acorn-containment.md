@@ -28,10 +28,10 @@ source: backfill
 inferred: true
 confidence: high
 evidence:
-  - "internal/bsq/org_pack.go:53-112"
-  - "internal/bsq/org_pack.go:156-176"
-  - "internal/bsq/org_pack.go:324-374"
-  - "internal/bsq/org_pack.go:459-515"
+  - "internal/bsq/org_pack.go:53-100"
+  - "internal/bsq/org_pack.go:146-166"
+  - "internal/bsq/org_pack.go:278-314"
+  - "internal/bsq/org_pack.go:316-324"
   - "PR #173, PR #183"
 ---
 
@@ -45,9 +45,9 @@ Org Policy Packs (`--org-pack`) and Acorn cartridges inject forbidden path globs
 
 Contain all external pack and skill files within their canonical root and enforce monotonic union semantics on security policy:
 
-1. **Canonical symlink containment:** `LoadOrgPack` (`internal/bsq/org_pack.go:53-112`) resolves the canonical pack root and checks every subpath with `resolveSafePackSubpath` and `pathWithinRoot`, rejecting any symlink or relative path that escapes the pack root.
-2. **Recursive skill tree and rubric bounds:** `validateSkillTree` (`internal/bsq/org_pack.go:324-374`) recursively verifies every file, directory, and symlink inside discovered skills stays within `packRoot`, `isValidSkillName` sanitises skill names, and `readBoundedRubricFile` (`internal/bsq/org_pack.go:156-176`) bounds rubric file size to prevent memory or context exhaustion.
-3. **Non-weakening policy union:** `MergeForbiddenGlobs` and `MergeRequiredChecks` (`internal/bsq/org_pack.go:459-515`) union organisation and repository rules monotonically so individual repositories can only tighten, never weaken, organisation-level guardrails.
+1. **Canonical symlink containment:** `LoadOrgPack` (`internal/bsq/org_pack.go:53-100`) resolves the canonical pack root and checks every subpath with `resolveSafePackSubpath` (delegating to `standards.ResolveSafeSubpath`), rejecting any symlink or relative path that escapes the pack root.
+2. **Recursive skill tree and rubric bounds:** `validateSkillTree` (`internal/bsq/org_pack.go:278-314`) recursively verifies every file, directory, and symlink inside discovered skills stays within `packRoot`, `isValidSkillName` sanitises skill names, and `readBoundedRubricFile` / `loadOrgPackRubric` (`internal/bsq/org_pack.go:146-166`) bound rubric file size to prevent memory or context exhaustion.
+3. **Non-weakening policy union:** `MergeForbiddenGlobs` and `MergeRequiredChecks` (`internal/bsq/org_pack.go:316-324`) union organisation and repository rules monotonically so individual repositories can only tighten, never weaken, organisation-level guardrails.
 
 ## Consequences
 

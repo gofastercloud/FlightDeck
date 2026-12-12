@@ -36,83 +36,86 @@ func TestStandardsAnalyzeInitShowCLI(t *testing.T) {
 	workdir := t.TempDir()
 	orgDir := t.TempDir()
 
-	if err := os.WriteFile(filepath.Join(workdir, "go.mod"), []byte("module example.com/cli\n\ngo 1.24\n"), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(workdir, ".bsq"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workdir, "hugo.toml"), []byte("title = 'Docs'\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(workdir, "content"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(workdir, "content", "post.md"), []byte("---\ntitle: Hello\n---\n\n# Hello\n\nWe analyse behaviour.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workdir, ".bsq", "standards.md"), []byte("Repo coding invariant"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(orgDir, "standards.md"), []byte("Org coding invariant"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// 1. analyze --json
+	// 1. analyze --json (dry-run declarative instruction)
 	var out, errBuf bytes.Buffer
 	code := runStandardsCmd([]string{"analyze", "--workdir", workdir, "--json"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("analyze failed (%d): %s", code, errBuf.String())
 	}
-	var rep standards.Report
-	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+	var analyzePlan standardsInitPlan
+	if err := json.Unmarshal(out.Bytes(), &analyzePlan); err != nil {
 		t.Fatalf("decode analyze json: %v", err)
 	}
-	if len(rep.EffectiveModes) != 2 {
-		t.Fatalf("expected 2 effective modes, got %v", rep.EffectiveModes)
+	if analyzePlan.Mode != "auto" || analyzePlan.DispatchedTo != "" || !strings.Contains(analyzePlan.Instruction, "standards-init") {
+		t.Fatalf("unexpected analyze plan: %+v", analyzePlan)
 	}
 
-	// 2. init --dry-run
+	// 2. init --dry-run (never dispatches)
 	out.Reset()
 	errBuf.Reset()
-	code = runStandardsCmd([]string{"init", "--workdir", workdir, "--dry-run", "--with-linters", "--with-vale"}, &out, &errBuf)
+	dispatched := false
+	code = runStandardsInstructionCmd(
+		"init",
+		false,
+		[]string{"--workdir", workdir, "--mode", "code", "--force", "--session", "demo", "--dry-run"},
+		&out,
+		&errBuf,
+		func(session, instruction string) error {
+			dispatched = true
+			return nil
+		},
+	)
 	if code != 0 {
 		t.Fatalf("init --dry-run failed (%d): %s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "[dry-run] .bsq/standards.md") {
-		t.Fatalf("expected dry-run output, got:\n%s", out.String())
+	if dispatched {
+		t.Fatal("init --dry-run must not dispatch")
+	}
+	if !strings.Contains(out.String(), "# Standards Init (code)") {
+		t.Fatalf("expected rendered instruction, got:\n%s", out.String())
 	}
 
-	// 3. init --stdout
+	// 3. init --session --json (dispatches to session)
 	out.Reset()
 	errBuf.Reset()
-	code = runStandardsCmd([]string{"init", "--workdir", workdir, "--mode", "code", "--stdout"}, &out, &errBuf)
+	var gotSession, gotInstruction string
+	code = runStandardsInstructionCmd(
+		"init",
+		false,
+		[]string{"--workdir", workdir, "--mode", "publishing", "--force", "--session", "demo-sess", "--json"},
+		&out,
+		&errBuf,
+		func(session, instruction string) error {
+			gotSession = session
+			gotInstruction = instruction
+			return nil
+		},
+	)
 	if code != 0 {
-		t.Fatalf("init --stdout failed (%d): %s", code, errBuf.String())
+		t.Fatalf("init --session failed (%d): %s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "Repository Coding Standards") {
-		t.Fatalf("expected stdout standards content, got:\n%s", out.String())
+	if gotSession != "demo-sess" || !strings.Contains(gotInstruction, "standards-init") {
+		t.Fatalf("unexpected dispatch args: session=%q", gotSession)
 	}
-
-	// 4. init write
-	out.Reset()
-	errBuf.Reset()
-	code = runStandardsCmd([]string{"init", "--workdir", workdir, "--with-linters", "--with-vale"}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("init failed (%d): %s", code, errBuf.String())
+	var initPlan standardsInitPlan
+	if err := json.Unmarshal(out.Bytes(), &initPlan); err != nil {
+		t.Fatalf("decode init json: %v", err)
 	}
-
-	// 5. init no-clobber without --force
-	out.Reset()
-	errBuf.Reset()
-	code = runStandardsCmd([]string{"init", "--workdir", workdir}, &out, &errBuf)
-	if code == 0 {
-		t.Fatal("expected init without --force to fail when files exist")
+	if initPlan.DispatchedTo != "demo-sess" || !initPlan.Force || initPlan.Mode != "publishing" {
+		t.Fatalf("unexpected init plan: %+v", initPlan)
 	}
 
-	// 6. init --force
-	out.Reset()
-	errBuf.Reset()
-	code = runStandardsCmd([]string{"init", "--workdir", workdir, "--force"}, &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("init --force failed (%d): %s", code, errBuf.String())
-	}
-
-	// 7. show --org-pack --json
+	// 4. show --org-pack --json
 	out.Reset()
 	errBuf.Reset()
 	code = runStandardsCmd([]string{"show", "--mode", "code", "--workdir", workdir, "--org-pack", orgDir, "--json"}, &out, &errBuf)
