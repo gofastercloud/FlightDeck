@@ -93,8 +93,8 @@ threats:
     mitre_atlas:
       - AML.T0051.000
     anchors:
-      - internal/bsq/rex_remote.go:164-240
-      - internal/bsq/rex_remote.go:564-578
+      - internal/bsq/rex_remote.go:219-275
+      - internal/bsq/rex_remote.go:552-564
       - internal/web/browse.go:482-485
     description: >
       Remote Rex execution over Tailscale SSH/RPC writes temporary stdout/stderr
@@ -104,9 +104,9 @@ threats:
     mitigation: >
       RexRemoteClient sanitises RPC IDs (sanitiseRPCID), wraps remote commands in
       atomic temp-file redirection with EXIT traps
-      (internal/bsq/rex_remote.go:564-577, 637), cleans up remote blocks
+      (internal/bsq/rex_remote.go:552-564, 269), cleans up remote blocks
       via ensureBlockClosed, and retries only idempotent/transient transport
-      errors (internal/bsq/rex_remote.go:425-471). RemoteDocBackend
+      errors (internal/bsq/rex_remote.go:382-492). RemoteDocBackend
       quotes all path arguments with shellQuote (internal/web/browse.go:482).
     residual_risk: Medium
 
