@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestWorktreePathsCached(t *testing.T) {
 	t.Parallel()
 
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not available")
+		t.Skip("git not available (#289)")
 	}
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "main")
@@ -225,5 +226,39 @@ func TestCollectTranscriptUsageTwoPassSwarmAndLedgerSkip(t *testing.T) {
 	})
 	if incParses != 1 || res3.InputTokens != 4300 || res3.CachedTokens != 21700 {
 		t.Fatalf("expected 1 incremental parse and updated totals (in=4300, cached=21700), got parses=%d in=%d cached=%d", incParses, res3.InputTokens, res3.CachedTokens)
+	}
+}
+
+func TestDedupeSortedStringsAndLSPZeroTimestampWindow(t *testing.T) {
+	t.Parallel()
+
+	got := dedupeSortedStrings([]string{"z", "a", "", "m", "a", "b"})
+	want := []string{"a", "b", "m", "z"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dedupeSortedStrings = %v, want %v", got, want)
+	}
+
+	workdir := t.TempDir()
+	bsqDir := filepath.Join(workdir, ".bsq")
+	if err := os.MkdirAll(bsqDir, 0o755); err != nil {
+		t.Fatalf("mkdir .bsq: %v", err)
+	}
+	lines := `{"command":"def","server":"gopls","duration_ms":5,"hits":1}` + "\n" +
+		`{"ts":"2026-12-10T10:00:00Z","command":"refs","server":"gopls","duration_ms":8,"hits":1}` + "\n"
+	if err := os.WriteFile(filepath.Join(bsqDir, "lsp-telemetry.jsonl"), []byte(lines), 0o644); err != nil {
+		t.Fatalf("write lsp-telemetry.jsonl: %v", err)
+	}
+
+	// Nil since includes both zero and non-zero timestamps.
+	all, err := LoadLSPTelemetry(workdir, nil)
+	if err != nil || all.TotalCalls != 2 {
+		t.Fatalf("LoadLSPTelemetry(nil) = (%+v, %v), want TotalCalls=2", all, err)
+	}
+
+	// Non-zero since excludes zero-timestamp events, matching InWindow.
+	since := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	windowed, err := LoadLSPTelemetry(workdir, &since)
+	if err != nil || windowed.TotalCalls != 1 || windowed.ByCommand["refs"] != 1 {
+		t.Fatalf("LoadLSPTelemetry(&since) = (%+v, %v), want TotalCalls=1 refs=1", windowed, err)
 	}
 }

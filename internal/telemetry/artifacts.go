@@ -274,7 +274,7 @@ func LoadLSPTelemetry(workdir string, since *time.Time) (LSPSummary, error) {
 		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
 		}
-		if since != nil && !since.IsZero() && !ev.Timestamp.IsZero() && ev.Timestamp.Before(*since) {
+		if !InWindow(ev.Timestamp, since) {
 			continue
 		}
 		sum.TotalCalls++

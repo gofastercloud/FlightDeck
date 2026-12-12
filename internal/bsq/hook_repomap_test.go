@@ -254,7 +254,7 @@ func runGitCmd(t *testing.T, dir string, args ...string) {
 func setupGitRepomapFixtureRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+		t.Skip("git not installed (#289)")
 	}
 	repo := setupRepomapFixtureRepo(t)
 	runGitCmd(t, repo, "init")

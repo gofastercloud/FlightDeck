@@ -207,22 +207,9 @@ func LoadSwarmBoard(path string, maxPosts int, cache *TailCache) (int, []BoardPo
 		return 0, nil, nil, nil, ""
 	}
 	inode := FileInode(info)
-	size := info.Size()
 
-	var offset int64
-	if cur, ok := cache.Cursor(path); ok && cur.Inode == inode && size >= cur.ByteOffset {
-		offset = cur.ByteOffset
-		if size == offset {
-			// No new bytes since last read; still fall through only if we have no posts,
-			// otherwise read from 0 when TailCache only holds cursors.
-			offset = 0
-		}
-	}
-
-	// Read from byte 0 (or tail when caller manages posts); since TailCache is
-	// cursor-only, we read complete lines from 0 and update the TailCursor to
-	// record the exact validated byte offset and inode.
-	_ = offset
+	// Read complete lines from byte 0 (TailCache is cursor-only) and update the
+	// TailCursor to record the exact validated byte offset and inode.
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, nil, nil, nil, ""
