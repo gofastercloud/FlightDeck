@@ -22,8 +22,8 @@ confidence: high
 evidence:
   - "internal/standards/loader.go:13-70"
   - "internal/acorn/loader.go:19-70"
-  - "internal/acorn/check_software_architect.go:42-125"
-  - "internal/acorn/governance_check.go:360-455"
+  - "internal/acorn/verifier.go:45-144"
+  - "internal/acorn/governance_check.go:323-436"
   - "internal/web/browse.go:20-50"
   - "internal/bsq/secrets.go:17-45"
   - "internal/bsq/gh_client.go:22-25"
@@ -40,7 +40,7 @@ BorderSquirrel MUST bound every file, subprocess, and HTTP read with explicit si
 | Surface | Hard Bound | Path Containment | Anchor |
 | :--- | :--- | :--- | :--- |
 | Standards layer files | `64 KiB` max per layer | Symlink-escape rejection | `internal/standards/loader.go:13-14` |
-| Acorn embedded skills & check files | `512 KiB` max | `filepath.EvalSymlinks` + `pathWithinRoot` | `internal/acorn/loader.go:19`, `internal/acorn/check_software_architect.go:51-125` |
+| Acorn embedded skills & check files | `512 KiB` max | `filepath.EvalSymlinks` + `pathWithinRoot` | `internal/acorn/loader.go:19`, `internal/acorn/verifier.go:226-250` |
 | Web doc & governance browser | `MaxDocBytes = 512 KiB` | Canonical root check (`ErrDocForbidden`) | `internal/web/browse.go:20-50` |
 | Ephemeral secret bundles | `maxSecretEnvBytes = 1 MiB` | `0600` file check + `Scrub` zeroing | `internal/bsq/secrets.go:17-45` |
 | GitHub REST responses | `ghClientMaxRespBytes = 4 MiB` | Bounded `io.LimitReader` | `internal/bsq/gh_client.go:22` |

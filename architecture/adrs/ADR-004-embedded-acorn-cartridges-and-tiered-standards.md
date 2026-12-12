@@ -11,7 +11,7 @@ Domain workflows are packaged as **embedded Acorn cartridges** (`internal/acorn/
 - **Zero-Pollution Embedding:** Built-in cartridges (including `software-architect`, `threat-model`, `hostmaster`, `press`, `studio`, `web-agency`) are compiled into `bsq` via `//go:embed all:cartridges` and loaded without writing files to target repositories unless explicitly installed or invoked.
 - **3-Tier Acorn Precedence (`internal/acorn/loader.go:31-70`):** Cartridges resolve in `org -> user -> builtin` order using validated lowercase identifiers (`^[a-z0-9][a-z0-9_-]{0,63}$`).
 - **4-Tier Monotonic Standards (`internal/standards/loader.go:28-33`):** Coding and publishing standards merge monotonically across `TierOrg` (`--org-pack`), `TierRepo`, `TierUser`, and `TierBuiltin` (capped at `MaxLayerBytes = 64 KiB`), with `OrgPackPolicy` (`internal/bsq/org_pack.go:23-26`) enforcing non-overridable `ForbiddenGlobs` and `RequiredChecks`.
-- **Deterministic Layer-1 Verifiers:** Each cartridge declares `layer1_commands` (e.g. `bsq acorn check software-architect .` in `internal/acorn/check_software_architect.go:41-44`) that validate structural invariants, Mermaid syntax, ADR sections, and `file:line` anchors before Critic review.
+- **Deterministic Layer-1 Verifiers:** Each cartridge declares `layer1_commands` (e.g. `bsq acorn check software-architect .` in `internal/acorn/verifier.go:45-144`) that validate structural invariants, Mermaid syntax, ADR sections, and `file:line` anchors before Critic review.
 
 ## Consequences
 - **Positive:** Repositories stay clean; upgrades to `bsq` immediately deliver updated verifiers and rubrics; organisation rules cannot be silently bypassed by repo-level overrides.

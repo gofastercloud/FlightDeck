@@ -7,8 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -365,16 +366,16 @@ func formatModelOrInherit(model string) string {
 }
 
 func acornCheckUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bsq acorn check <security|architect|devops|qa-engineer|web-designer|visual-reviewer|technical-writer|proof|studio-density|studio-overflow> [workdir] [--url <loopback-url>] [--cmd <preview-cmd>] [--out <artifact-dir>] [--skip-playwright] [--json]")
+	fmt.Fprintln(w, "Usage: bsq acorn check <acorn-name> [workdir] [--url <loopback-url>] [--cmd <preview-cmd>] [--out <artifact-dir>] [--skip-playwright] [--json]")
 }
 
 func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("acorn check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	urlFlag := fs.String("url", "", "loopback preview URL for web-designer, visual-reviewer, or studio-overflow")
+	urlFlag := fs.String("url", "", "loopback preview URL for web-designer or visual-reviewer")
 	cmdFlag := fs.String("cmd", "", "preview server command for visual-reviewer")
 	outFlag := fs.String("out", "", "artifact output directory for visual-reviewer screenshots")
-	skipPlaywrightFlag := fs.Bool("skip-playwright", false, "skip headless Playwright browser checks in visual-reviewer")
+	skipPlaywrightFlag := fs.Bool("skip-playwright", false, "skip command/browser checks in verifier")
 	jsonFlag := fs.Bool("json", false, "output JSON report")
 	fs.Usage = func() { acornCheckUsage(stdout) }
 
@@ -385,204 +386,64 @@ func runAcornCheckCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if len(positional) == 0 {
+	if len(positional) == 0 || len(positional) > 2 {
 		acornCheckUsage(stderr)
 		return 2
 	}
 
 	checkName := strings.TrimSpace(positional[0])
-	remaining := positional[1:]
-
-	if len(remaining) > 1 {
+	if checkName == "" {
 		acornCheckUsage(stderr)
 		return 2
 	}
 	workdir := "."
-	if len(remaining) == 1 && strings.TrimSpace(remaining[0]) != "" {
-		workdir = remaining[0]
+	if len(positional) == 2 && strings.TrimSpace(positional[1]) != "" {
+		workdir = positional[1]
 	}
 
-	if canon, deprecated := acorn.ResolveAlias(checkName); deprecated {
-		fmt.Fprintf(stderr, "warning: acorn check %q is deprecated; use %q instead\n", checkName, canon)
+	previewURL := strings.TrimSpace(*urlFlag)
+	if previewURL != "" {
+		if err := validateLoopbackPreviewURL(previewURL); err != nil {
+			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
+			return 1
+		}
 	}
 
-	var diags []string
-	switch checkName {
-	case "security", "threat-model":
-		diags, err = acorn.CheckSecurity(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	case "architect", "software-architect":
-		diags, err = acorn.CheckArchitect(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	case "qa-engineer":
-		diags, err = acorn.CheckQAEngineer(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	case "technical-writer":
-		diags, err = acorn.CheckTechnicalWriter(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	case "proof":
-		diags, err = acorn.CheckProof(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	case "studio-density":
-		diags, err = acorn.CheckStudioDensity(workdir)
-	case "studio-overflow":
-		previewURL := resolveStudioOverflowURL(*urlFlag, os.Getenv)
-		diags, err = acorn.CheckStudioOverflow(workdir, previewURL, exec.LookPath)
-	case "web-designer":
-		return runWebDesignerCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
-	case "visual-reviewer":
-		return runVisualReviewerCheckCmd(workdir, *urlFlag, *cmdFlag, *outFlag, *skipPlaywrightFlag, *jsonFlag, stdout, stderr)
-	case "hostmaster":
-		return runHostmasterCheckCmd(workdir, *jsonFlag, stdout, stderr)
-	case "web-agency":
-		return runWebAgencyCheckCmd(workdir, *urlFlag, *jsonFlag, stdout, stderr)
-	case "devops":
-		diags, err = acorn.CheckDevOps(workdir)
-		if err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
-			return 1
-		}
-		if *jsonFlag {
-			return writeLineCheckJSON(checkName, workdir, diags, stdout, stderr)
-		}
-	default:
-		fmt.Fprintf(stderr, "bsq acorn check: unknown check %q\n", checkName)
-		acornCheckUsage(stderr)
-		return 2
-	}
-
+	orgPackDir := bsq.ResolveOrgPackDir(strings.TrimSpace(os.Getenv("BSQ_ORG_PACK_DIR")), workdir, os.Getenv)
+	ac, err := acorn.Load(checkName, acorn.LoadOptions{
+		OrgPackDir: orgPackDir,
+		Getenv:     os.Getenv,
+	})
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "invalid") {
+			fmt.Fprintf(stderr, "bsq acorn check: unknown check %q (%v)\n", checkName, err)
+			return 2
+		}
 		fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", checkName, err)
 		return 1
 	}
-	if len(diags) > 0 {
-		for _, d := range diags {
-			fmt.Fprintln(stdout, d)
-		}
-		return 1
+	if ac.LoadedViaAlias != "" {
+		fmt.Fprintf(stderr, "warning: acorn check %q is deprecated; use %q instead\n", ac.LoadedViaAlias, ac.Manifest.Name)
 	}
-	return 0
-}
 
-type lineCheckJSONReport struct {
-	Check       string   `json:"check"`
-	Workdir     string   `json:"workdir"`
-	Passed      bool     `json:"passed"`
-	Diagnostics []string `json:"diagnostics"`
-}
-
-func writeLineCheckJSON(checkName, workdir string, diags []string, stdout, stderr io.Writer) int {
-	if diags == nil {
-		diags = []string{}
-	}
-	report := lineCheckJSONReport{
-		Check:       checkName,
-		Workdir:     workdir,
-		Passed:      len(diags) == 0,
-		Diagnostics: diags,
-	}
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(report); err != nil {
-		fmt.Fprintf(stderr, "bsq acorn check %s: encode json: %v\n", checkName, err)
-		return 1
-	}
-	if !report.Passed {
-		return 1
-	}
-	return 0
-}
-
-func resolveStudioOverflowURL(flagURL string, getenv func(string) string) string {
-	if trimmed := strings.TrimSpace(flagURL); trimmed != "" {
-		return trimmed
-	}
-	if getenv == nil {
-		return ""
-	}
-	for _, key := range []string{"BSQ_PORT_HTTP"} {
-		raw := strings.TrimSpace(getenv(key))
-		if raw == "" {
-			continue
-		}
-		port, err := strconv.Atoi(raw)
-		if err == nil && port >= 1 && port <= 65535 {
-			return fmt.Sprintf("http://127.0.0.1:%d", port)
-		}
-	}
-	return ""
-}
-
-func runHostmasterCheckCmd(workdir string, jsonOut bool, stdout, stderr io.Writer) int {
-	report, err := acorn.CheckHostmaster(workdir)
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq acorn check hostmaster: %v\n", err)
-		return 1
-	}
-	if jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check hostmaster: encode json: %v\n", err)
-			return 1
-		}
-		if !report.Passed {
-			return 1
-		}
-		return 0
-	}
-	for _, f := range report.Findings {
-		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
-	}
-	if !report.Passed {
-		return 1
-	}
-	return 0
-}
-
-func runWebDesignerCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stderr io.Writer) int {
-	report, err := acorn.CheckWebDesigner(workdir, acorn.WebAgencyCheckOptions{
-		PreviewURL: strings.TrimSpace(previewURL),
+	report, err := acorn.RunVerifier(workdir, ac.Manifest.Verify, acorn.VerifierOptions{
+		SkipCommands: *skipPlaywrightFlag,
+		AcornName:    ac.Manifest.Name,
+		PreviewURL:   previewURL,
+		PreviewCmd:   strings.TrimSpace(*cmdFlag),
+		OutDir:       strings.TrimSpace(*outFlag),
+		CartridgeDir: ac.RootDir,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "bsq acorn check web-designer: %v\n", err)
+		fmt.Fprintf(stderr, "bsq acorn check %s: %v\n", ac.Manifest.Name, err)
 		return 1
 	}
-	if jsonOut {
+
+	if *jsonFlag {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check web-designer: encode json: %v\n", err)
+			fmt.Fprintf(stderr, "bsq acorn check %s: encode json: %v\n", ac.Manifest.Name, err)
 			return 1
 		}
 		if !report.Passed {
@@ -590,11 +451,12 @@ func runWebDesignerCheckCmd(workdir, previewURL string, jsonOut bool, stdout, st
 		}
 		return 0
 	}
+
 	for _, f := range report.Findings {
 		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
 	}
-	if report.LighthouseSkipped && report.SkipReason != "" {
-		fmt.Fprintf(stdout, "lighthouse: skipped (%s)\n", report.SkipReason)
+	if len(report.SkippedCommands) > 0 {
+		fmt.Fprintf(stdout, "skipped commands: %s\n", strings.Join(report.SkippedCommands, ", "))
 	}
 	if !report.Passed {
 		return 1
@@ -602,74 +464,22 @@ func runWebDesignerCheckCmd(workdir, previewURL string, jsonOut bool, stdout, st
 	return 0
 }
 
-func runWebAgencyCheckCmd(workdir, previewURL string, jsonOut bool, stdout, stderr io.Writer) int {
-	report, err := acorn.CheckWebAgency(workdir, acorn.WebAgencyCheckOptions{
-		PreviewURL: strings.TrimSpace(previewURL),
-	})
+func validateLoopbackPreviewURL(raw string) error {
+	u, err := url.Parse(raw)
 	if err != nil {
-		fmt.Fprintf(stderr, "bsq acorn check web-agency: %v\n", err)
-		return 1
+		return fmt.Errorf("invalid preview URL %q: %w", raw, err)
 	}
-	if jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check web-agency: encode json: %v\n", err)
-			return 1
-		}
-		if !report.Passed {
-			return 1
-		}
-		return 0
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("preview URL %q must use http or https scheme", raw)
 	}
-	for _, f := range report.Findings {
-		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
+	host := strings.TrimSpace(u.Hostname())
+	if host == "localhost" {
+		return nil
 	}
-	if report.LighthouseSkipped && report.SkipReason != "" {
-		fmt.Fprintf(stdout, "lighthouse: skipped (%s)\n", report.SkipReason)
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
 	}
-	if !report.Passed {
-		return 1
-	}
-	return 0
-}
-
-func runVisualReviewerCheckCmd(workdir, previewURL, previewCmd, outDir string, skipPlaywright, jsonOut bool, stdout, stderr io.Writer) int {
-	report, err := acorn.CheckVisualReviewer(workdir, acorn.VisualReviewerCheckOptions{
-		PreviewURL:     strings.TrimSpace(previewURL),
-		PreviewCommand: strings.TrimSpace(previewCmd),
-		OutDir:         strings.TrimSpace(outDir),
-		SkipPlaywright: skipPlaywright,
-	})
-	if err != nil {
-		fmt.Fprintf(stderr, "bsq acorn check visual-reviewer: %v\n", err)
-		return 1
-	}
-	if jsonOut {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			fmt.Fprintf(stderr, "bsq acorn check visual-reviewer: encode json: %v\n", err)
-			return 1
-		}
-		if !report.Passed {
-			return 1
-		}
-		return 0
-	}
-	for _, f := range report.Findings {
-		fmt.Fprintf(stdout, "%s:%d:1: %s: [%s] %s\n", f.File, f.Line, strings.ToLower(f.Severity), f.Rule, f.Message)
-	}
-	for _, art := range report.Artifacts {
-		fmt.Fprintf(stdout, "artifact: %s\n", art)
-	}
-	if report.PlaywrightSkipped && report.SkipReason != "" {
-		fmt.Fprintf(stdout, "playwright: skipped (%s)\n", report.SkipReason)
-	}
-	if !report.Passed {
-		return 1
-	}
-	return 0
+	return fmt.Errorf("preview URL %q must target a loopback host (127.0.0.1, ::1, or localhost)", raw)
 }
 
 // parseFlagsMixed parses flags even when positional arguments appear before flags.

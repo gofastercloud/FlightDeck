@@ -20,7 +20,7 @@ confidence: high
 evidence:
   - "internal/acorn/embed.go:1-18"
   - "internal/acorn/loader.go:31-70"
-  - "internal/acorn/governance_check.go:15-95"
+  - "internal/acorn/governance_check.go:15-58"
   - "internal/standards/loader.go:13-70"
   - "internal/bsq/backfill.go:16-77"
   - "PR #211"
@@ -40,7 +40,7 @@ BorderSquirrel MUST ship domain-specific workflow cartridges ("Acorns") embedded
    - Each cartridge defines persona overlays (`cos`, `cto`, `builder`, `critic`), domain skills, a Critic rubric, grant defaults (`allowed_write_globs`, `locked_globs`), and Layer-1 verification commands.
 2. **4-Tier Monotonic Standards Resolution (`internal/standards/loader.go:13-70`):**
    - Standards layers load in strict precedence `org-pack → repo → user → builtin`, enforcing a `64 KiB` per-layer cap and canonical symlink containment so lower tiers cannot weaken higher-tier controls.
-3. **Governance Document Validation & Declarative Backfill (`internal/acorn/governance_check.go:15-95`, `internal/bsq/backfill.go:16-77`):**
+3. **Governance Document Validation & Declarative Backfill (`internal/acorn/governance_check.go:15-58`, `internal/bsq/backfill.go:16-77`):**
    - `bsq acorn check <acorn> .` deterministically validates Mermaid diagrams, `file:line` codebase anchors, and canonical per-repo governance documents (`docs/requirements/functional/FR-*.md`, `docs/requirements/non-functional/NFR-*.md`, `docs/decisions/adr/ADR-*.md`, `docs/decisions/sdr/SDR-*.md`).
    - `bsq backfill --acorn <name>` renders an agent-ready Markdown backfill specification (supporting `--dry-run`, `--json`, and live session dispatch) enforcing `source: backfill`, `inferred: true`, `status: proposed`, `confidence`, and verified `evidence` anchors.
 

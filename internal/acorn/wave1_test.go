@@ -155,11 +155,18 @@ func TestCheckThreatModelIntermediateDirSymlinkEscape(t *testing.T) {
 		t.Fatalf("write threat-model.md: %v", err)
 	}
 
-	diags, err := CheckThreatModel(workdir)
+	ac, err := Load("security", LoadOptions{})
 	if err != nil {
-		t.Fatalf("CheckThreatModel error = %v", err)
+		t.Fatalf("Load security error = %v", err)
 	}
-	if len(diags) == 0 || !strings.Contains(diags[0], "escapes repository root via symlink") {
-		t.Fatalf("expected symlink escape diagnostic, got %v", diags)
+	rep, err := RunVerifier(workdir, ac.Manifest.Verify, VerifierOptions{})
+	if err != nil {
+		if !strings.Contains(err.Error(), "escapes workdir") {
+			t.Fatalf("RunVerifier security error = %v, want symlink escape", err)
+		}
+		return
+	}
+	if rep.Passed || len(rep.Findings) == 0 || !strings.Contains(rep.Findings[0].Message, "escapes") {
+		t.Fatalf("expected symlink escape finding, got %+v", rep)
 	}
 }

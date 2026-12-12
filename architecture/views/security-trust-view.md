@@ -10,7 +10,7 @@ This viewpoint maps BorderSquirrel's SABSA security attributes, explicit trust b
 | **Least Privilege & Containment** | Builders are restricted to explicit `AllowedGlobs` inside canonicalised `filepath.EvalSymlinks` worktree roots; `Critic` and `CoS` cannot edit repo code. | `internal/bsq/grant.go:41-55` |
 | **Cryptographic Non-Repudiation** | Human approvals record sanitised `BSQ-Approved-By` trailers (`Principal.ApprovedByTrailer`) backed by ES256 WebAuthn assertions. | `internal/web/auth.go:37-50`, `internal/web/webauthn.go:27-44` |
 | **Credential Isolation** | Ephemeral secrets load from `0600` files into mutable byte slices zeroed via `Scrub`. | `internal/bsq/secrets.go:19-45` |
-| **Input Canonicalisation** | Doc browser and Acorn verifiers resolve symlinks and enforce root containment (`ErrDocForbidden`, `MaxDocBytes = 512 KiB`). | `internal/web/browse.go:20-50`, `internal/acorn/check_software_architect.go:50-104` |
+| **Input Canonicalisation** | Doc browser and Acorn verifiers resolve symlinks and enforce root containment (`ErrDocForbidden`, `MaxDocBytes = 512 KiB`). | `internal/web/browse.go:20-50`, `internal/acorn/verifier.go:45-68` |
 
 ## 2. Explicit Trust Boundaries
 
